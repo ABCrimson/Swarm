@@ -39,7 +39,7 @@
 - **Where the plan starts.** The current release is 0.14.0 (2026-10-14; `package.json` version, and the Cargo workspace version in `Cargo.toml` matches). It holds the Tauri 3 (alpha) modernization and the product fixes of Milestone 0 (M0), for example per-command RPC deadlines for ship over `swarmd` (M0.6); its breaking changes are listed under `[0.14.0]` in `CHANGELOG.md`. It is the starting line, not one of the ten. Milestone 0's event-log durability change ([ADR-0039](adr/0039-event-log-flushes-every-commit.md), `synchronous=EXTRA`) is measured on macOS (APFS, p50 0.75 ms) and native Windows NTFS (p50 3.37 ms) on GitHub-hosted runners, under the ADR's 5 ms gate, so group commit is not required (the ADR's amendment of 2026-10-14; G3 V-A2).
 - **What a major is.** A named release that delivers one outcome a user can observe. Before 1.0 a major is a `0.y.0` release (SemVer treats every 0.y bump as possibly breaking). From 1.0 on, a major that keeps every stored event log, wire frame and command contract compatible ships as the next `1.y.0`; a major that breaks any of them ships as the next `x.0.0` instead, and the table below shifts by that one number.
 - **What a minor is.** The point releases between two majors (`0.y.z` / `1.y.z`): dependency refreshes, follow-ups, hardening and docs truth. A minor never changes a stored log, a wire frame or a command contract.
-- **Where 1.0 falls, and why.** 1.0.0 is the sixth major. By then the event log is durable and replayable with upcasters (0.15.0), one job survives a crash without repeating an effect (0.16.0), acceptance is bound to an exact tree and reviewed by an identity other than the author (0.17.0), and every attempt's cost is ledgered (0.19.0). 1.0.0 itself adds release evidence: signed and notarized installers, and signed attestations over the event log that `swarm verify` checks (build-provenance attestations already ship). 1.0 is a compatibility and trust promise, not a claim that more agents produce better work. That claim is measured in 1.1.0, and only what wins there is built as a team lead in 1.4.0.
+- **Where 1.0 falls, and why.** 1.0.0 is the sixth major. By then the event log is durable and replayable with upcasters (0.15.0), one job survives a crash without repeating an effect (0.16.0), acceptance is bound to an exact tree and reviewed by an identity other than the author (0.17.0), and every attempt's cost is ledgered (0.19.0). 1.0.0 itself adds release evidence: signed and notarized installers, and signed attestations over the event log that `swarm verify` checks (build-provenance attestations already ship). 1.0 is a compatibility and trust promise, not a claim that more agents produce better work. That claim is measured in 1.1.0, and 1.4.0 builds the cross-provider team lead only if the governed arm wins there.
 - **Sizes.** S is at most 2 days, M at most 1 week, L at most 3 weeks, XL more than 3 weeks of one focused lane. A size is an estimate of effort, not a date.
 - **How acceptance is proven.** This applies to every major; each section names its specific evidence.
   1. Each named test or command passes on the exact integrated tree, and the evidence records argv, timestamps, exit code, tree hash, runtime identities (toolchain and provider CLI versions) and fixture and output digests (the M0 evidence rule).
@@ -458,7 +458,7 @@ A cross-provider team lead where the 1.1.0 measurements show a win, scheduled pr
 - Desktop as a client of several environments (WSL and remote side by side). — W7.2
 - SSH launcher. — W7.3
 - A real Windows service; `swarmd` runs as a per-user logon Scheduled Task today ([ADR-0029](adr/0029-windows-daemon-logon-task.md)). — W7.6
-- A PWA served by `swarmd`, reached over Tailscale or SSH on the existing token. No relay (iroh P2P, a user-owned tunnel) is built before pairing exists (1.0.0), and a Tauri 3 mobile shell is not planned. — W7.7 (Q7 and Q8, decided 2026-12-01)
+- A PWA served by `swarmd`, reached over Tailscale or SSH on the existing token, comes first; no relay (iroh P2P, a user-owned tunnel) is built before pairing exists (1.0.0). — W7.7 (Q7 and Q8, decided 2026-12-01)
 
 Gate: the cross-provider team lead (W6.3) ships only if the 1.1.0 measurements show the governed, multi-agent arm wins for its workload; the scheduled-prompt and machine pieces do not depend on it.
 
@@ -479,7 +479,7 @@ Gate: the cross-provider team lead (W6.3) ships only if the 1.1.0 measurements s
 ## Not Scheduled
 
 - Frontier items stay unscheduled until their owner question is answered, then each gets its own design: child-webview preview pane; CEF flavor versus headless Chrome (Q3); auto-verify preview loop; server-side terminal state with prompt boundaries in the log; container isolation; window capture. — Wave 8
-- A relay for remote reach (iroh P2P or a user-owned tunnel) and a Tauri 3 mobile shell are not planned: the PWA over Tailscale or SSH comes first (W7.7), and no relay is built before pairing (1.0.0) exists. — W7.7 (Q7 and Q8, decided 2026-12-01)
+- A relay for remote reach (iroh P2P or a user-owned tunnel) and a Tauri 3 mobile shell stay unscheduled: a mobile shell is weighed only after the PWA (W7.7), and a relay not before pairing (1.0.0) exists. — W7.7 (Q7 and Q8, decided 2026-12-01)
 - Voice input stays in the backlog. — capability matrix
 
 ---

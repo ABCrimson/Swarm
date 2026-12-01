@@ -58,8 +58,9 @@
 //!   `projectSettings` source (verified at runtime on Claude Code 2.1.296,
 //!   2026-10-13: they load under `--setting-sources project`, not under
 //!   `""`). The `AGENTS.md` walk did not load under either setting, and
-//!   its gating remains source-only. Feeding that text back to a worker
-//!   is the owner's decision (ADR-0038).
+//!   its gating remains source-only. Feeding `AGENTS.md` and `CLAUDE.md`
+//!   back to a worker as a size-counted append is decided and planned,
+//!   not built at this head (ADR-0038, amendment of 2026-12-01).
 //! - **Condition B** (synthesize the terminal receipt on ungraceful
 //!   exit): see [`AgentSession::shutdown`]'s doc.
 //! - **Condition C** (never gate permissions on `allowedTools`): see
