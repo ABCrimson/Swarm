@@ -72,7 +72,10 @@
 //! absolute, existing directory, and starts the `claude` executable
 //! found in an absolute `PATH` entry, cached from the last probe.
 //! A [`ClaudeCodeTrustTier`] fixes the permission mode, the settings deny
-//! list, and (Restricted only) `--restricted` at spawn. Everything the
+//! list, and (Restricted only) `--restricted` at spawn. Every tier's deny
+//! list refuses the CLI's worktree tools (`EnterWorktree`, `ExitWorktree`)
+//! and any Agent call that sets `isolation` (`Agent(isolation:*)`), so a
+//! worker's only checkout is the worktree SWARM gave it. Everything the
 //! tier neither allows nor denies is asked of the host:
 //! `--permission-prompt-tool stdio` makes the CLI send a `can_use_tool`
 //! control request and block until it is answered. The session surfaces

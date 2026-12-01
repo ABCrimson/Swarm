@@ -1692,6 +1692,7 @@ fn every_trust_tier_pins_its_literal_mode_and_deny_list() {
             "NotebookEdit",
             "EnterWorktree",
             "ExitWorktree",
+            "Agent(isolation:*)",
             "DesignSync",
             "WebSearch",
             "PushNotification",
@@ -1700,6 +1701,7 @@ fn every_trust_tier_pins_its_literal_mode_and_deny_list() {
     let standard = [
         "EnterWorktree",
         "ExitWorktree",
+        "Agent(isolation:*)",
         "Bash(rm -rf*)",
         "Bash(git push --force*)",
         "Bash(git push -f*)",
@@ -2673,3 +2675,5 @@ async fn a_probe_future_dropped_during_the_directory_create_leaves_no_directory(
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
+
+mod agent_isolation;

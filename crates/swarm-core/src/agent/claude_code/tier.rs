@@ -73,7 +73,16 @@ pub(super) fn accepted_permission_modes(tier: ClaudeCodeTrustTier) -> &'static [
 /// only turns an "ask" into a deny), and it creates a branch plus a
 /// checkout under `<cwd>/.claude/worktrees/` and moves the session
 /// there (2.1.296). The Agent tool's `isolation: "worktree"` creates a
-/// worktree too; no rule short of denying `Agent` blocks it.
+/// worktree too, so every tier also denies `Agent(isolation:*)`: the
+/// `Tool(param:value)` rule form matches any Agent call that sets an
+/// `isolation` value (`worktree`, or the cloud-sandbox `remote`) and
+/// leaves every other Agent call alone (added in Claude Code 2.1.178,
+/// documented under "Match by input parameter" in the permissions docs;
+/// the probe's 2.1.318 floor includes it). No `can_use_tool` ask is
+/// involved: the CLI refuses the call itself, so it appears in
+/// `result.permission_denials`. The rule's effect on the real CLI is
+/// not measured here (it needs a model turn); the fixtures prove the
+/// argv and the report path only.
 ///
 /// Restricted adds the tools that write or reach out: under
 /// `--restricted` the `Bash` and `PowerShell` entries are redundant (the
@@ -100,6 +109,7 @@ pub(super) fn deny_list(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
             "NotebookEdit",
             "EnterWorktree",
             "ExitWorktree",
+            "Agent(isolation:*)",
             "DesignSync",
             "WebSearch",
             "PushNotification",
@@ -107,6 +117,7 @@ pub(super) fn deny_list(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
         ClaudeCodeTrustTier::Standard | ClaudeCodeTrustTier::WriteEnabled => &[
             "EnterWorktree",
             "ExitWorktree",
+            "Agent(isolation:*)",
             "Bash(rm -rf*)",
             "Bash(git push --force*)",
             "Bash(git push -f*)",
