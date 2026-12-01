@@ -67,10 +67,15 @@ const EXIT_LOCKED: u8 = 75;
 /// Log filter when `RUST_LOG` is unset or invalid.
 const DEFAULT_LOG_FILTER: &str = "swarm_core=info,swarmd=info,warn";
 
-/// How long shutdown waits for workers to stop: the 30 s handshake an
-/// in-flight agent attach may still be in when a kill arrives, plus that
-/// session's teardown (ADR-0040). `swarmd.service` and the launchd plist
-/// size their stop timeouts from it and the event drain's `DRAIN_CEILING`.
+/// How long shutdown waits for workers to stop. A kill abandons an agent
+/// attach's handshake at once and waits only for session teardowns: an
+/// idle session's 3 s stdin-EOF grace (`SHUTDOWN_GRACE` in
+/// `claude_code.rs`, `graceful_exit` in `codex.rs`) plus the process-tree
+/// kill, and for a Codex worker up to 10 s for its private home's children
+/// to be reaped (`HOME_RELEASE_WAIT` in `codex.rs`), all kills running
+/// at once (ADR-0040). The budget leaves a wide margin over that, and
+/// `swarmd.service` and the launchd plist size their stop timeouts from it
+/// and the event drain's `DRAIN_CEILING`.
 const STOP_WORKERS_TIMEOUT: Duration = Duration::from_secs(40);
 /// Budget for the agent sessions [`Runtime::shutdown`] still finds
 /// registered. Its event-writer drain has no budget of its own, because a
@@ -591,17 +596,20 @@ mod tests {
         }
     }
 
-    /// A kill can still be inside an agent adapter's 30 s handshake when
-    /// shutdown starts (`HANDSHAKE_TIMEOUT` in `claude_code.rs`, `handshake`
-    /// in `codex.rs`; neither is public), and it then tears that session
-    /// down. A budget at or under the handshake would abandon the kill and
-    /// leave the worker's worktree unreconciled (ADR-0040).
+    /// A kill waits for session teardowns, never for a handshake (ADR-0040):
+    /// an adapter's 3 s stdin-EOF grace (`SHUTDOWN_GRACE` in
+    /// `claude_code.rs`, `graceful_exit` in `codex.rs`, neither public)
+    /// and, for a Codex worker, up to 10 s for its home's children to be
+    /// reaped (`HOME_RELEASE_WAIT` in `codex.rs`). A budget at or under
+    /// that sum would abandon a kill mid-teardown and leave the worker's
+    /// worktree unreconciled.
     #[test]
-    fn test_stop_workers_timeout_outlasts_the_adapter_handshake() {
-        const ADAPTER_HANDSHAKE: Duration = Duration::from_secs(30);
+    fn test_stop_workers_timeout_covers_a_session_teardown_and_the_codex_home_wait() {
+        const SESSION_TEARDOWN_GRACE: Duration = Duration::from_secs(3);
+        const CODEX_HOME_RELEASE_WAIT: Duration = Duration::from_secs(10);
         assert!(
-            STOP_WORKERS_TIMEOUT > ADAPTER_HANDSHAKE,
-            "{STOP_WORKERS_TIMEOUT:?} leaves no room to tear a session down"
+            STOP_WORKERS_TIMEOUT > SESSION_TEARDOWN_GRACE + CODEX_HOME_RELEASE_WAIT,
+            "{STOP_WORKERS_TIMEOUT:?} leaves no room to tear a session down and release a Codex home"
         );
     }
 }
