@@ -23,20 +23,19 @@
 //! The home outlives the session: Codex keeps the worker's threads there,
 //! and `thread/resume` finds them only in the home that started them.
 //! [`PrivateHomes::remove`] deletes it, the `auth.json` copy included, once
-//! the worker is gone. Every child started in a home holds a [`HomeLease`]
-//! until it is reaped, and [`PrivateHomes::wait_released`] waits for them,
-//! so a home is not deleted under a child still running in it (a spawn
-//! abandoned mid-handshake is reaped in the background).
+//! the worker is gone. Every child started in a home holds a lease on
+//! [`PrivateHomes::children`] until it is reaped, and the removal waits for
+//! them, so a home is not deleted under a child still running in it (a
+//! spawn abandoned mid-handshake is reaped in the background).
 
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::SystemTime;
 
-use dashmap::DashMap;
-use tokio::sync::watch;
 use uuid::Uuid;
+
+use crate::agent::child_leases::ChildLeases;
 
 /// The variable Codex reads its home directory from.
 pub(super) const CODEX_HOME_ENV: &str = "CODEX_HOME";
@@ -79,29 +78,6 @@ in_app_browser = false
 skill_mcp_dependency_install = false
 ";
 
-/// Each worker's count of unreaped Codex children; an entry exists only
-/// while the count is above zero.
-type LiveChildren = Arc<DashMap<Uuid, watch::Sender<usize>>>;
-
-/// One Codex child's claim on its worker's home, from
-/// [`PrivateHomes::lease`]: taken before the child is started and dropped
-/// once it has been reaped (or was never started).
-#[must_use = "a home lease keeps the home from deletion only while it is held"]
-pub(super) struct HomeLease {
-    children: LiveChildren,
-    worker_id: Uuid,
-}
-
-impl Drop for HomeLease {
-    fn drop(&mut self) {
-        if let Some(count) = self.children.get(&self.worker_id) {
-            count.send_modify(|live| *live -= 1);
-        }
-        self.children
-            .remove_if(&self.worker_id, |_, count| *count.borrow() == 0);
-    }
-}
-
 /// Where the private homes live and where their `auth.json` comes from.
 #[derive(Debug, Clone)]
 pub(super) struct PrivateHomes {
@@ -110,8 +86,9 @@ pub(super) struct PrivateHomes {
     /// The operator's Codex home, the source of `auth.json`; `None` copies
     /// no login.
     operator: Option<PathBuf>,
-    /// The children each worker's home has running, shared by every clone.
-    children: LiveChildren,
+    /// The children each worker's home has running, shared by every clone:
+    /// a child holds its lease until it has been reaped.
+    pub(super) children: ChildLeases,
 }
 
 impl PrivateHomes {
@@ -119,38 +96,8 @@ impl PrivateHomes {
         Self {
             root: data_dir.join(HOMES_DIR),
             operator,
-            children: LiveChildren::default(),
+            children: ChildLeases::default(),
         }
-    }
-
-    /// Counts one more child in `worker_id`'s home until the lease drops.
-    pub(super) fn lease(&self, worker_id: Uuid) -> HomeLease {
-        self.children
-            .entry(worker_id)
-            .or_default()
-            .send_modify(|live| *live += 1);
-        HomeLease {
-            children: Arc::clone(&self.children),
-            worker_id,
-        }
-    }
-
-    /// How many leases `worker_id`'s home has out.
-    #[cfg(test)]
-    pub(super) fn leases(&self, worker_id: Uuid) -> usize {
-        self.children
-            .get(&worker_id)
-            .map_or(0, |count| *count.borrow())
-    }
-
-    /// Waits until every [`HomeLease`] on `worker_id`'s home has dropped,
-    /// that is until every Codex child started in it has been reaped.
-    pub(super) async fn wait_released(&self, worker_id: Uuid) {
-        let Some(mut live) = self.children.get(&worker_id).map(|count| count.subscribe()) else {
-            return;
-        };
-        // A closed channel means the last lease removed the entry.
-        let _released = live.wait_for(|live| *live == 0).await.is_ok();
     }
 
     /// The same homes with no operator login to copy.

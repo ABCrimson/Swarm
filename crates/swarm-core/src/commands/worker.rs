@@ -1,6 +1,8 @@
 //! PTY worker commands: spawn, pause, resume, kill, list, input, resize,
 //! and the worker cap. The blocking PTY work runs on Tokio's blocking pool.
 
+use std::time::Duration;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -9,6 +11,12 @@ use crate::worker::handle::WorkerConfig;
 use crate::worker::lifecycle;
 
 use super::{Ctx, err_value, ok_value, parse_args, parse_provenance, parse_uuid};
+
+/// How long [`kill_worker`] waits for an abandoned attach's provider child
+/// to be reaped before it removes the worker anyway. The child is killed
+/// when the attach is abandoned, so its reap takes milliseconds; the bound
+/// covers a reap that hangs.
+const CHILD_REAP_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,12 +121,18 @@ pub async fn resume_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 ///    shutdown of the worker's session still running (an overlapping
 ///    kill's, or `agent_shutdown`'s; see
 ///    [`crate::agent::AgentSessionRegistry::wait_stopped`]).
-/// 3. Kills the worker and reconciles its worktree per its isolation
+/// 3. Waits, up to [`CHILD_REAP_WAIT`], until every provider child started
+///    for the worker has been reaped: an abandoned attach's CLI is killed
+///    at once but reaped in the background, and it runs in the worktree
+///    the next step removes. Each adapter counts a child from before it is
+///    started until after it is reaped, so a child the abandoned attach
+///    was still starting is waited for too.
+/// 4. Kills the worker and reconciles its worktree per its isolation
 ///    policy ([`lifecycle::do_kill_worker`]).
-/// 4. Clears the closing mark once that work has finished, even if this
+/// 5. Clears the closing mark once that work has finished, even if this
 ///    future was dropped meanwhile; the worker is gone, so later calls
 ///    get [`crate::error::AppError::WorkerNotFound`].
-/// 5. Once the worker is gone, deletes its private Codex home (its copy
+/// 6. Once the worker is gone, deletes its private Codex home (its copy
 ///    of the operator's `auth.json` and its Codex threads; see
 ///    `CodexAdapter::remove_worker_home`), after every Codex child started
 ///    in it, an abandoned attach's included, has been reaped. Best-effort:
@@ -126,9 +140,9 @@ pub async fn resume_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 ///    registered keeps the home, so its threads stay resumable.
 ///
 /// Once this returns, no session of the worker is registered, still
-/// handshaking or still shutting down, and an abandoned attach's CLI has
-/// been killed (a Codex one also reaped; Claude Code reaps its own in the
-/// background).
+/// handshaking or still shutting down, and every CLI started for it has
+/// been reaped (unless a reap outlived [`CHILD_REAP_WAIT`], which is
+/// logged).
 pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let WorkerIdArgs {
         id,
@@ -145,6 +159,21 @@ pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
         tracing::warn!(worker_id = %uuid, error = %e, "agent session shutdown failed during kill_worker");
     }
     ctx.agent_session_registry.wait_stopped(uuid).await;
+    // An abandoned attach's CLI was killed when its spawn future dropped,
+    // but it is reaped in the background, and it runs in the worktree
+    // `do_kill_worker` removes.
+    let children = async {
+        tokio::join!(
+            ctx.claude_adapter.wait_worker_children(uuid),
+            ctx.codex_adapter.wait_worker_children(uuid),
+        );
+    };
+    if tokio::time::timeout(CHILD_REAP_WAIT, children)
+        .await
+        .is_err()
+    {
+        tracing::warn!(worker_id = %uuid, wait = ?CHILD_REAP_WAIT, "a provider child of the killed worker is still not reaped; removing the worker anyway");
+    }
 
     let sink = ctx.sink.clone();
     let registry = ctx.registry.clone();

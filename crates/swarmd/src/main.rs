@@ -71,9 +71,10 @@ const DEFAULT_LOG_FILTER: &str = "swarm_core=info,swarmd=info,warn";
 /// attach's handshake at once and waits only for session teardowns: an
 /// idle session's 3 s stdin-EOF grace (`SHUTDOWN_GRACE` in
 /// `claude_code.rs`, `graceful_exit` in `codex.rs`) plus the process-tree
-/// kill, and for a Codex worker up to 10 s for its private home's children
-/// to be reaped (`HOME_RELEASE_WAIT` in `codex.rs`), all kills running
-/// at once (ADR-0040). The budget leaves a wide margin over that, and
+/// kill, then up to 10 s for an abandoned attach's CLI to be reaped
+/// (`CHILD_REAP_WAIT` in `commands/worker.rs`) and, for a Codex worker, up
+/// to 10 s more for its private home's children (`HOME_RELEASE_WAIT` in
+/// `codex.rs`), all kills running at once (ADR-0040). The budget leaves a wide margin over that, and
 /// `swarmd.service` and the launchd plist size their stop timeouts from it
 /// and the event drain's `DRAIN_CEILING`.
 const STOP_WORKERS_TIMEOUT: Duration = Duration::from_secs(40);
@@ -598,18 +599,22 @@ mod tests {
 
     /// A kill waits for session teardowns, never for a handshake (ADR-0040):
     /// an adapter's 3 s stdin-EOF grace (`SHUTDOWN_GRACE` in
-    /// `claude_code.rs`, `graceful_exit` in `codex.rs`, neither public)
-    /// and, for a Codex worker, up to 10 s for its home's children to be
-    /// reaped (`HOME_RELEASE_WAIT` in `codex.rs`). A budget at or under
-    /// that sum would abandon a kill mid-teardown and leave the worker's
-    /// worktree unreconciled.
+    /// `claude_code.rs`, `graceful_exit` in `codex.rs`, neither public),
+    /// up to 10 s for an abandoned attach's CLI to be reaped
+    /// (`CHILD_REAP_WAIT` in `commands/worker.rs`, not public) and, for a
+    /// Codex worker, up to 10 s for its home's children to be reaped
+    /// (`HOME_RELEASE_WAIT` in `codex.rs`). A budget at or under that sum
+    /// would abandon a kill mid-teardown and leave the worker's worktree
+    /// unreconciled.
     #[test]
-    fn test_stop_workers_timeout_covers_a_session_teardown_and_the_codex_home_wait() {
+    fn test_stop_workers_timeout_covers_a_session_teardown_and_the_reap_waits() {
         const SESSION_TEARDOWN_GRACE: Duration = Duration::from_secs(3);
+        const CHILD_REAP_WAIT: Duration = Duration::from_secs(10);
         const CODEX_HOME_RELEASE_WAIT: Duration = Duration::from_secs(10);
         assert!(
-            STOP_WORKERS_TIMEOUT > SESSION_TEARDOWN_GRACE + CODEX_HOME_RELEASE_WAIT,
-            "{STOP_WORKERS_TIMEOUT:?} leaves no room to tear a session down and release a Codex home"
+            STOP_WORKERS_TIMEOUT
+                > SESSION_TEARDOWN_GRACE + CHILD_REAP_WAIT + CODEX_HOME_RELEASE_WAIT,
+            "{STOP_WORKERS_TIMEOUT:?} leaves no room to tear a session down and wait for its reaps"
         );
     }
 }

@@ -11,7 +11,7 @@ use anyhow::Context as _;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-use super::home::{HomeLease, PrivateHomes};
+use super::home::PrivateHomes;
 use super::protocol::{
     ApprovalsReviewer, ClientInfo, InitializeCapabilities, InitializeParams, InitializeResponse,
     OPTED_OUT_NOTIFICATIONS, ThreadOpened, ThreadResumeParams, ThreadStartParams,
@@ -22,6 +22,7 @@ use super::tier::{CodexTrustTier, NO_CWD_EXE_LOOKUP_ENV, child_env, verify_effec
 use super::{CLIENT_NAME, CLIENT_TITLE};
 
 use crate::agent::adapter::AgentSpawnSpec;
+use crate::agent::child_leases::ChildLease;
 use crate::agent::{is_executable_file, stderr_snippet};
 use crate::error::AppError;
 use crate::worker::proc::{ExitSequence, PipedHandle, spawn_piped, stop_tree, write_to_piped};
@@ -159,10 +160,10 @@ pub(super) fn start_stdin_writer(
     Ok(jobs)
 }
 
-/// A started `codex app-server` child and its [`HomeLease`], before the
+/// A started `codex app-server` child and its [`ChildLease`], before the
 /// session's state takes them over ([`DropGuard::dismiss`]). Dropped
 /// while still armed, it stops the child: see [`stop_unclaimed`].
-pub(super) type StartedChild = DropGuard<(PipedHandle, HomeLease), fn((PipedHandle, HomeLease))>;
+pub(super) type StartedChild = DropGuard<(PipedHandle, ChildLease), fn((PipedHandle, ChildLease))>;
 
 /// Prepares `worker_id`'s private home and starts `program argv...` in
 /// `cwd` under it, on the blocking pool (file I/O and process creation
@@ -178,7 +179,7 @@ pub(super) async fn start_child(
     argv: Vec<String>,
     cwd: String,
 ) -> Result<StartedChild, AppError> {
-    let lease = homes.lease(worker_id);
+    let lease = homes.children.lease(worker_id);
     let (sent, received) = oneshot::channel();
     drop(tokio::task::spawn_blocking(move || {
         let started = start_in_home(&homes, worker_id, &program, &argv, &cwd)
@@ -209,11 +210,14 @@ fn start_in_home(
 /// before the session took the child over: kills the child's process tree
 /// at once (no grace: nobody waits for this session any more; through
 /// npm's `codex.cmd` only the tree kill reaches the app-server), closes
-/// stdin, reaps the child and then releases its home lease, all on the
-/// blocking pool, or inline when the dropping thread has no runtime. A
-/// runtime that is shutting down discards the queued stop.
-fn stop_unclaimed((piped, lease): (PipedHandle, HomeLease)) {
+/// stdin, reaps the child and then releases its lease, all on the blocking
+/// pool, or inline when the dropping thread has no runtime. A runtime that
+/// is shutting down drops a queued blocking task unrun, so the stop is
+/// armed with [`kill_unrun`] for that case.
+fn stop_unclaimed(started: (PipedHandle, ChildLease)) {
+    let unrun = DropGuard::new(started, kill_unrun as fn(_));
     let stop = move || {
+        let (piped, lease) = DropGuard::dismiss(unrun);
         let PipedHandle {
             stdin, mut child, ..
         } = piped;
@@ -230,6 +234,15 @@ fn stop_unclaimed((piped, lease): (PipedHandle, HomeLease)) {
         Ok(runtime) => drop(runtime.spawn_blocking(stop)),
         Err(_) => stop(),
     }
+}
+
+/// [`stop_unclaimed`]'s fallback when the runtime drops its stop unrun:
+/// kills the child itself (a non-blocking syscall; not its tree, since the
+/// Windows tree kill waits on `taskkill`) and releases the lease. The child
+/// stays a zombie until this process exits.
+fn kill_unrun((mut piped, lease): (PipedHandle, ChildLease)) {
+    piped.child.kill().ok();
+    drop(lease);
 }
 
 /// Collects `child`'s exit status, killing the child itself first if it

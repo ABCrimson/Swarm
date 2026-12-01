@@ -41,6 +41,7 @@ use regex::Regex;
 use crate::worker::proc::STDERR_TAIL_CAP;
 
 pub mod adapter;
+pub(crate) mod child_leases;
 pub mod claude_code;
 pub mod codex;
 pub mod registry;

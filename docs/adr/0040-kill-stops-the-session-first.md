@@ -112,21 +112,39 @@ can be abandoned (a dropped kill future clears its mark) and the worker reopens,
 cannot express, and because the count is already the single source of truth that `begin_attach`,
 `insert`, `get` and `ensure_open` read.
 
-Codex's `spawn` future is drop-safe at every point. The child is started on the blocking pool behind
-the same guard pattern as Claude Code's: it is guarded on the blocking thread before it is sent, so a
-dropped caller's child is stopped there. From the handshake on, a dropped spawn arms a teardown with no
-grace: the process tree is killed at once rather than after the 3 s stdin-EOF grace a shutdown grants,
-and nothing is emitted. Each Codex child holds a lease on its worker's private home until it is reaped,
-and `kill_worker` deletes the home only once every lease is back (waiting up to 10 s, then keeping the
-home and logging), so a child reaped in the background never has its home deleted under it.
+Both providers' `spawn` futures are drop-safe at every point. The child is started on the blocking
+pool and guarded on the blocking thread before it is sent, so a dropped caller's child is stopped there.
+Claude Code's guard kills the CLI process itself (no tool call has run before the handshake ends); from
+the handshake on, a dropped Codex spawn arms a teardown with no grace that kills the process tree at
+once rather than after the 3 s stdin-EOF grace a shutdown grants. Nothing is emitted. Either way the
+child is reaped in the background.
+
+So the kill waits for that reap before it touches the worktree the child runs in. Each adapter counts a
+worker's children in `agent::child_leases`: a lease is taken inside the spawn future before the start is
+queued on the blocking pool, travels with the child, and drops only after the child is reaped (or when
+no child was started). `begin_close` returns once the attach has ended, that is once its spawn future
+is dropped, so from there the attach can take no new lease, and a child it was still starting (its
+blocking task still in `homes.prepare` or process creation) already holds one. After `wait_stopped`,
+`kill_worker` waits up to 10 s for the worker's leases in both adapters to reach zero, and only then runs
+`do_kill_worker`, which removes the worktree. A reap that outlives the bound is logged and the kill
+goes on. Deleting a Codex worker's private home waits on the same leases (again up to 10 s, then keeping
+the home and logging).
 
 What stays open from the Consequences: a kill dropped mid-shutdown still releases its `SessionStop`
-while the Claude Code teardown may be reaping. Claude Code's drop guard kills only the CLI process
-itself, not its tree (no tool call has run before the handshake ends), and reaps it in the background,
-so `kill_worker` can return a moment before that reap.
+while the Claude Code teardown may be reaping.
+
+Accepted limit: a runtime that is shutting down drops a queued blocking task unrun. An abandoned Codex
+child whose stop is dropped that way is still killed (the stop is armed with a kill of the child
+itself, a non-blocking syscall, but not its tree, since the Windows tree kill waits on `taskkill`), and
+Claude Code's guard kills before it queues the reap. The child stays a zombie until the process exits,
+and a Codex app-server behind npm's `codex.cmd` shim on Windows can outlive its killed shim.
 
 Pinned by the `commands/agent.rs` tests listed in the Decision, `test_a_closing_abandons_a_handshake_running_under_unless_closing`,
 `test_unless_closing_never_polls_a_handshake_on_a_closing_worker`,
 `test_a_handshake_finishing_as_the_closing_begins_hands_its_session_back` (`agent/registry.rs`),
-`a_spawn_dropped_mid_handshake_kills_the_child_at_once` and
-`a_spawn_dropped_while_its_child_starts_stops_the_child` (`agent/codex/tests.rs`).
+`test_a_kill_reaps_an_abandoned_claude_code_cli_before_removing_its_worktree`,
+`test_a_kill_reaps_an_abandoned_codex_app_server_before_removing_its_worktree` (`commands/agent.rs`),
+`test_wait_released_returns_once_the_last_lease_drops` (`agent/child_leases.rs`),
+`a_spawn_dropped_mid_handshake_kills_the_child_at_once`,
+`a_spawn_dropped_while_its_child_starts_stops_the_child` and
+`an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed` (`agent/codex/tests.rs`).

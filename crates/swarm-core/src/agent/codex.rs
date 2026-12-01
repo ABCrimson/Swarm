@@ -248,6 +248,22 @@ impl CodexAdapter {
         self
     }
 
+    /// Waits until every Codex child started for `worker_id` has been
+    /// reaped, an abandoned attach's included: a spawn future dropped
+    /// mid-handshake stops its child in the background. Unbounded; the
+    /// caller bounds it. Cancel safe.
+    pub(crate) async fn wait_worker_children(&self, worker_id: Uuid) {
+        if let Some(homes) = &self.homes {
+            homes.children.wait_released(worker_id).await;
+        }
+    }
+
+    /// The leases this adapter's children hold, when it has homes.
+    #[cfg(test)]
+    pub(crate) fn child_leases(&self) -> Option<&crate::agent::child_leases::ChildLeases> {
+        self.homes.as_ref().map(|homes| &homes.children)
+    }
+
     /// Deletes `worker_id`'s private `CODEX_HOME`, the copy of the
     /// operator's `auth.json` and the worker's Codex threads included, so a
     /// deleted worker leaves no login behind. Call it once the worker's
@@ -265,7 +281,7 @@ impl CodexAdapter {
         let Some(homes) = self.homes.clone() else {
             return Ok(());
         };
-        if tokio::time::timeout(HOME_RELEASE_WAIT, homes.wait_released(worker_id))
+        if tokio::time::timeout(HOME_RELEASE_WAIT, homes.children.wait_released(worker_id))
             .await
             .is_err()
         {

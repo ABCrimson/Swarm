@@ -936,14 +936,14 @@ async fn a_spawn_dropped_mid_handshake_kills_the_child_at_once() {
         pid = recorded_pid(&h) => pid,
     };
     assert_eq!(
-        homes.leases(h.worker_id),
+        homes.children.held(h.worker_id),
         1,
         "the running child holds its home"
     );
 
     let dropped = Instant::now();
     drop(spawn);
-    tokio::time::timeout(WAIT, homes.wait_released(h.worker_id))
+    tokio::time::timeout(WAIT, homes.children.wait_released(h.worker_id))
         .await
         .expect("the abandoned child is reaped and its lease released");
 
@@ -984,13 +984,13 @@ async fn a_spawn_dropped_while_its_child_starts_stops_the_child() {
     let ready =
         std::future::poll_fn(|cx| std::task::Poll::Ready(start.as_mut().poll(cx).is_ready())).await;
     assert!(!ready, "the start waits on the blocking pool");
-    assert_eq!(homes.leases(h.worker_id), 1);
+    assert_eq!(homes.children.held(h.worker_id), 1);
     drop(start);
 
-    tokio::time::timeout(WAIT, homes.wait_released(h.worker_id))
+    tokio::time::timeout(WAIT, homes.children.wait_released(h.worker_id))
         .await
         .expect("the unclaimed child is stopped and its lease released");
-    assert_eq!(homes.leases(h.worker_id), 0);
+    assert_eq!(homes.children.held(h.worker_id), 0);
     // The kill can land before node records anything; if it recorded its
     // pid, that process is gone.
     if let Some(pid) = h
@@ -1004,6 +1004,64 @@ async fn a_spawn_dropped_while_its_child_starts_stops_the_child() {
             "the child {pid} is reaped"
         );
     }
+}
+
+/// An unclaimed child dropped where the runtime is shutting down, whose
+/// blocking pool drops the queued stop unrun, is still killed, and its
+/// lease is released at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
+    let h = Harness::new("handshake_hang.script");
+    let homes = h.adapter.homes.clone().expect("the harness has homes");
+    let argv = [
+        h.adapter.extra_prefix_args.clone(),
+        vec!["app-server".to_owned()],
+    ]
+    .concat();
+    let started = super::process::start_child(
+        homes.clone(),
+        h.worker_id,
+        "node".to_owned(),
+        argv,
+        h.scratch.path().display().to_string(),
+    )
+    .await
+    .expect("the fake starts");
+    let mut started = started;
+    let pid = recorded_pid(&h).await;
+    // Once it has read `initialize` the fake hangs and outlives its stdin,
+    // so only a kill ends it.
+    let stdin = &mut started.0.stdin;
+    std::io::Write::write_all(
+        stdin,
+        b"{\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+    )
+    .and_then(|()| std::io::Write::flush(stdin))
+    .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !h
+        .record()
+        .iter()
+        .any(|entry| entry["method"] == "initialize")
+    {
+        assert!(Instant::now() < deadline, "the fake never read initialize");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let stopping = tokio::runtime::Runtime::new().unwrap();
+    let handle = stopping.handle().clone();
+    stopping.shutdown_background();
+    {
+        let _entered = handle.enter();
+        drop(started);
+    }
+
+    assert_eq!(
+        homes.children.held(h.worker_id),
+        0,
+        "the dropped stop released the lease"
+    );
+    crate::test_support::assert_gone(pid, "the unclaimed child").await;
 }
 
 /// F-08's Windows premise at the adapter: a hung app-server behind npm's

@@ -450,6 +450,7 @@ mod tests {
 
     use super::*;
     use crate::agent::ClaudeCodeAdapter;
+    use crate::agent::child_leases::ChildLeases;
     use crate::commands::test_support::{test_ctx, test_ctx_with_claude, test_ctx_with_codex};
     use crate::commands::worker::{kill_worker, spawn_worker};
     use crate::events::EventSink;
@@ -566,9 +567,19 @@ mod tests {
         provider: &str,
         pid_of: impl Fn(Uuid) -> Option<u32>,
     ) -> (Uuid, u32, JoinHandle<Result<Value, Value>>) {
+        attach_config_until_cli_runs(ctx, json!({"name": "w", "cwd": cwd}), provider, pid_of).await
+    }
+
+    /// [`attach_until_cli_runs`] for a worker spawned from `config`.
+    async fn attach_config_until_cli_runs(
+        ctx: &Ctx,
+        config: Value,
+        provider: &str,
+        pid_of: impl Fn(Uuid) -> Option<u32>,
+    ) -> (Uuid, u32, JoinHandle<Result<Value, Value>>) {
         let spawn = tokio::spawn(agent_spawn(
             ctx.clone(),
-            json!({"config": {"name": "w", "cwd": cwd}, "provider": provider}),
+            json!({"config": config, "provider": provider}),
         ));
         let id = wait_for("the PTY worker", || {
             ctx.registry.list_workers().first().map(|worker| worker.id)
@@ -760,7 +771,10 @@ mod tests {
         kill_within(&ctx, id, CLAUDE_KILL_BOUND).await.unwrap();
 
         assert_cancelled(&ctx, id, spawn.await.unwrap());
-        crate::test_support::assert_gone(pid, "the cancelled attach's claude CLI").await;
+        assert!(
+            !crate::test_support::is_running(pid),
+            "the kill reaps the cancelled attach's claude CLI before it returns"
+        );
         let log = emitted(&ctx, &events).await;
         assert_eq!(
             started_for(&log, id),
@@ -810,6 +824,120 @@ mod tests {
         assert!(killed_at(&log, id).is_some());
     }
 
+    /// Kills an isolated worker of `repo` whose `provider` attach is mid-
+    /// handshake (its CLI running in the worktree, `pid_of` reading its
+    /// pid) while the test holds one more of the worker's child leases,
+    /// standing in for a reap still running. The kill must stop at the
+    /// lease wait with the worktree and the worker still there; once the
+    /// lease drops it finishes inside `bound`, with the CLI reaped and the
+    /// worktree removed (disposition `removed`), and no session started.
+    /// Resolves to the worker id.
+    async fn assert_kill_reaps_abandoned_child_before_worktree_removal(
+        ctx: &Ctx,
+        events: &std::sync::mpsc::Receiver<DomainEvent>,
+        repo: &crate::git::test_support::TempRepo,
+        provider: &str,
+        leases: &ChildLeases,
+        pid_of: impl Fn(Uuid) -> Option<u32>,
+        bound: Duration,
+    ) -> Uuid {
+        ctx.registry.config.write().worktrees_root = Some(repo.base().join("worktrees"));
+        let (id, pid, spawn) = attach_config_until_cli_runs(
+            ctx,
+            json!({"name": "w", "repoRoot": repo.root()}),
+            provider,
+            pid_of,
+        )
+        .await;
+        let worktree = PathBuf::from(ctx.registry.get_worker(&id).unwrap().worktree_path.unwrap());
+        let reaping = leases.lease(id);
+
+        let kill = tokio::spawn(kill_worker(ctx.clone(), json!({"id": id.to_string()})));
+        wait_for("the kill to wait on the worker's children", || {
+            (leases.waiters(id) > 0 || kill.is_finished()).then_some(())
+        })
+        .await;
+        assert!(
+            !kill.is_finished() && worktree.exists() && ctx.registry.get_worker(&id).is_ok(),
+            "the kill removed the worktree while a child of the worker was not yet reaped"
+        );
+        drop(reaping);
+        tokio::time::timeout(bound, kill)
+            .await
+            .expect("the kill finishes once the children are reaped")
+            .unwrap()
+            .unwrap();
+
+        assert!(
+            !crate::test_support::is_running(pid),
+            "the abandoned attach's CLI is reaped before the worktree goes"
+        );
+        assert!(!worktree.exists(), "the worktree is removed");
+        assert_cancelled(ctx, id, spawn.await.unwrap());
+        let log = emitted(ctx, events).await;
+        let removed = log
+            .iter()
+            .find_map(|event| match event {
+                SwarmEvent::WorktreeRemoved(removed) if removed.worker_id == id => Some(removed),
+                _ => None,
+            })
+            .expect("worktree_removed is emitted");
+        assert_eq!(removed.disposition, "removed", "{:?}", removed.reason);
+        assert_eq!(
+            started_for(&log, id),
+            0,
+            "a cancelled attach starts no session"
+        );
+        id
+    }
+
+    /// A kill of an isolated Claude Code worker mid-handshake reaps the
+    /// abandoned CLI before it removes the worktree the CLI runs in.
+    #[tokio::test]
+    async fn test_a_kill_reaps_an_abandoned_claude_code_cli_before_removing_its_worktree() {
+        let repo = crate::git::test_support::TempRepo::new("kill-reap-claude");
+        let (ctx, _dir, events) =
+            test_ctx_with_claude(|sink| fake_claude(sink, "handshake_silent.mjs"));
+        let leases = ctx.claude_adapter.child_leases().clone();
+        let id = assert_kill_reaps_abandoned_child_before_worktree_removal(
+            &ctx,
+            &events,
+            &repo,
+            "claude_code",
+            &leases,
+            claude_pid,
+            CLAUDE_KILL_BOUND,
+        )
+        .await;
+        let _ = std::fs::remove_file(claude_pid_file(id));
+    }
+
+    /// The same for an isolated Codex worker, whose fake app-server
+    /// ignores stdin EOF and never answers `initialize`.
+    #[tokio::test]
+    async fn test_a_kill_reaps_an_abandoned_codex_app_server_before_removing_its_worktree() {
+        let repo = crate::git::test_support::TempRepo::new("kill-reap-codex");
+        let (scratch, _scratch_cleanup) = crate::test_support::temp_dir("codex-record");
+        let record = scratch.join("wire.jsonl");
+        let (ctx, _dir, events) =
+            test_ctx_with_codex(fake_codex_args(&record, "handshake_hang.script"));
+        let leases = ctx
+            .codex_adapter
+            .child_leases()
+            .expect("the test adapter has homes")
+            .clone();
+        assert_kill_reaps_abandoned_child_before_worktree_removal(
+            &ctx,
+            &events,
+            &repo,
+            "codex",
+            &leases,
+            |_| codex_pid(&record),
+            CODEX_KILL_BOUND,
+        )
+        .await;
+    }
+
     /// Two kills during one attach's handshake both resolve inside the
     /// handshake bound: exactly one removes the worker, the other finds it
     /// gone, the CLI is killed, and nothing of the worker stays registered.
@@ -843,7 +971,10 @@ mod tests {
             "the other finds it gone: {results:?}"
         );
         assert_cancelled(&ctx, id, spawn.await.unwrap());
-        crate::test_support::assert_gone(pid, "the cancelled attach's claude CLI").await;
+        assert!(
+            !crate::test_support::is_running(pid),
+            "the kill reaps the cancelled attach's claude CLI before it returns"
+        );
     }
 
     /// While a kill holds a worker closing (its first step), a new attach

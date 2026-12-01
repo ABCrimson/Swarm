@@ -82,7 +82,7 @@ async fn teardown_within(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
 /// closed) and forgets pending approvals. It then closes stdin, gives the
 /// child `grace` to exit, kills its process tree if it still runs, and
 /// reaps it, all on the blocking pool ([`stop_tree`]), releases the
-/// child's [`super::home::HomeLease`], and — only for a session whose start
+/// child's [`crate::agent::child_leases::ChildLease`], and — only for a session whose start
 /// was announced — synthesizes the running turn's settlement (Condition
 /// B) and emits `agent_session_exited`.
 async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {

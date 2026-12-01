@@ -9,11 +9,11 @@ use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use super::Timeouts;
-use super::home::HomeLease;
 use super::process::WriteJob;
 use super::protocol::{Notification, Request, RequestId, RpcError, encode_line};
 
 use crate::agent::adapter::{ExitSummary, PermissionId, TurnId};
+use crate::agent::child_leases::ChildLease;
 use crate::error::AppError;
 use crate::events::{EventSink, SwarmEvent};
 
@@ -146,7 +146,7 @@ pub(super) struct Inner {
     pub(super) child: Option<std::process::Child>,
     /// The child's claim on its private home; taken with the child and
     /// dropped once teardown has reaped it.
-    pub(super) home_lease: Option<HomeLease>,
+    pub(super) home_lease: Option<ChildLease>,
     /// `agent_session_started` was emitted — only then does teardown emit
     /// the settlement and `agent_session_exited`.
     pub(super) announced: bool,
