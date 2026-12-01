@@ -6,8 +6,10 @@
 //! `@anthropic-ai/claude-agent-sdk` 0.3.280's protocol types; the oldest
 //! CLI it drives is `MIN_CLI_VERSION`. The wire types live in `wire`;
 //! the trust-tier mapping, argv, child environment and capabilities in `tier`;
-//! the child process and handshake in `process`; the shared session
-//! state in `state`; teardown in `teardown`; and the reader task's frame
+//! the child process and handshake in `process`; the repository's
+//! `AGENTS.md` and `CLAUDE.md`, appended to the system prompt, in
+//! `instructions`; the shared session state in `state`; teardown in
+//! `teardown`; and the reader task's frame
 //! handlers in `reader`. This file holds the constants, the adapter and
 //! the session. The unit tests
 //! drive a fake CLI (`tests/fixtures/claude_code/fake_claude_cli.mjs`)
@@ -63,7 +65,10 @@
 //! A session loads no settings file (`--setting-sources ""`): its only
 //! settings are inline, and a repo's `.claude/settings.json` contributes
 //! nothing but its `permissions.deny` strings, appended to the tier's
-//! deny list. A spawn refuses a working directory that is not an
+//! deny list. Standard and WriteEnabled sessions also receive the
+//! working directory's `AGENTS.md` and `CLAUDE.md` as the `initialize`
+//! request's `appendSystemPrompt` (`instructions`); Restricted sessions
+//! and the probe receive neither. A spawn refuses a working directory that is not an
 //! absolute, existing directory, and starts the `claude` executable
 //! found in an absolute `PATH` entry, cached from the last probe.
 //! A [`ClaudeCodeTrustTier`] fixes the permission mode, the settings deny
@@ -98,6 +103,7 @@
 //! busy one is killed, and a turn still in flight gets a synthesized
 //! settlement (Condition B, [`AgentSession::shutdown`]).
 
+mod instructions;
 mod process;
 mod reader;
 mod state;
@@ -573,7 +579,7 @@ impl ClaudeCodeAdapter {
                     return unavailable(None, detail);
                 }
             };
-        let answer = tokio::time::timeout(PROBE_TIMEOUT, handshake(&mut process, true)).await;
+        let answer = tokio::time::timeout(PROBE_TIMEOUT, handshake(&mut process, true, None)).await;
         let stderr = process.finish(true).await;
         let (init, version) = match answer {
             Ok(Ok(answer)) => answer,
@@ -640,6 +646,7 @@ impl ClaudeCodeAdapter {
             .clone()
             .unwrap_or_else(|| DEFAULT_MODEL_ALIAS.to_owned());
         let repo_deny = read_repo_deny(cwd).await;
+        let repo_instructions = instructions::load(tier, cwd).await;
         let mut argv = self.prefix_args.clone();
         argv.extend(build_claude_flags(
             spec.worker_id,
@@ -659,8 +666,11 @@ impl ClaudeCodeAdapter {
             .await
             .map_err(|error| AppError::Ai(format!("Failed To Start Claude Code: {error:#}")))?;
 
-        let init = match tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake(&mut process, false))
-            .await
+        let init = match tokio::time::timeout(
+            HANDSHAKE_TIMEOUT,
+            handshake(&mut process, false, repo_instructions.append.as_deref()),
+        )
+        .await
         {
             Ok(Ok((init, _))) => init,
             failed => {
@@ -699,6 +709,7 @@ impl ClaudeCodeAdapter {
         if let Some(pid) = init.pid {
             tracing::debug!(worker_id = %spec.worker_id, pid, "claude code: session handshake complete");
         }
+        repo_instructions.log_delivered(spec.worker_id);
 
         let Process {
             child,

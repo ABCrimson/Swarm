@@ -596,8 +596,16 @@ fn control_success(request_id: &str, response: Value) -> String {
     }))
 }
 
-pub(super) fn initialize_request(request_id: &str) -> String {
-    control_request(request_id, json!({ "subtype": "initialize" }))
+/// Opens a session or a probe. `append_system_prompt` travels as the
+/// request's `appendSystemPrompt`, which 2.1.318 and 2.1.333 declare on
+/// the request's schema and apply in place of `--append-system-prompt`;
+/// `None` leaves the key out.
+pub(super) fn initialize_request(request_id: &str, append_system_prompt: Option<&str>) -> String {
+    let mut request = json!({ "subtype": "initialize" });
+    if let Some(text) = append_system_prompt {
+        request["appendSystemPrompt"] = json!(text);
+    }
+    control_request(request_id, request)
 }
 
 pub(super) fn binary_version_request(request_id: &str) -> String {

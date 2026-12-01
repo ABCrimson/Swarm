@@ -286,17 +286,21 @@ pub(super) enum HandshakeError {
     Exited,
 }
 
-/// Sends `initialize` (and, for the probe, `get_binary_version`) and
-/// reads frames until every answer is in. Pre-turn frames (hook
-/// notices) are skipped: nothing turn-scoped can arrive before the first
-/// user message.
+/// Sends `initialize` (with `append_system_prompt` as its
+/// `appendSystemPrompt`, when given; and, for the probe,
+/// `get_binary_version`) and reads frames until every answer is in.
+/// Pre-turn frames (hook notices) are skipped: nothing turn-scoped can
+/// arrive before the first user message.
 pub(super) async fn handshake(
     process: &mut Process,
     want_version: bool,
+    append_system_prompt: Option<&str>,
 ) -> Result<(InitializeResponse, Option<String>), HandshakeError> {
     let init_id = format!("swarm-initialize-{}", Uuid::new_v4());
     let version_id = format!("swarm-version-{}", Uuid::new_v4());
-    if !process.stdin.send(wire::initialize_request(&init_id))
+    if !process
+        .stdin
+        .send(wire::initialize_request(&init_id, append_system_prompt))
         || (want_version
             && !process
                 .stdin

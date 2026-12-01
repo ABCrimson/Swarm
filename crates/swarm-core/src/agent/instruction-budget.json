@@ -1,0 +1,27 @@
+{
+  "about": "System-prompt bytes each provider CLI receives from the repository's instruction files, measured on this repository. Checked by crates/swarm-core/src/agent/claude_code/instructions/tests.rs: a measured count that differs from the one recorded here fails until this file changes in the same diff. The Swarm MCP slice before 0.16.0 adds its tool-list bytes per provider here.",
+  "providers": {
+    "claude-code": {
+      "about": "SWARM appends <cwd>/AGENTS.md and <cwd>/CLAUDE.md (LF-normalized, BOM dropped, each cut at capBytesPerFile) for Standard and WriteEnabled workers as the initialize request's appendSystemPrompt; Restricted workers and the probe get nothing. framingBytes is the preamble, the section tags and the newlines SWARM adds around the file text.",
+      "channel": "initialize.appendSystemPrompt",
+      "files": ["AGENTS.md", "CLAUDE.md"],
+      "capBytesPerFile": 32768,
+      "readLimitBytes": 1048576,
+      "fileBytes": { "AGENTS.md": 14437, "CLAUDE.md": 11 },
+      "framingBytes": 344,
+      "appendedSystemBytes": 14792
+    },
+    "codex": {
+      "about": "SWARM appends nothing; Codex loads the repository's instructions itself. Read in the codex-cli 0.174.0-alpha.14 binary on 2026-12-01: in each directory from the project root (the nearest ancestor holding a project_root_markers entry, default .git) down to the working directory it reads AGENTS.override.md, else AGENTS.md (project_doc_fallback_filenames defaults to []), and the files together are cut at project_doc_max_bytes (default 32768). repoAgentsMdRawBytes is this repository's AGENTS.md as checked out, raw bytes; .gitattributes keeps it LF on every OS, so it equals the LF-normalized count.",
+      "appendedSystemBytes": 0,
+      "loadsItself": {
+        "files": ["AGENTS.override.md", "AGENTS.md"],
+        "from": "project root down to the working directory",
+        "capSetting": "project_doc_max_bytes",
+        "capBytes": 32768,
+        "capScope": "all project files together"
+      },
+      "repoAgentsMdRawBytes": 14437
+    }
+  }
+}
