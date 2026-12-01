@@ -1,7 +1,6 @@
 //! Per-session state shared by the session's methods and its reader task.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -16,7 +15,7 @@ use super::{ClaudeCodeSession, SHUTDOWN_GRACE};
 #[cfg(doc)]
 use crate::agent::adapter::AgentSession;
 
-use super::process::StdinWriter;
+use super::process::{LeasedChild, StdinWriter};
 use super::wire::ControlResponse;
 use crate::agent::adapter::{ExitSummary, PermissionId, SessionKey, TurnId};
 use crate::events::EventSink;
@@ -98,8 +97,8 @@ pub(super) struct Inner {
     pub(super) asks: HashMap<PermissionId, PendingAsk>,
     /// Host-initiated control requests awaiting their `control_response`.
     pub(super) control_waiters: HashMap<String, oneshot::Sender<ControlResponse>>,
-    /// The child. Taken exactly once, by teardown.
-    pub(super) child: Option<Child>,
+    /// The child and its lease. Taken exactly once, by teardown.
+    pub(super) child: Option<LeasedChild>,
     /// Set by teardown in the same critical section that takes `turn`
     /// and `child`: `send_turn` checks it under the same lock, so no turn
     /// can be accepted once teardown has claimed the session.

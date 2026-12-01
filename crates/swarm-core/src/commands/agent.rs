@@ -13,10 +13,12 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::agent::registry::AttachPermit;
 use crate::agent::{
     AgentAdapter, AgentSession, AgentSpawnSpec, AgentTurnRequest, MAX_AGENT_CONCURRENCY,
     MIN_AGENT_CONCURRENCY, PermissionDecision, ProviderId, TurnInput, TurnPriority,
 };
+use crate::error::AppError;
 use crate::events::{AgentTurnStartedPayload, Provenance, SwarmEvent};
 use crate::worker::handle::WorkerConfig;
 use crate::worker::lifecycle;
@@ -159,10 +161,15 @@ pub async fn agent_spawn(ctx: Ctx, args: Value) -> Result<Value, Value> {
 /// and resolves to the worker id. The session runs in the worker's
 /// worktree when it has one, else in `fallback_cwd`.
 ///
-/// The whole attach holds an [`crate::agent::registry::AttachPermit`],
-/// so a `kill_worker` racing it waits until this attach has registered
-/// its session (which the kill then stops) or has stopped the session
-/// itself; a kill never returns with this attach's provider still alive.
+/// The whole attach holds an [`AttachPermit`], so a `kill_worker` racing
+/// it waits until this attach has ended, and the handshake runs under
+/// [`AttachPermit::unless_closing`], so that kill does not wait it out:
+/// the moment the kill marks the worker closing, the adapter's `spawn`
+/// future is dropped, which kills the CLI it started, and the attach
+/// fails as closing. A handshake that finished first leaves a session
+/// that this attach either registers (the kill then stops it) or, when
+/// the kill already began, stops itself before the permit lets the kill
+/// go on. A kill never returns with this attach's provider still running.
 async fn attach_session(
     ctx: &Ctx,
     worker_id: Uuid,
@@ -190,11 +197,34 @@ async fn attach_session(
         permission_mode: trust_tier,
     };
 
-    let Some(spawned) = with_adapter!(ctx, provider, |adapter| adapter.spawn(spec).await) else {
+    let Some(spawned) = with_adapter!(ctx, provider, |adapter| {
+        permit.unless_closing(adapter.spawn(spec)).await
+    }) else {
         return Err(agent_spawn_error(
             Some(worker_id.to_string()),
             no_adapter(provider),
         ));
+    };
+    register_attached(ctx, &permit, worker_id, spawned).await
+}
+
+/// The rest of [`attach_session`] once its handshake has ended:
+/// `spawned` is the adapter's result, or [`AppError::WorkerClosing`] when
+/// a kill abandoned the handshake. Registers the session, or stops one
+/// that a kill no longer lets register, while `permit` still holds that
+/// kill back.
+async fn register_attached(
+    ctx: &Ctx,
+    permit: &AttachPermit,
+    worker_id: Uuid,
+    spawned: Result<Result<Box<dyn AgentSession>, AppError>, AppError>,
+) -> Result<Value, Value> {
+    let spawned = match spawned {
+        Ok(spawned) => spawned,
+        Err(closing) => {
+            tracing::info!(%worker_id, "agent_spawn: a kill abandoned the session's handshake");
+            return Err(agent_spawn_error(None, closing.to_string()));
+        }
     };
     match spawned {
         Ok(session) => {
@@ -410,7 +440,9 @@ async fn apply_agent_concurrency(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::assert_matches;
+    use std::mem::DropGuard;
+    use std::path::{Path, PathBuf};
     use std::time::Instant;
 
     use serde_json::json;
@@ -418,9 +450,9 @@ mod tests {
 
     use super::*;
     use crate::agent::ClaudeCodeAdapter;
-    use crate::commands::test_support::{test_ctx, test_ctx_with_claude};
+    use crate::agent::child_leases::ChildLeases;
+    use crate::commands::test_support::{test_ctx, test_ctx_with_claude, test_ctx_with_codex};
     use crate::commands::worker::{kill_worker, spawn_worker};
-    use crate::error::AppError;
     use crate::events::EventSink;
     use crate::orchestration::DomainEvent;
 
@@ -476,51 +508,134 @@ mod tests {
         (id, spawn)
     }
 
-    /// Starts `kill_worker` for `id` and waits, polling every 10 ms, until
-    /// it is underway: until the worker is closing, or the kill has
-    /// already returned. Resolves to the running kill and whether the
-    /// closing was observed; fails after 10 s. The probe queues nothing.
-    async fn start_kill(ctx: &Ctx, id: Uuid) -> (JoinHandle<Result<Value, Value>>, bool) {
-        let kill = tokio::spawn(kill_worker(ctx.clone(), json!({"id": id.to_string()})));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            if ctx.agent_session_registry.is_closing(&id) {
-                return (kill, true);
-            }
-            if kill.is_finished() {
-                return (kill, false);
-            }
-            assert!(
-                Instant::now() < deadline,
-                "timed out waiting for the kill to begin"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    /// How long a kill during a Claude Code handshake may take: under the
+    /// adapter's 5 s test handshake bound, so a kill that waits the
+    /// handshake out fails it.
+    const CLAUDE_KILL_BOUND: Duration = Duration::from_secs(4);
+    /// How long a kill during a Codex handshake may take: a third of the
+    /// adapter's 30 s production handshake bound, which the fake keeps.
+    const CODEX_KILL_BOUND: Duration = Duration::from_secs(10);
+
+    /// The pid file `handshake_silent.mjs` writes at start; the adapter
+    /// passes the worker id as `--session-id`, which names it.
+    fn claude_pid_file(worker_id: Uuid) -> PathBuf {
+        std::env::temp_dir().join(format!("swarm-fake-claude-{worker_id}.pid"))
     }
 
-    /// Starts `agent_spawn` in `cwd`, waits until the fake CLI holds its
-    /// `initialize` reply, starts killing the worker, waits until the
-    /// worker is closing (the kill waits for the held attach), releases
-    /// the reply, then awaits both. Resolves to the killed worker's id,
-    /// `agent_spawn`'s result, and every event emitted by the time
-    /// `kill_worker` returned. Asserts that by then no session is
-    /// registered.
-    async fn kill_during_attach(
+    /// The Claude Code fake's pid for `worker_id`, once its pid file is
+    /// written.
+    fn claude_pid(worker_id: Uuid) -> Option<u32> {
+        std::fs::read_to_string(claude_pid_file(worker_id))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    /// The `node <fake app-server> --script <script> --record <record>`
+    /// arguments for [`test_ctx_with_codex`].
+    fn fake_codex_args(record: &Path, script: &str) -> Vec<String> {
+        let fixture =
+            |name: &str| format!("{}/tests/fixtures/codex/{name}", env!("CARGO_MANIFEST_DIR"));
+        vec![
+            fixture("fake_codex_app_server.mjs"),
+            "--script".to_owned(),
+            fixture(script),
+            "--record".to_owned(),
+            record.display().to_string(),
+        ]
+    }
+
+    /// The Codex fake's pid, from the `{"fake":"started"}` entry it
+    /// records at start.
+    fn codex_pid(record: &Path) -> Option<u32> {
+        std::fs::read_to_string(record)
+            .ok()?
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|entry| entry["fake"] == "started")
+            .and_then(|entry| entry["pid"].as_u64())
+            .and_then(|pid| u32::try_from(pid).ok())
+    }
+
+    /// Starts `agent_spawn` for `provider` in `cwd` and waits until
+    /// `pid_of` reads the pid of the CLI it started for the new worker.
+    /// Resolves to the worker id, that pid and the running `agent_spawn`.
+    async fn attach_until_cli_runs(
         ctx: &Ctx,
         cwd: &Path,
-        events: &std::sync::mpsc::Receiver<DomainEvent>,
-    ) -> (Uuid, Result<Value, Value>, Vec<SwarmEvent>) {
-        let (id, spawn) = attach_held(ctx, cwd).await;
-        let (kill, closing) = start_kill(ctx, id).await;
-        assert!(closing, "the kill must wait for the held attach");
-        std::fs::write(cwd.join(RELEASE_MARKER), "").unwrap();
-        kill.await.unwrap().unwrap();
-        assert!(
-            ctx.agent_session_registry.get(&id).is_err(),
-            "no session may be registered once kill_worker returns"
+        provider: &str,
+        pid_of: impl Fn(Uuid) -> Option<u32>,
+    ) -> (Uuid, u32, JoinHandle<Result<Value, Value>>) {
+        attach_config_until_cli_runs(ctx, json!({"name": "w", "cwd": cwd}), provider, pid_of).await
+    }
+
+    /// [`attach_until_cli_runs`] for a worker spawned from `config`.
+    async fn attach_config_until_cli_runs(
+        ctx: &Ctx,
+        config: Value,
+        provider: &str,
+        pid_of: impl Fn(Uuid) -> Option<u32>,
+    ) -> (Uuid, u32, JoinHandle<Result<Value, Value>>) {
+        let spawn = tokio::spawn(agent_spawn(
+            ctx.clone(),
+            json!({"config": config, "provider": provider}),
+        ));
+        let id = wait_for("the PTY worker", || {
+            ctx.registry.list_workers().first().map(|worker| worker.id)
+        })
+        .await;
+        let pid = wait_for("the CLI's pid", || pid_of(id)).await;
+        (id, pid, spawn)
+    }
+
+    /// Kills `id` and fails unless the kill resolves within `bound`.
+    async fn kill_within(ctx: &Ctx, id: Uuid, bound: Duration) -> Result<Value, Value> {
+        tokio::time::timeout(
+            bound,
+            kill_worker(ctx.clone(), json!({"id": id.to_string()})),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the kill waited on the attach's handshake for {bound:?}"))
+    }
+
+    /// Asserts that `agent_spawn` reports the cancelled attach in its
+    /// existing shape (no surviving worker, the closing refusal) and that
+    /// nothing of `id` stays registered: no worker, no session, no
+    /// closing mark, no attach permit.
+    fn assert_cancelled(ctx: &Ctx, id: Uuid, spawned: Result<Value, Value>) {
+        let err = spawned.unwrap_err();
+        assert_eq!(err["workerId"], Value::Null, "{err}");
+        assert_eq!(
+            err["message"],
+            AppError::WorkerClosing { id: id.to_string() }.to_string()
         );
-        let at_kill = emitted(ctx, events).await;
-        (id, spawn.await.unwrap(), at_kill)
+        assert_registry_clean(ctx, id);
+    }
+
+    /// Nothing of `id` stays registered: no worker, no session, no
+    /// closing mark, no attach permit or session stop (no fence at all).
+    fn assert_registry_clean(ctx: &Ctx, id: Uuid) {
+        assert!(ctx.registry.get_worker(&id).is_err(), "the worker is gone");
+        assert!(!ctx.agent_session_registry.is_closing(&id));
+        assert!(
+            !ctx.agent_session_registry.is_fenced(&id),
+            "no closing mark, attach permit or session stop is left"
+        );
+        assert_matches!(
+            ctx.agent_session_registry.get(&id).err(),
+            Some(AppError::WorkerNotFound { .. }),
+            "no session is registered"
+        );
+    }
+
+    /// How many `agent_session_started` events `log` holds for `worker_id`.
+    fn started_for(log: &[SwarmEvent], worker_id: Uuid) -> usize {
+        log.iter()
+            .filter(|event| {
+                matches!(event, SwarmEvent::AgentSessionStarted(started) if started.worker_id == worker_id)
+            })
+            .count()
     }
 
     /// Every envelope the engine has emitted so far.
@@ -638,68 +753,252 @@ mod tests {
         )
     }
 
-    /// A kill while the session's handshake is in flight waits for it;
-    /// the attach then finds the worker closing, stops its own session
-    /// before the kill goes on, and reports no surviving worker.
+    /// A kill during a Claude Code handshake that never answers cancels
+    /// the attach instead of waiting it out: the kill resolves inside the
+    /// handshake bound, the CLI is killed, no session ever starts, and
+    /// nothing of the worker stays registered.
     #[tokio::test]
-    async fn test_agent_spawn_shuts_down_a_session_whose_worker_is_killed_during_attach() {
+    async fn test_a_kill_cancels_a_claude_code_attach_mid_handshake() {
         let (ctx, dir, events) =
-            test_ctx_with_claude(|sink| fake_claude(sink, "handshake_held.mjs"));
+            test_ctx_with_claude(|sink| fake_claude(sink, "handshake_silent.mjs"));
         let cwd = dir.join("cwd");
         std::fs::create_dir_all(&cwd).unwrap();
+        let (id, pid, spawn) = attach_until_cli_runs(&ctx, &cwd, "claude_code", claude_pid).await;
+        let _pid_file = DropGuard::new(claude_pid_file(id), |file| {
+            let _ = std::fs::remove_file(file);
+        });
 
-        let (id, result, at_kill) = kill_during_attach(&ctx, &cwd, &events).await;
+        kill_within(&ctx, id, CLAUDE_KILL_BOUND).await.unwrap();
 
-        let err = result.unwrap_err();
-        assert_eq!(err["workerId"], Value::Null, "{err}");
-        assert!(ctx.agent_session_registry.get(&id).is_err());
+        assert_cancelled(&ctx, id, spawn.await.unwrap());
         assert!(
-            at_kill.iter().any(|event| matches!(
-                event,
-                SwarmEvent::AgentSessionExited(exited) if exited.worker_id == id
-            )),
-            "the attached session must have been shut down before kill_worker returned"
+            !crate::test_support::is_running(pid),
+            "the kill reaps the cancelled attach's claude CLI before it returns"
         );
-        let (exited, killed) = (exited_at(&at_kill, id), killed_at(&at_kill, id));
-        assert!(
-            exited.is_some() && exited < killed,
-            "the session must exit before the worker is killed: exited at {exited:?}, killed at {killed:?}"
+        let log = emitted(&ctx, &events).await;
+        assert_eq!(
+            started_for(&log, id),
+            0,
+            "a cancelled attach starts no session"
         );
+        assert_eq!(exited_at(&log, id), None, "nor tears one down");
+        assert!(killed_at(&log, id).is_some());
     }
 
-    /// A kill during the handshake followed by a failed handshake reports
-    /// no surviving worker, never a worker usable as a plain terminal.
+    /// The same for Codex, whose fake app-server ignores stdin EOF and
+    /// never answers `initialize`: the kill resolves inside the 30 s
+    /// handshake bound, the app-server is reaped before the worker's
+    /// private home is deleted, and no session ever starts.
     #[tokio::test]
-    async fn test_agent_spawn_reports_no_worker_when_attach_fails_after_a_kill() {
+    async fn test_a_kill_cancels_a_codex_attach_mid_handshake() {
+        let (scratch, _scratch_cleanup) = crate::test_support::temp_dir("codex-record");
+        let record = scratch.join("wire.jsonl");
         let (ctx, dir, events) =
-            test_ctx_with_claude(|sink| fake_claude(sink, "handshake_held_then_refused.mjs"));
+            test_ctx_with_codex(fake_codex_args(&record, "handshake_hang.script"));
         let cwd = dir.join("cwd");
         std::fs::create_dir_all(&cwd).unwrap();
+        let (id, pid, spawn) =
+            attach_until_cli_runs(&ctx, &cwd, "codex", |_| codex_pid(&record)).await;
+        let home = ctx
+            .paths
+            .data_dir
+            .join(crate::agent::codex::home::HOMES_DIR)
+            .join(id.to_string());
+        assert!(home.exists(), "the attach prepared the worker's home");
 
-        let (id, result, at_kill) = kill_during_attach(&ctx, &cwd, &events).await;
+        kill_within(&ctx, id, CODEX_KILL_BOUND).await.unwrap();
 
-        let err = result.unwrap_err();
-        assert_eq!(err["workerId"], Value::Null, "{err}");
-        assert!(ctx.agent_session_registry.get(&id).is_err());
         assert!(
-            killed_at(&at_kill, id).is_some(),
-            "the kill completed before kill_worker returned"
+            !crate::test_support::is_running(pid),
+            "the app-server is reaped before the kill deletes its home"
         );
+        assert!(!home.exists(), "the killed worker's home is deleted");
+        assert_cancelled(&ctx, id, spawn.await.unwrap());
+        let log = emitted(&ctx, &events).await;
+        assert_eq!(
+            started_for(&log, id),
+            0,
+            "a cancelled attach starts no session"
+        );
+        assert_eq!(exited_at(&log, id), None, "nor tears one down");
+        assert!(killed_at(&log, id).is_some());
     }
 
-    /// While a kill drains an attach still in its handshake, the worker
-    /// refuses a second attach and a new turn as closing, and the first
-    /// attach ends with no surviving worker or session.
+    /// Kills an isolated worker of `repo` whose `provider` attach is mid-
+    /// handshake (its CLI running in the worktree, `pid_of` reading its
+    /// pid) while the test holds one more of the worker's child leases,
+    /// standing in for a reap still running. The kill must stop at the
+    /// lease wait with the worktree and the worker still there; once the
+    /// lease drops it finishes inside `bound`, with the CLI reaped and the
+    /// worktree removed (disposition `removed`), and no session started.
+    /// Resolves to the worker id.
+    async fn assert_kill_reaps_abandoned_child_before_worktree_removal(
+        ctx: &Ctx,
+        events: &std::sync::mpsc::Receiver<DomainEvent>,
+        repo: &crate::git::test_support::TempRepo,
+        provider: &str,
+        leases: &ChildLeases,
+        pid_of: impl Fn(Uuid) -> Option<u32>,
+        bound: Duration,
+    ) -> Uuid {
+        ctx.registry.config.write().worktrees_root = Some(repo.base().join("worktrees"));
+        let (id, pid, spawn) = attach_config_until_cli_runs(
+            ctx,
+            json!({"name": "w", "repoRoot": repo.root()}),
+            provider,
+            pid_of,
+        )
+        .await;
+        let worktree = PathBuf::from(ctx.registry.get_worker(&id).unwrap().worktree_path.unwrap());
+        assert_eq!(
+            leases.held(id),
+            1,
+            "the running CLI holds the worker's lease"
+        );
+        let reaping = leases.lease(id);
+
+        let kill = tokio::spawn(kill_worker(ctx.clone(), json!({"id": id.to_string()})));
+        wait_for("the kill to wait on the worker's children", || {
+            (leases.waiters(id) > 0 || kill.is_finished()).then_some(())
+        })
+        .await;
+        assert!(
+            !kill.is_finished() && worktree.exists() && ctx.registry.get_worker(&id).is_ok(),
+            "the kill removed the worktree while a child of the worker was not yet reaped"
+        );
+        drop(reaping);
+        tokio::time::timeout(bound, kill)
+            .await
+            .expect("the kill finishes once the children are reaped")
+            .unwrap()
+            .unwrap();
+
+        assert!(
+            !crate::test_support::is_running(pid),
+            "the abandoned attach's CLI is reaped before the worktree goes"
+        );
+        assert!(!worktree.exists(), "the worktree is removed");
+        assert_cancelled(ctx, id, spawn.await.unwrap());
+        let log = emitted(ctx, events).await;
+        let removed = log
+            .iter()
+            .find_map(|event| match event {
+                SwarmEvent::WorktreeRemoved(removed) if removed.worker_id == id => Some(removed),
+                _ => None,
+            })
+            .expect("worktree_removed is emitted");
+        assert_eq!(removed.disposition, "removed", "{:?}", removed.reason);
+        assert_eq!(
+            started_for(&log, id),
+            0,
+            "a cancelled attach starts no session"
+        );
+        id
+    }
+
+    /// A kill of an isolated Claude Code worker mid-handshake reaps the
+    /// abandoned CLI before it removes the worktree the CLI runs in.
     #[tokio::test]
-    async fn test_attach_and_turn_admission_are_refused_while_the_worker_is_closing() {
+    async fn test_a_kill_reaps_an_abandoned_claude_code_cli_before_removing_its_worktree() {
+        let repo = crate::git::test_support::TempRepo::new("kill-reap-claude");
+        let (ctx, _dir, events) =
+            test_ctx_with_claude(|sink| fake_claude(sink, "handshake_silent.mjs"));
+        let leases = ctx.claude_adapter.child_leases().clone();
+        let id = assert_kill_reaps_abandoned_child_before_worktree_removal(
+            &ctx,
+            &events,
+            &repo,
+            "claude_code",
+            &leases,
+            claude_pid,
+            CLAUDE_KILL_BOUND,
+        )
+        .await;
+        let _ = std::fs::remove_file(claude_pid_file(id));
+    }
+
+    /// The same for an isolated Codex worker, whose fake app-server
+    /// ignores stdin EOF and never answers `initialize`.
+    #[tokio::test]
+    async fn test_a_kill_reaps_an_abandoned_codex_app_server_before_removing_its_worktree() {
+        let repo = crate::git::test_support::TempRepo::new("kill-reap-codex");
+        let (scratch, _scratch_cleanup) = crate::test_support::temp_dir("codex-record");
+        let record = scratch.join("wire.jsonl");
+        let (ctx, _dir, events) =
+            test_ctx_with_codex(fake_codex_args(&record, "handshake_hang.script"));
+        let leases = ctx
+            .codex_adapter
+            .child_leases()
+            .expect("the test adapter has homes")
+            .clone();
+        assert_kill_reaps_abandoned_child_before_worktree_removal(
+            &ctx,
+            &events,
+            &repo,
+            "codex",
+            &leases,
+            |_| codex_pid(&record),
+            CODEX_KILL_BOUND,
+        )
+        .await;
+    }
+
+    /// Two kills during one attach's handshake both resolve inside the
+    /// handshake bound: exactly one removes the worker, the other finds it
+    /// gone, the CLI is killed, and nothing of the worker stays registered.
+    #[tokio::test]
+    async fn test_two_kills_during_an_attach_both_resolve_and_leave_the_registry_clean() {
         let (ctx, dir, _events) =
-            test_ctx_with_claude(|sink| fake_claude(sink, "handshake_held.mjs"));
+            test_ctx_with_claude(|sink| fake_claude(sink, "handshake_silent.mjs"));
         let cwd = dir.join("cwd");
         std::fs::create_dir_all(&cwd).unwrap();
-        let (id, spawn) = attach_held(&ctx, &cwd).await;
+        let (id, pid, spawn) = attach_until_cli_runs(&ctx, &cwd, "claude_code", claude_pid).await;
+        let _pid_file = DropGuard::new(claude_pid_file(id), |file| {
+            let _ = std::fs::remove_file(file);
+        });
 
-        let (kill, closing_seen) = start_kill(&ctx, id).await;
-        assert!(closing_seen, "the kill must hold the worker closing");
+        let results = tokio::join!(
+            kill_within(&ctx, id, CLAUDE_KILL_BOUND),
+            kill_within(&ctx, id, CLAUDE_KILL_BOUND)
+        );
+
+        let results = [results.0, results.1];
+        let not_found = Value::String(AppError::WorkerNotFound { id: id.to_string() }.to_string());
+        assert_eq!(
+            results.iter().filter(|result| result.is_ok()).count(),
+            1,
+            "exactly one kill removes the worker: {results:?}"
+        );
+        assert!(
+            results
+                .iter()
+                .any(|result| result.as_ref().err() == Some(&not_found)),
+            "the other finds it gone: {results:?}"
+        );
+        assert_cancelled(&ctx, id, spawn.await.unwrap());
+        assert!(
+            !crate::test_support::is_running(pid),
+            "the kill reaps the cancelled attach's claude CLI before it returns"
+        );
+    }
+
+    /// While a kill holds a worker closing (its first step), a new attach
+    /// is refused before its CLI starts, and a new turn is refused too.
+    #[tokio::test]
+    async fn test_an_attach_on_a_closing_worker_is_refused_before_its_cli_starts() {
+        let (ctx, dir, events) =
+            test_ctx_with_claude(|sink| fake_claude(sink, "handshake_silent.mjs"));
+        let cwd = dir.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let id = spawn_worker(ctx.clone(), json!({"config": {"name": "w", "cwd": &cwd}}))
+            .await
+            .unwrap();
+        let id: Uuid = id.as_str().unwrap().parse().unwrap();
+        let _pid_file = DropGuard::new(claude_pid_file(id), |file| {
+            let _ = std::fs::remove_file(file);
+        });
+
+        let closing_guard = ctx.agent_session_registry.begin_close(id).await;
         let closing = AppError::WorkerClosing { id: id.to_string() }.to_string();
         let turn = agent_send_turn(
             ctx.clone(),
@@ -720,45 +1019,242 @@ mod tests {
         .unwrap_err();
         assert_eq!(attach["workerId"], Value::Null, "{attach}");
         assert_eq!(attach["message"], closing);
+        assert!(!claude_pid_file(id).exists(), "the CLI must not start");
 
-        std::fs::write(cwd.join(RELEASE_MARKER), "").unwrap();
-        kill.await.unwrap().unwrap();
-        let err = spawn.await.unwrap().unwrap_err();
-        assert_eq!(err["workerId"], Value::Null, "{err}");
-        assert!(ctx.agent_session_registry.get(&id).is_err());
-        assert!(ctx.registry.get_worker(&id).is_err());
+        drop(closing_guard);
+        kill_worker(ctx.clone(), json!({"id": id.to_string()}))
+            .await
+            .unwrap();
+        assert_registry_clean(&ctx, id);
+        assert_eq!(started_for(&emitted(&ctx, &events).await, id), 0);
     }
 
-    /// `kill_worker` returns only after an attach racing it has ended:
-    /// once it returns no session is registered, and the attaching
-    /// session's `agent_session_exited` already precedes `worker_killed`.
-    /// The handshake is released only once the kill is underway, so a
-    /// kill that does not wait for it returns first.
+    /// A worker whose attach a closing cancelled takes a new attach once
+    /// the closing ends. No command re-attaches an existing worker
+    /// (`agent_spawn` attaches only the worker it just created, and no
+    /// command passes `resume`), so this drives `attach_session` directly,
+    /// as a kill abandoned after its closing step would leave the worker.
+    /// Only the second attach starts a session.
     #[tokio::test]
-    async fn test_kill_worker_returns_only_after_an_attaching_session_has_exited() {
+    async fn test_a_worker_attaches_again_after_a_closing_cancelled_its_attach() {
         let (ctx, dir, events) =
             test_ctx_with_claude(|sink| fake_claude(sink, "handshake_held.mjs"));
         let cwd = dir.join("cwd");
         std::fs::create_dir_all(&cwd).unwrap();
         let (id, spawn) = attach_held(&ctx, &cwd).await;
 
-        let (kill, _closing_seen) = start_kill(&ctx, id).await;
+        let closing = tokio::time::timeout(
+            CLAUDE_KILL_BOUND,
+            ctx.agent_session_registry.begin_close(id),
+        )
+        .await
+        .expect("the closing cancels the held attach instead of waiting it out");
+        let err = spawn.await.unwrap().unwrap_err();
+        assert_eq!(
+            err["message"],
+            AppError::WorkerClosing { id: id.to_string() }.to_string()
+        );
+        drop(closing);
+        assert!(!ctx.agent_session_registry.is_closing(&id));
+
+        // The next CLI answers `initialize` at once.
         std::fs::write(cwd.join(RELEASE_MARKER), "").unwrap();
+        let attached = attach_session(
+            &ctx,
+            id,
+            cwd.display().to_string(),
+            ProviderId::ClaudeCode,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(attached, json!(id.to_string()));
+        assert!(ctx.agent_session_registry.get(&id).is_ok());
+
+        kill_worker(ctx.clone(), json!({"id": id.to_string()}))
+            .await
+            .unwrap();
+        assert_registry_clean(&ctx, id);
+        let log = emitted(&ctx, &events).await;
+        assert_eq!(started_for(&log, id), 1, "only the second attach starts");
+        let (exited, killed) = (exited_at(&log, id), killed_at(&log, id));
+        assert!(
+            exited.is_some() && exited < killed,
+            "the session exits before the worker is killed: exited at {exited:?}, killed at {killed:?}"
+        );
+    }
+
+    /// A provider session standing in for an adapter's: its creator emits
+    /// `agent_session_started` as an adapter's `spawn` does, and each
+    /// `shutdown` emits `agent_session_exited` and waits for its seq.
+    struct AnnouncedSession {
+        key: crate::agent::SessionKey,
+        worker_id: Uuid,
+        sink: EventSink,
+        shutdowns: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl AgentSession for AnnouncedSession {
+        fn session_key(&self) -> &crate::agent::SessionKey {
+            &self.key
+        }
+        fn send_turn(
+            &self,
+            _turn: TurnInput,
+        ) -> crate::agent::BoxFuture<'_, Result<crate::agent::TurnId, AppError>> {
+            Box::pin(async { Ok("t".to_owned()) })
+        }
+        fn await_turn_completion(
+            &self,
+            _turn: crate::agent::TurnId,
+        ) -> crate::agent::BoxFuture<'_, Result<(), AppError>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn cancel(
+            &self,
+            _turn: crate::agent::TurnId,
+        ) -> crate::agent::BoxFuture<'_, Result<(), AppError>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn respond_permission(
+            &self,
+            _req: crate::agent::PermissionId,
+            _decision: PermissionDecision,
+        ) -> crate::agent::BoxFuture<'_, Result<(), AppError>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn shutdown(
+            &self,
+        ) -> crate::agent::BoxFuture<'_, Result<crate::agent::ExitSummary, AppError>> {
+            self.shutdowns
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let persisted = self.sink.emit_awaiting_seq(
+                SwarmEvent::AgentSessionExited(crate::events::AgentSessionExitedPayload {
+                    worker_id: self.worker_id,
+                    exit_code: Some(0),
+                    signal: None,
+                }),
+                Provenance::default(),
+            );
+            Box::pin(async move {
+                let _ = persisted.await;
+                Ok(crate::agent::ExitSummary {
+                    exit_code: Some(0),
+                    signal: None,
+                })
+            })
+        }
+    }
+
+    /// A handshake that finishes in the same poll in which it sees the
+    /// kill begin wins the race: the attach gets its session, cannot
+    /// register it, and stops it before the kill goes on. The log holds
+    /// exactly one `agent_session_started` and one `agent_session_exited`
+    /// for the worker, the exit before `worker_killed`, and nothing of the
+    /// worker stays registered.
+    #[tokio::test]
+    async fn test_a_session_whose_handshake_finishes_as_the_kill_begins_is_stopped_once() {
+        let (ctx, dir, events) = test_ctx();
+        let cwd = dir.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let id = spawn_worker(ctx.clone(), json!({"config": {"name": "w", "cwd": &cwd}}))
+            .await
+            .unwrap();
+        let id: Uuid = id.as_str().unwrap().parse().unwrap();
+        let shutdowns = std::sync::Arc::default();
+        let permit = ctx.agent_session_registry.begin_attach(id).unwrap();
+
+        let (spawned, kill) = permit
+            .unless_closing(async {
+                let kill = tokio::spawn(kill_worker(ctx.clone(), json!({"id": id.to_string()})));
+                while !ctx.agent_session_registry.is_closing(&id) {
+                    tokio::task::yield_now().await;
+                }
+                ctx.sink.emit(SwarmEvent::AgentSessionStarted(
+                    crate::events::AgentSessionStartedPayload {
+                        worker_id: id,
+                        provider: ProviderId::Codex,
+                        session_key: "same-instant".to_owned(),
+                        model: "m".to_owned(),
+                        cwd: cwd.display().to_string(),
+                        capabilities: ctx.codex_adapter.capabilities(),
+                    },
+                ));
+                let session: Box<dyn AgentSession> = Box::new(AnnouncedSession {
+                    key: "same-instant".to_owned(),
+                    worker_id: id,
+                    sink: ctx.sink.clone(),
+                    shutdowns: std::sync::Arc::clone(&shutdowns),
+                });
+                (Ok(session), kill)
+            })
+            .await
+            .expect("the finished handshake wins over the closing");
+        let attached = register_attached(&ctx, &permit, id, Ok(spawned)).await;
+        assert!(!kill.is_finished(), "the permit holds the kill back");
+        drop(permit);
         kill.await.unwrap().unwrap();
 
+        assert_cancelled(&ctx, id, attached);
+        assert_eq!(shutdowns.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let log = emitted(&ctx, &events).await;
+        assert_eq!(started_for(&log, id), 1);
+        let exits = log
+            .iter()
+            .filter(|event| {
+                matches!(event, SwarmEvent::AgentSessionExited(exited) if exited.worker_id == id)
+            })
+            .count();
+        assert_eq!(exits, 1, "one teardown for the one session");
+        let (exited, killed) = (exited_at(&log, id), killed_at(&log, id));
         assert!(
-            ctx.agent_session_registry.get(&id).is_err(),
-            "no session may be registered once kill_worker returns"
+            exited.is_some() && exited < killed,
+            "the session exits before the worker is killed: exited at {exited:?}, killed at {killed:?}"
         );
-        let at_kill = emitted(&ctx, &events).await;
-        let (exited, killed) = (exited_at(&at_kill, id), killed_at(&at_kill, id));
+    }
+
+    /// A Codex session that attached before the kill began is stopped by
+    /// the kill: one `agent_session_started`, its `agent_session_exited`
+    /// before `worker_killed`, the app-server reaped and the home deleted.
+    #[tokio::test]
+    async fn test_a_kill_stops_a_codex_session_that_attached_before_it() {
+        let (scratch, _scratch_cleanup) = crate::test_support::temp_dir("codex-record");
+        let record = scratch.join("wire.jsonl");
+        let (ctx, dir, events) = test_ctx_with_codex(fake_codex_args(&record, "handshake.script"));
+        let cwd = dir.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let id = agent_spawn(
+            ctx.clone(),
+            json!({"config": {"name": "w", "cwd": &cwd}, "provider": "codex"}),
+        )
+        .await
+        .unwrap();
+        let id: Uuid = id.as_str().unwrap().parse().unwrap();
+        let pid = codex_pid(&record).expect("the fake records its pid at start");
+        let home = ctx
+            .paths
+            .data_dir
+            .join(crate::agent::codex::home::HOMES_DIR)
+            .join(id.to_string());
+
+        kill_worker(ctx.clone(), json!({"id": id.to_string()}))
+            .await
+            .unwrap();
+
         assert!(
-            exited.is_some() && killed.is_some() && exited < killed,
-            "the session must exit before the worker is killed: exited at {exited:?}, killed at {killed:?}"
+            !crate::test_support::is_running(pid),
+            "the app-server is reaped"
         );
-        let err = spawn.await.unwrap().unwrap_err();
-        assert_eq!(err["workerId"], Value::Null, "{err}");
-        assert!(ctx.agent_session_registry.get(&id).is_err());
+        assert!(!home.exists(), "the killed worker's home is deleted");
+        assert_registry_clean(&ctx, id);
+        let log = emitted(&ctx, &events).await;
+        assert_eq!(started_for(&log, id), 1);
+        let (exited, killed) = (exited_at(&log, id), killed_at(&log, id));
+        assert!(
+            exited.is_some() && exited < killed,
+            "the session exits before the worker is killed: exited at {exited:?}, killed at {killed:?}"
+        );
     }
 
     /// A worker killed before its session attaches gets none: the lookup

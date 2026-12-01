@@ -69,6 +69,12 @@ const DEFAULTS = {
   permissionMode: undefined,
   /** Write `<tmpdir>/swarm-fake-claude-<session id>.pid` at start (process-reaping tests). */
   writePid: false,
+  /**
+   * Write each `initialize` request as received to `INITIALIZE_RECORD` in
+   * the working directory before answering it, with the UTF-8 byte length
+   * of its `appendSystemPrompt` (`null` when the field is absent).
+   */
+  recordInitialize: false,
 };
 
 const [scenarioPath, ...argv] = process.argv.slice(2);
@@ -403,6 +409,20 @@ const controlError = (requestId, error) =>
 const HELD_MARKER = "swarm-fake-claude.held";
 /** A `"held"` `initialize` replies once this file exists in the working directory. */
 const RELEASE_MARKER = "swarm-fake-claude.release";
+/** Where `recordInitialize` writes the `initialize` request, in the working directory. */
+const INITIALIZE_RECORD = "swarm-fake-claude.initialize.json";
+
+const recordInitialize = (request) => {
+  const append = request.appendSystemPrompt;
+  writeFileSync(
+    join(process.cwd(), INITIALIZE_RECORD),
+    JSON.stringify({
+      request,
+      appendSystemPromptBytes:
+        typeof append === "string" ? Buffer.byteLength(append, "utf8") : null,
+    }),
+  );
+};
 
 const answerInitialize = (requestId, mode) => {
   if (mode === "never") return;
@@ -440,6 +460,7 @@ const answerInitialize = (requestId, mode) => {
 const handleControlRequest = ({ request_id: requestId, request }) => {
   switch (request.subtype) {
     case "initialize":
+      if (config.recordInitialize) recordInitialize(request);
       return answerInitialize(requestId, config.initialize);
     case "get_binary_version":
       return controlSuccess(requestId, {

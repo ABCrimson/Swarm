@@ -1,16 +1,49 @@
 // The one module that makes a model- or filesystem-controlled string safe to
 // show (the SEC-4 escaping contract): escape such a string here rather than
-// writing a second copy.
+// writing a second copy. Two forms share one escaper: `escapeForDisplay` for
+// free text and `escapePathForDisplay` for a value the call site knows is a
+// path.
 
 /** Control, format, line/paragraph separator and default-ignorable characters (bidi, zero-width, tag, variation selector) that must never reach the screen raw. */
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 
+/** What follows a backslash when it begins a `\uXXXX` or `\u{X…}` escape. */
+const UNICODE_ESCAPE_TAIL = /^u(?:\{|[0-9A-Fa-f]{4})/;
+
 const NAMED_ESCAPES: Readonly<Record<string, string>> = {
-  "\\": "\\\\",
   "\n": "\\n",
   "\r": "\\r",
   "\t": "\\t",
 };
+
+/** The `\n`, `\r`, `\t`, `\uXXXX` or `\u{XXXXX}` spelling of an invisible character, or `undefined` for a visible one. */
+function invisibleEscape(char: string): string | undefined {
+  const named = NAMED_ESCAPES[char];
+  if (named !== undefined) return named;
+  if (!INVISIBLE.test(char)) return undefined;
+  const code = char.codePointAt(0) ?? 0;
+  const hex = code.toString(16).toUpperCase();
+  return code > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, "0")}`;
+}
+
+/** Whether a literal backslash followed by `chars[next]…` would read as the start of an escape the output also uses. */
+function startsEscape(chars: readonly string[], next: number): boolean {
+  const char = chars[next];
+  if (char === undefined) return false;
+  if (char === "\\" || char === "n" || char === "r" || char === "t") return true;
+  if (INVISIBLE.test(char)) return true;
+  return char === "u" && UNICODE_ESCAPE_TAIL.test(chars.slice(next, next + 5).join(""));
+}
+
+function escapeWith(value: string, pathAware: boolean): string {
+  const chars = [...value];
+  let out = "";
+  for (const [index, char] of chars.entries()) {
+    if (char === "\\") out += !pathAware || startsEscape(chars, index + 1) ? "\\\\" : "\\";
+    else out += invisibleEscape(char) ?? char;
+  }
+  return out;
+}
 
 /**
  * Makes a model- or filesystem-controlled string safe to show, in one pass so an escape
@@ -23,15 +56,29 @@ const NAMED_ESCAPES: Readonly<Record<string, string>> = {
  * backslash and n (`\\n`).
  */
 export function escapeForDisplay(value: string): string {
-  let out = "";
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    const named = NAMED_ESCAPES[char];
-    if (named !== undefined) out += named;
-    else if (INVISIBLE.test(char)) {
-      const hex = code.toString(16).toUpperCase();
-      out += code > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, "0")}`;
-    } else out += char;
-  }
-  return out;
+  return escapeWith(value, false);
+}
+
+/**
+ * The same escaping for a value the call site knows is a path (a worktree
+ * path, a project root, a file path from the backend), so a Windows path
+ * reads `C:\Users\me\Swarm` instead of `C:\\Users\\me\\Swarm`. Every control,
+ * format, bidi, zero-width, tag, variation-selector, separator and other
+ * default-ignorable character is spelled exactly as `escapeForDisplay` spells it.
+ *
+ * The rule that keeps the output unambiguous: a literal backslash is doubled
+ * only where the character after it would make it read as the start of an
+ * escape, that is, when it is followed by another backslash, by `n`, `r` or
+ * `t`, by `u` plus four hex digits or `{`, or by a character this function
+ * itself escapes (whose escape begins with a backslash). Any other backslash,
+ * including one at the end of the value, stays single. A reader decodes `\\`
+ * as one backslash, `\n`, `\r`, `\t`, `\uXXXX` and `\u{X…}` as the escapes,
+ * and every other backslash as itself, which recovers the input exactly: the
+ * directory `new` in `C:\new` shows as `C:\\new`, never as `C:` plus a
+ * newline, and a literal `C:\u202E` shows as `C:\\u202E`, never as a
+ * right-to-left override. The call site chooses this form; the function never
+ * guesses from the content whether a string is a path.
+ */
+export function escapePathForDisplay(value: string): string {
+  return escapeWith(value, true);
 }

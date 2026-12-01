@@ -47,10 +47,13 @@ removal.
 
 Pinned by `test_kill_worker_stops_the_provider_session_before_removing_the_worktree`,
 `test_kill_worker_preserves_a_dirty_worktree_with_a_session_attached` (`commands/worker.rs`),
-`test_attach_and_turn_admission_are_refused_while_the_worker_is_closing`,
-`test_kill_worker_returns_only_after_an_attaching_session_has_exited`,
-`test_agent_spawn_shuts_down_a_session_whose_worker_is_killed_during_attach`,
-`test_agent_spawn_reports_no_worker_when_attach_fails_after_a_kill` (`commands/agent.rs`),
+`test_an_attach_on_a_closing_worker_is_refused_before_its_cli_starts`,
+`test_a_kill_cancels_a_claude_code_attach_mid_handshake`,
+`test_a_kill_cancels_a_codex_attach_mid_handshake`,
+`test_two_kills_during_an_attach_both_resolve_and_leave_the_registry_clean`,
+`test_a_session_whose_handshake_finishes_as_the_kill_begins_is_stopped_once`,
+`test_a_worker_attaches_again_after_a_closing_cancelled_its_attach`,
+`test_a_kill_stops_a_codex_session_that_attached_before_it` (`commands/agent.rs`),
 `test_a_second_kill_waits_for_the_first_kills_session_shutdown`,
 `test_kill_worker_waits_for_an_agent_shutdown_in_progress` (`commands/worker.rs`), the fence tests in
 `agent/registry.rs`, and
@@ -60,15 +63,15 @@ Pinned by `test_kill_worker_stops_the_provider_session_before_removing_the_workt
 
 - When `kill_worker` returns, no session of the worker is registered, still handshaking or still
   shutting down.
-- A kill can take as long as an attach in flight: the adapter's handshake bound (30 s for Claude Code
-  and Codex) plus that attach's own session teardown. That is longer than `swarmd`'s 10 s
-  `STOP_WORKERS_TIMEOUT`, so a daemon stop can give up on a kill still waiting on an attach and exit
-  with that attach's provider process alive; raising that timeout, and a kill-on-drop guard around the
-  Claude Code handshake so the attach can be abandoned, are open follow-ups outside this decision.
+- A kill waits for session teardowns and never for a handshake (the amendment of 2026-12-01): a Claude
+  Code session gets a 3 s stdin-EOF grace before its CLI is killed, a Codex session the same 3 s plus its
+  process-tree kill, and a kill of a Codex worker then waits up to 10 s for the worker's home to be
+  released. `swarmd`'s `STOP_WORKERS_TIMEOUT` (40 s) covers that; a daemon stop that outlasts it gives up
+  on the kill and leaves that worker and its worktree unreconciled.
 - A kill dropped mid-shutdown (its future cancelled, as a `swarmd` stop that times out does) releases
   its `SessionStop` at once, while the Claude Code teardown may still be reaping the process, so a
-  second kill's `wait_stopped` can return before that process is gone. This belongs to the same open
-  follow-ups.
+  second kill's `wait_stopped` can return before that process is gone. The amendment of 2026-12-01
+  says what stays open.
 - During a kill, cancelling a turn or answering a permission request for that worker fails with
   `WorkerClosing`; the kill's session shutdown settles any turn in flight. A turn still queued settles
   as an error receipt when dispatched.
@@ -79,17 +82,75 @@ See [Workers and PTYs](../architecture.md#workers-and-ptys).
 
 ## Amended 2026-10-13
 
-`swarmd`'s `STOP_WORKERS_TIMEOUT` is 40 s (`crates/swarmd/src/main.rs`), no longer the 10 s the
-Consequences above compare against, and `TimeoutStopSec` in `swarmd.service` and `ExitTimeOut` in the
-launchd plist are 180 s, which also covers the event drain's 120 s ceiling (see the 2026-10-14 amendment
-to [ADR-0039](0039-event-log-flushes-every-commit.md)). A daemon stop now abandons a kill only when its attach's session teardown outlasts
-what is left of the 40 s after the 30 s handshake, about 10 s. The Windows Scheduled Task still stops without
-a graceful window. The kill-on-drop guard around the Claude Code handshake, and the reaping of a process whose
-kill was dropped mid-teardown, remain open follow-ups.
+`swarmd`'s `STOP_WORKERS_TIMEOUT` is 40 s (`crates/swarmd/src/main.rs`), and `TimeoutStopSec` in
+`swarmd.service` and `ExitTimeOut` in the launchd plist are 180 s, which also covers the event drain's
+120 s ceiling (see the 2026-10-14 amendment to [ADR-0039](0039-event-log-flushes-every-commit.md)). The
+Windows Scheduled Task still stops without a graceful window. The reaping of a process whose kill was
+dropped mid-teardown remains an open follow-up (see the amendment of 2026-12-01).
 
 ## Amended 2026-10-14
 
-The kill-on-drop guard around the Claude Code handshake exists now (see the 2026-10-14 amendment to
-[ADR-0038](0038-agent-provider-trust-model.md)): a dropped `spawn` future kills and reaps its CLI. What
-remains open is letting a kill abandon an attach in flight, since the attach still awaits `adapter.spawn`
-inline and a kill waits for it.
+The kill-on-drop guard around the Claude Code handshake exists (see the 2026-10-14 amendment to
+[ADR-0038](0038-agent-provider-trust-model.md)): a dropped `spawn` future kills and reaps its CLI.
+
+## Amended 2026-12-01: a kill abandons an attach in flight
+
+The closing mark cancels the handshake instead of waiting for it. The fence's closing count is a
+`tokio::sync::watch` channel, and an attach runs `adapter.spawn` through
+`AttachPermit::unless_closing`, a biased `tokio::select!` of the spawn future against the count leaving
+zero. When `begin_close` raises the count, the attach drops the unfinished spawn future, which kills the
+CLI it started, and rejects with ``Worker `<id>` is closing``. No `agent_session_started` is emitted
+for it, so the event log, and with it replay and `seq`, has nothing to undo. A worker already closing is
+refused before the spawn future is polled. A spawn that finishes in the same poll in which it sees the
+closing wins the race: its session comes back, `AttachPermit::insert` refuses it, and the attach shuts it
+down while its permit still holds the kill, so the log holds its `agent_session_started` and its
+`agent_session_exited`, both before `worker_killed`, as the Decision above describes. A kill therefore
+waits only for that teardown or for a registration, never for a handshake. The same holds for `Runtime::shutdown`, which closes workers through `begin_close`.
+
+A watch on the existing count, not a `tokio_util::sync::CancellationToken` per worker, because a close
+can be abandoned (a dropped kill future clears its mark) and the worker reopens, which a cancelled token
+cannot express, and because the count is already the single source of truth that `begin_attach`,
+`insert`, `get` and `ensure_open` read.
+
+Both providers' `spawn` futures are drop-safe at every point. The child is started on the blocking
+pool and guarded on the blocking thread before it is sent, so a dropped caller's child is stopped there.
+Claude Code's guard kills the CLI process itself (no tool call has run before the handshake ends); from
+the handshake on, a dropped Codex spawn arms a teardown with no grace that kills the process tree at
+once rather than after the 3 s stdin-EOF grace a shutdown grants. Nothing is emitted. Either way the
+child is reaped in the background.
+
+So the kill waits for that reap before it touches the worktree the child runs in. Each adapter counts a
+worker's children in `agent::child_leases`: a lease is taken inside the spawn future before the start is
+queued on the blocking pool, travels with the child, and drops only after the child is reaped (or when
+no child was started). `begin_close` returns once the attach has ended, that is once its spawn future
+is dropped, so from there the attach can take no new lease, and a child it was still starting (its
+blocking task still in `homes.prepare` or process creation) already holds one. After `wait_stopped`,
+`kill_worker` waits up to 10 s for the worker's leases in both adapters to reach zero, and only then runs
+`do_kill_worker`, which removes the worktree. A reap that outlives the bound is logged and the kill
+goes on. Deleting a Codex worker's private home waits on the same leases (again up to 10 s, then keeping
+the home and logging).
+
+What stays open from the Consequences: a kill dropped mid-shutdown still releases its `SessionStop`
+while the Claude Code teardown may be reaping.
+
+Accepted limits at runtime shutdown, which drops a queued blocking task unrun:
+
+- A Codex child abandoned while it is still being started (`stop_unclaimed`) is still killed: its stop
+  is armed with a fallback that sends `SIGKILL` to the child's process group on Unix (a non-blocking
+  syscall) and kills only the child itself on Windows, whose tree kill waits on `taskkill`. A Codex
+  app-server behind npm's `codex.cmd` shim on Windows can therefore outlive its killed shim. Claude
+  Code's guard kills the CLI before it queues the reap. Either child stays a zombie until the process
+  exits.
+- A Codex child abandoned after its handshake started is torn down by a task `abandon_on_drop` spawns on
+  the runtime, and that teardown stops the child in a `spawn_blocking` task. When shutdown drops that
+  task unrun, the child is neither killed nor reaped, and its lease is released with the dropped task.
+
+Pinned by the `commands/agent.rs` tests listed in the Decision, `test_a_closing_abandons_a_handshake_running_under_unless_closing`,
+`test_unless_closing_never_polls_a_handshake_on_a_closing_worker`,
+`test_a_handshake_finishing_as_the_closing_begins_hands_its_session_back` (`agent/registry.rs`),
+`test_a_kill_reaps_an_abandoned_claude_code_cli_before_removing_its_worktree`,
+`test_a_kill_reaps_an_abandoned_codex_app_server_before_removing_its_worktree` (`commands/agent.rs`),
+`test_wait_released_returns_once_the_last_lease_drops` (`agent/child_leases.rs`),
+`a_spawn_dropped_mid_handshake_kills_the_child_at_once`,
+`a_spawn_dropped_while_its_child_starts_stops_the_child` and
+`an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed` (`agent/codex/tests.rs`).

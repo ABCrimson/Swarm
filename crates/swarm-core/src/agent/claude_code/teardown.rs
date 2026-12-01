@@ -66,22 +66,22 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
         Duration::ZERO
     };
     let status = match child {
-        Some(mut child) => {
+        Some(mut leased) => {
             let closing = Arc::clone(&shared);
             let stopped = tokio::task::spawn_blocking(move || {
                 stop_tree(
-                    &mut child,
+                    &mut leased.child,
                     || closing.stdin.close(),
                     ExitSequence::CloseStdinThenWait,
                     grace,
                 );
-                child
+                leased
             })
             .await;
             match stopped {
                 // Only collects the status, or kills the child itself if
                 // the tree kill could not run.
-                Ok(child) => reap(child).await,
+                Ok(leased) => reap(leased).await,
                 Err(error) => {
                     // The closure never ran, so stdin is still open: an
                     // idle CLI still gets its EOF.

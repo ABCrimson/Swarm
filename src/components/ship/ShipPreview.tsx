@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { Pill, type PillTone } from "#components/ui/Pill";
 import type { AiProseState, ShipContextState } from "#hooks/useShip";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import {
   emptyRecordMessage,
@@ -345,9 +345,9 @@ export function ShipPreview({
               >
                 <span
                   className="overflow-hidden text-ellipsis whitespace-nowrap"
-                  title={escapeForDisplay(row.path)}
+                  title={escapePathForDisplay(row.path)}
                 >
-                  {escapeForDisplay(row.path)}
+                  {escapePathForDisplay(row.path)}
                 </span>
                 {row.reason != null && <span className="font-body">{row.reason}</span>}
               </li>

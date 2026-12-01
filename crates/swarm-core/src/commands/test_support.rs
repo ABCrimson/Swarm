@@ -41,6 +41,35 @@ pub(crate) fn test_ctx_with_claude(
     DropGuard<PathBuf, impl FnOnce(PathBuf)>,
     Receiver<DomainEvent>,
 ) {
+    test_ctx_with_adapters(claude_adapter, |codex| codex)
+}
+
+/// [`test_ctx`] whose Codex adapter drives `node prefix_args...` (a fake
+/// app-server) through [`CodexAdapter::driving_fake_for_test`], with the
+/// production timeouts and each worker's private home under the temp data
+/// directory.
+pub(crate) fn test_ctx_with_codex(
+    prefix_args: Vec<String>,
+) -> (
+    Ctx,
+    DropGuard<PathBuf, impl FnOnce(PathBuf)>,
+    Receiver<DomainEvent>,
+) {
+    test_ctx_with_adapters(ClaudeCodeAdapter::new, |codex| {
+        codex.driving_fake_for_test(prefix_args)
+    })
+}
+
+/// The shared body of the constructors above: `codex_adapter` gets the
+/// runtime-shaped Codex adapter and returns the one the `Ctx` holds.
+fn test_ctx_with_adapters(
+    claude_adapter: impl FnOnce(EventSink) -> ClaudeCodeAdapter,
+    codex_adapter: impl FnOnce(CodexAdapter) -> CodexAdapter,
+) -> (
+    Ctx,
+    DropGuard<PathBuf, impl FnOnce(PathBuf)>,
+    Receiver<DomainEvent>,
+) {
     let (dir, cleanup) = crate::test_support::temp_dir("cmd-test");
 
     let (events_tx, events) = mpsc::channel();
@@ -50,7 +79,7 @@ pub(crate) fn test_ctx_with_claude(
     let sink = engine.sink();
     let message_bus = MessageBus::new();
     // Built like the runtime's: each Codex worker's home sits under `dir`.
-    let codex_adapter = CodexAdapter::new(sink.clone()).with_data_dir(&dir);
+    let codex_adapter = codex_adapter(CodexAdapter::new(sink.clone()).with_data_dir(&dir));
     let ctx = CtxInner {
         paths: Paths { data_dir: dir },
         registry: WorkerRegistry::new(),

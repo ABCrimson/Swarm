@@ -229,6 +229,20 @@ describe("WorkerDetail", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows a Windows worktree path single-backslashed in the row and its tooltip, with escapes still spelled", () => {
+    const worker = createWorker({
+      branch: String.raw`swarm\agent`,
+      worktreePath: "C:\\Users\\me\\.swarm\\a\u202Eb\\new",
+    });
+    seedWorker(worker);
+    render(<WorkerDetail worker={worker} />);
+
+    const shown = String.raw`C:\Users\me\.swarm\a\u202Eb\\new`;
+    expect(screen.getByText(shown)).toHaveAttribute("title", shown);
+    // A branch name is free text: the strict form keeps its backslash doubled.
+    expect(screen.getByText(String.raw`swarm\\agent`)).toBeInTheDocument();
+  });
+
   it("opens the worker's own worktree folder by worker id when clicked", async () => {
     const user = userEvent.setup();
     const worker = createWorker({

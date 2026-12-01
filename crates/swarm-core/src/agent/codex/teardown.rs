@@ -2,6 +2,7 @@
 
 use std::mem::DropGuard;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::process::reap;
 use super::state::{Shared, TurnSlot};
@@ -11,27 +12,53 @@ use crate::agent::{PROCESS_EXITED_WITHOUT_RECEIPT, drained_stderr_snippet, signa
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
 use crate::worker::proc::{ExitSequence, stop_tree};
 
-/// Arms teardown for a guard dropped without being dismissed (a dropped
-/// spawn future, a panicking reader): spawns [`teardown`] on the current
-/// runtime, if any.
+/// Arms teardown for a guard dropped without being dismissed (a
+/// panicking reader): spawns [`teardown`] on the current runtime, if any.
 pub(super) fn teardown_on_drop(
     shared: &Arc<Shared>,
 ) -> DropGuard<Arc<Shared>, impl FnOnce(Arc<Shared>)> {
-    DropGuard::new(Arc::clone(shared), |shared| {
+    teardown_on_drop_within(shared, shared.timeouts.graceful_exit)
+}
+
+/// Arms an immediate teardown for a spawn future dropped mid-handshake
+/// (a kill abandoned the attach): the child gets no grace to exit, its
+/// process tree is killed at once and then reaped, quietly, since the
+/// session was never announced.
+pub(super) fn abandon_on_drop(
+    shared: &Arc<Shared>,
+) -> DropGuard<Arc<Shared>, impl FnOnce(Arc<Shared>)> {
+    teardown_on_drop_within(shared, Duration::ZERO)
+}
+
+/// The guard behind [`teardown_on_drop`] and [`abandon_on_drop`]: on drop
+/// it spawns a teardown that gives the child `grace` to exit, on the
+/// current runtime, if any.
+fn teardown_on_drop_within(
+    shared: &Arc<Shared>,
+    grace: Duration,
+) -> DropGuard<Arc<Shared>, impl FnOnce(Arc<Shared>)> {
+    DropGuard::new(Arc::clone(shared), move |shared| {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                teardown(&shared).await;
+                teardown_within(&shared, grace).await;
             });
         }
     })
 }
 
 /// Tears the session down exactly once; every later call returns the
-/// first call's [`ExitSummary`]. The work runs in its own task, so a
-/// caller that stops waiting (a dropped `shutdown` future) cannot leave
-/// it half done.
+/// first call's [`ExitSummary`]. The child gets
+/// [`super::Timeouts::graceful_exit`] to exit after its stdin closes. The
+/// work runs in its own task, so a caller that stops waiting (a dropped
+/// `shutdown` future) cannot leave it half done.
 pub(super) async fn teardown(shared: &Arc<Shared>) -> ExitSummary {
-    match tokio::spawn(run_teardown(Arc::clone(shared))).await {
+    teardown_within(shared, shared.timeouts.graceful_exit).await
+}
+
+/// [`teardown`] with `grace` for the child to exit; only the first
+/// teardown's grace applies.
+async fn teardown_within(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
+    match tokio::spawn(run_teardown(Arc::clone(shared), grace)).await {
         Ok(exit) => exit,
         Err(error) => {
             tracing::error!(
@@ -53,15 +80,15 @@ pub(super) async fn teardown(shared: &Arc<Shared>) -> ExitSummary {
 /// event, request or answer is produced), claims a running turn, drops
 /// every pending request's reply channel (their callers resolve as
 /// closed) and forgets pending approvals. It then closes stdin, gives the
-/// child [`super::Timeouts::graceful_exit`] to exit, kills its process tree
-/// if it still runs, and reaps it, all on the blocking pool
-/// ([`stop_tree`]), and — only for a session whose start was announced —
-/// synthesizes the running turn's settlement (Condition B) and emits
-/// `agent_session_exited`.
-async fn run_teardown(shared: Arc<Shared>) -> ExitSummary {
+/// child `grace` to exit, kills its process tree if it still runs, and
+/// reaps it, all on the blocking pool ([`stop_tree`]), releases the
+/// child's [`crate::agent::child_leases::ChildLease`], and — only for a session whose start
+/// was announced — synthesizes the running turn's settlement (Condition
+/// B) and emits `agent_session_exited`.
+async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
     let _gate = shared.teardown_gate.lock().await;
 
-    let (running, child, writer, announced) = {
+    let (running, child, home_lease, writer, announced) = {
         let mut inner = shared.state.lock();
         if let Some(exit) = &inner.exit {
             return exit.clone();
@@ -76,6 +103,7 @@ async fn run_teardown(shared: Arc<Shared>) -> ExitSummary {
         (
             running,
             inner.child.take(),
+            inner.home_lease.take(),
             inner.writer.take(),
             inner.announced,
         )
@@ -83,7 +111,6 @@ async fn run_teardown(shared: Arc<Shared>) -> ExitSummary {
 
     let status = match child {
         Some(mut child) => {
-            let grace = shared.timeouts.graceful_exit;
             tokio::task::spawn_blocking(move || {
                 // The app-server ends its session at stdin EOF. Through
                 // npm's `codex.cmd` the child is `cmd.exe`, so only the tree
@@ -97,7 +124,10 @@ async fn run_teardown(shared: Arc<Shared>) -> ExitSummary {
                     ExitSequence::CloseStdinThenWait,
                     grace,
                 );
-                reap(child)
+                let status = reap(child);
+                // Reaped: the child holds nothing in its home any more.
+                drop(home_lease);
+                status
             })
             .await
             .ok()
@@ -105,6 +135,7 @@ async fn run_teardown(shared: Arc<Shared>) -> ExitSummary {
         }
         None => {
             drop(writer);
+            drop(home_lease);
             None
         }
     };

@@ -23,7 +23,10 @@
 //! The home outlives the session: Codex keeps the worker's threads there,
 //! and `thread/resume` finds them only in the home that started them.
 //! [`PrivateHomes::remove`] deletes it, the `auth.json` copy included, once
-//! the worker is gone.
+//! the worker is gone. Every child started in a home holds a lease on
+//! [`PrivateHomes::children`] until it is reaped, and the removal waits for
+//! them, so a home is not deleted under a child still running in it (a
+//! spawn abandoned mid-handshake is reaped in the background).
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -31,6 +34,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use uuid::Uuid;
+
+use crate::agent::child_leases::ChildLeases;
 
 /// The variable Codex reads its home directory from.
 pub(super) const CODEX_HOME_ENV: &str = "CODEX_HOME";
@@ -81,6 +86,9 @@ pub(super) struct PrivateHomes {
     /// The operator's Codex home, the source of `auth.json`; `None` copies
     /// no login.
     operator: Option<PathBuf>,
+    /// The children each worker's home has running, shared by every clone:
+    /// a child holds its lease until it has been reaped.
+    pub(super) children: ChildLeases,
 }
 
 impl PrivateHomes {
@@ -88,6 +96,7 @@ impl PrivateHomes {
         Self {
             root: data_dir.join(HOMES_DIR),
             operator,
+            children: ChildLeases::default(),
         }
     }
 

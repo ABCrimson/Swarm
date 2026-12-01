@@ -6,8 +6,10 @@
 //! `@anthropic-ai/claude-agent-sdk` 0.3.280's protocol types; the oldest
 //! CLI it drives is `MIN_CLI_VERSION`. The wire types live in `wire`;
 //! the trust-tier mapping, argv, child environment and capabilities in `tier`;
-//! the child process and handshake in `process`; the shared session
-//! state in `state`; teardown in `teardown`; and the reader task's frame
+//! the child process and handshake in `process`; the repository's
+//! `AGENTS.md` and `CLAUDE.md`, appended to the system prompt, in
+//! `instructions`; the shared session state in `state`; teardown in
+//! `teardown`; and the reader task's frame
 //! handlers in `reader`. This file holds the constants, the adapter and
 //! the session. The unit tests
 //! drive a fake CLI (`tests/fixtures/claude_code/fake_claude_cli.mjs`)
@@ -63,11 +65,17 @@
 //! A session loads no settings file (`--setting-sources ""`): its only
 //! settings are inline, and a repo's `.claude/settings.json` contributes
 //! nothing but its `permissions.deny` strings, appended to the tier's
-//! deny list. A spawn refuses a working directory that is not an
+//! deny list. Standard and WriteEnabled sessions also receive the
+//! working directory's `AGENTS.md` and `CLAUDE.md` as the `initialize`
+//! request's `appendSystemPrompt` (`instructions`); Restricted sessions
+//! and the probe receive neither. A spawn refuses a working directory that is not an
 //! absolute, existing directory, and starts the `claude` executable
 //! found in an absolute `PATH` entry, cached from the last probe.
 //! A [`ClaudeCodeTrustTier`] fixes the permission mode, the settings deny
-//! list, and (Restricted only) `--restricted` at spawn. Everything the
+//! list, and (Restricted only) `--restricted` at spawn. Every tier's deny
+//! list refuses the CLI's worktree tools (`EnterWorktree`, `ExitWorktree`)
+//! and any Agent call that sets `isolation` (`Agent(isolation:*)`), so a
+//! worker's only checkout is the worktree SWARM gave it. Everything the
 //! tier neither allows nor denies is asked of the host:
 //! `--permission-prompt-tool stdio` makes the CLI send a `can_use_tool`
 //! control request and block until it is answered. The session surfaces
@@ -98,6 +106,7 @@
 //! busy one is killed, and a turn still in flight gets a synthesized
 //! settlement (Condition B, [`AgentSession::shutdown`]).
 
+mod instructions;
 mod process;
 mod reader;
 mod state;
@@ -133,6 +142,7 @@ use crate::agent::adapter::{
     AgentAdapter, AgentSession, AgentSpawnSpec, BoxFuture, Capabilities, ExitSummary,
     PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey, TurnId, TurnInput,
 };
+use crate::agent::child_leases::ChildLeases;
 use crate::error::AppError;
 use crate::events::{AgentSessionStartedPayload, EventSink, SwarmEvent};
 
@@ -300,6 +310,8 @@ pub struct ClaudeCodeAdapter {
     /// Where each probe's private directory is created: the temp dir,
     /// except in tests, which give each adapter a root of its own.
     probe_root: PathBuf,
+    /// Each worker's session children not yet reaped (probes take none).
+    children: ChildLeases,
 }
 
 /// Name of a probe's private working directory under the probe root: the
@@ -456,6 +468,7 @@ impl ClaudeCodeAdapter {
             prefix_args: Vec::new(),
             resolved: parking_lot::RwLock::new(None),
             probe_root: std::env::temp_dir(),
+            children: ChildLeases::default(),
         }
     }
 
@@ -475,7 +488,22 @@ impl ClaudeCodeAdapter {
             prefix_args,
             resolved: parking_lot::RwLock::new(None),
             probe_root: std::env::temp_dir(),
+            children: ChildLeases::default(),
         }
+    }
+
+    /// Waits until every `claude` child started for `worker_id` has been
+    /// reaped, an abandoned attach's included: a spawn future dropped
+    /// mid-handshake kills its child at once but reaps it in the
+    /// background. Unbounded; the caller bounds it. Cancel safe.
+    pub(crate) async fn wait_worker_children(&self, worker_id: Uuid) {
+        self.children.wait_released(worker_id).await;
+    }
+
+    /// The leases this adapter's children hold.
+    #[cfg(test)]
+    pub(crate) fn child_leases(&self) -> &ChildLeases {
+        &self.children
     }
 
     /// Creates probe directories under `root` instead of the temp dir, so
@@ -556,24 +584,30 @@ impl ClaudeCodeAdapter {
         };
         let mut argv = self.prefix_args.clone();
         argv.extend(probe_flags());
-        let mut process =
-            match Process::start(&program.to_string_lossy(), &argv, &cwd.to_string_lossy()).await {
-                Ok(process) => process,
-                Err(error) => {
-                    let not_found = error.chain().any(|cause| {
-                        cause
-                            .downcast_ref::<std::io::Error>()
-                            .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
-                    });
-                    let detail = if not_found {
-                        format!("Claude Code CLI Not Found On PATH: {error:#}")
-                    } else {
-                        format!("Claude Code CLI Could Not Be Started: {error:#}")
-                    };
-                    return unavailable(None, detail);
-                }
-            };
-        let answer = tokio::time::timeout(PROBE_TIMEOUT, handshake(&mut process, true)).await;
+        let mut process = match Process::start(
+            &program.to_string_lossy(),
+            &argv,
+            &cwd.to_string_lossy(),
+            None,
+        )
+        .await
+        {
+            Ok(process) => process,
+            Err(error) => {
+                let not_found = error.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+                });
+                let detail = if not_found {
+                    format!("Claude Code CLI Not Found On PATH: {error:#}")
+                } else {
+                    format!("Claude Code CLI Could Not Be Started: {error:#}")
+                };
+                return unavailable(None, detail);
+            }
+        };
+        let answer = tokio::time::timeout(PROBE_TIMEOUT, handshake(&mut process, true, None)).await;
         let stderr = process.finish(true).await;
         let (init, version) = match answer {
             Ok(Ok(answer)) => answer,
@@ -640,6 +674,7 @@ impl ClaudeCodeAdapter {
             .clone()
             .unwrap_or_else(|| DEFAULT_MODEL_ALIAS.to_owned());
         let repo_deny = read_repo_deny(cwd).await;
+        let repo_instructions = instructions::load(tier, cwd).await;
         let mut argv = self.prefix_args.clone();
         argv.extend(build_claude_flags(
             spec.worker_id,
@@ -655,12 +690,18 @@ impl ClaudeCodeAdapter {
                 self.binary
             ))
         })?;
-        let mut process = Process::start(&program.to_string_lossy(), &argv, &spec.cwd)
+        // Taken before the start is queued, so a kill that abandons this
+        // future at any await waits for whatever child it started.
+        let lease = self.children.lease(spec.worker_id);
+        let mut process = Process::start(&program.to_string_lossy(), &argv, &spec.cwd, Some(lease))
             .await
             .map_err(|error| AppError::Ai(format!("Failed To Start Claude Code: {error:#}")))?;
 
-        let init = match tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake(&mut process, false))
-            .await
+        let init = match tokio::time::timeout(
+            HANDSHAKE_TIMEOUT,
+            handshake(&mut process, false, repo_instructions.append.as_deref()),
+        )
+        .await
         {
             Ok(Ok((init, _))) => init,
             failed => {
@@ -699,6 +740,7 @@ impl ClaudeCodeAdapter {
         if let Some(pid) = init.pid {
             tracing::debug!(worker_id = %spec.worker_id, pid, "claude code: session handshake complete");
         }
+        repo_instructions.log_delivered(spec.worker_id);
 
         let Process {
             child,
@@ -962,8 +1004,8 @@ impl Drop for ClaudeCodeSession {
         match tokio::runtime::Handle::try_current() {
             Ok(_) => teardown::begin_teardown(&self.shared, Stop::Kill),
             Err(_) => {
-                if let Some(child) = self.shared.state.lock().child.as_mut() {
-                    crate::worker::tree_kill::kill(child);
+                if let Some(leased) = self.shared.state.lock().child.as_mut() {
+                    crate::worker::tree_kill::kill(&mut leased.child);
                 }
             }
         }

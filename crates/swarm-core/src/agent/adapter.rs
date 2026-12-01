@@ -58,9 +58,14 @@
 //!   `projectSettings` source (verified at runtime on Claude Code 2.1.296,
 //!   2026-10-13: they load under `--setting-sources project`, not under
 //!   `""`). The `AGENTS.md` walk did not load under either setting, and
-//!   its gating remains source-only. Feeding `AGENTS.md` and `CLAUDE.md`
-//!   back to a worker as a size-counted append is decided and planned,
-//!   not built at this head (ADR-0038, amendment of 2026-12-01).
+//!   its gating remains source-only. SWARM itself reads the working
+//!   directory's `AGENTS.md` and `CLAUDE.md` for Standard and
+//!   WriteEnabled workers and sends them, size-capped and counted, as the
+//!   `initialize` request's `appendSystemPrompt`; `@` imports in them are
+//!   not followed, and Restricted workers get neither (`claude_code`'s
+//!   `instructions` module, ADR-0038's amendment of 2026-12-01). The
+//!   bytes each provider CLI receives this way are committed in
+//!   `instruction-budget.json` beside this file, where a test holds them.
 //! - **Condition B** (synthesize the terminal receipt on ungraceful
 //!   exit): see [`AgentSession::shutdown`]'s doc.
 //! - **Condition C** (never gate permissions on `allowedTools`): see

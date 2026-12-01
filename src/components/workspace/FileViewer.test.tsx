@@ -20,15 +20,21 @@ async function renderPreview(path: string, preview: FilePreview) {
 
 describe("FileViewer", () => {
   it("shows the file name and the text with line numbers", async () => {
-    const { gutter, code } = await renderPreview("C:\\proj\\notes.txt", {
+    const { gutter, code } = await renderPreview("C:\\proj\\a.txt", {
       kind: "text",
       text: "one\ntwo\nthree",
     });
 
-    expect(screen.getByText("notes.txt")).toHaveAttribute("title", "C:\\\\proj\\\\notes.txt");
+    expect(screen.getByText("a.txt")).toHaveAttribute("title", String.raw`C:\proj\a.txt`);
     expect(gutter?.textContent).toBe("1\n2\n3");
     expect(gutter).toHaveAttribute("aria-hidden", "true");
     expect(code?.textContent).toBe("one\ntwo\nthree");
+  });
+
+  it("keeps a Windows path single-backslashed in the tooltip, doubling only where an escape could be mistaken", async () => {
+    await renderPreview(String.raw`C:\new\Docs\a.txt`, { kind: "text", text: "x" });
+
+    expect(screen.getByText("a.txt")).toHaveAttribute("title", String.raw`C:\\new\Docs\a.txt`);
   });
 
   // Trojan Source: a right-to-left override in the path must show as an escape,

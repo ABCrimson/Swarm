@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::tier::child_env;
 use super::wire::{self, ControlResponse, Inbound, InitializeResponse};
 use super::{EXIT_POLL_INTERVAL, SHUTDOWN_GRACE};
+use crate::agent::child_leases::ChildLease;
 use crate::agent::is_executable_file;
 use crate::error::AppError;
 use crate::worker::proc::{PipedHandle, spawn_piped, write_to_piped};
@@ -158,31 +159,44 @@ impl StdinWriter {
     }
 }
 
-/// A `claude` child that is killed and reaped if it is dropped while
+/// A `claude` child and its worker's [`ChildLease`] (a probe's child has
+/// none). Every path that ends the child releases the lease only after
+/// the child has been reaped, so a kill waiting on the worker's leases
+/// waits for the child.
+pub(super) struct LeasedChild {
+    pub(super) child: Child,
+    lease: Option<ChildLease>,
+}
+
+/// A [`LeasedChild`] that is killed and reaped if it is dropped while
 /// still armed. `std::process::Child` does not kill on drop, so a
 /// future dropped mid-handshake would otherwise leave the CLI running.
 /// [`DropGuard::dismiss`] hands the child on once its owner takes over.
-pub(super) type GuardedChild = DropGuard<Child, fn(Child)>;
+pub(super) type GuardedChild = DropGuard<LeasedChild, fn(LeasedChild)>;
 
 /// Arms [`kill_and_reap_detached`] over `child`.
-fn guard_child(child: Child) -> GuardedChild {
-    DropGuard::new(child, kill_and_reap_detached as fn(Child))
+fn guard_child(child: LeasedChild) -> GuardedChild {
+    DropGuard::new(child, kill_and_reap_detached as fn(LeasedChild))
 }
 
-/// The guard's drop action: kills `child` at once and waits for it on the
-/// blocking pool, so no Tokio worker thread waits inside `Drop`. The kill
-/// is a non-blocking syscall, and a child that already exited makes it a
-/// no-op. With no runtime on the dropping thread (it is not a Tokio worker
-/// either) the wait runs inline. A runtime that is shutting down discards
-/// the queued wait; the child is already killed and stays a zombie only
-/// until this process exits.
-fn kill_and_reap_detached(mut child: Child) {
+/// The guard's drop action: kills the child at once and waits for it on
+/// the blocking pool, so no Tokio worker thread waits inside `Drop`, then
+/// releases its lease. The kill is a non-blocking syscall, and a child
+/// that already exited makes it a no-op. With no runtime on the dropping
+/// thread (it is not a Tokio worker either) the wait runs inline. A
+/// runtime that is shutting down drops the queued wait unrun, which
+/// releases the lease; the child is already killed and stays a zombie
+/// only until this process exits.
+fn kill_and_reap_detached(leased: LeasedChild) {
+    let LeasedChild { mut child, lease } = leased;
     child.kill().ok();
+    let wait = move || {
+        child.wait().ok();
+        drop(lease);
+    };
     match tokio::runtime::Handle::try_current() {
-        Ok(runtime) => drop(runtime.spawn_blocking(move || child.wait().ok())),
-        Err(_) => {
-            child.wait().ok();
-        }
+        Ok(runtime) => drop(runtime.spawn_blocking(wait)),
+        Err(_) => wait(),
     }
 }
 
@@ -197,7 +211,15 @@ pub(super) struct Process {
 }
 
 impl Process {
-    pub(super) async fn start(binary: &str, argv: &[String], cwd: &str) -> anyhow::Result<Self> {
+    /// Starts `binary argv...` in `cwd`, holding `lease` (taken by the
+    /// caller before this future is first polled, so a future dropped at
+    /// any point leaves no unleased child) until the child is reaped.
+    pub(super) async fn start(
+        binary: &str,
+        argv: &[String],
+        cwd: &str,
+        lease: Option<ChildLease>,
+    ) -> anyhow::Result<Self> {
         // Process creation is a blocking syscall; keep it off the async
         // worker threads.
         let (binary, argv, cwd) = (binary.to_owned(), argv.to_vec(), cwd.to_owned());
@@ -215,7 +237,8 @@ impl Process {
                     framer_errors,
                     stderr_tail,
                 } = piped;
-                (guard_child(child), stdin, lines, framer_errors, stderr_tail)
+                let child = guard_child(LeasedChild { child, lease });
+                (child, stdin, lines, framer_errors, stderr_tail)
             });
             sent.send(spawned).ok();
         }));
@@ -247,7 +270,9 @@ impl Process {
             // The child stays guarded while it is given time to exit, so a
             // dropped `finish` still kills it.
             let deadline = tokio::time::Instant::now() + SHUTDOWN_GRACE;
-            while tokio::time::Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+            while tokio::time::Instant::now() < deadline
+                && matches!(child.child.try_wait(), Ok(None))
+            {
                 tokio::time::sleep(EXIT_POLL_INTERVAL).await;
             }
         }
@@ -260,13 +285,18 @@ impl Process {
 /// threads. The session teardown stops the tree first
 /// ([`crate::worker::proc::stop_tree`]); the spawn-error path in
 /// [`Process::start`] and the handshake/probe paths through
-/// [`Process::finish`] do not, since no tool call has run yet.
-pub(super) async fn reap(mut child: Child) -> Option<ExitStatus> {
+/// [`Process::finish`] do not, since no tool call has run yet. The lease
+/// is released once the child has been reaped, even if this future is
+/// dropped first.
+pub(super) async fn reap(leased: LeasedChild) -> Option<ExitStatus> {
+    let LeasedChild { mut child, lease } = leased;
     tokio::task::spawn_blocking(move || {
         // Killing a process that already exited is not an error worth
         // reporting: the end state is the same.
         child.kill().ok();
-        child.wait().ok()
+        let status = child.wait().ok();
+        drop(lease);
+        status
     })
     .await
     .ok()
@@ -286,17 +316,21 @@ pub(super) enum HandshakeError {
     Exited,
 }
 
-/// Sends `initialize` (and, for the probe, `get_binary_version`) and
-/// reads frames until every answer is in. Pre-turn frames (hook
-/// notices) are skipped: nothing turn-scoped can arrive before the first
-/// user message.
+/// Sends `initialize` (with `append_system_prompt` as its
+/// `appendSystemPrompt`, when given; and, for the probe,
+/// `get_binary_version`) and reads frames until every answer is in.
+/// Pre-turn frames (hook notices) are skipped: nothing turn-scoped can
+/// arrive before the first user message.
 pub(super) async fn handshake(
     process: &mut Process,
     want_version: bool,
+    append_system_prompt: Option<&str>,
 ) -> Result<(InitializeResponse, Option<String>), HandshakeError> {
     let init_id = format!("swarm-initialize-{}", Uuid::new_v4());
     let version_id = format!("swarm-version-{}", Uuid::new_v4());
-    if !process.stdin.send(wire::initialize_request(&init_id))
+    if !process
+        .stdin
+        .send(wire::initialize_request(&init_id, append_system_prompt))
         || (want_version
             && !process
                 .stdin
