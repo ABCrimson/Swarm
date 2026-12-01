@@ -156,13 +156,13 @@ fn group_target(pgid: u32) -> Option<Pid> {
 /// `ESRCH` means the group is already gone, the ordinary race with a
 /// child that exits on its own: a `debug!`. On Apple targets `EPERM` is too:
 /// XNU's group path skips zombie members (the `pgrp_iterate` filter in
-/// `killpg1`, `bsd/kern/kern_sig.c`) and `kill(2)` returns `EPERM` when no signalable
-/// member is left, while Linux counts a zombie as existing and succeeds
-/// (kill(2): "EPERM: The calling process does not have permission to send
-/// the signal to any of the target processes"). Elsewhere `EPERM` is a
-/// refusal. A failed `SIGCONT` after a terminate is a best-effort wake-up
-/// and only a `debug!`; a `SIGTERM` or `SIGKILL` that did not land leaves
-/// the tree running and is a `warn!`.
+/// `killpg1`, `bsd/kern/kern_sig.c`) and `kill(2)` returns `EPERM` when no
+/// signalable member is left, while Linux counts a zombie as existing and
+/// succeeds (kill(2): "EPERM: The calling process does not have permission
+/// to send the signal to any of the target processes"). Elsewhere `EPERM`
+/// is a refusal. A failed `SIGCONT` after a terminate is a best-effort
+/// wake-up and only a `debug!`; a `SIGTERM` or `SIGKILL` that did not land
+/// leaves the tree running and is a `warn!`.
 #[cfg(unix)]
 fn signal_group(pgid: u32, signal: Signal) {
     let Some(group) = group_target(pgid) else {
