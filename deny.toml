@@ -1,4 +1,4 @@
-# cargo-deny 0.20 supply-chain gate for the Rust workspace:
+# cargo-deny 0.22 supply-chain gate for the Rust workspace:
 # `cargo deny check` (advisories, licenses, bans, sources).
 [graph]
 # The four release triples; platform-only dependencies of other targets
