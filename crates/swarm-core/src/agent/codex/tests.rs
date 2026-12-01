@@ -1125,6 +1125,9 @@ fn a_private_home_holds_only_swarm_config_and_keeps_codex_state_across_spawns() 
         "remote_plugin",
         "computer_use",
         "browser_use",
+        "browser_use_external",
+        "browser_use_full_cdp_access",
+        "in_app_browser",
         "skill_mcp_dependency_install",
     ] {
         assert!(

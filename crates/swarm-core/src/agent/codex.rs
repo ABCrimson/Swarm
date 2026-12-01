@@ -28,7 +28,8 @@
 //! ([`CodexAdapter::with_data_dir`]), so it reads none of the operator's
 //! Codex configuration, `[mcp_servers]` or plugins; only `auth.json` is
 //! copied in, and the Swarm-written `config.toml` turns off Codex's
-//! built-in apps, remote plugins, computer use, browser use and skill MCP-dependency installs. That a
+//! built-in apps, remote plugins, computer use, the four browser
+//! features and skill MCP-dependency installs. That a
 //! private home then lists no MCP server was measured without a login
 //! (`mcpServerStatus/list` on 0.168.0-alpha.1, 2026-11-04, and again on
 //! 0.172.0 and 0.174.0-alpha.15, 2026-12-01, no `auth.json` in the home);
@@ -220,7 +221,8 @@ impl CodexAdapter {
     /// `config.toml` and a copy of the operator's `auth.json` (from
     /// `$CODEX_HOME`, else `~/.codex`), so no worker reads the operator's
     /// Codex configuration, `[mcp_servers]` or plugins, and Codex's
-    /// built-in apps, remote plugins, computer use, browser use and skill MCP-dependency installs are off.
+    /// built-in apps, remote plugins, computer use, the four browser features and
+    /// skill MCP-dependency installs are off.
     /// That such a home lists no MCP server was measured without a login
     /// (0.168.0-alpha.1, 2026-11-04; 0.172.0 and 0.174.0-alpha.15,
     /// 2026-12-01). User skills under

@@ -142,10 +142,12 @@ empty table into the loaded one: with it, `config/read` returned the same three 
 Every Codex child runs with `CODEX_HOME` at `<data dir>/codex-home/<worker id>`
 (`crates/swarm-core/src/agent/codex/home.rs`). The home holds a Swarm-written `config.toml`, rewritten
 at every spawn, with no `[mcp_servers]` table, no plugins and no `[projects]` trust entries, and a
-`[features]` table that turns off `apps` (the built-in `codex_apps` connectors), `remote_plugin`,
-`computer_use`, `browser_use` and `skill_mcp_dependency_install`, which codex-cli 0.168.0-alpha.1
-enables by default, and, when the operator is signed in through a file, a copy of the operator's
-`auth.json` (copied when missing or older than the source, kept when newer). Codex keeps its own state
+`[features]` table that turns off eight features: `apps` (the built-in `codex_apps` connectors),
+`remote_plugin`, `computer_use`, `browser_use`, `browser_use_external`, `browser_use_full_cdp_access`,
+`in_app_browser` and `skill_mcp_dependency_install`. codex-cli 0.168.0-alpha.1, 0.172.0 and
+0.174.0-alpha.15 list all eight as `stable`, enabled by default. When the operator is signed in
+through a file, the home also holds a copy of the operator's `auth.json` (copied when missing or
+older than the source, kept when newer). Codex keeps its own state
 there, so `thread/resume` finds a worker's threads; `kill_worker` deletes the home once the worker is
 gone (`CodexAdapter::remove_worker_home`), the `auth.json` copy included.
 An adapter built without a data directory refuses to spawn rather than fall back to the operator's
@@ -157,9 +159,20 @@ returned no `mcp_servers` keys and `mcpServerStatus/list` returned an empty list
 returned 3 keys and 12 servers. Limits of that evidence:
 
 - The 0 servers were measured only without a login (no `auth.json` in the private home). In an empty
-  home `codex features list` reports those five and `plugins` on; in a home holding only Swarm's
-  `config.toml` the five read `false`. Whether a signed-in worker still gets a server the CLI builds
-  in is not measured; a signed-in rerun needs the owner's go-ahead.
+  home `codex features list` reads all eight features `true` on all three builds (2026-12-01); in a
+  home holding only Swarm's `config.toml` all eight read `false` on 0.172.0 and 0.174.0-alpha.15
+  (2026-12-01). On 0.168.0-alpha.1 the home was measured with only the first five keys, and the
+  three browser keys (`browser_use_external`, `browser_use_full_cdp_access`, `in_app_browser`) read
+  `true`; they read `true` on 0.172.0 and 0.174.0-alpha.15 as well while `browser_use` was the only
+  browser key off. Those are `codex features list` readings; which tools each of the eight grants a
+  worker is not measured. Whether a signed-in worker still gets a server the CLI builds in is not
+  measured; a signed-in rerun needs the owner's go-ahead.
+- Features left at Codex's default in a private home on purpose, each read `true` in a home holding
+  only Swarm's `config.toml` (0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 2026-12-01): `plugins` (the
+  private home has no plugins installed), `hooks` (the home has no hooks, and project-local hooks
+  need a trusted project, which the home never grants) and `image_generation` (a model tool that
+  spends the operator's account; it is not a sandbox escape). Whether a tool reaches a worker through
+  any of them is not measured.
 - User skills under `~/.agents/skills` are outside `CODEX_HOME` and still load in every worker at any
   tier (`skills/list` returned 63 user-scope skills). Skill isolation is an owner question.
 - Not run: a token refresh inside a private copy; the installed CLI reports "refresh token was already
