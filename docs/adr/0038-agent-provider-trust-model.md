@@ -83,7 +83,7 @@ resolution: a probe resolves afresh, a spawn reuses it.
   Claude Code 2.1.296 (2026-10-13), where the exact Standard argv loaded none of them, planted agents or
   an `apiKeyHelper`, while `--setting-sources project` loaded all of them. `AGENTS.md` did not load under
   either setting, and its gating remains source-only. Feeding that text back (for example in the first
-  prompt) is the owner's decision and is not done here. Repo `.claude/agents` and the repo's
+  prompt) is decided but not built (see the amendment of 2026-12-01). Repo `.claude/agents` and the repo's
   `permissions.ask` no longer load either.
 - The Agent tool's `isolation: "worktree"` creates a worktree too, and no deny rule short of denying
   `Agent` blocks it. It is a known gap.
@@ -164,3 +164,12 @@ returned 3 keys and 12 servers. Limits of that evidence:
   tier (`skills/list` returned 63 user-scope skills). Skill isolation is an owner question.
 - Not run: a token refresh inside a private copy; the installed CLI reports "refresh token was already
   used", so one refresh may invalidate the operator's and the other homes' copies.
+
+## Amended 2026-12-01: repository instructions reach Claude workers as a size-counted append
+
+The owner decided how Standard and WriteEnabled Claude workers receive the repository's own instructions.
+Workers keep `--setting-sources ""`. The repository's `AGENTS.md` and `CLAUDE.md` are to be injected as a
+system-prompt append whose bytes are counted and held inside a committed byte budget, with one entry per
+provider CLI; a test fails when a count grows unless the budget file changes in the same diff.
+`.claude/rules` and `.claude/skills` stay unloaded. This is planned work: nothing injects either file at
+this head, and the roadmap schedules it in the minor releases before 0.15.0 ([Roadmap](../roadmap.md)).
