@@ -118,7 +118,12 @@ jobs:
     permissions:
       contents: read
     steps:
+      # libssl3t64: Playwright's WebKit build links OpenSSL 3 (libcrypto.so.3),
+      # but Ubuntu 26.10's default libssl is 4.x; 26.10 still ships the OpenSSL 3
+      # runtime as libssl3t64.
       - uses: $/.github/actions/ubuntu-container
+        with:
+          packages: libssl3t64
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,16 +144,21 @@ jobs:
       # nothing for 120 s is ended (apt prints a line per package and the
       # slowest healthy gaps measured were 35 s), and DEADLINE bounds all
       # attempts and cleanup to 780 s, 60 s inside the step's 14 minutes. The
-      # script tracks the attempt's processes itself because they can leave the
-      # process group a timeout would kill (one run left apt-get holding the
-      # dpkg lock, and every retry died on it). Before a retry it waits for the apt and dpkg locks and runs
+      # script tracks descendants by parent links, not by process group:
+      # `pnpm exec` starts its child (node, then sudo, sh and apt-get) in a new
+      # group, so a kill of the group `timeout` leads reaches only timeout and
+      # pnpm (one run left apt-get holding the dpkg lock, and every retry died
+      # on it). Before a retry it waits for the apt and dpkg locks and runs
       # `dpkg --configure -a`; apt keeps what it already downloaded. In this
       # root container Playwright runs `sh -c "apt-get update && apt-get
       # install ..."` itself, without sudo, and reads the apt retry and timeout
       # settings the bootstrap action writes to /etc/apt/apt.conf.d.
       # Playwright 1.66 maps Ubuntu 26.10 to its ubuntu26.04 builds and
       # dependency list (it prints "BEWARE: your OS is not officially supported
-      # by Playwright"); every package of that list resolves on 26.10.
+      # by Playwright; installing dependencies for ubuntu26.04-x64 as a
+      # fallback."); every package of that list resolves on 26.10. The list
+      # lacks the OpenSSL 3 runtime, which 26.04's base image has, hence
+      # libssl3t64 in the bootstrap step.
       - name: Install Playwright browsers
         timeout-minutes: 14
         env:
@@ -380,88 +390,6 @@ jobs:
           version: 1.33.1
           advanced-security: false
           annotations: true
-
-  # TEMPORARY: measures the session and process group of what `pnpm exec`
-  # starts on the hosted runner, and proves install-with-retry.sh ends a
-  # setsid'd survivor there. Remove before the PR is final.
-  sudo-probe:
-    name: TEMP sudo probe
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          cache: true
-          require-lockfile: true
-
-      - name: Which sudo
-        run: |
-          readlink -f "$(command -v sudo)"
-          sudo --version | head -2
-          dpkg -S "$(readlink -f "$(command -v sudo)")"
-
-      - name: Session and process group under pnpm exec
-        run: |
-          probe() {
-            echo "::group::$1"
-            shift
-            timeout 60 "$@" &
-            leader=$!
-            sleep 5
-            # The leader and every descendant, by parent links in /proc.
-            pids=("$leader")
-            for _ in 1 2 3 4 5 6; do
-              for stat in /proc/[0-9]*/stat; do
-                line=$(cat "$stat" 2>/dev/null) || continue
-                read -r _ ppid _ <<<"${line##*) }"
-                pid=${stat#/proc/}
-                pid=${pid%/stat}
-                case " ${pids[*]} " in
-                  *" $pid "*) ;;
-                  *" $ppid "*) pids+=("$pid") ;;
-                esac
-              done
-            done
-            ps -o pid,ppid,pgid,sid,tty,comm -p "$(IFS=,; echo "${pids[*]}")"
-            echo "OLD behaviour: SIGKILL to the leader's process group"
-            sudo kill -KILL -- "-${leader}" || true
-            sleep 2
-            for pid in "${pids[@]}"; do
-              if [ -d "/proc/$pid" ] && ! grep -q '^State:.Z' "/proc/$pid/status"; then
-                echo "pid $pid survived: $(cat "/proc/$pid/comm")"
-              fi
-            done
-            # Clean up what the old behaviour left, by recorded pid.
-            for pid in "${pids[@]}"; do sudo kill -KILL "$pid" 2>/dev/null || true; done
-            echo "::endgroup::"
-          }
-          probe "pnpm exec node" pnpm exec node -e 'setInterval(() => {}, 1000)'
-          probe "pnpm exec playwright install-deps chromium" pnpm exec playwright install-deps chromium
-
-      - name: install-with-retry ends a setsid survivor under sudo
-        run: |
-          rm -f /tmp/probe.pid
-          if STALL_WINDOW=5 DEADLINE=60 MIN_ATTEMPT=10 ATTEMPTS=2 \
-            bash .github/scripts/install-with-retry.sh \
-            sudo -- sh -c 'setsid sleep 300 & echo $! > /tmp/probe.pid; sleep 300'; then
-            echo "::error::the stalled command was expected to fail the script"
-            exit 1
-          fi
-          pid=$(cat /tmp/probe.pid)
-          if [ -d "/proc/$pid" ] && ! grep -q '^State:.Z' "/proc/$pid/status"; then
-            echo "::error::setsid survivor $pid is still running"
-            exit 1
-          fi
-          echo "setsid survivor $pid is gone"
-
-      - name: Test the install retry as the runner user
-        run: bash .github/scripts/install-with-retry.test.sh
 
   # The single status to require in branch rules: green only when every
   # gate above passed.

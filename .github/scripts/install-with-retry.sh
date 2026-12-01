@@ -6,10 +6,11 @@
 # the job container and `sudo -- sh -c ...` outside one) and the container
 # bootstrap action (.github/actions/ubuntu-container).
 #
-# Why not `timeout` and a process-group kill: an attempt's processes can leave
-# the group `timeout` leads. In one CI run the e2e install's apt-get survived
-# the group kill, kept the dpkg lock, and every retry then died on that lock. So
-# this script tracks the attempt itself:
+# Why not `timeout` and a process-group kill: `pnpm exec` starts its child in a
+# new process group, so a kill of the group `timeout` leads reaches only
+# `timeout` and pnpm. In one CI run the e2e install's apt-get (below node, sudo
+# and sh) survived that kill, kept the dpkg lock, and every retry then died on
+# it. So this script tracks descendants by parent links, not by group:
 #
 # - The attempt runs in the background with its output in a log file. Every
 #   POLL seconds the script reads /proc and adds each descendant of the attempt
