@@ -71,7 +71,6 @@ Rows 1, 4, 8, 9 and 10 take their epics' planned sizes; rows 2, 3, 5, 6 and 7 ar
 
 ## Minor Releases Before 0.15.0
 
-- Dependency refresh under the newest-on-any-channel rule (`AGENTS.md`); `@xyflow/react` moves to 13 once a build with provenance exists or the owner chooses to override pnpm's trust-downgrade refusal of 13.0.0-next.0. — G1
 - Windows paths render with doubled backslashes (`C:\…`) because `escapeForDisplay` doubles backslashes under the SEC-4 contract; show a path-aware form in `src/lib/display-escape.ts` without weakening the bidi and control-character escaping. — M0.2 follow-up (M2, 2026-10-14)
 - Claude adapter follow-up: close the documented gap for subagents started with `isolation: "worktree"`. — M0.1 follow-up (G2)
 - Decide, then implement, how Standard and Write-Enabled Claude workers receive the repository's own instructions (`CLAUDE.md`, `.claude/rules`, `.claude/skills`), which they no longer load since Milestone 0's adapter-trust change runs them with `--setting-sources ""` ([ADR-0038](adr/0038-agent-provider-trust-model.md)); `AGENTS.md` loaded under neither setting in that runtime check. This is an owner decision. — M0.1 follow-up (G2)
