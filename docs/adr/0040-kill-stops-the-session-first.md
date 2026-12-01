@@ -47,10 +47,13 @@ removal.
 
 Pinned by `test_kill_worker_stops_the_provider_session_before_removing_the_worktree`,
 `test_kill_worker_preserves_a_dirty_worktree_with_a_session_attached` (`commands/worker.rs`),
-`test_attach_and_turn_admission_are_refused_while_the_worker_is_closing`,
-`test_kill_worker_returns_only_after_an_attaching_session_has_exited`,
-`test_agent_spawn_shuts_down_a_session_whose_worker_is_killed_during_attach`,
-`test_agent_spawn_reports_no_worker_when_attach_fails_after_a_kill` (`commands/agent.rs`),
+`test_an_attach_on_a_closing_worker_is_refused_before_its_cli_starts`,
+`test_a_kill_cancels_a_claude_code_attach_mid_handshake`,
+`test_a_kill_cancels_a_codex_attach_mid_handshake`,
+`test_two_kills_during_an_attach_both_resolve_and_leave_the_registry_clean`,
+`test_a_session_whose_handshake_finishes_as_the_kill_begins_is_stopped_once`,
+`test_a_worker_attaches_again_after_a_closing_cancelled_its_attach`,
+`test_a_kill_stops_a_codex_session_that_attached_before_it` (`commands/agent.rs`),
 `test_a_second_kill_waits_for_the_first_kills_session_shutdown`,
 `test_kill_worker_waits_for_an_agent_shutdown_in_progress` (`commands/worker.rs`), the fence tests in
 `agent/registry.rs`, and
@@ -90,6 +93,44 @@ kill was dropped mid-teardown, remain open follow-ups.
 ## Amended 2026-10-14
 
 The kill-on-drop guard around the Claude Code handshake exists now (see the 2026-10-14 amendment to
-[ADR-0038](0038-agent-provider-trust-model.md)): a dropped `spawn` future kills and reaps its CLI. What
-remains open is letting a kill abandon an attach in flight, since the attach still awaits `adapter.spawn`
-inline and a kill waits for it.
+[ADR-0038](0038-agent-provider-trust-model.md)): a dropped `spawn` future kills and reaps its CLI.
+
+## Amended 2026-12-01: a kill abandons an attach in flight
+
+The closing mark now cancels the handshake instead of waiting for it. The fence's closing count is a
+`tokio::sync::watch` channel, and an attach runs `adapter.spawn` through
+`AttachPermit::unless_closing`, a biased `tokio::select!` of the spawn future against the count leaving
+zero. When `begin_close` raises the count, the attach drops the unfinished spawn future, which kills the
+CLI it started, and rejects with ``Worker `<id>` is closing``. No `agent_session_started` is emitted
+for it, so the event log, and with it replay and `seq`, has nothing to undo. A worker already closing is
+refused before the spawn future is polled. A spawn that finishes in the same poll in which it sees the
+closing wins the race: its session comes back, `AttachPermit::insert` refuses it, and the attach shuts it
+down while its permit still holds the kill, so the log holds its `agent_session_started` and its
+`agent_session_exited`, both before `worker_killed`, as the Decision above describes. A kill therefore
+waits only for that teardown or for a registration, never for a handshake: the Consequences' bound of
+"the adapter's handshake bound plus that attach's own session teardown" is now the teardown alone. The
+same holds for `Runtime::shutdown`, which closes workers through `begin_close`.
+
+A watch on the existing count, not a `tokio_util::sync::CancellationToken` per worker, because a close
+can be abandoned (a dropped kill future clears its mark) and the worker reopens, which a cancelled token
+cannot express, and because the count is already the single source of truth that `begin_attach`,
+`insert`, `get` and `ensure_open` read.
+
+Codex's `spawn` future is drop-safe at every point now. The child is started on the blocking pool behind
+the same guard pattern as Claude Code's: it is guarded on the blocking thread before it is sent, so a
+dropped caller's child is stopped there. From the handshake on, a dropped spawn arms a teardown with no
+grace: the process tree is killed at once rather than after the 3 s stdin-EOF grace a shutdown grants,
+and nothing is emitted. Each Codex child holds a lease on its worker's private home until it is reaped,
+and `kill_worker` deletes the home only once every lease is back (waiting up to 10 s, then keeping the
+home and logging), so a child reaped in the background never has its home deleted under it.
+
+What stays open from the Consequences: a kill dropped mid-shutdown still releases its `SessionStop`
+while the Claude Code teardown may be reaping. Claude Code's drop guard kills only the CLI process
+itself, not its tree (no tool call has run before the handshake ends), and reaps it in the background,
+so `kill_worker` can return a moment before that reap.
+
+Pinned by the `commands/agent.rs` tests listed in the Decision, `test_a_closing_abandons_a_handshake_running_under_unless_closing`,
+`test_unless_closing_never_polls_a_handshake_on_a_closing_worker`,
+`test_a_handshake_finishing_as_the_closing_begins_hands_its_session_back` (`agent/registry.rs`),
+`a_spawn_dropped_mid_handshake_kills_the_child_at_once` and
+`a_spawn_dropped_while_its_child_starts_stops_the_child` (`agent/codex/tests.rs`).
