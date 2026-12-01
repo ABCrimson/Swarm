@@ -33,7 +33,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         open: true,
         filename: "dist/bundle-stats.html",
         gzipSize: true,
-      }) as PluginOption,
+      }),
     );
   }
 
@@ -92,8 +92,9 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     // bundle instead of unbundled modules (Vite's experimental full-bundle
     // dev mode; HMR boundaries are computed in the browser, so an accept in
     // a dead branch reloads the page). Opt-in because it is experimental. On
-    // 2026-11-10 (Vite 8.3.7) a cold start to the first page heading took a
-    // median 1631 ms bundled against 2402 ms unbundled, three runs each.
+    // 2026-12-01 (Vite 8.4.0) a cold start, from spawning the dev server to
+    // the first page heading in Chromium, took a median 2177 ms bundled against
+    // 2496 ms unbundled, three runs each.
     experimental: {
       bundledDev: SWARM_BUNDLED_DEV === "1",
     },
