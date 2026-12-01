@@ -74,7 +74,6 @@ minimumReleaseAgeExclude:
   - "react@19.3.0-canary-f732f2ad-20261201"
   - "scheduler@0.28.0-canary-f732f2ad-20261201"
   - "knip@6.45.0"
-  - "immer@11.2.14"
   - "jotai@3.1.0"
   - "@tailwindcss/oxide-linux-x64-gnu@0.0.0-insiders.d8ea1da"
   - "@tailwindcss/oxide-linux-x64-musl@0.0.0-insiders.d8ea1da"
