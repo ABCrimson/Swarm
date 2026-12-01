@@ -16,9 +16,11 @@
 //! as `rustix::process::kill_process_group`, so the outcome is an errno
 //! rather than the exit status of a `kill(1)` whose argument grammar
 //! differs between procps-ng, busybox, util-linux and BSD. std exposes only
-//! `SIGKILL` for the child itself (`ChildExt::send_signal` is still
-//! unstable, rust-lang/rust#141975) and the workspace denies
-//! `unsafe_code`, which is why the syscall comes from `rustix`. On Windows
+//! `SIGKILL` for the child itself: `ChildExt::send_signal` and
+//! `ChildExt::send_process_group_signal` (rust-lang/rust#141975) and
+//! `ChildExt::kill_process_group` (rust-lang/rust#156537) are unstable in
+//! the pinned nightly, and the workspace uses no `#![feature]`. It also
+//! denies `unsafe_code`, so the safe `rustix` call is the route. On Windows
 //! a Job Object would need the same `unsafe`, and `taskkill /T` without
 //! `/F` posts `WM_CLOSE`, which a windowless console child never
 //! receives, so there is no graceful tree request there: a caller's
@@ -113,8 +115,8 @@ pub(crate) fn terminate(
     #[cfg(unix)]
     if running(child) {
         let pgid = child.id();
-        signal_group(pgid, Signal::TERM, "TERM");
-        signal_group(pgid, Signal::CONT, "CONT");
+        signal_group(pgid, Signal::TERM);
+        signal_group(pgid, Signal::CONT);
     }
 }
 
@@ -127,7 +129,7 @@ pub(crate) fn kill(child: &mut Child) {
         return;
     }
     #[cfg(unix)]
-    signal_group(child.id(), Signal::KILL, "KILL");
+    signal_group(child.id(), Signal::KILL);
     #[cfg(windows)]
     kill_tree(child.id());
     if let Err(error) = child.kill() {
@@ -149,13 +151,12 @@ fn group_target(pgid: u32) -> Option<Pid> {
         .and_then(Pid::from_raw)
 }
 
-/// Sends `signal` (named `name` in logs) to process group `pgid` with
-/// `kill(-pgid, signal)`.
+/// Sends `signal` to process group `pgid` with `kill(-pgid, signal)`.
 ///
 /// `ESRCH` means the group is already gone, the ordinary race with a
 /// child that exits on its own: a `debug!`. On Apple targets `EPERM` is too:
-/// XNU's group path skips zombie members (`killpg1_callback`,
-/// `bsd/kern/kern_sig.c`) and `kill(2)` returns `EPERM` when no signalable
+/// XNU's group path skips zombie members (the `pgrp_iterate` filter in
+/// `killpg1`, `bsd/kern/kern_sig.c`) and `kill(2)` returns `EPERM` when no signalable
 /// member is left, while Linux counts a zombie as existing and succeeds
 /// (kill(2): "EPERM: The calling process does not have permission to send
 /// the signal to any of the target processes"). Elsewhere `EPERM` is a
@@ -163,11 +164,11 @@ fn group_target(pgid: u32) -> Option<Pid> {
 /// and only a `debug!`; a `SIGTERM` or `SIGKILL` that did not land leaves
 /// the tree running and is a `warn!`.
 #[cfg(unix)]
-fn signal_group(pgid: u32, signal: Signal, name: &str) {
+fn signal_group(pgid: u32, signal: Signal) {
     let Some(group) = group_target(pgid) else {
         tracing::warn!(
             pgid,
-            signal = name,
+            signal = ?signal,
             "refusing to signal an unusable process group id"
         );
         return;
@@ -177,11 +178,11 @@ fn signal_group(pgid: u32, signal: Signal, name: &str) {
     };
     let benign = error == Errno::SRCH
         || (cfg!(target_vendor = "apple") && error == Errno::PERM)
-        || name == "CONT";
+        || signal == Signal::CONT;
     if benign {
-        tracing::debug!(pgid, signal = name, %error, "the process group was not signalled");
+        tracing::debug!(pgid, signal = ?signal, %error, "the process group was not signalled");
     } else {
-        tracing::warn!(pgid, signal = name, %error, "signalling the process group failed");
+        tracing::warn!(pgid, signal = ?signal, %error, "signalling the process group failed");
     }
 }
 
