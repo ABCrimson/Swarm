@@ -133,11 +133,17 @@ the home and logging).
 What stays open from the Consequences: a kill dropped mid-shutdown still releases its `SessionStop`
 while the Claude Code teardown may be reaping.
 
-Accepted limit: a runtime that is shutting down drops a queued blocking task unrun. An abandoned Codex
-child whose stop is dropped that way is still killed (the stop is armed with a kill of the child
-itself, a non-blocking syscall, but not its tree, since the Windows tree kill waits on `taskkill`), and
-Claude Code's guard kills before it queues the reap. The child stays a zombie until the process exits,
-and a Codex app-server behind npm's `codex.cmd` shim on Windows can outlive its killed shim.
+Accepted limits at runtime shutdown, which drops a queued blocking task unrun:
+
+- A Codex child abandoned while it is still being started (`stop_unclaimed`) is still killed: its stop
+  is armed with a fallback that sends `SIGKILL` to the child's process group on Unix (a non-blocking
+  syscall) and kills only the child itself on Windows, whose tree kill waits on `taskkill`. A Codex
+  app-server behind npm's `codex.cmd` shim on Windows can therefore outlive its killed shim. Claude
+  Code's guard kills the CLI before it queues the reap. Either child stays a zombie until the process
+  exits.
+- A Codex child abandoned after its handshake started is torn down by a task `abandon_on_drop` spawns on
+  the runtime, and that teardown stops the child in a `spawn_blocking` task. When shutdown drops that
+  task unrun, the child is neither killed nor reaped, and its lease is released with the dropped task.
 
 Pinned by the `commands/agent.rs` tests listed in the Decision, `test_a_closing_abandons_a_handshake_running_under_unless_closing`,
 `test_unless_closing_never_polls_a_handshake_on_a_closing_worker`,
