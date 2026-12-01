@@ -1,0 +1,27 @@
+name: Ubuntu Container Bootstrap
+description: >-
+  Installs the baseline packages a bare ubuntu container job needs before
+  actions/checkout (ca-certificates, curl, git, xz-utils, zstd), plus any extra
+  apt packages and optionally the GitHub CLI, with every apt-get call under the
+  bounded retry of .github/scripts/install-with-retry.sh. Runs as root in a job
+  container only; use it as the first step.
+inputs:
+  packages:
+    description: Space-separated extra apt packages to install with the baseline.
+    required: false
+    default: ""
+  gh:
+    description: >-
+      "true" also installs the GitHub CLI from GitHub's apt repository (Ubuntu's
+      own gh has no `gh attestation`).
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Bootstrap the container
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        INSTALL_GH: ${{ inputs.gh }}
+      run: bash "$GITHUB_ACTION_PATH/bootstrap.sh"
