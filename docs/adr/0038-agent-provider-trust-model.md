@@ -86,8 +86,8 @@ resolution: a probe resolves afresh, a spawn reuses it.
   counted system-prompt append (see the amendment of 2026-12-01). Repo `.claude/agents` and the repo's
   `permissions.ask` no longer load either.
 - The Agent tool's `isolation: "worktree"` creates a worktree too. Every tier denies
-  `Agent(isolation:*)`, the CLI's `Tool(param:value)` rule form (added in Claude Code 2.1.178; the probe's
-  2.1.318 floor includes it), which matches an Agent call that sets any `isolation` value and leaves other
+  `Agent(isolation:*)`, the CLI's `Tool(param:value)` rule form (added in Claude Code 2.1.178, per the 2.1.178 entry of
+  Claude Code's CHANGELOG; the probe's 2.1.318 floor includes it), which matches an Agent call that sets any `isolation` value and leaves other
   Agent calls alone. The CLI refuses such a call itself, with no `can_use_tool` ask, and it appears in
   `result.permission_denials`. The fixtures prove the argv and that report path; the real CLI's refusal is
   not measured, because it needs a model turn.
@@ -208,3 +208,7 @@ instructions as a system-prompt append whose bytes are counted against a committ
   per-file bytes, the total and the SHA-256 of the append (`sha2` `0.11.3`), never the text.
 - **Open.** The CLI's `appendSubagentSystemPrompt` is not used, so Task-tool subagents of a Claude worker
   do not receive the append.
+- **Accepted limits.** A hard link, or a path component swapped between the canonical check and the open,
+  can bring in a file from outside the working directory. That needs same-user write access to the
+  worktree and is accepted like the `settings.json` FIFO case. On case-insensitive file systems (Windows,
+  macOS by default) a file named `agents.md` is read as `AGENTS.md`.

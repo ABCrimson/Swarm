@@ -76,7 +76,9 @@ pub(super) fn accepted_permission_modes(tier: ClaudeCodeTrustTier) -> &'static [
 /// worktree too, so every tier also denies `Agent(isolation:*)`: the
 /// `Tool(param:value)` rule form matches any Agent call that sets an
 /// `isolation` value (`worktree`, or the cloud-sandbox `remote`) and
-/// leaves every other Agent call alone (added in Claude Code 2.1.178,
+/// leaves every other Agent call alone (added in Claude Code 2.1.178, per
+/// the 2.1.178 entry of Claude Code's CHANGELOG,
+/// <https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md>;
 /// documented under "Match by input parameter" in the permissions docs;
 /// the probe's 2.1.318 floor includes it). No `can_use_tool` ask is
 /// involved: the CLI refuses the call itself, so it appears in

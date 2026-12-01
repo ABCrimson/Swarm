@@ -275,7 +275,7 @@ fn links_out_of_the_root_to_directories_or_nowhere_and_fifos_contribute_nothing(
     assert_eq!(opened.paths(), [] as [PathBuf; 0]);
 }
 
-/// The repo's own `CLAUDE.md -> AGENTS.md` link names one file twice: it
+/// A synthetic `CLAUDE.md -> AGENTS.md` symlink names one file twice: it
 /// is appended once, under the first name, and the second is reported.
 #[cfg(unix)]
 #[test]
