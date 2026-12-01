@@ -11,86 +11,29 @@ engineStrict: true
 minimumReleaseAge: 1440
 trustPolicy: no-downgrade
 
-# Same-day pins that deliberately bypass the 24h gate. `pnpm add`,
-# `update` and `remove` prune entries the lockfile no longer resolves.
+# Same-day pins that bypass the 24h gate, each exact and each younger than 24h.
+# Remove an entry by hand once it is older than 24h: pruning
+# (minimumReleaseAgeExcludePrune) drops only entries the lockfile no longer
+# resolves, and keeps those for versions it still resolves (pnpm 12.24.0, #18444).
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
-  # Published 2026-11-09 and 2026-11-10; pruned automatically once mature (minimumReleaseAgeExcludePrune).
-  - "@oxc-transform-react/binding-android-arm-eabi@0.158.0"
-  - "@oxc-transform-react/binding-android-arm64@0.158.0"
-  - "@oxc-transform-react/binding-darwin-arm64@0.158.0"
-  - "@oxc-transform-react/binding-darwin-x64@0.158.0"
-  - "@oxc-transform-react/binding-freebsd-x64@0.158.0"
-  - "@oxc-transform-react/binding-linux-arm-gnueabihf@0.158.0"
-  - "@oxc-transform-react/binding-linux-arm64-gnu@0.158.0"
-  - "@oxc-transform-react/binding-linux-arm64-musl@0.158.0"
-  - "@oxc-transform-react/binding-linux-ppc64-gnu@0.158.0"
-  - "@oxc-transform-react/binding-linux-riscv64-gnu@0.158.0"
-  - "@oxc-transform-react/binding-linux-riscv64-musl@0.158.0"
-  - "@oxc-transform-react/binding-linux-s390x-gnu@0.158.0"
-  - "@oxc-transform-react/binding-linux-x64-gnu@0.158.0"
-  - "@oxc-transform-react/binding-linux-x64-musl@0.158.0"
-  - "@oxc-transform-react/binding-openharmony-arm64@0.158.0"
-  - "@oxc-transform-react/binding-wasm32-wasip1@0.158.0"
-  - "@oxc-transform-react/binding-win32-arm64-msvc@0.158.0"
-  - "@oxc-transform-react/binding-win32-ia32-msvc@0.158.0"
-  - "@oxc-transform-react/binding-win32-x64-msvc@0.158.0"
-  - "@playwright/test@1.66.0-alpha-2026-11-10"
-  - "@rolldown/binding-android-arm-eabi@1.2.18"
-  - "@rolldown/binding-android-arm64@1.2.18"
-  - "@rolldown/binding-darwin-arm64@1.2.18"
-  - "@rolldown/binding-darwin-x64@1.2.18"
-  - "@rolldown/binding-freebsd-x64@1.2.18"
-  - "@rolldown/binding-linux-arm-gnueabihf@1.2.18"
-  - "@rolldown/binding-linux-arm64-gnu@1.2.18"
-  - "@rolldown/binding-linux-arm64-musl@1.2.18"
-  - "@rolldown/binding-linux-ppc64-gnu@1.2.18"
-  - "@rolldown/binding-linux-s390x-gnu@1.2.18"
-  - "@rolldown/binding-linux-x64-gnu@1.2.18"
-  - "@rolldown/binding-linux-x64-musl@1.2.18"
-  - "@rolldown/binding-openharmony-arm64@1.2.18"
-  - "@rolldown/binding-win32-arm64-msvc@1.2.18"
-  - "@rolldown/binding-win32-x64-msvc@1.2.18"
-  - "oxc-transform-react@0.158.0"
-  - "playwright-core@1.66.0-alpha-2026-11-10"
-  - "playwright@1.66.0-alpha-2026-11-10"
-  - "rolldown@1.2.18"
-  - "vite@8.3.7"
-  - "@oxc-transform-react/binding-linux-arm-musleabihf@0.158.0"
-  - "@testing-library/user-event@14.6.9"
-  - "@typescript/typescript-darwin-arm64@7.1.0-dev.20261110.1"
-  - "@typescript/typescript-darwin-x64@7.1.0-dev.20261110.1"
-  - "@typescript/typescript-linux-arm64@7.1.0-dev.20261110.1"
-  - "@typescript/typescript-linux-arm@7.1.0-dev.20261110.1"
-  - "@typescript/typescript-linux-x64@7.1.0-dev.20261110.1"
-  - "@typescript/typescript-win32-arm64@7.1.0-dev.20261110.1"
-  - "@typescript/typescript-win32-x64@7.1.0-dev.20261110.1"
-  - typescript@7.1.0-dev.20261110.1
-  - "@anthropic-ai/sdk@1.7.0"
-  - "marked@18.2.0"
-  - "modern-cmdk@1.7.0"
-  - "react-dom@19.3.0-canary-4ae637b6-20261109"
-  - "react-is@19.3.0-canary-4ae637b6-20261109"
-  - "react@19.3.0-canary-4ae637b6-20261109"
-  - "scheduler@0.28.0-canary-4ae637b6-20261109"
-  - "knip@6.45.0"
-  - "immer@11.2.10"
-  - "@tailwindcss/oxide-linux-x64-gnu@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/oxide-linux-x64-musl@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/oxide-wasm32-wasi@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/oxide-win32-arm64-msvc@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/oxide-win32-x64-msvc@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/oxide@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/vite@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/node@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/oxide-android-arm64@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/oxide-darwin-arm64@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/oxide-darwin-x64@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/oxide-freebsd-x64@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/oxide-linux-arm-gnueabihf@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/oxide-linux-arm64-gnu@0.0.0-insiders.d8ea1da"
-  - "@tailwindcss/oxide-linux-arm64-musl@0.0.0-insiders.d8ea1da"
-  - "tailwindcss@0.0.0-insiders.d8ea1da"
+  - "@anthropic-ai/sdk@1.16.0"
+  - "jotai@3.1.0"
+  - "react@19.3.0-canary-f732f2ad-20261201"
+  - "react-dom@19.3.0-canary-f732f2ad-20261201"
+  - "react-is@19.3.0-canary-f732f2ad-20261201"
+  - "scheduler@0.28.0-canary-f732f2ad-20261201"
+  - "typescript@7.1.0-dev.20261201.1"
+  - "@typescript/typescript-darwin-arm64@7.1.0-dev.20261201.1"
+  - "@typescript/typescript-darwin-x64@7.1.0-dev.20261201.1"
+  - "@typescript/typescript-linux-arm64@7.1.0-dev.20261201.1"
+  - "@typescript/typescript-linux-arm@7.1.0-dev.20261201.1"
+  - "@typescript/typescript-linux-x64@7.1.0-dev.20261201.1"
+  - "@typescript/typescript-win32-arm64@7.1.0-dev.20261201.1"
+  - "@typescript/typescript-win32-x64@7.1.0-dev.20261201.1"
+  - "@playwright/test@1.66.0-alpha-2026-12-01"
+  - "playwright-core@1.66.0-alpha-2026-12-01"
+  - "playwright@1.66.0-alpha-2026-12-01"
 
 # The React Compiler's WASI binding (oxc-transform-react 0.158.0) pins @emnapi/core and
 # @emnapi/runtime to 2.0.0-alpha.6 but resolves @napi-rs/wasm-runtime 1.2.7 through
@@ -108,9 +51,9 @@ overrides:
 # oxc-transform-react 0.158.0 is installed, and the full gate including both
 # check:compiler runs is green on it. Drop this once plugin-react widens the range.
 # @crimson_dev/use-resize-observer 1.0.1 peers react ">=19.3.0", and semver orders the
-# React canary 19.3.0-canary-4ae637b6-20261109 (published 2026-11-09, after 19.3.1 on 2026-10-14)
+# React canary 19.3.0-canary-f732f2ad-20261201 (published 2026-12-01, after 19.3.1 on 2026-10-14)
 # below 19.3.0 because it is a prerelease. Drop this when react leaves the canary pin.
 peerDependencyRules:
   allowedVersions:
     "@vitejs/plugin-react>oxc-transform-react": 0.158.0
-    "@crimson_dev/use-resize-observer>react": 19.3.0-canary-4ae637b6-20261109
+    "@crimson_dev/use-resize-observer>react": 19.3.0-canary-f732f2ad-20261201

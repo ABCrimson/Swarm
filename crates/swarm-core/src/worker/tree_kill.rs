@@ -123,17 +123,34 @@ pub(crate) fn kill(child: &mut Child) {
     }
 }
 
-/// Sends `SIG<signal>` to process group `pgid` through `kill(1)`.
+/// Sends `SIG<signal>` to process group `pgid` through `kill(1)`, as
+/// `kill -<signal> -- -<pgid>`: procps-ng 4.0.6 (Ubuntu 26.10) rejects
+/// `-s <signal>` when the target is a negative pid, while the XSI `-<signal>`
+/// form works there and in BSD and macOS `kill`.
+///
+/// A non-zero exit is logged: `kill(1)` reports every failure (a gone group,
+/// a refused signal) the same way. The `SIGCONT` that follows a terminate is
+/// a best-effort wake-up, so its failure is only a `debug!`; a `SIGTERM` or
+/// `SIGKILL` that did not land leaves the tree running and is a `warn!`.
 #[cfg(unix)]
 fn signal_group(pgid: u32, signal: &str) {
     let status = Command::new("kill")
-        .args(["-s", signal, "--", &format!("-{pgid}")])
+        .args([&format!("-{signal}"), "--", &format!("-{pgid}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    if let Err(error) = status {
-        tracing::warn!(pgid, signal, %error, "could not run kill(1) for a process group");
+    match status {
+        Ok(status) if status.success() => {}
+        Ok(status) if signal == "CONT" => {
+            tracing::debug!(pgid, signal, %status, "kill(1) did not signal the process group");
+        }
+        Ok(status) => {
+            tracing::warn!(pgid, signal, %status, "kill(1) did not signal the process group");
+        }
+        Err(error) => {
+            tracing::warn!(pgid, signal, %error, "could not run kill(1) for a process group");
+        }
     }
 }
 

@@ -61,6 +61,16 @@
     font-size: var(--text-md);
   }
 
+  .swarm-btn:disabled,
+  .swarm-btn[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .swarm-btn[aria-busy="true"] {
+    cursor: wait;
+  }
+
   .swarm-btn[data-variant="primary"] {
     background: var(--color-plasma);
     color: var(--color-void);
@@ -95,27 +105,17 @@
     color: var(--color-void);
   }
 
-  .swarm-btn[data-variant="danger"]:hover:not(:disabled, [aria-disabled="true"]) {
-    background: var(--color-rose-bright);
-  }
-
   .swarm-btn[data-variant="danger"]:focus-visible {
     outline-color: var(--color-rose);
+  }
+
+  .swarm-btn[data-variant="danger"]:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--color-rose-bright);
   }
 
   .swarm-btn:active:not(:disabled, [aria-disabled="true"]) {
     scale: 0.97;
     transition-duration: 0.05s;
-  }
-
-  .swarm-btn:disabled,
-  .swarm-btn[aria-disabled="true"] {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  .swarm-btn[aria-busy="true"] {
-    cursor: wait;
   }
 
   /* ── Input ─────────────────────────────────────── */
@@ -234,6 +234,10 @@
 
   /* Interactive-only states — pills that act (Kill, etc.) get real
      button affordance; label-only pills stay static. */
+  .swarm-pill[data-interactive]:focus-visible {
+    outline-color: var(--pill-tone);
+  }
+
   .swarm-pill[data-interactive]:hover:not(:disabled) {
     background: oklch(from var(--pill-tone) l c h / 0.26);
     /* The stronger hover tint pulls the tone text under 4.5:1 for fg-dim, so the text steps up with it. */
@@ -243,10 +247,6 @@
   .swarm-pill[data-interactive]:active:not(:disabled) {
     scale: 0.96;
     transition-duration: 0.05s;
-  }
-
-  .swarm-pill[data-interactive]:focus-visible {
-    outline-color: var(--pill-tone);
   }
 
   .swarm-pill:disabled {

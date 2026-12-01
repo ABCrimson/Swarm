@@ -21,7 +21,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { createStore, Provider } from "jotai";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GraphControls } from "#components/graph/GraphControls";
+import { FIT_VIEW_PADDING, GraphControls } from "#components/graph/GraphControls";
 import type { WorkflowDefinition } from "#lib/workflow";
 import { causalityInspectorAtom } from "#store/ui";
 
@@ -79,6 +79,7 @@ describe("GraphControls — zoom-key gating", () => {
     expect(zoomIn).toHaveBeenCalledTimes(1);
     expect(zoomOut).toHaveBeenCalledTimes(1);
     expect(fitView).toHaveBeenCalledTimes(1);
+    expect(fitView).toHaveBeenCalledWith({ duration: 300, padding: FIT_VIEW_PADDING });
   });
 
   it("ignores +/-/0 entirely while the causality inspector is open", async () => {

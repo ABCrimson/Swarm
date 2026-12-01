@@ -83,7 +83,7 @@ silently or misleadingly; know them before you debug anything else.
   `cmd.exe` finds neither `ping` nor `node`, so every fixture test that
   shells out fails. A build script or test binary refused with `os error 4551`
   ("An Application Control policy has blocked this file") means a hash policy
-  survived the flag: run `clippy`, `test` and `build` in WSL (Ubuntu-26.04)
+  survived the flag: run `clippy`, `test` and `build` in WSL (Ubuntu-26.10)
   against the Windows checkout instead. Neither `pnpm tauri build` nor the
   `swarm-desktop` tests have been proven natively; `cfg(windows)` code is
   proven by the CI Windows runner.

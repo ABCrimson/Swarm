@@ -3,6 +3,7 @@
 // wiring, stream accumulation and error mapping are all exercised the
 // way they run in the app.
 
+import Anthropic from "@anthropic-ai/sdk";
 import type { BetaMessageStreamParams } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { ChatResponse, StreamDelta, StreamParams } from "#lib/anthropic";
@@ -53,6 +54,24 @@ function jsonError(status: number, type: string, message: string): Response {
       "x-should-retry": "false",
     },
   });
+}
+
+/** An error response carrying the structured `error.details.error_code` the SDK maps to a typed subclass. */
+function codedError(status: number, type: string, errorCode: string): Response {
+  return new Response(
+    JSON.stringify({
+      type: "error",
+      error: { type, message: "limit", details: { error_code: errorCode } },
+    }),
+    {
+      status,
+      headers: {
+        "content-type": "application/json",
+        "request-id": "req_test",
+        "x-should-retry": "false",
+      },
+    },
+  );
 }
 
 const USAGE = {
@@ -596,6 +615,86 @@ describe("streamMessage", () => {
       expect(error).toBeInstanceOf(AiRequestError);
       expect(error).toMatchObject({ kind, message, requestId: "req_test" });
       expect((error as Error).cause).toBeInstanceOf(Error);
+    });
+
+    it.each([
+      [
+        429,
+        "rate_limit_error",
+        "contract_spend_limit_reached",
+        Anthropic.ContractSpendLimitReachedError,
+      ],
+      [
+        429,
+        "rate_limit_error",
+        "enforced_spend_limit_reached",
+        Anthropic.EnforcedSpendLimitReachedError,
+      ],
+      [
+        402,
+        "billing_error",
+        "linked_organization_spend_limit_reached",
+        Anthropic.PaymentRequiredError,
+      ],
+      [
+        402,
+        "billing_error",
+        "linked_organization_billing_unavailable",
+        Anthropic.PaymentRequiredError,
+      ],
+      [402, "billing_error", "unlisted_code", Anthropic.PaymentRequiredError],
+    ])(
+      "maps HTTP %i %s (%s) to a non-retryable billing error",
+      async (status, type, errorCode, errorClass) => {
+        useFreshKey();
+        fetchMock.mockResolvedValue(codedError(status, type, errorCode));
+
+        const error = await run({ ...SONNET, model: CLAUDE_MODELS.haiku.id }).catch(
+          (err: unknown) => err,
+        );
+
+        expect((error as Error).cause).toBeInstanceOf(errorClass);
+        expect(error).toMatchObject({ kind: "billing", retryable: false, requestId: "req_test" });
+        expect((error as Error).message).toMatch(/^Spend Limit Reached Or Payment Required/);
+      },
+    );
+
+    it("keeps a ramp limit a retryable rate limit", async () => {
+      useFreshKey();
+      fetchMock.mockResolvedValue(codedError(429, "rate_limit_error", "ramp_limit_exceeded"));
+
+      const error = await run({ ...SONNET, model: CLAUDE_MODELS.haiku.id }).catch(
+        (err: unknown) => err,
+      );
+
+      expect((error as Error).cause).toBeInstanceOf(Anthropic.RampLimitExceededError);
+      expect(error).toMatchObject({ kind: "rate_limit", retryable: true });
+    });
+
+    it("maps tool input the SDK cannot parse to a retryable stream error", async () => {
+      useFreshKey();
+      fetchMock.mockResolvedValue(
+        sse([
+          messageStart(CLAUDE_MODELS.sonnet.id),
+          {
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "tool_use", id: "toolu_1", name: "echo", input: {} },
+          },
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "input_json_delta", partial_json: '{"a": 1 2}' },
+          },
+          { type: "content_block_stop", index: 0 },
+          ...messageEnd("tool_use"),
+        ]),
+      );
+
+      const error = await run(SONNET).catch((err: unknown) => err);
+
+      expect(error).toMatchObject({ kind: "stream", retryable: true });
+      expect((error as Error).cause).toBeInstanceOf(Anthropic.AnthropicError);
     });
 
     it("maps a network failure to a retryable connection error", async () => {
