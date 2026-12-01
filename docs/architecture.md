@@ -479,7 +479,7 @@ over its whole process tree.
 
 ### Errors
 
-`AppError` (`thiserror`, serialised as its display string) has 17 variants: `WorkerNotFound`,
+`AppError` (`thiserror`, serialised as its display string) has 18 variants: `WorkerNotFound`, `WorkerClosing`,
 `PtySpawn`, `Ipc`, `Ai`, `Io`, `PermissionDenied`, `RegistryFull`, `Serialization`, `SessionNotFound`,
 `ChannelClosed`, `EventLog`, `QueueFull`, `Config`, `Git`, `GitTimeout`, `AgentSessionBusy`,
 `LineTooLong`. Registry handlers return `Result<Value, Value>`; the error value is usually a string.
