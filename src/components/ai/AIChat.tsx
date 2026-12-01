@@ -18,7 +18,7 @@ import { AIMessageStream } from "./AIMessageStream.tsx";
 import { ToolApprovalPrompt } from "./ToolApprovalPrompt.tsx";
 import { ToolCallDisplay } from "./ToolCallDisplay.tsx";
 
-// ── Styles (utilities; literals with no token wait for the Q-9 design direction) ──
+// ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
 const CHAT_CONTAINER = "flex h-full flex-col overflow-hidden bg-surface-0";
 

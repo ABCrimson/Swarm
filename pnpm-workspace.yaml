@@ -11,6 +11,11 @@ engineStrict: true
 minimumReleaseAge: 1440
 trustPolicy: no-downgrade
 
+# A peer dependency no installed version satisfies fails the install instead of
+# warning. An accepted violation is an exact package>peer entry under
+# peerDependencyRules below, with its reason.
+strictPeerDependencies: true
+
 # Same-day pins that bypass the 24h gate, each exact and each younger than 24h.
 # Remove an entry by hand once it is older than 24h: pruning
 # (minimumReleaseAgeExcludePrune) drops only entries the lockfile no longer

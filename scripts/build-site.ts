@@ -1,7 +1,7 @@
 // Builds the GitHub Pages docs site into dist-site/.
 //
-// docs/*.md is the only content source (subdirectories such as docs/adr,
-// docs/history and docs/superpowers are not published; links into them point
+// docs/*.md is the only content source (subdirectories such as docs/adr
+// and docs/history are not published; links into them point
 // at GitHub). Each page is rendered with marked into
 // the site/_template.html shell and written to dist-site/<name>.html, so the
 // published URLs (./architecture.html, ./api.html, ...) stay stable. Each page

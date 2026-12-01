@@ -143,9 +143,7 @@ use crate::events::{AgentSessionStartedPayload, EventSink, SwarmEvent};
 /// the probe and tier argv, a planted repo `.claude/settings.json` ran no
 /// `apiKeyHelper`, applied no `env` and loaded no agents or skills). The
 /// newest flag it passes, `--permission-prompts`, arrived in 2.1.259.
-/// [`ClaudeCodeAdapter::probe`] reports anything older as unavailable,
-/// including Claude Code's `stable` channel (2.1.311 on 2026-11-04, npm
-/// dist-tags) until it reaches 2.1.318.
+/// [`ClaudeCodeAdapter::probe`] reports anything older as unavailable.
 const MIN_CLI_VERSION: (u32, u32, u32) = (2, 1, 318);
 
 /// Bound on the `initialize` handshake that opens every session.
@@ -954,11 +952,11 @@ impl Drop for ClaudeCodeSession {
         // it), not just the child. Inside a runtime this is the ordinary
         // teardown with `Stop::Kill`: it claims the child under the state
         // lock, stops its tree on the blocking pool without the lock, and
-        // records the exit, so no Tokio worker waits on the tree-kill
-        // helper. A runtime that is shutting down may drop that task.
+        // records the exit, so no Tokio worker waits on `taskkill`
+        // (Windows). A runtime that is shutting down may drop that task.
         // Without a runtime (this thread is no Tokio worker then) the tree
-        // is killed inline, with the state lock held across the helper
-        // (`kill(1)` or `taskkill`) so the child cannot be reaped, and its
+        // is killed inline, with the state lock held across the signal
+        // (a syscall, or `taskkill` on Windows) so the child cannot be reaped, and its
         // pid reused, while its tree is signalled; the reader task's
         // teardown then reaps the child and records its exit.
         match tokio::runtime::Handle::try_current() {

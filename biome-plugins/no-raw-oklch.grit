@@ -13,9 +13,9 @@
 // Known exceptions are keyed on file path plus literal value, not line, so
 // moving code never breaks them: the literals the stage-1 token sweep left
 // because no token matches them. A new value, or a known value in a new file,
-// fails. Delete a line when its literal becomes a token; the Q-9 design
-// direction names the rest. biome-plugins/no-raw-oklch-css.grit is the CSS
-// twin; `pnpm check:raw-oklch` proves both still fail a raw literal.
+// fails. Delete a line when its literal becomes a token; the W4.8 design
+// direction (docs/roadmap.md) names the rest. biome-plugins/no-raw-oklch-css.grit
+// is the CSS twin; `pnpm check:raw-oklch` proves both still fail a raw literal.
 language js
 
 predicate known_raw_oklch($color) {

@@ -89,7 +89,7 @@ function blockText(kind: string, content: unknown): string {
   return typeof content === "string" ? content : JSON.stringify(content);
 }
 
-// ── Styles (utilities; literals with no token wait for the Q-9 design direction) ──
+// ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
 const CONTAINER = "flex h-full flex-col overflow-hidden";
 

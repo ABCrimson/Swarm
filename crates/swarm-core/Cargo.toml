@@ -28,6 +28,9 @@ sysinfo       = { workspace = true }
 keyring       = { workspace = true }
 zeroize       = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+rustix        = { workspace = true }
+
 [dev-dependencies]
 # The formatting subscriber behind `test_support::capture_logs`, the one
 # helper every test that asserts on tracing output goes through.

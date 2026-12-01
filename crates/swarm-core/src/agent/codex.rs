@@ -2,17 +2,18 @@
 //! bidirectional JSON-RPC protocol, over piped stdio
 //! ([`crate::worker::proc::spawn_piped`]).
 //!
-//! Verified against codex-cli 0.168.0-alpha.1
-//! (`protocol::VERIFIED_CODEX_VERSION`). The wire types in `protocol` are
-//! transcribed from the schema 0.156.1 generates
-//! (`codex app-server generate-json-schema`); every method name they use
-//! is present in the schemas of 0.166.0 (npm `latest`) and
-//! 0.168.0-alpha.1, checked in under `tests/fixtures/codex/schema/` and
-//! tested against the newest. The handshake, thread-open, resume, interrupt
-//! and stdin-EOF behavior below was checked against a live 0.168.0-alpha.1
-//! server (no model turns). Turn and item notifications come from the
+//! Verified against codex-cli 0.174.0-alpha.15
+//! (`protocol::VERIFIED_CODEX_VERSION`; npm `alpha` on 2026-12-01). The
+//! wire types in `protocol` are transcribed from the schema 0.156.1
+//! generates (`codex app-server generate-json-schema`); every method name
+//! they use is present in the schemas of 0.172.0 (npm `latest` on
+//! 2026-12-01) and 0.174.0-alpha.15, checked in under
+//! `tests/fixtures/codex/schema/` and tested against the newest. The
+//! handshake, thread-open, resume, interrupt and stdin-EOF behavior below
+//! was checked against live 0.172.0 and 0.174.0-alpha.15 servers on
+//! 2026-12-01 (no model turns). Turn and item notifications come from the
 //! generated schema, and the fields the adapter reads from them are present
-//! in 0.168.0-alpha.1's; the fixtures under `tests/fixtures/codex/` follow
+//! in 0.174.0-alpha.15's; the fixtures under `tests/fixtures/codex/` follow
 //! 0.156.1's frames.
 //!
 //! The wire types live in `protocol`; the trust-tier mapping and the child's
@@ -27,10 +28,12 @@
 //! ([`CodexAdapter::with_data_dir`]), so it reads none of the operator's
 //! Codex configuration, `[mcp_servers]` or plugins; only `auth.json` is
 //! copied in, and the Swarm-written `config.toml` turns off Codex's
-//! built-in apps, remote plugins, computer use, browser use and skill MCP-dependency installs. That a
+//! built-in apps, remote plugins, computer use, the four browser
+//! features and skill MCP-dependency installs. That a
 //! private home then lists no MCP server was measured without a login
-//! (`mcpServerStatus/list` on 0.168.0-alpha.1, 2026-11-04, no `auth.json`
-//! in the home); a signed-in run is not recorded. User skills under
+//! (`mcpServerStatus/list` on 0.168.0-alpha.1, 2026-11-04, and again on
+//! 0.172.0 and 0.174.0-alpha.15, 2026-12-01, no `auth.json` in the home);
+//! a signed-in run is not recorded. User skills under
 //! `~/.agents/skills` are outside `CODEX_HOME` and still load (measured
 //! on 0.168.0-alpha.1, 2026-11-04). An adapter built without a data
 //! directory refuses to spawn rather than fall back to the operator's
@@ -218,9 +221,11 @@ impl CodexAdapter {
     /// `config.toml` and a copy of the operator's `auth.json` (from
     /// `$CODEX_HOME`, else `~/.codex`), so no worker reads the operator's
     /// Codex configuration, `[mcp_servers]` or plugins, and Codex's
-    /// built-in apps, remote plugins, computer use, browser use and skill MCP-dependency installs are off.
+    /// built-in apps, remote plugins, computer use, the four browser features and
+    /// skill MCP-dependency installs are off.
     /// That such a home lists no MCP server was measured without a login
-    /// (0.168.0-alpha.1, 2026-11-04). User skills under
+    /// (0.168.0-alpha.1, 2026-11-04; 0.172.0 and 0.174.0-alpha.15,
+    /// 2026-12-01). User skills under
     /// `~/.agents/skills` are outside `CODEX_HOME` and still load (measured
     /// on 0.168.0-alpha.1, 2026-11-04). `data_dir` is
     /// [`crate::Paths::data_dir`].

@@ -202,7 +202,7 @@
 
   <section class="section claims" aria-labelledby="today">
     <h2 id="today">What The Code Does Today</h2>
-    <p>Each item is true of the code this site was built from and links to the record that pins it. An item tagged v0.14.0 is new or changed in v0.14.0 (2026-10-14); the untagged items already held in v0.13.1.</p>
+    <p>Each item is true of the code this site was built from and links to the record that pins it. An item tagged v0.14.1 is new or changed in v0.14.1 (2026-12-01); one tagged v0.14.0 was new or changed in v0.14.0 (2026-10-14) and has not changed since; the untagged items already held in v0.13.1.</p>
     <ul>
       <li class="claim">
         <h3>One Core, Two Shells</h3>
@@ -211,8 +211,8 @@
       </li>
       <li class="claim">
         <h3>A Daemon You Reattach To</h3>
-        <p><code>swarmd</code> serves the registry and the event stream over one WebSocket at <code>/ws</code>, bound to <code>127.0.0.1:8787</code> by default and gated by a 64-hex-character token. A client that reconnects replays the log from the last seq it saw, and <code>--serve-ui</code> serves the browser build from disk.</p>
-        <p class="source"><a href="./daemon.html">Daemon</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0022-swarmd-authentication-and-exposure.md">ADR-0022</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0023-swarmd-one-ordered-lane.md">ADR-0023</a></p>
+        <p><code>swarmd</code> serves the registry and the event stream over one WebSocket at <code>/ws</code>, bound to <code>127.0.0.1:8787</code> by default and gated by a 64-hex-character token. A client that reconnects replays the log from the last seq it saw, and <code>--serve-ui</code> serves the browser build from disk. Plain <code>ws://</code> is served to loopback clients only, and to private-LAN ones only with <code>--allow-plaintext-lan</code>.</p>
+        <p class="source"><span class="tag">v0.14.1</span><a href="./daemon.html">Daemon</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0022-swarmd-authentication-and-exposure.md">ADR-0022</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0023-swarmd-one-ordered-lane.md">ADR-0023</a></p>
       </li>
       <li class="claim">
         <h3>Two Providers Behind One Trait Pair</h3>
@@ -221,13 +221,13 @@
       </li>
       <li class="claim">
         <h3>Agent Sessions Trust No Repo Configuration</h3>
-        <p>Claude Code sessions start with <code>--setting-sources ""</code>, so a repo's <code>.claude/settings.json</code> cannot run an <code>apiKeyHelper</code> or redirect the CLI. SWARM appends only the repo's <code>permissions.deny</code> entries: a repo can narrow a session and nothing else. Both adapters look for the CLI on absolute <code>PATH</code> entries only.</p>
-        <p class="source"><span class="tag">v0.14.0</span><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0038-agent-provider-trust-model.md">ADR-0038</a></p>
+        <p>Claude Code sessions start with <code>--setting-sources ""</code>, so a repo's <code>.claude/settings.json</code> cannot run an <code>apiKeyHelper</code> or redirect the CLI. SWARM appends only the repo's <code>permissions.deny</code> entries: a repo can narrow a session and nothing else. Both adapters look for the CLI on absolute <code>PATH</code> entries only. Claude Code 2.1.318 or newer is required, and each Codex worker runs with a private <code>CODEX_HOME</code> that holds no MCP servers or plugins.</p>
+        <p class="source"><span class="tag">v0.14.1</span><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0038-agent-provider-trust-model.md">ADR-0038</a></p>
       </li>
       <li class="claim">
         <h3>A Kill Stops The Session First</h3>
-        <p><code>kill_worker</code> marks the worker closing, waits for attaches in flight and shuts the provider session down before it touches the shell or the worktree. When it returns, no session of that worker is registered, still handshaking or still shutting down.</p>
-        <p class="source"><span class="tag">v0.14.0</span><a href="./architecture.html#workers-and-ptys">Workers And PTYs</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0040-kill-stops-the-session-first.md">ADR-0040</a></p>
+        <p><code>kill_worker</code> marks the worker closing, waits for attaches in flight and shuts the provider session down before it touches the shell or the worktree. A provider that outlives its exit sequence is killed with its whole process tree. When it returns, no session of that worker is registered, still handshaking or still shutting down.</p>
+        <p class="source"><span class="tag">v0.14.1</span><a href="./architecture.html#workers-and-ptys">Workers And PTYs</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0040-kill-stops-the-session-first.md">ADR-0040</a></p>
       </li>
       <li class="claim">
         <h3>The Event Log Flushes Every Commit</h3>
@@ -273,7 +273,7 @@
       <li><a href="./e2e.html"><strong>End-to-End Testing</strong><span>The Playwright suite for the frontend shell, its hard boundary (no Tauri backend), and the documented path past it, not yet built.</span></a></li>
       <li><a href="./contributing.html"><strong>Contributing</strong><span>Development setup, code standards and the contribution process; the house rules live in <code>AGENTS.md</code>.</span></a></li>
       <li><a href="./updater-keys.html"><strong>Updater Keys</strong><span>How the in-app updater is signed: the Ed25519 keypair, CI signing, signed-version enforcement and how each Linux bundle would update.</span></a></li>
-      <li><a href="./roadmap.html"><strong>Roadmap</strong><span>The next ten major releases and the minor releases between them, as planned on 2026-10-13.</span></a></li>
+      <li><a href="./roadmap.html"><strong>Roadmap</strong><span>The next ten major releases and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions of 2026-12-01.</span></a></li>
     </ul>
   </section>
 

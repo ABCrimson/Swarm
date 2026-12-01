@@ -7,17 +7,18 @@
 //! 'mcp_servers={}'` override merges an empty table into the loaded one and
 //! removes nothing. So every worker runs with its own home under
 //! `<data dir>/codex-home/<worker id>`, holding a Swarm-written
-//! `config.toml` (no `[mcp_servers]`, no plugins, and Codex's built-in
-//! apps, remote plugins, computer use, browser use and skill
-//! MCP-dependency installs turned off; see [`SWARM_CONFIG`]) and, when the
-//! operator is signed in through a file, a copy of the operator's
-//! `auth.json`.
+//! `config.toml` (no `[mcp_servers]`, no plugins, and eight of Codex's
+//! built-in features turned off: apps, remote plugins, computer use, the
+//! four browser features and skill MCP-dependency installs; see
+//! [`SWARM_CONFIG`]) and, when the operator is signed in through a file, a
+//! copy of the operator's `auth.json`.
 //!
 //! Two limits were measured on codex-cli 0.168.0-alpha.1 (2026-11-04).
 //! User skills under `~/.agents/skills` are outside `CODEX_HOME` and still
 //! load: with a fresh home, `skills/list` returned the operator's user
 //! skills. And the empty `mcpServerStatus/list` of a private home was
-//! measured without an `auth.json` in it.
+//! measured without an `auth.json` in it (that one again on 0.172.0 and
+//! 0.174.0-alpha.15, 2026-12-01).
 //!
 //! The home outlives the session: Codex keeps the worker's threads there,
 //! and `thread/resume` finds them only in the home that started them.
@@ -45,23 +46,30 @@ const AUTH_STAGING_FILE: &str = "auth.json.swarm-staging";
 
 /// The whole `config.toml` of a private home, rewritten at every spawn.
 /// It has no `[mcp_servers]` table and no plugins, and its `[features]`
-/// table turns off five features codex-cli 0.168.0-alpha.1 enables by
-/// default that hand a worker tools beyond its sandbox: `apps` (the
-/// built-in `codex_apps` connectors), `remote_plugin`, `computer_use`
-/// (`cua_repl`), `browser_use` and `skill_mcp_dependency_install`. With
-/// `CODEX_HOME` at an empty directory, `codex features list` reads all
-/// five `true`; at a home holding only this file it reads all five
-/// `false` (measured 2026-11-04). Every other key keeps Codex's default.
+/// table turns off eight features that codex-cli 0.168.0-alpha.1, 0.172.0
+/// and 0.174.0-alpha.15 all list as `stable`: `apps` (the built-in
+/// `codex_apps` connectors), `remote_plugin`, `computer_use` (`cua_repl`),
+/// `browser_use`, `browser_use_external`, `browser_use_full_cdp_access`,
+/// `in_app_browser` and `skill_mcp_dependency_install`. With `CODEX_HOME`
+/// at an empty directory, `codex features list` reads all eight `true` on
+/// all three builds. At a home holding only this file it reads all eight
+/// `false` on 0.172.0 and 0.174.0-alpha.15; on 0.168.0-alpha.1 the same
+/// reading was taken with only the first five keys, which left the three
+/// browser keys `true` (all 2026-12-01). Which tools each of the eight
+/// grants a worker is not measured. Every other key keeps Codex's default.
 const SWARM_CONFIG: &str = "\
 # Written by Swarm Orchestrator at every spawn of this Codex worker; edits are overwritten.
 # No MCP server table and no plugins, and the features below off, so this worker gets
 # none of the operator's MCP servers and none of Codex's built-in app, remote-plugin,
-# computer-use or browser tools (docs/adr/0038-agent-provider-trust-model.md).
+# computer-use, browser or skill-dependency features (docs/adr/0038-agent-provider-trust-model.md).
 [features]
 apps = false
 remote_plugin = false
 computer_use = false
 browser_use = false
+browser_use_external = false
+browser_use_full_cdp_access = false
+in_app_browser = false
 skill_mcp_dependency_install = false
 ";
 

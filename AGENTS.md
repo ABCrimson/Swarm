@@ -15,6 +15,17 @@ file is canonical; `CLAUDE.md` only imports it.
 - `pnpm-workspace.yaml` enforces this: `saveExact`, `engineStrict`,
   `minimumReleaseAge` (24h) and `trustPolicy: no-downgrade`. A pin younger than
   24h needs a `minimumReleaseAgeExclude` entry. There is no `.npmrc`.
+  `strictPeerDependencies` makes an unmet peer fail the install; accept one
+  only as an exact `package>peer` entry under `peerDependencyRules`, with its
+  reason in a comment.
+- **Crates follow the same day.** `.cargo/config.toml` sets `[registry]
+  global-min-publish-age = "1 days"`: when cargo resolves (`cargo update`, or
+  any unlocked command after a manifest change) it ignores a crate version
+  published less than a day ago, and a `Cargo.lock` that already holds a
+  version keeps it, so `--locked` commands are unaffected. A same-day crate is
+  taken with a one-off `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p
+  <crate> --precise <version>`; there is no standing exception list. Record the
+  crate and version in that commit's message and in the CHANGELOG entry.
 
 ## Package Management: pnpm Only
 
@@ -118,6 +129,21 @@ silently or misleadingly; know them before you debug anything else.
   checksum from there; a newer nightly without it is skipped (a zip on the
   server is not enough). Let `pnpm install` name what it rejects; add
   exactly that, nothing broader.
+- **A same-day crate fails any resolve that does not find it in `Cargo.lock`.**
+  With the one-day cutoff, cargo ignores a crate version younger than a day
+  unless `Cargo.lock` already holds it. `cargo update` (or `cargo update -p
+  <crate>`) unlocks it: a transitive crate falls back to its previous release,
+  and a direct `=x.y.z` pin fails with "version ... is too new". Raising a
+  `=x.y.z` pin in `Cargo.toml` to a same-day release fails the same way on the
+  next unlocked `cargo check`, `cargo build` or `pnpm tauri:dev`. `--precise`
+  alone does not lift the cutoff. Pass
+  `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow` to the one `cargo update -p
+  <crate> --precise <version>` that takes it. Once `Cargo.lock` holds the
+  version, locked and unlocked commands and `cargo deny` accept it.
+- **A peer violation shows only on an install that resolves.**
+  `pnpm install --frozen-lockfile` skips resolution and passes; the first
+  `pnpm install` after a dependency changes fails and names the package and
+  the peer it wants.
 - **Temporal is missing in WKWebView and WebKitGTK.** `src/boot.ts` loads
   `temporal-polyfill` before the app and only then imports `main.tsx`. Do not
   import app code from `index.html` or add an earlier entry. Other ES2026+

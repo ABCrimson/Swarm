@@ -83,13 +83,13 @@ resolution: a probe resolves afresh, a spawn reuses it.
   Claude Code 2.1.296 (2026-10-13), where the exact Standard argv loaded none of them, planted agents or
   an `apiKeyHelper`, while `--setting-sources project` loaded all of them. `AGENTS.md` did not load under
   either setting, and its gating remains source-only. Feeding that text back (for example in the first
-  prompt) is the owner's decision and is not done here. Repo `.claude/agents` and the repo's
+  prompt) is decided but not built (see the amendment of 2026-12-01). Repo `.claude/agents` and the repo's
   `permissions.ask` no longer load either.
 - The Agent tool's `isolation: "worktree"` creates a worktree too, and no deny rule short of denying
   `Agent` blocks it. It is a known gap.
 - The probe refuses any CLI older than 2.1.318 ("Claude Code 2.1.318 Or Newer Required"), the newest
-  release this boundary was measured on. That includes Claude Code's `stable` channel (2.1.311 on
-  2026-11-04, npm dist-tags) until it reaches 2.1.318. Measured 2026-11-04 on `claude` 2.1.318 with
+  release this boundary was measured on. Claude Code's `stable` channel (2.1.330 on
+  2026-12-01, npm dist-tags) meets it. Measured 2026-11-04 on `claude` 2.1.318 with
   SWARM's exact probe, Standard, WriteEnabled and Restricted argv, in a directory with a planted
   `.claude/settings.json` (one run: an `apiKeyHelper` that writes a marker; one run: `env`
   `CLAUDE_CODE_USE_BEDROCK=1`), a planted agent, skill, rule and `CLAUDE.md`. In all eight runs no
@@ -142,10 +142,12 @@ empty table into the loaded one: with it, `config/read` returned the same three 
 Every Codex child runs with `CODEX_HOME` at `<data dir>/codex-home/<worker id>`
 (`crates/swarm-core/src/agent/codex/home.rs`). The home holds a Swarm-written `config.toml`, rewritten
 at every spawn, with no `[mcp_servers]` table, no plugins and no `[projects]` trust entries, and a
-`[features]` table that turns off `apps` (the built-in `codex_apps` connectors), `remote_plugin`,
-`computer_use`, `browser_use` and `skill_mcp_dependency_install`, which codex-cli 0.168.0-alpha.1
-enables by default, and, when the operator is signed in through a file, a copy of the operator's
-`auth.json` (copied when missing or older than the source, kept when newer). Codex keeps its own state
+`[features]` table that turns off eight features: `apps` (the built-in `codex_apps` connectors),
+`remote_plugin`, `computer_use`, `browser_use`, `browser_use_external`, `browser_use_full_cdp_access`,
+`in_app_browser` and `skill_mcp_dependency_install`. codex-cli 0.168.0-alpha.1, 0.172.0 and
+0.174.0-alpha.15 list all eight as `stable`, enabled by default. When the operator is signed in
+through a file, the home also holds a copy of the operator's `auth.json` (copied when missing or
+older than the source, kept when newer). Codex keeps its own state
 there, so `thread/resume` finds a worker's threads; `kill_worker` deletes the home once the worker is
 gone (`CodexAdapter::remove_worker_home`), the `auth.json` copy included.
 An adapter built without a data directory refuses to spawn rather than fall back to the operator's
@@ -157,10 +159,30 @@ returned no `mcp_servers` keys and `mcpServerStatus/list` returned an empty list
 returned 3 keys and 12 servers. Limits of that evidence:
 
 - The 0 servers were measured only without a login (no `auth.json` in the private home). In an empty
-  home `codex features list` reports those five and `plugins` on; in a home holding only Swarm's
-  `config.toml` the five read `false`. Whether a signed-in worker still gets a server the CLI builds
-  in is not measured; a signed-in rerun needs the owner's go-ahead.
+  home `codex features list` reads all eight features `true` on all three builds (2026-12-01); in a
+  home holding only Swarm's `config.toml` all eight read `false` on 0.172.0 and 0.174.0-alpha.15
+  (2026-12-01). On 0.168.0-alpha.1 the home was measured with only the first five keys, and the
+  three browser keys (`browser_use_external`, `browser_use_full_cdp_access`, `in_app_browser`) read
+  `true`; they read `true` on 0.172.0 and 0.174.0-alpha.15 as well while `browser_use` was the only
+  browser key off. Those are `codex features list` readings; which tools each of the eight grants a
+  worker is not measured. Whether a signed-in worker still gets a server the CLI builds in is not
+  measured; a signed-in rerun needs the owner's go-ahead.
+- Features left at Codex's default in a private home on purpose, each read `true` in a home holding
+  only Swarm's `config.toml` (0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 2026-12-01): `plugins` (the
+  private home has no plugins installed), `hooks` (the home has no hooks, and project-local hooks
+  need a trusted project, which the home never grants) and `image_generation` (a model tool that
+  spends the operator's account; it is not a sandbox escape). Whether a tool reaches a worker through
+  any of them is not measured.
 - User skills under `~/.agents/skills` are outside `CODEX_HOME` and still load in every worker at any
   tier (`skills/list` returned 63 user-scope skills). Skill isolation is an owner question.
 - Not run: a token refresh inside a private copy; the installed CLI reports "refresh token was already
   used", so one refresh may invalidate the operator's and the other homes' copies.
+
+## Amended 2026-12-01: repository instructions reach Claude workers as a size-counted append
+
+The owner decided how Standard and WriteEnabled Claude workers receive the repository's own instructions.
+Workers keep `--setting-sources ""`. The repository's `AGENTS.md` and `CLAUDE.md` are to be injected as a
+system-prompt append whose bytes are counted and held inside a committed byte budget, with one entry per
+provider CLI; a test fails when a count grows unless the budget file changes in the same diff.
+`.claude/rules` and `.claude/skills` stay unloaded. This is planned work: nothing injects either file at
+this head, and the roadmap schedules it in the minor releases before 0.15.0 ([Roadmap](../roadmap.md)).

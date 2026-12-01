@@ -1,0 +1,9 @@
+# Supply-chain gate, the crate twin of pnpm's `minimumReleaseAge`: a crate
+# version must be a day old on the registry when cargo resolves it (cargo
+# update, or any unlocked command after a manifest change). A Cargo.lock that
+# already holds a version keeps it, so `--locked` builds are unaffected. To
+# take a same-day crate once, run that one `cargo update` with
+# CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow; `--precise` alone does not
+# lift the cutoff.
+[registry]
+global-min-publish-age = "1 days"

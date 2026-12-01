@@ -26,7 +26,7 @@ interface WorkerAIPanelProps {
   readonly onRequestShipTab?: () => void;
 }
 
-// ── Styles (utilities; literals with no token wait for the Q-9 design direction) ──
+// ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
 /** A size container, so the toolbar can drop the AI ↔ PTY label in a narrow panel. */
 const PANEL_CONTAINER = "@container flex h-full flex-col overflow-hidden bg-void";

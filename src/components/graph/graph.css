@@ -19,7 +19,6 @@
   /* ── xyflow theme (ReactFlow forceColorMode="dark") ───────────────────── */
   .worker-graph .react-flow {
     --xy-background-color: var(--color-surface-0);
-    --xy-background-pattern-dots-color: var(--color-surface-2);
     --xy-edge-stroke: oklch(0.72 0.02 220 / 0.8);
     --xy-edge-stroke-selected: oklch(0.85 0.2 205);
     --xy-connectionline-stroke: oklch(0.72 0.02 220 / 0.8);

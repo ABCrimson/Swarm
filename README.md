@@ -20,7 +20,7 @@
 </p>
 
 > [!IMPORTANT]
-> **Latest release: [v0.14.0](https://github.com/ABCrimson/Swarm/releases/tag/v0.14.0) (2026-10-14)**, the first release on Tauri 3 (alpha). Its breaking changes are listed under `[0.14.0]` in [CHANGELOG.md](CHANGELOG.md). This page describes `main`; `[Unreleased]` in the changelog lists what has landed since.
+> **Latest release: [v0.14.1](https://github.com/ABCrimson/Swarm/releases/tag/v0.14.1) (2026-12-01)**, a security-hardening and dependency release on the Tauri 3 (alpha) stack. Its breaking changes are listed under `[0.14.1]` in [CHANGELOG.md](CHANGELOG.md). This page describes `main`; `[Unreleased]` in the changelog lists what has landed since.
 
 ## What It Is
 
@@ -162,16 +162,16 @@ target/release/swarmd --serve-ui dist-web
 > [!WARNING]
 > The token is the only authentication and the WebSocket is plain `ws://`. Do not put `--bind 0.0.0.0:PORT` on the open internet; reach a remote daemon through an SSH tunnel or a reverse proxy that terminates TLS ([daemon guide](docs/daemon.md#reaching-the-daemon-off-box)).
 
-Released binaries (desktop installers and `swarmd`) are attached to the [v0.14.0 release](https://github.com/ABCrimson/Swarm/releases/tag/v0.14.0).
+Released binaries (desktop installers and `swarmd`) are attached to the [v0.14.1 release](https://github.com/ABCrimson/Swarm/releases/tag/v0.14.1).
 
 ## Roadmap At A Glance
 
-The plan starts from 0.14.0, released 2026-10-14. 1.0.0 is a compatibility and trust promise, not a claim that more agents produce better work; that is measured in 1.1.0. Each major's outcome, scope and acceptance evidence: [docs/roadmap.md](docs/roadmap.md#the-ten-majors-at-a-glance).
+The plan starts from 0.14.1, released 2026-12-01. 1.0.0 is a compatibility and trust promise, not a claim that more agents produce better work; that is measured in 1.1.0. Each major's outcome, scope and acceptance evidence: [docs/roadmap.md](docs/roadmap.md#the-ten-majors-at-a-glance).
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/roadmap-dark.svg" />
-    <img src=".github/readme/roadmap-light.svg" alt="Roadmap: from 0.14.0, released 2026-10-14, the ten majors are 0.15.0 Durable Spine, 0.16.0 Recoverable Jobs, 0.17.0 Governed Organization, 0.18.0 Review And Ship, 0.19.0 Accountable Operations, 1.0.0 Release Evidence (the compatibility and trust promise), 1.1.0 Measured Value, 1.2.0 The Agent Surface, 1.3.0 Causal Record and 1.4.0 Scale What Wins." width="640" />
+    <img src=".github/readme/roadmap-light.svg" alt="Roadmap: from 0.14.1, released 2026-12-01, the ten majors are 0.15.0 Durable Spine, 0.16.0 Recoverable Jobs, 0.17.0 Governed Organization, 0.18.0 Review And Ship, 0.19.0 Accountable Operations, 1.0.0 Release Evidence (the compatibility and trust promise), 1.1.0 Measured Value, 1.2.0 The Agent Surface, 1.3.0 Causal Record and 1.4.0 Scale What Wins." width="640" />
   </picture>
 </p>
 
@@ -187,7 +187,7 @@ Also published at <https://abcrimson.github.io/Swarm/>.
 | [The `swarmd` Daemon](docs/daemon.md) | Running SWARM Orchestrator headless, as a per-user background program reachable over an authenticated WebSocket. |
 | [End-to-End Testing](docs/e2e.md) | Playwright coverage for the frontend shell, its hard boundary, and the documented (not yet built) path past it. |
 | [Performance Architecture](docs/performance.md) | Performance targets, budgets, and implementation details. |
-| [Roadmap](docs/roadmap.md) | The next ten major releases and the minor releases between them, as planned on 2026-10-13. |
+| [Roadmap](docs/roadmap.md) | The next ten major releases and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions of 2026-12-01. |
 | [Updater Keys](docs/updater-keys.md) | How the in-app updater is signed: the Ed25519 keypair, the CI signing flow, signed-version enforcement, and how each Linux bundle would update. |
 
 Decision records are indexed in [docs/adr/README.md](docs/adr/README.md).
@@ -201,7 +201,7 @@ The commands a change must pass are listed in [AGENTS.md](AGENTS.md#gates), the 
 
 | Component | Pin | Source |
 | --- | --- | --- |
-| App | 0.14.0 | `package.json` |
+| App | 0.14.1 | `package.json` |
 | pnpm | 12.25.1 | `package.json` `packageManager` |
 | Node.js | 28.0.0-nightly20261201d4318d93f3 | `package.json` `devEngines.runtime` |
 | Rust toolchain | nightly-2026-12-01 (rustc 1.102.0-nightly; `rust-version` 1.101, edition 2024) | `rust-toolchain.toml`, `Cargo.toml` |
