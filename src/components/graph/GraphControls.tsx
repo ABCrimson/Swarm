@@ -13,10 +13,12 @@ import { causalityInspectorAtom, reducedMotionAtom } from "#store/ui";
 /**
  * The graph's fit margin. xyflow 12 read the number 0.2 as
  * `floor((viewport - viewport / (1 + 0.2)) / 2)` per side, which is 1/12 of
- * the viewport; 13 reads numbers as pixels and "N%" as `floor(viewport * N / 100)`
- * (@xyflow/system parsePadding), so the same margin is "8.333%".
+ * the viewport, i.e. `floor(viewport / 12)`; 13 reads numbers as pixels and "N%"
+ * as `floor(viewport * N * 0.01)` (@xyflow/system parsePadding). "8.3334%" gives
+ * exactly `floor(viewport / 12)` per side for every viewport side below about
+ * 119,000 px; "8.333%" would fall 1 px short at every multiple of 12.
  */
-export const FIT_VIEW_PADDING = "8.333%";
+export const FIT_VIEW_PADDING = "8.3334%";
 
 interface GraphControlsProps {
   readonly onResetLayout: () => void;

@@ -19,6 +19,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactFlowInstance } from "@xyflow/react";
 import { EdgeChangeset, MarkerType, NodeChangeset } from "@xyflow/react";
 import { getDefaultStore } from "jotai";
 import { Profiler } from "react";
@@ -44,6 +45,20 @@ const ipc = vi.hoisted(() => ({
   resumeWorker: vi.fn(async (_id: string) => {}),
   killWorker: vi.fn(async (_id: string) => {}),
 }));
+// Keeps the flow instance WorkerGraph itself uses, so a test can drive xyflow's
+// own delete path (jsdom paints no edge to click).
+const flow = vi.hoisted(() => ({ current: undefined as ReactFlowInstance | undefined }));
+vi.mock(import("@xyflow/react"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useReactFlow: ((...args: Parameters<typeof actual.useReactFlow>) => {
+      const instance = actual.useReactFlow(...args);
+      flow.current = instance;
+      return instance;
+    }) as never,
+  };
+});
 vi.mock(import("#lib/tauri"), async (importOriginal) => ({ ...(await importOriginal()), ...ipc }));
 
 /**
@@ -465,6 +480,35 @@ describe("WorkerGraph — interactions", () => {
     expect(screen.queryByText(/Linking From/)).not.toBeInTheDocument();
     // Connecting selected nothing: Enter drew the edge instead of opening w-b.
     expect(getDefaultStore().get(selectedWorkerIdAtom)).not.toBe("w-b");
+  });
+
+  it("deleting a manual edge through xyflow drops it and leaves the worker nodes", async () => {
+    // jsdom never measures nodes, so no `.react-flow__edge` paints and a Delete
+    // keypress has nothing to select: drive xyflow's own deleteElements, which
+    // builds the EdgeChangeset (type "remove") and hands it to onEdgesChange.
+    const user = userEvent.setup();
+    await renderWith(
+      createWorker({ id: "w-a", name: "Alpha" }),
+      createWorker({ id: "w-b", name: "Beta" }),
+    );
+    nodeFor("w-a").focus();
+    await user.keyboard("l");
+    nodeFor("w-b").focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Manual")).toBeInTheDocument();
+    const instance = flow.current;
+    const manual = instance?.getEdges().find((edge) => edge.id.startsWith("manual-"));
+    if (!(instance && manual)) throw new Error("No Manual Edge In The Flow Store");
+
+    const { deletedEdges } = await act(() =>
+      instance.deleteElements({ edges: [{ id: manual.id }] }),
+    );
+
+    expect(deletedEdges.map((edge) => edge.id)).toEqual([manual.id]);
+    await waitFor(() => expect(screen.queryByText("Manual")).not.toBeInTheDocument());
+    expect(instance.getEdges().filter((edge) => edge.id.startsWith("manual-"))).toHaveLength(0);
+    expect(nodeFor("w-a")).toBeInTheDocument();
+    expect(nodeFor("w-b")).toBeInTheDocument();
   });
 
   it("cancels an armed link on Escape and draws nothing", async () => {
