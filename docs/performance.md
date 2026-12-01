@@ -104,7 +104,7 @@ The slowest single append (`max`) was 8-72 ms on ext4 and up to 976 ms through 9
 
 Reading the numbers: on the ext4 VHD, FULL (EXTRA measured the same, as SQLite documents for WAL) costs about 2 ms per persistent event (a ceiling near 500 events/s, roughly 60x below NORMAL). Through 9p the per-operation cost already dominates, so FULL adds about 1 ms at p50 and the rates overlap. A `tmpfs` control (`/tmp`) showed no difference (about 150-178k events/s for both), so a sync-level comparison needs a real disk. WSL numbers are a proxy for the shipped app, which runs on native Windows NTFS and macOS. The runner rows measure those filesystems: at the shipped `EXTRA` the p50 per commit is 0.75 ms on APFS (`F_FULLFSYNC`) and 3.37 ms on NTFS, both under the 5 ms gate of [ADR-0039](adr/0039-event-log-flushes-every-commit.md). Read them as upper bounds on the platform's caching behavior, not as guarantees for a given machine: they are GitHub-hosted virtual machines, and the Linux control's flat 9 µs at every level shows that runner's virtual disk does not honor fsync as a physical disk does. On macOS EXTRA measured faster than FULL, which is run-to-run noise. A burst of N persistent events delays queued ephemeral events by about N x 3.4 ms on NTFS.
 
-The WSL2 rows ran on this machine: Intel Core Ultra 9 290HX Plus, 24 CPUs, 70 GiB RAM visible to WSL (`free -g`), WSL2 kernel `6.18.54.1-microsoft-standard-WSL2`, Ubuntu-26.04, bundled SQLite from `libsqlite3-sys` 0.38.2 (`rusqlite` 0.40.2).
+The WSL2 rows ran on this machine: Intel Core Ultra 9 290HX Plus, 24 CPUs, 70 GiB RAM visible to WSL (`free -g`), WSL2 kernel `6.18.54.1-microsoft-standard-WSL2`, Ubuntu-26.04, bundled SQLite from `libsqlite3-sys` 0.38.2 (`rusqlite` 0.40.2), the versions of the 2026-10-13 measurement; the numbers were not re-measured on other versions.
 
 Reproduce (the test prints, it asserts nothing; point `TMPDIR` at the filesystem under test; the runner rows used the runner's default temp directory):
 
@@ -161,7 +161,7 @@ The count starts at the 10,000 capacity. The averaged latency is exposed via `gp
 
 ### Vite 8.3 + Rolldown
 
-The frontend builds with Vite 8.3.7 using the Rolldown bundler. The React Compiler runs inside `@vitejs/plugin-react` (`react({ compiler: true })`) as the Oxc port, `oxc-transform-react`: its native binding, or its WASI binding where the native one cannot load (Windows Smart App Control). No Babel is involved:
+The frontend builds with Vite 8.4.0 using the Rolldown bundler. The React Compiler runs inside `@vitejs/plugin-react` (`react({ compiler: true })`) as the Oxc port, `oxc-transform-react`: its native binding, or its WASI binding where the native one cannot load (Windows Smart App Control). No Babel is involved:
 
 ```ts
 build: {

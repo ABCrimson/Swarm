@@ -23,9 +23,9 @@ The house rules (exact pins, pnpm only, no manual memoization, `parking_lot`, an
 
 | Tool    | Version                                  | Purpose                                      |
 |---------|------------------------------------------|----------------------------------------------|
-| Node.js | 28.0.0-nightly20261109768315cf71 (`devEngines.runtime`) | Frontend build and dev server (pnpm downloads it; do not install it separately) |
-| pnpm    | 12.19.0 (`packageManager`)               | Package management; npm and yarn are not used |
-| Rust    | nightly-2026-11-10 (`rust-toolchain.toml`; rustc 1.102.0-nightly) | Backend compilation (`rust-version` 1.101)   |
+| Node.js | 28.0.0-nightly20261201d4318d93f3 (`devEngines.runtime`) | Frontend build and dev server (pnpm downloads it; do not install it separately) |
+| pnpm    | 12.25.1 (`packageManager`)               | Package management; npm and yarn are not used |
+| Rust    | nightly-2026-12-01 (`rust-toolchain.toml`; rustc 1.102.0-nightly) | Backend compilation (`rust-version` 1.101)   |
 
 Every version is pinned exactly: `package.json`, `pnpm-workspace.yaml`, the root `Cargo.toml` and `rust-toolchain.toml` are the source of truth, and this table follows them. The Node pin is the newest nightly whose `index.json` and `SHASUMS256.txt` list a Windows x64 build, because `devEngines.runtime` provisioning needs that checksum; a pin held back for any other reason is recorded in `.peak-modern-holds.json`.
 
@@ -35,7 +35,7 @@ Every version is pinned exactly: `package.json`, `pnpm-workspace.yaml`, the root
 
 ```toml
 [toolchain]
-channel    = "nightly-2026-11-10"
+channel    = "nightly-2026-12-01"
 profile    = "minimal"
 components = ["rustfmt", "clippy", "rust-src", "rust-analyzer"]
 targets    = [
@@ -71,7 +71,7 @@ On Linux, Tauri's WebKitGTK system libraries must be installed first; `.github/w
 
 A bundled build lets one instance run: a second launch focuses the first and exits. `pnpm tauri:dev` leaves that plugin out (it keys on the bundle identifier the installed app shares), so beside a running installed app it still starts and shows the data-directory lock dialog instead of silently focusing the installed app ([ADR-0025](adr/0025-single-instance-lock.md)).
 
-`SWARM_BUNDLED_DEV=1 pnpm dev` (or `pnpm tauri:dev`) serves the client from one Rolldown bundle, Vite's experimental full-bundle dev mode: a cold start to the first page heading took a median 1631 ms against 2402 ms unbundled (Vite 8.3.7, 2026-11-10, three runs each). HMR boundaries are then computed in the browser, so an accept in a dead branch reloads the page; it stays opt-in while Vite marks it experimental.
+`SWARM_BUNDLED_DEV=1 pnpm dev` (or `pnpm tauri:dev`) serves the client from one Rolldown bundle, Vite's experimental full-bundle dev mode: a cold start to the first page heading took a median 2177 ms against 2496 ms unbundled (Vite 8.4.0, 2026-12-01, three runs each). HMR boundaries are then computed in the browser, so an accept in a dead branch reloads the page; it stays opt-in while Vite marks it experimental.
 
 Two opt-in cargo features of `swarm-desktop` change what a build carries: `devtools` ships the web inspector in a release build (debug builds always have it), and `tracing` turns on the spans Tauri and tauri-runtime-wry open around setup, IPC, event emission (`app::emit`) and webview script evaluation, for measuring event delivery (`pnpm tauri dev --features tracing`, then `RUST_LOG=tauri=trace,swarm_desktop=debug`; the default filters leave those targets out; the shell's log subscriber prints events, not span timings, so attach a span-aware layer (for example fmt with `with_span_events(FmtSpan::CLOSE)`) to measure). Neither is on in a signed release.
 
@@ -102,7 +102,7 @@ Two opt-in cargo features of `swarm-desktop` change what a build carries: `devto
 
 ### TypeScript / React
 
-**Formatter/Linter:** Biome 2.6.6 (the only one; no ESLint, no Prettier). Its nursery rules in `biome.json` (`noFloatingPromises`, `noReactObjectTypeAsDefaultProp`, `noMeaninglessVoidOperator`, `useReactCompiler` and others) are part of the standard.
+**Formatter/Linter:** Biome 2.6.9 (the only one; no ESLint, no Prettier). Its nursery rules in `biome.json` (`noFloatingPromises`, `noReactObjectTypeAsDefaultProp`, `noMeaninglessVoidOperator`, `useReactCompiler` and others) are part of the standard.
 
 ```bash
 # Lint + format (auto-fix)
