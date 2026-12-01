@@ -70,7 +70,7 @@ export function GraphControls({
   const handleZoomIn = (): void => void zoomIn({ duration: reducedMotion ? 0 : 200 });
   const handleZoomOut = (): void => void zoomOut({ duration: reducedMotion ? 0 : 200 });
   const handleFitView = (): void =>
-    void fitView({ duration: reducedMotion ? 0 : 300, padding: 0.2 });
+    void fitView({ duration: reducedMotion ? 0 : 300, padding: "9%" });
 
   const handleExport = async (): Promise<void> => {
     try {

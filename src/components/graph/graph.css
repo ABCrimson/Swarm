@@ -5,17 +5,18 @@
  *
  * In `@layer components` like the other component sheets. xyflow's own
  * base stylesheet (panel/handle/minimap positioning, its --xy-* theme) is
- * imported as the nested `components.xyflow` layer, which ranks below
+ * imported as the nested `components.xyflow` layer (its own `@layer xyflow`
+ * nests one level deeper), which ranks below
  * the rules written directly in `components` — so the overrides here win
  * without specificity games. Every infinite or decorative animation is
  * declared only under `prefers-reduced-motion: no-preference`, so a
  * reduced-motion user never gets it (inline animation styles would beat
  * the global override).
  */
-@import "@xyflow/react/dist/style.css" layer(components.xyflow);
+@import "@xyflow/react/style.css" layer(components.xyflow);
 
 @layer components {
-  /* ── xyflow theme (ReactFlow colorMode="dark") ───────────────────── */
+  /* ── xyflow theme (ReactFlow forceColorMode="dark") ───────────────────── */
   .worker-graph .react-flow {
     --xy-background-color: var(--color-surface-0);
     --xy-background-pattern-dots-color: var(--color-surface-2);

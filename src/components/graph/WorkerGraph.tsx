@@ -9,10 +9,10 @@ import type {
   NodeMouseHandler,
   NodeTypes,
   OnEdgesChange,
+  OnNodesChange,
   XYPosition,
 } from "@xyflow/react";
 import {
-  applyEdgeChanges,
   Background,
   MarkerType,
   MiniMap,
@@ -85,7 +85,7 @@ export interface NodeUiState {
  */
 export function reduceNodeUi(
   previous: ReadonlyMap<string, NodeUiState>,
-  changes: readonly NodeChange<WorkerFlowNode>[],
+  changes: Iterable<NodeChange<WorkerFlowNode>>,
 ): ReadonlyMap<string, NodeUiState> {
   const next = new Map(previous);
   for (const change of changes) {
@@ -260,12 +260,12 @@ function WorkerGraphInner({
     if (isLayouting || positions.size === 0 || initialFitDone.current) return undefined;
     const raf = requestAnimationFrame(() => {
       initialFitDone.current = true;
-      void fitView({ duration: reducedMotion ? 0 : 300, padding: 0.2 });
+      void fitView({ duration: reducedMotion ? 0 : 300, padding: "9%" });
     });
     return () => cancelAnimationFrame(raf);
   }, [isLayouting, positions, fitView, reducedMotion]);
 
-  const onNodesChange = (changes: NodeChange<WorkerFlowNode>[]): void => {
+  const onNodesChange: OnNodesChange<WorkerFlowNode> = (changes) => {
     setNodeUi((previous) => reduceNodeUi(previous, changes));
   };
 
@@ -282,8 +282,9 @@ function WorkerGraphInner({
       }
       return next;
     });
-    const removals = changes.filter((change) => change.type === "remove");
-    if (removals.length > 0) setManualEdges((current) => applyEdgeChanges(removals, [...current]));
+    const removed = new Set(changes.getByType("remove").map((change) => change.id));
+    if (removed.size > 0)
+      setManualEdges((current) => current.filter((edge) => !removed.has(edge.id)));
   };
 
   // Drawing between handles adds a MANUAL annotation edge — kept visually
@@ -486,7 +487,7 @@ function WorkerGraphInner({
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        colorMode="dark"
+        forceColorMode="dark"
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
