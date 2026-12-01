@@ -550,17 +550,13 @@ async fn the_spawn_logs_counts_and_a_digest_never_the_text() {
     let logs = capture.text();
     assert!(!logs.contains("SENTINEL-CONTENT-7f3a"), "{logs}");
     assert!(logs.contains("AGENTS.md kept 22 of 22"), "{logs}");
-    assert!(
-        logs.contains(&format!("appended_bytes={}", counted.appended_bytes())),
-        "{logs}"
-    );
-    assert!(
-        logs.contains(&format!(
-            "sha256={}",
-            sha256_hex(append(&counted).as_bytes())
-        )),
-        "{logs}"
-    );
+    assert_eq!(counted.appended_bytes(), 311);
+    assert!(logs.contains("appended_bytes=311"), "{logs}");
+    // The preamble plus this one section, hashed independently (Node's
+    // `crypto.createHash("sha256")`).
+    let digest = "2c4cbd6b64d15090fee73a6b62624ecd7df340402401d50a723a3d0f21d0b642";
+    assert_eq!(sha256_hex(append(&counted).as_bytes()), digest);
+    assert!(logs.contains(&format!("sha256={digest}")), "{logs}");
 }
 
 #[test]
@@ -577,29 +573,6 @@ fn the_initialize_request_carries_the_append_only_when_there_is_one() {
     );
     let frame: Value = serde_json::from_str(&wire::initialize_request("r2", None)).expect("JSON");
     assert_eq!(frame["request"], json!({ "subtype": "initialize" }));
-}
-
-// ── Digest ───────────────────────────────────────────────────────────
-
-/// FIPS 180-4 test vectors, plus one input that spans a block boundary.
-#[test]
-fn sha256_matches_the_standard_vectors() {
-    assert_eq!(
-        sha256_hex(b""),
-        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    );
-    assert_eq!(
-        sha256_hex(b"abc"),
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    );
-    assert_eq!(
-        sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
-        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
-    );
-    assert_eq!(
-        sha256_hex(&[b'a'; 1_000_000]),
-        "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
-    );
 }
 
 // ── The committed byte budget ────────────────────────────────────────

@@ -48,12 +48,9 @@
 //! `crates/swarm-core/src/agent/instruction-budget.json`; a test measures
 //! this repository's own files and fails when a count changes unless that
 //! file changes in the same diff. At spawn, a `tracing` info line records
-//! per-file byte counts, the total and a SHA-256 of the append (computed
-//! by [`sha256`], since no hashing crate is in `swarm-core`'s tree on
-//! every target); the text itself is never logged, and no event carries
-//! any of it.
-
-mod sha256;
+//! per-file byte counts, the total and a SHA-256 of the append
+//! ([`sha256_hex`]); the text itself is never logged, and no event
+//! carries any of it.
 
 #[cfg(test)]
 mod tests;
@@ -63,11 +60,20 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::ClaudeCodeTrustTier;
 
-pub(super) use self::sha256::sha256_hex;
+/// The SHA-256 of `bytes` as 64 lowercase hex digits, for the spawn's log
+/// line: an operator can match it against a `sha256sum` of the text.
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<Vec<_>>()
+        .concat()
+}
 
 /// The files read, in the order their sections appear.
 pub(super) const FILE_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];

@@ -131,6 +131,10 @@ keyring                   = { version = "=4.2.0", default-features = false, feat
 # `Zeroizing<String>` for secrets held in memory; the same version the
 # lock already carries through rustls.
 zeroize                   = "=1.9.2"
+# The SHA-256 a Claude Code spawn logs of its repository-instructions
+# append; the version the lock already carries through secret-service.
+# `Digest::digest` needs neither default feature (`alloc`, `oid`).
+sha2                      = { version = "=0.11.3", default-features = false }
 # ── swarmd (headless daemon) ─────────────────────────────────────────
 # axum is swarmd's HTTP/WebSocket server stack; only swarmd depends on it
 # (see docs/adr/0002-swarmd-separate-binary.md).

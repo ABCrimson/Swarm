@@ -27,6 +27,7 @@ regex         = { workspace = true }
 sysinfo       = { workspace = true }
 keyring       = { workspace = true }
 zeroize       = { workspace = true }
+sha2          = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix        = { workspace = true }
