@@ -88,8 +88,8 @@ resolution: a probe resolves afresh, a spawn reuses it.
 - The Agent tool's `isolation: "worktree"` creates a worktree too, and no deny rule short of denying
   `Agent` blocks it. It is a known gap.
 - The probe refuses any CLI older than 2.1.318 ("Claude Code 2.1.318 Or Newer Required"), the newest
-  release this boundary was measured on. That includes Claude Code's `stable` channel (2.1.311 on
-  2026-11-04, npm dist-tags) until it reaches 2.1.318. Measured 2026-11-04 on `claude` 2.1.318 with
+  release this boundary was measured on. Claude Code's `stable` channel (2.1.330 on
+  2026-12-01, npm dist-tags) meets it. Measured 2026-11-04 on `claude` 2.1.318 with
   SWARM's exact probe, Standard, WriteEnabled and Restricted argv, in a directory with a planted
   `.claude/settings.json` (one run: an `apiKeyHelper` that writes a marker; one run: `env`
   `CLAUDE_CODE_USE_BEDROCK=1`), a planted agent, skill, rule and `CLAUDE.md`. In all eight runs no

@@ -38,7 +38,7 @@
 
 - **Where the plan starts.** The current release is 0.14.1 (2026-12-01; `package.json` version, and the Cargo workspace version in `Cargo.toml` matches). It holds the Tauri 3 (alpha) modernization and the product fixes of Milestone 0 (M0), for example per-command RPC deadlines for ship over `swarmd` (M0.6), and since 0.14.0 a narrower trust boundary for workers and the daemon (a private Codex home, plaintext `swarmd` only to loopback unless `--allow-plaintext-lan`, the Anthropic API key in the OS keychain); its breaking changes are listed under `[0.14.1]` in `CHANGELOG.md`. It is the starting line, not one of the ten. Milestone 0's event-log durability change ([ADR-0039](adr/0039-event-log-flushes-every-commit.md), `synchronous=EXTRA`) is measured on macOS (APFS, p50 0.75 ms) and native Windows NTFS (p50 3.37 ms) on GitHub-hosted runners, under the ADR's 5 ms gate, so group commit is not required (the ADR's amendment of 2026-10-14; G3 V-A2).
 - **What a major is.** A named release that delivers one outcome a user can observe. Before 1.0 a major is a `0.y.0` release (SemVer treats every 0.y bump as possibly breaking). From 1.0 on, a major that keeps every stored event log, wire frame and command contract compatible ships as the next `1.y.0`; a major that breaks any of them ships as the next `x.0.0` instead, and the table below shifts by that one number.
-- **What a minor is.** The point releases between two majors (`0.y.z` / `1.y.z`): dependency refreshes, follow-ups, hardening and docs truth. A minor never changes a stored log, a wire frame or a command contract.
+- **What a minor is.** The point releases between two majors (`0.y.z` / `1.y.z`): dependency refreshes, follow-ups, hardening, docs truth, and small additions built only on commands and events the previous release already has. A minor never changes a stored log, a wire frame or a command contract.
 - **Where 1.0 falls, and why.** 1.0.0 is the sixth major. By then the event log is durable and replayable with upcasters (0.15.0), one job survives a crash without repeating an effect (0.16.0), acceptance is bound to an exact tree and reviewed by an identity other than the author (0.17.0), and every attempt's cost is ledgered (0.19.0). 1.0.0 itself adds release evidence: signed and notarized installers, and signed attestations over the event log that `swarm verify` checks (build-provenance attestations already ship). 1.0 is a compatibility and trust promise, not a claim that more agents produce better work. That claim is measured in 1.1.0, and 1.4.0 builds the cross-provider team lead only if the governed arm wins there.
 - **Sizes.** S is at most 2 days, M at most 1 week, L at most 3 weeks, XL more than 3 weeks of one focused lane. A size is an estimate of effort, not a date.
 - **How acceptance is proven.** This applies to every major; each section names its specific evidence.
@@ -135,7 +135,7 @@ Wave 2 design acceptance A1-A9, condensed:
 - Tune the Wave 2 defaults (snapshot cadence, 30-day / 512 MiB retention, 1 MiB terminal ring) from measured numbers. — Wave 2 design section 13
 - Worktree upgrades: branch from the fetched remote tip, non-fatal submodule init, project setup scripts on worktree create, temporary branch names renamed under the repo lock, `.worktreeinclude` files copied on create (which trust tiers receive them is decided in that change, because such files usually hold secrets) (S each). — W3.9
 - `swarmd status`: bind address, the classes served, token file location and age, service state and version, read from local files and flags; no new route. (S)
-- A read-only Swarm MCP slice for Claude Code and Codex workers: fleet status (from `list_workers` and `get_metrics`) and read a worker (its `list_workers` entry and its persisted events, which the tool picks out of `events_since` pages by worker), generated from the command registry and limited to commands whose `RemotePolicy` is `Allowed` (`crates/swarm-core/src/commands/mod.rs`). It adds a surface and changes no stored log, wire frame or command contract: every tool calls a command that exists at this head and adds no event type or command, and what it returns is what an authenticated remote client may already read. Serving it to Codex workers amends [ADR-0038](adr/0038-agent-provider-trust-model.md)'s rule that a worker's private `CODEX_HOME` config has no `[mcp_servers]`; Claude workers run `--strict-mcp-config`, which takes the slice's config the same way. It ships behind the per-CLI byte budget file built before 0.15.0, extended with tool-list bytes before any tool ships. Write tools, approvals and secret requests stay in 0.17.0. — W3.1
+- A read-only Swarm MCP slice for Claude Code and Codex workers: fleet status (from `list_workers` and `get_metrics`) and read a worker (its `list_workers` entry and its persisted events, which the tool picks out of `events_since` pages by worker), generated from the command registry and limited to commands whose `RemotePolicy` is `Allowed` (`crates/swarm-core/src/commands/mod.rs`). It adds a surface and changes no stored log, wire frame or command contract: every tool calls a command that exists at this head and adds no event type or command, and what it returns is what an authenticated remote client may already read. Serving it to Codex workers amends [ADR-0038](adr/0038-agent-provider-trust-model.md)'s rule that a worker's private `CODEX_HOME` config has no `[mcp_servers]`; Claude workers run `--strict-mcp-config`, which takes the slice's config the same way. It ships behind the per-CLI byte budget file built before 0.15.0, extended with tool-list bytes before any tool ships. The in-band MCP shapes for each CLI are spiked against the installed CLI before the design is fixed, and the slice is accepted when a Claude worker and a Codex worker each call the status tool (fixture-driven adapter tests). Write tools, approvals and secret requests stay in 0.17.0. — W3.1
 - A first-run Welcome page on commands that exist at this head: `agent_probe` once per provider reports each CLI's availability, version and sign-in state, `validate_repo_root` checks the chosen directory and `write_config` saves it as `default_repo_root`, and `agent_spawn` starts the first worker; no new command. (M)
 
 ---
@@ -190,7 +190,6 @@ Agents drive Swarm through scoped tools, managers split work into child assignme
 
 ### Acceptance Evidence
 
-- A Claude worker and a Codex worker each call the status tool (fixture-driven adapter tests).
 - A tool call's event cites the calling turn's seq.
 - An unapproved spawn from an agent cannot act.
 - Worker A's token cannot read worker B when its scope says no.
@@ -201,8 +200,6 @@ Agents drive Swarm through scoped tools, managers split work into child assignme
 ### Risks And Open Decisions
 
 - N4: default agent tool rights. The judge default lets a worker read the fleet, read itself and hand off; spawn, kill and ship need approval.
-- Q6: the headless key fallback.
-- The in-band MCP shapes for each CLI are spiked against the installed CLI before the design is fixed.
 
 ---
 
@@ -448,7 +445,7 @@ Agent blame per hunk, provenance-gated merge, fork from any moment, and a swarm-
 
 ### Outcome
 
-A cross-provider team lead where the 1.1.0 measurements show a win, scheduled prompts across repositories, and more machines. This release is W6.3 and W6.4 with W7.2, W7.3, W7.6 and W7.7.
+A cross-provider team lead where the 1.1.0 measurements show a win, scheduled prompts across repositories, and more machines, including a PWA served by `swarmd`. This release is W6.3 and W6.4 with W7.2, W7.3, W7.6 and W7.7.
 
 ### Scope
 
