@@ -19,12 +19,18 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MarkerType } from "@xyflow/react";
+import { EdgeChangeset, MarkerType, NodeChangeset } from "@xyflow/react";
 import { getDefaultStore } from "jotai";
 import { Profiler } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { reduceNodeUi, toFlowEdges, WorkerGraph } from "#components/graph/WorkerGraph";
+import {
+  reduceNodeUi,
+  toFlowEdges,
+  WorkerGraph,
+  withoutRemovedEdges,
+} from "#components/graph/WorkerGraph";
+import type { WorkerFlowNode } from "#components/graph/WorkerNode";
 import type { DomainEvent } from "#lib/event-bus";
 import { useProvenanceStore } from "#store/provenance";
 import type { Worker } from "#store/types";
@@ -585,6 +591,31 @@ describe("toFlowEdges", () => {
   });
 });
 
+describe("withoutRemovedEdges", () => {
+  const [measured] = toFlowEdges(
+    [{ from: "w-a", to: "w-b", kind: "spawn", count: 1, lastSeq: 1 } as never],
+    { "w-a": "Alpha", "w-b": "Beta" },
+  );
+  if (!measured) throw new Error("No Measured Edge");
+  const manual = { ...measured, id: "manual-w-a-w-b-1", data: { kind: "manual" as const } };
+  const other = { ...manual, id: "manual-w-b-w-a-2" };
+
+  it("drops exactly the edges a remove change names and keeps the rest", () => {
+    const changes = new EdgeChangeset<typeof manual>([{ type: "remove", id: manual.id }]);
+
+    expect(withoutRemovedEdges([measured, manual, other], changes)).toEqual([measured, other]);
+  });
+
+  it("ignores selection changes: nothing is removed", () => {
+    const changes = new EdgeChangeset<typeof manual>([
+      { type: "select", id: manual.id, selected: true },
+    ]);
+    const edges = [measured, manual];
+
+    expect(withoutRemovedEdges(edges, changes)).toBe(edges);
+  });
+});
+
 describe("reduceNodeUi", () => {
   it("keeps a dragged position, measured size and selection per node", () => {
     const ui = reduceNodeUi(new Map(), [
@@ -599,6 +630,27 @@ describe("reduceNodeUi", () => {
       measured: { width: 220, height: 100 },
       selected: true,
     });
+  });
+
+  it("a remove change forgets the node's UI state and leaves the others", () => {
+    const start = reduceNodeUi(new Map(), [
+      { type: "select", id: "a", selected: true },
+      { type: "select", id: "b", selected: true },
+    ]);
+
+    const ended = reduceNodeUi(start, [{ type: "remove", id: "a" }]);
+
+    expect(ended.has("a")).toBe(false);
+    expect(ended.get("b")).toEqual({ selected: true });
+  });
+
+  it("folds a NodeChangeset, which xyflow 13 passes in place of an array", () => {
+    const ui = reduceNodeUi(
+      new Map(),
+      new NodeChangeset<WorkerFlowNode>([{ type: "select", id: "a", selected: true }]),
+    );
+
+    expect(ui.get("a")).toEqual({ selected: true });
   });
 
   it("a drag end without a position keeps the last one", () => {
