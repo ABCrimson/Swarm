@@ -237,10 +237,14 @@ fn stop_unclaimed(started: (PipedHandle, ChildLease)) {
 }
 
 /// [`stop_unclaimed`]'s fallback when the runtime drops its stop unrun:
-/// kills the child itself (a non-blocking syscall; not its tree, since the
-/// Windows tree kill waits on `taskkill`) and releases the lease. The child
-/// stays a zombie until this process exits.
+/// kills the child's tree on Unix (`SIGKILL` to its process group, a
+/// non-blocking syscall) and only the child itself on Windows, whose tree
+/// kill waits on `taskkill`; then releases the lease. The child stays a
+/// zombie until this process exits.
 fn kill_unrun((mut piped, lease): (PipedHandle, ChildLease)) {
+    #[cfg(unix)]
+    crate::worker::tree_kill::kill(&mut piped.child);
+    #[cfg(not(unix))]
     piped.child.kill().ok();
     drop(lease);
 }

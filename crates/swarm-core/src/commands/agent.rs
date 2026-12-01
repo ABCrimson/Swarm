@@ -850,6 +850,11 @@ mod tests {
         )
         .await;
         let worktree = PathBuf::from(ctx.registry.get_worker(&id).unwrap().worktree_path.unwrap());
+        assert_eq!(
+            leases.held(id),
+            1,
+            "the running CLI holds the worker's lease"
+        );
         let reaping = leases.lease(id);
 
         let kill = tokio::spawn(kill_worker(ctx.clone(), json!({"id": id.to_string()})));
