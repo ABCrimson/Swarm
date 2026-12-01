@@ -31,8 +31,11 @@ jobs:
     # Every Linux job runs in Ubuntu 26.10, the newest release: GitHub's hosted
     # images stop at 26.04, so `runs-on` stays the 26.04 VM and the job runs in
     # this image (the multi-arch index digest of ubuntu:26.10). The anchor is
-    # the one place the digest is written; the later jobs alias it.
-    container: &ubuntu ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
+    # the one place the digest is written; the later jobs alias it. `--init`
+    # makes PID 1 an init that reaps orphans, as on a VM.
+    container: &ubuntu
+      image: ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
+      options: --init
     timeout-minutes: 20
     permissions:
       contents: read
@@ -136,10 +139,9 @@ jobs:
       # nothing for 120 s is ended (apt prints a line per package and the
       # slowest healthy gaps measured were 35 s), and DEADLINE bounds all
       # attempts and cleanup to 780 s, 60 s inside the step's 14 minutes. The
-      # script tracks the attempt's processes itself because `sudo` runs its
-      # command in a new session, outside any process group a timeout could
-      # kill; a surviving apt-get would hold the dpkg lock and fail every retry.
-      # Before a retry it waits for the apt and dpkg locks and runs
+      # script tracks the attempt's processes itself because they can leave the
+      # process group a timeout would kill (one run left apt-get holding the
+      # dpkg lock, and every retry died on it). Before a retry it waits for the apt and dpkg locks and runs
       # `dpkg --configure -a`; apt keeps what it already downloaded. In this
       # root container Playwright runs `sh -c "apt-get update && apt-get
       # install ..."` itself, without sudo, and reads the apt retry and timeout
@@ -189,6 +191,7 @@ jobs:
             container: *ubuntu
     runs-on: ${{ matrix.os }}
     # The Linux leg runs as root: no Rust test asserts an OS permission denial.
+    # The Linux leg's value is the `*ubuntu` mapping; the other legs have none.
     container: ${{ matrix.container }}
     timeout-minutes: 60
     permissions:
@@ -329,10 +332,11 @@ jobs:
       contents: read
     steps:
       # shellcheck: actionlint lints `run:` scripts with it only when it is on
-      # PATH. unzip: the zizmor action's script needs curl and unzip.
+      # PATH. unzip: the zizmor action's script needs curl and unzip. jq: the
+      # updater-manifest verifier's test.
       - uses: $/.github/actions/ubuntu-container
         with:
-          packages: shellcheck unzip
+          packages: shellcheck unzip jq
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -377,8 +381,8 @@ jobs:
           advanced-security: false
           annotations: true
 
-  # TEMPORARY: measures how `sudo` runs a command on the hosted runner (its
-  # session and process group) and proves install-with-retry.sh ends a
+  # TEMPORARY: measures the session and process group of what `pnpm exec`
+  # starts on the hosted runner, and proves install-with-retry.sh ends a
   # setsid'd survivor there. Remove before the PR is final.
   sudo-probe:
     name: TEMP sudo probe
@@ -391,42 +395,54 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          cache: true
+          require-lockfile: true
+
       - name: Which sudo
         run: |
           readlink -f "$(command -v sudo)"
           sudo --version | head -2
           dpkg -S "$(readlink -f "$(command -v sudo)")"
 
-      - name: Session and process group under sudo
+      - name: Session and process group under pnpm exec
         run: |
-          timeout 30 sudo -- sh -c 'sleep 25' &
-          leader=$!
-          sleep 2
-          # The leader and every descendant, by parent links in /proc.
-          pids=("$leader")
-          for _ in 1 2 3 4 5 6; do
-            for stat in /proc/[0-9]*/stat; do
-              line=$(cat "$stat" 2>/dev/null) || continue
-              read -r _ ppid _ <<<"${line##*) }"
-              pid=${stat#/proc/}
-              pid=${pid%/stat}
-              case " ${pids[*]} " in
-                *" $pid "*) ;;
-                *" $ppid "*) pids+=("$pid") ;;
-              esac
+          probe() {
+            echo "::group::$1"
+            shift
+            timeout 60 "$@" &
+            leader=$!
+            sleep 5
+            # The leader and every descendant, by parent links in /proc.
+            pids=("$leader")
+            for _ in 1 2 3 4 5 6; do
+              for stat in /proc/[0-9]*/stat; do
+                line=$(cat "$stat" 2>/dev/null) || continue
+                read -r _ ppid _ <<<"${line##*) }"
+                pid=${stat#/proc/}
+                pid=${pid%/stat}
+                case " ${pids[*]} " in
+                  *" $pid "*) ;;
+                  *" $ppid "*) pids+=("$pid") ;;
+                esac
+              done
             done
-          done
-          ps -o pid,ppid,pgid,sid,tty,comm -p "$(IFS=,; echo "${pids[*]}")"
-          echo "OLD behaviour: SIGKILL to the leader's process group"
-          sudo kill -KILL -- "-${leader}" || true
-          sleep 1
-          for pid in "${pids[@]}"; do
-            if [ -d "/proc/$pid" ] && ! grep -q '^State:.Z' "/proc/$pid/status"; then
-              echo "pid $pid survived: $(cat "/proc/$pid/comm")"
-            fi
-          done
-          # Clean up what the old behaviour left, by recorded pid.
-          for pid in "${pids[@]}"; do sudo kill -KILL "$pid" 2>/dev/null || true; done
+            ps -o pid,ppid,pgid,sid,tty,comm -p "$(IFS=,; echo "${pids[*]}")"
+            echo "OLD behaviour: SIGKILL to the leader's process group"
+            sudo kill -KILL -- "-${leader}" || true
+            sleep 2
+            for pid in "${pids[@]}"; do
+              if [ -d "/proc/$pid" ] && ! grep -q '^State:.Z' "/proc/$pid/status"; then
+                echo "pid $pid survived: $(cat "/proc/$pid/comm")"
+              fi
+            done
+            # Clean up what the old behaviour left, by recorded pid.
+            for pid in "${pids[@]}"; do sudo kill -KILL "$pid" 2>/dev/null || true; done
+            echo "::endgroup::"
+          }
+          probe "pnpm exec node" pnpm exec node -e 'setInterval(() => {}, 1000)'
+          probe "pnpm exec playwright install-deps chromium" pnpm exec playwright install-deps chromium
 
       - name: install-with-retry ends a setsid survivor under sudo
         run: |
@@ -453,9 +469,10 @@ jobs:
     name: CI OK
     if: ${{ always() }}
     needs: [frontend, knip, e2e, rust, rust-policy, cargo-deny, workflows]
-    # A shell loop needs no full VM.
+    # A shell loop over the `needs` results needs no full VM. No container:
+    # ubuntu-slim is itself an unprivileged container with no Docker daemon, so
+    # it cannot start a job container.
     runs-on: ubuntu-slim
-    container: *ubuntu
     timeout-minutes: 5
     permissions: {}
     steps:

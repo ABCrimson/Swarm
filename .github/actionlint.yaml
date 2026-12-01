@@ -19,3 +19,10 @@ paths:
     ignore:
       - 'specifying action "\$/\.github/actions/[\w.-]+" in invalid format because ref is missing'
       - 'reusable workflow call "\$/\.github/workflows/[\w.-]+\.yml" at "uses" is not following the format'
+      # - A whole-value `${{ matrix.container }}` hands the matrix's
+      #   {image, options} mapping to `container:` unchanged (the release's
+      #   Linux leg and ci.yml's Rust Linux leg use it, so the image digest
+      #   and `--init` are written once). actionlint types the object as an
+      #   interpolation error; the CI run and the release rehearsal prove
+      #   GitHub accepts it.
+      - 'object, array, and null values should not be evaluated in template with \$\{\{ \}\} but evaluating the value of type \{image: string; options: string\}'

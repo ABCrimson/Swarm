@@ -6,11 +6,10 @@
 # the job container and `sudo -- sh -c ...` outside one) and the container
 # bootstrap action (.github/actions/ubuntu-container).
 #
-# Why not `timeout` and a process-group kill: `sudo` (sudo-rs on Ubuntu 25.10+,
-# and classic sudo with use_pty) runs its command on a pty in a new session and
-# process group, so the apt-get behind it is outside the group `timeout` leads.
-# Killing that group leaves apt-get running with the dpkg lock held, and every
-# retry then dies on the lock. So this script tracks the attempt itself:
+# Why not `timeout` and a process-group kill: an attempt's processes can leave
+# the group `timeout` leads. In one CI run the e2e install's apt-get survived
+# the group kill, kept the dpkg lock, and every retry then died on that lock. So
+# this script tracks the attempt itself:
 #
 # - The attempt runs in the background with its output in a log file. Every
 #   POLL seconds the script reads /proc and adds each descendant of the attempt
@@ -154,7 +153,7 @@ live_tracked() {
 
 # Ends the attempt: freeze the tracked set, kill it in one call, wait for it.
 end_attempt() {
-  local round pid
+  local round pid give_up=$((SECONDS + kill_wait))
   local -A stopped=()
   local -a fresh
   for ((round = 0; round < 10; round++)); do
@@ -166,6 +165,7 @@ end_attempt() {
       [[ ${stopped[$pid]-} == "${tracked[$pid]}" ]] || fresh+=("$pid")
     done
     ((${#fresh[@]})) || break
+    ((SECONDS < give_up - kill_wait / 2)) || break
     "${elevate[@]}" kill -STOP "${fresh[@]}" 2>/dev/null || true
     for pid in "${fresh[@]}"; do stopped[$pid]=${tracked[$pid]}; done
   done
@@ -174,7 +174,6 @@ end_attempt() {
   if ((${#live[@]})); then
     "${elevate[@]}" kill -KILL "${live[@]}" 2>/dev/null || true
   fi
-  local give_up=$((SECONDS + kill_wait))
   while :; do
     snapshot
     live_tracked
@@ -282,7 +281,7 @@ find_holders() {
 # The locks must be free before a retry: a tracked holder is a cleanup bug, a
 # foreign holder is waited for up to lock_wait seconds (and the deadline).
 wait_locks() {
-  local limit=$((SECONDS + lock_wait)) warned=0 i pid comm
+  local limit=$((SECONDS + lock_wait)) warned=0 i pid desc
   ((limit > deadline)) && limit=$deadline
   while :; do
     find_holders
@@ -296,14 +295,20 @@ wait_locks() {
       fi
     done
     pid=${holder_pids[0]}
-    comm=unknown
-    if ((pid > 0)); then comm=$(cat "/proc/${pid}/comm" 2>/dev/null || echo gone); fi
+    desc="an unnamed process (OFD lock)"
+    if ((pid > 0)); then
+      if [[ -r /proc/${pid}/comm ]]; then
+        desc="pid ${pid} ($(cat "/proc/${pid}/comm" 2>/dev/null || echo gone))"
+      else
+        desc="a process that inherited the descriptor of exited pid ${pid}"
+      fi
+    fi
     if ((SECONDS >= limit)); then
-      echo "::error title=Install lock::${holder_files[0]} is still held by pid ${pid} (${comm}) after waiting; giving up" >&2
+      echo "::error title=Install lock::${holder_files[0]} is still held by ${desc} after waiting; giving up" >&2
       exit 1
     fi
     if ((!warned)); then
-      echo "::warning title=Install lock::pid ${pid} (${comm}) holds ${holder_files[0]}, which this script did not start; waiting up to $((limit - SECONDS))s"
+      echo "::warning title=Install lock::${desc} holds ${holder_files[0]}, which this script did not start; waiting up to $((limit - SECONDS))s"
       warned=1
     fi
     sleep "$poll"

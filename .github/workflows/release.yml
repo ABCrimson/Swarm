@@ -72,9 +72,12 @@ jobs:
           # at Ubuntu 26.04, so `platform` stays that VM and `container`
           # brings the userland. Pinned by digest (the multi-arch index of
           # ubuntu:26.10 as of 2026-11-23); the other Linux jobs alias this
-          # anchor.
+          # anchor. `--init` makes docker's init PID 1, so orphans are reaped,
+          # as on a VM.
           - platform: ubuntu-26.04
-            container: &ubuntu ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
+            container: &ubuntu
+              image: ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
+              options: --init
             target: x86_64-unknown-linux-gnu
             args: --target x86_64-unknown-linux-gnu --bundles deb,appimage
     runs-on: ${{ matrix.platform }}

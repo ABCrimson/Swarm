@@ -46,11 +46,14 @@ Acquire::http::Timeout "30";
 Acquire::https::Timeout "30";
 APTCONF
 
+# libatomic1: the pinned Node nightly links libatomic.so.1, which the bare image
+# lacks (without it `node --version` exits 127).
+
 # The release and Rust package sets are several hundred packages: 600 s for the
 # whole install, stalls caught by the script's own stall window.
 DEADLINE=600 bash "$retry" sh -c \
   'apt-get update && apt-get install -y --no-install-recommends "$@"' sh \
-  ca-certificates curl git xz-utils zstd ${extra[@]+"${extra[@]}"}
+  ca-certificates curl git xz-utils zstd libatomic1 ${extra[@]+"${extra[@]}"}
 
 gh_version=
 if [[ ${INSTALL_GH:-false} == true ]]; then
@@ -86,6 +89,6 @@ fi
 # tree without this.
 git config --system --add safe.directory "$GITHUB_WORKSPACE"
 
-summary="ca-certificates curl git xz-utils zstd"
+summary="ca-certificates curl git xz-utils zstd libatomic1"
 if ((${#extra[@]})); then summary+=" ${extra[*]}"; fi
 echo "ubuntu-container: installed ${summary}${gh_version} in ${SECONDS}s"

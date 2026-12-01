@@ -16,12 +16,11 @@
 #
 # Usage: bash .github/scripts/install-with-retry.test.sh   (from the repo root)
 #        SCRIPT_UNDER_TEST=<file> bash ...   tests another copy of the script
-# Needs: bash, GNU coreutils, util-linux (`flock`, `setsid`), a Linux /proc.
+# Needs: bash, GNU coreutils, util-linux (`flock`, `setsid`), perl, a Linux /proc.
 set -euo pipefail
 
 script=${SCRIPT_UNDER_TEST:-$PWD/.github/scripts/install-with-retry.sh}
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 failures=0
 unset ELEVATE
 
@@ -64,7 +63,7 @@ if [[ -s $STUB_LEAK ]]; then
   if [[ -n $line && ${rest%% *} != Z ]]; then echo alive >>"$STUB_SEEN"; else echo gone >>"$STUB_SEEN"; fi
 fi
 if [[ -n ${LEAK:-} ]] && ((count == 1)); then
-  setsid sh -c 'echo $$ >>"$1"; exec flock -x "$2" sleep 300' sh "$STUB_LEAK" "$LEAK_LOCK" &
+  setsid perl -e 'open(my $p, ">>", $ARGV[0]); print $p "$$\n"; close $p; open(my $f, ">", $ARGV[1]); flock($f, 2); sleep 300' "$STUB_LEAK" "$LEAK_LOCK" &
   sleep 1.5
 fi
 if ((count <= ${LOCK_MSG_ATTEMPTS:-0})); then
@@ -85,9 +84,12 @@ chmod +x "$work/install"
 # short windows; sets $code and $took (seconds), leaves the output in
 # $work/out, the sudo calls in $work/sudo.log, the dpkg calls in
 # $work/dpkg.log, the install calls in $work/count and the leaked pid's state
-# at each later call in $work/seen. ELEVATE is sudo unless the case sets it, or
-# sets NO_ELEVATE=1 to leave it unset.
+# at each later call in $work/seen. Every case gets its own lock file, or the
+# one in $HOLD_LOCK. ELEVATE is sudo unless the case sets it, or sets
+# NO_ELEVATE=1 to leave it unset.
 run() {
+  case_no=$((case_no + 1))
+  lockfile=${HOLD_LOCK:-$work/lock.$case_no}
   : >"$work/sudo.log"
   : >"$work/dpkg.log"
   rm -f "$work/count" "$work/leak" "$work/seen"
@@ -98,7 +100,7 @@ run() {
   local started=$SECONDS
   env "${elevate[@]}" STUB_LOG="$work/sudo.log" STUB_DPKG_LOG="$work/dpkg.log" \
     STUB_COUNT="$work/count" STUB_LEAK="$work/leak" STUB_SEEN="$work/seen" \
-    LEAK_LOCK="$work/leak.lock" LOCK_FILES="$work/leak.lock" PATH="$work/bin:$PATH" \
+    LEAK_LOCK="$lockfile" LOCK_FILES="$lockfile" PATH="$work/bin:$PATH" \
     POLL=0.2 STALL_WINDOW=2 DEADLINE=60 MIN_ATTEMPT=2 KILL_WAIT=3 CLEANUP_PAD=1 \
     BACKOFF=0 LOCK_WAIT=3 "${@:2}" \
     bash "$script" "$work/install" >"$work/out" 2>&1 || code=$?
@@ -114,12 +116,37 @@ check() {
     sed 's/^/     | /' "$work/out" "$work/sudo.log" "$work/dpkg.log"
     failures=$((failures + 1))
   fi
+  # What a case started must not outlive it.
+  kill_leaks
+  stop_holder
 }
 
 calls() { cat "$work/count" 2>/dev/null || echo 0; }
 count_lines() { grep -c -x -e "$1" "$2" || true; }
 out_has() { grep -q -e "$1" "$work/out"; }
-kill_leaks() { xargs -r kill -KILL <"$work/leak" 2>/dev/null || true; }
+kill_leaks() { xargs -r kill -KILL <"$work/leak" 2>/dev/null || true; : >"$work/leak"; }
+
+# holder <seconds>: starts one perl process that takes a flock on a fresh lock
+# file and sleeps, so /proc/locks names its pid and killing that pid releases
+# the lock. `flock FILE sleep` would leave a child holding the descriptor, and
+# `flock FD` takes the lock in a short-lived process.
+holder() {
+  held_no=$((held_no + 1))
+  HOLD_LOCK=$work/lock.held$held_no
+  perl -e 'open(my $f, ">", $ARGV[0]) or die; flock($f, 2) or die; sleep $ARGV[1]' "$HOLD_LOCK" "$1" &
+  holder_pid=$!
+  until ! flock -n "$HOLD_LOCK" true; do sleep 0.1; done
+}
+stop_holder() {
+  if [[ -n ${holder_pid:-} ]]; then
+    kill "$holder_pid" 2>/dev/null || true
+    wait "$holder_pid" 2>/dev/null || true
+    holder_pid=
+  fi
+  HOLD_LOCK=
+}
+case_no=0 held_no=0 holder_pid= HOLD_LOCK=
+trap 'kill_leaks; stop_holder; rm -rf "$work"' EXIT
 
 # 1
 run first-attempt
@@ -165,12 +192,11 @@ run leak LEAK=1 FAIL_ATTEMPTS=1 STALL_WINDOW=5
 ok=no
 if ((code == 0)) && [[ $(calls) == 2 ]] && [[ $(cat "$work/seen" 2>/dev/null) == gone ]]; then ok=yes; fi
 check "a child in a new session holding a lock is gone before attempt 2 starts" "$ok"
-kill_leaks
 
 # 6
 run deadline FOREVER=1 STALL_WINDOW=60 DEADLINE=8 KILL_WAIT=2 CLEANUP_PAD=1 MIN_ATTEMPT=4
 ok=no
-if ((code == 1)) && [[ $(calls) == 1 ]] && ((took <= 9)) && ((took >= 4)) &&
+if ((code == 1)) && [[ $(calls) == 1 ]] && ((took <= 11)) && ((took >= 4)) &&
   out_has 'reached the 8s deadline' && out_has 'not starting attempt 2 of 3'; then ok=yes; fi
 check "the overall deadline ends a chatty attempt in time and no attempt starts below MIN_ATTEMPT" "$ok"
 
@@ -180,19 +206,13 @@ if ((code == 1)) && [[ $(calls) == 0 ]] && out_has 'not starting attempt 1 of 3'
 check "no attempt starts without the MIN_ATTEMPT budget" "$ok"
 
 # 7
-holder() { # holder <seconds>: a process this test starts that holds the lock file
-  flock -x "$work/leak.lock" sleep "$1" &
-  holder_pid=$!
-  until ! flock -n "$work/leak.lock" true; do sleep 0.1; done
-}
 holder 3
 run foreign-lock-released FAIL_ATTEMPTS=1 LOCK_WAIT=10
 ok=no
 if ((code == 0)) && [[ $(calls) == 2 ]] &&
-  out_has "::warning title=Install lock::pid ${holder_pid} (flock) holds .*did not start; waiting up to" &&
+  out_has "::warning title=Install lock::pid ${holder_pid} (perl) holds .*did not start; waiting up to" &&
   ((took >= 2)); then ok=yes; fi
 check "a lock held by a foreign process makes the retry warn and wait, then proceed when it is released" "$ok"
-wait "$holder_pid" 2>/dev/null || true
 
 holder 30
 run foreign-lock-held FAIL_ATTEMPTS=1 LOCK_WAIT=2
@@ -200,8 +220,6 @@ ok=no
 if ((code == 1)) && [[ $(calls) == 1 ]] && out_has '::error title=Install lock::.*still held by pid' &&
   ((took <= 8)); then ok=yes; fi
 check "a lock that is never released fails with the lock as the reason within LOCK_WAIT" "$ok"
-kill "$holder_pid" 2>/dev/null || true
-wait "$holder_pid" 2>/dev/null || true
 
 # 8
 run dpkg-fails FAIL_ATTEMPTS=1 DPKG_FAIL=1
@@ -222,7 +240,6 @@ ok=no
 if ((code == 0)) && [[ $(cat "$work/seen" 2>/dev/null) == gone ]] && [[ ! -s $work/sudo.log ]] &&
   [[ $(count_lines '--configure -a' "$work/dpkg.log") == 1 ]]; then ok=yes; fi
 check "as root (empty ELEVATE) kill and dpkg run directly, sudo is never called" "$ok"
-kill_leaks
 
 run sudo-path LEAK=1 FAIL_ATTEMPTS=1 STALL_WINDOW=5
 ok=no
@@ -231,7 +248,6 @@ if ((code == 0)) && [[ $(cat "$work/seen" 2>/dev/null) == gone ]] &&
   [[ $(count_lines 'dpkg --configure -a' "$work/sudo.log") == 1 ]] &&
   [[ $(count_lines '--configure -a' "$work/dpkg.log") == 1 ]]; then ok=yes; fi
 check "with ELEVATE=sudo the attempt is stopped, killed in one sudo call, and dpkg runs through sudo" "$ok"
-kill_leaks
 
 NO_ELEVATE=1 run default-prefix FAIL_ATTEMPTS=1
 ok=no

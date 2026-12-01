@@ -1,7 +1,7 @@
 name: Ubuntu Container Bootstrap
 description: >-
   Installs the baseline packages a bare ubuntu container job needs before
-  actions/checkout (ca-certificates, curl, git, xz-utils, zstd), plus any extra
+  actions/checkout (ca-certificates, curl, git, xz-utils, zstd, libatomic1), plus any
   apt packages and optionally the GitHub CLI, with every apt-get call under the
   bounded retry of .github/scripts/install-with-retry.sh. Runs as root in a job
   container only; use it as the first step.
