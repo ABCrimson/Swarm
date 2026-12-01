@@ -46,10 +46,12 @@ chmod +x "$work/bin/sudo" "$work/bin/dpkg"
 # A stand-in install command. Per call $count, it:
 #   - records whether the pid in $STUB_LEAK is still running (not a zombie),
 #   - on call 1 with LEAK set, starts a process in a new session that holds
-#     $LEAK_LOCK and stays up, then lingers 1.5 s so the script sees it,
+#     $LEAK_LOCK and stays up (LEAK=intermediate starts it from a subshell that
+#     exits at once), and returns as soon as the holder has the lock,
 #   - prints a lock error and exits 100 while $count <= LOCK_MSG_ATTEMPTS,
 #   - stays silent for 300 s while $count <= SILENT_ATTEMPTS,
 #   - prints a line a second for STEADY_SECS while $count <= STEADY_ATTEMPTS,
+#   - prints BURST numbered lines in quick bursts while the script polls,
 #   - prints forever when FOREVER is set,
 #   - exits 3 while $count <= FAIL_ATTEMPTS, then exits 0.
 cat >"$work/install" <<'STUB'
@@ -62,9 +64,13 @@ if [[ -s $STUB_LEAK ]]; then
   rest=${line##*) }
   if [[ -n $line && ${rest%% *} != Z ]]; then echo alive >>"$STUB_SEEN"; else echo gone >>"$STUB_SEEN"; fi
 fi
+leak_child() {
+  setsid perl -e 'open(my $p, ">>", $ARGV[0]); print $p "$$\n"; close $p; open(my $f, ">", $ARGV[1]); flock($f, 2); sleep 300' "$STUB_LEAK" "$LEAK_LOCK"
+}
 if [[ -n ${LEAK:-} ]] && ((count == 1)); then
-  setsid perl -e 'open(my $p, ">>", $ARGV[0]); print $p "$$\n"; close $p; open(my $f, ">", $ARGV[1]); flock($f, 2); sleep 300' "$STUB_LEAK" "$LEAK_LOCK" &
-  sleep 1.5
+  if [[ $LEAK == intermediate ]]; then ( leak_child & ); else leak_child & fi
+  # Return as soon as the holder has the lock, not after a fixed wait.
+  until [[ -s $STUB_LEAK ]] && ! flock -n "$LEAK_LOCK" true; do sleep 0.05; done
 fi
 if ((count <= ${LOCK_MSG_ATTEMPTS:-0})); then
   echo "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1 (apt-get)"
@@ -73,6 +79,9 @@ fi
 if ((count <= ${SILENT_ATTEMPTS:-0})); then sleep 300; fi
 if ((count <= ${STEADY_ATTEMPTS:-0})); then
   for ((i = 0; i < ${STEADY_SECS:-7}; i++)); do echo "tick $i"; sleep 1; done
+fi
+if [[ -n ${BURST:-} ]]; then
+  for ((i = 0; i < BURST; i++)); do echo "line $i"; if ((i % 100 == 99)); then sleep 0.05; fi; done
 fi
 if [[ -n ${FOREVER:-} ]]; then while :; do echo "forever"; sleep 0.2; done; fi
 if ((count <= ${FAIL_ATTEMPTS:-0})); then exit 3; fi
@@ -170,6 +179,12 @@ if ((code == 0)) && [[ $(calls) == 1 ]] && ((took >= 6)) && ! out_has '::warning
   out_has 'tick 6'; then ok=yes; fi
 check "a slow attempt that prints steadily for longer than the stall window is not killed and succeeds in one attempt" "$ok"
 
+run burst BURST=4000
+ok=no
+if ((code == 0)) && [[ $(grep -c '^line ' "$work/out") == 4000 ]] &&
+  [[ $(grep '^line ' "$work/out" | sort -u | wc -l) == 4000 ]]; then ok=yes; fi
+check "streamed output has no duplicated and no missing lines" "$ok"
+
 # 4
 run fail FAIL_ATTEMPTS=1
 ok=no
@@ -188,10 +203,32 @@ if ((code == 1)) && [[ $(calls) == 2 ]]; then ok=yes; fi
 check "ATTEMPTS bounds the attempt count" "$ok"
 
 # 5
+# leak_gone: the first pid in $work/leak is gone or a zombie.
+leak_gone() {
+  local pid line rest
+  pid=$(head -n1 "$work/leak" 2>/dev/null) || return 1
+  [[ -n $pid ]] || return 1
+  line=$(cat "/proc/${pid}/stat" 2>/dev/null) || return 0
+  rest=${line##*) }
+  [[ ${rest%% *} == Z ]]
+}
+
 run leak LEAK=1 FAIL_ATTEMPTS=1 STALL_WINDOW=5
 ok=no
-if ((code == 0)) && [[ $(calls) == 2 ]] && [[ $(cat "$work/seen" 2>/dev/null) == gone ]]; then ok=yes; fi
+if ((code == 0)) && [[ $(calls) == 2 ]] && [[ $(cat "$work/seen" 2>/dev/null) == gone ]] &&
+  ! out_has 'did not start'; then ok=yes; fi
 check "a child in a new session holding a lock is gone before attempt 2 starts" "$ok"
+
+run intermediate LEAK=intermediate FAIL_ATTEMPTS=1 STALL_WINDOW=5
+ok=no
+if ((code == 0)) && [[ $(calls) == 2 ]] && [[ $(cat "$work/seen" 2>/dev/null) == gone ]] &&
+  ! out_has 'Install lock'; then ok=yes; fi
+check "an intermediate that exits at once leaves no lock holder behind, and the retry does not blame a foreign process" "$ok"
+
+run success-leak LEAK=1 STALL_WINDOW=5
+ok=no
+if ((code == 0)) && [[ $(calls) == 1 ]] && leak_gone; then ok=yes; fi
+check "a successful attempt's leftover child in a new session is gone after the script returns" "$ok"
 
 # 6
 run deadline FOREVER=1 STALL_WINDOW=60 DEADLINE=8 KILL_WAIT=2 CLEANUP_PAD=1 MIN_ATTEMPT=4

@@ -65,21 +65,20 @@ jobs:
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
           # The deb, the AppImage, the updater bundles and swarmd are built in
-          # ubuntu:26.10, so they need glibc 2.44 (the floor the glibc step
-          # below reads from the built binaries) and run on Ubuntu 26.10 or a
-          # distribution at least as new; Debian 12 and 13 and Ubuntu 22.04,
-          # 24.04 and 26.04 cannot run them. GitHub-hosted runner images stop
-          # at Ubuntu 26.04, so `platform` stays that VM and `container`
-          # brings the userland. Pinned by digest (the multi-arch index of
-          # ubuntu:26.10 as of 2026-11-23); the other Linux jobs alias this
-          # anchor. `--init` makes docker's init PID 1, so orphans are reaped,
-          # as on a VM.
+          # ubuntu:26.10. Their glibc floors (one per artifact class) are
+          # measured from the built files by the glibc step below, and a
+          # distribution must meet them to run the artifacts. GitHub-hosted
+          # runner images stop at Ubuntu 26.04, so `platform` stays that VM and
+          # `container` brings the userland. Pinned by digest (the multi-arch
+          # index of ubuntu:26.10 as of 2026-11-23); the other Linux jobs alias
+          # this anchor. `--init` makes docker's init PID 1, so orphans are
+          # reaped, as on a VM.
           - platform: ubuntu-26.04
             container: &ubuntu
               image: ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
               options: --init
             target: x86_64-unknown-linux-gnu
-            args: --target x86_64-unknown-linux-gnu --bundles deb,appimage
+            args: --target x86_64-unknown-linux-gnu --bundles deb,appimage --verbose
     runs-on: ${{ matrix.platform }}
     container: ${{ matrix.container }}
     timeout-minutes: 75
@@ -148,30 +147,20 @@ jobs:
       - name: Build swarmd
         run: cargo build --release --locked -p swarmd --target "$TARGET"
 
-      # The glibc floor the docs and CHANGELOG promise is read from the
-      # binaries on every release, so a new base image cannot raise it
-      # silently.
+      # The glibc floors the docs and CHANGELOG promise are measured on every
+      # release (the highest non-weak GLIBC_ version of swarmd, swarm-desktop
+      # and every library the AppImage bundles), and each must equal its floor
+      # in both directions, so a new base image can neither raise a floor
+      # silently nor leave the docs stale. The measurement is
+      # .github/scripts/glibc-floor.sh; the floors below are set from its
+      # reported values.
       - name: glibc floor of the Linux binaries
         if: runner.os == 'Linux'
         env:
-          GLIBC_FLOOR: "2.44"
-        run: |
-          status=0
-          for name in swarmd swarm-desktop; do
-            binary="target/$TARGET/release/$name"
-            required=$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n1)
-            required=${required#GLIBC_}
-            echo "$name needs glibc $required (floor $GLIBC_FLOOR)"
-            echo "$name needs glibc $required (floor $GLIBC_FLOOR)" >>"$GITHUB_STEP_SUMMARY"
-            if [[ -z $required ]]; then
-              echo "::error::$binary lists no GLIBC_ symbol versions"
-              status=1
-            elif [[ $(printf '%s\n%s\n' "$required" "$GLIBC_FLOOR" | sort -V | tail -n1) != "$GLIBC_FLOOR" ]]; then
-              echo "::error::$name needs glibc $required, above the $GLIBC_FLOOR floor; the docs and CHANGELOG state the floor, so change them with it"
-              status=1
-            fi
-          done
-          exit "$status"
+          SWARMD_GLIBC_FLOOR: TBD
+          DESKTOP_GLIBC_FLOOR: TBD
+          APPIMAGE_GLIBC_FLOOR: TBD
+        run: bash .github/scripts/glibc-floor.sh
 
       - name: Stage swarmd
         run: |

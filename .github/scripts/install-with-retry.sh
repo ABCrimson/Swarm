@@ -12,23 +12,33 @@
 # and sh) survived that kill, kept the dpkg lock, and every retry then died on
 # it. So this script tracks descendants by parent links, not by group:
 #
-# - The attempt runs in the background with its output in a log file. Every
-#   POLL seconds the script reads /proc and adds each descendant of the attempt
-#   to a tracked set of (pid, starttime) pairs. A process stays tracked after
-#   its parent dies and it is reparented, and the start time makes a recycled
-#   pid a different process.
+# - The attempt runs in the background, under a small perl wrapper, with its
+#   output in a log file. The wrapper makes itself a child subreaper
+#   (prctl PR_SET_CHILD_SUBREAPER), so a process whose parent exits is adopted
+#   by the wrapper and never reparented to PID 1; it execs the command, and
+#   when the command exits it records the exit status in a file and keeps
+#   reaping. Every POLL seconds the script reads /proc and adds each descendant
+#   of the wrapper to a tracked set of (pid, starttime) pairs. A process stays
+#   tracked after its parent dies, and the start time makes a recycled pid a
+#   different process.
+# - The attempt ends when the status file appears (the command finished, in
+#   success or failure), when it stalls, or at the deadline. Every end,
+#   success included, runs the cleanup below, so nothing the command started
+#   (a daemon, a process in another session) outlives the attempt.
 # - Output is the activity signal: the new bytes of the log are copied to stdout
 #   on every poll, and an attempt that prints nothing for STALL_WINDOW seconds
 #   is stalled. An attempt that keeps printing may use the rest of the budget.
 # - DEADLINE bounds the whole script (attempts, backoffs, lock waits, repairs
 #   and cleanup). An attempt is ended when the budget falls to the cleanup
 #   reserve (KILL_WAIT + CLEANUP_PAD), and no attempt starts with less than
-#   MIN_ATTEMPT seconds left.
+#   MIN_ATTEMPT seconds left. `dpkg --configure -a` runs under a `timeout` that
+#   leaves 5 s of the budget for its kill grace.
 # - Ending an attempt freezes the tracked set (SIGSTOP, re-scanning until no new
 #   descendant appears so nothing can spawn a replacement), SIGKILLs the whole
-#   set in one `kill` call, then waits up to KILL_WAIT for every pair to be gone
-#   (a zombie counts as gone). A process that survives fails the script.
-#   Nothing is killed by name, and nothing outside the tracked set is touched.
+#   set in one `kill` call, then waits for every pair to be gone (a zombie
+#   counts as gone); freezing, killing and waiting share KILL_WAIT seconds. A
+#   process that survives fails the script. Nothing is killed by name, and
+#   nothing outside the tracked set is touched.
 # - Before a retry the locks in LOCK_FILES must be free. /proc/locks names each
 #   holder. A holder the attempt started is a bug in the cleanup and fails the
 #   script; any other holder gets a `::warning::` and a wait of up to LOCK_WAIT
@@ -55,7 +65,8 @@
 #        ELEVATE       command prefix for `kill` and `dpkg`, split on whitespace;
 #                      unset means `sudo` unless running as root, set (even empty)
 #                      means exactly that prefix. Root uses the bash builtin kill.
-# Needs: bash 5, GNU coreutils (`timeout`, `stat`, `tail`, `wc`, `mktemp`), dpkg,
+# Needs: bash 5, perl, GNU coreutils (`timeout`, `stat`, `head`, `tail`, `wc`, `mktemp`),
+#        dpkg,
 #        a Linux /proc, and sudo when not root.
 set -euo pipefail
 
@@ -84,14 +95,62 @@ else
   elevate=(sudo)
 fi
 
+# The subreaper nr is prctl's syscall number: it makes the wrapper adopt every
+# orphan of the attempt, so no descendant escapes the parent-link walk by being
+# reparented to PID 1.
+case $(uname -m) in
+  x86_64) subreaper_nr=157 ;;
+  aarch64) subreaper_nr=167 ;;
+  *)
+    echo "::error title=Install failed::no prctl syscall number for $(uname -m); refusing to run an attempt that could leave orphans behind" >&2
+    exit 1
+    ;;
+esac
+
+# The attempt runs under this perl wrapper (perl-base is in every Ubuntu
+# image). It becomes a child subreaper (PR_SET_CHILD_SUBREAPER = 36), forks and
+# execs the command, and keeps reaping after the command exits, writing the
+# command's exit status to a file as soon as it is known. It exits once it has
+# no children left, or when the script kills it.
+read -r -d '' wrapper <<'PERL' || true
+use strict;
+use warnings;
+use POSIX ();
+my ($nr, $status_file, @cmd) = @ARGV;
+syscall($nr, 36, 1, 0, 0, 0) == 0 or die "PR_SET_CHILD_SUBREAPER failed: $!\n";
+my $main = fork();
+die "fork failed: $!\n" unless defined $main;
+if (!$main) {
+  exec { $cmd[0] } @cmd;
+  print STDERR "cannot run $cmd[0]: $!\n";
+  POSIX::_exit(127);
+}
+my $written = 0;
+while (1) {
+  my $pid = waitpid(-1, 0);
+  if ($pid == -1) {
+    last if $!{ECHILD};
+    next;
+  }
+  next if $pid != $main || $written;
+  my $code = ($? & 127) ? 128 + ($? & 127) : $? >> 8;
+  open(my $out, '>', "$status_file.tmp") or die "cannot write $status_file: $!\n";
+  print $out "$code\n";
+  close($out) or die "cannot write $status_file: $!\n";
+  rename("$status_file.tmp", $status_file) or die "cannot rename $status_file: $!\n";
+  $written = 1;
+}
+PERL
+
 declare -A tracked=()     # pid -> starttime of every process the attempt started
 declare -A cur_pp=() cur_st=() cur_state=()
 holder_pids=() holder_files=()
 leader=0
-reaped=1
+active=0
 log=$(mktemp)
 status=0
-trap 'rm -f "$log"' EXIT
+status_file=$log.status
+trap 'rm -f "$log" "$status_file" "$status_file.tmp"' EXIT
 
 remaining() { echo $((deadline - SECONDS)); }
 
@@ -195,28 +254,34 @@ stream() {
   local size
   size=$(wc -c <"$log")
   if ((size > offset)); then
-    tail -c +$((offset + 1)) "$log"
+    # head bounds the read at the size just measured: the log may have grown.
+    head -c "$size" "$log" | tail -c +$((offset + 1))
     offset=$size
     last=$SECONDS
   fi
 }
 
-# Runs one attempt; sets $status and $why (empty on success).
+# Runs one attempt under the subreaper wrapper; sets $status and $why (empty on
+# success). The attempt ends when the wrapper reports the command's exit
+# status (or dies without one), and every end, success included, kills what is
+# left of the tracked set.
 run_attempt() {
   tracked=()
   offset=0
   : >"$log"
+  rm -f "$status_file"
   why=
   echo "::group::Attempt ${attempt} of ${attempts} (stall window ${stall_window}s, $(remaining)s left): $*"
-  "$@" >"$log" 2>&1 </dev/null &
+  perl -e "$wrapper" -- "$subreaper_nr" "$status_file" "$@" >"$log" 2>&1 </dev/null &
   leader=$!
-  reaped=0
+  active=1
   last=$SECONDS
   local reason=
   while :; do
     snapshot
     track
     stream
+    [[ -e $status_file ]] && break
     if [[ -z ${cur_st[$leader]+x} || ${cur_state[$leader]} == Z ]]; then
       break
     fi
@@ -230,24 +295,16 @@ run_attempt() {
     fi
     sleep "$poll"
   done
-  if [[ -z $reason ]]; then
-    status=0
-    wait "$leader" || status=$?
-    reaped=1
-    if ((status == 0)); then
-      stream
-      echo "::endgroup::"
-      return 0
-    fi
-  fi
   end_attempt
-  if ((!reaped)); then
-    status=0
-    wait "$leader" || status=$?
-    reaped=1
-  fi
+  status=0
+  wait "$leader" || status=$?
+  active=0
+  if [[ -r $status_file ]]; then status=$(<"$status_file"); fi
   stream
   echo "::endgroup::"
+  if [[ -z $reason ]] && ((status == 0)); then
+    return 0
+  fi
   if [[ -n $reason ]]; then
     why=$reason
   elif grep -qE 'Could not get lock|Unable to acquire the dpkg frontend lock|dpkg frontend lock was locked' "$log"; then
@@ -319,11 +376,11 @@ wait_locks() {
 repair_dpkg() {
   local rem
   rem=$(remaining)
-  if ((rem <= 0)); then
-    echo "::error title=Install repair::no time left to run dpkg --configure -a" >&2
+  if ((rem <= 5)); then
+    echo "::error title=Install repair::${rem}s left is too little to run dpkg --configure -a (it needs the 5s kill grace and more)" >&2
     exit 1
   fi
-  if ! timeout --kill-after=5s "${rem}s" "${elevate[@]}" dpkg --configure -a; then
+  if ! timeout --kill-after=5s "$((rem - 5))s" "${elevate[@]}" dpkg --configure -a; then
     echo "::error title=Install repair::dpkg --configure -a failed, so a retry would start on a broken package state" >&2
     exit 1
   fi
@@ -339,7 +396,7 @@ need_budget() {
 # A cancelled job must not leave the attempt running.
 on_signal() {
   trap - INT TERM
-  if ((!reaped)); then end_attempt; fi
+  if ((active)); then end_attempt; fi
   exit 143
 }
 trap on_signal INT TERM
