@@ -154,6 +154,7 @@ export type AiErrorKind =
   | "not_found"
   | "bad_request"
   | "rate_limit"
+  | "billing"
   | "overloaded"
   | "server"
   | "timeout"
@@ -265,6 +266,22 @@ export function toAiRequestError(err: unknown): AiRequestError {
   }
   if (err instanceof Anthropic.NotFoundError) {
     return new AiRequestError("not_found", "Model Not Found (404) — Pick Another Model", opts);
+  }
+  // Spend limits and payment failures are not transient: the SDK types the
+  // first two as RateLimitError subclasses (429) and the last is HTTP 402, and
+  // re-sending cannot succeed until the plan or credit changes. They must be
+  // matched before RateLimitError. RampLimitExceededError (429; its docs say to
+  // retry after the `retry-after` header) stays an ordinary retryable rate limit.
+  if (
+    err instanceof Anthropic.ContractSpendLimitReachedError ||
+    err instanceof Anthropic.EnforcedSpendLimitReachedError ||
+    err instanceof Anthropic.PaymentRequiredError
+  ) {
+    return new AiRequestError(
+      "billing",
+      "Spend Limit Reached Or Payment Required — Check Your Plan In The Console",
+      opts,
+    );
   }
   if (err instanceof Anthropic.RateLimitError) {
     const wait = retryAfterSeconds(err);
