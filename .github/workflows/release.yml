@@ -17,6 +17,13 @@ on:
 
 permissions: {}
 
+# One shell on every job: a container job defaults to sh and the Windows leg
+# to pwsh, where "$TARGET" would be an unset PowerShell variable rather than
+# the job's environment variable.
+defaults:
+  run:
+    shell: bash
+
 # Never cancel a release midway: a half-uploaded draft is worse than a
 # queued run.
 concurrency:
@@ -57,13 +64,17 @@ jobs:
           - platform: macos-26
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
-          # glibc floor: the deb and AppImage must run on Debian 12 /
-          # Ubuntu 22.04 (glibc 2.35), so they are built in an Ubuntu 22.04
-          # container. That keeps the floor independent of the deprecated
-          # ubuntu-22.04 hosted image (retired 2027-04-17). Pinned by digest
-          # (the multi-arch index of ubuntu:22.04 as of 2026-09-23).
+          # The deb, the AppImage, the updater bundles and swarmd are built in
+          # ubuntu:26.10, so they need glibc 2.44 (the floor the glibc step
+          # below reads from the built binaries) and run on Ubuntu 26.10 or a
+          # distribution at least as new; Debian 12 and 13 and Ubuntu 22.04,
+          # 24.04 and 26.04 cannot run them. GitHub-hosted runner images stop
+          # at Ubuntu 26.04, so `platform` stays that VM and `container`
+          # brings the userland. Pinned by digest (the multi-arch index of
+          # ubuntu:26.10 as of 2026-11-23); the other Linux jobs alias this
+          # anchor.
           - platform: ubuntu-26.04
-            container: ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02
+            container: &ubuntu ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
             target: x86_64-unknown-linux-gnu
             args: --target x86_64-unknown-linux-gnu --bundles deb,appimage
     runs-on: ${{ matrix.platform }}
@@ -71,25 +82,14 @@ jobs:
     timeout-minutes: 75
     env:
       TARGET: ${{ matrix.target }}
-    # One shell on every leg: without this the Windows leg runs `run:`
-    # steps in pwsh, where "$TARGET" is an unset PowerShell variable rather
-    # than the job's environment variable.
-    defaults:
-      run:
-        shell: bash
     steps:
       # The container starts bare (root, no sudo). librsvg2 renders the
-      # icons and patchelf is needed by the AppImage bundler; nothing links
-      # OpenSSL (rustls) or appindicator (no tray).
-      - name: Install Linux build dependencies
+      # icons, and patchelf and file are needed by the AppImage bundler;
+      # nothing links OpenSSL (rustls) or appindicator (no tray).
+      - uses: $/.github/actions/ubuntu-container
         if: runner.os == 'Linux'
-        env:
-          # tzdata (pulled in by WebKitGTK) would otherwise wait on a prompt.
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates curl file git \
-            libwebkit2gtk-4.1-dev librsvg2-dev patchelf xz-utils
+        with:
+          packages: build-essential file libwebkit2gtk-4.1-dev librsvg2-dev patchelf
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -145,6 +145,31 @@ jobs:
       - name: Build swarmd
         run: cargo build --release --locked -p swarmd --target "$TARGET"
 
+      # The glibc floor the docs and CHANGELOG promise is read from the
+      # binaries on every release, so a new base image cannot raise it
+      # silently.
+      - name: glibc floor of the Linux binaries
+        if: runner.os == 'Linux'
+        env:
+          GLIBC_FLOOR: "2.44"
+        run: |
+          status=0
+          for name in swarmd swarm-desktop; do
+            binary="target/$TARGET/release/$name"
+            required=$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n1)
+            required=${required#GLIBC_}
+            echo "$name needs glibc $required (floor $GLIBC_FLOOR)"
+            echo "$name needs glibc $required (floor $GLIBC_FLOOR)" >>"$GITHUB_STEP_SUMMARY"
+            if [[ -z $required ]]; then
+              echo "::error::$binary lists no GLIBC_ symbol versions"
+              status=1
+            elif [[ $(printf '%s\n%s\n' "$required" "$GLIBC_FLOOR" | sort -V | tail -n1) != "$GLIBC_FLOOR" ]]; then
+              echo "::error::$name needs glibc $required, above the $GLIBC_FLOOR floor; the docs and CHANGELOG state the floor, so change them with it"
+              status=1
+            fi
+          done
+          exit "$status"
+
       - name: Stage swarmd
         run: |
           ext=""
@@ -180,12 +205,17 @@ jobs:
     # skipped build (the CI gate failed) leaves nothing to publish.
     if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result != 'skipped' }}
     runs-on: ubuntu-26.04
+    container: *ubuntu
     timeout-minutes: 10
     permissions:
       contents: write # upload to the draft release
       id-token: write # Sigstore signing certificate
       attestations: write # store the attestation
     steps:
+      - uses: $/.github/actions/ubuntu-container
+        with:
+          gh: "true"
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: swarmd-*
@@ -219,19 +249,20 @@ jobs:
     # does a build skipped because the CI gate failed.
     if: ${{ !cancelled() && github.event_name == 'push' && needs.build.result != 'skipped' }}
     runs-on: ubuntu-26.04
+    container: *ubuntu
     timeout-minutes: 15
     permissions:
       contents: write # read the DRAFT release (drafts need push access)
       attestations: read # gh attestation verify
     steps:
+      - uses: $/.github/actions/ubuntu-container
+        with:
+          gh: "true"
+          packages: minisign jq
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Install minisign
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends minisign
 
       - name: Verify latest.json signatures, versions and provenance
         env:
@@ -247,11 +278,16 @@ jobs:
     needs: swarmd
     if: ${{ !cancelled() && github.event_name == 'push' && needs.swarmd.result != 'skipped' }}
     runs-on: ubuntu-26.04
+    container: *ubuntu
     timeout-minutes: 10
     permissions:
       contents: write # read the DRAFT release (drafts need push access)
       attestations: read # gh attestation verify
     steps:
+      - uses: $/.github/actions/ubuntu-container
+        with:
+          gh: "true"
+
       - name: Download from the draft release and verify
         env:
           GH_TOKEN: ${{ github.token }}
