@@ -22,7 +22,7 @@ use super::protocol::{
 };
 use super::reader::permission_id;
 use super::state::{ApprovalKind, PendingApproval};
-use super::tier::{NO_CWD_EXE_LOOKUP_ENV, verify_effective_policy};
+use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, verify_effective_policy};
 use super::*;
 use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::{AgentTurnStatus, CancelGranularity};
@@ -904,6 +904,106 @@ async fn a_handshake_timeout_kills_and_reaps_the_child() {
     );
     h.flush().await;
     assert!(h.events().is_empty());
+}
+
+/// The fake's pid, once its `{"fake":"started"}` entry is recorded.
+async fn recorded_pid(h: &Harness) -> u32 {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Some(pid) = h
+            .record()
+            .first()
+            .and_then(|started| started["pid"].as_u64())
+        {
+            return u32::try_from(pid).expect("a pid fits u32");
+        }
+        assert!(Instant::now() < deadline, "the fake never recorded its pid");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A spawn future dropped mid-handshake, as a kill abandoning the attach
+/// drops it, kills the app-server at once (the fake ignores stdin EOF, so
+/// only a kill ends it), well inside the graceful exit a shutdown grants,
+/// emits nothing, and releases the worker's home.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spawn_dropped_mid_handshake_kills_the_child_at_once() {
+    let h = Harness::new("handshake_hang.script");
+    let homes = h.adapter.homes.clone().expect("the harness has homes");
+    let mut spawn = h.adapter.spawn(h.spec(None, None, None));
+    let pid = tokio::select! {
+        outcome = &mut spawn => panic!("the hung handshake ended: {:?}", outcome.err()),
+        pid = recorded_pid(&h) => pid,
+    };
+    assert_eq!(
+        homes.leases(h.worker_id),
+        1,
+        "the running child holds its home"
+    );
+
+    let dropped = Instant::now();
+    drop(spawn);
+    tokio::time::timeout(WAIT, homes.wait_released(h.worker_id))
+        .await
+        .expect("the abandoned child is reaped and its lease released");
+
+    assert!(
+        dropped.elapsed() < test_timeouts().graceful_exit,
+        "the abandoned child got no graceful exit: {:?}",
+        dropped.elapsed()
+    );
+    assert!(
+        !crate::test_support::is_running(pid),
+        "the child {pid} is reaped"
+    );
+    h.flush().await;
+    assert!(h.events().is_empty(), "an abandoned spawn emits nothing");
+}
+
+/// A spawn future dropped while its child is being started (the blocking
+/// task already running) still stops that child: the start's guard stops
+/// it on the blocking pool and only then releases the home's lease.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spawn_dropped_while_its_child_starts_stops_the_child() {
+    let h = Harness::new("handshake_hang.script");
+    let homes = h.adapter.homes.clone().expect("the harness has homes");
+    let argv = [
+        h.adapter.extra_prefix_args.clone(),
+        vec!["app-server".to_owned()],
+    ]
+    .concat();
+    let mut start = Box::pin(super::process::start_child(
+        homes.clone(),
+        h.worker_id,
+        "node".to_owned(),
+        argv,
+        h.scratch.path().display().to_string(),
+    ));
+
+    // One poll takes the lease and hands the start to the blocking pool.
+    let ready =
+        std::future::poll_fn(|cx| std::task::Poll::Ready(start.as_mut().poll(cx).is_ready())).await;
+    assert!(!ready, "the start waits on the blocking pool");
+    assert_eq!(homes.leases(h.worker_id), 1);
+    drop(start);
+
+    tokio::time::timeout(WAIT, homes.wait_released(h.worker_id))
+        .await
+        .expect("the unclaimed child is stopped and its lease released");
+    assert_eq!(homes.leases(h.worker_id), 0);
+    // The kill can land before node records anything; if it recorded its
+    // pid, that process is gone.
+    if let Some(pid) = h
+        .record()
+        .first()
+        .and_then(|started| started["pid"].as_u64())
+    {
+        let pid = u32::try_from(pid).expect("a pid fits u32");
+        assert!(
+            !crate::test_support::is_running(pid),
+            "the child {pid} is reaped"
+        );
+    }
 }
 
 /// F-08's Windows premise at the adapter: a hung app-server behind npm's

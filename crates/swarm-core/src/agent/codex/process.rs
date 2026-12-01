@@ -1,26 +1,30 @@
-//! The child process: program resolution, the stdin writer thread, reaping, the
-//! probe subprocesses and the `initialize` + thread-open handshake.
+//! The child process: program resolution, starting the child under its
+//! private home, the stdin writer thread, reaping, the probe subprocesses
+//! and the `initialize` + thread-open handshake.
 
 use std::io::Write;
+use std::mem::DropGuard;
 use std::process::Stdio;
 use std::time::Duration;
 
+use anyhow::Context as _;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
+use super::home::{HomeLease, PrivateHomes};
 use super::protocol::{
     ApprovalsReviewer, ClientInfo, InitializeCapabilities, InitializeParams, InitializeResponse,
     OPTED_OUT_NOTIFICATIONS, ThreadOpened, ThreadResumeParams, ThreadStartParams,
     VERIFIED_CODEX_VERSION, method,
 };
 use super::state::{RequestFailure, Shared};
-use super::tier::{CodexTrustTier, NO_CWD_EXE_LOOKUP_ENV, verify_effective_policy};
+use super::tier::{CodexTrustTier, NO_CWD_EXE_LOOKUP_ENV, child_env, verify_effective_policy};
 use super::{CLIENT_NAME, CLIENT_TITLE};
 
 use crate::agent::adapter::AgentSpawnSpec;
 use crate::agent::{is_executable_file, stderr_snippet};
 use crate::error::AppError;
-use crate::worker::proc::write_to_piped;
+use crate::worker::proc::{ExitSequence, PipedHandle, spawn_piped, stop_tree, write_to_piped};
 
 /// `CREATE_NO_WINDOW`: keeps the probe's console subprocesses from
 /// flashing a window from the GUI app.
@@ -153,6 +157,79 @@ pub(super) fn start_stdin_writer(
             }
         })?;
     Ok(jobs)
+}
+
+/// A started `codex app-server` child and its [`HomeLease`], before the
+/// session's state takes them over ([`DropGuard::dismiss`]). Dropped
+/// while still armed, it stops the child: see [`stop_unclaimed`].
+pub(super) type StartedChild = DropGuard<(PipedHandle, HomeLease), fn((PipedHandle, HomeLease))>;
+
+/// Prepares `worker_id`'s private home and starts `program argv...` in
+/// `cwd` under it, on the blocking pool (file I/O and process creation
+/// are blocking syscalls). A dropped caller leaves that blocking task
+/// running, so the child is guarded on its thread before it is sent: a
+/// send that fails, or that succeeds into a receiver dropped before it is
+/// polled (tokio drops the unreceived value), drops the guard and stops
+/// the child. The home's lease is taken before the child starts.
+pub(super) async fn start_child(
+    homes: PrivateHomes,
+    worker_id: Uuid,
+    program: String,
+    argv: Vec<String>,
+    cwd: String,
+) -> Result<StartedChild, AppError> {
+    let lease = homes.lease(worker_id);
+    let (sent, received) = oneshot::channel();
+    drop(tokio::task::spawn_blocking(move || {
+        let started = start_in_home(&homes, worker_id, &program, &argv, &cwd)
+            .map(|piped| DropGuard::new((piped, lease), stop_unclaimed as fn(_)));
+        sent.send(started).ok();
+    }));
+    received
+        .await
+        .map_err(|e| AppError::Ai(format!("the codex spawn task failed: {e}")))?
+        .map_err(|e| AppError::Ai(format!("failed to spawn codex: {e:#}")))
+}
+
+/// The blocking body of [`start_child`].
+fn start_in_home(
+    homes: &PrivateHomes,
+    worker_id: Uuid,
+    program: &str,
+    argv: &[String],
+    cwd: &str,
+) -> anyhow::Result<PipedHandle> {
+    let home = homes
+        .prepare(worker_id)
+        .with_context(|| format!("preparing the private CODEX_HOME for worker {worker_id}"))?;
+    spawn_piped(program, argv, cwd, &child_env(&home)?)
+}
+
+/// The [`StartedChild`] guard's drop action, for a spawn future dropped
+/// before the session took the child over: kills the child's process tree
+/// at once (no grace: nobody waits for this session any more; through
+/// npm's `codex.cmd` only the tree kill reaches the app-server), closes
+/// stdin, reaps the child and then releases its home lease, all on the
+/// blocking pool, or inline when the dropping thread has no runtime. A
+/// runtime that is shutting down discards the queued stop.
+fn stop_unclaimed((piped, lease): (PipedHandle, HomeLease)) {
+    let stop = move || {
+        let PipedHandle {
+            stdin, mut child, ..
+        } = piped;
+        stop_tree(
+            &mut child,
+            || drop(stdin),
+            ExitSequence::CloseStdinThenWait,
+            Duration::ZERO,
+        );
+        reap(child);
+        drop(lease);
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => drop(runtime.spawn_blocking(stop)),
+        Err(_) => stop(),
+    }
 }
 
 /// Collects `child`'s exit status, killing the child itself first if it

@@ -38,7 +38,8 @@
 //! on 0.168.0-alpha.1, 2026-11-04). An adapter built without a data
 //! directory refuses to spawn rather than fall back to the operator's
 //! home. `kill_worker` deletes a worker's home
-//! (`CodexAdapter::remove_worker_home`) once the worker is gone.
+//! (`CodexAdapter::remove_worker_home`) once the worker is gone and every
+//! child started in that home has been reaped.
 //!
 //! ## Session lifecycle
 //!
@@ -75,7 +76,10 @@
 //!    settles, or an unanswered interrupt, shuts the session down.
 //! 6. **Shutdown** closes stdin, which app-server treats as a request to
 //!    exit; the child is killed only if it has not exited within a grace
-//!    period.
+//!    period. A `spawn` future dropped before it resolved (a kill abandoning
+//!    the attach) gets no grace: the child's process tree is killed at
+//!    once and reaped, whether the child was still being started or was
+//!    mid-handshake, and nothing is emitted.
 //!
 //! ## Condition B
 //!
@@ -115,19 +119,19 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use anyhow::Context as _;
 use tokio::sync::{oneshot, watch};
 use uuid::Uuid;
 
 use self::home::PrivateHomes;
 use self::process::{
-    ProbeFailure, first_line, open_thread, resolve_program, run_cli, start_stdin_writer,
+    ProbeFailure, first_line, open_thread, resolve_program, run_cli, start_child,
+    start_stdin_writer,
 };
 use self::protocol::{TurnInterruptParams, TurnStartParams, TurnStartResponse, UserInput, method};
 use self::reader::{approval_answer, run_reader};
 use self::state::{BlockIndex, Inner, RequestFailure, Settled, Shared, TurnSlot, wait_settled};
-use self::teardown::{teardown, teardown_on_drop};
-use self::tier::{child_env, codex_capabilities, parse_trust_tier, requested_model};
+use self::teardown::{abandon_on_drop, teardown};
+use self::tier::{codex_capabilities, parse_trust_tier, requested_model};
 
 use crate::agent::adapter::{
     AgentAdapter, AgentSession, AgentSpawnSpec, BoxFuture, Capabilities, ExitSummary,
@@ -136,7 +140,7 @@ use crate::agent::adapter::{
 use crate::agent::{drained_stderr_snippet, stderr_snippet};
 use crate::error::AppError;
 use crate::events::{AgentSessionStartedPayload, EventSink, SwarmEvent};
-use crate::worker::proc::{PipedHandle, spawn_piped};
+use crate::worker::proc::PipedHandle;
 
 /// `initialize.clientInfo.name` — becomes part of the server's user agent.
 const CLIENT_NAME: &str = "swarm";
@@ -156,6 +160,11 @@ const RECENTLY_SETTLED: usize = 16;
 /// any model string at `thread/start` and only fails at the first turn,
 /// so these are never forwarded (see [`requested_model`]).
 const CLAUDE_MODEL_ALIASES: [&str; 5] = ["sonnet", "opus", "haiku", "fable", "mythos"];
+
+/// How long [`CodexAdapter::remove_worker_home`] waits for the worker's
+/// Codex children to be reaped. A child still being stopped needs at most
+/// [`Timeouts::graceful_exit`] (3 s) plus its process-tree kill.
+const HOME_RELEASE_WAIT: Duration = Duration::from_secs(10);
 
 /// The bounds this adapter puts on waiting for the child's handshake,
 /// requests, interrupt, exit and probes. A running turn is not bounded: it
@@ -242,13 +251,29 @@ impl CodexAdapter {
     /// Deletes `worker_id`'s private `CODEX_HOME`, the copy of the
     /// operator's `auth.json` and the worker's Codex threads included, so a
     /// deleted worker leaves no login behind. Call it once the worker's
-    /// session has ended. A missing home, or an adapter without a data
-    /// directory, has nothing to remove. The file I/O runs on the blocking
-    /// pool.
+    /// session has ended. It first waits, up to [`HOME_RELEASE_WAIT`], until
+    /// every Codex child started in the home has been reaped: a spawn a kill
+    /// abandoned mid-handshake is stopped in the background. A missing
+    /// home, or an adapter without a data directory, has nothing to remove.
+    /// The file I/O runs on the blocking pool.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::Ai`] when a child still runs after the wait (the home is
+    /// kept) or the removal fails.
     pub(crate) async fn remove_worker_home(&self, worker_id: Uuid) -> Result<(), AppError> {
         let Some(homes) = self.homes.clone() else {
             return Ok(());
         };
+        if tokio::time::timeout(HOME_RELEASE_WAIT, homes.wait_released(worker_id))
+            .await
+            .is_err()
+        {
+            return Err(AppError::Ai(format!(
+                "a codex child of worker {worker_id} still runs after {HOME_RELEASE_WAIT:?}; \
+                 its private CODEX_HOME is kept"
+            )));
+        }
         tokio::task::spawn_blocking(move || homes.remove(worker_id))
             .await
             .map_err(|e| AppError::Ai(format!("the codex home removal task failed: {e}")))??;
@@ -425,25 +450,18 @@ impl AgentAdapter for CodexAdapter {
             let mut argv = prefix;
             argv.push("app-server".to_string());
 
-            // Preparing the home is file I/O and process creation a
-            // blocking syscall; keep both off the async worker threads.
-            let cwd = spec.cwd.clone();
-            let worker_id = spec.worker_id;
-            let PipedHandle {
-                stdin,
-                child,
-                lines,
-                framer_errors,
-                stderr_tail,
-            } = tokio::task::spawn_blocking(move || {
-                let home = homes.prepare(worker_id).with_context(|| {
-                    format!("preparing the private CODEX_HOME for worker {worker_id}")
-                })?;
-                spawn_piped(&program, &argv, &cwd, &child_env(&home)?)
-            })
-            .await
-            .map_err(|e| AppError::Ai(format!("the codex spawn task failed: {e}")))?
-            .map_err(|e| AppError::Ai(format!("failed to spawn codex: {e:#}")))?;
+            let started =
+                start_child(homes, spec.worker_id, program, argv, spec.cwd.clone()).await?;
+            let (
+                PipedHandle {
+                    stdin,
+                    child,
+                    lines,
+                    framer_errors,
+                    stderr_tail,
+                },
+                home_lease,
+            ) = DropGuard::dismiss(started);
 
             let shared = Arc::new(Shared {
                 worker_id: spec.worker_id,
@@ -460,6 +478,7 @@ impl AgentAdapter for CodexAdapter {
                     next_request_id: 1,
                     writer: None,
                     child: Some(child),
+                    home_lease: Some(home_lease),
                     announced: false,
                     closing: false,
                     exit: None,
@@ -471,9 +490,11 @@ impl AgentAdapter for CodexAdapter {
             });
 
             // From here on the child must never outlive a failed spawn —
-            // including this future being dropped mid-handshake. Teardown
-            // is quiet for a session that was never announced.
-            let reap_on_drop = teardown_on_drop(&shared);
+            // including this future being dropped mid-handshake, as a kill
+            // abandoning the attach drops it; that kills the child's tree at
+            // once. Teardown is quiet for a session that was never
+            // announced.
+            let reap_on_drop = abandon_on_drop(&shared);
 
             match start_stdin_writer(spec.worker_id, stdin) {
                 Ok(writer) => shared.state.lock().writer = Some(writer),
