@@ -23,6 +23,8 @@ strictPeerDependencies: true
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
   - "@anthropic-ai/sdk@1.16.0"
+  - "knip@6.50.0"
+  - "globster@1.0.0"
   - "jotai@3.1.0"
   - "react@19.3.0-canary-f732f2ad-20261201"
   - "react-dom@19.3.0-canary-f732f2ad-20261201"

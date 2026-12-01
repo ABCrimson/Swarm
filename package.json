@@ -84,7 +84,7 @@
     "@vitest/coverage-v8": "5.2.0-beta.1",
     "@webgpu/types": "0.1.74",
     "jsdom": "31.0.1",
-    "knip": "6.49.0",
+    "knip": "6.50.0",
     "marked": "18.4.0",
     "oxc-transform-react": "0.158.0",
     "rollup-plugin-visualizer": "7.3.0",

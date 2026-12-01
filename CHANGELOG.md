@@ -16,6 +16,7 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 ### Changed
 
 - **The e2e job's Playwright install retries a stalled package mirror.** `pnpm exec playwright install --with-deps` runs through `.github/scripts/install-with-retry.sh`: up to three attempts of 240 s each (the install takes about 25 s when healthy), a warning annotation per failed attempt, the attempt's process group killed and `dpkg --configure -a` run before the next one. A stall costs minutes instead of the job's 20-minute timeout.
+- **Dependencies.** knip `6.50.0` (published 2026-12-01; its file discovery moved to the new `globster` `1.0.0`, which `pnpm-workspace.yaml` takes with a `minimumReleaseAgeExclude` entry beside knip's own while both are younger than 24 hours; `knip.jsonc` needed no change).
 
 ### Fixed
 
