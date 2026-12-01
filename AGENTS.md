@@ -15,6 +15,16 @@ file is canonical; `CLAUDE.md` only imports it.
 - `pnpm-workspace.yaml` enforces this: `saveExact`, `engineStrict`,
   `minimumReleaseAge` (24h) and `trustPolicy: no-downgrade`. A pin younger than
   24h needs a `minimumReleaseAgeExclude` entry. There is no `.npmrc`.
+  `strictPeerDependencies` makes an unmet peer fail the install; accept one
+  only as an exact `package>peer` entry under `peerDependencyRules`, with its
+  reason in a comment.
+- **Crates follow the same day.** `.cargo/config.toml` sets `[registry]
+  global-min-publish-age = "1 days"`: `cargo update` ignores a crate version
+  published less than a day ago, and `Cargo.lock` keeps what it already holds,
+  so `--locked` commands are unaffected. A same-day crate is taken with a
+  one-off `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p
+  <crate> --precise <version>`; there is no standing exception list. Record the
+  crate and version in that commit's message and in the CHANGELOG entry.
 
 ## Package Management: pnpm Only
 
@@ -118,6 +128,18 @@ silently or misleadingly; know them before you debug anything else.
   checksum from there; a newer nightly without it is skipped (a zip on the
   server is not enough). Let `pnpm install` name what it rejects; add
   exactly that, nothing broader.
+- **A same-day crate is undone by the next `cargo update`.** With the one-day
+  cutoff, a plain `cargo update` (or `cargo update -p <crate>`) re-resolves a
+  crate younger than a day to its previous release, even when `Cargo.lock`
+  holds the new one, and `--precise` alone does not lift the cutoff: it fails
+  with "version ... is too new". Pass
+  `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow` to the one `cargo update -p
+  <crate> --precise <version>` that takes it. `--locked` commands and
+  `cargo deny` read the lock as it is, so only `cargo update` trips on this.
+- **A peer violation shows only on an install that resolves.**
+  `pnpm install --frozen-lockfile` skips resolution and passes; the first
+  `pnpm install` after a dependency changes fails and names the package and
+  the peer it wants.
 - **Temporal is missing in WKWebView and WebKitGTK.** `src/boot.ts` loads
   `temporal-polyfill` before the app and only then imports `main.tsx`. Do not
   import app code from `index.html` or add an earlier entry. Other ES2026+
