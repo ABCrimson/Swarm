@@ -187,7 +187,7 @@ Also published at <https://abcrimson.github.io/Swarm/>.
 | [The `swarmd` Daemon](docs/daemon.md) | Running SWARM Orchestrator headless, as a per-user background program reachable over an authenticated WebSocket. |
 | [End-to-End Testing](docs/e2e.md) | Playwright coverage for the frontend shell, its hard boundary, and the documented (not yet built) path past it. |
 | [Performance Architecture](docs/performance.md) | Performance targets, budgets, and implementation details. |
-| [Roadmap](docs/roadmap.md) | The next ten major releases and the minor releases between them, as planned on 2026-10-13. |
+| [Roadmap](docs/roadmap.md) | The next ten major releases and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions of 2026-12-01. |
 | [Updater Keys](docs/updater-keys.md) | How the in-app updater is signed: the Ed25519 keypair, the CI signing flow, signed-version enforcement, and how each Linux bundle would update. |
 
 Decision records are indexed in [docs/adr/README.md](docs/adr/README.md).
