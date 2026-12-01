@@ -1149,7 +1149,11 @@ mod tests {
 
         let log = EventLog::init(conn).unwrap();
         assert_eq!(user_version(&log.conn), 2);
-        assert!(!index_list(&log.conn).iter().any(|i| i == "idx_events_origin_seq"));
+        assert!(
+            !index_list(&log.conn)
+                .iter()
+                .any(|i| i == "idx_events_origin_seq")
+        );
         log.reserve_seqs(10).unwrap();
         assert_eq!(log.resume_seq().unwrap(), 10);
     }
