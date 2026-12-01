@@ -3,8 +3,9 @@
 //!
 //! Transcribed from the schema codex-cli 0.156.1 generates
 //! (`codex app-server generate-json-schema`) and re-checked at
-//! [`VERIFIED_CODEX_VERSION`]: that release's schema and npm `latest`
-//! 0.166.0's are checked in under `tests/fixtures/codex/schema/<version>/`,
+//! [`VERIFIED_CODEX_VERSION`]: that release's schema and the stable npm
+//! `latest`'s (0.172.0 on 2026-12-01) are checked in under
+//! `tests/fixtures/codex/schema/<version>/`,
 //! a test fails when a name in [`method`] or [`OPTED_OUT_NOTIFICATIONS`] is
 //! missing from the newest one, and the handshake was run against a live
 //! server of that release. Field names and casing follow the schema
@@ -24,7 +25,7 @@ use serde_json::Value;
 
 /// The codex-cli release these shapes were verified against: the newest
 /// schema snapshot under `tests/fixtures/codex/schema/`.
-pub const VERIFIED_CODEX_VERSION: &str = "0.168.0-alpha.1";
+pub const VERIFIED_CODEX_VERSION: &str = "0.174.0-alpha.15";
 
 /// Method names, grouped by direction.
 pub mod method {

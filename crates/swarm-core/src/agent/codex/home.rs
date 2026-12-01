@@ -17,7 +17,8 @@
 //! User skills under `~/.agents/skills` are outside `CODEX_HOME` and still
 //! load: with a fresh home, `skills/list` returned the operator's user
 //! skills. And the empty `mcpServerStatus/list` of a private home was
-//! measured without an `auth.json` in it.
+//! measured without an `auth.json` in it (that one again on 0.172.0 and
+//! 0.174.0-alpha.15, 2026-12-01).
 //!
 //! The home outlives the session: Codex keeps the worker's threads there,
 //! and `thread/resume` finds them only in the home that started them.
@@ -51,7 +52,8 @@ const AUTH_STAGING_FILE: &str = "auth.json.swarm-staging";
 /// (`cua_repl`), `browser_use` and `skill_mcp_dependency_install`. With
 /// `CODEX_HOME` at an empty directory, `codex features list` reads all
 /// five `true`; at a home holding only this file it reads all five
-/// `false` (measured 2026-11-04). Every other key keeps Codex's default.
+/// `false` (measured 2026-11-04; the same on 0.172.0 and
+/// 0.174.0-alpha.15, 2026-12-01). Every other key keeps Codex's default.
 const SWARM_CONFIG: &str = "\
 # Written by Swarm Orchestrator at every spawn of this Codex worker; edits are overwritten.
 # No MCP server table and no plugins, and the features below off, so this worker gets
