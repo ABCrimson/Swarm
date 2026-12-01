@@ -9,9 +9,19 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 
 ## [Unreleased]
 
+### Added
+
+- **Claude Code workers receive the repository's `AGENTS.md` and `CLAUDE.md`.** A Standard or Write-Enabled worker keeps `--setting-sources ""`; SWARM reads `<cwd>/AGENTS.md` and `<cwd>/CLAUDE.md` and sends them as the `initialize` request's `appendSystemPrompt`, a field the minimum CLI (2.1.318) and 2.1.333 both declare, so no command-line bytes grow and a dropped spawn leaves no file. Each file is cut at 32,768 bytes (Codex's default `project_doc_max_bytes`) with a marker line naming the kept and original bytes; a BOM is dropped and CRLF and lone CR become LF; `@` imports pass through as text and nothing else is opened; a symlink counts only when it resolves to a regular file inside the working directory; a read stops one byte past 1 MiB and times out after 5 s. Restricted workers and the probe receive neither file and open none. `crates/swarm-core/src/agent/instruction-budget.json` records the appended bytes per provider CLI (`claude-code` 14,792 for this repository, `codex` 0) and a test fails when a measured count differs from it. The spawn's log line carries per-file bytes, the total and the SHA-256 of the append (`sha2` `0.11.3`, a new direct pin with default features off); the event log gains nothing. Task-tool subagents of a Claude worker do not get the append. See [ADR-0038](docs/adr/0038-agent-provider-trust-model.md).
+
 ### Changed
 
 - **The e2e job's Playwright install retries a stalled package mirror.** `pnpm exec playwright install --with-deps` runs through `.github/scripts/install-with-retry.sh`: up to three attempts of 240 s each (the install takes about 25 s when healthy), a warning annotation per failed attempt, the attempt's process group killed and `dpkg --configure -a` run before the next one. A stall costs minutes instead of the job's 20-minute timeout.
+
+### Fixed
+
+- **Windows paths render single-backslashed.** `escapePathForDisplay` in `src/lib/display-escape.ts` doubles a backslash only where it would read as part of an escape the output also uses (before `\`, `n`, `r`, `t`, `u` followed by four hex digits or `{`, or an escaped character), so `C:\Users\me` shows as typed. The worktree path, project root, file viewer tooltip, ship preview's changed files and the causality panel's written files use it; the bidi and control-character escaping is unchanged, and approval prompts and free text keep the strict `escapeForDisplay`.
+- **A Claude worker's subagents cannot start in a worktree of their own.** Every tier's deny list carries `Agent(isolation:*)`, the CLI's `Tool(param:value)` rule form (Claude Code 2.1.178; the probe floor is 2.1.318), which refuses an Agent call that sets `isolation` (`worktree`, or the cloud-sandbox `remote`) with no `can_use_tool` ask. The fixtures prove the argv and the denial report; the real CLI's refusal needs a model turn and is not measured.
+- **A kill no longer waits out an agent's handshake.** `kill_worker` and the daemon's stop abandon an attach in flight: the spawn future is dropped, which kills its CLI, no `agent_session_started` is emitted, and `agent_spawn` rejects with ``Worker `<id>` is closing``. A kill waits only for session teardowns. A dropped Codex spawn kills its app-server tree at once, with no 3 s grace, and a killed worker's private Codex home is deleted only after every Codex child started in it is reaped (up to 10 s, else the home is kept and the failure logged).
 
 ---
 

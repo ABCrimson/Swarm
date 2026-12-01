@@ -45,7 +45,7 @@ one, because the reported length cannot be trusted (a symlink to `/proc/self/pag
 regular file of length 0 and then yields zeros without end). A longer, unreadable, non-UTF-8 or
 non-object file contributes no entries and is logged.
 
-**Deny lists.** Every tier denies `EnterWorktree` and `ExitWorktree`. Restricted also denies
+**Deny lists.** Every tier denies `EnterWorktree`, `ExitWorktree` and `Agent(isolation:*)` (the Agent tool's `isolation` parameter gives a subagent its own branch and checkout, or with `remote` a cloud sandbox). Restricted also denies
 `PowerShell` (the flag removes it; the entry is a second fence, like `Bash`), `DesignSync` (writes to
 claude.ai design projects), `WebSearch` and `PushNotification` (send data out), so "Restricted" means
 no writes and no outbound side effects. The inline settings also set `disableBypassPermissionsMode`
@@ -82,11 +82,15 @@ resolution: a probe resolves afresh, a spawn reuses it.
   `.claude/skills`.** The 2.1.296 CLI gates them on the `projectSettings` source: verified at runtime on
   Claude Code 2.1.296 (2026-10-13), where the exact Standard argv loaded none of them, planted agents or
   an `apiKeyHelper`, while `--setting-sources project` loaded all of them. `AGENTS.md` did not load under
-  either setting, and its gating remains source-only. Feeding that text back (for example in the first
-  prompt) is decided but not built (see the amendment of 2026-12-01). Repo `.claude/agents` and the repo's
+  either setting, and its gating remains source-only. SWARM feeds `AGENTS.md` and `CLAUDE.md` back as a
+  counted system-prompt append (see the amendment of 2026-12-01). Repo `.claude/agents` and the repo's
   `permissions.ask` no longer load either.
-- The Agent tool's `isolation: "worktree"` creates a worktree too, and no deny rule short of denying
-  `Agent` blocks it. It is a known gap.
+- The Agent tool's `isolation: "worktree"` creates a worktree too. Every tier denies
+  `Agent(isolation:*)`, the CLI's `Tool(param:value)` rule form (added in Claude Code 2.1.178; the probe's
+  2.1.318 floor includes it), which matches an Agent call that sets any `isolation` value and leaves other
+  Agent calls alone. The CLI refuses such a call itself, with no `can_use_tool` ask, and it appears in
+  `result.permission_denials`. The fixtures prove the argv and that report path; the real CLI's refusal is
+  not measured, because it needs a model turn.
 - The probe refuses any CLI older than 2.1.318 ("Claude Code 2.1.318 Or Newer Required"), the newest
   release this boundary was measured on. Claude Code's `stable` channel (2.1.330 on
   2026-12-01, npm dist-tags) meets it. Measured 2026-11-04 on `claude` 2.1.318 with
@@ -180,9 +184,27 @@ returned 3 keys and 12 servers. Limits of that evidence:
 
 ## Amended 2026-12-01: repository instructions reach Claude workers as a size-counted append
 
-The owner decided how Standard and WriteEnabled Claude workers receive the repository's own instructions.
-Workers keep `--setting-sources ""`. The repository's `AGENTS.md` and `CLAUDE.md` are to be injected as a
-system-prompt append whose bytes are counted and held inside a committed byte budget, with one entry per
-provider CLI; a test fails when a count grows unless the budget file changes in the same diff.
-`.claude/rules` and `.claude/skills` stay unloaded. This is planned work: nothing injects either file at
-this head, and the roadmap schedules it in the minor releases before 0.15.0 ([Roadmap](../roadmap.md)).
+Standard and WriteEnabled Claude workers keep `--setting-sources ""` and receive the repository's own
+instructions as a system-prompt append whose bytes are counted against a committed budget.
+`.claude/rules` and `.claude/skills` stay unloaded.
+
+- **Channel.** SWARM reads `<cwd>/AGENTS.md` and `<cwd>/CLAUDE.md` (the worktree root for an isolated
+  worker) and sends them as the `initialize` request's `appendSystemPrompt`, a field both 2.1.318 (the
+  probe's floor) and 2.1.333 declare on that request. It is not a flag, which would put up to about 66 KiB
+  on a command line Windows caps at 32,767 characters beside the inline `--settings`, and not a file, which
+  a dropped spawn would leave behind. Restricted workers and the probe receive neither file and open none.
+- **Read rules.** No walk up the tree, and `@` imports pass through as text, so nothing else is opened. A
+  symlink counts only when it resolves to a regular file inside the canonical working directory; an outside
+  target, a directory, a FIFO, a dangling link, an unreadable file and a file that is not UTF-8 contribute
+  nothing and are logged. A leading BOM is dropped and CRLF and lone CR become LF. Each file is cut at
+  32,768 bytes (Codex's default `project_doc_max_bytes`) on a character boundary and its section ends with a
+  visible marker naming the kept and original bytes. A read stops one byte past 1 MiB and times out after 5 s.
+- **Budget.** `crates/swarm-core/src/agent/instruction-budget.json` records the appended system bytes per
+  provider CLI: `claude-code` 14,792 for this repository (file bytes plus 344 bytes of framing), `codex` 0
+  (SWARM appends nothing; the entry records what Codex loads itself). A test measures this repository's
+  files and fails when a count differs from the file, so a change to a count changes the file in the same
+  diff.
+- **Record.** The event log gains nothing: no event carries the text. The spawn's tracing info line logs
+  per-file bytes, the total and the SHA-256 of the append (`sha2` `0.11.3`), never the text.
+- **Open.** The CLI's `appendSubagentSystemPrompt` is not used, so Task-tool subagents of a Claude worker
+  do not receive the append.

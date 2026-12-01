@@ -269,11 +269,12 @@ against a checkout being removed:
 1. It marks the worker closing in the `AgentSessionRegistry`. From then on a new session attach
    (`agent_spawn`), a new turn (`agent_send_turn`) and every session lookup for the worker (turn
    dispatch, `agent_cancel`, `agent_permission_respond`) fail with ``Worker `<id>` is closing``
-   (`AppError::WorkerClosing`). It then waits for any attach still in its handshake; each attach
-   holds a permit from before its handshake until it registers its session, so the wait is bounded by
-   the adapter's 30 s handshake plus that attach's own session teardown. An attach that finishes after
-   the mark cannot register its session: it shuts the session down itself and reports no surviving
-   worker.
+   (`AppError::WorkerClosing`). An attach still in its handshake is abandoned at once: its spawn future is dropped, which kills the
+   CLI it started, and it emits no `agent_session_started`. The kill then waits for the attach
+   permits that remain (each attach holds one from before its handshake until it registers its
+   session), which is only an attach whose handshake finished as the mark rose: it cannot register
+   its session, shuts the session down itself and reports no surviving worker, so the wait is that
+   session's teardown.
 2. It removes the worker's session, one a drained attach registered included, and shuts it down, so
    the provider and its process tree are stopped and reaped (stdin closed; then, if the provider still
    runs after its grace, a forced tree kill: `SIGKILL` to its
@@ -424,7 +425,9 @@ live `Arc<dyn AgentSession>` through the
   `permissionMode` values ([ADR-0015](adr/0015-trust-tiers-closed-vocabulary.md)); `bypassPermissions`,
   `approvalPolicy: never` and `danger-full-access` cannot be constructed. Claude's deny list travels as
   inline `--settings` JSON with `--setting-sources ""` (no settings file loads; only the repo's
-  `permissions.deny` strings are appended, [ADR-0038](adr/0038-agent-provider-trust-model.md)), never as a
+  `permissions.deny` strings are appended, and a Standard or Write-Enabled session also receives the
+  working directory's `AGENTS.md` and `CLAUDE.md` as a counted system-prompt append,
+  [ADR-0038](adr/0038-agent-provider-trust-model.md)), never as a
   file in the worktree; the Codex adapter refuses a session whose applied policy is looser than requested.
 - **Exactly one `agent_turn_settled` per acknowledged turn**, synthesised ("Process Exited Without A
   Receipt (<cause>)", the cause being the known teardown reason or the stderr tail) if the process
@@ -578,7 +581,7 @@ and [api.md](api.md#wire-protocol-swarmd)):
   512 watermark); `rpcResult` rides a separate 256-slot lane; at most 8 `rpc` calls run per connection.
 - **Policy:** every `rpc` goes through `Registry::dispatch_remote`. An authenticated client can run
   commands as the daemon's user, so treat the token like an SSH key.
-- **Shutdown:** SIGINT/SIGTERM closes clients with `1001`, stops every worker through `kill_worker` (each worktree gets its usual disposition; 40 s budget, `STOP_WORKERS_TIMEOUT`; a kill still waiting on an in-flight attach when it expires is abandoned, leaving that worker and its worktree unreconciled, see [ADR-0040](adr/0040-kill-stops-the-session-first.md)), then runs `Runtime::shutdown`. The desktop app instead leaves workers to the OS on quit.
+- **Shutdown:** SIGINT/SIGTERM closes clients with `1001`, stops every worker through `kill_worker` (each worktree gets its usual disposition; 40 s budget, `STOP_WORKERS_TIMEOUT`; a kill abandons an attach's handshake at once and waits only for session teardowns and a Codex worker's home release, so a kill still running when the budget expires is abandoned, leaving that worker and its worktree unreconciled, see [ADR-0040](adr/0040-kill-stops-the-session-first.md)), then runs `Runtime::shutdown`. The desktop app instead leaves workers to the OS on quit.
 - **Service units** (`crates/swarmd/service/`): `systemd --user`, a launchd LaunchAgent, and on Windows a
   per-user **logon Scheduled Task**, not a Windows service ([ADR-0029](adr/0029-windows-daemon-logon-task.md)).
 - CI checks that neither `swarm-core` nor `swarmd` depends on `tauri*`.
@@ -787,6 +790,7 @@ True at this commit and deliberately not hidden:
 - `OpenCode`, `Gemini` and `WebviewAnthropic` provider ids have no adapter; `bus_send`, `bus_list_channels`, `get_session` and
   `agent_shutdown` have no frontend caller (`NOT_WIRED` in the desktop shell's contract test).
 - A hard link to a denied file inside a scope is not detected by `read_file`/`write_file`.
+- Task-tool subagents of a Claude Code worker do not receive the repository's `AGENTS.md` and `CLAUDE.md` append (the CLI's `appendSubagentSystemPrompt` is not used).
 - On macOS the Dock's Quit, logout and shutdown quit without the confirmation (tao has no
   `applicationShouldTerminate:` hook), and Windows shows no attention badge count (it would need an
   overlay icon).

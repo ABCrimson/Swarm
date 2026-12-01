@@ -1072,11 +1072,13 @@ Spawns a worker through the same path as [`spawn_worker`](#spawn_worker) (`do_sp
 
 | Tier | Claude Code | Codex |
 |---|---|---|
-| `restricted` | `--restricted`, `--permission-mode dontAsk`, the writing tools (`Write`, `Edit`, `NotebookEdit`, the worktree tools, `DesignSync`) and the outbound ones (`WebSearch`, `PushNotification`) on the deny list: read-only exploration | `untrusted` approvals + `read-only` sandbox |
-| `standard` | `--permission-mode manual`: reads run, anything needing approval is asked of the human, the worktree tools and a few destructive Bash patterns denied (a convenience fence; the human is the gate) | `untrusted` approvals + `workspace-write` sandbox |
+| `restricted` | `--restricted`, `--permission-mode dontAsk`, the writing tools (`Write`, `Edit`, `NotebookEdit`, the worktree tools including `Agent(isolation:*)`, `DesignSync`) and the outbound ones (`WebSearch`, `PushNotification`) on the deny list: read-only exploration | `untrusted` approvals + `read-only` sandbox |
+| `standard` | `--permission-mode manual`: reads run, anything needing approval is asked of the human, the worktree tools (including `Agent(isolation:*)`) and a few destructive Bash patterns denied (a convenience fence; the human is the gate) | `untrusted` approvals + `workspace-write` sandbox |
 | `write_enabled` | `--permission-mode acceptEdits`: edits and the commands `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp` and `sed` in the working directory run unasked, other commands are asked, the same denials apply | `on-request` approvals + `workspace-write` sandbox |
 
 Permission gating never rests on `allowedTools` (it widens what runs unasked rather than narrowing it).
+
+Standard and Write-Enabled Claude Code sessions receive the working directory's `AGENTS.md` and `CLAUDE.md` (each cut at 32 KiB) appended to the system prompt; Restricted sessions do not.
 
 **Returns:** `string` -- the UUID of the new worker. The session's `sessionKey`, resolved model and capabilities arrive in the `agent_session_started` event, not in this result.
 
