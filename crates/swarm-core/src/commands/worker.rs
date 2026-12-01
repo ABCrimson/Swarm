@@ -101,8 +101,11 @@ pub async fn resume_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 ///
 /// 1. Marks the worker closing — from here a new attach or turn for it
 ///    fails with [`crate::error::AppError::WorkerClosing`] — and waits for
-///    attaches already in flight to finish (see
-///    [`crate::agent::AgentSessionRegistry::begin_close`] for the bound).
+///    attaches already in flight to end. The mark abandons an attach still
+///    in its handshake at once: its `spawn` future is dropped, which kills
+///    the CLI it started, so the kill never waits the handshake out (see
+///    [`crate::agent::AgentSessionRegistry::begin_close`] for what it does
+///    wait for).
 /// 2. Removes and shuts down its agent session, if it has one (one an
 ///    in-flight attach registered included), so the provider process is
 ///    stopped and reaped. Best-effort: a failed shutdown is logged and
@@ -117,12 +120,15 @@ pub async fn resume_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 ///    get [`crate::error::AppError::WorkerNotFound`].
 /// 5. Once the worker is gone, deletes its private Codex home (its copy
 ///    of the operator's `auth.json` and its Codex threads; see
-///    `CodexAdapter::remove_worker_home`). Best-effort: a
-///    failure is logged. A kill that failed with the worker still
+///    `CodexAdapter::remove_worker_home`), after every Codex child started
+///    in it, an abandoned attach's included, has been reaped. Best-effort:
+///    a failure is logged. A kill that failed with the worker still
 ///    registered keeps the home, so its threads stay resumable.
 ///
 /// Once this returns, no session of the worker is registered, still
-/// handshaking or still shutting down.
+/// handshaking or still shutting down, and an abandoned attach's CLI has
+/// been killed (a Codex one also reaped; Claude Code reaps its own in the
+/// background).
 pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let WorkerIdArgs {
         id,
@@ -152,7 +158,8 @@ pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
     .await
     .map_err(|e| Value::String(e.to_string()))?;
 
-    // The session has ended, so no child holds files in the home.
+    // The session has ended; the removal waits for an abandoned attach's
+    // child, so none holds files in the home.
     if ctx.registry.get_worker(&uuid).is_err()
         && let Err(e) = ctx.codex_adapter.remove_worker_home(uuid).await
     {

@@ -16,17 +16,20 @@
 //! The registry also owns each worker's lifecycle fence, which keeps a
 //! kill from interleaving with a session attach or another session stop:
 //! an attach holds an [`AttachPermit`] from before its handshake until it
-//! has registered (or abandoned) its session; a stop holds a
-//! [`SessionStop`] ([`AgentSessionRegistry::take_session`]) until the
-//! session's shutdown has finished; and a kill
-//! ([`AgentSessionRegistry::begin_close`]) marks the worker closing,
-//! waits for every permit to drop, stops the session, then waits for
-//! every stop to finish ([`AgentSessionRegistry::wait_stopped`]). While a
-//! worker is closing, a new attach, a registration and a session lookup
-//! (so turn dispatch, cancel and permission answers) fail with
-//! [`AppError::WorkerClosing`]; `agent_send_turn` refuses a turn through
+//! has registered (or abandoned) its session, and runs the handshake
+//! through [`AttachPermit::unless_closing`], which abandons it the moment
+//! a kill begins; a stop holds a [`SessionStop`]
+//! ([`AgentSessionRegistry::take_session`]) until the session's shutdown
+//! has finished; and a kill ([`AgentSessionRegistry::begin_close`]) marks
+//! the worker closing, waits for every permit to drop, stops the session,
+//! then waits for every stop to finish
+//! ([`AgentSessionRegistry::wait_stopped`]). While a worker is closing, a
+//! new attach, a registration and a session lookup (so turn dispatch,
+//! cancel and permission answers) fail with [`AppError::WorkerClosing`];
+//! `agent_send_turn` refuses a turn through
 //! [`AgentSessionRegistry::ensure_open`] before it queues it.
 
+use std::future::Future;
 use std::ops::Deref;
 use std::sync::Arc;
 
@@ -45,7 +48,9 @@ use crate::error::AppError;
 struct Fence {
     /// Kills in progress. A count, so of two overlapping kills of one
     /// worker, the first to finish does not reopen it under the other.
-    closing: usize,
+    /// [`AttachPermit::unless_closing`] subscribes and abandons its
+    /// handshake once it leaves zero.
+    closing: watch::Sender<usize>,
     /// Live [`AttachPermit`]s. A closer subscribes and waits for zero.
     attaches: watch::Sender<usize>,
     /// Live [`SessionStop`]s. [`AgentSessionRegistry::wait_stopped`]
@@ -54,8 +59,12 @@ struct Fence {
 }
 
 impl Fence {
+    fn is_closing(&self) -> bool {
+        *self.closing.borrow() > 0
+    }
+
     fn is_idle(&self) -> bool {
-        self.closing == 0 && *self.attaches.borrow() == 0 && *self.stops.borrow() == 0
+        !self.is_closing() && *self.attaches.borrow() == 0 && *self.stops.borrow() == 0
     }
 }
 
@@ -126,22 +135,62 @@ pub struct AttachPermit {
 }
 
 impl AttachPermit {
+    /// Runs `handshake` until it finishes or a kill begins closing the
+    /// permit's worker, whichever comes first. On the closing, `handshake`
+    /// is dropped unfinished at once, so a kill never waits out a provider
+    /// handshake; each adapter's `spawn` future kills the CLI it started
+    /// when it is dropped. A handshake that finishes in the same poll in
+    /// which the closing is seen wins, so a session it made is handed back
+    /// (and [`Self::insert`] then refuses it, leaving its shutdown to the
+    /// caller) rather than lost.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::WorkerClosing`] — a kill is closing the worker, from
+    /// before this call or since; `handshake` was dropped unfinished (never
+    /// polled, when the closing came first).
+    pub async fn unless_closing<F: Future>(&self, handshake: F) -> Result<F::Output, AppError> {
+        // The permit's attach count keeps the fence, and so the sender,
+        // in the map until the permit drops: the lookup cannot miss.
+        let closing = self
+            .registry
+            .fences
+            .get(&self.worker_id)
+            .map(|fence| fence.closing.subscribe());
+        debug_assert!(
+            closing.is_some(),
+            "a held attach permit keeps its worker's fence"
+        );
+        let Some(mut closing) = closing else {
+            return Ok(handshake.await);
+        };
+        if *closing.borrow_and_update() > 0 {
+            return Err(worker_closing(self.worker_id));
+        }
+        tokio::select! {
+            biased;
+            finished = handshake => Ok(finished),
+            Ok(_) = closing.wait_for(|kills| *kills > 0) => Err(worker_closing(self.worker_id)),
+        }
+    }
+
     /// Registers the attached `session` for the permit's worker. A live
     /// session it replaces is shut down in the background under a counted
     /// [`SessionStop`], so [`AgentSessionRegistry::wait_stopped`] waits for it.
     ///
     /// # Errors
     ///
-    /// [`AppError::WorkerClosing`] — a kill began while the handshake ran.
-    /// The session is not registered; the caller still owns it and must
-    /// shut it down.
+    /// [`AppError::WorkerClosing`] — a kill began as the handshake
+    /// finished (one that began earlier abandoned the handshake in
+    /// [`Self::unless_closing`]). The session is not registered; the caller
+    /// still owns it and must shut it down.
     pub fn insert(&self, session: Arc<dyn AgentSession>) -> Result<(), AppError> {
         // The fence's shard guard is held across the registration, so a
         // concurrent `begin_close` either sees the session registered (and
         // its kill removes it) or this check sees the worker closing. The
         // permit's attach count keeps the fence in the map.
         let fence = self.registry.fences.get(&self.worker_id);
-        if fence.as_ref().is_some_and(|fence| fence.closing > 0) {
+        if fence.as_ref().is_some_and(|fence| fence.is_closing()) {
             return Err(worker_closing(self.worker_id));
         }
         let replaced = self.registry.register(self.worker_id, session);
@@ -187,8 +236,8 @@ pub struct ClosingGuard {
 
 impl Drop for ClosingGuard {
     fn drop(&mut self) {
-        if let Some(mut fence) = self.registry.fences.get_mut(&self.worker_id) {
-            fence.closing -= 1;
+        if let Some(fence) = self.registry.fences.get(&self.worker_id) {
+            fence.closing.send_modify(|kills| *kills -= 1);
         }
         self.registry.remove_fence_if_idle(self.worker_id);
     }
@@ -231,7 +280,7 @@ impl AgentSessionRegistry {
     /// [`AppError::WorkerClosing`] — a kill is closing the worker.
     pub fn begin_attach(&self, worker_id: Uuid) -> Result<AttachPermit, AppError> {
         let fence = self.fences.entry(worker_id).or_default();
-        if fence.closing > 0 {
+        if fence.is_closing() {
             return Err(worker_closing(worker_id));
         }
         fence.attaches.send_modify(|attaches| *attaches += 1);
@@ -245,22 +294,23 @@ impl AgentSessionRegistry {
     /// Marks `worker_id` closing, then waits until every in-flight
     /// [`AttachPermit`] for it has dropped. From the mark on,
     /// [`Self::begin_attach`], [`AttachPermit::insert`] and [`Self::get`]
-    /// refuse the worker with [`AppError::WorkerClosing`]; the mark lasts
-    /// until the returned guard drops (also when this future is dropped
-    /// mid-wait).
+    /// refuse the worker with [`AppError::WorkerClosing`], and every
+    /// handshake running under [`AttachPermit::unless_closing`] is
+    /// abandoned at once; the mark lasts until the returned guard drops
+    /// (also when this future is dropped mid-wait).
     ///
-    /// The wait is bounded by the attaches themselves: each runs one
-    /// adapter handshake, which the adapter bounds (30 s for Claude Code
-    /// and Codex), then shuts down the session it can no longer register.
-    /// `swarmd` sizes its `STOP_WORKERS_TIMEOUT` (40 s) above that bound and
-    /// asserts the ordering, so a daemon stop outlasts a kill waiting here.
-    /// Once this returns, every session attached to the worker is either
-    /// in the registry, where [`Self::take_session`] finds it, or already
-    /// held by a [`SessionStop`], which [`Self::wait_stopped`] waits for.
+    /// The wait is therefore bounded by what an attach does once its
+    /// handshake is abandoned or done, never by the handshake itself: drop
+    /// its unfinished `spawn` future, or register its session, or shut down
+    /// a session that finished its handshake as the closing began and can
+    /// no longer register (that shutdown is bounded by the adapter). Once
+    /// this returns, every session attached to the worker is either in the
+    /// registry, where [`Self::take_session`] finds it, or already held by
+    /// a [`SessionStop`], which [`Self::wait_stopped`] waits for.
     pub async fn begin_close(&self, worker_id: Uuid) -> ClosingGuard {
         let mut attaches = {
-            let mut fence = self.fences.entry(worker_id).or_default();
-            fence.closing += 1;
+            let fence = self.fences.entry(worker_id).or_default();
+            fence.closing.send_modify(|kills| *kills += 1);
             fence.attaches.subscribe()
         };
         let guard = ClosingGuard {
@@ -278,7 +328,14 @@ impl AgentSessionRegistry {
     pub fn is_closing(&self, worker_id: &Uuid) -> bool {
         self.fences
             .get(worker_id)
-            .is_some_and(|fence| fence.closing > 0)
+            .is_some_and(|fence| fence.is_closing())
+    }
+
+    /// Whether `worker_id` has a lifecycle fence: a kill, attach or stop
+    /// still holds it (idle fences are removed).
+    #[cfg(test)]
+    pub(crate) fn is_fenced(&self, worker_id: &Uuid) -> bool {
+        self.fences.contains_key(worker_id)
     }
 
     /// Refuses work for a worker a kill is closing.
@@ -569,6 +626,121 @@ mod tests {
             .unwrap();
         assert!(registry.is_closing(&worker_id));
         drop(guard);
+        assert!(registry.fences.is_empty());
+    }
+
+    /// A handshake that never finishes, and records being dropped.
+    fn endless_handshake(dropped: &Arc<AtomicUsize>) -> impl Future<Output = ()> + use<> {
+        let guard = std::mem::DropGuard::new(Arc::clone(dropped), |dropped| {
+            dropped.fetch_add(1, Ordering::SeqCst);
+        });
+        async move {
+            let _guard = guard;
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// A kill that begins while a handshake that never finishes runs under
+    /// `unless_closing` abandons it at once: `begin_close` returns (the
+    /// bound only keeps a regression from hanging the suite), the
+    /// handshake future is dropped unfinished, the attach is refused as
+    /// closing, and the fence is gone once the kill ends.
+    #[tokio::test]
+    async fn test_a_closing_abandons_a_handshake_running_under_unless_closing() {
+        let registry = AgentSessionRegistry::new();
+        let worker_id = Uuid::new_v4();
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let permit = registry.begin_attach(worker_id).unwrap();
+        let attach = tokio::spawn({
+            let handshake = endless_handshake(&dropped);
+            async move {
+                let outcome = permit.unless_closing(handshake).await;
+                drop(permit);
+                outcome
+            }
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(dropped.load(Ordering::SeqCst), 0, "the handshake runs");
+
+        let closing = tokio::time::timeout(Duration::from_secs(5), registry.begin_close(worker_id))
+            .await
+            .expect("the close abandons the handshake instead of waiting for it");
+
+        assert_eq!(
+            dropped.load(Ordering::SeqCst),
+            1,
+            "the handshake was dropped"
+        );
+        assert_matches!(
+            attach.await.unwrap(),
+            Err(AppError::WorkerClosing { id }) if id == worker_id.to_string()
+        );
+        drop(closing);
+        assert!(registry.fences.is_empty());
+    }
+
+    /// On a worker already closing, `unless_closing` refuses without
+    /// polling the handshake at all.
+    #[tokio::test]
+    async fn test_unless_closing_never_polls_a_handshake_on_a_closing_worker() {
+        let registry = AgentSessionRegistry::new();
+        let worker_id = Uuid::new_v4();
+        let permit = registry.begin_attach(worker_id).unwrap();
+        let close = tokio::spawn({
+            let registry = registry.clone();
+            async move { registry.begin_close(worker_id).await }
+        });
+        while !registry.is_closing(&worker_id) {
+            tokio::task::yield_now().await;
+        }
+
+        let polled = AtomicUsize::new(0);
+        let outcome = permit
+            .unless_closing(async {
+                polled.fetch_add(1, Ordering::SeqCst);
+            })
+            .await;
+
+        assert_matches!(outcome, Err(AppError::WorkerClosing { .. }));
+        assert_eq!(polled.load(Ordering::SeqCst), 0);
+        drop(permit);
+        drop(close.await.unwrap());
+        assert!(registry.fences.is_empty());
+    }
+
+    /// A handshake that finishes in the same poll in which it sees the
+    /// closing begin wins the race: its session comes back, the
+    /// registration refuses it as closing (its caller shuts it down), and
+    /// the kill proceeds once the permit drops.
+    #[tokio::test]
+    async fn test_a_handshake_finishing_as_the_closing_begins_hands_its_session_back() {
+        let registry = AgentSessionRegistry::new();
+        let worker_id = Uuid::new_v4();
+        let permit = registry.begin_attach(worker_id).unwrap();
+
+        let (session, close) = permit
+            .unless_closing(async {
+                let close = tokio::spawn({
+                    let registry = registry.clone();
+                    async move { registry.begin_close(worker_id).await }
+                });
+                while !registry.is_closing(&worker_id) {
+                    tokio::task::yield_now().await;
+                }
+                (Arc::new(NoopSession::new("late")), close)
+            })
+            .await
+            .expect("the finished handshake wins over the closing");
+
+        assert_matches!(permit.insert(session), Err(AppError::WorkerClosing { .. }));
+        assert!(!close.is_finished(), "the close waits for the permit");
+        drop(permit);
+        let closing = close.await.unwrap();
+        assert!(
+            registry.take_session(&worker_id).is_none(),
+            "nothing registered"
+        );
+        drop(closing);
         assert!(registry.fences.is_empty());
     }
 
