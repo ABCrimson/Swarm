@@ -882,7 +882,7 @@
       grid-template-columns: 1fr 1fr;
     }
 
-    /* biome-ignore lint/style/noDescendingSpecificity: .pager a and .toc ol ol a never match one element (two separate navigation landmarks). */
+    /* biome-ignore lint/style/noDescendingSpecificity: a .pager link is never inside .actions (index.html only), so .actions a:hover never meets this rule */
     & a {
       display: grid;
       gap: 0.15rem;
