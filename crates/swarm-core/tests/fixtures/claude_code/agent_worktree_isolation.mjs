@@ -68,7 +68,9 @@ export default async function agentWorktreeIsolation(cli) {
       result: refused ? "refused" : "worktree made",
       costUsd: 0.01,
       numTurns: 2,
-      denials: refused ? [{ toolName: AGENT.name, toolUseId: AGENT.id, toolInput: AGENT.input }] : [],
+      denials: refused
+        ? [{ toolName: AGENT.name, toolUseId: AGENT.id, toolInput: AGENT.input }]
+        : [],
     }),
   );
   cli.lifecycle(turn, "completed");
