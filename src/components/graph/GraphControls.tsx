@@ -10,6 +10,14 @@ import type { WorkflowDefinition } from "#lib/workflow";
 import { parseWorkflow } from "#lib/workflow";
 import { causalityInspectorAtom, reducedMotionAtom } from "#store/ui";
 
+/**
+ * The graph's fit margin. xyflow 12 read the number 0.2 as
+ * `floor((viewport - viewport / (1 + 0.2)) / 2)` per side, which is 1/12 of
+ * the viewport; 13 reads numbers as pixels and "N%" as `floor(viewport * N / 100)`
+ * (@xyflow/system parsePadding), so the same margin is "8.333%".
+ */
+export const FIT_VIEW_PADDING = "8.333%";
+
 interface GraphControlsProps {
   readonly onResetLayout: () => void;
   /** Present while a manual edge is selected. */
@@ -70,7 +78,7 @@ export function GraphControls({
   const handleZoomIn = (): void => void zoomIn({ duration: reducedMotion ? 0 : 200 });
   const handleZoomOut = (): void => void zoomOut({ duration: reducedMotion ? 0 : 200 });
   const handleFitView = (): void =>
-    void fitView({ duration: reducedMotion ? 0 : 300, padding: "9%" });
+    void fitView({ duration: reducedMotion ? 0 : 300, padding: FIT_VIEW_PADDING });
 
   const handleExport = async (): Promise<void> => {
     try {

@@ -3,6 +3,7 @@ import "./graph.css";
 import type {
   Connection,
   Dimensions,
+  EdgeChangeset,
   EdgeMouseHandler,
   EdgeTypes,
   NodeChange,
@@ -25,7 +26,7 @@ import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { GraphContextMenu } from "#components/graph/GraphContextMenu";
-import { GraphControls } from "#components/graph/GraphControls";
+import { FIT_VIEW_PADDING, GraphControls } from "#components/graph/GraphControls";
 import { GraphLegend } from "#components/graph/GraphLegend";
 import type { GraphEdgeKind, ProvenanceFlowEdge } from "#components/graph/ProvenanceEdge";
 import { KIND_LABEL, KIND_STYLE, ProvenanceEdge } from "#components/graph/ProvenanceEdge";
@@ -115,6 +116,15 @@ export function reduceNodeUi(
     }
   }
   return next;
+}
+
+/** The edges left once the changeset's `remove` changes are applied; other change types are not ours to fold. */
+export function withoutRemovedEdges(
+  edges: readonly ProvenanceFlowEdge[],
+  changes: EdgeChangeset<ProvenanceFlowEdge>,
+): readonly ProvenanceFlowEdge[] {
+  const removed = new Set(changes.getByType("remove").map((change) => change.id));
+  return removed.size === 0 ? edges : edges.filter((edge) => !removed.has(edge.id));
 }
 
 /** Accessible name of a worker node's (focusable) xyflow wrapper. */
@@ -260,7 +270,7 @@ function WorkerGraphInner({
     if (isLayouting || positions.size === 0 || initialFitDone.current) return undefined;
     const raf = requestAnimationFrame(() => {
       initialFitDone.current = true;
-      void fitView({ duration: reducedMotion ? 0 : 300, padding: "9%" });
+      void fitView({ duration: reducedMotion ? 0 : 300, padding: FIT_VIEW_PADDING });
     });
     return () => cancelAnimationFrame(raf);
   }, [isLayouting, positions, fitView, reducedMotion]);
@@ -282,9 +292,7 @@ function WorkerGraphInner({
       }
       return next;
     });
-    const removed = new Set(changes.getByType("remove").map((change) => change.id));
-    if (removed.size > 0)
-      setManualEdges((current) => current.filter((edge) => !removed.has(edge.id)));
+    setManualEdges((current) => withoutRemovedEdges(current, changes));
   };
 
   // Drawing between handles adds a MANUAL annotation edge — kept visually
@@ -500,6 +508,9 @@ function WorkerGraphInner({
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setLinkSource(null);
         }}
+        // 13 flipped this default to true to ease reconnecting overlapping
+        // edges; this app has no reconnect, so selection keeps 12's stacking.
+        elevateEdgesOnSelect={false}
         deleteKeyCode={causalityTarget ? null : ["Backspace", "Delete"]}
         proOptions={{ hideAttribution: true }}
       >
