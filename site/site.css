@@ -304,6 +304,7 @@
     color: var(--ink-2);
     font-size: 0.9rem;
 
+    /* biome-ignore lint/style/noDescendingSpecificity: the footer sits outside .nav, so no link is both; .nav a:focus-visible never meets this rule */
     & a {
       color: inherit;
     }
@@ -478,6 +479,7 @@
     font-weight: 600;
   }
 
+  /* biome-ignore lint/style/noDescendingSpecificity: a .doc-list link is never inside .actions, so .actions a:hover never meets this rule */
   .doc-list a {
     display: block;
     block-size: 100%;
@@ -574,6 +576,7 @@
       border-inline-start: 1px solid var(--line);
     }
 
+    /* biome-ignore lint/style/noDescendingSpecificity: a .toc link is never inside .actions, so .actions a:hover never meets this rule */
     & a {
       display: block;
       padding: 0.25rem 0 0.25rem 0.9rem;
@@ -603,6 +606,7 @@
       border: 0;
     }
 
+    /* biome-ignore lint/style/noDescendingSpecificity: a .toc link is never inside .actions, so .actions a:hover never meets this rule */
     & ol ol a {
       padding-inline-start: 1.8rem;
       font-size: 0.85rem;
@@ -725,11 +729,11 @@
     text-decoration: none;
     opacity: 0;
 
-    .heading:hover & {
+    &:focus-visible {
       opacity: 1;
     }
 
-    &:focus-visible {
+    .heading:hover & {
       opacity: 1;
     }
 
@@ -779,12 +783,12 @@
     cursor: pointer;
     opacity: 0;
 
-    .code:hover &,
-    .code:focus-within & {
+    &:focus-visible {
       opacity: 1;
     }
 
-    &:focus-visible {
+    .code:hover &,
+    .code:focus-within & {
       opacity: 1;
     }
 
