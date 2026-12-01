@@ -336,6 +336,32 @@ describe("CausalityPanel (component)", () => {
 });
 
 describe("CausalityPanel — Trojan Source", () => {
+  it("shows a written Windows path single-backslashed and an input preview strict", async () => {
+    act(() => {
+      useWorkerStore.getState().addWorker(createWorker({ id: "w-b", name: "Beta" }));
+    });
+    seedRing(
+      ev({
+        seq: 1,
+        type: "worker_input",
+        payload: { workerId: "w-b", preview: String.raw`cd C:\temp` },
+      }),
+      ev({
+        seq: 2,
+        type: "file_written",
+        causeSeq: 1,
+        payload: { path: String.raw`C:\Users\me\a.ts` },
+      }),
+    );
+
+    const { dialog } = renderPanel(2);
+
+    const trace = await screen.findByRole("list", { name: "Causes, Earliest First" });
+    expect(trace).toHaveTextContent(String.raw`Wrote C:\Users\me\a.ts`);
+    expect(trace).toHaveTextContent(String.raw`Beta Ran cd C:\\temp`);
+    expect(dialog).toBeInTheDocument();
+  });
+
   it("shows worker names, input previews, topics and paths with bidi overrides as escaped data", async () => {
     act(() => {
       useWorkerStore.getState().addWorker(createWorker({ id: "w-a", name: "Al\u202Epha" }));

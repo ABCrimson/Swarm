@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
 import { Reveal } from "#components/ui/Reveal";
 import { PROVIDER_LABELS, type TrustTier, TrustTierSchema } from "#lib/agent-events";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { DEFAULT_REPO_ROOT_KEY, getPersistedRepoRoot } from "#lib/project-root";
 import {
@@ -115,7 +115,7 @@ function readSavedRoot(): Promise<SavedRoot> {
     } catch (err) {
       return {
         root: null,
-        notice: `Could Not Validate The Saved Project Root ${escapeForDisplay(persisted)}: ${escapeForDisplay(errorMessage(err))}`,
+        notice: `Could Not Validate The Saved Project Root ${escapePathForDisplay(persisted)}: ${escapeForDisplay(errorMessage(err))}`,
       };
     }
   });
@@ -169,9 +169,11 @@ function RootPath({ root }: { readonly root: string | null }): React.ReactElemen
   return (
     <span
       className={REPO_ROOT_PATH_CLASS}
-      title={root == null ? undefined : escapeForDisplay(root)}
+      title={root == null ? undefined : escapePathForDisplay(root)}
     >
-      {escapeForDisplay(root ?? "No Project Root — Spawns Without Worktree Isolation")}
+      {root == null
+        ? "No Project Root — Spawns Without Worktree Isolation"
+        : escapePathForDisplay(root)}
     </span>
   );
 }
@@ -489,7 +491,7 @@ export function SpawnWorkerDialog({
       toplevel = await validateRepoRoot(selected);
     } catch (err) {
       setNotice(
-        `Could Not Use ${escapeForDisplay(selected)} As The Project Root: ${escapeForDisplay(errorMessage(err))}`,
+        `Could Not Use ${escapePathForDisplay(selected)} As The Project Root: ${escapeForDisplay(errorMessage(err))}`,
       );
       return;
     }

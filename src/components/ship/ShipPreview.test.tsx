@@ -393,6 +393,22 @@ describe("ShipPreview — preview details and editing", () => {
     expect(screen.getByText("2 Commits Behind")).toBeInTheDocument();
   });
 
+  it("shows a changed file's path as a path, and the branch as free text", () => {
+    renderPreview({
+      preflight: makePreflight({
+        branch: String.raw`swarm\agent`,
+        unstaged: ["src\\lib\\a\u202Eb.rs"],
+        untracked: [],
+        skipped: [],
+      }),
+    });
+
+    const shown = String.raw`src\lib\a\u202Eb.rs`;
+    expect(screen.getByText(shown)).toHaveAttribute("title", shown);
+    const branch = screen.getByText(String.raw`swarm\\agent`);
+    expect(branch.closest("[title]")).toHaveAttribute("title", String.raw`swarm\\agent`);
+  });
+
   it("offers the staging-mode toggle only when files are pre-staged, reporting the choice", async () => {
     const user = userEvent.setup();
     const props = renderPreview({ preflight: makePreflight({ staged: ["src/main.rs"] }) });

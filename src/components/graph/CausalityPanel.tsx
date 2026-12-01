@@ -9,7 +9,7 @@ import {
   MAX_CAUSALITY_HOPS,
   walkCausalityChain,
 } from "#lib/causality-walk";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import type { DomainEvent } from "#lib/event-bus";
 import { useProvenanceStore } from "#store/provenance";
 import { detailPanelOpenAtom, selectedWorkerIdAtom } from "#store/ui";
@@ -72,7 +72,7 @@ function describeRow(event: DomainEvent, names: LiveNames): RowDescription {
       };
     }
     case "file_written": {
-      const path = typeof rawPath === "string" ? escapeForDisplay(rawPath) : "A File";
+      const path = typeof rawPath === "string" ? escapePathForDisplay(rawPath) : "A File";
       return { text: `Wrote ${path}` };
     }
     default:

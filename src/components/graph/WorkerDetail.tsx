@@ -10,7 +10,7 @@ import { Pill } from "#components/ui/Pill";
 import { useWorker } from "#hooks/useWorker";
 import { stripAnsi } from "#lib/ansi";
 import { walkCausalityChain } from "#lib/causality-walk";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import type { DomainEvent } from "#lib/event-bus";
 import { errorMessage } from "#lib/is-error";
 import {
@@ -282,15 +282,18 @@ export function WorkerDetail({ worker }: WorkerDetailProps): React.ReactElement 
                 <button
                   type="button"
                   onClick={() => void handleOpenWorktree()}
-                  title={escapeForDisplay(worker.worktreePath)}
+                  title={escapePathForDisplay(worker.worktreePath)}
                   className="worker-detail__path"
                 >
-                  {escapeForDisplay(worker.worktreePath)}
+                  {escapePathForDisplay(worker.worktreePath)}
                 </button>
               ) : (
                 // Opening a folder needs the desktop shell.
-                <span className="worker-detail__path" title={escapeForDisplay(worker.worktreePath)}>
-                  {escapeForDisplay(worker.worktreePath)}
+                <span
+                  className="worker-detail__path"
+                  title={escapePathForDisplay(worker.worktreePath)}
+                >
+                  {escapePathForDisplay(worker.worktreePath)}
                 </span>
               )}
             </DetailRow>

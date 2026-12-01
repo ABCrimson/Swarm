@@ -621,6 +621,24 @@ describe("SpawnWorkerDialog — Trojan Source", () => {
     vi.mocked(agentProbe).mockReset().mockResolvedValue(AVAILABLE);
   });
 
+  it("shows a Windows project root single-backslashed in the row, its tooltip and the notices", async () => {
+    const user = userEvent.setup();
+    getPersistedRepoRootMock.mockResolvedValue(String.raw`C:\Users\me\Swarm`);
+    vi.mocked(validateRepoRoot).mockResolvedValue(String.raw`C:\Users\me\Swarm`);
+    await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
+
+    const root = await screen.findByText(String.raw`C:\Users\me\Swarm`);
+    expect(root).toHaveAttribute("title", String.raw`C:\Users\me\Swarm`);
+
+    vi.mocked(openFolderPicker).mockResolvedValue(String.raw`D:\work\src`);
+    vi.mocked(validateRepoRoot).mockRejectedValueOnce(new Error(String.raw`D:\work\src is bad`));
+    await user.click(screen.getByRole("button", { name: "Choose…" }));
+    // The path is escaped as a path; the error message is free text, so strict.
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      String.raw`Could Not Use D:\work\src As The Project Root: D:\\work\\src is bad`,
+    );
+  });
+
   it("shows the project root with a bidi override as escaped data, and in its notice", async () => {
     const user = userEvent.setup();
     getPersistedRepoRootMock.mockResolvedValue("/repo/a\u202Eb");

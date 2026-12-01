@@ -1,5 +1,5 @@
 import { type CSSProperties, use } from "react";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { basename, type FilePreview, formatBytes, MAX_PREVIEW_BYTES } from "#lib/file-preview";
 import { tokenizeJson } from "#lib/syntax-highlight";
 
@@ -45,7 +45,7 @@ export function FileViewer({ selection, pending = false }: FileViewerProps): Rea
     >
       <p
         className="truncate border-border border-b bg-surface-1/60 px-4 py-2 font-mono text-fg-muted text-sm"
-        title={escapeForDisplay(selection.path)}
+        title={escapePathForDisplay(selection.path)}
       >
         {escapeForDisplay(basename(selection.path))}
       </p>
