@@ -7,7 +7,7 @@ interface AIMessageStreamProps {
   readonly isStreaming: boolean;
 }
 
-// ── Styles (utilities; literals with no token wait for the Q-9 design direction) ──
+// ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
 const CONTAINER =
   "relative rounded-md border border-border bg-surface-2/60 px-4 py-3 font-sans text-(length:--text-md) leading-[1.7] wrap-anywhere whitespace-pre-wrap text-[oklch(0.88_0.03_220)] backdrop-blur-[12px] backdrop-saturate-150";

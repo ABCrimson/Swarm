@@ -5,7 +5,7 @@ import { Spinner } from "#components/ui/Spinner";
 import { useAiStore } from "#store/ai";
 import type { AiQueueItem } from "#store/types";
 
-// ── Styles (utilities; literals with no token wait for the Q-9 design direction) ──
+// ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
 const QUEUE_CONTAINER = "flex flex-col gap-0.5 rounded-md border border-border bg-surface-0 p-3";
 

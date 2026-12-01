@@ -24,7 +24,7 @@ const STATUS_LABEL: Record<ToolStatus, string> = {
   error: "Error",
 };
 
-// ── Styles (utilities; literals with no token wait for the Q-9 design direction) ──
+// ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
 const CONTAINER =
   "my-1.5 overflow-hidden rounded-md border border-border bg-[oklch(0.10_0.02_220/0.8)]";

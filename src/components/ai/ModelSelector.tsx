@@ -70,7 +70,7 @@ function costIndicator(model: ModelInfo): string {
   return "$";
 }
 
-// ── Styles (utilities; literals with no token wait for the Q-9 design direction) ──
+// ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
 /** One line at any width: in a narrow toolbar the label ellipsizes (the title names the whole model) instead of wrapping. */
 const TRIGGER =
