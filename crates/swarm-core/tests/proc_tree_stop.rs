@@ -281,7 +281,7 @@ async fn test_stop_after_the_child_exited_returns_its_status() {
 /// rather than left to end its work cleanly (a busy Claude Code session's
 /// teardown). The `close_stdin` here returns only once the child is gone
 /// (its stdout reaches EOF): that is how a fast stdin-EOF exit looks to a
-/// stop that runs on a loaded runner, where the kill helper starts slowly.
+/// stop that runs on a loaded runner, where the kill can land late.
 #[test]
 fn test_a_zero_grace_kills_the_tree_before_closing_stdin() {
     use std::io::{BufRead, BufReader};

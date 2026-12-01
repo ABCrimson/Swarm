@@ -4516,6 +4516,7 @@ dependencies = [
  "portable-pty",
  "regex",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sysinfo",

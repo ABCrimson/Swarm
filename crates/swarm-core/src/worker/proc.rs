@@ -224,14 +224,14 @@ const EXIT_POLL: Duration = Duration::from_millis(20);
 /// A zero `grace` is a forced stop: `sequence` is skipped, the tree is
 /// killed first and stdin closed after it, so a provider that exits
 /// cleanly at stdin EOF cannot end its work on its own before the kill
-/// lands (the kill helper takes milliseconds to start; a provider's EOF
-/// exit can take less).
+/// lands (on Windows `taskkill` takes milliseconds to start, and a
+/// provider's EOF exit can take less).
 ///
 /// `try_wait` comes before each step, and nothing is signalled once the
 /// child has exited (its pid may already be reused); `close_stdin` runs
 /// either way. The child is left for the caller to reap: `wait` returns
-/// at once after this. Blocks for up to `grace` plus the kill helper's
-/// run: call it on the blocking pool.
+/// at once after this. Blocks for up to `grace` plus, on Windows, the run
+/// of `taskkill`: call it on the blocking pool.
 pub fn stop_tree(
     child: &mut Child,
     close_stdin: impl FnOnce(),

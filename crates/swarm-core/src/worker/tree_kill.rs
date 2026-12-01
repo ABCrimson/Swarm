@@ -1,4 +1,4 @@
-//! Ending a child process and everything it started, with std only.
+//! Ending a child process and everything it started.
 //!
 //! A provider CLI rarely runs alone: an npm install of Codex is a
 //! `codex.cmd` shim that std runs through `cmd.exe /c`, with `node` and
@@ -12,14 +12,17 @@
 //! | Unix     | its own process group ([`lead_own_group`]) | `SIGTERM` + `SIGCONT` to the group | `SIGKILL` to the group |
 //! | Windows  | (the parent-pid tree) | none | `taskkill /T /F` |
 //!
-//! Signals go through `kill(1)`: std only exposes `SIGKILL` for the child
-//! itself (`ChildExt::send_signal` is still unstable,
-//! rust-lang/rust#141975) and the workspace denies `unsafe_code`, so the
-//! POSIX utility is the std-only route to a group. On Windows a Job
-//! Object would need the same `unsafe`, and `taskkill /T` without `/F`
-//! posts `WM_CLOSE`, which a windowless console child never receives, so
-//! there is no graceful tree request there: a caller's graceful step is
-//! closing the child's stdin.
+//! On Unix a signal reaches the group through `kill(-pgid, sig)`, called
+//! as `rustix::process::kill_process_group`, so the outcome is an errno
+//! rather than the exit status of a `kill(1)` whose argument grammar
+//! differs between procps-ng, busybox, util-linux and BSD. std exposes only
+//! `SIGKILL` for the child itself (`ChildExt::send_signal` is still
+//! unstable, rust-lang/rust#141975) and the workspace denies
+//! `unsafe_code`, which is why the syscall comes from `rustix`. On Windows
+//! a Job Object would need the same `unsafe`, and `taskkill /T` without
+//! `/F` posts `WM_CLOSE`, which a windowless console child never
+//! receives, so there is no graceful tree request there: a caller's
+//! graceful step is closing the child's stdin.
 //!
 //! [`kill`] and, on Unix, [`terminate`] first ask `try_wait` whether the child
 //! runs. An unreaped child keeps its pid (and, on Unix, its group id)
@@ -28,10 +31,19 @@
 //! that outlives a provider which exited on its own is therefore not
 //! reached.
 //!
-//! [`kill`] and, on Unix, [`terminate`] run a short-lived helper process and
-//! wait for it: call them off the async runtime's worker threads.
+//! The Unix signals are non-blocking syscalls; on Windows [`kill`] runs
+//! `taskkill` and waits for it, so call it off the async runtime's worker
+//! threads.
 
-use std::process::{Child, Command, Stdio};
+#[cfg(windows)]
+use std::process::Stdio;
+use std::process::{Child, Command};
+
+#[cfg(unix)]
+use rustix::{
+    io::Errno,
+    process::{Pid, Signal, kill_process_group},
+};
 
 /// Windows `CREATE_NO_WINDOW`: `taskkill` itself must not open a console
 /// window from the windowless desktop app.
@@ -101,21 +113,21 @@ pub(crate) fn terminate(
     #[cfg(unix)]
     if running(child) {
         let pgid = child.id();
-        signal_group(pgid, "TERM");
-        signal_group(pgid, "CONT");
+        signal_group(pgid, Signal::TERM, "TERM");
+        signal_group(pgid, Signal::CONT, "CONT");
     }
 }
 
 /// Force-kills `child` and everything in its tree, unless the child has
 /// already exited: `SIGKILL` to its group (Unix), `taskkill /T /F`
-/// (Windows), then `Child::kill` on the child itself in case the helper
-/// could not run. Does not reap the child.
+/// (Windows), then `Child::kill` on the child itself in case the group
+/// signal could not be sent. Does not reap the child.
 pub(crate) fn kill(child: &mut Child) {
     if !running(child) {
         return;
     }
     #[cfg(unix)]
-    signal_group(child.id(), "KILL");
+    signal_group(child.id(), Signal::KILL, "KILL");
     #[cfg(windows)]
     kill_tree(child.id());
     if let Err(error) = child.kill() {
@@ -123,34 +135,53 @@ pub(crate) fn kill(child: &mut Child) {
     }
 }
 
-/// Sends `SIG<signal>` to process group `pgid` through `kill(1)`, as
-/// `kill -<signal> -- -<pgid>`: procps-ng 4.0.6 (Ubuntu 26.10) rejects
-/// `-s <signal>` when the target is a negative pid, while the XSI `-<signal>`
-/// form works there and in BSD and macOS `kill`.
-///
-/// A non-zero exit is logged: `kill(1)` reports every failure (a gone group,
-/// a refused signal) the same way. The `SIGCONT` that follows a terminate is
-/// a best-effort wake-up, so its failure is only a `debug!`; a `SIGTERM` or
-/// `SIGKILL` that did not land leaves the tree running and is a `warn!`.
+/// The group id `pgid` names, or `None` when signalling it could reach
+/// more than the child's own group. `kill(-pgid, sig)` with `pgid` 0 hits
+/// the caller's own group, a `u32` that does not fit an `i32` wraps to a
+/// negative id, and `pgid` 1 makes rustix signal every process the caller
+/// may signal (`kill_process_group` docs), so only `2..=i32::MAX` is a
+/// group Swarm started.
 #[cfg(unix)]
-fn signal_group(pgid: u32, signal: &str) {
-    let status = Command::new("kill")
-        .args([&format!("-{signal}"), "--", &format!("-{pgid}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    match status {
-        Ok(status) if status.success() => {}
-        Ok(status) if signal == "CONT" => {
-            tracing::debug!(pgid, signal, %status, "kill(1) did not signal the process group");
-        }
-        Ok(status) => {
-            tracing::warn!(pgid, signal, %status, "kill(1) did not signal the process group");
-        }
-        Err(error) => {
-            tracing::warn!(pgid, signal, %error, "could not run kill(1) for a process group");
-        }
+fn group_target(pgid: u32) -> Option<Pid> {
+    i32::try_from(pgid)
+        .ok()
+        .filter(|raw| *raw > 1)
+        .and_then(Pid::from_raw)
+}
+
+/// Sends `signal` (named `name` in logs) to process group `pgid` with
+/// `kill(-pgid, signal)`.
+///
+/// `ESRCH` means the group is already gone, the ordinary race with a
+/// child that exits on its own: a `debug!`. On Apple targets `EPERM` is too:
+/// XNU's group path skips zombie members (`killpg1_callback`,
+/// `bsd/kern/kern_sig.c`) and `kill(2)` returns `EPERM` when no signalable
+/// member is left, while Linux counts a zombie as existing and succeeds
+/// (kill(2): "EPERM: The calling process does not have permission to send
+/// the signal to any of the target processes"). Elsewhere `EPERM` is a
+/// refusal. A failed `SIGCONT` after a terminate is a best-effort wake-up
+/// and only a `debug!`; a `SIGTERM` or `SIGKILL` that did not land leaves
+/// the tree running and is a `warn!`.
+#[cfg(unix)]
+fn signal_group(pgid: u32, signal: Signal, name: &str) {
+    let Some(group) = group_target(pgid) else {
+        tracing::warn!(
+            pgid,
+            signal = name,
+            "refusing to signal an unusable process group id"
+        );
+        return;
+    };
+    let Err(error) = kill_process_group(group, signal) else {
+        return;
+    };
+    let benign = error == Errno::SRCH
+        || (cfg!(target_vendor = "apple") && error == Errno::PERM)
+        || name == "CONT";
+    if benign {
+        tracing::debug!(pgid, signal = name, %error, "the process group was not signalled");
+    } else {
+        tracing::warn!(pgid, signal = name, %error, "signalling the process group failed");
     }
 }
 
@@ -173,6 +204,7 @@ fn kill_tree(pid: u32) {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Stdio;
     use std::time::{Duration, Instant};
 
     use super::*;
@@ -228,6 +260,28 @@ mod tests {
         kill(&mut child);
         terminate(&mut child);
         assert_eq!(child.try_wait().expect("try_wait"), Some(status));
+    }
+
+    /// A group id that is 0, 1 or beyond `i32` could signal the caller's
+    /// group or every process, so it names no target and nothing is sent.
+    #[cfg(unix)]
+    #[test]
+    fn test_group_target_refuses_ids_that_could_reach_other_groups() {
+        let max = u32::try_from(i32::MAX).expect("positive");
+        for pgid in [0, 1, max + 1, u32::MAX] {
+            assert_eq!(group_target(pgid), None, "pgid {pgid}");
+        }
+        assert_eq!(group_target(2), Pid::from_raw(2));
+        assert_eq!(group_target(max), Pid::from_raw(i32::MAX));
+    }
+
+    /// A group that does not exist reports `ESRCH`, the errno
+    /// `signal_group` logs at debug level (the highest id is no live group).
+    #[cfg(unix)]
+    #[test]
+    fn test_signalling_a_gone_group_reports_esrch() {
+        let gone = group_target(u32::try_from(i32::MAX).expect("positive")).expect("valid id");
+        assert_eq!(kill_process_group(gone, Signal::TERM), Err(Errno::SRCH));
     }
 
     #[cfg(unix)]

@@ -954,11 +954,11 @@ impl Drop for ClaudeCodeSession {
         // it), not just the child. Inside a runtime this is the ordinary
         // teardown with `Stop::Kill`: it claims the child under the state
         // lock, stops its tree on the blocking pool without the lock, and
-        // records the exit, so no Tokio worker waits on the tree-kill
-        // helper. A runtime that is shutting down may drop that task.
+        // records the exit, so no Tokio worker waits on `taskkill`
+        // (Windows). A runtime that is shutting down may drop that task.
         // Without a runtime (this thread is no Tokio worker then) the tree
-        // is killed inline, with the state lock held across the helper
-        // (`kill(1)` or `taskkill`) so the child cannot be reaped, and its
+        // is killed inline, with the state lock held across the signal
+        // (a syscall, or `taskkill` on Windows) so the child cannot be reaped, and its
         // pid reused, while its tree is signalled; the reader task's
         // teardown then reaps the child and records its exit.
         match tokio::runtime::Handle::try_current() {
