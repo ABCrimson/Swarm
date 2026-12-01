@@ -112,8 +112,21 @@ jobs:
       # Vitest browser project runs headless, so the full headed Chromium would
       # be dead weight. WebKit is the Vitest browser project's second engine
       # (the stand-in for WKWebView and WebKitGTK).
+      #
+      # The apt download can stall on a mirror, so the install runs as up to
+      # three attempts of 240 s each (it takes about 25 s when healthy), with
+      # a 15 s KILL grace. Playwright reaches apt through `sudo -- sh -c
+      # "apt-get update&& apt-get install ..."`; sudo relays a TERM to that
+      # sh alone, and a root apt-get can outlive it and hold the dpkg lock. The
+      # script therefore kills the attempt's whole process group through sudo
+      # and runs `dpkg --configure -a` before the next attempt; apt keeps what
+      # it already downloaded. 3 x (240 + 15) s plus the pauses fit the step's
+      # 14 minutes, and the step plus the rest of the job fit the job's 20.
       - name: Install Playwright browsers
-        run: pnpm exec playwright install --with-deps --only-shell chromium webkit
+        timeout-minutes: 14
+        run: >-
+          bash .github/scripts/install-with-retry.sh
+          pnpm exec playwright install --with-deps --only-shell chromium webkit
 
       # With CI set, playwright.config.ts builds the production bundle and
       # serves it with `vite preview` (not the dev server).
@@ -278,6 +291,11 @@ jobs:
       # verifier's URL allowlist on every change, before any release builds.
       - name: Test the updater-manifest verifier
         run: bash .github/scripts/verify-updater-manifest.test.sh
+
+      # The e2e job's install step trusts this script to end a stalled attempt
+      # and clear what it left behind; stand-in commands and a stub sudo prove it.
+      - name: Test the install retry
+        run: bash .github/scripts/install-with-retry.test.sh
 
       # Annotations instead of a SARIF upload: no security-events grant, and
       # findings still fail the job. Online audits check every pinned SHA
