@@ -614,6 +614,51 @@ describe("AgentChat — Trojan Source", () => {
     expect(request.textContent).not.toContain("\u202E");
   });
 
+  it("spells the invisible characters of a streaming and a finished thinking block", () => {
+    render(<Harness />);
+
+    fire("agent_turn_delta", {
+      turnId: "t1",
+      blockIndex: 0,
+      kind: "thinking",
+      text: "plan\u202E \u2066step\u2069\u200B",
+    });
+    const streaming = screen.getByText((_, el) =>
+      Boolean(el?.matches("[aria-busy='true']") && el.textContent?.includes("plan")),
+    );
+    expect(streaming).toHaveTextContent(String.raw`plan\u202E \u2066step\u2069\u200B`);
+    expect(streaming.textContent).not.toContain("\u202E");
+
+    fire("agent_block", {
+      turnId: "t1",
+      blockIndex: 0,
+      kind: "thinking",
+      content: { thinking: "plan\u202E \u2066step\u2069\u200B" },
+    });
+    const log = screen.getByRole("log");
+    expect(log.querySelector("[aria-busy='true']")).toBeNull();
+    expect(log).toHaveTextContent(
+      String.raw`Assistant (thinking): plan\u202E \u2066step\u2069\u200B`,
+    );
+    expect(log.textContent).not.toContain("\u202E");
+  });
+
+  it("spells the invisible characters of the assistant's prose and code", () => {
+    render(<Harness />);
+
+    fire("agent_block", {
+      turnId: "t1",
+      blockIndex: 0,
+      kind: "text",
+      content: { text: "Run `a\u202Eb`\n```sh\nrm\u2066 x\n```" },
+    });
+
+    const log = screen.getByRole("log");
+    expect(log).toHaveTextContent(String.raw`a\u202Eb`);
+    expect(log).toHaveTextContent(String.raw`rm\u2066 x`);
+    expect(log.textContent).not.toMatch(/[\u202E\u2066]/);
+  });
+
   it("shows a tool call's name with a bidi override as escaped data", () => {
     render(<Harness />);
 

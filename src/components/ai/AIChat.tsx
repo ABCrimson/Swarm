@@ -2,6 +2,7 @@ import { useAtomValue } from "jotai";
 import { useRef, useState } from "react";
 import { Button } from "#components/ui/Button";
 import { cancelChatTurn, clearChat, sendChatMessage } from "#lib/ai-chat";
+import { escapeForDisplay, escapeInvisibleInCode } from "#lib/display-escape";
 import { CLAUDE_MODELS } from "#lib/models";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
@@ -119,7 +120,7 @@ function Thinking({
       >
         Thinking
       </summary>
-      <div className={THINKING}>{text}</div>
+      <div className={THINKING}>{escapeInvisibleInCode(text)}</div>
     </details>
   );
 }
@@ -145,7 +146,7 @@ function MessageBubble({ message }: { readonly message: ChatMessage }): React.Re
       {message.toolCalls && <ToolCalls calls={message.toolCalls} />}
       {message.notice && (
         <div className={`text-[12px] ${NOTICE_COLORS[message.notice.tone]}`}>
-          {message.notice.text}
+          {escapeForDisplay(message.notice.text)}
         </div>
       )}
       <div className={META}>
@@ -248,7 +249,7 @@ export function AIChat({ workerId }: AIChatProps): React.ReactElement {
           {thread.live && <LiveBubble live={thread.live} />}
           {thread.error && (
             <div role="alert" className={ERROR}>
-              {thread.error}
+              {escapeForDisplay(thread.error)}
             </div>
           )}
         </div>

@@ -105,6 +105,36 @@ describe("AIChat", () => {
     ).toBeInTheDocument();
   });
 
+  it("spells the invisible characters of thinking, a notice and the thread's error", () => {
+    useMessageHistoryStore.setState({
+      threads: new Map([
+        [
+          W,
+          {
+            ...EMPTY_THREAD,
+            messages: [
+              {
+                id: "77777777-8888-4999-8aaa-bbbbbbbbbbbc",
+                role: "assistant",
+                content: "",
+                thinking: "plan\u202E \u2066x\u2069",
+                notice: { tone: "error", text: "refusal: line\u202E\nnext" },
+                timestamp: "2026-11-04T09:30:00.000Z",
+              },
+            ],
+            error: "Failed\u202E\r\nagain",
+          },
+        ],
+      ]),
+    });
+    const { container } = render(<AIChat workerId={W} />);
+
+    expect(container).toHaveTextContent(String.raw`plan\u202E \u2066x\u2069`);
+    expect(container).toHaveTextContent(String.raw`refusal: line\u202E\nnext`);
+    expect(screen.getByRole("alert").textContent).toBe(String.raw`Failed\u202E\r\nagain`);
+    expect(container.textContent).not.toMatch(/[\u202E\u2066\u2069]/);
+  });
+
   it("offers no message box when the transport has no webview AI chat", () => {
     web.on = true;
     render(<AIChat workerId={W} />);

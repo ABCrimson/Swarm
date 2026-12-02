@@ -56,6 +56,24 @@ describe("AIMessageStream", () => {
     expect(hash).not.toHaveClass("italic");
   });
 
+  it("spells invisible characters in prose, inline code, a code block and its language label", () => {
+    const content =
+      'Run \u202Eit\u200B `rm\u2066 -rf` now\n```sh\u202E\nexport A="x\u202E\u2066y"\r\ndone\r\n```\nend \u2764\uFE0F';
+    const { container } = render(<AIMessageStream content={content} isStreaming={false} />);
+    const shown = container.textContent ?? "";
+
+    expect(shown).toContain(String.raw`Run \u202Eit\u200B `);
+    expect(container.querySelector("code:not(pre code)")?.textContent).toBe(
+      String.raw`rm\u2066 -rf`,
+    );
+    expect(container.querySelector("pre span")?.textContent).toBe(String.raw`sh\u202E`);
+    expect(container.querySelector("pre code")?.textContent).toBe(
+      'export A="x\\u202E\\u2066y"\ndone\n',
+    );
+    expect(shown).toContain("end \u2764\uFE0F");
+    for (const raw of ["\u202E", "\u2066", "\u200B"]) expect(shown).not.toContain(raw);
+  });
+
   it("marks a streaming block busy and shows the cursor", () => {
     const { container } = render(<AIMessageStream content="Hi" isStreaming />);
     expect(container.firstElementChild).toHaveAttribute("aria-busy", "true");
