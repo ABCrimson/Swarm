@@ -45,7 +45,6 @@ use std::io::{self, IsTerminal};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::time::Duration;
 
 use swarm_core::Paths;
@@ -57,6 +56,7 @@ use swarmd::cli::{self, Command, ConnectUrlArgs, ServeArgs};
 use swarmd::exposure::{Exposure, ExposurePolicy, classify};
 use swarmd::{AppState, Limits};
 use tokio::net::TcpListener;
+use tracing_appender::non_blocking::WorkerGuard;
 
 /// Exit status for a command line that does not parse.
 const EXIT_USAGE: u8 = 2;
@@ -66,6 +66,13 @@ const EXIT_LOCKED: u8 = 75;
 
 /// Log filter when `RUST_LOG` is unset or invalid.
 const DEFAULT_LOG_FILTER: &str = "swarm_core=info,swarmd=info,warn";
+
+/// A `--log-file` larger than this is moved to `<path>.1` (replacing
+/// the previous one) when the daemon starts, so the two files together stay
+/// bounded across restarts. A run that never restarts keeps appending.
+/// Rotation runs before the data-directory lock, so a second instance
+/// started with the same `--log-file` can rotate a running daemon's log.
+const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// How long shutdown waits for workers to stop. A kill abandons an agent
 /// attach's handshake at once and waits only for session teardowns and
@@ -110,6 +117,18 @@ fn main() -> ExitCode {
         Command::Serve(args) => {
             // Under a service manager stderr may go nowhere (the Windows
             // task has no visible console), so a fatal error is logged too.
+            // The guard outlives `run` and the fatal line below: dropping
+            // it writes out every queued log line.
+            let _log_guard = match init_tracing(args.log_file.as_deref()) {
+                Ok(guard) => guard,
+                Err(error) => {
+                    eprintln!(
+                        "Failed To Open The Log File {}: {error}",
+                        args.log_file.as_deref().unwrap_or(Path::new("")).display()
+                    );
+                    return ExitCode::FAILURE;
+                }
+            };
             let log_to_file = args.log_file.is_some();
             match run(args) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -129,12 +148,6 @@ fn main() -> ExitCode {
 /// [`serve`] on a multi-threaded async runtime, so no blocking file or
 /// process work (`icacls.exe` on Windows) runs on a runtime worker.
 fn run(args: ServeArgs) -> Result<(), Fatal> {
-    init_tracing(args.log_file.as_deref()).map_err(|error| {
-        fatal(format!(
-            "Failed To Open The Log File {}: {error}",
-            args.log_file.as_deref().unwrap_or(Path::new("")).display()
-        ))
-    })?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -368,29 +381,59 @@ async fn serve(
 
 /// Logs to `log_file` (appended, never with color) or to stderr (colored
 /// only on a terminal). `RUST_LOG` overrides [`DEFAULT_LOG_FILTER`].
-fn init_tracing(log_file: Option<&Path>) -> io::Result<()> {
+///
+/// Lines are written by a dedicated thread, so logging from a Tokio worker
+/// never waits on the disk. The returned guard owns that thread: dropping it
+/// writes out every queued line. A panic is logged too, ahead of the default
+/// hook's stderr report, because under the Windows task stderr goes nowhere.
+fn init_tracing(log_file: Option<&Path>) -> io::Result<WorkerGuard> {
+    use tracing_appender::non_blocking::NonBlockingBuilder;
     use tracing_subscriber::EnvFilter;
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER));
+    let builder = || {
+        NonBlockingBuilder::default()
+            // Past 128,000 queued lines a logging thread waits for the
+            // writer instead of dropping lines.
+            .lossy(false)
+            .thread_name("swarmd-log")
+    };
     let subscriber = tracing_subscriber::fmt().with_env_filter(filter);
-    match log_file {
-        Some(path) => subscriber
-            .with_ansi(false)
-            .with_writer(Arc::new(open_log_file(path)?))
-            .init(),
-        None => subscriber
-            .with_ansi(io::stderr().is_terminal())
-            .with_writer(io::stderr)
-            .init(),
-    }
-    Ok(())
+    let guard = match log_file {
+        Some(path) => {
+            let (writer, guard) = builder().finish(open_log_file(path)?);
+            subscriber.with_ansi(false).with_writer(writer).init();
+            guard
+        }
+        None => {
+            let ansi = io::stderr().is_terminal();
+            let (writer, guard) = builder().finish(io::stderr());
+            subscriber.with_ansi(ansi).with_writer(writer).init();
+            guard
+        }
+    };
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!("{info}");
+        default_hook(info);
+    }));
+    Ok(guard)
 }
 
 /// Opens `path` for appending, creating it (private to the owner on Unix)
-/// and its parent directories.
+/// and its parent directories. A file past [`LOG_ROTATE_BYTES`] is moved to
+/// `<path>.1` (`.1` appended to the whole file name) first.
 fn open_log_file(path: &Path) -> io::Result<File> {
     if let Some(parent) = path.parent().filter(|parent| !parent.is_empty()) {
         std::fs::create_dir_all(parent)?;
+    }
+    if std::fs::metadata(path).is_ok_and(|meta| meta.len() > LOG_ROTATE_BYTES) {
+        // Rotation runs before the data-directory lock, so a second instance
+        // started with the same --log-file can rotate a running daemon's log;
+        // a rename can also fail while another process holds the file open
+        // without delete sharing, and appending to the oversized log is then
+        // harmless.
+        let _ = std::fs::rename(path, path.with_added_extension("1"));
     }
     let mut options = OpenOptions::new();
     options.create(true).append(true);
@@ -569,6 +612,29 @@ async fn stop_runtime(state: &AppState, runtime: Runtime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A log past the rotation size moves to `<path>.1` on open and a fresh
+    /// file starts; a small one is appended to in place.
+    #[test]
+    fn test_open_log_file_rotates_an_oversized_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("swarmd.log");
+        File::create(&path)
+            .unwrap()
+            .set_len(LOG_ROTATE_BYTES + 1)
+            .unwrap();
+        drop(open_log_file(&path).unwrap());
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+        let rotated = dir.path().join("swarmd.log.1");
+        assert_eq!(
+            std::fs::metadata(&rotated).unwrap().len(),
+            LOG_ROTATE_BYTES + 1
+        );
+
+        std::fs::write(&path, b"line\n").unwrap();
+        drop(open_log_file(&path).unwrap());
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 5);
+    }
 
     /// The startup status line names the policy, and the override hint
     /// appears only on a wildcard bind without --allow-plaintext-lan. A

@@ -114,7 +114,7 @@ swarmd connect-url [--bind ADDR] [--data-dir PATH]
 | `--data-dir PATH` | Data directory, default the desktop app's: `%APPDATA%\dev.crimson.swarm-orchestrator` on Windows, `~/Library/Application Support/dev.crimson.swarm-orchestrator` on macOS, `$XDG_DATA_HOME/dev.crimson.swarm-orchestrator` (else `~/.local/share/...`) elsewhere. The OS keychain holds one `swarm`/`anthropic_api_key` entry per OS user, shared by every data directory; migrating a legacy key, or adopting a `swarm-secrets.json` key, from any data directory replaces it, and clearing it clears it for all. |
 | `--serve-ui DIR` | Serve the `pnpm build:web` bundle in `DIR` at `/` (refused at startup if there is none). |
 | `--allow-host NAME[:PORT]` | Also accept this name in the `Host` / `Origin` headers (a reverse proxy, a MagicDNS name). Repeatable. A name without a port matches any port. |
-| `--log-file PATH` | Append logs to `PATH` (created private to you on Unix) instead of stderr. |
+| `--log-file PATH` | Append logs to `PATH` (created private to you on Unix) instead of stderr. A file larger than 8 MiB is moved to `PATH.1` (replacing the previous one) when the daemon starts; a run that never restarts keeps appending. The move happens before the data-directory lock, so a second instance started with the same `--log-file` can rotate a running daemon's log, and a failed rename leaves the oversized file in use. A panic is logged before the default report, because under the Windows task stderr goes nowhere. |
 | `-h`, `--help` / `-V`, `--version` | Usage / version. |
 | `connect-url` | Print the connect URL (it carries the token) and exit; fails if no token exists yet. |
 

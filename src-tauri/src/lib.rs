@@ -234,6 +234,7 @@ const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 /// guard owns that thread: dropping it writes out every queued line, which
 /// the exit hook (see [`lifecycle`]) does after the shutdown, because
 /// Tauri then exits the process without running destructors.
+/// A panic is logged too, ahead of the default hook's stderr report, because a release build on Windows has no console for stderr.
 fn init_tracing(log_dir: tauri::Result<PathBuf>) -> Option<WorkerGuard> {
     use tracing_subscriber::EnvFilter;
 
@@ -282,6 +283,11 @@ fn init_tracing(log_dir: tauri::Result<PathBuf>) -> Option<WorkerGuard> {
         }
     }
 
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!("{info}");
+        default_hook(info);
+    }));
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "tracing initialized");
     if let Some(reason) = log_fallback {
         tracing::warn!(%reason, "the release log file is unavailable; logging to stderr");
