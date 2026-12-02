@@ -158,6 +158,18 @@ describe("LogViewer", () => {
     expect(mark.tagName).toBe("MARK");
   });
 
+  it("marks the match itself after a character whose lower case is longer (U+0130)", async () => {
+    const user = userEvent.setup();
+    add("İİİ error here");
+    render(<LogViewer />);
+
+    await user.type(screen.getByRole("searchbox", { name: "Search Log Messages" }), "ERROR");
+
+    const mark = logRegion().querySelector("mark");
+    expect(mark?.textContent).toBe("error");
+    expect(mark?.parentElement?.textContent).toBe("İİİ error here");
+  });
+
   it("shows a message's invisible characters escaped, in the text and the tooltip, and highlights within the escaped text", async () => {
     const user = userEvent.setup();
     add("git exited: fatal\u202E\nnope");

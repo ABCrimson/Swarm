@@ -32,56 +32,44 @@ function formatTimestamp(ts: number): string {
     .toString({ smallestUnit: "millisecond" });
 }
 
-/** A message as a row shows it (escaped) and its lower case, which the search matches. */
-interface ShownMessage {
-  readonly text: string;
-  readonly lower: string;
-}
-
 /** Escaped once per entry: entries are immutable, and an entry trimmed from the log drops its copy. */
-const shownMessages = new WeakMap<LogEntry, ShownMessage>();
+const shownMessages = new WeakMap<LogEntry, string>();
 
-function shownMessage(entry: LogEntry): ShownMessage {
+/** The message as a row shows it (escaped), which the search matches and marks. */
+function shownMessage(entry: LogEntry): string {
   let shown = shownMessages.get(entry);
   if (shown === undefined) {
-    const text = escapeForDisplay(entry.message);
-    shown = { text, lower: text.toLowerCase() };
+    shown = escapeForDisplay(entry.message);
     shownMessages.set(entry, shown);
   }
   return shown;
 }
 
 /**
- * The lower-case forms a query matches the shown text in: as typed, so a
- * value copied from a row (a doubled backslash, an escape such as
- * backslash-n) finds it,
- * and escaped, so the real characters (a single backslash, a pasted control
- * character) find it too. Empty for an empty query.
+ * A case-insensitive pattern for the forms a query matches the shown text in:
+ * as typed, so a value copied from a row (a doubled backslash, an escape such
+ * as backslash-n) finds it, and escaped, so the real characters (a single
+ * backslash, a pasted control character) find it too. It matches the shown
+ * text itself, and Unicode case-insensitive matching folds each code point to
+ * one, so a match's offsets are offsets into what the row shows even where a
+ * lower-case form is longer (U+0130). `null` for an empty query.
  */
-function queryForms(query: string): readonly string[] {
-  if (query === "") return [];
-  return [...new Set([query.toLowerCase(), escapeForDisplay(query).toLowerCase()])];
+function queryPattern(query: string): RegExp | null {
+  if (query === "") return null;
+  const forms = [...new Set([query, escapeForDisplay(query)])];
+  return new RegExp(forms.map((form) => RegExp.escape(form)).join("|"), "iv");
 }
 
-/** Wraps the earliest match of any of `forms` in the shown text in a `<mark>`. */
-function highlightText(shown: ShownMessage, forms: readonly string[]): React.ReactNode {
-  let idx = -1;
-  let length = 0;
-  for (const form of forms) {
-    const at = shown.lower.indexOf(form);
-    if (at !== -1 && (idx === -1 || at < idx)) {
-      idx = at;
-      length = form.length;
-    }
-  }
-  const { text } = shown;
-  if (idx === -1) return text;
-
+/** Wraps the earliest match of `pattern` in the shown text in a `<mark>`. */
+function highlightText(shown: string, pattern: RegExp | null): React.ReactNode {
+  const match = pattern?.exec(shown);
+  if (!match) return shown;
+  const end = match.index + match[0].length;
   return (
     <>
-      {text.slice(0, idx)}
-      <mark className="log-row__match">{text.slice(idx, idx + length)}</mark>
-      {text.slice(idx + length)}
+      {shown.slice(0, match.index)}
+      <mark className="log-row__match">{shown.slice(match.index, end)}</mark>
+      {shown.slice(end)}
     </>
   );
 }
@@ -118,12 +106,12 @@ export function LogViewer(): React.ReactElement {
   });
 
   // The search matches the text a row shows, so what is on screen is what is found and marked.
-  const forms = queryForms(deferredQuery);
+  const pattern = queryPattern(deferredQuery);
   const filteredEntries = entries.filter(
     (entry) =>
       activeLevels.has(entry.level) &&
       (selectedSource === null || entry.source === selectedSource) &&
-      (forms.length === 0 || forms.some((form) => shownMessage(entry).lower.includes(form))),
+      (pattern === null || pattern.test(shownMessage(entry))),
   );
   // The newest visible entry — at the retention cap the list length stops
   // changing while its tail still advances, so this (not the length) is
@@ -207,7 +195,7 @@ export function LogViewer(): React.ReactElement {
             style={{ "--log-window-top": `${startIndex * LOG_ROW_HEIGHT}px` } as CSSProperties}
           >
             {visibleEntries.map((entry) => (
-              <LogRow key={entry.id} entry={entry} forms={forms} />
+              <LogRow key={entry.id} entry={entry} pattern={pattern} />
             ))}
           </div>
         </div>
@@ -233,10 +221,10 @@ export function LogViewer(): React.ReactElement {
 
 function LogRow({
   entry,
-  forms,
+  pattern,
 }: {
   readonly entry: LogEntry;
-  readonly forms: readonly string[];
+  readonly pattern: RegExp | null;
 }): React.ReactElement {
   const message = shownMessage(entry);
   return (
@@ -255,8 +243,8 @@ function LogRow({
         {LOG_LEVEL_LABEL[entry.level]}
       </Pill>
       <span className="log-row__source">{entry.source}</span>
-      <span className="log-row__message" title={message.text}>
-        {highlightText(message, forms)}
+      <span className="log-row__message" title={message}>
+        {highlightText(message, pattern)}
       </span>
     </div>
   );
