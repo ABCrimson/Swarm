@@ -49,8 +49,15 @@ const TOOL_BADGE_CLASSES: Record<string, string> = {
 const DEFAULT_BADGE_CLASSES =
   "bg-[oklch(0.18_0.04_220/0.4)] text-[oklch(0.65_0.06_220)] border-[oklch(0.30_0.05_220)]";
 
+/**
+ * Every input and result `<pre>`. `contain-inline-size` keeps the
+ * disclosure's grid (`DISCLOSURE`) from sizing its column by the pre's
+ * intrinsic width: a result of 50,000 spelled characters on one line, 1,000
+ * of them marked, took WebKit 1.2 s to lay out in the card without it and
+ * 0.15 s with it, at the same width and height.
+ */
 const JSON_BOX =
-  "border-t border-[oklch(0.18_0.03_220)] bg-surface-0 px-3.5 py-2.5 text-[12px] leading-[1.6]";
+  "border-t border-[oklch(0.18_0.03_220)] bg-surface-0 px-3.5 py-2.5 text-[12px] leading-[1.6] contain-inline-size";
 
 const SECTION_LABEL =
   "block bg-surface-0 px-3.5 pt-1.5 pb-0.5 font-display text-(length:--text-md) font-semibold tracking-[-0.01em] text-fg-dim";
@@ -229,7 +236,9 @@ const CHEVRON =
  * other invisible character in the card reaches the screen raw (only the
  * joiners and selectors of an emoji or of an Arabic, Syriac or Indic word
  * do), as none does in the escaped approval row beside it. Each spelled
- * character in them is drawn as a marked escape (`#components/ui/CodeText`).
+ * character in them is drawn as a marked escape (`#components/ui/CodeText`),
+ * up to `MAX_MARKED_RUNS` in each of the input, the result and the preview,
+ * across all of its lines; any after that stay spelled, unmarked.
  */
 export function ToolCallDisplay({
   name,

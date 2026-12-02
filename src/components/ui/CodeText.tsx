@@ -19,12 +19,15 @@ const ESCAPE =
 
 /**
  * The most runs one paint marks; a surface that paints one line in several
- * calls shares one budget across them. WebKit lays out a line of many inline boxes
- * superlinearly: one wrapped line of marked runs took 21 ms at 1,000 runs,
- * 75 ms at 2,000 and 292 ms at 4,000 in Playwright's WebKit, and 50,000 never
- * finished, while Chromium stays linear. Past this the text stays spelled,
- * only unmarked, inside its token's piece, so nothing invisible reaches the
- * screen raw.
+ * calls shares one budget across them. WebKit lays out a line of many inline
+ * boxes superlinearly: in Playwright's WebKit a bare 400 px wrapped `<pre>`
+ * holding 50,000 spelled NULs on one line (350,000 characters) took 151 ms to
+ * lay out with 1,000 of them marked, 237 ms with 2,000 and 500 ms with 4,000,
+ * while Chromium stayed near 30 ms. A container that sizes the line from its
+ * intrinsic width costs far more (a grid column: 1.2 s at 1,000 marks), so a
+ * caller in one gives the `<pre>` `contain: inline-size`, as the tool-call
+ * card does. Past this the text stays spelled, only unmarked, inside its
+ * token's piece, so nothing invisible reaches the screen raw.
  */
 export const MAX_MARKED_RUNS = 1000;
 

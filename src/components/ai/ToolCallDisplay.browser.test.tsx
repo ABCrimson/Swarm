@@ -4,7 +4,9 @@
 // details element), a marked escape in the input keeps the string's
 // computed colour on both sides of it, which jsdom cannot compute, and a full
 // result dense in invisible characters marks no more than `MAX_MARKED_RUNS`
-// of them, which WebKit's layout of one long line depends on.
+// of them, which WebKit's layout of one long line depends on, and every
+// input and result pre computes `contain: inline-size`, so the disclosure's
+// grid never measures that line's intrinsic width.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -133,5 +135,28 @@ describe("ToolCallDisplay in a real engine", () => {
     expect(pre.querySelectorAll("[data-escape]")).toHaveLength(MAX_MARKED_RUNS);
     expect(pre.textContent).toBe(spellInvisibleInCode(result).text);
     expect(pre.getBoundingClientRect().height).toBeGreaterThan(0);
+    // The disclosure's grid would otherwise measure the whole line's intrinsic
+    // width, about 1 ms per mark in WebKit; every pre in the card is contained.
+    const pres = [...details.querySelectorAll("pre")];
+    expect(pres).toHaveLength(2);
+    for (const box of pres) expect(getComputedStyle(box).contain).toBe("inline-size");
+  });
+
+  it("contains the collapsed result's preview in its inline size too", () => {
+    const { details } = card(
+      render(
+        <ToolCallDisplay
+          name="run_command"
+          input={{ command: "cat dump" }}
+          status="complete"
+          result={"x".repeat(1_000)}
+        />,
+      ),
+    );
+    details.open = true;
+    const pres = [...details.querySelectorAll("pre")];
+
+    expect(pres).toHaveLength(2);
+    for (const box of pres) expect(getComputedStyle(box).contain).toBe("inline-size");
   });
 });
