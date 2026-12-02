@@ -207,6 +207,67 @@ fn status(response: &[u8]) -> u16 {
         .unwrap_or_else(|| panic!("not an HTTP response: {response:?}"))
 }
 
+/// A WebSocket opcode the tests read or write.
+const OP_CLOSE: u8 = 0x8;
+const OP_PING: u8 = 0x9;
+const OP_PONG: u8 = 0xA;
+
+/// A `/ws` upgrade with no token from a socket with a small receive buffer.
+/// Returns the socket once the `101` head has been read, byte by byte, so
+/// nothing the server sends after it is consumed.
+async fn raw_upgrade(addr: SocketAddr) -> TcpStream {
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(1024).unwrap();
+    let mut stream = socket.connect(addr).await.unwrap();
+    stream
+        .write_all(
+            format!(
+                "GET /ws HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\n\
+                 Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                 Sec-WebSocket-Version: 13\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let byte = tokio::time::timeout(WAIT, stream.read_u8())
+            .await
+            .expect("the upgrade response should arrive")
+            .expect("the server closed the socket before answering the upgrade");
+        head.push(byte);
+    }
+    assert_eq!(status(&head), 101, "{}", String::from_utf8_lossy(&head));
+    stream
+}
+
+/// One masked client `Ping` with the largest control payload, 125 bytes.
+fn masked_ping() -> Vec<u8> {
+    let mask = [0x37, 0xfa, 0x21, 0x3d];
+    let mut frame = vec![0x80 | OP_PING, 0x80 | 125];
+    frame.extend_from_slice(&mask);
+    frame.extend((0..125).map(|index| b'p' ^ mask[index % 4]));
+    frame
+}
+
+/// The (opcode, payload) of every complete unmasked server frame in
+/// `bytes`, which holds only control frames (payloads under 126 bytes).
+fn server_frames(bytes: &[u8]) -> Vec<(u8, &[u8])> {
+    let mut frames = Vec::new();
+    let mut rest = bytes;
+    while let [first, second, tail @ ..] = rest {
+        let len = usize::from(second & 0x7f);
+        assert!(len < 126, "an unexpected data frame from the server");
+        let Some((payload, after)) = tail.split_at_checked(len) else {
+            break;
+        };
+        frames.push((first & 0x0f, payload));
+        rest = after;
+    }
+    frames
+}
+
 fn short_timeout() -> Limits {
     Limits {
         header_read_timeout: HEADER_TIMEOUT,
@@ -436,6 +497,36 @@ async fn test_refused_peer_that_pipelines_and_never_reads_does_not_hold_its_slot
     assert_eq!(status(&response), 404);
 
     flood.abort();
+    server.stop().await;
+}
+
+/// A socket that pings before `hello` and never reads cannot pile up pongs
+/// or hold its handshake permit: past four control frames the handshake is
+/// closed as invalid, long before the (minute-long) handshake deadline, with
+/// at most one pong per ping it read, and with a pool of one a fresh
+/// unauthenticated upgrade is admitted right after.
+#[tokio::test]
+async fn test_pings_before_hello_are_capped_and_free_the_handshake_permit() {
+    let server = Server::start(Limits {
+        max_pending_handshakes: 1,
+        handshake_deadline: Duration::from_mins(1),
+        ..Limits::default()
+    })
+    .await;
+    let mut flood = raw_upgrade(server.addr).await;
+    flood.write_all(&masked_ping().repeat(16)).await.unwrap();
+
+    // `until_closed` bounds this by `WAIT`, far under the handshake deadline.
+    let (received, _) = until_closed(&mut flood).await;
+    let frames = server_frames(&received);
+    let pongs = frames.iter().filter(|(op, _)| *op == OP_PONG).count();
+    assert!(pongs <= 5, "{pongs} pongs queued for a peer that never read");
+    if let Some((OP_CLOSE, payload)) = frames.last() {
+        assert_eq!(payload.get(..2), Some(&1008_u16.to_be_bytes()[..]));
+    }
+
+    let admitted = raw_upgrade(server.addr).await;
+    drop(admitted);
     server.stop().await;
 }
 

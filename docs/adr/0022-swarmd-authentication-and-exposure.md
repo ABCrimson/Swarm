@@ -45,7 +45,9 @@ reach the port.
   bracket-aware.
 - **A 5 s handshake deadline for every connection**, including one that pre-authenticated with an
   `Authorization: Bearer` header: a socket that never sends `hello` is closed. A wrong token closes
-  with `4401`, a protocol violation with `1008`.
+  with `4401`, a protocol violation with `1008`, and so do more than 4 pings or pongs before `hello`
+  (each ping queues a pong the socket must carry). Such a close frame gets 1 s to be written; then the
+  socket is dropped, so a peer that never reads cannot hold it.
 - **Admission pools.** Authenticated connections (32) and pre-authentication handshakes (16) are
   separate semaphores, so unauthenticated sockets cannot occupy a client's slot, and one client
   address (an IPv6 client by its `/64`) holds at most 4 handshakes. Loopback peers have no per-address

@@ -37,8 +37,11 @@
 //!
 //! The client must send `hello` within [`Limits::handshake_deadline`], or it
 //! is closed with `1008 Policy Violation`, as it is when its first message is
-//! anything but a valid `hello`; a wrong token is closed with
-//! [`CLOSE_UNAUTHORIZED`] (`4401`).
+//! anything but a valid `hello` or when it sends more than four pings or
+//! pongs (`MAX_CONTROL_FRAMES_BEFORE_HELLO`) before it; a wrong token is
+//! closed with [`CLOSE_UNAUTHORIZED`] (`4401`). Each of those closes gets
+//! 1 s (`CLOSE_GRACE`) to write its close frame, after which the socket is
+//! dropped without one, so a peer that never reads cannot hold it.
 //!
 //! # Event stream
 //!
@@ -96,8 +99,8 @@
 //! vanished without a FIN stops sending pongs, so the read deadline catches
 //! it before TCP retransmission gives up. Both are WebSocket control frames
 //! and socket deadlines; no application frame is involved. A connection
-//! still in its handshake is bounded by [`Limits::handshake_deadline`]
-//! instead.
+//! still in its handshake is bounded by [`Limits::handshake_deadline`] plus
+//! the 1 s its close frame gets instead (see "Handshake").
 //!
 //! # RPC
 //!
@@ -135,8 +138,8 @@ use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgr
 use axum::extract::{ConnectInfo, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
-use futures_util::stream::{SplitSink, SplitStream};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::stream::SplitStream;
+use futures_util::{Sink, SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::{Semaphore, mpsc};
@@ -176,6 +179,12 @@ const MAX_CONCURRENT_RPC_PER_CONNECTION: usize = 8;
 
 /// How long a closing connection waits for its close frame to be written.
 const CLOSE_GRACE: Duration = Duration::from_secs(1);
+
+/// Pings and pongs a client may send before `hello`. Each ping queues a pong
+/// that the socket must carry, so a peer that pings and never reads would
+/// otherwise pile pongs up in memory and hold back every frame behind them;
+/// past this many the handshake is closed as invalid.
+const MAX_CONTROL_FRAMES_BEFORE_HELLO: usize = 4;
 
 /// `GET /ws`: admits the upgrade (see the module doc) and hands the socket
 /// to [`connection`].
@@ -458,10 +467,12 @@ enum HelloError {
 }
 
 /// Reads messages until the first data message, which must be `hello`, and
-/// returns its (`lastSeq`, `token`). Pings and pongs are skipped.
+/// returns its (`lastSeq`, `token`). Up to [`MAX_CONTROL_FRAMES_BEFORE_HELLO`]
+/// pings and pongs are skipped; one more is an invalid handshake.
 async fn read_hello(
     stream: &mut SplitStream<WebSocket>,
 ) -> Result<(Option<u64>, Option<String>), HelloError> {
+    let mut control_frames = 0;
     loop {
         match stream.next().await {
             Some(Ok(Message::Text(text))) => {
@@ -472,7 +483,14 @@ async fn read_hello(
                 };
             }
             Some(Ok(Message::Binary(_))) => return Err(HelloError::Invalid("a binary message")),
-            Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
+                control_frames += 1;
+                if control_frames > MAX_CONTROL_FRAMES_BEFORE_HELLO {
+                    return Err(HelloError::Invalid(
+                        "too many control frames before `hello`",
+                    ));
+                }
+            }
             Some(Ok(Message::Close(_))) | None => return Err(HelloError::Gone),
             Some(Err(error)) => return Err(HelloError::Failed(error)),
         }
@@ -577,14 +595,38 @@ fn close_message(code: u16, reason: &'static str) -> Message {
     }))
 }
 
-/// Sends a close frame directly; used before the writer task exists.
-async fn close_now(sink: &mut SplitSink<WebSocket, Message>, code: u16, reason: &'static str) {
-    let _ = sink.send(close_message(code, reason)).await;
+/// Sends a close frame directly; used before the writer task exists. The
+/// frame gets [`CLOSE_GRACE`] to be written: a peer that stopped reading
+/// keeps `send` waiting for ever, and the caller then drops the socket
+/// without it.
+async fn close_now<S: Sink<Message> + Unpin>(sink: &mut S, code: u16, reason: &'static str) {
+    let sent = tokio::time::timeout(CLOSE_GRACE, sink.send(close_message(code, reason))).await;
+    if sent.is_err() {
+        tracing::debug!(code, "close frame not written within the grace period");
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A peer that stopped reading cannot hold a closing handshake: the close
+    /// frame gets [`CLOSE_GRACE`], then `close_now` returns so the caller
+    /// drops the socket.
+    #[tokio::test]
+    async fn test_close_now_gives_up_on_a_socket_that_takes_no_frame() {
+        let mut wedged = futures_util::sink::unfold((), |(), _: Message| {
+            std::future::pending::<Result<(), std::convert::Infallible>>()
+        });
+        let started = Instant::now();
+        tokio::time::timeout(
+            CLOSE_GRACE * 10,
+            close_now(&mut wedged, close_code::POLICY, "Bye."),
+        )
+        .await
+        .expect("close_now should give up after the grace period");
+        assert!(started.elapsed() >= CLOSE_GRACE);
+    }
 
     #[test]
     fn test_rpc_id_is_read_from_frames_that_otherwise_fail_to_parse() {
