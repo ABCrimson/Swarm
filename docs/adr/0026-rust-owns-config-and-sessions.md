@@ -31,9 +31,10 @@ Two owners, no overlap:
   `shipCoAuthoredBy`, plus the frontend's namespaced `<store>:<key>` entries; `anthropic_api_key` goes
   through the same functions but lives in the secret store (amendment below).
 - **The webview owns `swarm-settings.json`, `swarm-snapshots.json` and `swarm-templates.json`**
-  through one shared `LazyStore` handle per file (`src/lib/lazy-store.ts`) that passes no options, so
-  the plugin's defaults apply (auto-save, 100 ms debounce). `swarm-config.json` must never be opened
-  through the plugin. Settings atoms are built by `atomWithSettings`, which reads a copy preloaded
+  through the desktop shell's `store_*` commands (`src/lib/lazy-store.ts`), which name one of the three
+  files and never a path; the shell opens each with tauri-plugin-store's `StoreBuilder` and writes it
+  100 ms after its last change and on exit (amendment below). `swarm-config.json` is never a store: no
+  command reaches it. Settings atoms are built by `atomWithSettings`, which reads a copy preloaded
   before first render, validates each key with its zod schema and falls back to the atom default on
   failure.
 
@@ -71,15 +72,18 @@ clearing it clears it for all. Only `swarm-secrets.json` is per data directory.
 
 ## Amendment (2026-12-02): the webview reaches its files by name, through native commands
 
-The webview no longer holds a `LazyStore` or any `store:` permission. The plugin's `load` command takes
+The webview holds no `store:` permission. The plugin's `load` command takes
 a path from IPC and resolves it against the app data directory with no check (an absolute path replaces
 the base, `..` walks out of it), and its `save` creates the parent directories and writes, so the grant
 let a compromised page read any JSON file the process could read and write a JSON object to any path it
 could write, past the fs deny list. Five desktop-only commands (`store_get`, `store_set`,
 `store_delete`, `store_entries`, `store_save`; `swarm_core::commands::NATIVE_ONLY`) take the file as a
 closed enum (`"settings"`, `"snapshots"`, `"templates"`) and never a path; the shell opens each file with
-the plugin's `StoreBuilder` under its fixed name, so the files, their location and their format, and the
-auto-save and exit-save behaviour, are the ones `LazyStore` used, and stored data loads unchanged.
-`store_set` refuses a key over 256 bytes, a value over 32 MiB and a file over 64 MiB. `src/lib/lazy-store.ts`
-keeps the three handles (`settingsStore`, `snapshotsStore`, `templatesStore`) with the same methods. The
-`swarm-config.json` rule above needs no guard of its own any more: no command reaches it as a store.
+the plugin's `StoreBuilder` under its fixed name, so the files, their location and their format are
+the ones the plugin's `LazyStore` wrote, and stored data loads unchanged. The plugin's auto-save is off,
+because it writes the whole file inside a Tokio task; the shell writes a file 100 ms after its last
+change on a blocking thread, and the plugin saves every open store on exit. `store_set` refuses a key
+over 256 bytes, a value over 32 MiB and a file over 64 MiB. `src/lib/lazy-store.ts` exports the three
+handles (`settingsStore`, `snapshotsStore`, `templatesStore`). `capabilities/default.json` is the only
+capability and `tauri.conf.json` inlines none (both pinned by tests), and a packaged build
+(`build.removeUnusedCommands`) does not contain the plugin's commands at all.
