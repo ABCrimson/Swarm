@@ -46,9 +46,13 @@ pub(crate) const STDERR_TAIL_CAP: usize = 4096;
 /// Size of each blocking read from the child's stdout and stderr.
 const READ_CHUNK: usize = 4096;
 
-/// Capacity of the raw-bytes and framed-lines channels. A slow consumer
-/// backs these up (and, through them, the child's stdout pipe) rather
-/// than anything being dropped.
+/// Capacity of the framed-lines channel. A slow consumer backs it up,
+/// and through it the reader thread and the child's stdout pipe, rather
+/// than anything being dropped. Buffering ahead of a slow consumer is
+/// at most this many queued lines (each at most [`MAX_LINE_BYTES`] plus
+/// one read), the lines of the read being sent together with the
+/// framer's partial line (at most [`MAX_LINE_BYTES`] plus one read
+/// between them), and the OS pipe buffer.
 const CHANNEL_CAPACITY: usize = 4096;
 
 /// Windows `CREATE_NO_WINDOW` process-creation flag: the child gets no
@@ -285,11 +289,18 @@ impl PipedHandle {
 /// Spawns `program` with piped stdio and frames its stdout as NDJSON.
 ///
 /// ```text
-/// ┌──────────┐ blocking read ┌───────────────────┐ mpsc(Vec<u8>) ┌──────────────┐ mpsc(String) ┌────────┐
-/// │  child   │──────────────▶│ piped-out-<pid>   │──────────────▶│ framing task │─────────────▶│ caller │
-/// │ (stdout) │  4 KiB chunks │ thread            │               │ NdjsonFramer │   `lines`    │        │
-/// └──────────┘               └───────────────────┘               └──────────────┘              └────────┘
+/// ┌──────────┐ blocking read ┌─────────────────┐ mpsc(String) ┌────────┐
+/// │  child   │──────────────▶│ piped-out-<pid> │─────────────▶│ caller │
+/// │ (stdout) │  4 KiB chunks │ thread          │   `lines`    │        │
+/// └──────────┘               │ NdjsonFramer    │              └────────┘
+///                            └─────────────────┘
 /// ```
+///
+/// The `piped-out-<pid>` thread frames each read as it arrives and sends
+/// the lines with a blocking send, so a full `lines` channel stops it
+/// reading and the child's stdout pipe fills up; a framer error goes to
+/// [`PipedHandle::framer_errors`] only after every line framed before it
+/// is queued on `lines`. Nothing here needs a Tokio runtime.
 ///
 /// stderr is drained by a `piped-err-<pid>` thread, so a child writing
 /// diagnostics can never block on a full pipe, and its last bytes are
@@ -313,11 +324,6 @@ impl PipedHandle {
 /// Fails if the child cannot be spawned, its stdio cannot be captured,
 /// or a reader thread cannot be created (the child is then killed and
 /// reaped first).
-///
-/// # Panics
-///
-/// Panics outside a Tokio runtime: the framing task is spawned on the
-/// current one.
 #[tracing::instrument(
     skip_all,
     fields(%program, %cwd, arg_count = args.len(), env_key_count = env.len())
@@ -346,7 +352,8 @@ pub fn spawn_piped(
 
     let Readers {
         stdin,
-        raw,
+        lines,
+        framer_errors,
         stderr_tail,
     } = match start_readers(&mut child, pid) {
         Ok(readers) => readers,
@@ -357,7 +364,6 @@ pub fn spawn_piped(
         }
     };
 
-    let (lines, framer_errors) = frame_lines(raw);
     Ok(PipedHandle {
         stdin: Box::new(stdin),
         child,
@@ -370,8 +376,10 @@ pub fn spawn_piped(
 /// A child's stdin plus what its running reader threads feed.
 struct Readers {
     stdin: ChildStdin,
-    /// Raw stdout bytes from the `piped-out-<pid>` thread.
-    raw: mpsc::Receiver<Vec<u8>>,
+    /// NDJSON lines framed by the `piped-out-<pid>` thread.
+    lines: mpsc::Receiver<String>,
+    /// The framer's errors, from the same thread.
+    framer_errors: mpsc::UnboundedReceiver<AppError>,
     /// Kept up to date by the `piped-err-<pid>` thread.
     stderr_tail: Arc<Mutex<VecDeque<u8>>>,
 }
@@ -393,10 +401,12 @@ fn start_readers(child: &mut Child, pid: u32) -> anyhow::Result<Readers> {
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAP)));
     drain_stderr(pid, stderr, Arc::clone(&stderr_tail))
         .context("failed to start the stderr reader thread")?;
-    let raw = read_stdout(pid, stdout).context("failed to start the stdout reader thread")?;
+    let (lines, framer_errors) =
+        read_stdout(pid, stdout).context("failed to start the stdout reader thread")?;
     Ok(Readers {
         stdin,
-        raw,
+        lines,
+        framer_errors,
         stderr_tail,
     })
 }
@@ -432,62 +442,48 @@ fn drain_stderr(
         .map(drop)
 }
 
-/// Starts the `piped-out-<pid>` thread: forwards stdout's raw bytes to
-/// the returned channel until end of stream or until the receiver is
-/// gone.
-fn read_stdout(pid: u32, mut stdout: ChildStdout) -> io::Result<mpsc::Receiver<Vec<u8>>> {
-    let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);
+/// Starts the `piped-out-<pid>` thread: frames stdout into NDJSON lines
+/// and returns them with the framer's errors (see [`PipedHandle`]).
+/// The thread ends at end of stream, on a read error, or once the lines
+/// receiver is gone.
+fn read_stdout(
+    pid: u32,
+    mut stdout: ChildStdout,
+) -> io::Result<(mpsc::Receiver<String>, mpsc::UnboundedReceiver<AppError>)> {
+    let (line_tx, line_rx) = mpsc::channel(CHANNEL_CAPACITY);
+    let (err_tx, err_rx) = mpsc::unbounded_channel();
     std::thread::Builder::new()
         .name(format!("piped-out-{pid}"))
         .spawn(move || {
+            let mut framer = NdjsonFramer::new();
             let mut buf = [0u8; READ_CHUNK];
             loop {
                 match stdout.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if tx.blocking_send(buf[..n].to_vec()).is_err() {
-                            break;
+                    Ok(0) => return,
+                    Ok(n) => match framer.push(&buf[..n]) {
+                        Ok(lines) => {
+                            for line in lines {
+                                if line_tx.blocking_send(line).is_err() {
+                                    return;
+                                }
+                            }
                         }
-                    }
+                        Err(e) => {
+                            tracing::error!(pid, error = %e, "NDJSON framer error; the session has lost a message");
+                            // Unbounded, so never a stall; dropped if
+                            // nobody listens.
+                            let _ = err_tx.send(e);
+                        }
+                    },
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                     Err(e) => {
                         tracing::error!(pid, error = %e, "piped child stdout read failed");
-                        break;
+                        return;
                     }
                 }
             }
         })?;
-    Ok(rx)
-}
-
-/// Spawns the task that frames `raw` stdout bytes into NDJSON lines,
-/// returning the lines and the framer's errors (see [`PipedHandle`]).
-fn frame_lines(
-    mut raw: mpsc::Receiver<Vec<u8>>,
-) -> (mpsc::Receiver<String>, mpsc::UnboundedReceiver<AppError>) {
-    let (line_tx, line_rx) = mpsc::channel(CHANNEL_CAPACITY);
-    let (err_tx, err_rx) = mpsc::unbounded_channel();
-    tokio::spawn(async move {
-        let mut framer = NdjsonFramer::new();
-        while let Some(bytes) = raw.recv().await {
-            match framer.push(&bytes) {
-                Ok(lines) => {
-                    for line in lines {
-                        if line_tx.send(line).await.is_err() {
-                            return;
-                        }
-                    }
-                }
-                Err(e) => {
-                    tracing::error!(error = %e, "NDJSON framer error; the session has lost a message");
-                    // Unbounded, so never a stall; dropped if nobody
-                    // listens.
-                    let _ = err_tx.send(e);
-                }
-            }
-        }
-    });
-    (line_rx, err_rx)
+    Ok((line_rx, err_rx))
 }
 
 /// Writes `data` to a piped child's stdin and flushes it.
@@ -726,6 +722,98 @@ mod tests {
         assert_eq!(received, [r#"{"type":"one"}"#, r#"{"type":"two"}"#]);
 
         let _ = tokio::task::spawn_blocking(move || handle.child.wait()).await;
+    }
+
+    /// Runs a blocking test body on its own thread and fails the test if
+    /// it has not finished within a minute, so a `lines` channel that
+    /// never closes fails with a message instead of hanging the run. A
+    /// minute, as in the async round trip above: on Windows the echo
+    /// child is a cold-starting powershell.exe.
+    fn within_a_minute(body: impl FnOnce() + Send + 'static) {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let runner = std::thread::spawn(move || {
+            body();
+            let _ = done_tx.send(());
+        });
+        match done_rx.recv_timeout(Duration::from_mins(1)) {
+            Ok(()) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!("spawn_piped test body did not finish within a minute")
+            }
+            // The body panicked before sending: re-raise its panic here.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                if let Err(panic) = runner.join() {
+                    std::panic::resume_unwind(panic);
+                }
+            }
+        }
+    }
+
+    /// Framing runs on the `piped-out-<pid>` thread, so a plain thread
+    /// with no Tokio runtime can spawn the child and read its lines.
+    #[test]
+    fn test_spawn_piped_needs_no_tokio_runtime() {
+        within_a_minute(|| {
+            let (program, args) = platform_echo();
+            let mut handle =
+                spawn_piped(program, &args, "", &HashMap::new()).expect("spawns outside a runtime");
+
+            write_to_piped(handle.stdin.as_mut(), b"{\"type\":\"one\"}\n")
+                .expect("write to child stdin should succeed");
+            // EOF on stdin lets the echo command finish, which closes `lines`.
+            drop(handle.stdin);
+
+            assert_eq!(
+                handle.lines.blocking_recv().as_deref(),
+                Some(r#"{"type":"one"}"#)
+            );
+            assert_eq!(handle.lines.blocking_recv(), None);
+            let _ = handle.child.wait();
+        });
+    }
+
+    /// A framer error is sent only after every line framed before it is
+    /// already queued on `lines`, which both provider readers rely on when
+    /// they drain `lines` with `try_recv` on an error; framing then
+    /// resumes with the next line.
+    #[cfg(unix)]
+    #[test]
+    fn test_spawn_piped_queues_earlier_lines_before_a_framer_error() {
+        within_a_minute(|| {
+            // Two read chunks past the cap: some push ends with more than
+            // `MAX_LINE_BYTES` buffered and no `\n`, whatever the pipe's
+            // read sizes, so the overrun is always reported.
+            let overrun = MAX_LINE_BYTES + 2 * READ_CHUNK;
+            let script = format!(
+                "printf '{{\"before\":1}}\\n'; head -c {overrun} /dev/zero | tr '\\0' z; printf '\\n{{\"after\":2}}\\n'"
+            );
+            let mut handle =
+                spawn_piped("/bin/sh", &["-c".to_owned(), script], "", &HashMap::new())
+                    .expect("spawns");
+
+            let error = handle
+                .framer_errors
+                .blocking_recv()
+                .expect("the overrun is reported");
+            assert_matches!(
+                error,
+                AppError::LineTooLong {
+                    max: MAX_LINE_BYTES,
+                    ..
+                }
+            );
+            assert_eq!(
+                handle.lines.try_recv().ok().as_deref(),
+                Some(r#"{"before":1}"#),
+                "the line before the overrun is queued by the time the error arrives"
+            );
+            assert_eq!(
+                handle.lines.blocking_recv().as_deref(),
+                Some(r#"{"after":2}"#)
+            );
+            assert_eq!(handle.lines.blocking_recv(), None);
+            let _ = handle.child.wait();
+        });
     }
 
     /// A program that does not exist is a spawn error, not a panic or a
