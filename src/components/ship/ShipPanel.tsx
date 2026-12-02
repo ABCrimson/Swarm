@@ -266,8 +266,9 @@ function overflowTabStop(el: HTMLElement | null): (() => void) | undefined {
  * preview must show the real state before a retry — and, beside it when
  * there is output, Copy Git Output, which writes `output` exactly as
  * received (not the spelled text the block shows) and reads "Copied" for
- * 2 s, while a status region outside the alert says "Git Output Copied.";
- * a refused write raises an error toast instead.
+ * 2 s from the latest copy, while a status region outside the alert says
+ * "Git Output Copied." for each copy; a refused write raises an error toast
+ * instead.
  */
 function ShipErrorNotice({
   error,
@@ -283,17 +284,19 @@ function ShipErrorNotice({
   const lead =
     error?.message ?? "The Ship Failed Without Saying Why — Refresh Preflight To See What Landed.";
   const output = error?.output ?? null;
-  // When the last copy succeeded (`performance.now()`), so a second copy restarts the 2 s.
-  const [copiedAt, setCopiedAt] = useState<number | null>(null);
+  // Copies counted since the label last read Copy Git Output (`null` while it
+  // does): each copy changes it, so a second copy restarts the 2 s and keys a
+  // new status node.
+  const [copies, setCopies] = useState<number | null>(null);
   useEffect(() => {
-    if (copiedAt === null) return;
-    const timer = setTimeout(() => setCopiedAt(null), COPIED_MS);
+    if (copies === null) return;
+    const timer = setTimeout(() => setCopies(null), COPIED_MS);
     return () => clearTimeout(timer);
-  }, [copiedAt]);
+  }, [copies]);
   const copy = async (text: string): Promise<void> => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedAt(performance.now());
+      setCopies((count) => (count ?? 0) + 1);
     } catch {
       toast.error("Could Not Copy The Git Output — Select It In The Notice And Copy It.");
     }
@@ -344,10 +347,10 @@ function ShipErrorNotice({
             >
               {/* Both labels share one grid cell, so the pill keeps the wider one's width and the row never jumps; the hidden one is not part of the name. */}
               <span className="inline-grid">
-                <span className={`[grid-area:1/1] ${copiedAt === null ? "" : "invisible"}`}>
+                <span className={`[grid-area:1/1] ${copies === null ? "" : "invisible"}`}>
                   Copy Git Output
                 </span>
-                <span className={`[grid-area:1/1] ${copiedAt === null ? "invisible" : ""}`}>
+                <span className={`[grid-area:1/1] ${copies === null ? "invisible" : ""}`}>
                   Copied
                 </span>
               </span>
@@ -355,9 +358,9 @@ function ShipErrorNotice({
           )}
         </div>
       </div>
-      {/* Outside the alert, and always rendered, so the live region exists before its text changes. */}
+      {/* Outside the alert, and always rendered, so the live region exists before its text changes; each copy adds a new keyed node, which a screen reader announces even when the text is the same. */}
       <span role="status" className="sr-only">
-        {copiedAt === null ? "" : "Git Output Copied."}
+        {copies === null ? null : <span key={copies}>Git Output Copied.</span>}
       </span>
     </>
   );

@@ -301,6 +301,30 @@ describe("ShipPanel Git Output (real browser)", () => {
     expect(write).toHaveBeenCalledExactlyOnceWith(output);
   });
 
+  // A live region speaks when a node is added to it: a second copy inside the
+  // 2 s window adds a new one, so it is announced again.
+  it("announces a second copy inside the 2 s window again", async () => {
+    const notice = await failCommit(hookFailed("pre-commit: lint failed"));
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const status = notice.nextElementSibling;
+    if (!(status instanceof HTMLElement)) throw new Error("no status region after the notice");
+    expect(status).toHaveAttribute("role", "status");
+
+    await userEvent.click(page.getByRole("button", { name: "Copy Git Output", exact: true }));
+    await expect.element(status).toHaveTextContent("Git Output Copied.");
+    const added: Node[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records) added.push(...record.addedNodes);
+    });
+    observer.observe(status, { childList: true, subtree: true });
+    await userEvent.click(page.getByRole("button", { name: "Copied", exact: true }));
+
+    await expect.poll(() => added.length).toBeGreaterThan(0);
+    observer.disconnect();
+    expect(status.textContent).toBe("Git Output Copied.");
+    expect(write).toHaveBeenCalledTimes(2);
+  });
+
   it("raises an error toast when the clipboard refuses the write", async () => {
     await failCommit(hookFailed("pre-commit: lint failed"));
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(
