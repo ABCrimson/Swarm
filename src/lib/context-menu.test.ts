@@ -84,6 +84,32 @@ describe("openContextMenu", () => {
       expect(open).not.toHaveBeenCalled();
     });
 
+    it(`tells the caller once that a ${ending} cancelled the gesture`, () => {
+      const open = vi.fn();
+      const onCancel = vi.fn();
+
+      openContextMenu(true, open, { onCancel });
+      window.dispatchEvent(new Event(ending));
+      window.dispatchEvent(new Event("pointercancel"));
+      window.dispatchEvent(new Event("blur"));
+      release();
+      vi.runAllTimers();
+
+      expect(onCancel).toHaveBeenCalledOnce();
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it(`does not report a ${ending} that follows the release as a cancel`, () => {
+      const onCancel = vi.fn();
+
+      openContextMenu(true, vi.fn(), { onCancel });
+      release();
+      window.dispatchEvent(new Event(ending));
+      vi.runAllTimers();
+
+      expect(onCancel).not.toHaveBeenCalled();
+    });
+
     it(`still opens when a ${ending} follows the release`, () => {
       const open = vi.fn();
 
@@ -95,4 +121,25 @@ describe("openContextMenu", () => {
       expect(open).toHaveBeenCalledOnce();
     });
   }
+
+  // The caller's own cancel (an unmount, a newer right-click) is not news to it.
+  it("does not report the caller's own cancel", () => {
+    const onCancel = vi.fn();
+
+    const cancel = openContextMenu(true, vi.fn(), { onCancel });
+    cancel();
+    window.dispatchEvent(new Event("blur"));
+
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("never reports a cancel for an open with no button held", () => {
+    const onCancel = vi.fn();
+
+    openContextMenu(false, vi.fn(), { onCancel });
+    window.dispatchEvent(new Event("pointercancel"));
+    window.dispatchEvent(new Event("blur"));
+
+    expect(onCancel).not.toHaveBeenCalled();
+  });
 });

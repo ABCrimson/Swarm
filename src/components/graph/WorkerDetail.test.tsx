@@ -201,6 +201,38 @@ describe("WorkerDetail", () => {
     expect(screen.getByRole("region", { name: "Output" })).toHaveTextContent(/^Outputok\s*done$/);
   });
 
+  it("spells out bidi controls and zero-width characters in the output preview, keeping its lines", () => {
+    // A right-to-left override that would reorder "evil.sh" and a zero-width space that would hide.
+    const worker = createWorker({ output: "run \u202Ehs.live\u202C\nok\u200Bdone\n\tindented" });
+    seedWorker(worker);
+    render(<WorkerDetail worker={worker} />);
+
+    const shown = screen.getByRole("region", { name: "Output" }).querySelector("pre")?.textContent;
+    expect(shown).toBe(
+      `${String.raw`run \u202Ehs.live\u202C`}\n${String.raw`ok\u200Bdone`}\n\tindented`,
+    );
+  });
+
+  it("spells out a progress line's lone carriage returns in the output preview", () => {
+    const worker = createWorker({ output: "10%\r20%\r30%" });
+    seedWorker(worker);
+    render(<WorkerDetail worker={worker} />);
+
+    const shown = screen.getByRole("region", { name: "Output" }).querySelector("pre")?.textContent;
+    expect(shown).toBe(String.raw`10%\r20%\r30%`);
+  });
+
+  it("cuts the output preview on a code point before escaping it, so neither a surrogate pair nor an escape is split", () => {
+    // 2000 code units from the end of these 2001 falls between the halves
+    // of the emoji; the bidi control right after it must come out whole.
+    const worker = createWorker({ output: `\u{1F600}\u202E${"x".repeat(1998)}` });
+    seedWorker(worker);
+    render(<WorkerDetail worker={worker} />);
+
+    const shown = screen.getByRole("region", { name: "Output" }).querySelector("pre")?.textContent;
+    expect(shown).toBe(`${String.raw`\u202E`}${"x".repeat(1998)}`);
+  });
+
   // ── Worktree isolation rows ──────────────────────────────────────
 
   it("shows no Branch or Worktree row for a worker spawned without isolation", () => {

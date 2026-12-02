@@ -153,4 +153,30 @@ test.describe("swarmd --serve-ui", () => {
     await expect(refusal).toBeHidden();
     expect(new URL(page.url()).hash).toBe("");
   });
+
+  // A daemon that restarts with a new token refuses the reconnect of a tab
+  // that was working. No connect caller awaits that refusal, so the transport
+  // reports it on `swarm://refused` and the app shows the first load's toast,
+  // once; the reconnect loop stops.
+  test("a token refused on a reconnect tells the user to reopen the swarmd link", async ({
+    page,
+  }) => {
+    const daemon = await installSwarmd(page, { token: TOKEN });
+    const app = new SwarmApp(page);
+    await page.goto(`/#t=${TOKEN}`);
+    await app.waitUntilReady();
+    await expect.poll(() => daemon.accepted.length).toBe(1);
+
+    daemon.rotateToken("a-token-minted-on-restart");
+    await daemon.drop(1001, "Daemon Shutting Down.");
+
+    const refusal = page.getByText(
+      "The SWARM Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
+      { exact: true },
+    );
+    await expect(refusal).toBeVisible();
+    await expect(refusal).toHaveCount(1);
+    expect(daemon.accepted).toHaveLength(1);
+    expect(daemon.hellos.slice(1).map((hello) => hello.token)).toEqual([TOKEN]);
+  });
 });

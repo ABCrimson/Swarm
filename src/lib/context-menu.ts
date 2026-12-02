@@ -19,13 +19,20 @@
  * A gesture that ends with no `pointerup` the page sees cancels the pending
  * open: a `pointercancel` on the window (a touch pan the engine took over)
  * or the window's `blur` (a release outside it). Otherwise the next,
- * unrelated release would open the menu. A caller that unmounts first calls
- * the returned function.
+ * unrelated release would open the menu. The menu then never opens, so it
+ * never closes either, and `onCancel` is called once to say so: a caller
+ * that mounts the menu only for this request unmounts it there. A caller
+ * that unmounts first calls the returned function, which cancels without
+ * calling `onCancel`.
  *
  * With no button held (the menu key, Shift+F10, or a release-time
  * `contextmenu`), it opens at once.
  */
-export function openContextMenu(buttonHeld: boolean, open: () => void): () => void {
+export function openContextMenu(
+  buttonHeld: boolean,
+  open: () => void,
+  { onCancel }: { readonly onCancel?: () => void } = {},
+): () => void {
   if (!buttonHeld) {
     open();
     return () => {};
@@ -45,7 +52,11 @@ export function openContextMenu(buttonHeld: boolean, open: () => void): () => vo
     },
     { signal },
   );
-  window.addEventListener("pointercancel", cancel, { signal });
-  window.addEventListener("blur", cancel, { signal });
+  const gestureCancelled = (): void => {
+    cancel();
+    onCancel?.();
+  };
+  window.addEventListener("pointercancel", gestureCancelled, { signal });
+  window.addEventListener("blur", gestureCancelled, { signal });
   return cancel;
 }

@@ -142,8 +142,17 @@ describe("naming rules", () => {
       new Set(["spawn_worker"]),
     );
     expect(issues.name).toBe("Name Already In Use By Another Tool.");
-    expect([...issues.params.keys()]).toEqual(["a", "b", "c"]);
-    expect(issues.params.get("b")).toBe("Duplicate Parameter Name.");
+    // Keyed by row id, in no promised order: the unnamed row "d" has no entry.
+    expect(issues.params).toStrictEqual(
+      new Map([
+        [
+          "a",
+          "Use 1–64 Letters, Digits, Underscores, Dots Or Hyphens — The API Rejects Anything Else.",
+        ],
+        ["b", "Duplicate Parameter Name."],
+        ["c", "Duplicate Parameter Name."],
+      ]),
+    );
     expect(hasNoIssues(issues)).toBe(false);
     expect(hasNoIssues(customToolIssues(makeTool(), new Set()))).toBe(true);
   });
@@ -269,14 +278,16 @@ describe("custom tools in the shared registry pipeline", () => {
     useCustomToolsStore.setState({ customTools: [] });
   });
 
-  it("getAllAnthropicTools appends persisted custom tools after built-ins", () => {
+  it("getAllAnthropicTools offers persisted custom tools beside the built-ins", () => {
+    expect(toolRegistry.has("lookup_docs")).toBe(false);
     useCustomToolsStore.setState({ customTools: [makeTool()] });
     const tools = getAllAnthropicTools();
     expect(tools.length).toBe(toolRegistry.size + 1);
-    expect(tools.at(-1)?.name).toBe("lookup_docs");
+    expect(tools.filter((t) => t.name === "lookup_docs")).toHaveLength(1);
   });
 
   it("drops a custom tool whose name collides with a built-in", () => {
+    expect(toolRegistry.has("spawn_worker")).toBe(true);
     useCustomToolsStore.setState({ customTools: [makeTool({ name: "spawn_worker" })] });
     const tools = getAllAnthropicTools();
     expect(tools.length).toBe(toolRegistry.size);

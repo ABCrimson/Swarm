@@ -131,6 +131,22 @@ describe("#lib/lazy-store store problems", () => {
     );
   });
 
+  it("spells out invisible characters in the shell's message and file name", async () => {
+    const send = await subscribe();
+
+    send({ kind: "saveFailed", store: "settings", message: "Disk \u202EFull\u200B" });
+    send({ kind: "setAside", store: "templates", keptAs: "swarm-templates.json\u202E" });
+
+    expect(toast.error).toHaveBeenCalledWith(
+      String.raw`Could Not Save Settings: Disk \u202EFull\u200B`,
+      { id: "store-save-failed" },
+    );
+    expect(toast.error).toHaveBeenCalledWith("Saved Templates Could Not Be Read", {
+      id: "store-set-aside-templates",
+      description: String.raw`The Old File Was Kept As swarm-templates.json\u202E; New Changes Start From Empty.`,
+    });
+  });
+
   it("ignores a payload it does not recognize", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const send = await subscribe();

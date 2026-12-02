@@ -179,13 +179,28 @@ describe("FileViewer", () => {
     expect(code?.childElementCount).toBe(0);
   });
 
+  // A notice replaces the contents, so it is a live region a screen reader
+  // reads out: a status for a state of the file, an alert for a failed
+  // read. Neither role takes its accessible name from its content (ARIA:
+  // name from author), so what is announced is the text asserted here.
   it.for([
-    [{ kind: "binary" }, "Binary File — Not Shown"],
-    [{ kind: "too-large", bytes: 5 * 1024 * 1024 }, /File Too Large To Preview \(5\.0 MB/],
-    [{ kind: "error", message: "forbidden path" }, "Could Not Read This File: forbidden path"],
-  ] as const)("explains a %o preview", async ([preview, message]) => {
+    [{ kind: "binary" }, "status", "Binary File — Not Shown"],
+    [
+      { kind: "too-large", bytes: 5 * 1024 * 1024 },
+      "status",
+      /^File Too Large To Preview \(5\.0 MB; The Limit Is /,
+    ],
+    [
+      { kind: "error", message: "forbidden path" },
+      "alert",
+      "Could Not Read This File: forbidden path",
+    ],
+  ] as const)("explains a %o preview through role %s", async ([preview, role, message]) => {
     await renderPreview("/proj/file.bin", preview);
 
-    expect(screen.getByText(message)).toBeInTheDocument();
+    const notice = screen.getByRole(role);
+    expect(notice).toHaveTextContent(message);
+    expect(notice).toHaveAccessibleName("");
+    expect(screen.queryByRole(role === "alert" ? "status" : "alert")).not.toBeInTheDocument();
   });
 });

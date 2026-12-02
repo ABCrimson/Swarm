@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useEffectEvent, useId, useRef } from "react";
 import { useWorker } from "#hooks/useWorker";
 import { openContextMenu } from "#lib/context-menu";
 import { escapeForDisplay } from "#lib/display-escape";
@@ -21,7 +21,11 @@ interface GraphContextMenuProps {
   readonly openOnRelease?: boolean;
   /** Opens the worker's detail panel. */
   readonly onInspect: () => void;
-  /** Called once the menu has closed, for any reason (action, Escape, click outside, Tab). */
+  /**
+   * Called once the menu has closed, for any reason (action, Escape, click
+   * outside, Tab), or once the right-press it was to open on was cancelled
+   * before its release (`openContextMenu`'s `onCancel`), so it never opened.
+   */
   readonly onClose: () => void;
 }
 
@@ -106,13 +110,20 @@ export function GraphContextMenu({
   const { worker, pause, resume, kill } = useWorker(workerId);
   const state = worker?.state;
 
+  // The gesture's cancel reads the latest `onClose` without reopening the menu when it changes.
+  const onGestureCancel = useEffectEvent(() => onClose());
+
   useEffect(() => {
     const popover = popoverRef.current;
     if (!popover) return undefined;
-    const cancelOpen = openContextMenu(openOnRelease, () => {
-      popover.showPopover();
-      popover.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    });
+    const cancelOpen = openContextMenu(
+      openOnRelease,
+      () => {
+        popover.showPopover();
+        popover.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+      },
+      { onCancel: () => onGestureCancel() },
+    );
     return () => {
       cancelOpen();
       if (popover.matches(":popover-open")) popover.hidePopover();

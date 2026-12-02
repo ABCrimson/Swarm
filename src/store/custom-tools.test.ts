@@ -2,7 +2,7 @@
 // store must never lose a saved tool the current builder would reject a
 // parameter of, because every later save rewrites the whole list.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { CustomToolDef } from "#lib/custom-tools";
 import { settingsStore } from "#lib/lazy-store";
 import { getAllAnthropicTools } from "#lib/tools";
@@ -42,12 +42,18 @@ vi.mock("#lib/lazy-store", () => ({
 }));
 
 describe("custom tools store", () => {
-  beforeEach(async () => {
+  /** What hydration loaded at import, before any test changed the store. */
+  let hydratedTools: readonly CustomToolDef[] = [];
+
+  beforeAll(async () => {
     await customToolsReady();
+    hydratedTools = useCustomToolsStore.getState().customTools;
   });
 
   it("keeps a legacy tool with an invalid parameter name through hydration and later saves", async () => {
-    expect(useCustomToolsStore.getState().customTools).toEqual([legacy]);
+    expect(hydratedTools).toEqual([legacy]);
+    // The save starts from the hydrated list, whatever another test left in the store.
+    useCustomToolsStore.setState({ customTools: hydratedTools });
 
     const added: CustomToolDef = {
       id: "new",

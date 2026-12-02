@@ -124,11 +124,14 @@ export class FakeSwarmd {
   /** The last seq issued, heartbeats included. */
   private seq: number;
   private readonly script: SwarmdScript;
+  /** The token a `hello` must carry: the script's, until {@link rotateToken}. */
+  private token: string;
   /** The `system_metrics` heartbeat, running from the first accepted socket until {@link stop}. */
   private heartbeat: ReturnType<typeof setInterval> | null = null;
 
   constructor(script: SwarmdScript) {
     this.script = script;
+    this.token = script.token;
     this.log = [...(script.log ?? [])];
     this.seq = this.log.at(-1)?.seq ?? 0;
   }
@@ -180,6 +183,16 @@ export class FakeSwarmd {
     await conn.route.close({ code, reason });
   }
 
+  /**
+   * The daemon restarted with a new token (its `daemon-token` file was
+   * deleted, so it minted another): every later `hello` must carry `token`,
+   * and any other is closed with 4401. Sockets already open stay open until
+   * {@link drop}.
+   */
+  rotateToken(token: string): void {
+    this.token = token;
+  }
+
   /** The `WebSocketRoute` handler: one call per socket the page opens. */
   accept(route: WebSocketRoute): void {
     let conn: Connection | null = null;
@@ -190,7 +203,7 @@ export class FakeSwarmd {
         // The first data frame must be `hello` (`read_hello`).
         if (frame.frame !== "hello") throw new Error(`expected hello, got ${frame.frame}`);
         this.hellos.push(frame);
-        if (frame.token !== this.script.token) {
+        if (frame.token !== this.token) {
           void route.close({ code: CLOSE_UNAUTHORIZED, reason: "Unauthorized." });
           return;
         }
