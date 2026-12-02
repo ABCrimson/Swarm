@@ -276,9 +276,21 @@ describe("house scrollbar", () => {
     return found;
   }
 
-  it("makes every element's scrollbar thin", () => {
-    expect(getComputedStyle(probe("div")).scrollbarWidth).toBe("thin");
-    expect(getComputedStyle(probe("pre", "scroll-area")).scrollbarWidth).toBe("thin");
+  it("makes every element's scrollbar thin where scrollbar-color exists, and draws the 6 px fallback track where it does not", () => {
+    if (CSS.supports("scrollbar-color", "red transparent")) {
+      expect(getComputedStyle(probe("div")).scrollbarWidth).toBe("thin");
+      expect(getComputedStyle(probe("pre", "scroll-area")).scrollbarWidth).toBe("thin");
+      return;
+    }
+    // In WebKit a non-auto scrollbar-width switches ::-webkit-scrollbar off,
+    // so the fallback is proven by the track it reserves, not its rule text.
+    const el = document.createElement("div");
+    el.style.cssText = "inline-size: 200px; block-size: 100px; overflow: scroll";
+    const content = document.createElement("div");
+    content.style.cssText = "inline-size: 400px; block-size: 400px";
+    el.append(content);
+    mountHost().append(el);
+    expect(el.offsetWidth - el.clientWidth).toBe(6);
   });
 
   it("colours the thumb with the form-control boundary token where scrollbar-color exists", () => {

@@ -134,16 +134,18 @@
     outline-offset: 2px;
   }
 
-  /* Every scroller draws the thin house scrollbar. `scrollbar-color` inherits, so it is set once on html; `scrollbar-width` does not, so every element takes it. The thumb is the form-control boundary token (3:1 or more on void through surface-3). Chromium and Edge draw it as a 10 px bar and have no author hover colour. */
+  /* Every scroller draws the thin house scrollbar. `scrollbar-color` inherits, so it is set once on html; `scrollbar-width` does not, so every element takes it where `scrollbar-color` exists. The thumb is the form-control boundary token (3:1 or more on void through surface-3). Chromium and Edge draw it as a 10 px bar and have no author hover colour. */
   html {
     scrollbar-color: var(--color-border-control) transparent;
   }
 
-  * {
-    scrollbar-width: thin;
+  @supports (scrollbar-color: auto) {
+    * {
+      scrollbar-width: thin;
+    }
   }
 
-  /* WebKit (WKWebView/WebKitGTK) fallback: scrollbar-color needs WebKit 26.2 and the floor is 18.4, so these stay. Chromium ignores them once the standard properties are set. Headless WebKit on Windows draws no scrollbars, so this side is unmeasured; Playwright's WebKit 27.2 there supports `scrollbar-width` and not `scrollbar-color` (CSS.supports). */
+  /* WebKit (WKWebView/WebKitGTK) fallback: scrollbar-color needs WebKit 26.2 and the floor is 18.4, so these stay. Chromium ignores them once the standard properties are set. In WebKit a non-auto `scrollbar-width` turns `::-webkit-scrollbar` off, so thin is set only where `scrollbar-color` exists; Playwright's WebKit 27.2, which has `scrollbar-width` and not `scrollbar-color`, draws the 6 px fallback. */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
