@@ -485,6 +485,9 @@ store's bound (settings and templates: 32 MiB per entry, 64 MiB per file; snapsh
 session, 1 GiB per file), with a typed `StoreError` whose message says what to delete. Only growth is
 refused, so a file already over keeps its reads, deletes and same-size replacements. The bounds keep
 the file parseable at launch; they are no defence against a compromised page, which holds `write_file`.
+A file that does not parse on its first open is moved aside to `<name>.corrupt-<unix ms>` before the
+store opens empty, a file that cannot be read is not opened at all, and that or a failed debounced
+write reaches the user as one toast through the shell's `swarm://store-problem` event.
 A refused snapshot is not saved, and no snapshot is deleted to make room: an automatic one shows a
 toast, and new snapshots stay refused until sessions, and with them their snapshots, are deleted.
 

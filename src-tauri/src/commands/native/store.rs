@@ -28,6 +28,11 @@
 //! pending and closes the stores before the plugin's own exit save, which
 //! then finds none to write.
 //!
+//! The plugin opens a file it cannot parse as empty, and the next write
+//! would replace it, so [`open`] moves such a file aside first. That, and a
+//! scheduled write that fails, reaches the webview as a [`StoreProblem`]
+//! on [`STORE_PROBLEM_EVENT`].
+//!
 //! Each file and each of its entries is bounded ([`StoreFile::limits`]),
 //! and only growth past a bound is refused. The bounds keep each file small
 //! enough for the next launch to read and parse whole, and stop a runaway
@@ -35,24 +40,25 @@
 //! page, which holds the fs plugin's `write_file`. A refusal reaches the
 //! webview as a [`StoreError`] with a typed `kind`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::de::IgnoredAny;
 use serde::ser::{SerializeMap, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::plugin::{Builder, TauriPlugin};
-use tauri::{AppHandle, RunEvent};
+use tauri::{AppHandle, Emitter as _, RunEvent};
 use tauri_plugin_store::{Store, StoreBuilder, StoreExt, resolve_store_path};
 
 /// The files the webview persists, by the name the `store_*` commands
 /// take (`"settings"`, `"snapshots"`, `"templates"`). Any other name,
 /// a path included, fails argument deserialization before a command runs.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum StoreFile {
     /// `swarm-settings.json`: persisted UI preferences and custom tools.
@@ -202,6 +208,40 @@ static WRITES: parking_lot::Mutex<BTreeMap<PathBuf, usize>> =
 /// auto-save default.
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(100);
 
+/// The Tauri event that tells the webview about a [`StoreProblem`].
+/// `#lib/lazy-store` listens before it sends its first command, so it
+/// sees every one, the problems found while opening a file included.
+pub const STORE_PROBLEM_EVENT: &str = "swarm://store-problem";
+
+/// Something about a store file the user should know, sent as
+/// `{ "kind": "setAside", "store": "settings", "keptAs": "…" }` or
+/// `{ "kind": "saveFailed", "store": "settings", "message": "…" }`.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum StoreProblem {
+    /// The file did not parse; it was renamed to `kept_as` (a name in the
+    /// same directory) and the store opened empty.
+    SetAside { store: StoreFile, kept_as: String },
+    /// A scheduled write failed; the change stays in memory, and the next
+    /// change or the exit flush tries again.
+    SaveFailed { store: StoreFile, message: String },
+}
+
+/// Sends `problem` to the webview.
+fn report<R: tauri::Runtime>(app: &AppHandle<R>, problem: &StoreProblem) {
+    if let Err(error) = app.emit(STORE_PROBLEM_EVENT, problem) {
+        tracing::warn!(%error, "reporting a store problem failed");
+    }
+}
+
+/// Held across the first open of a store file, so the file is checked
+/// (and moved aside) once.
+static OPENING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
 /// Where each store file's writes stand, by its resolved path.
 static CHANGES: parking_lot::Mutex<BTreeMap<PathBuf, Changes>> =
     parking_lot::Mutex::new(BTreeMap::new());
@@ -277,7 +317,7 @@ pub async fn store_set<R: tauri::Runtime>(
             )?;
             file.set(key, value);
         }
-        schedule_save(file, path);
+        schedule_save(app, store, file, path);
         Ok(())
     })
     .await
@@ -314,7 +354,7 @@ pub async fn store_delete<R: tauri::Runtime>(
             deleted
         };
         if deleted {
-            schedule_save(file, path);
+            schedule_save(app, store, file, path);
         }
         Ok(deleted)
     })
@@ -367,17 +407,76 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// The plugin's store for `file`, loaded from disk on first use, with its
-/// resolved path. A file that does not parse opens empty, as it did
-/// through the plugin's `load`.
+/// resolved path. Before that first load, a file that does not parse is
+/// moved aside ([`set_aside_if_malformed`]).
 fn open<R: tauri::Runtime>(
     app: &AppHandle<R>,
     file: StoreFile,
 ) -> Result<(Arc<Store<R>>, PathBuf), StoreError> {
-    let opened = resolve_store_path(app, file.file_name()).and_then(|path| {
-        let store = StoreBuilder::new(app, &path).disable_auto_save().build()?;
-        Ok((store, path))
-    });
-    opened.map_err(|error| StoreError::io("opening a store", error))
+    let path = resolve_store_path(app, file.file_name())
+        .map_err(|error| StoreError::io("opening a store", error))?;
+    if let Some(store) = app.get_store(file.file_name()) {
+        return Ok((store, path));
+    }
+    let _opening = OPENING.lock();
+    if app.get_store(file.file_name()).is_none() {
+        set_aside_if_malformed(app, file, &path)
+            .map_err(|error| StoreError::io("reading a store", error))?;
+    }
+    let store = StoreBuilder::new(app, &path)
+        .disable_auto_save()
+        .build()
+        .map_err(|error| StoreError::io("opening a store", error))?;
+    Ok((store, path))
+}
+
+/// Moves the file at `path` to `<name>.corrupt-<unix ms>` when it is not a
+/// JSON object, keeping its bytes, and reports where it went. The plugin
+/// would open it empty and the next write would replace it. A missing,
+/// empty or whitespace-only file holds nothing to lose and stays. This
+/// reads the file once more than the plugin's load does, on its first
+/// open only.
+///
+/// # Errors
+///
+/// The file exists but cannot be read (permissions, a Windows sharing
+/// violation while another program holds it) or moved aside. The store is
+/// then not opened, so no write can replace the file, and the next command
+/// tries again.
+fn set_aside_if_malformed<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    file: StoreFile,
+    path: &Path,
+) -> io::Result<()> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if bytes.trim_ascii().is_empty()
+        || serde_json::from_slice::<HashMap<String, IgnoredAny>>(&bytes).is_ok()
+    {
+        return Ok(());
+    }
+    let aside = path.with_added_extension(format!("corrupt-{}", swarm_core::clock::unix_millis()));
+    fs::rename(path, &aside)?;
+    tracing::warn!(
+        path = %path.display(),
+        kept_as = %aside.display(),
+        "a store file did not parse and was set aside"
+    );
+    let kept_as = aside
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    report(
+        app,
+        &StoreProblem::SetAside {
+            store: file,
+            kept_as,
+        },
+    );
+    Ok(())
 }
 
 /// Numbers a change or save of the file at `path`, superseding every save
@@ -391,21 +490,36 @@ fn next_change(path: &Path) -> u64 {
 
 /// Writes `store` once [`SAVE_DEBOUNCE`] has passed with no later change or
 /// save of `path`. The timer is a Tokio task; the write runs on a blocking
-/// thread. A failed write is logged, and the next change or the exit flush
+/// thread. A failed write is logged and reported to the webview
+/// ([`StoreProblem::SaveFailed`]), and the next change or the exit flush
 /// tries again.
-fn schedule_save<R: tauri::Runtime>(store: Arc<Store<R>>, path: PathBuf) {
+fn schedule_save<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    file: StoreFile,
+    store: Arc<Store<R>>,
+    path: PathBuf,
+) {
     let change = next_change(&path);
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(SAVE_DEBOUNCE).await;
         if CHANGES.lock().get(&path).map(|file| file.latest) != Some(change) {
             return;
         }
-        match tauri::async_runtime::spawn_blocking(move || save(&store, &path, Some(change))).await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::warn!(%error, "saving a store failed"),
-            Err(error) => tracing::warn!(%error, "the store save task failed"),
-        }
+        let saved =
+            tauri::async_runtime::spawn_blocking(move || save(&store, &path, Some(change))).await;
+        let message = match saved {
+            Ok(Ok(())) => return,
+            Ok(Err(error)) => error.to_string(),
+            Err(error) => error.to_string(),
+        };
+        tracing::warn!(%message, file = file.file_name(), "saving a store failed");
+        report(
+            &app,
+            &StoreProblem::SaveFailed {
+                store: file,
+                message,
+            },
+        );
     });
 }
 
@@ -1229,29 +1343,52 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), written);
     }
 
-    /// A write that fails (here the file's path is a directory) leaves the
-    /// change in memory, and the next change writes both.
+    /// The store problems the shell reports to the webview, as JSON.
+    fn problems(app: &tauri::App<MockRuntime>) -> Arc<parking_lot::Mutex<Vec<Value>>> {
+        use tauri::Listener as _;
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        app.listen(STORE_PROBLEM_EVENT, move |event| {
+            sink.lock()
+                .push(serde_json::from_str(event.payload()).unwrap());
+        });
+        seen
+    }
+
+    /// A scheduled write that fails (here the temp file's path is a
+    /// directory) is reported to the webview, leaves the change in memory
+    /// and no temp file, and the next change writes both.
     #[test]
-    fn a_failed_write_is_retried_by_the_next_change() {
+    fn a_failed_write_is_reported_and_retried_by_the_next_change() {
         let harness = Harness::new("retry");
+        let seen = problems(&harness.app);
         let path = harness.path(StoreFile::Settings);
-        std::fs::create_dir(&path).unwrap();
+        let tmp = path.with_added_extension("tmp");
+        std::fs::create_dir(&tmp).unwrap();
         harness
             .invoke(
                 "store_set",
                 json!({ "store": "settings", "key": "a", "value": 1 }),
             )
             .unwrap();
+        wait_for("the failure was not reported", || !seen.lock().is_empty());
+        let reported = seen.lock()[0].clone();
+        assert_eq!(
+            (&reported["kind"], &reported["store"]),
+            (&json!("saveFailed"), &json!("settings"))
+        );
+        assert!(
+            reported["message"]
+                .as_str()
+                .is_some_and(|message| !message.is_empty())
+        );
+        assert!(!path.exists());
         assert!(
             harness
                 .invoke("store_save", json!({ "store": "settings" }))
                 .is_err_and(|error| error["kind"] == json!("io"))
         );
-        assert!(
-            !path.with_added_extension("tmp").exists(),
-            "the temp file was left"
-        );
-        std::fs::remove_dir(&path).unwrap();
+        std::fs::remove_dir(&tmp).unwrap();
         harness
             .invoke(
                 "store_set",
@@ -1263,6 +1400,74 @@ mod tests {
             read_file(&path),
             HashMap::from([("a".to_owned(), json!(1)), ("b".to_owned(), json!(2))])
         );
+        assert!(!tmp.exists(), "the temp file was left");
+    }
+
+    /// A file that does not parse (cut off mid-write by an older build, or
+    /// edited by hand) is moved aside with its bytes before the store opens
+    /// empty, so the next write cannot destroy it, and the webview is told
+    /// once where it went.
+    #[test]
+    fn a_malformed_file_is_set_aside_and_reported() {
+        let harness = Harness::new("malformed");
+        let seen = problems(&harness.app);
+        let path = harness.path(StoreFile::Settings);
+        std::fs::write(&path, b"{\"a\": ").unwrap();
+        harness
+            .invoke(
+                "store_set",
+                json!({ "store": "settings", "key": "k", "value": 1 }),
+            )
+            .unwrap();
+        harness
+            .invoke("store_save", json!({ "store": "settings" }))
+            .unwrap();
+
+        let aside: Vec<_> = std::fs::read_dir(&*harness.data_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("swarm-settings.json.corrupt-"))
+            .collect();
+        let [kept_as] = aside.as_slice() else {
+            panic!("set aside: {aside:?}");
+        };
+        assert_eq!(
+            std::fs::read(harness.data_dir.join(kept_as)).unwrap(),
+            b"{\"a\": "
+        );
+        assert_eq!(
+            read_file(&path),
+            HashMap::from([("k".to_owned(), json!(1))])
+        );
+        assert_eq!(
+            *seen.lock(),
+            [json!({ "kind": "setAside", "store": "settings", "keptAs": kept_as })]
+        );
+    }
+
+    /// A missing or empty file holds nothing to lose: it opens empty with
+    /// nothing set aside; a file that exists but cannot be read (here a
+    /// directory) is not opened at all, so no write can replace it.
+    #[test]
+    fn only_a_malformed_file_is_set_aside() {
+        let harness = Harness::new("aside-only");
+        let seen = problems(&harness.app);
+        std::fs::write(harness.path(StoreFile::Templates), b" \n").unwrap();
+        std::fs::create_dir(harness.path(StoreFile::Settings)).unwrap();
+        for store in ["snapshots", "templates"] {
+            assert_eq!(
+                harness.invoke("store_entries", json!({ "store": store })),
+                Ok(json!([]))
+            );
+        }
+        assert!(
+            harness
+                .invoke("store_entries", json!({ "store": "settings" }))
+                .is_err_and(|error| error["kind"] == json!("io"))
+        );
+        assert!(harness.path(StoreFile::Settings).is_dir());
+        assert_eq!(std::fs::read_dir(&*harness.data_dir).unwrap().count(), 2);
+        assert!(seen.lock().is_empty());
     }
 
     /// A write replaces the file through a sibling temp file, which it

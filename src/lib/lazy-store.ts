@@ -1,5 +1,6 @@
+import { toast } from "sonner";
 import * as z from "zod";
-import { invoke, isTauri } from "#lib/tauri";
+import { invoke, isTauri, listen } from "#lib/tauri";
 
 // The webview's three store files, one handle per file. Each method is
 // one desktop-shell command (`store_get`, `store_set`, `store_delete`,
@@ -9,7 +10,9 @@ import { invoke, isTauri } from "#lib/tauri";
 // in the app data directory with tauri-plugin-store, lazily on first use,
 // and the webview holds no `plugin:store` permission at all. The shell
 // writes a file atomically 100 ms after its last change, on a blocking
-// thread, and at exit when a change is still pending.
+// thread, and at exit when a change is still pending. A file that does not
+// parse is moved aside before it opens empty, and that or a failed write
+// reaches the user as one toast (`swarm://store-problem`).
 //
 // `swarm-config.json` belongs to the Rust side (`read_config` /
 // `write_config`) and is not a store: no command reaches it.
@@ -21,8 +24,60 @@ import { invoke, isTauri } from "#lib/tauri";
 // anything: `#lib/tauri`'s `invoke` alone would resolve `undefined` in a
 // browser preview, and send the command to swarmd on a served page.
 
+const StoreNameSchema = z.enum(["settings", "snapshots", "templates"]);
+
 /** A store file, by the name the `store_*` commands take. */
-export type StoreName = "settings" | "snapshots" | "templates";
+export type StoreName = z.infer<typeof StoreNameSchema>;
+
+/** What each file holds, as the user knows it. */
+const STORE_LABELS: Readonly<Record<StoreName, string>> = {
+  settings: "Settings",
+  snapshots: "Snapshots",
+  templates: "Templates",
+};
+
+/** The shell's `STORE_PROBLEM_EVENT` and its `StoreProblem` payload (`store.rs`). */
+const STORE_PROBLEM_EVENT = "swarm://store-problem";
+const StoreProblemSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("setAside"), store: StoreNameSchema, keptAs: z.string() }),
+  z.object({ kind: z.literal("saveFailed"), store: StoreNameSchema, message: z.string() }),
+]);
+
+/** Shows the user one toast for a store problem the shell reports. */
+function reportStoreProblem(payload: unknown): void {
+  const parsed = StoreProblemSchema.safeParse(payload);
+  if (!parsed.success) {
+    console.warn("[lazy-store] Unrecognized store problem:", payload);
+    return;
+  }
+  const problem = parsed.data;
+  const label = STORE_LABELS[problem.store];
+  if (problem.kind === "setAside") {
+    toast.error(`Saved ${label} Could Not Be Read`, {
+      id: `store-set-aside-${problem.store}`,
+      description: `The Old File Was Kept As ${problem.keptAs}; New Changes Start From Empty.`,
+    });
+  } else {
+    toast.error(`Could Not Save ${label}: ${problem.message}`, { id: "store-save-failed" });
+  }
+}
+
+let problemListener: Promise<void> | undefined;
+
+/**
+ * Subscribes to the shell's store problems once, and resolves once the
+ * subscription stands: the first command can open a file, and a problem
+ * found then is sent at once.
+ */
+function listenForStoreProblems(): Promise<void> {
+  problemListener ??= listen<unknown>(STORE_PROBLEM_EVENT, reportStoreProblem).then(
+    () => {},
+    (err: unknown) => {
+      console.warn("[lazy-store] Could not listen for store problems:", err);
+    },
+  );
+  return problemListener;
+}
 
 /** The shell's `StoreError` (`store.rs`): `{ kind, message }`. */
 const StoreErrorSchema = z.object({
@@ -54,6 +109,7 @@ export class StoreError extends Error {
  */
 async function storeCommand<T>(command: string, args: Record<string, unknown>): Promise<T> {
   if (!isTauri()) throw new Error("Local Stores Need The Desktop App");
+  await listenForStoreProblems();
   try {
     return await invoke<T>(command, args);
   } catch (err) {
