@@ -15,12 +15,16 @@
 //!   separator (`%2f`, `%5c`) that would smuggle one past that check, or with
 //!   a `~` or `:` (an 8.3 short name or an NTFS stream on Windows), is a 404.
 //! - A body is compressed on the fly with the coding tower-http's negotiation
-//!   picks: the one the request's `Accept-Encoding` lists at the highest
-//!   q-value, zstd or gzip. A request that lists neither, or ranks identity
-//!   higher (or sends no `Accept-Encoding`), gets the body as it is, and the
-//!   default predicate skips bodies under 32 bytes, images other than SVG and
-//!   event streams. The layer sits inside the security headers, which stay on
-//!   every response.
+//!   picks: of zstd and gzip, the one `Accept-Encoding` gives the highest
+//!   q-value, a `*` entry counting for every coding it does not name. A
+//!   request with no `Accept-Encoding`, or whose best acceptable coding is
+//!   identity or one this build lacks (`br`), gets the body as it is; one
+//!   that refuses identity (`identity;q=0`, `*;q=0`) and accepts neither
+//!   coding gets a 406 with the plain body. The default predicate skips
+//!   bodies under 32 bytes, images other than SVG and event streams. The
+//!   layer sits inside the security headers, which stay on every response.
+//! - Every `ETag` is weak (see `weaken_etag`): one file's codings share it,
+//!   and `If-None-Match` revalidation still gets a 304.
 //! - Every response carries [`CSP`] and the other headers in
 //!   [`SECURITY_HEADERS`].
 //!
@@ -131,6 +135,7 @@ pub fn router(dir: &Path) -> Router<AppState> {
         .nest_service("/assets", assets)
         .fallback_service(pages)
         .layer(CompressionLayer::new())
+        .layer(middleware::map_response(weaken_etag))
         .layer(middleware::from_fn(deny_hidden))
         .layer(SetMultipleResponseHeadersLayer::<Response<Body>>::overriding(headers))
 }
@@ -146,6 +151,25 @@ fn asset_cache_control<B>(response: &Response<B>) -> Option<HeaderValue> {
             NO_STORE
         },
     )
+}
+
+/// Marks `ServeDir`'s `ETag` weak. It derives a strong tag from the file's
+/// mtime and size, and the compression layer leaves it as it is, so the
+/// zstd, gzip and identity bodies of one file would share one strong
+/// validator, which RFC 9110 §8.8.3 forbids. Every response, a `304`
+/// included, carries the weak tag, so a revalidated cache entry keeps the
+/// tag it was stored with; `If-None-Match` compares weakly, so the `304`
+/// still comes, and a client never puts a weak tag in `If-Range`.
+async fn weaken_etag(mut response: Response<Body>) -> Response<Body> {
+    let weak = response
+        .headers()
+        .get(header::ETAG)
+        .filter(|tag| !tag.as_bytes().starts_with(b"W/"))
+        .and_then(|tag| HeaderValue::from_bytes(&[b"W/", tag.as_bytes()].concat()).ok());
+    if let Some(weak) = weak {
+        response.headers_mut().insert(header::ETAG, weak);
+    }
+    response
 }
 
 /// 404s any path with a hidden segment, percent-encoded or not, and any
