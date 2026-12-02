@@ -22,7 +22,16 @@ describe("parseContent", () => {
       { type: "inline_code", content: "pnpm test", language: undefined },
       { type: "text", content: ":\r\n", language: undefined },
       { type: "code_block", content: "const a = 1;", language: "ts" },
-      { type: "text", content: "\r\nDone.", language: undefined },
+      { type: "text", content: "Done.", language: undefined },
+    ]);
+  });
+
+  it("takes the line break that ends a closing fence, so a block sits evenly between two paragraphs", () => {
+    const raw = "Before.\n\n```\nx\n```\n\nAfter.";
+    expect(parseContent(raw).map(({ type, content }) => ({ type, content }))).toEqual([
+      { type: "text", content: "Before.\n\n" },
+      { type: "code_block", content: "x" },
+      { type: "text", content: "\nAfter." },
     ]);
   });
 

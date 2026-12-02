@@ -168,9 +168,13 @@ interface ParsedSegment {
 /**
  * A fenced code block: any info string (` ```ts title=x `, ` ```c++ `),
  * LF or CRLF, and — while a reply is still streaming — an unclosed
- * trailing fence, which renders as code instead of raw backticks.
+ * trailing fence, which renders as code instead of raw backticks. The match
+ * takes the line break that ends the closing fence: the prose before a block
+ * ends in a line break that draws no line, so the prose after it starts
+ * without one, and a block between two blank lines has one blank line's gap
+ * on each side.
  */
-const CODE_FENCE = /```([^\n`]*)\r?\n([\s\S]*?)(?:```|$)/g;
+const CODE_FENCE = /```([^\n`]*)\r?\n([\s\S]*?)(?:```\r?\n?|$)/g;
 const INLINE_CODE = /`([^`\n]+)`/g;
 
 function parseInlineCode(text: string, baseOffset: number): ParsedSegment[] {
