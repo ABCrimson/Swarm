@@ -33,16 +33,17 @@ minimumReleaseAgeExclude:
   - "react-dom@19.3.0-canary-f732f2ad-20261201"
   - "react-is@19.3.0-canary-f732f2ad-20261201"
   - "scheduler@0.28.0-canary-f732f2ad-20261201"
-  - "typescript@7.1.0-dev.20261201.1"
-  - "@typescript/typescript-darwin-arm64@7.1.0-dev.20261201.1"
-  - "@typescript/typescript-darwin-x64@7.1.0-dev.20261201.1"
-  - "@typescript/typescript-linux-arm64@7.1.0-dev.20261201.1"
-  - "@typescript/typescript-linux-arm@7.1.0-dev.20261201.1"
-  - "@typescript/typescript-linux-x64@7.1.0-dev.20261201.1"
-  - "@typescript/typescript-win32-arm64@7.1.0-dev.20261201.1"
-  - "@typescript/typescript-win32-x64@7.1.0-dev.20261201.1"
+  - "typescript@7.1.0-dev.20261202.1"
+  - "@typescript/typescript-darwin-arm64@7.1.0-dev.20261202.1"
+  - "@typescript/typescript-darwin-x64@7.1.0-dev.20261202.1"
+  - "@typescript/typescript-linux-arm64@7.1.0-dev.20261202.1"
+  - "@typescript/typescript-linux-arm@7.1.0-dev.20261202.1"
+  - "@typescript/typescript-linux-x64@7.1.0-dev.20261202.1"
+  - "@typescript/typescript-win32-arm64@7.1.0-dev.20261202.1"
+  - "@typescript/typescript-win32-x64@7.1.0-dev.20261202.1"
   - "vite@8.4.1"
   - "@testing-library/user-event@14.6.14"
+  - "@vitejs/plugin-react@6.3.1"
   - "@playwright/test@1.66.0-alpha-2026-12-02"
   - "playwright-core@1.66.0-alpha-2026-12-02"
   - "playwright@1.66.0-alpha-2026-12-02"
@@ -58,7 +59,7 @@ overrides:
   "@oxc-transform-react/binding-wasm32-wasip1>@emnapi/core": 2.0.0-beta.3
   "@oxc-transform-react/binding-wasm32-wasip1>@emnapi/runtime": 2.0.0-beta.3
 
-# @vitejs/plugin-react 6.3.0 still caps its optional oxc-transform-react peer at <0.157.0
+# @vitejs/plugin-react 6.3.1 still caps its optional oxc-transform-react peer at <0.157.0
 # (vitejs/vite-plugin-react#1540: an upper bound on a 0.x series, not a known break).
 # oxc-transform-react 0.158.0 is installed, and the full gate including both
 # check:compiler runs is green on it. Drop this once plugin-react widens the range.

@@ -207,7 +207,7 @@ The commands a change must pass are listed in [AGENTS.md](AGENTS.md#gates), the 
 | Rust toolchain | nightly-2026-12-02 (rustc 1.102.0-nightly; `rust-version` 1.101, edition 2024) | `rust-toolchain.toml`, `Cargo.toml` |
 | Tauri | 3.0.0-alpha.6 (`tauri`, `tauri-runtime-wry`) | `Cargo.toml` |
 | React | 19.3.0-canary-f732f2ad-20261201 | `package.json` |
-| TypeScript | 7.1.0-dev.20261201.1 | `package.json` |
+| TypeScript | 7.1.0-dev.20261202.1 | `package.json` |
 | Vite | 8.4.1 | `package.json` |
 | Biome | 2.6.9 | `package.json` |
 | Vitest | 5.2.0-beta.1 | `package.json` |
