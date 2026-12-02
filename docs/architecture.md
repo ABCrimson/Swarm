@@ -510,8 +510,9 @@ over its whole process tree.
 `PtySpawn`, `Ipc`, `Ai`, `Io`, `PermissionDenied`, `RegistryFull`, `Serialization`, `SessionNotFound`,
 `ChannelClosed`, `EventLog`, `QueueFull`, `Config`, `Git`, `GitTimeout`, `AgentSessionBusy`,
 `LineTooLong`. Registry handlers return `Result<Value, Value>`; the error value is usually a string.
-The ship commands are the documented exception: they reject with a `ShipError` object
-([ADR-0010](adr/0010-typed-ship-errors.md)), and the frontend wraps it in `ShipCommandError`. Both
+The ship commands reject with a `ShipError` object ([ADR-0010](adr/0010-typed-ship-errors.md)),
+which the frontend wraps in `ShipCommandError`, and `agent_spawn` with `{ workerId, message }` once
+its arguments parse; the desktop-only `store_*` commands reject with a `StoreError` object. Both
 shells return the registry's value untouched, so desktop and daemon report identical errors.
 
 ---
