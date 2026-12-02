@@ -63,7 +63,7 @@ Run it directly to confirm it works before installing a service:
 swarmd                      # binds 127.0.0.1:8787 by default
 ```
 
-On Linux and macOS it raises its own soft open-file limit to 4096 at startup, as far as the hard limit allows (a macOS shell starts at 256), and logs a warning when the result is still below the 816 descriptors its connection limits and workers need; if you see it, start `swarmd` where the hard limit (`ulimit -Hn`) is higher.
+On Linux and macOS it raises its own soft open-file limit to 1024 at startup, as far as the hard limit allows (a macOS shell starts at 256; Linux already starts at 1024), and logs a warning when the result is still below the 816 descriptors its connection limits and workers need; if you see it, start `swarmd` where the hard limit (`ulimit -Hn`) is higher. Every process `swarmd` starts (agent CLIs, git, hooks, the shells in terminal panes) inherits that limit; 1024 is `FD_SETSIZE`, so a child that uses `select()` never gets a descriptor it cannot watch.
 
 On startup, **when stdout is a terminal**, it prints the connect URL, with the token in the URL **fragment** (never sent to the server, never logged by an intermediary):
 
@@ -150,7 +150,7 @@ cd crates/swarmd/service
 ./install.sh
 ```
 
-This installs the binary, fills the absolute binary path, log directory and your `PATH` into `dev.crimson.swarmd.plist`, writes it to `~/Library/LaunchAgents/`, and `launchctl bootstrap`s it into your `gui/<uid>` domain. It is a **LaunchAgent** (per user), not a LaunchDaemon. launchd restarts it after a crash but not after a clean exit (`KeepAlive` / `SuccessfulExit` false), spaces retries a minute apart (`ThrottleInterval` 60), allows 180 s between `SIGTERM` and `SIGKILL` (`ExitTimeOut`), and sets the soft descriptor limit to 4096 (`SoftResourceLimits`; launchd's default is 256), the value `swarmd` would raise it to itself, which the 512 HTTP connection slots need. Logs go to `~/Library/Logs/swarmd/swarmd.log`, a directory at mode `0700` -- never `/tmp`.
+This installs the binary, fills the absolute binary path, log directory and your `PATH` into `dev.crimson.swarmd.plist`, writes it to `~/Library/LaunchAgents/`, and `launchctl bootstrap`s it into your `gui/<uid>` domain. It is a **LaunchAgent** (per user), not a LaunchDaemon. launchd restarts it after a crash but not after a clean exit (`KeepAlive` / `SuccessfulExit` false), spaces retries a minute apart (`ThrottleInterval` 60), allows 180 s between `SIGTERM` and `SIGKILL` (`ExitTimeOut`), and sets the soft descriptor limit to 1024 (`SoftResourceLimits`; launchd's default is 256), the value `swarmd` would raise it to itself, which covers the 816 descriptors the 512 HTTP connection slots, the WebSocket pools and the workers need. Logs go to `~/Library/Logs/swarmd/swarmd.log`, a directory at mode `0700` -- never `/tmp`.
 
 ### Windows (Scheduled Task)
 

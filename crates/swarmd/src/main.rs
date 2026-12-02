@@ -171,9 +171,14 @@ fn run(args: ServeArgs) -> Result<(), Fatal> {
 
 /// The soft open-file limit `swarmd` raises itself to on Unix: macOS gives
 /// a shell 256, below the client sockets `limits` allow, and the launchd
-/// agent's `SoftResourceLimits` covers only a daemon it starts.
+/// agent's `SoftResourceLimits` covers only a daemon it starts. It is
+/// `FD_SETSIZE`, which covers those sockets plus [`OPEN_FILE_HEADROOM`]
+/// (816 at the defaults), because every child (agent CLIs, git, hooks, the
+/// shells in terminal panes) inherits it: a child that uses `select()` then
+/// never sees a descriptor past 1023. On Linux, whose default soft limit is
+/// already 1024, the raise does nothing.
 #[cfg(unix)]
-const OPEN_FILE_TARGET: u64 = 4096;
+const OPEN_FILE_TARGET: u64 = 1024;
 
 /// Descriptors kept for worker pipes, git, the event log and replay
 /// readers beyond the client sockets `limits` allow.

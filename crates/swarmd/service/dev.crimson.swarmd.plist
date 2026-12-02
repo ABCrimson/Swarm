@@ -62,11 +62,12 @@
     <!-- launchd's default soft descriptor limit is 256, below the 560 client
          sockets swarmd's defaults allow (Limits::max_open_connections plus
          the WebSocket pools) before worker pipes, git and the event log
-         take theirs. 4096 matches what those defaults need with room. -->
+         take theirs: 816 in all. 1024 covers that and is FD_SETSIZE, so
+         the workers, git and hooks that inherit it can still use select(). -->
     <key>SoftResourceLimits</key>
     <dict>
         <key>NumberOfFiles</key>
-        <integer>4096</integer>
+        <integer>1024</integer>
     </dict>
     <!-- No Umask: workers would inherit it and create repository files
          private to you. The log directory itself is mode 0700. -->

@@ -127,10 +127,11 @@ pub struct Limits {
     /// 560 client sockets at the defaults), which leaves descriptors for
     /// worker pipes, git subprocesses, the event log and replay readers.
     /// macOS gives a shell a soft limit of 256, so on Unix the `swarmd`
-    /// binary raises its own to 4096 at startup, as far as the hard limit
-    /// allows, and warns when the result is below those sockets plus 256;
-    /// the launchd agent (`service/dev.crimson.swarmd.plist`) also sets it
-    /// to 4096. A program that calls [`serve`] itself raises its own.
+    /// binary raises its own to 1024 at startup (`FD_SETSIZE`, which its
+    /// children inherit), as far as the hard limit allows, and warns when
+    /// the result is below those sockets plus 256; the launchd agent
+    /// (`service/dev.crimson.swarmd.plist`) also sets it to 1024. A program
+    /// that calls [`serve`] itself raises its own.
     pub max_open_connections: usize,
     /// How long a connection may take to send a complete request head. The
     /// clock starts whenever hyper waits for a head: on a new socket and on
