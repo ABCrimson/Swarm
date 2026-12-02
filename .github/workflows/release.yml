@@ -97,17 +97,18 @@ jobs:
         with:
           persist-credentials: false
 
-      # linuxdeploy-plugin-gtk copies the GLib schema directories with
+      # linuxdeploy-plugin-gtk copies GLib schema directories with
       # `cp --archive --parents`, which fails under the uutils cp that Ubuntu
-      # 26.10 ships by default (0.12.0 and 0.13.0: "are the same file", then
-      # "Failed to run plugin: gtk"); GNU cp succeeds. `coreutils-from-gnu`
-      # swaps the provider of coreutils, so apt must be allowed to remove the
-      # essential `coreutils-from-uutils`.
+      # 26.10 installs by default ("are the same file"); GNU cp works. The
+      # trailing `-` removes coreutils-from-uutils in the same transaction,
+      # which apt needs because the two providers conflict and the removal of
+      # an essential package must be allowed.
       - name: Use GNU coreutils
         if: runner.os == 'Linux'
         run: |
-          bash .github/scripts/install-with-retry.sh apt-get install -y --no-install-recommends --allow-remove-essential coreutils-from-gnu
+          bash .github/scripts/install-with-retry.sh apt-get install -y --no-install-recommends --allow-remove-essential coreutils-from-gnu coreutils-from-uutils-
           cp --version | head -1
+          cp --version | grep -q 'GNU coreutils'
 
       # No caches anywhere in this job: it holds the signing key, so it
       # must not restore anything another workflow could have written. That
@@ -171,7 +172,8 @@ jobs:
         env:
           SWARMD_GLIBC_FLOOR: "2.34"
           DESKTOP_GLIBC_FLOOR: "2.34"
-          APPIMAGE_GLIBC_FLOOR: TBD
+          # Unset: reported, not checked, until rehearsal 2 measures it.
+          APPIMAGE_GLIBC_FLOOR: ""
         run: bash .github/scripts/glibc-floor.sh
 
       - name: Stage swarmd
