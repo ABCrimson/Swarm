@@ -443,14 +443,14 @@ describe("ToolApprovalPrompt", () => {
 
   it("renders tag characters, variation selectors and other default-ignorables visibly", async () => {
     render(<ToolApprovalPrompt workerId={W} />);
-    const command = "a\u{E0041}️ ­b";
+    const command = `a${String.fromCodePoint(0xe0041, 0xfe0f, 0x2028, 0xad)}b`;
 
     void executeTool("run_command", { workerId: W, command }, { originWorker: W, causeSeq: 1 });
 
     const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt).toHaveTextContent("a\\u{E0041}\\uFE0F\\u2028\\u00ADb");
-    for (const raw of ["\u{E0041}", "️", " ", "­"]) {
-      expect(prompt.textContent).not.toContain(raw);
+    for (const cp of [0xe0041, 0xfe0f, 0x2028, 0xad]) {
+      expect(prompt.textContent).not.toContain(String.fromCodePoint(cp));
     }
   });
 
@@ -533,7 +533,7 @@ describe("ToolApprovalPrompt", () => {
 
   it("cuts the raw value before escaping, never inside an escape or a surrogate pair", async () => {
     render(<ToolApprovalPrompt workerId={W} />);
-    const content = `${"x".repeat(498)}‮${"y".repeat(1500)}`;
+    const content = `${"x".repeat(498)}${String.fromCodePoint(0x202e)}${"y".repeat(1500)}`;
 
     void executeTool(
       "write_file",
