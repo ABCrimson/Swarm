@@ -9,9 +9,8 @@ engineStrict: true
 # may never lose trust evidence (provenance / trusted publishing) relative
 # to its earlier releases.
 minimumReleaseAge: 1440
-# A package the registry cannot date (no `time` field) or a Node runtime release
-# whose mirror entry has no date fails the install instead of skipping the age
-# check (and, for a package, trustPolicy).
+# A package the registry cannot date (no `time` field) fails the install instead
+# of passing the minimumReleaseAge and trustPolicy checks with a warning.
 minimumReleaseAgeIgnoreMissingTime: false
 trustPolicy: no-downgrade
 
