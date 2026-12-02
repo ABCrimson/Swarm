@@ -131,7 +131,7 @@ fn classify_push_error(raw_stderr: &str, surfaced_stderr: &str) -> ShipError {
 }
 
 /// Pushes the tip of the worker's current branch to `origin`'s branch of
-/// the same name — fixed argv (see [`push_args`]), never force, hooks always
+/// the same name — fixed argv (see `push_args`), never force, hooks always
 /// run — and records the upstream. Runs the primary-checkout guard
 /// first; `branch` is the one checked out **now** (never the stored
 /// `WorkerHandle.branch`, which a rename makes stale). Each git call runs
@@ -164,7 +164,7 @@ fn classify_push_error(raw_stderr: &str, surfaced_stderr: &str) -> ShipError {
 /// * [`ShipErrorKind::NonGitHubHost`] — `origin` has more than one push
 ///   URL, so `git push origin` would send the branch to every one of them.
 /// * [`ShipErrorKind::PushRejected`] — `origin`'s push URL no longer
-///   matches `expected_remote` ([`ORIGIN_CHANGED`], no remedy), or the
+///   matches `expected_remote` (`ORIGIN_CHANGED`, no remedy), or the
 ///   remote refused a non-fast-forward.
 /// * [`ShipErrorKind::AuthExpired`] / [`ShipErrorKind::Timeout`] /
 ///   [`ShipErrorKind::Unknown`] — the push itself failed, or reading the

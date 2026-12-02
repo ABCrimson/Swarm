@@ -8,9 +8,12 @@
 //!   `Cache-Control: no-store` (the file may be about to land, mid
 //!   `pnpm build:web`), never `index.html` (which a browser would reject as
 //!   a script with the wrong MIME type).
-//! - Any other path serves the file under `DIR`, falling back to
-//!   `index.html` for client-side routes, with `Cache-Control: no-cache` so
-//!   an upgraded bundle is picked up on the next load.
+//! - Any other path serves the file under `DIR` with `Cache-Control:
+//!   no-cache`, so an upgraded bundle is picked up on the next load. A
+//!   missing path whose last segment has an extension (`/favicon.ico`,
+//!   which browsers request on their own) is a 404 with `Cache-Control:
+//!   no-store`, never `index.html`: only a path without one, a client-side
+//!   route, falls back to `index.html` (see `only_routes`).
 //! - A path with a hidden segment (`.git`, `.env`, ...), with an encoded
 //!   separator (`%2f`, `%5c`) that would smuggle one past that check, or with
 //!   a `~` or `:` (an 8.3 short name or an NTFS stream on Windows), is a 404.
@@ -122,10 +125,13 @@ pub fn router(dir: &Path) -> Router<AppState> {
         header::CACHE_CONTROL,
         asset_cache_control,
     );
+    let index = Router::new()
+        .fallback_service(ServeFile::new(dir.join("index.html")))
+        .layer(middleware::from_fn(only_routes));
     let pages = SetResponseHeader::overriding(
-        ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))),
+        ServeDir::new(dir).fallback(index),
         header::CACHE_CONTROL,
-        NO_CACHE,
+        page_cache_control,
     );
     let headers = SECURITY_HEADERS
         .into_iter()
@@ -152,6 +158,41 @@ fn asset_cache_control<B>(response: &Response<B>) -> Option<HeaderValue> {
             NO_STORE
         },
     )
+}
+
+/// `no-cache` for a served page or file (or a `304`), and `no-store` for
+/// any other status, so a missing file's 404 is never stored.
+fn page_cache_control<B>(response: &Response<B>) -> Option<HeaderValue> {
+    let status = response.status();
+    Some(
+        if status.is_success() || status == StatusCode::NOT_MODIFIED {
+            NO_CACHE
+        } else {
+            NO_STORE
+        },
+    )
+}
+
+/// Guards the `index.html` fallback, which runs only for a path with no
+/// file under `DIR`: a last segment with an extension names a file, so it
+/// gets a 404 instead of the app's HTML (a 200 `text/html` body for an
+/// icon or a script is wrong, and a browser would keep it); any other path
+/// is a client-side route and gets `index.html`. The path is still
+/// percent-encoded here and `ServeDir` decodes it, so `%2e` counts as a
+/// dot, as in [`deny_hidden`].
+async fn only_routes(request: Request, next: Next) -> Response<Body> {
+    let names_a_file = request
+        .uri()
+        .path()
+        .rsplit('/')
+        .next()
+        .is_some_and(|segment| {
+            segment.contains('.') || segment.to_ascii_lowercase().contains("%2e")
+        });
+    if names_a_file {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(request).await
 }
 
 /// Marks `ServeDir`'s `ETag` weak. It derives a strong tag from the file's

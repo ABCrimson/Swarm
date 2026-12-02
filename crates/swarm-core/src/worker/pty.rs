@@ -283,7 +283,7 @@ pub fn spawn_output_pump(
 /// its own, parked until [`Parked::start`].
 ///
 /// Once started, it checks the shell with the non-blocking `try_wait`
-/// every [`EXIT_POLL`], and immediately whenever it is unparked (the
+/// every `EXIT_POLL`, and immediately whenever it is unparked (the
 /// output pump unparks it at end of stream). When the shell has exited
 /// it calls `on_exit` with the status and ends. It holds only a `Weak`
 /// reference to the process: once the worker's handle is gone (the kill
@@ -330,7 +330,7 @@ pub fn spawn_exit_watcher(
 const DRAIN_CAP: u64 = 1024 * 1024;
 
 /// Starts the `pty-drain-<id8>` thread: reads and discards `reader` until
-/// end of stream, a read error or [`DRAIN_CAP`] bytes. The thread is
+/// end of stream, a read error or `DRAIN_CAP` bytes. The thread is
 /// detached by dropping the returned handle.
 ///
 /// The kill path runs it on a fresh clone of the master's reader

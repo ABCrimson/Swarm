@@ -115,9 +115,9 @@ async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
 /// ([`stop_tree`], then [`reap`]), and — only for a session whose start
 /// was announced — synthesizes the running turn's settlement (Condition B)
 /// and emits `agent_session_exited`. A stop that panics is logged
-/// ([`step_output`]) and the child is still killed and reaped; a reap
-/// whose task panics is logged and the teardown goes on with no exit
-/// status.
+/// ([`step_output`]) and the child's tree is still killed and the child
+/// reaped; a reap whose task panics is logged and the teardown goes on
+/// with no exit status.
 async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
     let (running, child, home_lease, writer, announced) = {
         let mut inner = shared.state.lock();
@@ -147,8 +147,9 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
             // Stop and reap share one blocking task, which the blocking
             // pool's shutdown waits for once it runs, and the lease goes
             // last. A stop that panics is caught, and `reap` then kills the
-            // child itself; otherwise it only collects the status (or kills
-            // the child if the tree kill could not run).
+            // process tree itself; otherwise the stop already killed what
+            // still ran and `reap` only collects the status (killing the
+            // child alone if it has not exited yet).
             #[cfg(test)]
             let worker_id = shared.worker_id;
             let joined = tokio::task::spawn_blocking(move || {
@@ -164,7 +165,7 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
                         grace,
                     );
                 });
-                let status = reap(child);
+                let status = reap(child, stopped.is_err());
                 // Reaped: the child holds nothing in its home any more.
                 drop(home_lease);
                 (stopped, status)

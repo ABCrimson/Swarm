@@ -229,7 +229,7 @@ fn stop_unclaimed(started: (PipedHandle, ChildLease)) {
             ExitSequence::CloseStdinThenWait,
             Duration::ZERO,
         );
-        reap(child);
+        reap(child, false);
         drop(lease);
     };
     match tokio::runtime::Handle::try_current() {
@@ -251,17 +251,31 @@ fn kill_unrun((mut piped, lease): (PipedHandle, ChildLease)) {
     drop(lease);
 }
 
-/// Collects `child`'s exit status, killing the child itself first if it
-/// still runs (only the child: its tree goes through
-/// [`crate::worker::proc::stop_tree`] first). Blocking — run it on the
-/// blocking pool.
-pub(super) fn reap(mut child: std::process::Child) -> Option<std::process::ExitStatus> {
+/// Collects `child`'s exit status, first killing it if it still runs.
+/// With `kill_tree` (after a [`crate::worker::proc::stop_tree`] that
+/// panicked) the kill takes the child's process tree
+/// ([`crate::worker::tree_kill::kill`]), or an app-server behind npm's
+/// `codex.cmd` shim would outlive the shim; the tree kill polls the child
+/// again and signals nothing once it has exited, so a reaped pid is never
+/// signalled. Without it only the child itself is killed: a stop that ran
+/// to its end already killed the tree if anything still ran, and the child
+/// it killed may not be reaped yet, so a second tree kill would signal its
+/// group (or run `taskkill /T /F`) again. Blocking (on Windows a tree kill
+/// waits for `taskkill`) — run it on the blocking pool.
+pub(super) fn reap(
+    mut child: std::process::Child,
+    kill_tree: bool,
+) -> Option<std::process::ExitStatus> {
     match child.try_wait() {
         Ok(Some(status)) => return Some(status),
         Ok(None) => {}
         Err(error) => tracing::warn!(%error, "codex adapter: polling the child's exit failed"),
     }
-    if let Err(error) = child.kill() {
+    if kill_tree {
+        #[cfg(test)]
+        TREE_KILLS.lock().push(child.id());
+        crate::worker::tree_kill::kill(&mut child);
+    } else if let Err(error) = child.kill() {
         tracing::debug!(%error, "codex adapter: kill failed (the child may have just exited)");
     }
     child
@@ -269,6 +283,12 @@ pub(super) fn reap(mut child: std::process::Child) -> Option<std::process::ExitS
         .inspect_err(|error| tracing::warn!(%error, "codex adapter: reaping the child failed"))
         .ok()
 }
+
+/// The pid of every child [`reap`] issued a tree kill for, pushed just
+/// before the kill (only for a child its poll found still running): a
+/// test-only record that pins which reaps kill a tree.
+#[cfg(test)]
+pub(super) static TREE_KILLS: parking_lot::Mutex<Vec<u32>> = parking_lot::Mutex::new(Vec::new());
 
 /// Why a probe subprocess produced no output.
 pub(super) enum ProbeFailure {

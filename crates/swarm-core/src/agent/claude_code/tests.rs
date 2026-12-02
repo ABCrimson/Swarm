@@ -1008,6 +1008,8 @@ fn grandchild_pids(harness: &Harness) -> (u32, u32) {
 /// node's libuv job object already ends a non-detached child with its
 /// parent, so there the npm-shim test in `agent/codex/tests.rs` is the red
 /// test.
+///
+/// The stop killed the tree, so the reap after it kills only the child.
 #[tokio::test]
 async fn shutdown_mid_turn_ends_the_clis_grandchild() {
     let harness = Harness::new();
@@ -1016,10 +1018,27 @@ async fn shutdown_mid_turn_ends_the_clis_grandchild() {
     harness.recorder.wait_for("agent_turn_delta", 1).await;
     let (cli, grandchild) = grandchild_pids(&harness);
     assert!(crate::test_support::is_running(grandchild));
+    let since = process::TREE_KILLS.lock().len();
 
     session.shutdown().await.expect("shutdown");
+    assert!(
+        !tree_killed(cli, since),
+        "the reap after a completed stop killed the CLI's tree"
+    );
     crate::test_support::assert_gone(cli, "the CLI").await;
     crate::test_support::assert_gone(grandchild, "the CLI's grandchild").await;
+}
+
+/// Whether a reap issued a tree kill for `pid` after
+/// [`process::TREE_KILLS`] held `since` entries. Tests run in parallel and
+/// a pid is reused once its process is reaped, so an earlier entry for the
+/// same pid may be another test's child: take `since` while `pid` runs.
+fn tree_killed(pid: u32, since: usize) -> bool {
+    process::TREE_KILLS
+        .lock()
+        .iter()
+        .skip(since)
+        .any(|&killed| killed == pid)
 }
 
 /// A session dropped mid-turn without a shutdown still ends the CLI's
@@ -1150,6 +1169,84 @@ async fn a_teardown_whose_stop_panics_still_reaps_exits_and_releases_the_lease()
     assert_eq!(exited[0]["exitCode"], json!(exit.exit_code));
     assert_eq!(exited[0]["signal"], json!(exit.signal));
     assert_eq!(adapter.child_leases().held(worker_id), 0);
+}
+
+/// The reap after a stop that panicked kills the CLI's whole tree: the
+/// sleeping process a Bash tool call leaves (the scenario's grandchild)
+/// does not outlive the CLI, which here ignores stdin EOF like a hung one.
+#[tokio::test]
+async fn a_teardown_whose_stop_panics_ends_the_clis_grandchild() {
+    let harness = Harness::new();
+    let adapter = harness.adapter("grandchild_mid_turn.mjs");
+    let spec = harness.spec();
+    let worker_id = spec.worker_id;
+    let session = adapter.spawn(spec).await.expect("spawn");
+    send(session.as_ref(), "run a long command").await;
+    harness.recorder.wait_for("agent_turn_delta", 1).await;
+    let (cli, grandchild) = grandchild_pids(&harness);
+    assert!(crate::test_support::is_running(grandchild));
+    *super::teardown::PANIC_STOP_FOR.lock() = Some(worker_id);
+    let since = process::TREE_KILLS.lock().len();
+
+    let exit = session.shutdown().await.expect("shutdown");
+
+    assert!(
+        tree_killed(cli, since),
+        "the reap after a stop that panicked did not kill the CLI's tree"
+    );
+    assert!(
+        exit.exit_code.is_some() || exit.signal.is_some(),
+        "the CLI was not reaped: {exit:?}"
+    );
+    crate::test_support::assert_gone(cli, "the CLI").await;
+    crate::test_support::assert_gone(grandchild, "the CLI's grandchild").await;
+}
+
+/// The reap after a stop that ran to its end kills only the child: the
+/// stop already killed the tree when it had to, so the reap never
+/// signals the child's group (or runs `taskkill /T`) a second time. A
+/// child that still runs is ended, and a grandchild in its group is left
+/// alone.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_reap_after_a_completed_stop_kills_only_the_child() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let harness = Harness::new();
+    let started = process::Process::start(
+        "/bin/sh",
+        &[
+            "-c".to_owned(),
+            "sleep 600 & echo $! > grandchild.pid; wait".to_owned(),
+        ],
+        &harness.cwd.display().to_string(),
+        None,
+    )
+    .await
+    .expect("sh starts");
+    let pid_file = harness.cwd.join("grandchild.pid");
+    let grandchild = crate::test_support::wait_for("the grandchild's pid", || {
+        std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+    })
+    .await;
+    assert!(crate::test_support::is_running(grandchild));
+    let leased = DropGuard::dismiss(started.child);
+
+    let status = tokio::task::spawn_blocking(move || process::reap_after_stop(leased))
+        .await
+        .expect("the reap task ends")
+        .expect("the child is reaped");
+
+    assert_eq!(status.signal(), Some(9), "{status:?}");
+    let survived = crate::test_support::is_running(grandchild);
+    std::process::Command::new("kill")
+        .args(["-KILL", &grandchild.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("kill runs");
+    assert!(survived, "the reap signalled the child's group");
 }
 
 /// A reap whose task panics is logged with the child's pid (a session's

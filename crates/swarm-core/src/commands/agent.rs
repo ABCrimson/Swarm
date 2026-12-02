@@ -133,14 +133,8 @@ pub async fn agent_spawn(ctx: Ctx, args: Value) -> Result<Value, Value> {
     if with_adapter!(ctx, provider, |_adapter| ()).is_none() {
         return Err(agent_spawn_error(None, no_adapter(provider)));
     }
-    let provenance = parse_provenance(origin_worker, cause_seq).map_err(|e| {
-        agent_spawn_error(
-            None,
-            e.as_str()
-                .unwrap_or("Invalid Provenance Arguments.")
-                .to_owned(),
-        )
-    })?;
+    let provenance = parse_provenance(origin_worker, cause_seq)
+        .map_err(|message| agent_spawn_error(None, message))?;
     let fallback_cwd = config.cwd.clone();
 
     let registry = ctx.registry.clone();
@@ -712,6 +706,27 @@ mod tests {
         assert_eq!(
             err["message"],
             "Provider Not Supported By The Backend: gemini."
+        );
+        assert!(ctx.registry.list_workers().is_empty());
+    }
+
+    /// A malformed `originWorker` is refused in `agent_spawn`'s own shape,
+    /// carrying the UUID parser's message, before a PTY worker is spawned.
+    #[tokio::test]
+    async fn test_agent_spawn_refuses_a_malformed_origin_worker_without_spawning() {
+        let (ctx, _dir, _events) = test_ctx();
+        let err = agent_spawn(
+            ctx.clone(),
+            json!({"config": {"name": "w"}, "provider": "claude_code", "originWorker": "nope"}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err["workerId"], Value::Null, "{err}");
+        assert!(
+            err["message"]
+                .as_str()
+                .is_some_and(|message| message.starts_with("Invalid UUID \"nope\"")),
+            "{err}"
         );
         assert!(ctx.registry.list_workers().is_empty());
     }

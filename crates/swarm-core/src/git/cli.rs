@@ -31,10 +31,10 @@
 //!   full stdout pipe.
 //! - On Windows, sets `CREATE_NO_WINDOW` so the GUI never flashes a
 //!   console window. On Unix, starts `git` in its own process group
-//!   ([`tree_kill::lead_own_group`]) so a timeout can signal `git` *and*
+//!   (`tree_kill::lead_own_group`) so a timeout can signal `git` *and*
 //!   every hook or helper it started.
 //! - Enforces a wall-clock budget. On expiry it terminates the whole
-//!   process tree through [`crate::worker::tree_kill`]: on Unix a
+//!   process tree through `crate::worker::tree_kill`: on Unix a
 //!   `SIGTERM` to the group first — `git`'s signal handlers delete the
 //!   `index.lock`/ref locks it holds — then `SIGKILL` after
 //!   `TERM_GRACE`; on Windows `taskkill /T /F`, which cannot let `git`

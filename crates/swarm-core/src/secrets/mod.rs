@@ -6,7 +6,7 @@
 //! Linux), [`FileStore`] the `swarm-secrets.json` fallback (`0600` on
 //! Unix) for a headless `swarmd` whose host runs no Secret Service.
 //! Which one serves a process is decided once, on the first secret
-//! access, by `keyring::v1::Entry::store_status()` (see [`with_store`]);
+//! access, by `keyring::v1::Entry::store_status()` (see `with_store`);
 //! the next process that has the keychain moves the file's API key into
 //! it (`crate::config::adopt_file_secrets`).
 //! Unit tests always get the file store, so no test touches the
@@ -96,7 +96,7 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, name: &str) -> Result<(), AppError>;
 }
 
-/// How long [`with_store`]'s keychain remembers a failed read before it
+/// How long `with_store`'s keychain remembers a failed read before it
 /// asks the OS again: long enough that a burst of reads against a
 /// locked or broken keychain makes one OS call, short enough that an
 /// unlock takes effect within one Settings visit.

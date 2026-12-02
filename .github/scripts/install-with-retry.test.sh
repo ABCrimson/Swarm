@@ -258,7 +258,7 @@ stop_holder() {
   fi
   HOLD_LOCK=
 }
-case_no=0 held_no=0 holder_pid= HOLD_LOCK=
+case_no=0 held_no=0 holder_pid='' HOLD_LOCK=''
 trap 'kill_leaks; stop_holder; rm -rf "$work"' EXIT
 
 # 1

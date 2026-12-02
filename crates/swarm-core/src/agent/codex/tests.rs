@@ -1083,7 +1083,8 @@ async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
 /// F-08's Windows premise at the adapter: a hung app-server behind npm's
 /// `codex.cmd` shim (here its fixture twin) ends with the session. The
 /// child the adapter holds is the shim, so a plain kill of it would leave
-/// the `node` beneath running; shutdown's process-tree kill ends it.
+/// the `node` beneath running; shutdown's process-tree kill ends it. The
+/// stop killed the tree, so the reap after it kills only the child.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_ends_a_hung_app_server_beneath_its_npm_shim() {
     let h = Harness::through_npm_shim(
@@ -1102,9 +1103,29 @@ async fn shutdown_ends_a_hung_app_server_beneath_its_npm_shim() {
         crate::test_support::is_running(node),
         "the app-server runs beneath its shim"
     );
+    let shim = u32::try_from(started["ppid"].as_u64().expect("the fake records its ppid"))
+        .expect("a pid fits u32");
+    let since = super::process::TREE_KILLS.lock().len();
 
     session.shutdown().await.expect("shutdown");
+    assert!(
+        !tree_killed(shim, since),
+        "the reap after a completed stop killed the shim's tree"
+    );
     crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
+}
+
+/// Whether a reap issued a tree kill for `pid` after
+/// [`super::process::TREE_KILLS`] held `since` entries. Tests run in
+/// parallel and a pid is reused once its process is reaped, so an earlier
+/// entry for the same pid may be another test's child: take `since` while
+/// `pid` runs.
+fn tree_killed(pid: u32, since: usize) -> bool {
+    super::process::TREE_KILLS
+        .lock()
+        .iter()
+        .skip(since)
+        .any(|&killed| killed == pid)
 }
 
 /// A teardown whose stop panics goes on: the panic is logged with its step
@@ -1182,6 +1203,78 @@ async fn a_teardown_whose_stop_panics_still_reaps_exits_closes_and_releases_the_
     .expect("a closed session ends every wait for a turn")
     .expect("waiting succeeds");
     assert_eq!(homes.children.held(h.worker_id), 0);
+}
+
+/// The reap after a stop that panicked kills the child's whole tree: a
+/// hung app-server behind its npm shim (here its fixture twin) does not
+/// outlive the shim, which is the child the adapter holds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_teardown_whose_stop_panics_ends_the_app_server_beneath_its_npm_shim() {
+    let h = Harness::through_npm_shim("hung_after_handshake.script", test_timeouts());
+    let session = h.spawn().await;
+    let node = recorded_pid(&h).await;
+    let shim = u32::try_from(
+        h.record()[0]["ppid"]
+            .as_u64()
+            .expect("the fake records its ppid"),
+    )
+    .expect("a pid fits u32");
+    assert!(
+        crate::test_support::is_running(node),
+        "the app-server runs beneath its shim"
+    );
+    *super::teardown::PANIC_STOP_FOR.lock() = Some(h.worker_id);
+    let since = super::process::TREE_KILLS.lock().len();
+
+    let exit = session.shutdown().await.expect("shutdown");
+
+    assert!(
+        tree_killed(shim, since),
+        "the reap after a stop that panicked did not kill the shim's tree"
+    );
+    assert!(
+        exit.exit_code.is_some() || exit.signal.is_some(),
+        "the shim was not reaped: {exit:?}"
+    );
+    crate::test_support::assert_gone(shim, "the shim whose stop panicked").await;
+    crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
+}
+
+/// The reap after a stop that ran to its end kills only the child: the
+/// stop already killed the tree when it had to, so the reap never
+/// signals the child's group (or runs `taskkill /T`) a second time. A
+/// child that still runs is ended, and a grandchild in its group is left
+/// alone.
+#[cfg(unix)]
+#[test]
+fn the_reap_after_a_completed_stop_kills_only_the_child() {
+    use std::io::BufRead as _;
+    use std::os::unix::process::ExitStatusExt;
+
+    let mut command = std::process::Command::new("/bin/sh");
+    command
+        .args(["-c", "sleep 600 & echo $!; wait"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped());
+    crate::worker::tree_kill::lead_own_group(&mut command);
+    let mut child = command.spawn().expect("sh spawns");
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().expect("piped stdout"))
+        .read_line(&mut line)
+        .expect("sh prints the grandchild's pid");
+    let grandchild: u32 = line.trim().parse().expect("a pid");
+    assert!(crate::test_support::is_running(grandchild));
+
+    let status = super::process::reap(child, false).expect("the child is reaped");
+
+    assert_eq!(status.signal(), Some(9), "{status:?}");
+    let survived = crate::test_support::is_running(grandchild);
+    std::process::Command::new("kill")
+        .args(["-KILL", &grandchild.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("kill runs");
+    assert!(survived, "the reap signalled the child's group");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

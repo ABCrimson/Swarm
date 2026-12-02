@@ -90,6 +90,16 @@ pub struct ShipPreflight {
 /// * [`super::ShipErrorKind::Unknown`] / [`super::ShipErrorKind::Timeout`]
 ///   — `git remote get-url --push --all origin` failed other than for a
 ///   missing remote.
+/// * [`super::ShipErrorKind::Unknown`] / [`super::ShipErrorKind::Timeout`]
+///   — in [`StagingMode::Staged`] only, measuring the staged files' index
+///   blobs for the size rule failed: `git ls-files --stage` or `git
+///   cat-file --batch-check` failed, or printed output not in its
+///   documented shape (fail closed: an unmeasured blob never passes).
+///
+/// Each `Unknown` / `Timeout` pair is [`AppError::GitTimeout`] (`Timeout`)
+/// or any other [`AppError`] (`Unknown`, `git` failing to spawn among
+/// them). [`StagingMode::All`] measures working-tree files, which never
+/// fails, and a failed tracked diff stat is logged, never an error.
 pub fn preflight(
     registry: &WorkerRegistry,
     id: WorkerId,

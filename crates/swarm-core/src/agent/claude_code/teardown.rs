@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::SHUTDOWN_GRACE;
-use super::process::reap_blocking;
+use super::process::{kill_tree_and_reap, reap_after_stop};
 use super::state::{Shared, Stop};
 use crate::agent::adapter::{AgentTurnStatus, ExitSummary};
 use crate::agent::{
@@ -52,11 +52,12 @@ pub(super) async fn teardown(shared: &Arc<Shared>, stop: Stop) -> ExitSummary {
 /// stops the child and its process tree and reaps the child in one
 /// blocking task ([`stop_tree`]: an idle CLI gets its stdin EOF and a
 /// grace to exit, a busy one is killed before its stdin closes; then
-/// [`reap_blocking`]), synthesizes Condition B's settlement for a turn
+/// [`reap_after_stop`]), synthesizes Condition B's settlement for a turn
 /// that never got its receipt, emits `agent_session_exited`, and
-/// publishes the exit summary. A stop that panics is logged and the child
-/// is still killed and reaped; a reap whose task panics is logged and the
-/// teardown goes on with no exit status.
+/// publishes the exit summary. A stop that panics is logged and the child's
+/// tree is still killed and the child reaped ([`kill_tree_and_reap`]); a
+/// reap whose task panics is logged and the teardown goes on with no exit
+/// status.
 async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
     let (in_flight, child) = {
         let mut inner = shared.state.lock();
@@ -81,7 +82,8 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
             // Stop and reap share one blocking task, which the blocking
             // pool's shutdown waits for once it runs, and the lease goes
             // last. A stop that panics is caught, and the reap then kills
-            // the child itself; otherwise it only collects the status.
+            // the process tree itself; otherwise the stop already killed
+            // what still ran and the reap only collects the status.
             let closing = Arc::clone(&shared);
             #[cfg(test)]
             let worker_id = shared.worker_id;
@@ -101,7 +103,12 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
                 // A stop that panicked may not have closed stdin yet.
                 // Closing again is a no-op.
                 closing.stdin.close();
-                (stopped, reap_blocking(leased))
+                let status = if stopped.is_err() {
+                    kill_tree_and_reap(leased)
+                } else {
+                    reap_after_stop(leased)
+                };
+                (stopped, status)
             })
             .await;
             match joined {

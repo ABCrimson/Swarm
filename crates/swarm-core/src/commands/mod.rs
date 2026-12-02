@@ -394,18 +394,29 @@ pub(crate) fn err_value<E: serde::Serialize>(e: &E) -> Value {
 /// Parses the optional `originWorker`/`causeSeq` arguments into a
 /// [`Provenance`]. Absent means unattributed; a malformed `originWorker`
 /// is rejected, never silently dropped.
+///
+/// # Errors
+///
+/// [`parse_uuid`]'s message for a malformed `originWorker`. A handler's
+/// `?` turns it into the registry's plain-string error; `agent_spawn`
+/// carries it as the `message` of its `{ workerId, message }`.
 pub(crate) fn parse_provenance(
     origin_worker: Option<String>,
     cause_seq: Option<u64>,
-) -> Result<Provenance, Value> {
+) -> Result<Provenance, String> {
     Ok(Provenance {
         origin_worker: origin_worker.as_deref().map(parse_uuid).transpose()?,
         cause_seq,
     })
 }
 
-pub(crate) fn parse_uuid(raw: &str) -> Result<Uuid, Value> {
-    Uuid::parse_str(raw).map_err(|e| Value::String(format!("Invalid UUID \"{raw}\": {e}")))
+/// Parses a UUID argument.
+///
+/// # Errors
+///
+/// `Invalid UUID "<raw>": <reason>` when `raw` is not a UUID.
+pub(crate) fn parse_uuid(raw: &str) -> Result<Uuid, String> {
+    Uuid::parse_str(raw).map_err(|e| format!("Invalid UUID \"{raw}\": {e}"))
 }
 
 #[cfg(test)]
@@ -700,6 +711,6 @@ mod tests {
     fn test_parse_provenance_rejects_a_malformed_origin_worker() {
         assert_eq!(parse_provenance(None, Some(3)).unwrap().cause_seq, Some(3));
         let err = parse_provenance(Some("nope".to_owned()), None).unwrap_err();
-        assert!(err.as_str().unwrap().starts_with("Invalid UUID \"nope\""));
+        assert!(err.starts_with("Invalid UUID \"nope\""), "{err}");
     }
 }
