@@ -48,23 +48,27 @@ const ARGS_SCROLLER =
  * listener, no layout read). A sentinel of zero height would sit on the
  * scroller's clip edge, half a pixel below it where the scroller's height is
  * fractional, and never intersect; one pixel over the content does, and adds
- * nothing to the scroll range. Scrolling back up keeps the release; each Show All expansion (`grown`)
- * holds again until the new end is reached, with a new observer, because one
- * reports only changes after its first entry. No observer runs while a
- * shortened value is shown cut (`whole` is false): the end of a cut list is
- * not the end of the value, so Show All followed by Show Less never releases
- * the hold, and only the expanded value's end does. The hold starts on and
- * stays on until an observer says otherwise, so an engine without
- * IntersectionObserver keeps Allow off, with its reason shown, and Deny still
- * answers.
+ * nothing to the scroll range. Scrolling back up keeps the release; each
+ * Show All expansion (`grown`) holds again until the new end is reached,
+ * with a new observer, because one reports only changes after its first
+ * entry. No observer runs while a shortened value is shown cut (`whole` is
+ * false): the end of a cut list is not the end of the value, so Show All
+ * followed by Show Less never releases the hold, and only the expanded
+ * value's end does. The hold starts on and stays on until an observer says
+ * otherwise, so an engine without IntersectionObserver keeps Allow off, with
+ * its reason shown, and Deny still answers. `known` is false only while the
+ * call's first observation is on its way: the hold applies, but its sentence
+ * waits, so a call that fits never flashes it for a frame.
  */
 function useEndSeen(grown: number, whole: boolean) {
   const end = useRef<HTMLDivElement>(null);
   const [seenAt, setSeenAt] = useState<number | null>(null);
+  const [observed, setObserved] = useState(false);
   useEffect(() => {
     const target = end.current;
     if (!whole || target === null || typeof IntersectionObserver !== "function") return;
     const observer = new IntersectionObserver((entries) => {
+      setObserved(true);
       if (entries.every((entry) => !entry.isIntersecting)) return;
       setSeenAt(grown);
       observer.disconnect();
@@ -72,7 +76,11 @@ function useEndSeen(grown: number, whole: boolean) {
     observer.observe(target);
     return () => observer.disconnect();
   }, [grown, whole]);
-  return { seen: seenAt === grown, end };
+  return {
+    seen: seenAt === grown,
+    known: observed || grown > 0 || typeof IntersectionObserver !== "function",
+    end,
+  };
 }
 
 function ApprovalRow({
@@ -86,9 +94,11 @@ function ApprovalRow({
   readonly onResolved?: (() => void) | undefined;
 }): React.ReactElement {
   const review = useApprovalReview(request.tool, request.input);
-  const { seen, end } = useEndSeen(review.expansions, review.collapsed.length === 0);
+  const { seen, known, end } = useEndSeen(review.expansions, review.collapsed.length === 0);
   const scrollHeld = review.args.length > 0 && !seen;
   const held = review.blocked || scrollHeld;
+  // The reason line, and the buttons' description pointing at it, wait for the first observation.
+  const explained = review.blocked || (scrollHeld && known);
   // Answering removes this row, so a focused button would drop focus to <body>; hand it back to the chat.
   const answer = (choice: ApprovalChoice, button: HTMLButtonElement): void => {
     const hadFocus = document.activeElement === button;
@@ -119,13 +129,13 @@ function ApprovalRow({
           <div ref={end} className="pointer-events-none -mt-px h-px" />
         </div>
       )}
-      <ApprovalBlockedReason review={review} scrollHeld={scrollHeld} />
+      <ApprovalBlockedReason review={review} scrollHeld={scrollHeld && known} />
       <div className={ACTIONS}>
         <Button
           size="sm"
           variant="primary"
           disabled={held}
-          aria-describedby={held ? review.reasonId : undefined}
+          aria-describedby={explained ? review.reasonId : undefined}
           onClick={(e) => answer("once", e.currentTarget)}
         >
           Allow Once
@@ -135,7 +145,7 @@ function ApprovalRow({
             size="sm"
             variant="secondary"
             disabled={held}
-            aria-describedby={held ? review.reasonId : undefined}
+            aria-describedby={explained ? review.reasonId : undefined}
             onClick={(e) => answer("session", e.currentTarget)}
           >
             Allow For Session

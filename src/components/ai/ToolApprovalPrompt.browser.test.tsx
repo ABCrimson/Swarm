@@ -174,6 +174,35 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     });
   }
 
+  it("never shows the scroll sentence or changes the band's height while a call that fits mounts", async () => {
+    const pane = mount(330);
+    let sentenceSeen = false;
+    const watcher = new MutationObserver(() => {
+      if (pane.textContent.includes(SCROLL_REASON)) sentenceSeen = true;
+    });
+    watcher.observe(pane, { childList: true, subtree: true, characterData: true });
+    const heights: number[] = [];
+    let sampling = true;
+    const sample = (): void => {
+      const bandEl = pane.querySelector("fieldset");
+      if (bandEl !== null) heights.push(bandEl.getBoundingClientRect().height);
+      if (pane.textContent.includes(SCROLL_REASON)) sentenceSeen = true;
+      if (sampling) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+    await prompt("read_file");
+    await expect.element(allowOnce).toBeEnabled();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    sampling = false;
+    watcher.disconnect();
+
+    expect(sentenceSeen).toBe(false);
+    expect(heights.length).toBeGreaterThan(1);
+    expect(new Set(heights).size).toBe(1);
+  });
+
   it("ends the scroller in a one-pixel sentinel over the list's last pixel row", async () => {
     mount(330);
 

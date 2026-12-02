@@ -237,6 +237,57 @@ describe("ToolApprovalPrompt", () => {
     expect(observations()).toHaveLength(0);
   });
 
+  it("keeps Allow off without a reason until the call's first observation arrives", async () => {
+    const p = vi.mocked(getPendingToolApprovals);
+    p.mockReturnValue([
+      {
+        id: "r4",
+        tool: "read_file",
+        input: { path: "/home/u/a.txt" },
+        sessionAllowed: true,
+        workerId: W,
+      },
+    ]);
+    try {
+      render(<ToolApprovalPrompt workerId={W} />);
+      // The first commit, before the observer has said anything: off, but not explained.
+      const allow = screen.getByRole("button", { name: "Allow Once" });
+      expect(allow).toBeDisabled();
+      expect(allow).not.toHaveAttribute("aria-describedby");
+      expect(screen.queryByText(SCROLL_REASON)).toBeNull();
+
+      await vi.waitFor(() => expect(allow).toBeEnabled());
+      expect(screen.queryByText(SCROLL_REASON)).toBeNull();
+    } finally {
+      p.mockReset();
+    }
+  });
+
+  it("shows the scroll sentence once the first observation says the end is off screen", async () => {
+    installIntersectionObserver({ intersecting: false });
+    const p = vi.mocked(getPendingToolApprovals);
+    p.mockReturnValue([
+      {
+        id: "r5",
+        tool: "read_file",
+        input: { path: "/home/u/a.txt" },
+        sessionAllowed: true,
+        workerId: W,
+      },
+    ]);
+    try {
+      render(<ToolApprovalPrompt workerId={W} />);
+      expect(screen.queryByText(SCROLL_REASON)).toBeNull();
+
+      expect(await screen.findByText(SCROLL_REASON)).toBeInTheDocument();
+      const allow = screen.getByRole("button", { name: "Allow Once" });
+      expect(allow).toBeDisabled();
+      expect(allow).toHaveAccessibleDescription(SCROLL_REASON);
+    } finally {
+      p.mockReset();
+    }
+  });
+
   it("stops watching when a held call is answered", async () => {
     installIntersectionObserver({ intersecting: false });
     const user = userEvent.setup();
