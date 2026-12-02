@@ -67,9 +67,10 @@ function StatusIcon({
  * chosen action actually runs (never pre-rendered as pending), since
  * this app doesn't fabricate progress for steps that might not
  * happen. The list is a polite live region, so each step's completion
- * or failure is announced as it lands. A row's detail (git stderr, hook
- * output, a commit sha, the pushed ref, the compare link) is escaped
- * with `escapeForDisplay`, in the text and its tooltip.
+ * or failure is announced as it lands. A row's detail (a failed step's
+ * lead sentence, a skipped-file count, a commit sha, the pushed ref, the
+ * compare link) is escaped with `escapeForDisplay`, in the text and its
+ * tooltip.
  */
 export function ShipProgress({ rows }: ShipProgressProps): React.ReactElement {
   // Collapse to the latest row per step (a step transitions

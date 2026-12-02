@@ -12,7 +12,8 @@
 //! (`https://ghp_…@github.com/…`, which GitHub accepts) — and a failed
 //! push against a token-authenticated remote can echo the token itself.
 //! None of that may leave the process boundary: not into `tracing`, not
-//! onto `swarm://events`, not into a `ShipError.message` a user reads.
+//! onto `swarm://events`, not into a `ShipError.message` or
+//! `ShipError.output` a user reads.
 //!
 //! # Ordering: redact first, then truncate
 //!
