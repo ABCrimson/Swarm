@@ -25,7 +25,7 @@ export interface TransportCapabilities {
   readonly autoUpdate: boolean;
   /** The webview-direct AI chat path (`AIChat.tsx`, `dangerouslyAllowBrowser` fetch straight to Anthropic) — never available remotely; remote AI goes through the agent-adapter RPC surface instead. */
   readonly localAiChat: boolean;
-  /** The local plugin-store files (`tauri-plugin-store`): session snapshots, saved templates and automatic snapshots — Tauri-only. */
+  /** The local store files (`#lib/lazy-store`, the desktop shell's `store_*` commands): session snapshots, saved templates and automatic snapshots — Tauri-only. */
   readonly localStores: boolean;
 }
 

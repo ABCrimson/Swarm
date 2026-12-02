@@ -13,7 +13,7 @@ const snapshotsStore = vi.hoisted(() => ({
   delete: vi.fn(async (key: string) => disk.delete(key)),
 }));
 
-// String form: the fake is a partial LazyStore, which the typed overload rejects.
+// String form: the fake is a partial NativeStore, which the typed overload rejects.
 vi.mock("#lib/lazy-store", () => ({ snapshotsStore }));
 
 import { clearSnapshots, createSnapshot, MAX_SNAPSHOTS_PER_SESSION } from "#lib/snapshots";
@@ -90,6 +90,25 @@ describe("#lib/snapshots", () => {
     await pending;
 
     expect(useSessionStore.getState().sessions.has(s.id)).toBe(false);
+  });
+
+  it("stores nothing and deletes nothing when the shell refuses the write", async () => {
+    const s = session();
+    useSessionStore.getState().addSession(s);
+    const ids: string[] = [];
+    for (let i = 0; i < 20; i++) ids.push((await createSnapshot(s)).id);
+    // A size refusal, as #lib/lazy-store rethrows it: no refusal makes the write lossy.
+    const refusal = Object.assign(
+      new Error("swarm-snapshots.json Would Grow Past 1 GiB, So The Snapshot Was Not Saved."),
+      { kind: "fileTooLarge" },
+    );
+    snapshotsStore.set.mockClear().mockRejectedValueOnce(refusal);
+
+    await expect(createSnapshot(s)).rejects.toBe(refusal);
+
+    expect(snapshotsStore.set).toHaveBeenCalledOnce();
+    expect(stored(s.id).map((snap) => snap.id)).toStrictEqual(ids);
+    expect(useSessionStore.getState().sessions.get(s.id)?.snapshotIds).toStrictEqual(ids);
   });
 
   it("clearSnapshots deletes every snapshot of a session", async () => {

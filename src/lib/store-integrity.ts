@@ -1,17 +1,14 @@
 // ── Persisted-store integrity check ─────────────────
 //
-// Validates every key the webview persists through tauri-plugin-store
-// and deletes the ones that fail, so each falls back to its default.
-// `swarm-config.json` is deliberately absent: the Rust side owns that
-// file (`read_config`/`write_config`) and validates it on load, and
-// opening it through plugin-store would make the plugin overwrite it
-// with a stale copy when the app exits (see `#lib/lazy-store`).
+// Validates every key the webview persists in its three store files
+// (`#lib/lazy-store`) and deletes the ones that fail, so each falls back
+// to its default. `swarm-config.json` is not a store: the Rust side owns
+// that file (`read_config`/`write_config`) and validates it on load.
 
-import type { LazyStore } from "@tauri-apps/plugin-store";
 import { toast } from "sonner";
 import * as z from "zod";
 import { errorMessage } from "#lib/is-error";
-import { settingsStore, snapshotsStore, templatesStore } from "#lib/lazy-store";
+import { type NativeStore, settingsStore, snapshotsStore, templatesStore } from "#lib/lazy-store";
 import { isTauri } from "#lib/tauri";
 import { persistedSettings, removePersistedSetting } from "#store/persisted";
 import { SnapshotSchema } from "#store/types";
@@ -24,7 +21,7 @@ interface ValidationResult {
   readonly error?: string;
 }
 
-/** A key (or key family) in one plugin-store file, with the schema its value must satisfy. */
+/** A key (or key family) in one store file, with the schema its value must satisfy. */
 interface IntegrityRule {
   /** Title Case name shown in the reset toast. */
   readonly label: string;
@@ -36,17 +33,17 @@ interface IntegrityRule {
 
 interface IntegrityTarget {
   readonly file: string;
-  readonly store: LazyStore;
+  readonly store: NativeStore;
   readonly rules: () => readonly IntegrityRule[];
 }
 
 const deleteFrom =
-  (store: LazyStore) =>
+  (store: NativeStore) =>
   async (key: string): Promise<void> => {
     await store.delete(key);
   };
 
-/** Every plugin-store file the webview persists, with the keys it writes. */
+/** Every store file the webview persists, with the keys it writes. */
 const TARGETS: readonly IntegrityTarget[] = [
   {
     file: "swarm-settings.json",
@@ -136,7 +133,7 @@ async function validateTarget(
 }
 
 /**
- * Validates every persisted plugin-store key against its schema and
+ * Validates every persisted store key against its schema and
  * deletes the ones that fail, so each falls back to its default. Shows
  * one toast naming what was reset. Called once after startup (App.tsx)
  * and a no-op outside the desktop shell.

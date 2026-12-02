@@ -108,7 +108,7 @@ flowchart TB
     RT --> GIT
 ```
 
-One Rust core, two shells. `swarm-desktop` forwards Tauri IPC calls to the core; `swarmd` serves the same 36 registry commands and the event stream over an authenticated WebSocket (the desktop app has 39: three native commands, `NATIVE_ONLY`, need the webview or the OS), and the frontend reaches it with the `pnpm build:web` bundle. CI checks that `cargo tree -p swarm-core` and `cargo tree -p swarmd` contain no `tauri` crate. Full reference: [docs/architecture.md](docs/architecture.md).
+One Rust core, two shells. `swarm-desktop` forwards Tauri IPC calls to the core; `swarmd` serves the same 36 registry commands and the event stream over an authenticated WebSocket (the desktop app has 44: eight native commands, `NATIVE_ONLY`, need the webview or the OS), and the frontend reaches it with the `pnpm build:web` bundle. CI checks that `cargo tree -p swarm-core` and `cargo tree -p swarmd` contain no `tauri` crate. Full reference: [docs/architecture.md](docs/architecture.md).
 
 ## Providers and Trust Tiers
 
@@ -181,7 +181,7 @@ Also published at <https://abcrimson.github.io/Swarm/>.
 
 | Page | Summary |
 | --- | --- |
-| [API Reference](docs/api.md) | The command, event and wire-protocol contract of the backend: 39 commands, one ordered event stream, two transports. |
+| [API Reference](docs/api.md) | The command, event and wire-protocol contract of the backend: 44 commands, one ordered event stream, two transports. |
 | [Architecture](docs/architecture.md) | The current-state reference: how the system is put together at this commit. |
 | [Contributing](docs/contributing.md) | Development setup, code standards, and contribution guidelines. |
 | [The `swarmd` Daemon](docs/daemon.md) | Running SWARM Orchestrator headless, as a per-user background program reachable over an authenticated WebSocket. |

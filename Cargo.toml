@@ -92,7 +92,6 @@ tauri-build               = "=3.0.0-alpha.4"
 tauri-plugin-fs           = "=3.0.0-alpha.3"
 tauri-plugin-dialog       = "=3.0.0-alpha.4"
 tauri-plugin-opener       = "=3.0.0-alpha.3"
-tauri-plugin-store        = "=3.0.0-alpha.3"
 # Default features minus zip (v1 .zip/.AppImage.tar.gz only); createUpdaterArtifacts ships raw .exe/.msi/.AppImage.
 tauri-plugin-updater      = { version = "=3.0.0-alpha.3", default-features = false, features = ["rustls-tls", "system-proxy"] }
 tauri-plugin-notification = "=3.0.0-alpha.3"

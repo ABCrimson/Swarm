@@ -11,13 +11,14 @@
 // Reads are validated per key with that atom's zod schema. A value that
 // fails validation falls back to the atom's initial value (the disk copy
 // stays until `validateStoreData` reports and deletes it). Writes update
-// the in-memory copy synchronously and reach plugin-store through one
-// ordered queue. plugin-store's own 100 ms auto-save debounce writes the
-// file, so a drag that updates a setting on every pointermove does not
-// rewrite `swarm-settings.json` on every event.
+// the in-memory copy synchronously and reach the settings store
+// (`#lib/lazy-store`) through one ordered queue. The shell writes the
+// file after a 100 ms auto-save debounce, so a drag that updates a
+// setting on every pointermove does not rewrite `swarm-settings.json` on
+// every event.
 //
-// The webview is the only writer of this file, so atoms do not subscribe
-// to plugin-store change events.
+// The webview is the only writer of this file, so atoms never re-read it
+// after the preload.
 
 import { atom, type WritableAtom } from "jotai";
 import type * as z from "zod";
@@ -60,7 +61,7 @@ export const persistedSettings: ReadonlyMap<string, PersistedSetting> = registry
  * Loads `swarm-settings.json` into memory. Must settle before the first
  * read of any {@link atomWithSettings} atom; main.tsx gates the app on
  * it. Outside the desktop shell (browser preview, a swarmd-served page,
- * tests) there is no plugin-store and every setting starts from its
+ * tests) there is no settings store and every setting starts from its
  * initial value. Never rejects: an unreadable file also means defaults.
  */
 export async function preloadSettings(): Promise<void> {
@@ -97,7 +98,7 @@ export function removePersistedSetting(key: string): Promise<void> {
   return deleted;
 }
 
-/** Records `raw` as the persisted value of `key` and queues the plugin-store write. */
+/** Records `raw` as the persisted value of `key` and queues the settings-store write. */
 function persist(key: string, raw: unknown): void {
   if (!isTauri()) return;
   cache.set(key, raw);
@@ -110,7 +111,7 @@ function enqueue(what: string, op: () => Promise<void>): void {
   });
 }
 
-/** Resolves once every write queued so far has been handed to plugin-store. */
+/** Resolves once every write queued so far has been handed to the settings store. */
 export function settingsWritesSettled(): Promise<void> {
   return writeQueue;
 }
@@ -128,7 +129,7 @@ function load<T>(key: string, initial: T, options: SettingsOptions<T>): T {
  *
  * Its first read (in each jotai store) parses the preloaded value with
  * `options.schema`; after that the atom holds its own value, and every
- * write is queued to plugin-store. Validation happens once per store,
+ * write is queued to the settings store. Validation happens once per store,
  * so a derived value (e.g. frecency's `Map`) keeps its identity across
  * renders.
  */

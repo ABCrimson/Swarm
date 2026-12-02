@@ -1,6 +1,6 @@
 /**
  * Session templates: the built-in presets, user templates persisted in
- * plugin-store (`swarm-templates.json`, key `swarm:templates`), building
+ * the templates store (`swarm-templates.json`, key `swarm:templates`), building
  * a template from a live session, and applying a template (one new
  * session plus one spawned worker per `workerConfigs` entry).
  *
@@ -12,10 +12,9 @@
  * @module templates
  */
 
-import type { LazyStore } from "@tauri-apps/plugin-store";
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
-import { templatesStore } from "#lib/lazy-store";
+import { type NativeStore, templatesStore } from "#lib/lazy-store";
 import { createSession as createSessionIpc, DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
 import { useSessionStore } from "#store/sessions";
@@ -24,7 +23,7 @@ import { SessionTemplateSchema } from "#store/types";
 import { useWorkerAgentStore } from "#store/worker-agents";
 import { useWorkerStore } from "#store/workers";
 
-/** plugin-store key for user templates. */
+/** Templates store key for user templates. */
 const USER_TEMPLATES_KEY = "swarm:templates";
 
 /**
@@ -138,13 +137,13 @@ export const BUILT_IN_TEMPLATES: readonly SessionTemplate[] = [
 ];
 
 /** The persisted list exactly as stored (anything but an array reads as empty). */
-async function readStoredEntries(store: LazyStore): Promise<unknown[]> {
+async function readStoredEntries(store: NativeStore): Promise<unknown[]> {
   const stored = await store.get<unknown>(USER_TEMPLATES_KEY);
   return Array.isArray(stored) ? stored : [];
 }
 
 /**
- * Loads user-created templates from plugin-store. Entries that no longer
+ * Loads user-created templates from the templates store. Entries that no longer
  * validate against `SessionTemplateSchema` (hand-edited, or saved by a
  * different build) are skipped instead of reaching the UI half-shaped;
  * they stay in the store untouched.
@@ -229,7 +228,7 @@ function serializeWrite(write: () => Promise<void>): Promise<void> {
   return run.finally(invalidateUserTemplates);
 }
 
-/** Appends a user template to plugin-store. */
+/** Appends a user template to the templates store. */
 export function saveUserTemplate(template: SessionTemplate): Promise<void> {
   return serializeWrite(async () => {
     const store = templatesStore;

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the SWARM Orchestrator webview may do. From Tauri core it may only listen to and unlisten from events and toggle the inspector with its keyboard shortcut (the script the runtime injects invokes the webview plugin's internal_toggle_devtools); no window, menu, tray, path, app, image or resources command. It may invoke exactly the app commands listed as allow-* (the manifest in build.rs generates one per command), and no other. File access carries no static path scope: the fs commands read, list, stat and write only what the user picks in an open or save dialog, which grants that path (a directory with all its contents, dot entries included, when opened recursively) for the rest of the session. They never create directories, delete or rename.",
+  "description": "What the SWARM Orchestrator webview may do. From Tauri core it may only listen to and unlisten from events and toggle the inspector with its keyboard shortcut (the script the runtime injects invokes the webview plugin's internal_toggle_devtools); no window, menu, tray, path, app, image or resources command. It may invoke exactly the app commands listed as allow-* (the manifest in build.rs generates one per command), and no other. File access carries no static path scope: the fs commands read, list, stat and write only what the user picks in an open or save dialog, which grants that path (a directory with all its contents, dot entries included, when opened recursively) for the rest of the session. They never create directories, delete or rename. The webview's own settings, snapshot and template files are reached only through the store-* app commands, which name one of those three files in the app data directory and never take a path; the app registers no store plugin.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -24,14 +24,12 @@
     "allow-create-session",
     "allow-delete-session",
     "allow-list-sessions",
-    "allow-get-session",
     "allow-session-add-worker",
     "allow-session-remove-worker",
     "allow-agent-turn-started",
     "allow-agent-spawn",
     "allow-agent-send-turn",
     "allow-agent-cancel",
-    "allow-agent-shutdown",
     "allow-agent-probe",
     "allow-agent-permission-respond",
     "allow-set-agent-concurrency",
@@ -41,11 +39,14 @@
     "allow-write-file",
     "allow-get-metrics",
     "allow-events-since",
-    "allow-bus-send",
-    "allow-bus-list-channels",
     "allow-check-for-updates",
     "allow-send-notification",
     "allow-open-worker-directory",
+    "allow-store-delete",
+    "allow-store-entries",
+    "allow-store-get",
+    "allow-store-save",
+    "allow-store-set",
     "fs:allow-read-file",
     "fs:allow-read-dir",
     "fs:allow-stat",
@@ -72,7 +73,6 @@
     {
       "identifier": "opener:allow-open-url",
       "allow": [{ "url": "https://*/*/*/compare/*" }]
-    },
-    "store:default"
+    }
   ]
 }

@@ -23,7 +23,7 @@ const KEYBOARD_STEP = 2;
  * Two panes split by a draggable, keyboard-operable divider (the WAI-ARIA
  * window-splitter pattern: Arrow keys step, Home/End jump to the limits).
  *
- * The primary pane's size is persisted in `paneSizesAtom` (plugin-store
+ * The primary pane's size is persisted in `paneSizesAtom` (settings-store
  * backed). A drag updates only local state and is committed once, when
  * the pointer is released or the capture is lost (pointer cancelled,
  * window blurred), because persisting on every pointermove would

@@ -1,6 +1,7 @@
-//! Small JSON state files in the data directory (`swarm-config.json`,
-//! `sessions.json`): reading one without ever mistaking damage for
-//! "empty", and replacing one atomically and durably.
+//! JSON state files in the data directory (`swarm-config.json`,
+//! `sessions.json`, the webview's [`crate::stores`]): reading one without
+//! ever mistaking damage for "empty", and replacing one atomically and
+//! durably.
 //!
 //! A reader that treated an unreadable or malformed file as empty would
 //! make the next read-modify-write silently drop every value the file
@@ -9,7 +10,7 @@
 //! aside so a fresh write cannot destroy it.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
@@ -47,9 +48,23 @@ pub(crate) fn read_object(path: &Path) -> io::Result<StoredObject> {
 }
 
 /// Renames a malformed `path` to `<path>.corrupt-<unix ms>`, keeping it
-/// for manual recovery, and returns the new path.
+/// for manual recovery, and returns the new path. When that name is
+/// taken (a second set-aside in the same millisecond, or a clock stuck at
+/// one instant) it takes `<path>.corrupt-<unix ms>-1`, `-2` and so on, so
+/// an earlier copy is never replaced.
 pub(crate) fn quarantine(path: &Path) -> io::Result<PathBuf> {
-    let aside = path.with_added_extension(format!("corrupt-{}", crate::clock::unix_millis()));
+    quarantine_at(path, crate::clock::unix_millis())
+}
+
+fn quarantine_at(path: &Path, stamp: i64) -> io::Result<PathBuf> {
+    let mut aside = path.with_added_extension(format!("corrupt-{stamp}"));
+    for n in 1_u64.. {
+        match fs::symlink_metadata(&aside) {
+            Err(e) if e.kind() == ErrorKind::NotFound => break,
+            Err(e) => return Err(e),
+            Ok(_) => aside = path.with_added_extension(format!("corrupt-{stamp}-{n}")),
+        }
+    }
     fs::rename(path, &aside)?;
     Ok(aside)
 }
@@ -62,15 +77,29 @@ pub(crate) fn quarantine(path: &Path) -> io::Result<PathBuf> {
 /// these files can hold secrets), flushes it to disk, renames it over
 /// `path`, and on Unix also flushes the directory entry.
 pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
+    write_atomic_with(path, |file| file.write_all(contents))
+}
+
+/// [`write_atomic`] for contents that `write` streams into the temp file
+/// through a buffer, so a large file is never held in memory whole. An
+/// error from `write` abandons the temp file and leaves `path` as it was.
+pub(crate) fn write_atomic_with(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+) -> io::Result<()> {
     let tmp = path.with_added_extension("tmp");
-    let result = replace_via(&tmp, path, contents);
+    let result = replace_via(&tmp, path, write);
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result
 }
 
-fn replace_via(tmp: &Path, path: &Path, contents: &[u8]) -> io::Result<()> {
+fn replace_via(
+    tmp: &Path,
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+) -> io::Result<()> {
     match fs::remove_file(tmp) {
         Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
         _ => {}
@@ -79,8 +108,11 @@ fn replace_via(tmp: &Path, path: &Path, contents: &[u8]) -> io::Result<()> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(tmp)?;
-    file.write_all(contents)?;
+    let mut writer = BufWriter::new(options.open(tmp)?);
+    write(&mut writer)?;
+    let file = writer
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)?;
     file.sync_all()?;
     drop(file);
     fs::rename(tmp, path)?;
@@ -152,6 +184,35 @@ mod tests {
         assert_eq!(fs::read_to_string(aside).unwrap(), "{broken");
     }
 
+    /// A second set-aside in the same millisecond (or under a clock stuck
+    /// at one instant) keeps the first copy.
+    #[test]
+    fn test_quarantine_never_replaces_an_earlier_copy() {
+        let (dir, _cleanup) = temp_dir("state-file");
+        let path = dir.join("state.json");
+        let mut kept = Vec::new();
+        for broken in ["{first", "{second", "{third"] {
+            fs::write(&path, broken).unwrap();
+            let aside = quarantine_at(&path, 7).unwrap();
+            kept.push((aside, broken));
+        }
+        for (aside, broken) in &kept {
+            assert_eq!(fs::read_to_string(aside).unwrap(), *broken, "{aside:?}");
+        }
+        let names: Vec<_> = kept
+            .iter()
+            .map(|(aside, _)| aside.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "state.json.corrupt-7",
+                "state.json.corrupt-7-1",
+                "state.json.corrupt-7-2"
+            ]
+        );
+    }
+
     #[test]
     fn test_write_atomic_replaces_the_file_and_leaves_no_temp_file() {
         let (dir, _cleanup) = temp_dir("state-file");
@@ -171,6 +232,25 @@ mod tests {
         fs::write(path.with_added_extension("tmp"), "stale leftovers").unwrap();
         write_atomic(&path, b"fresh").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "fresh");
+    }
+
+    /// A writer that fails partway (a serializer error, a full disk)
+    /// leaves the old file's bytes and no temp file.
+    #[test]
+    fn test_write_atomic_with_a_failing_writer_leaves_the_old_file() {
+        let (dir, _cleanup) = temp_dir("state-file");
+        let path = dir.join("state.json");
+        write_atomic(&path, b"old").unwrap();
+        let failed = write_atomic_with(&path, |file| {
+            file.write_all(&[b'x'; 64 << 10])?;
+            Err(io::Error::other("injected"))
+        });
+        assert_eq!(failed.unwrap_err().to_string(), "injected");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        assert!(!path.with_added_extension("tmp").exists());
+
+        write_atomic_with(&path, |file| file.write_all(b"streamed")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "streamed");
     }
 
     #[cfg(unix)]

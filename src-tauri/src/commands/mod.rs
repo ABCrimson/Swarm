@@ -12,7 +12,7 @@
 //! tells [`Attention`] how the call ended, so a successful
 //! `agent_permission_respond` closes its question on the attention badge.
 //!
-//! [`native`] holds the three commands with no registry entry
+//! [`native`] holds the eight commands with no registry entry
 //! ([`swarm_core::commands::NATIVE_ONLY`]).
 
 pub mod native;
@@ -34,9 +34,9 @@ use crate::attention::Attention;
 /// `#[macro_export]`s the two hidden helper macros `generate_handler!`
 /// expands to (`__cmd__<name>` and `__tauri_command_name_<name>`), which
 /// would put 72 macros at the crate root. The [`native`] commands are
-/// `pub`, and export their six, because the handler names them from this
-/// module and a private command's helpers are re-exported only inside its
-/// own module.
+/// `pub`, and export their sixteen, because the handler names them from
+/// this module and a private command's helpers are re-exported only inside
+/// its own module.
 macro_rules! commands {
     (registry: [$($command:ident),+ $(,)?], native: [$($native:ident),+ $(,)?] $(,)?) => {
         $(
@@ -78,6 +78,18 @@ include!("command_list.rs");
 
 command_list!(commands);
 
+/// Registry commands with no frontend caller (docs/api.md, "Built, Not
+/// Wired"): the message bus, the single-session read and agent-session
+/// shutdown. The webview's capability grants none of them, and the
+/// contract tests check both that and that no frontend source names one.
+#[cfg(test)]
+pub(crate) const NOT_WIRED: &[&str] = &[
+    "bus_send",
+    "bus_list_channels",
+    "get_session",
+    "agent_shutdown",
+];
+
 /// Dispatches `command` with the invoke's JSON arguments, inside a
 /// debug-level `ipc` span that names the command and records none of its
 /// arguments (prompts, file contents and terminal input pass through
@@ -108,15 +120,11 @@ mod tests {
     use swarm_core::commands::NATIVE_ONLY;
     use swarm_core::events::SwarmEvent;
     use swarm_core::orchestration::DomainEvent;
-    use tauri::ipc::CallbackFn;
-    use tauri::test::{
-        INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
-    };
-    use tauri::webview::InvokeRequest;
+    use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
     use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
     use super::*;
-    use crate::test_support::{TempDir, start_runtime, temp_dir};
+    use crate::test_support::{TempDir, invoke, start_runtime, temp_dir};
 
     /// Exactly the registry's commands are forwarded, each once.
     #[test]
@@ -191,19 +199,7 @@ mod tests {
 
         /// Invokes `command` the way the webview's `invoke()` does.
         fn invoke(&self, command: &str, args: Value) -> Result<Value, Value> {
-            get_ipc_response(
-                &self.webview,
-                InvokeRequest {
-                    cmd: command.into(),
-                    callback: CallbackFn(0),
-                    error: CallbackFn(1),
-                    url: "tauri://localhost".parse().unwrap(),
-                    body: InvokeBody::Json(args),
-                    headers: Default::default(),
-                    invoke_key: INVOKE_KEY.to_owned(),
-                },
-            )
-            .map(|body| body.deserialize().unwrap())
+            invoke(&self.webview, command, args)
         }
 
         /// The next emitted event that `matches`, waiting up to five seconds.

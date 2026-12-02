@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crate::commands::{NATIVE_COMMANDS, REGISTRY_COMMANDS};
+use crate::commands::{NATIVE_COMMANDS, NOT_WIRED, REGISTRY_COMMANDS};
 
 /// Every non-test TypeScript source of the frontend (`src/**/*.ts(x)`
 /// without the `*.test.*` files and the `src/test/` setup), as its
@@ -151,16 +151,6 @@ fn all_frontend_calls() -> Vec<FrontendCall> {
         .collect()
 }
 
-/// Registry commands with no frontend caller yet (docs/api.md,
-/// "Built, Not Wired"): the message bus, the single-session read and
-/// agent-session shutdown.
-const NOT_WIRED: &[&str] = &[
-    "bus_send",
-    "bus_list_channels",
-    "get_session",
-    "agent_shutdown",
-];
-
 /// Every command the frontend invokes is one the invoke handler
 /// routes; the native commands, whose arguments Tauri itself parses,
 /// are called with exactly the parameters they declare; and every
@@ -170,10 +160,15 @@ const NOT_WIRED: &[&str] = &[
 /// shape is defined).
 #[test]
 fn frontend_invokes_match_the_handler() {
-    let native_params: [(&str, &[&str]); 3] = [
+    let native_params: [(&str, &[&str]); 8] = [
         ("check_for_updates", &[]),
         ("open_worker_directory", &["workerId"]),
         ("send_notification", &["title", "body"]),
+        ("store_delete", &["store", "key"]),
+        ("store_entries", &["store"]),
+        ("store_get", &["store", "key"]),
+        ("store_save", &["store"]),
+        ("store_set", &["store", "key", "value"]),
     ];
     let calls = all_frontend_calls();
     for call in &calls {

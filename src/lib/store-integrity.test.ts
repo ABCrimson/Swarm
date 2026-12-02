@@ -17,7 +17,7 @@ const persisted = vi.hoisted(() => ({
 }));
 
 vi.mock(import("#lib/tauri"), () => ({ isTauri: () => true }));
-// String form: the fake is a partial LazyStore, which the typed overload rejects.
+// String form: the fake is a partial NativeStore, which the typed overload rejects.
 vi.mock("#lib/lazy-store", () => stores);
 vi.mock(import("#store/persisted"), async () => {
   const z = await import("zod");
@@ -29,7 +29,7 @@ vi.mock(import("#store/persisted"), async () => {
   };
 });
 
-import { load } from "@tauri-apps/plugin-store";
+import { invoke } from "@tauri-apps/api/core";
 import { validateStoreData } from "#lib/store-integrity";
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
@@ -56,9 +56,9 @@ describe("validateStoreData", () => {
     expect(stores.templatesStore.delete).not.toHaveBeenCalled();
   });
 
-  it("never opens swarm-config.json (or any file) through plugin-store's load()", async () => {
+  it("reaches the files only through the three store handles, never with a command of its own", async () => {
     await validateStoreData();
-    expect(load).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("deletes only the invalid keys, leaves valid and unknown keys alone, and toasts once", async () => {

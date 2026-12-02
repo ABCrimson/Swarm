@@ -858,7 +858,7 @@ export function Settings(): React.ReactElement {
               max={120}
               value={appSettings.snapshotIntervalMin}
               onChange={(v) => patchSettings({ snapshotIntervalMin: v })}
-              // Snapshots are local plugin-store files, which only the desktop transport offers.
+              // Snapshots are local store files, which only the desktop transport offers.
               unavailableReason={hasCapability("localStores") ? undefined : DESKTOP_ONLY_REASON}
             />
             <NumberField

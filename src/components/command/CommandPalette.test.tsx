@@ -85,7 +85,7 @@ describe("CommandPalette — snapshots", () => {
     expect(await screen.findByRole("option", { name: "Snapshot Session" })).toBeInTheDocument();
   });
 
-  it("omits Snapshot Session in the browser build (snapshots are local plugin-store files)", async () => {
+  it("omits Snapshot Session in the browser build (snapshots are local store files)", async () => {
     web.on = true;
     render(<CommandPalette />);
     act(() => store.set(commandPaletteOpenAtom, true));

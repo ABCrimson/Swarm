@@ -58,7 +58,17 @@ macro_rules! command_list {
                 bus_send,
                 bus_list_channels,
             ],
-            native: [check_for_updates, open_worker_directory, send_notification],
+            native: [
+                check_for_updates,
+                open_worker_directory,
+                send_notification,
+                // The webview's store files
+                store_delete,
+                store_entries,
+                store_get,
+                store_save,
+                store_set,
+            ],
         }
     };
 }

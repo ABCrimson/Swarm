@@ -114,7 +114,7 @@ at the repository root; run cargo from there. The frontend uses Node subpath imp
 | `git` | `cli` (runner, probe), `repo`, `worktree`, `remote`, `ship/*`, `causal`. |
 | `session` | `manager` (in memory), `persist` (`sessions.json`). |
 | `bus` | `channel` (topic registry), `router` (a send becomes an event). |
-| `config`, `state_file`, `paths`, `clock`, `error`, `lock`, `metrics`, `protocol`, `redact`, `secrets` | Settings file, atomic JSON files, data-directory paths, epoch timestamps, `AppError`, the single-instance lock, sampling, `swarmd` frames, secret redaction and size capping for surfaced text, the API key's store (OS keychain, or `swarm-secrets.json`). |
+| `config`, `state_file`, `stores`, `paths`, `clock`, `error`, `lock`, `metrics`, `protocol`, `redact`, `secrets` | Settings file, atomic JSON files, the webview's three store files (settings, snapshots, templates), data-directory paths, epoch timestamps, `AppError`, the single-instance lock, sampling, `swarmd` frames, secret redaction and size capping for surfaced text, the API key's store (OS keychain, or `swarm-secrets.json`). |
 
 **Start** (`Runtime::start`): take the single-instance lock ([ADR-0025](adr/0025-single-instance-lock.md));
 open the event log and start the writer; build the worker registry, session manager, bus and router;
@@ -137,8 +137,9 @@ Every handler's logic exists once, in `swarm_core::commands::*`, keyed by name i
 declared `RemotePolicy` ([ADR-0021](adr/0021-command-registry-remote-policy.md)). The desktop shell
 calls `Registry::dispatch`; `swarmd` calls `Registry::dispatch_remote`, which enforces the policy.
 Arguments are one JSON object (omitted or `null` becomes `{}`; anything else is refused). There are
-**36** registry commands, plus **3** native ones that exist only in the desktop shell
-(`check_for_updates`, `open_worker_directory`, `send_notification`; `NATIVE_ONLY`).
+**36** registry commands, plus **8** native ones that exist only in the desktop shell
+(`check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands
+over the webview's store files; `NATIVE_ONLY`).
 
 | Area | Commands | Remote policy |
 | --- | --- | --- |
@@ -471,12 +472,30 @@ The data directory is Tauri's app data directory for the bundle identifier
 | `codex-home/<worker id>/` | Rust | Each Codex worker's private `CODEX_HOME` (Swarm `config.toml` with Codex's built-in apps, remote-plugin, computer-use, browser (four features) and skill MCP-install features off, a copy of `auth.json`, Codex state); kept for `thread/resume` while the worker exists; `kill_worker` deletes it once the worker is gone (`CodexAdapter::remove_worker_home`; a kill that fails with the worker still registered keeps it) ([ADR-0038](adr/0038-agent-provider-trust-model.md)). |
 | `daemon.lock`, `daemon.lock.json` | Rust | The single-instance lock and who holds it. |
 | `daemon-token` | `swarmd` | The bearer token (`0600`, or a current-user DACL on Windows). |
-| `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json` | webview (`tauri-plugin-store`) | Preferences, session snapshots, templates. |
+| `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json` | webview, through the shell's `store_*` commands (swarm-core `stores`) | Preferences, session snapshots, templates. |
 
 All JSON state files go through `state_file`: a malformed file is moved aside to
-`<name>.corrupt-<unix ms>`, an unreadable one is left alone, and writes are atomic and durable
-([ADR-0026](adr/0026-rust-owns-config-and-sessions.md)). The Rust side must never be opened through
-`tauri-plugin-store`.
+`<name>.corrupt-<unix ms>` (with `-1`, `-2` and so on when that name is taken, so no earlier copy is
+replaced), an unreadable one is left alone, and writes are atomic and durable
+([ADR-0026](adr/0026-rust-owns-config-and-sessions.md)). The three webview files are each one
+pretty-printed JSON object (the format tauri-plugin-store wrote, so older installs' files load
+unchanged), kept by swarm-core's `stores` module: one in-memory map per file, read on first use. The
+desktop shell writes a file 100 ms after its last change, on a blocking thread, at once on
+`store_save`, and at exit for each file with an unsaved change; a crash loses the changes since the
+last completed save: normally those of the last 100 ms, more while changes keep arriving less than
+100 ms apart, and after a failed save everything until the next change or the exit flush saves again. The webview names one of them (`settings`, `snapshots`,
+`templates`), never a path, and the app registers no store plugin. A
+`store_set` refuses a new key over 256 bytes and a write that would grow an entry or the file past its
+store's bound (settings and templates: 32 MiB per entry, 64 MiB per file; snapshots: 256 MiB per
+session, 1 GiB per file), with a typed `StoreError` whose message says what to delete. Only growth is
+refused, so a file already over keeps its reads, deletes and same-size replacements. The bounds keep
+the file parseable at launch; they are no defence against a compromised page, which holds `write_file`.
+A file that is not a JSON object on its first read is moved aside to `<name>.corrupt-<unix ms>` before
+the store opens empty, a file that cannot be read is left as it is and read again by the next command,
+and a file set aside or a failed debounced write reaches the user as one toast through the shell's
+`swarm://store-problem` event.
+A refused snapshot is not saved, and no snapshot is deleted to make room: an automatic one shows a
+toast, and new snapshots stay refused until sessions, and with them their snapshots, are deleted.
 
 ### Metrics
 
@@ -503,7 +522,7 @@ shells return the registry's value untouched, so desktop and daemon report ident
 
 - `lib.rs` installs the process's one Tokio runtime (threads named `swarm-tokio`) as Tauri's async runtime
   and builds `tauri::Builder::default().runtime(Wry::default())` with the plugins `fs`, `dialog`,
-  `opener` (link-click handling off), `store`, `updater`, `notification`, `window-state` and the app's own `swarm-lifecycle`. Release builds log JSON at
+  `opener` (link-click handling off), `updater`, `notification`, `window-state` and the app's own `swarm-lifecycle`. Release builds log JSON at
   `info` to `swarm-desktop.log` in the app log directory (rotated past 8 MiB); `RUST_LOG` overrides.
 - In bundled builds only (`!tauri::is_dev()`), `single-instance` is the first plugin: a second launch hands over
   to the running instance, which shows, unminimizes and focuses `main` (`focus_main`), and exits 0. Dev
@@ -515,10 +534,11 @@ shells return the registry's value untouched, so desktop and daemon report ident
   before the app runs. The capability grants none of its commands; `config_contract.rs` pins the flags.
 - `startup.rs` runs in `setup`: resolve the data directory, `Runtime::start` with an `emit` closure that
   forwards each envelope to the webview on `swarm://events` from the writer thread (a slow webview backs
-  up the writer instead of losing events), manage `Ctx`, `Registry` and the runtime, then show the main
+  up the writer instead of losing events), manage `Ctx`, `Registry`, the webview's store files
+  (`WebviewStores`, once the runtime holds the data directory's lock) and the runtime, then show the main
   window (created hidden). A start failure is shown in a non-blocking dialog and the app exits.
-- `commands/command_list.rs` is the one list of app command names (registry, then native). `commands/mod.rs` expands it through `commands!` into one forwarder per registry command (arguments in, registry JSON out, untouched); `build.rs` hands the same names to `tauri_build::AppManifest::commands`, which generates `allow-<command>`/`deny-<command>` for each. `commands/native.rs` holds `check_for_updates`, `open_worker_directory` and `send_notification`.
-- `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), runs `Runtime::shutdown` once (2.5 s for agent sessions, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
+- `commands/command_list.rs` is the one list of app command names (registry, then native). `commands/mod.rs` expands it through `commands!` into one forwarder per registry command (arguments in, registry JSON out, untouched); `build.rs` hands the same names to `tauri_build::AppManifest::commands`, which generates `allow-<command>`/`deny-<command>` for each. `commands/native.rs` holds `check_for_updates`, `open_worker_directory` and `send_notification`, and `commands/native/store.rs` the five `store_*` commands with their per-file debounced save.
+- `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
   (`RunEvent::ExitRequested` with no code) and, on macOS, Cmd+Q / the app menu's Quit are held and a native
   dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"; `registry.count()` counts idle
@@ -541,7 +561,7 @@ shells return the registry's value untouched, so desktop and daemon report ident
 **Capabilities** (`capabilities/default.json`, [ADR-0030](adr/0030-tauri-3-alpha-capability-scoped-fs.md)):
 from Tauri core only `core:event:allow-listen`, `core:event:allow-unlisten` and
 `core:webview:allow-internal-toggle-devtools` (the injected inspector shortcut), never `core:default`
-(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command (39; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one`), `dialog:default`, `store:default`; fs `read-file`, `read-dir`, `stat` and
+(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (40 of the 44; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:default`, and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
 `write-file` with **no static path scope** (only what the user picks in a dialog), `fs:deny-default` and
 a deny list (app data, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.claude`,
 `.codex`, `.git-credentials`, `.netrc`); opener `openUrl` for `https://*/*/*/compare/*` and no
@@ -666,7 +686,7 @@ some backend is reachable, and `hasCapability(feature)` reads the transport's ca
 (`workspaceBrowsing`, `nativeNotifications`, `autoUpdate`, `localAiChat`, `localStores`; all on for `tauriTransport`, all off for
 `wsTransport`). Desktop-only controls gate on it: the remote build hides Graph Export / Import Workflow and
 disables Open Project, session file export and import, the snapshot and template controls (the local
-plugin-store files), the update check and native-notification toggles, the
+store files), the update check and native-notification toggles, the
 Settings API key field and Save API Key, the Ship preview's summary Generate / Regenerate (its text area stays
 editable), and the spawn dialog's Webview Anthropic provider (the dialog starts on Claude Code) and folder picker, each showing
 `DESKTOP_ONLY_REASON` ("Available In The Desktop App Only"). `checkForUpdates()` rejects with "Update Checks Need
@@ -809,7 +829,8 @@ True at this commit and deliberately not hidden:
   (`disposition: "failed"`). Only the configured default repo is pruned at startup.
 - `swarmd` does not embed the UI, and a desktop window cannot attach to a running daemon.
 - `OpenCode`, `Gemini` and `WebviewAnthropic` provider ids have no adapter; `bus_send`, `bus_list_channels`, `get_session` and
-  `agent_shutdown` have no frontend caller (`NOT_WIRED` in the desktop shell's contract test).
+  `agent_shutdown` have no frontend caller and no desktop grant (`NOT_WIRED` in the desktop shell's
+  `commands` module); only a `swarmd` client can call them.
 - A hard link to a denied file inside a scope is not detected by `read_file`/`write_file`.
 - Task-tool subagents of a Claude Code worker do not receive the repository's `AGENTS.md` and `CLAUDE.md` append (the CLI's `appendSubagentSystemPrompt` is not used).
 - On macOS the Dock's Quit, logout and shutdown quit without the confirmation (tao has no

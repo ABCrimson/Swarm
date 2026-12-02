@@ -3,7 +3,7 @@ import { useSessionStore } from "#store/sessions";
 import type { Session, Snapshot } from "#store/types";
 import { useWorkerStore } from "#store/workers";
 
-/** plugin-store key prefix for snapshots; one key per session. */
+/** Snapshot store key prefix; one key per session. */
 const SNAPSHOT_KEY_PREFIX = "swarm:snapshots:";
 
 /** Snapshots retained per session; older ones are evicted first. */
@@ -28,9 +28,13 @@ function serialized<T>(op: () => Promise<T>): Promise<T> {
 /**
  * Snapshots `session` (and the current state of its workers) into
  * `swarm-snapshots.json`, keeping the newest
- * {@link MAX_SNAPSHOTS_PER_SESSION}. The session's `snapshotIds` are
- * rewritten to exactly the retained snapshots, on the session as it is
- * in the store once the write lands.
+ * {@link MAX_SNAPSHOTS_PER_SESSION}: the new snapshot replaces the
+ * session's oldest once it has that many. When the shell refuses the
+ * write (a size bound, see `StoreFile::limits` in
+ * `crates/swarm-core/src/stores.rs`), this rejects with the
+ * shell's error and nothing changes: the session keeps every snapshot it
+ * had. The session's `snapshotIds` are rewritten to exactly the retained
+ * snapshots, on the session as it is in the store once the write lands.
  */
 export function createSnapshot(session: Session): Promise<Snapshot> {
   const workers = useWorkerStore.getState().workers;

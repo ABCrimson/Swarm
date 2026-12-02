@@ -19,6 +19,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::MAIN_WINDOW;
 use crate::attention::Attention;
+use crate::commands::native::WebviewStores;
 
 /// Why SWARM Orchestrator could not start. `Display` is the Title Case
 /// text the startup dialog shows.
@@ -77,8 +78,8 @@ fn data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, StartupErr
 }
 
 /// Starts swarm-core against `data_dir`, registers [`Runtime`], [`Ctx`],
-/// [`Registry`] and [`Attention`] as managed state for the command
-/// handlers, and shows the main window.
+/// [`Registry`], [`Attention`] and the webview's [`WebviewStores`] as
+/// managed state for the command handlers, and shows the main window.
 ///
 /// Every event the runtime records is emitted to the webview on
 /// [`EVENT_CHANNEL`] from the event writer thread, synchronously and in
@@ -98,7 +99,9 @@ fn boot<R: tauri::Runtime>(app: &AppHandle<R>, data_dir: PathBuf) -> Result<(), 
     let observer = attention.clone();
     let runtime = Runtime::start(
         RuntimeConfig {
-            paths: Paths { data_dir },
+            paths: Paths {
+                data_dir: data_dir.clone(),
+            },
             shell_name: "swarm-desktop",
             bind: None,
         },
@@ -113,6 +116,9 @@ fn boot<R: tauri::Runtime>(app: &AppHandle<R>, data_dir: PathBuf) -> Result<(), 
     app.manage(attention);
     app.manage(Ctx::from_runtime(&runtime));
     app.manage(Registry::new());
+    // After the instance lock: only the process that holds the data
+    // directory reads and writes the webview's store files there.
+    app.manage(WebviewStores::for_app(app, data_dir));
     // Managed for the app's lifetime: the runtime holds the data
     // directory's single-instance lock until the process exits, and
     // `lifecycle` shuts it down from the managed copy.
@@ -202,6 +208,7 @@ mod tests {
         assert!(app.try_state::<Registry>().is_none());
         assert!(app.try_state::<Runtime>().is_none());
         assert!(app.try_state::<Attention>().is_none());
+        assert!(app.try_state::<WebviewStores>().is_none());
     }
 
     /// A data directory that cannot be resolved is reported the same way,
@@ -261,5 +268,6 @@ mod tests {
         assert!(app.try_state::<Registry>().is_some());
         assert!(app.try_state::<Runtime>().is_some());
         assert!(app.try_state::<Attention>().is_some());
+        assert!(app.try_state::<WebviewStores>().is_some());
     }
 }

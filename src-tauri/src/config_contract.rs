@@ -148,6 +148,34 @@ fn window_icon_is_the_full_size_png() {
     assert_eq!(first_png.map(String::as_str), Some("icons/icon.png"));
 }
 
+/// `build.removeUnusedCommands` is on, so a CLI build (`tauri build` and
+/// `tauri dev` alike) compiles out every plugin and app command the
+/// capability does not grant: tauri-cli sets `REMOVE_UNUSED_COMMANDS`
+/// whenever it loads the config, for the build scripts and `generate_handler!`,
+/// which then route only the granted ones (tauri-utils
+/// `acl::build::generate_allowed_commands`). Among them are the fs
+/// commands beyond read, read-dir, stat and write, and the four
+/// `NOT_WIRED` registry commands. The one runtime
+/// grant, `dialog_grants`, adds `fs:scope` entries and no command, so
+/// nothing it needs is dropped. `cargo test` and `cargo build` route
+/// everything.
+#[test]
+fn packaged_builds_drop_ungranted_commands() {
+    assert!(config().build.remove_unused_commands);
+}
+
+/// `app.security.capabilities` is empty, so tauri-build enables exactly
+/// the files under `capabilities/`, which
+/// `capability_contract::default_json_is_the_only_capability` keeps to
+/// `default.json`. An inline capability object here would be compiled
+/// into the ACL without any capability contract test reading it.
+#[test]
+fn no_inline_capabilities() {
+    assert_eq!(config().app.security.capabilities.len(), 0);
+    let conf: serde_json::Value = serde_json::from_str(TAURI_CONF).unwrap();
+    assert!(conf["app"]["security"].get("capabilities").is_none());
+}
+
 /// `plugins.updater` deserializes into the plugin's own config type with
 /// signed-version enforcement on: a download is then also rejected when
 /// the signature's minisign trusted comment carries no `version:` at all

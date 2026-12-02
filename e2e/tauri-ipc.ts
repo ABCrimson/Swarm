@@ -35,11 +35,11 @@ export interface DomainEventFrame {
 
 /**
  * A fresh backend: no workers, no sessions, an empty event log, and empty
- * plugin-store files (`plugin:store|load` returns the store's resource id).
+ * store files (`store_entries`; `store_get` falls through to `null`, a
+ * missing key).
  */
 const FRESH_BACKEND: Readonly<Record<string, unknown>> = {
-  "plugin:store|load": 1,
-  "plugin:store|entries": [],
+  store_entries: [],
   list_workers: [],
   list_sessions: [],
   events_since: [],

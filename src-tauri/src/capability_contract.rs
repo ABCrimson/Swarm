@@ -11,9 +11,33 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use swarm_core::git::remote::{compare_url, parse};
 
-use crate::commands::{NATIVE_COMMANDS, REGISTRY_COMMANDS};
+use crate::commands::{NATIVE_COMMANDS, NOT_WIRED, REGISTRY_COMMANDS};
 
 const CAPABILITY: &str = include_str!("../capabilities/default.json");
+
+/// Every check in this module reads `default.json`, so it must be the
+/// whole ACL. `tauri.conf.json` lists no capabilities
+/// (`config_contract::no_inline_capabilities`), and tauri-build then
+/// compiles in every file under `capabilities/` (its
+/// `parse_capabilities("./capabilities/**/*")`): a second file there, or
+/// a subdirectory, could grant the main window anything without failing a
+/// test here.
+#[test]
+fn default_json_is_the_only_capability() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/capabilities");
+    let mut entries: Vec<String> = std::fs::read_dir(dir)
+        .expect("capabilities/ is readable")
+        .map(|entry| {
+            entry
+                .expect("a directory entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    entries.sort();
+    assert_eq!(entries, ["default.json"]);
+}
 
 fn permissions() -> Vec<Value> {
     let capability: Value = serde_json::from_str(CAPABILITY).expect("capability is valid JSON");
@@ -164,11 +188,10 @@ fn capability_is_least_privilege() {
 /// inspector shortcut. The page imports only `@tauri-apps/api/core`
 /// (`invoke`, `isTauri`, which needs no permission) and
 /// `@tauri-apps/api/event` (`listen`, whose unlisten function calls
-/// `unlisten`); plugin-store listens too and otherwise calls only its own
-/// `plugin:store|*` commands. The runtime's devtools shortcut script
-/// invokes the webview plugin's `internal_toggle_devtools`. `core:default`
-/// would add every window, menu, tray, path, app, image and resources
-/// command, none of which the page calls.
+/// `unlisten`). The runtime's devtools shortcut script invokes the
+/// webview plugin's `internal_toggle_devtools`. `core:default` would add
+/// every window, menu, tray, path, app, image and resources command, none
+/// of which the page calls.
 #[test]
 fn core_grants_are_events_and_the_devtools_shortcut() {
     let permissions = permissions();
@@ -240,6 +263,35 @@ fn fs_grants_are_the_v3_command_set() {
     );
 }
 
+/// No `store:` permission is granted. The app registers no store plugin,
+/// and tauri-plugin-store, were it brought back, takes a path in its
+/// `load` and resolves it against the app data directory with no check
+/// (an absolute path or `..` leaves it), so a `store:` grant would read
+/// and write JSON files anywhere the process can, past the fs deny list.
+/// The webview reaches its three store files through the `store_*` app
+/// commands, which take a file from a closed set, never a path. This test
+/// reads `default.json` only; [`default_json_is_the_only_capability`] and
+/// `config_contract::no_inline_capabilities` keep it the only capability,
+/// so no other file or inline entry can grant one.
+#[test]
+fn no_store_plugin_permission_is_granted() {
+    let permissions = permissions();
+    let ids: Vec<&str> = permissions.iter().map(identifier).collect();
+    assert!(
+        !ids.iter().any(|id| id.starts_with("store:")),
+        "a store plugin permission is granted: {ids:?}"
+    );
+    for command in [
+        "allow-store-delete",
+        "allow-store-entries",
+        "allow-store-get",
+        "allow-store-save",
+        "allow-store-set",
+    ] {
+        assert!(ids.contains(&command), "{command} is not granted");
+    }
+}
+
 /// The app's own data directory (the event log, swarmd's token, and the
 /// API key's `swarm-secrets.json` fallback on a host without an OS
 /// keychain) and the usual credential stores stay out of
@@ -259,11 +311,12 @@ fn app_data_and_credential_stores_are_denied() {
     }
 }
 
-/// The webview may invoke exactly the app commands: each one has an
-/// `allow-<command>` grant (the manifest in `build.rs` generates the
-/// permission), and no other bare app permission is granted, so a command
-/// added without a capability entry is not callable, and a stale entry
-/// fails the ACL build.
+/// The webview may invoke exactly the app commands it calls: each one
+/// has an `allow-<command>` grant (the manifest in `build.rs` generates
+/// the permission), the [`NOT_WIRED`] registry commands, which no
+/// frontend source calls, have none, and no other bare app permission is
+/// granted. A command added without a capability entry is not callable,
+/// and a stale entry fails the ACL build.
 #[test]
 fn app_commands_are_granted_one_by_one() {
     let permissions = permissions();
@@ -280,10 +333,17 @@ fn app_commands_are_granted_one_by_one() {
         .iter()
         .map(|id| id["allow-".len()..].replace('-', "_"))
         .collect();
-    let commands: BTreeSet<String> = REGISTRY_COMMANDS
+    let wired: BTreeSet<String> = REGISTRY_COMMANDS
         .iter()
         .chain(NATIVE_COMMANDS)
+        .filter(|command| !NOT_WIRED.contains(command))
         .map(|&c| c.to_owned())
         .collect();
-    assert_eq!(granted, commands);
+    assert!(
+        NOT_WIRED
+            .iter()
+            .all(|command| REGISTRY_COMMANDS.contains(command)),
+        "NOT_WIRED names a command the handler does not route: {NOT_WIRED:?}"
+    );
+    assert_eq!(granted, wired);
 }

@@ -69,14 +69,20 @@ pub mod worker;
 /// Commands that exist ONLY as `#[tauri::command]` wrappers in
 /// `swarm-desktop`: they need a live webview or OS integration
 /// (`tauri-plugin-updater`, `tauri-plugin-opener`,
-/// `tauri-plugin-notification`) that means nothing over a network, so
-/// they have no registry entry. The desktop shell's contract tests check
-/// that its native commands are exactly this list and that none of them
-/// is a [`Registry::keys`] entry.
+/// `tauri-plugin-notification`, and the `store_*` commands over the
+/// webview's own settings, snapshot and template files) that means
+/// nothing over a network, so they have no registry entry. The desktop
+/// shell's contract tests check that its native commands are exactly this
+/// list and that none of them is a [`Registry::keys`] entry.
 pub const NATIVE_ONLY: &[&str] = &[
     "check_for_updates",
     "open_worker_directory",
     "send_notification",
+    "store_delete",
+    "store_entries",
+    "store_get",
+    "store_save",
+    "store_set",
 ];
 
 /// Shared state for every registry handler. Cloning is one `Arc` bump —
@@ -239,7 +245,7 @@ pub struct Registry {
 
 impl Registry {
     /// Builds the full registry: every command both shells expose (see
-    /// [`NATIVE_ONLY`] for the three that are deliberately absent), each
+    /// [`NATIVE_ONLY`] for the eight that are deliberately absent), each
     /// with its [`RemotePolicy`].
     pub fn new() -> Self {
         use RemotePolicy::{Allowed, Denied, SecretFiltered};
@@ -425,7 +431,7 @@ mod tests {
         assert!(keys.is_sorted());
     }
 
-    /// 39 desktop commands minus the 3 [`NATIVE_ONLY`] ones.
+    /// 44 desktop commands minus the 8 [`NATIVE_ONLY`] ones.
     #[test]
     fn test_registry_has_36_entries() {
         assert_eq!(Registry::new().keys().len(), 36);

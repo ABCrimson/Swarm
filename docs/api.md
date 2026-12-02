@@ -1,12 +1,12 @@
 # API Reference
 
-> The command, event and wire-protocol contract of the SWARM Orchestrator backend: 39 commands, one ordered event stream, two transports.
+> The command, event and wire-protocol contract of the SWARM Orchestrator backend: 44 commands, one ordered event stream, two transports.
 
 The backend is one Rust library, `swarm-core`, behind two shells. Both expose the same command surface and the same event stream:
 
 | Transport | Shell | Commands | Events |
 |---|---|---|---|
-| Tauri IPC | `swarm-desktop` (`src-tauri/`) | `invoke("command_name", { ...args })` from `@tauri-apps/api/core` | the single channel `swarm://events` |
+| Tauri IPC | `swarm-desktop` (`src-tauri/`) | `invoke("command_name", { ...args })` from `@tauri-apps/api/core` | the single channel `swarm://events`, plus the shell's own [`swarm://store-problem`](#store-commands) |
 | Authenticated WebSocket | `swarmd` (`crates/swarmd/`) | `rpc` frames on `/ws` | bare `event` frames on the same socket |
 
 ```typescript
@@ -14,7 +14,7 @@ import { invoke } from "@tauri-apps/api/core";
 const result = await invoke("command_name", { arg1: value1 });
 ```
 
-Application code never calls `invoke` or `listen` directly: `src/lib/transport.ts` picks the Tauri or the WebSocket transport at build time (`__SWARM_TRANSPORT__`), `src/lib/tauri.ts` holds the typed command wrappers, and `src/lib/event-bus.ts` is the only place that listens for events (application code subscribes through `onEvent()` and `waitFor()`). See [Events](#events) for the envelope contract and [Wire Protocol (swarmd)](#wire-protocol-swarmd) for the socket.
+Application code never calls `invoke` or `listen` from `@tauri-apps/api` directly: `src/lib/transport.ts` picks the Tauri or the WebSocket transport at build time (`__SWARM_TRANSPORT__`), `src/lib/tauri.ts` holds the typed command wrappers (the `store_*` commands are wrapped in `src/lib/lazy-store.ts`), and `src/lib/event-bus.ts` is the only place that listens on `swarm://events` (application code subscribes through `onEvent()` and `waitFor()`); `src/lib/lazy-store.ts` alone listens on the shell's `swarm://store-problem`. See [Events](#events) for the envelope contract and [Wire Protocol (swarmd)](#wire-protocol-swarmd) for the socket.
 
 ---
 
@@ -72,6 +72,7 @@ Application code never calls `invoke` or `listen` directly: `src/lib/transport.t
   - [check_for_updates](#check_for_updates)
   - [open_worker_directory](#open_worker_directory)
   - [send_notification](#send_notification)
+  - [Store Commands](#store-commands)
 - [Events](#events)
   - [The Envelope](#the-envelope)
   - [Type Tags](#type-tags)
@@ -95,7 +96,7 @@ Application code never calls `invoke` or `listen` directly: `src/lib/transport.t
 
 ### Conventions
 
-- **One table.** `swarm_core::commands::Registry` maps each command name to an `async fn(Ctx, serde_json::Value) -> Result<Value, Value>` and a `RemotePolicy`. It holds **36** commands. Three more, `check_for_updates`, `open_worker_directory` and `send_notification` (`swarm_core::commands::NATIVE_ONLY`), exist only as `#[tauri::command]` wrappers in `swarm-desktop` because they need the webview or the OS; they are not reachable through `swarmd`. That makes **39** commands on the desktop and 36 on the daemon.
+- **One table.** `swarm_core::commands::Registry` maps each command name to an `async fn(Ctx, serde_json::Value) -> Result<Value, Value>` and a `RemotePolicy`. It holds **36** commands. Eight more, `check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands over the webview's store files (`swarm_core::commands::NATIVE_ONLY`), exist only as `#[tauri::command]` wrappers in `swarm-desktop` because they need the webview or the OS; they are not reachable through `swarmd`. That makes **44** commands on the desktop and 36 on the daemon.
 - **One macro on the desktop side.** `src-tauri/src/commands/mod.rs` declares a forwarder per command with the `commands!` macro. The name list lives once in `src-tauri/src/commands/command_list.rs`, which `commands!` and `build.rs` (the ACL manifest, see [Who Can Call What](#who-can-call-what)) both `include!`, so a command cannot exist without its permission. Contract tests compare that list with `Registry::keys()` and `NATIVE_ONLY`, so a command added on one side only fails CI.
 - **Arguments are one JSON object.** Both dispatchers normalize them first: omitted or `null` becomes `{}`, and anything other than an object (a positional array, a bare string) is rejected before any policy check or handler runs with `Invalid Arguments: Expected A JSON Object.` Field names are `camelCase`. A missing required field is reported as ``Invalid Arguments: missing field `name` ``.
 - **Errors are values, mostly strings.** A failed command rejects with the registry's error `Value`. Almost always that is a plain string, the `Display` text of `swarm_core::error::AppError` (for example ``Worker `<uuid>` Not Found``, ``Registry At Capacity (64)``, ``Session `<uuid>` Not Found``, `AI Queue Full (256 Capacity)`). Two families carry structure instead: the ship commands reject with a [`ShipError`](#ship-commands) object, and `agent_spawn` rejects with `{ workerId, message }`. An unknown command is the string ``Unknown Command: "<name>".``
@@ -147,12 +148,17 @@ Application code never calls `invoke` or `listen` directly: `src/lib/transport.t
 | [`check_for_updates`](#check_for_updates) | none | `UpdateCheckResult` | native, desktop only |
 | [`open_worker_directory`](#open_worker_directory) | `workerId` | `void` | native, desktop only |
 | [`send_notification`](#send_notification) | `title`, `body` | `void` | native, desktop only |
+| [`store_get`](#store-commands) | `store`, `key` | value or `null` | native, desktop only |
+| [`store_set`](#store-commands) | `store`, `key`, `value` | `void` | native, desktop only |
+| [`store_delete`](#store-commands) | `store`, `key` | `boolean` | native, desktop only |
+| [`store_entries`](#store-commands) | `store` | `[key, value][]` | native, desktop only |
+| [`store_save`](#store-commands) | `store` | `void` | native, desktop only |
 
 ### Who Can Call What
 
 Three independent layers decide whether a command call runs. Each is enforced in code and pinned by a test; the webview chat's tools add a fourth, described below.
 
-1. **The Tauri ACL (desktop webview).** `src-tauri/build.rs` hands the command-name list to `tauri_build::AppManifest::commands`, which generates an `allow-<name>` / `deny-<name>` permission for every one of the 39 commands. `src-tauri/capabilities/default.json` grants exactly those `allow-*` entries to the `main` window (plus the `fs`, `dialog`, `opener` and `store` plugin permissions it needs). From Tauri core it grants exactly `core:event:allow-listen`, `core:event:allow-unlisten` and `core:webview:allow-internal-toggle-devtools`, never `core:default`, so the page has no window, menu, tray, path, app, image or resources command. A command with no `allow-*` entry cannot be invoked by the webview at all. `capability_contract.rs` fails the build when the capability names a command that does not exist, omits one that does, grants a bare non-`allow-` app permission, or grants any other `core:` permission (`core_grants_are_events_and_the_devtools_shortcut`).
+1. **The Tauri ACL (desktop webview).** `src-tauri/build.rs` hands the command-name list to `tauri_build::AppManifest::commands`, which generates an `allow-<name>` / `deny-<name>` permission for every one of the 44 commands. `src-tauri/capabilities/default.json` grants 40 of those `allow-*` entries to the `main` window: every command except the four registry commands in [Built, Not Wired](#built-not-wired), which no frontend source calls (`app_commands_are_granted_one_by_one` checks the set against the `NOT_WIRED` list). It adds the `fs`, `dialog` and `opener` plugin permissions the page needs, and no `store:` permission (the app registers no store plugin): the webview reaches its store files through the [`store_*` commands](#store-commands) (`no_store_plugin_permission_is_granted`). From Tauri core it grants exactly `core:event:allow-listen`, `core:event:allow-unlisten` and `core:webview:allow-internal-toggle-devtools`, never `core:default`, so the page has no window, menu, tray, path, app, image or resources command. A command with no `allow-*` entry cannot be invoked by the webview at all. `capability_contract.rs` fails the build when the capability names a command that does not exist, omits one the frontend calls, grants a `NOT_WIRED` one, grants a bare non-`allow-` app permission, or grants any other `core:` permission (`core_grants_are_events_and_the_devtools_shortcut`). Those checks read `default.json` alone, so `default_json_is_the_only_capability` fails on any other entry under `capabilities/` and `config_contract.rs`'s `no_inline_capabilities` on a `capabilities` list in `tauri.conf.json`: tauri-build would compile either into the ACL. Any build through the Tauri CLI also leaves out every command the capability does not grant. tauri-cli sets `REMOVE_UNUSED_COMMANDS` whenever it loads a config with `build.removeUnusedCommands` on, so `pnpm tauri:build` and `pnpm tauri:dev` route only granted app and plugin commands (the `NOT_WIRED` four and the fs, opener, window, menu and updater commands the page has no grant for are not in the binary), and `packaged_builds_drop_ungranted_commands` keeps it on. Plain `cargo build` and `cargo test` do not set the variable and route every command, behind the same ACL.
 2. **`RemotePolicy` (swarmd).** Every registry entry declares a policy, and `swarmd` dispatches every `rpc` through `Registry::dispatch_remote`, never `dispatch`. `Allowed` commands are reachable by any authenticated client (including `spawn_worker` and `worker_input`: running commands as the daemon's user is the product). `SecretFiltered` commands (`read_config`, `write_config`) are refused when the `key` argument looks like a credential (`is_secret_key`: split into words at `_`, `-`, `:`, `.`, spaces and camelCase; secret-shaped when the last word (skipping trailing version words such as `2` or `v2`, and ignoring trailing digits) is `key`, `apikey`, `token`, `secret`, `password`, `passwd`, `pat`, `credential` or `credentials`, or any word (trailing digits ignored) is `apikey`, `secret`, `password`, `passwd`, `credential` or `credentials`) with ``Remote Access To Secret-Shaped Config Keys Is Denied.``. `Denied` commands (`read_file`, `write_file`) never reach their handler: `"read_file" Is Not Available Over A Remote Connection.` The local `dispatch` path ignores the policy, because the desktop user is not the boundary it defends.
 3. **The file scope (`read_file` / `write_file`).** Both commands canonicalize the path against the real filesystem (symlinks resolved), confine it to fixed scopes and refuse a deny list of credential files for every caller that reaches them (a remote call never does: layer 2 denies it first). See [File System Commands](#file-system-commands).
 
@@ -932,7 +938,7 @@ Gets a single session by ID.
 const session = await invoke("get_session", { id: "550e8400-..." });
 ```
 
-**Wiring:** no frontend caller; the app lists sessions with `list_sessions` (see [Built, Not Wired](#built-not-wired)).
+**Wiring:** no frontend caller, and the desktop webview is not granted it; the app lists sessions with `list_sessions`. A `swarmd` client can call it (see [Built, Not Wired](#built-not-wired)).
 
 ---
 
@@ -1162,7 +1168,7 @@ Shuts down `workerId`'s attached agent session (idempotent) and removes it from 
 
 **Emits:** `agent_session_exited`, preceded by a synthesized `agent_turn_settled` (`status: "error"`, `costUsd` and `usage` `null`) if a turn was in flight.
 
-**Wiring:** no frontend caller; `kill_worker` shuts a session's agent down (see [Built, Not Wired](#built-not-wired)).
+**Wiring:** no frontend caller, and the desktop webview is not granted it; `kill_worker` shuts a session's agent down. A `swarmd` client can call it (see [Built, Not Wired](#built-not-wired)).
 
 ---
 
@@ -1406,7 +1412,7 @@ for (const w of metrics.perWorker) {
 
 ## Bus Commands
 
-The message bus lets workers address each other (or everyone) by topic. It does not deliver messages itself: every `bus_send` becomes a `bus_message` event on the ordered stream, stamped with the sender as `originWorker`, so every frontend and remote client sees it live and a replay sees it again. A multi-stage hand-off is a chain of `causeSeq` links. The `MessageBus` keeps only the registry of topic names in use, bounded at 1024. No shipped UI surface calls these two commands; see [Built, Not Wired](#built-not-wired).
+The message bus lets workers address each other (or everyone) by topic. It does not deliver messages itself: every `bus_send` becomes a `bus_message` event on the ordered stream, stamped with the sender as `originWorker`, so every frontend and remote client sees it live and a replay sees it again. A multi-stage hand-off is a chain of `causeSeq` links. The `MessageBus` keeps only the registry of topic names in use, bounded at 1024. No shipped UI surface calls these two commands, and the desktop webview is not granted them; a `swarmd` client can call both. See [Built, Not Wired](#built-not-wired).
 
 ### `bus_send`
 
@@ -1547,9 +1553,36 @@ await invoke("send_notification", {
 
 ---
 
+### Store Commands
+
+`store_get`, `store_set`, `store_delete`, `store_entries` and `store_save` are the webview's key-value API over its three store files, which `src/lib/lazy-store.ts` wraps as `settingsStore`, `snapshotsStore` and `templatesStore`. Each takes `store`, one of `"settings"`, `"snapshots"` or `"templates"`, and never a path: any other value fails argument parsing (``invalid args `store` for command `store_get`: unknown variant …``) before the command runs. The files are `swarm-settings.json`, `swarm-snapshots.json` and `swarm-templates.json` directly in the app data directory, each one pretty-printed JSON object, the format earlier releases wrote through tauri-plugin-store, so an install's files load unchanged. swarm-core's `stores` module keeps them: it reads a file into one in-memory map on its first use, and a save replaces the file atomically (a sibling `<file>.tmp`, flushed to disk, renamed over the file), so a crash or power loss leaves the old file or the new one. The shell runs each command on a blocking thread and decides when a file is written: 100 ms after its last change (a change made while a save runs waits for that save and is written 100 ms later), at once on `store_save` (the debounced save then finds nothing to write), and at exit, on every exit path, for each file holding a change not yet on disk, before the runtime shuts down. A crash or kill loses the changes made since the last completed save: normally those of the last 100 ms, more while changes keep arriving less than 100 ms apart (each one moves the save), and after a failed save (`saveFailed` below) every change until the next change or the exit flush saves the file. The shell opens the files only once swarm-core holds the data directory's instance lock; before that, or when the start failed, every command fails with `io` (`The Store Files Are Not Open: SWARM Did Not Start.`). The app registers no store plugin, so the webview has no command that takes a path to a store.
+
+| Command | Parameters | Returns |
+|---------|------------|---------|
+| `store_get` | `store`, `key: string` | The value stored under `key`, or `null` when there is none |
+| `store_set` | `store`, `key: string`, `value: JSON` | `void`; the file is written after the debounce |
+| `store_delete` | `store`, `key: string` | `true` when the key was present |
+| `store_entries` | `store` | Every `[key, value]` pair |
+| `store_save` | `store` | `void`; writes the file now |
+
+**Errors (`StoreError` object):** `{ kind, message }`, where `message` is a Title Case sentence for the user and `kind` is one of `keyTooLong`, `entryTooLarge`, `fileTooLarge` or `io`; `src/lib/lazy-store.ts` rethrows it as a `StoreError` (an `Error` with `kind`). `store_set` refuses a new key over 256 bytes (`keyTooLong`), and a write that would grow one entry (its key and value as the file holds them) or the whole file, as written, past its store's bound: 32 MiB per entry and 64 MiB per file for `settings` and `templates`, 256 MiB per entry and 1 GiB per file for `snapshots` (`entryTooLarge`, `fileTooLarge`; the message names the file and what to delete, such as ``swarm-snapshots.json Would Grow Past 1 GiB, So The Snapshot Was Not Saved. Delete Sessions You No Longer Need; Their Snapshots Go With Them.``). Nothing is stored then. Only growth is refused: a file or entry already over its bound (an older install's) still reads, deletes, and takes a write that does not make it larger, such as a session's 51st snapshot replacing its oldest of the same size or more. Every command reports `io` when the file cannot be read on its first use (permissions, another program holding it): the file stays as it is, and the next command reads it again. `store_save` reports `io` when the file cannot be written; the file on disk then stays whole, and the change stays in memory.
+
+**Problems (`swarm://store-problem`):** the shell tells the webview, on its own Tauri event (not a domain event: neither ordered nor persisted), about two things the user must know. `{ kind: "setAside", store, keptAs }`: on its first read the file was not a JSON object (cut off, edited by hand, not UTF-8), so it was renamed to `keptAs` (`<file>.corrupt-<unix ms>`, beside it) and the store opened empty, instead of opening empty over it and losing it to the next write; a missing, empty or whitespace-only file opens empty with nothing set aside. `{ kind: "saveFailed", store, message }`: a debounced write failed (disk full, the file locked); the change stays in memory and the next change or the exit flush tries again. `src/lib/lazy-store.ts` subscribes before it sends its first command, so it sees a problem found on a file's first read, and shows one toast per problem (`Saved Settings Could Not Be Read`, `Could Not Save Snapshots: <message>`), each under a fixed id so a repeat replaces it.
+
+`createSnapshot` (`src/lib/snapshots.ts`) keeps up to 50 snapshots per session, until the session is deleted: a session's 51st snapshot replaces its oldest. When `store_set` refuses a session's list, the snapshot is not saved and nothing is deleted: the session keeps every snapshot it had, a manual snapshot shows `Failed To Create Snapshot`, and an automatic one shows one `Auto-Snapshot Failed` toast, which the next failure replaces.
+
+**Example:**
+
+```typescript
+await invoke("store_set", { store: "settings", key: "swarm:ui:theme", value: "dark" });
+const theme = await invoke("store_get", { store: "settings", key: "swarm:ui:theme" });
+```
+
+---
+
 ## Events
 
-Every backend event -- worker lifecycle, session lifecycle, agent streaming, metrics, logs, bus messages, ship receipts -- travels on a **single** channel as a seq-ordered envelope: `swarm://events` on Tauri (`swarm_core::orchestration::EVENT_CHANNEL`), and bare `event` frames on the `swarmd` WebSocket. There are no per-domain channels; `listen()` against anything else is not part of the contract. The event set is the `SwarmEvent` enum in `crates/swarm-core/src/events/emitter.rs`: **27** types.
+Every backend event -- worker lifecycle, session lifecycle, agent streaming, metrics, logs, bus messages, ship receipts -- travels on a **single** channel as a seq-ordered envelope: `swarm://events` on Tauri (`swarm_core::orchestration::EVENT_CHANNEL`), and bare `event` frames on the `swarmd` WebSocket. There are no per-domain channels; the one other Tauri event, the desktop shell's [`swarm://store-problem`](#store-commands), is not a domain event, and `listen()` against anything else is not part of the contract. The event set is the `SwarmEvent` enum in `crates/swarm-core/src/events/emitter.rs`: **27** types.
 
 ### The Envelope
 
@@ -1674,7 +1707,7 @@ for (;;) {
 
 ### Subscribing
 
-Application code does not call `listen()` directly -- it goes through `src/lib/event-bus.ts`, which validates every envelope with zod, drops duplicates (`seq <= lastSeq`), and on a detected gap buffers live events, backfills through `events_since` (over swarmd, only on the live lane: a reconnect's replay up to `replayEnd` is trusted as is), and merges them in by seq: a buffered event below a backfilled row goes out before it (it is ephemeral, or a row already seen), the rest are flushed seq-sorted afterwards, and the rows past the newest buffered event are not dispatched but left to the live lane, since over swarmd the page can overtake ephemeral frames still queued there, which would then arrive as already seen. An empty backfill page means the rest of the gap was ephemeral and is skipped; a failed backfill is retried with exponential backoff and given up on after a bounded number of attempts. It exposes:
+Application code does not listen on `swarm://events` itself -- it goes through `src/lib/event-bus.ts` (the shell's other event, `swarm://store-problem`, is `src/lib/lazy-store.ts`'s alone), which validates every envelope with zod, drops duplicates (`seq <= lastSeq`), and on a detected gap buffers live events, backfills through `events_since` (over swarmd, only on the live lane: a reconnect's replay up to `replayEnd` is trusted as is), and merges them in by seq: a buffered event below a backfilled row goes out before it (it is ephemeral, or a row already seen), the rest are flushed seq-sorted afterwards, and the rows past the newest buffered event are not dispatched but left to the live lane, since over swarmd the page can overtake ephemeral frames still queued there, which would then arrive as already seen. An empty backfill page means the rest of the gap was ephemeral and is skipped; a failed backfill is retried with exponential backoff and given up on after a bounded number of attempts. It exposes:
 
 ```typescript
 import { connectEventBus, onEvent, waitFor } from "#lib/event-bus";
@@ -1793,11 +1826,11 @@ A connection that falls behind the server's broadcast fanout sees `RecvError::La
 
 ## Built, Not Wired
 
-Implemented and tested in Rust, but with no frontend caller in the shipped app (or with a placeholder value). They are the backend half of features that are not connected yet, and their examples above document what the Rust side does *if* called. `src-tauri`'s contract test `frontend_invokes_every_wired_command` pins the command list: a registry command with no frontend caller must be listed there, and one that gains a caller must be removed.
+Implemented and tested in Rust, but with no frontend caller in the shipped app (or with a placeholder value). They are the backend half of features that are not connected yet, and their examples above document what the Rust side does *if* called. The four commands below are listed in `NOT_WIRED` (`src-tauri/src/commands/mod.rs`), which two contract tests read: `frontend_invokes_every_wired_command` requires that no frontend source names one (a command that gains a caller must leave the list), and `app_commands_are_granted_one_by_one` requires that the desktop webview's capability grants none of them, so the desktop app cannot invoke them. They stay in the registry, where a `swarmd` client can call them under their `Allowed` policy.
 
 | Piece | Status |
 |-------|--------|
 | [`bus_send`](#bus_send), [`bus_list_channels`](#bus_list_channels) | Fully routed (`bus_message` reaches every client), but no UI surface invokes either. |
-| [`get_session`](#get_session), [`agent_shutdown`](#agent_shutdown) | Registry commands with no frontend caller: the app lists sessions with `list_sessions`, and `kill_worker` shuts a session's agent down. The contract test lists both in `NOT_WIRED`. |
+| [`get_session`](#get_session), [`agent_shutdown`](#agent_shutdown) | Registry commands with no frontend caller: the app lists sessions with `list_sessions`, and `kill_worker` shuts a session's agent down. |
 | Provider ids `opencode`, `gemini`, `webview_anthropic` | Reserved wire names with no Rust adapter: `agent_spawn` and `agent_probe` refuse them. The webview chat path (`webview_anthropic`) lives in TypeScript and cannot implement the session trait. |
 | `WorkerState` `idle`, `worker_input` `source: "automation"` | Wire values the backend accepts but nothing produces today. |

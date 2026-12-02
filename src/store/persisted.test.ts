@@ -11,7 +11,7 @@ const settingsStore = vi.hoisted(() => ({
 }));
 
 vi.mock(import("#lib/tauri"), () => ({ isTauri: () => tauri.active }));
-// String form: the fake is a partial LazyStore, which the typed overload rejects.
+// String form: the fake is a partial NativeStore, which the typed overload rejects.
 vi.mock("#lib/lazy-store", () => ({ settingsStore }));
 
 import {
@@ -71,7 +71,7 @@ describe("#store/persisted", () => {
     warn.mockRestore();
   });
 
-  it("does not touch plugin-store outside the desktop shell", async () => {
+  it("does not touch the settings store outside the desktop shell", async () => {
     tauri.active = false;
     await preloadSettings();
     const store = createStore();
@@ -108,7 +108,7 @@ describe("#store/persisted", () => {
     expect(createStore().get(legacyAwareAtom)).toBe("current");
   });
 
-  it("queues serialized writes to plugin-store in order and relies on its auto-save", async () => {
+  it("queues serialized writes to the settings store in order and relies on its auto-save", async () => {
     const store = createStore();
     store.set(setAtom, new Set(["a"]));
     store.set(setAtom, (current) => new Set([...current, "b"]));

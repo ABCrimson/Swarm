@@ -27,7 +27,7 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   hasCapability: () => !web.on,
 }));
 
-// Reading the user templates is a plugin-store call: it needs the local-stores
+// Reading the user templates is a local store call: it needs the local-stores
 // capability and the Tauri bridge itself.
 beforeEach(() => {
   web.on = false;

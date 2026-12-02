@@ -189,7 +189,7 @@ export function Sessions(): React.ReactElement {
   // stay visible but disabled, described by the reason.
   const canExportFiles = hasCapability("workspaceBrowsing");
   const exportReasonId = useId();
-  // Snapshots and templates live in tauri-plugin-store files, which only the
+  // Snapshots and templates live in local store files, which only the
   // desktop transport offers.
   const canUseLocalStores = hasCapability("localStores");
 

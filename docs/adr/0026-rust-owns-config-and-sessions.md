@@ -1,8 +1,9 @@
-# ADR-0026: Rust owns config and sessions; the webview owns its plugin-store files
+# ADR-0026: Rust owns config, sessions and the webview's store files
 
 - **Status:** Accepted
 - **Date:** 2026-08-15 (sessions off plugin-store), 2026-09-23 (damage handling, ownership split),
-  2026-11-04 (the API key leaves `swarm-config.json`)
+  2026-11-04 (the API key leaves `swarm-config.json`), 2026-12-02 (the webview's store files move
+  from tauri-plugin-store into swarm-core, reached by name)
 
 ## Context
 
@@ -13,6 +14,15 @@ it has loaded when the app exits**. A frontend integrity check that opened `swar
 it therefore overwrote every config change made during the session (API key, max workers, agent
 concurrency, project root) with the startup copy on a normal exit. Separately, a reader that treats an
 unreadable or malformed file as empty makes the next read-modify-write silently drop every other value.
+
+The webview's own files (settings, snapshots, templates) stayed on the plugin longer, and showed the
+same hazards plus more. Its `load` command takes a path from IPC and resolves it against the app data
+directory with no check (an absolute path replaces the base, `..` walks out of it), and its `save`
+creates the parent directories and writes, so a `store:` grant let a compromised page read any JSON
+file the process could read and write a JSON object to any path it could write, past the fs deny list.
+It writes in place, so a crash mid-write left a cut-off file; it opens a file it cannot parse as empty,
+so the next write destroyed it; its auto-save writes inside a Tokio task, blocking a worker for as long
+as the file takes (up to 1 GiB of snapshots); and it saves again at exit on its own schedule.
 
 ## Decision
 
@@ -29,17 +39,35 @@ Two owners, no overlap:
   one. `swarm-config.json` holds `max_workers`, `agent_concurrency`, `default_repo_root` and
   `shipCoAuthoredBy`, plus the frontend's namespaced `<store>:<key>` entries; `anthropic_api_key` goes
   through the same functions but lives in the secret store (amendment below).
-- **The webview owns `swarm-settings.json`, `swarm-snapshots.json` and `swarm-templates.json`**
-  through one shared `LazyStore` handle per file (`src/lib/lazy-store.ts`) that passes no options, so
-  the plugin's defaults apply (auto-save, 100 ms debounce). `swarm-config.json` must never be opened
-  through the plugin. Settings atoms are built by `atomWithSettings`, which reads a copy preloaded
-  before first render, validates each key with its zod schema and falls back to the atom default on
-  failure.
+- **Rust keeps the webview's `swarm-settings.json`, `swarm-snapshots.json` and
+  `swarm-templates.json`; the webview chooses their keys and values.** swarm-core's `stores` module
+  holds one in-memory map per file, read on first use through `state_file` (a malformed file is set
+  aside and reported, an unreadable one is an error that leaves it untouched), and saves through the
+  same atomic write, streamed. The files keep the plugin's format and location (one pretty-printed JSON
+  object directly in the app data directory), so an install's files load unchanged. The webview reaches
+  them only through five desktop-only commands (`store_get`, `store_set`, `store_delete`,
+  `store_entries`, `store_save`; `swarm_core::commands::NATIVE_ONLY`; `src/lib/lazy-store.ts` wraps
+  them), which take the file as a closed enum (`"settings"`, `"snapshots"`, `"templates"`) that names no
+  Rust-owned file, never a path. The app registers no store plugin and the capability grants no
+  `store:` permission. The shell does each command's file work on a blocking thread, writes a file
+  100 ms after its last change, at once on `store_save`, and at exit from the lifecycle cleanup hook
+  for each file with an unsaved change, and tells the webview on `swarm://store-problem` about a file
+  set aside or a debounced save that failed. `store_set` refuses a new key over 256 bytes and only a write
+  that grows an entry or the file past its bound (settings and templates 32 MiB and 64 MiB, snapshots
+  256 MiB and 1 GiB), counted exactly in bytes as written, with a typed `{ kind, message }` error; no
+  snapshot is deleted to make room. `swarm-config.json` is never a store: no command reaches it.
+  Settings atoms are built by `atomWithSettings`, which reads a copy preloaded before first render,
+  validates each key with its zod schema and falls back to the atom default on failure.
 
 ## Consequences
 
 - Settings and snapshots exist only in the desktop webview; the browser build served by `swarmd` has
-  no persisted settings.
+  no persisted settings. The store files are opened only by the process that holds the data
+  directory's instance lock.
+- A crash, kill or power loss leaves each file whole, as its last completed save wrote it; the changes
+  made since that save are lost: normally those of the last 100 ms, more while changes keep arriving
+  less than 100 ms apart (each one moves the save), and after a failed save every change until the
+  next change or the exit flush saves the file again.
 - The `SecretFiltered` policy is the only remote access to config
   ([ADR-0021](0021-command-registry-remote-policy.md)).
 - The integrity check (`store-integrity`) validates only keys something really persists, and never

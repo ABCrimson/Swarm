@@ -4,8 +4,8 @@
 //! file: the event log, the config and secrets files, `sessions.json`
 //! ([`crate::session::persist`]), the lock pair
 //! ([`crate::lock::SingleInstanceLock`]), `swarmd`'s token, the Codex
-//! workers' `codex-home/` and the webview's `tauri-plugin-store` files
-//! (`swarm-settings.json`, `swarm-snapshots.json`,
+//! workers' `codex-home/` and the webview's key-value files
+//! ([`crate::stores`]: `swarm-settings.json`, `swarm-snapshots.json`,
 //! `swarm-templates.json`).
 //! `swarm-core` never resolves this directory itself — that is
 //! inherently platform/shell-specific (e.g. Tauri's

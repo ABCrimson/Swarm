@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock(import("#lib/tauri"), () => ({ isTauri: () => true }));
-// String form: the fake is a partial LazyStore, which the typed overload rejects.
+// String form: the fake is a partial NativeStore, which the typed overload rejects.
 vi.mock("#lib/lazy-store", () => ({
   settingsStore: { entries: vi.fn(async () => []), set: vi.fn(async () => {}) },
 }));

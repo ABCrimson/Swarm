@@ -33,7 +33,7 @@ const sectionHeadingClass = "mb-3 font-display text-md font-semibold tracking-ti
  * templates stream in beneath them (the cached `userTemplatesResource`
  * read through `use()`, re-read after every template write), and a store
  * that cannot be read says so instead of silently showing the built-ins
- * alone. User templates are plugin-store files, so without the Tauri bridge
+ * alone. User templates are a local store file, so without the Tauri bridge
  * the store is never read and that section says why instead. A template's workers are webview
  * workers, so a build without `localAiChat` (the swarmd web page) shows every template that has
  * workers disabled, with the reason.

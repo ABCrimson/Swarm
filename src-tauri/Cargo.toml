@@ -40,7 +40,6 @@ tauri-runtime-wry         = { workspace = true }
 tauri-plugin-fs           = { workspace = true }
 tauri-plugin-dialog       = { workspace = true }
 tauri-plugin-opener       = { workspace = true }
-tauri-plugin-store        = { workspace = true }
 tauri-plugin-updater      = { workspace = true }
 tauri-plugin-notification = { workspace = true }
 tauri-plugin-window-state = { workspace = true }
@@ -60,6 +59,9 @@ tracing-appender          = { workspace = true }
 # through the app's invoke handler without a webview.
 tauri = { workspace = true, features = ["test"] }
 glob  = { workspace = true }
+# `start_paused` for the store debounce tests: tokio's paused clock, which
+# stands still while a save runs on a blocking thread.
+tokio = { workspace = true, features = ["test-util"] }
 
 [build-dependencies]
 tauri-build = { workspace = true }
