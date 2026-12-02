@@ -6,7 +6,8 @@
 // result dense in invisible characters marks no more than `MAX_MARKED_RUNS`
 // of them, which WebKit's layout of one long line depends on, and a pre with
 // a line longer than 1,000 characters computes `contain: inline-size`, so no
-// container measures that line's intrinsic width, while a shorter one does not.
+// container measures that line's intrinsic width, while a shorter one does not,
+// and a collapsed result's preview is clipped between two lines, not through one.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -140,6 +141,48 @@ describe("ToolCallDisplay in a real engine", () => {
     const [input, full] = [...details.querySelectorAll("pre")];
     expect(input && getComputedStyle(input).contain).toBe("none");
     expect(full && getComputedStyle(full).contain).toBe("inline-size");
+  });
+
+  it("clips a collapsed result's preview between two lines, never through one", async () => {
+    const bom = String.fromCodePoint(0xfeff);
+    const result = Array.from(
+      { length: 40 },
+      (_, i) => `${bom}test reap_${String(i).padStart(2, "0")} ... ok`,
+    ).join("\n");
+    const { details } = card(
+      render(
+        <ToolCallDisplay
+          name="run_command"
+          input={{ command: "cargo test" }}
+          status="complete"
+          result={result}
+        />,
+      ),
+    );
+    details.open = true;
+    await document.fonts.ready;
+    const pre = [...details.querySelectorAll("pre")][1];
+    if (!pre) throw new Error("No collapsed preview rendered");
+
+    // The lowest clip between the preview's text and its pre, at its padding box's bottom.
+    let clip = Number.POSITIVE_INFINITY;
+    for (const el of [pre, ...pre.querySelectorAll("*")]) {
+      if (getComputedStyle(el).overflowY === "visible") continue;
+      clip = Math.min(clip, el.getBoundingClientRect().top + el.clientTop + el.clientHeight);
+    }
+    const range = document.createRange();
+    range.selectNodeContents(pre);
+    const lines = [...range.getClientRects()].filter((rect) => rect.height > 0);
+    const cut = lines.filter((rect) => rect.top < clip - 0.5 && rect.bottom > clip + 0.5);
+    // The boxes on one line start within a pixel or two of each other; lines are 19.2 px apart.
+    const tops = lines
+      .filter((rect) => rect.bottom <= clip + 0.5)
+      .map((rect) => rect.top)
+      .toSorted((a, b) => a - b);
+    const whole = tops.filter((top, i) => i === 0 || top - (tops[i - 1] ?? top) > 4);
+
+    expect(cut).toEqual([]);
+    expect(whole).toHaveLength(6);
   });
 
   it.each([

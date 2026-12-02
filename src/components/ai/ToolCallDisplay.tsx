@@ -166,6 +166,14 @@ const COLLAPSE_THRESHOLD = 500;
 /** How many code points of a collapsed result its preview shows at most, in whole grapheme clusters. */
 const PREVIEW_CODE_POINTS = 200;
 
+/**
+ * The preview shows at most six lines and is cut between two of them: `6lh`
+ * is six of the pre's 19.2 px lines, so the clip never runs through a line's
+ * descenders or the underline of a marked escape on it, and the pre's bottom
+ * padding stays empty below it.
+ */
+const PREVIEW_CLIP = "block max-h-[6lh] overflow-hidden";
+
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** The whole grapheme clusters at the start of `text` that together hold at most `count` code points, so the cut never splits an emoji or a letter from its marks. */
@@ -197,10 +205,10 @@ function ResultViewer({ result }: { readonly result: string }): React.ReactEleme
   if (collapsed) {
     return (
       <div>
-        <pre
-          className={`${JSON_BOX} m-0 max-h-30 overflow-hidden font-mono wrap-anywhere whitespace-pre-wrap`}
-        >
-          <CodeText text={spellInvisibleInCode(graphemePrefix(result, PREVIEW_CODE_POINTS))} />…
+        <pre className={`${JSON_BOX} m-0 font-mono wrap-anywhere whitespace-pre-wrap`}>
+          <span className={PREVIEW_CLIP}>
+            <CodeText text={spellInvisibleInCode(graphemePrefix(result, PREVIEW_CODE_POINTS))} />…
+          </span>
         </pre>
         <button type="button" onClick={() => setCollapsed(false)} className={EXPAND_BUTTON}>
           Show Full Result

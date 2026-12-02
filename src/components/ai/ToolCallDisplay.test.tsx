@@ -141,14 +141,16 @@ describe("ToolCallDisplay", () => {
         />,
       );
       const [, preview] = blocks(container);
+      // The preview's text sits in the span that clips it on a line boundary.
+      const clip = preview?.firstElementChild;
 
       const marked = [...(preview?.querySelectorAll("[data-escape]") ?? [])];
       expect(marked.map((span) => span.getAttribute("title"))).toEqual([
         "Invisible Character U+202E",
       ]);
-      expect(marked[0]?.parentElement).toBe(preview);
-      expect(preview?.lastChild?.nodeType).toBe(Node.TEXT_NODE);
-      expect(preview?.lastChild?.textContent).toBe("\u2026");
+      expect(marked[0]?.parentElement).toBe(clip);
+      expect(clip?.lastChild?.nodeType).toBe(Node.TEXT_NODE);
+      expect(clip?.lastChild?.textContent).toBe("\u2026");
     });
 
     it("marks the spelled characters of a full non-JSON result", () => {
