@@ -177,14 +177,18 @@ fn page_cache_control<B>(response: &Response<B>) -> Option<HeaderValue> {
 /// file under `DIR`: a last segment with an extension names a file, so it
 /// gets a 404 instead of the app's HTML (a 200 `text/html` body for an
 /// icon or a script is wrong, and a browser would keep it); any other path
-/// is a client-side route and gets `index.html`.
+/// is a client-side route and gets `index.html`. The path is still
+/// percent-encoded here and `ServeDir` decodes it, so `%2e` counts as a
+/// dot, as in [`deny_hidden`].
 async fn only_routes(request: Request, next: Next) -> Response<Body> {
     let names_a_file = request
         .uri()
         .path()
         .rsplit('/')
         .next()
-        .is_some_and(|segment| segment.contains('.'));
+        .is_some_and(|segment| {
+            segment.contains('.') || segment.to_ascii_lowercase().contains("%2e")
+        });
     if names_a_file {
         return StatusCode::NOT_FOUND.into_response();
     }

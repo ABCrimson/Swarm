@@ -1682,6 +1682,7 @@ async fn test_serve_ui_a_missing_file_is_a_404_and_only_a_route_gets_index_html(
 
     for path in [
         "/favicon.ico",
+        "/favicon%2Eico",
         "/apple-touch-icon.png",
         "/workers/abc/report.json",
     ] {
