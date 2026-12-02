@@ -94,7 +94,7 @@ const JOINED_WORD = new RegExp(
   "v",
 );
 
-/** Whether the joiner at code unit `at` sits inside a word of one joining script: after a letter of it and any marks on that letter, before a letter or mark of the same script. */
+/** Whether the joiner at code unit `at` sits inside a word of one joining script: after a letter of it and up to `MAX_MARKS` marks on that letter, before a letter or mark of the same script. */
 function joinsOneWord(value: string, at: number): boolean {
   const upToNext =
     value.slice(Math.max(0, at - JOIN_LOOKBEHIND), at + 1) + codePointFrom(value, at + 1);
@@ -144,7 +144,7 @@ function codePointFrom(value: string, start: number): string {
  * variation selector (U+FE0F) or tag character inside a grapheme cluster that
  * is wholly one RGI emoji (a ZWJ family, a keycap, a subdivision flag, a heart with U+FE0F);
  * (2) a ZWNJ or ZWJ after a letter of one script among Arabic, Syriac and
- * the Indic scripts and any marks on that letter, and before a letter or mark
+ * the Indic scripts and up to `MAX_MARKS` marks on that letter, and before a letter or mark
  * of the same script (`joinsOneWord`; a mark shared through
  * Script_Extensions, such as an Arabic harakat, counts for each script it
  * extends to, but only on a letter of that script). Nothing else: a bidi control is never

@@ -231,10 +231,10 @@ async function backfill(afterSeq: number): Promise<void> {
         outcome = "ephemeral";
         break;
       }
-      // A row past the newest live event can overtake ephemeral frames
-      // still queued behind it on the live lane (swarmd sends `rpcResult`
-      // frames first); dispatching it would make those frames arrive as
-      // already seen. Every persisted row reaches the live lane in order
+      // Over swarmd the page arrives ahead of the event frames queued
+      // behind it on the live lane (the writer sends `rpcResult` frames
+      // first), so dispatching a row past the newest live event would make
+      // the ephemeral frames below it arrive as already seen. Every persisted row reaches the live lane in order
       // (a lag heals by replay, and a lost one opens a new gap), so such a
       // row and the rest of the backfill are left to it.
       // Sorted once per page and walked with `next`: `dispatch` never
