@@ -53,7 +53,6 @@ describe("LogViewer", () => {
   afterEach(() => {
     Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
     Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
-    vi.unstubAllGlobals();
   });
 
   it("follows new entries to the bottom while auto-scroll is on", () => {

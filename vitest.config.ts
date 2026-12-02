@@ -64,6 +64,12 @@ export default defineConfig({
           // default glob would also collect the Playwright e2e/*.spec.ts suites.
           include: ["src/**/*.test.{ts,tsx}"],
           exclude: ["src/**/*.browser.test.tsx"],
+          // Before every test Vitest restores spied originals (restoreMocks),
+          // global stubs (unstubGlobals) and env stubs (unstubEnvs), and
+          // clears call history (clearMocks, default true).
+          restoreMocks: true,
+          unstubGlobals: true,
+          unstubEnvs: true,
           css: false,
         },
       },

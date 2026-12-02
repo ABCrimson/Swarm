@@ -46,7 +46,6 @@ const store = getDefaultStore();
 const DEFAULT_LIMIT = DEFAULT_APP_SETTINGS.aiConcurrentLimit;
 
 beforeEach(() => {
-  vi.clearAllMocks();
   mockSetAgentConcurrency.mockReset().mockResolvedValue(null);
   mockReadConfig.mockReset().mockResolvedValue(null);
   mockHasTransport.mockReturnValue(false);

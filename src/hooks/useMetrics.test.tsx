@@ -42,7 +42,6 @@ const PAYLOAD = {
 describe("useMetrics", () => {
   beforeEach(() => {
     handlers.clear();
-    onEventSpy.mockClear();
     useSystemStore.setState(useSystemStore.getInitialState(), true);
     useAiStore.setState(useAiStore.getInitialState(), true);
   });

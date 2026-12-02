@@ -88,8 +88,6 @@ describe("useParticleSync", () => {
 
   afterEach(() => {
     act(() => useWorkerStore.getState().removeWorker("w"));
-    vi.restoreAllMocks();
-    writeSimParams.mockClear();
   });
 
   const flushFrames = (): void => {

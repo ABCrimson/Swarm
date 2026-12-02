@@ -62,7 +62,6 @@ describe("useAutoSnapshot", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllGlobals();
   });
 
   it.each([

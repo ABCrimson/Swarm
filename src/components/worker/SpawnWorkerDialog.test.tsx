@@ -8,7 +8,7 @@ import { open as openFolderPicker } from "@tauri-apps/plugin-dialog";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProbeReport } from "#lib/agent-events";
 
 const getPersistedRepoRootMock = vi.fn<() => Promise<string | null>>();
@@ -64,10 +64,6 @@ describe("SpawnWorkerDialog", () => {
     vi.mocked(agentProbe).mockReset().mockResolvedValue(AVAILABLE);
     vi.mocked(agentSpawn).mockReset().mockResolvedValue("11111111-2222-3333-8444-555555555555");
     vi.mocked(spawnWorker).mockReset().mockResolvedValue("22222222-3333-4444-8555-666666666666");
-  });
-
-  afterEach(() => {
-    vi.clearAllMocks();
   });
 
   it("opens as a modal dialog labelled by its title", async () => {

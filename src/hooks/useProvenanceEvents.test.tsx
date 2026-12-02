@@ -39,7 +39,6 @@ const emit = (e: DomainEvent): void => bus.emit("*", e);
 describe("useProvenanceEvents", () => {
   beforeEach(() => {
     bus.handlers.clear();
-    bus.onEvent.mockClear();
     useProvenanceStore.getState().reset();
   });
   afterEach(() => {

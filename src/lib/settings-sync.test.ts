@@ -56,7 +56,6 @@ function start(): () => void {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
   mockSetAgentConcurrency.mockReset().mockResolvedValue(null);
   mockSetMaxWorkers.mockReset().mockResolvedValue(null);
   mockReadConfig.mockReset().mockResolvedValue(null);

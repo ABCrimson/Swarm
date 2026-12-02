@@ -8,7 +8,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import { toast } from "sonner";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAlerts } from "#hooks/useAlerts";
 import { alertThresholdsAtom, DEFAULT_THRESHOLDS } from "#lib/alerts";
 import { sendNotification } from "#lib/tauri";
@@ -47,14 +47,8 @@ function renderAlerts() {
 describe("useAlerts", () => {
   beforeEach(() => {
     useSystemStore.setState(useSystemStore.getInitialState(), true);
-    vi.mocked(toast.error).mockClear();
-    vi.mocked(toast.warning).mockClear();
-    vi.mocked(sendNotification).mockClear();
     web.on = false;
     vi.stubGlobal("isTauri", true);
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   it("mirrors an alert as a native notification when the setting is on", () => {

@@ -1,5 +1,5 @@
 import { toast } from "sonner";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   CLAUDE_MODELS,
   estimateCostUsd,
@@ -175,8 +175,6 @@ describe("labels and gating", () => {
   });
 
   it("warns once for a gated model and stays silent otherwise", () => {
-    vi.mocked(toast.warning).mockClear();
-
     expect(warnIfModelGated(CLAUDE_MODELS.mythos)).toBe(true);
     expect(warnIfModelGated(CLAUDE_MODELS.sonnet)).toBe(false);
 

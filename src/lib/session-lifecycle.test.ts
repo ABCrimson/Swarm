@@ -52,7 +52,6 @@ function resetStore(): void {
 
 beforeEach(() => {
   resetStore();
-  vi.clearAllMocks();
   mockCreateSession.mockImplementation(async (name) => makeSession({ name }));
   mockDeleteSession.mockResolvedValue(undefined);
 });
@@ -160,9 +159,6 @@ describe("deleteSessionAfterConfirm", () => {
   // tests into that path.
   beforeEach(() => {
     vi.stubGlobal("isTauri", true);
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   it("does nothing when the user declines", async () => {

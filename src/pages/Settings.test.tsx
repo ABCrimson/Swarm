@@ -63,7 +63,6 @@ const store = getDefaultStore();
 const DEFAULT_THRESHOLDS = store.get(alertThresholdsAtom);
 
 beforeEach(() => {
-  vi.clearAllMocks();
   vi.mocked(readConfig).mockResolvedValue(null);
   vi.mocked(writeConfig).mockResolvedValue(undefined);
   vi.mocked(setMaxWorkers).mockResolvedValue(null);

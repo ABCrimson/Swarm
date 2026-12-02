@@ -105,6 +105,7 @@ function resetStores(): void {
       useWorkerStore.getState().removeWorker(id);
     }
     useProvenanceStore.getState().reset();
+    getDefaultStore().set(selectedWorkerIdAtom, null);
   });
 }
 
@@ -140,8 +141,6 @@ describe("WorkerGraph — measured edges", () => {
 
   afterEach(() => {
     resetStores();
-    vi.unstubAllGlobals();
-    vi.clearAllMocks();
   });
 
   it("three hand-spawned workers with no measured causality render as three nodes, ZERO edges, and the quiet empty-causality hint — never a fabricated chain", async () => {
@@ -317,8 +316,6 @@ describe("WorkerGraph — interactions", () => {
 
   afterEach(() => {
     resetStores();
-    vi.unstubAllGlobals();
-    vi.clearAllMocks();
   });
 
   async function renderWith(...workers: Worker[]): Promise<void> {

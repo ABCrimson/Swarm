@@ -98,7 +98,6 @@ describe("ParticleBackground diagnostics", () => {
   const store = getDefaultStore();
 
   beforeEach(() => {
-    vi.clearAllMocks();
     resetParticlesUnavailableWarning();
     store.set(reducedMotionAtom, false);
     useLogStore.getState().clear();
@@ -108,7 +107,6 @@ describe("ParticleBackground diagnostics", () => {
     cleanup();
     store.set(reducedMotionAtom, false);
     setNavigatorGpu(undefined);
-    vi.restoreAllMocks();
   });
 
   it("renders the OKLCH fallback (not a canvas) when WebGPU is unsupported", () => {
@@ -219,7 +217,6 @@ describe("ParticleBackground canvas", () => {
   }
 
   beforeEach(() => {
-    vi.clearAllMocks();
     setNavigatorGpu({});
     frames = new Map();
     nextFrameId = 0;
@@ -262,8 +259,6 @@ describe("ParticleBackground canvas", () => {
   afterEach(() => {
     cleanup();
     setNavigatorGpu(undefined);
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
   });
 
   it("starts rendering once a slow particle system arrives, and keeps rendering", async () => {

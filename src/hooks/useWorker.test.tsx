@@ -39,7 +39,6 @@ describe("useWorker", () => {
     vi.mocked(pauseWorker).mockReset();
     vi.mocked(resumeWorker).mockReset();
     vi.mocked(killWorker).mockReset();
-    vi.mocked(toast.error).mockClear();
     consoleError = vi.spyOn(console, "error");
   });
 

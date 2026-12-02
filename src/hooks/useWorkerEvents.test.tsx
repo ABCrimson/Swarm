@@ -3,7 +3,7 @@
 
 import { configure, renderHook, waitFor } from "@testing-library/react";
 import { getDefaultStore } from "jotai";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkerEvents } from "#hooks/useWorkerEvents";
 import { connectEventBus, resetEventBus } from "#lib/event-bus";
 import { useSessionStore } from "#store/sessions";
@@ -74,10 +74,6 @@ describe("useWorkerEvents", () => {
     mockListWorkers.mockReset().mockResolvedValue([]);
     mockSessionRemoveWorker.mockReset().mockResolvedValue(undefined);
     await connectEventBus();
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
   });
 
   describe("startup hydration", () => {

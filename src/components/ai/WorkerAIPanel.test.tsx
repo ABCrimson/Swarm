@@ -33,7 +33,6 @@ vi.mock(import("#lib/ai-chat"), async (importOriginal) => ({
 
 beforeEach(() => {
   web.on = false;
-  vi.mocked(injectInstruction).mockClear();
 });
 
 describe("WorkerAIPanel inject dialog", () => {

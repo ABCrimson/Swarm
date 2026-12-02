@@ -10,7 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { getDefaultStore } from "jotai";
 import { Profiler, useLayoutEffect } from "react";
 import { toast } from "sonner";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "#components/command/CommandPalette";
 import { killWorker } from "#lib/tauri";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
@@ -38,12 +38,6 @@ beforeEach(() => {
   useWorkerStore.setState(useWorkerStore.getInitialState(), true);
   vi.mocked(spawnWorkerFromSpec).mockReset().mockResolvedValue("new-id");
   vi.mocked(killWorker).mockReset().mockResolvedValue(undefined);
-  vi.mocked(toast.warning).mockClear();
-  vi.mocked(toast.error).mockClear();
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 function palette() {

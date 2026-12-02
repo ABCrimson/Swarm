@@ -22,8 +22,6 @@ const TARGET = "11111111-2222-4333-8444-555555555555";
 const CALLER = "66666666-7777-4888-8999-aaaaaaaaaaaa";
 
 beforeEach(() => {
-  vi.mocked(killWorker).mockClear();
-  vi.mocked(workerInput).mockClear();
   resetToolApprovals();
   // The approval step has its own tests (tools.approval.test.ts): grant
   // exactly the calls below.

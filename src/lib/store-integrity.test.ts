@@ -41,7 +41,6 @@ const validSnapshot = {
 
 describe("validateStoreData", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
     for (const store of Object.values(stores)) store.entries.mockResolvedValue([]);
   });
 

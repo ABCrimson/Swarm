@@ -69,7 +69,6 @@ describe("useWebGPU", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllGlobals();
     vi.mocked(initWebGPU).mockReset();
   });
 
@@ -228,7 +227,6 @@ describe("useWebGPU backing store", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllGlobals();
     vi.mocked(initWebGPU).mockReset();
   });
 

@@ -245,8 +245,6 @@ describe("saveToFile / readFromFile", () => {
 
   it("rejects without opening a native dialog when the transport cannot browse files", async () => {
     web.on = true;
-    vi.mocked(save).mockClear();
-    vi.mocked(open).mockClear();
 
     await expect(saveToFile("{}", "session.json", "JSON", "json")).rejects.toThrow(
       "File Dialogs Need The Desktop App",
@@ -275,7 +273,6 @@ describe("saveToFile / readFromFile", () => {
 
   it("writes nothing when the save dialog is cancelled", async () => {
     vi.mocked(save).mockResolvedValueOnce(null);
-    vi.mocked(writeTextFile).mockClear();
 
     await expect(saveToFile("{}", "session.json", "JSON", "json")).resolves.toBeNull();
     expect(writeTextFile).not.toHaveBeenCalled();
@@ -291,7 +288,6 @@ describe("saveToFile / readFromFile", () => {
 
   it("reads nothing when the open dialog is cancelled", async () => {
     vi.mocked(open).mockResolvedValueOnce(null);
-    vi.mocked(readTextFile).mockClear();
 
     await expect(readFromFile("Import Session", "JSON", "json")).resolves.toBeNull();
     expect(readTextFile).not.toHaveBeenCalled();

@@ -46,7 +46,6 @@ describe("event-bus", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.restoreAllMocks();
   });
 
   describe("dispatch", () => {

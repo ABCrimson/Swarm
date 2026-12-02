@@ -46,7 +46,6 @@ const setAtom = atomWithSettings<ReadonlySet<string>>("test:set", new Set(), {
 describe("#store/persisted", () => {
   beforeEach(() => {
     tauri.active = true;
-    vi.clearAllMocks();
     resetPersistedSettingsCache();
   });
 

@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PerformanceOverlay } from "#components/metrics/PerformanceOverlay";
 import { gpuFrameTimeAtom, particleCountAtom, perfOverlayOpenAtom } from "#store/ui";
 
@@ -14,11 +14,6 @@ function renderOverlay() {
   );
   return store;
 }
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.restoreAllMocks();
-});
 
 describe("PerformanceOverlay", () => {
   it("toggles with Ctrl+Shift+P and shows GPU frame time and particle count", async () => {

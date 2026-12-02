@@ -36,7 +36,6 @@ const stored = (sessionId: string) => disk.get(`swarm:snapshots:${sessionId}`) a
 describe("#lib/snapshots", () => {
   beforeEach(() => {
     disk.clear();
-    vi.clearAllMocks();
     useSessionStore.setState({ sessions: new Map(), activeSessionId: null });
     useWorkerStore.setState({ workers: new Map() });
   });

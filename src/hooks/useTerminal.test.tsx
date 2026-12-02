@@ -92,7 +92,6 @@ function addWorker(id: string, output: string, state: Worker["state"] = "running
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
   terminals.length = 0;
   bus.handlers.clear();
   useWorkerStore.setState({ workers: new Map() });

@@ -2,17 +2,13 @@
 // project root is validated at the seam instead of trusted.
 
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getPersistedRepoRoot } from "#lib/project-root";
 
 describe("getPersistedRepoRoot", () => {
   beforeEach(() => {
     vi.stubGlobal("isTauri", true);
     vi.mocked(tauriInvoke).mockReset();
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   it("reads the default_repo_root key and returns its string value", async () => {

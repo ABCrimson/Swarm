@@ -2,7 +2,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ShipPanel } from "#components/ship/ShipPanel";
 import type { DomainEvent } from "#lib/event-bus";
 import { ShipCommandError } from "#lib/tauri";
@@ -89,12 +89,7 @@ function makeContext(workerId: string): ShipContext {
 beforeEach(() => {
   vi.stubGlobal("isTauri", true);
   handlers.clear();
-  vi.clearAllMocks();
   mockShipContext.mockImplementation(async (workerId) => makeContext(workerId));
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 async function renderShipped(user: ReturnType<typeof userEvent.setup>) {

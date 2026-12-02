@@ -17,11 +17,6 @@ describe("useElkLayout", () => {
     vi.stubGlobal("Worker", MockWorker);
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.clearAllMocks();
-  });
-
   it("starts with no error and spawns exactly one (non-nested) worker", () => {
     const { result } = renderHook(() => useElkLayout(nodes, edges));
 
@@ -355,7 +350,6 @@ describe("useElkLayout", () => {
 
     afterEach(() => {
       vi.useRealTimers();
-      vi.restoreAllMocks();
     });
 
     it("commits layout state even when requestAnimationFrame never fires", async () => {

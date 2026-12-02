@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { type Atom, createStore, Provider, useAtomValue } from "jotai";
 import { createElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("#lib/tauri", () => ({ isTauri: () => true }));
 vi.mock("#lib/lazy-store", () => ({
@@ -157,10 +157,6 @@ describe("reducedMotionAtom", () => {
     vi.resetModules();
     return (await import("#store/ui")).reducedMotionAtom;
   }
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
 
   it("starts from the OS setting at module load", async () => {
     stubReducedMotion(true);

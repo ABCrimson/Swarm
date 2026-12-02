@@ -64,10 +64,6 @@ function renderControls(onImport = vi.fn(() => "Placed 1 Of 1 Nodes, Added 0 Ann
   return { store, onImport };
 }
 
-beforeEach(() => {
-  vi.clearAllMocks();
-});
-
 describe("GraphControls — zoom-key gating", () => {
   it("responds to +/-/0 when the causality inspector is closed", async () => {
     const user = userEvent.setup();
@@ -137,7 +133,6 @@ describe("GraphControls — zoom-key scope", () => {
 describe("GraphControls — workflow files", () => {
   afterEach(() => {
     web.on = false;
-    vi.unstubAllGlobals();
   });
 
   it("hides Export/Import when the transport cannot browse files, even with a Tauri bridge", () => {

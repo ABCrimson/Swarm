@@ -81,6 +81,5 @@ describe("PageHost", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Settings Exploded");
     act(() => store.set(currentPageAtom, "dashboard"));
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeVisible();
-    vi.restoreAllMocks();
   });
 });
