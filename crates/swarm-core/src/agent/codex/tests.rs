@@ -603,6 +603,22 @@ fn numeric_and_string_request_ids_stay_distinct() {
 }
 
 #[test]
+fn incoming_params_are_the_lines_own_bytes_and_null_when_absent() {
+    let line = r#"{"method":"item/agentMessage/delta","params":{"delta":"a\nb", "itemId":"i"}}"#;
+    let message: Incoming = serde_json::from_str(line).unwrap();
+    // Borrowed verbatim, whitespace and escapes included: nothing is parsed
+    // into a tree until a handler deserializes its own type.
+    assert_eq!(message.params.get(), r#"{"delta":"a\nb", "itemId":"i"}"#);
+    let params = message.params.get().as_ptr();
+    assert!(line.as_bytes().as_ptr_range().contains(&params));
+
+    let absent: Incoming = serde_json::from_str(r#"{"id":1,"result":{}}"#).unwrap();
+    assert_eq!(absent.params.get(), "null");
+    let null: Incoming = serde_json::from_str(r#"{"method":"m","params":null}"#).unwrap();
+    assert_eq!(null.params.get(), "null");
+}
+
+#[test]
 fn approval_answers_follow_the_decision_and_request_kind() {
     let answer = |kind, decision| {
         let line = approval_answer(
@@ -1698,10 +1714,9 @@ async fn an_unreadable_turn_completion_settles_the_turn_as_an_error() {
     assert_eq!(settled.len(), 1);
     assert_eq!(settled[0].status, AgentTurnStatus::Error);
     assert!(
-        settled[0]
-            .error
-            .as_deref()
-            .is_some_and(|e| e.starts_with("Codex Sent A Turn Completion That Could Not Be Read (")),
+        settled[0].error.as_deref().is_some_and(|e| e
+            .starts_with("Codex Sent A Turn Completion That Could Not Be Read (")
+            && e.contains("expected i64 at line 1 column ")),
         "got {:?}",
         settled[0].error
     );
