@@ -244,9 +244,10 @@ static LEFTOVER_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
 /// ([`LEFTOVER_ESCAPE`]) from the redacted `text`, between its
 /// `[REDACTED]` marks, so no sequence takes part of a mark: SOS, PM, DCS
 /// and APC strings, an unterminated one to the next mark, the end of the
-/// text or the next ESC, C1 control, CAN or SUB; nF escapes such as the
-/// `ESC ( B` that `tput sgr0` writes, one cut short by a mark ending there;
-/// and short escapes, a lone ESC included.
+/// text or the next ESC, C1 control, CAN or SUB, and an SOS or PM, or a
+/// DCS or APC header, also to a character from U+00A0 up, which goes with
+/// it; nF escapes such as the `ESC ( B` that `tput sgr0` writes, one cut
+/// short by a mark ending there; and short escapes, a lone ESC included.
 ///
 /// It only deletes characters, and [`stderr_snippet_text`] redacts its
 /// output again. So every character a snippet shows was visible after the
@@ -485,6 +486,8 @@ mod tests {
             ("a\x1b^pm", "a"),
             ("a\x1b_Gf=100", "a"),
             ("a\x1bXsos\x1b(Bb", "ab"),
+            // Or to a character from U+00A0 up, which goes with it.
+            ("\x1bXab \u{e9} rest", " rest"),
             // CAN or SUB cancels a sequence and goes with it.
             ("a\x1bPq\x18b", "ab"),
             ("a\x1b_G\x1ab", "ab"),
