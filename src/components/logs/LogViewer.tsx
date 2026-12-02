@@ -8,6 +8,7 @@ import { Button } from "#components/ui/Button";
 import { EmptyState } from "#components/ui/EmptyState";
 import type { PillTone } from "#components/ui/Pill";
 import { Pill } from "#components/ui/Pill";
+import { escapeForDisplay } from "#lib/display-escape";
 import type { LogEntry, LogLevel } from "#store/logs";
 import { LOG_LEVEL_LABEL, LOG_LEVELS, useLogStore } from "#store/logs";
 
@@ -197,6 +198,8 @@ function LogRow({
   readonly entry: LogEntry;
   readonly searchQuery: string;
 }): React.ReactElement {
+  // Escaped once; the search highlights within the escaped text, so the marked span is exactly what is shown.
+  const message = escapeForDisplay(entry.message);
   return (
     <div className="log-row h-(--log-row-height)">
       <time
@@ -213,8 +216,8 @@ function LogRow({
         {LOG_LEVEL_LABEL[entry.level]}
       </Pill>
       <span className="log-row__source">{entry.source}</span>
-      <span className="log-row__message" title={entry.message}>
-        {highlightText(entry.message, searchQuery)}
+      <span className="log-row__message" title={message}>
+        {highlightText(message, escapeForDisplay(searchQuery))}
       </span>
     </div>
   );

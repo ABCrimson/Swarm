@@ -158,6 +158,22 @@ describe("LogViewer", () => {
     expect(mark.tagName).toBe("MARK");
   });
 
+  it("shows a message's invisible characters escaped, in the text and the tooltip, and highlights within the escaped text", async () => {
+    const user = userEvent.setup();
+    add("git exited: fatal\u202E\nnope");
+    render(<LogViewer />);
+
+    const message = logRegion().querySelector(".log-row__message");
+    expect(message?.textContent).toBe(String.raw`git exited: fatal\u202E\nnope`);
+    expect(message).toHaveAttribute("title", String.raw`git exited: fatal\u202E\nnope`);
+
+    await user.type(screen.getByRole("searchbox", { name: "Search Log Messages" }), "fatal");
+
+    const mark = await screen.findByText("fatal");
+    expect(mark.tagName).toBe("MARK");
+    expect(mark.parentElement?.textContent).toBe(String.raw`git exited: fatal\u202E\nnope`);
+  });
+
   it("distinguishes an empty log from an over-filtered one", async () => {
     const user = userEvent.setup();
     const { unmount } = render(<LogViewer />);
