@@ -47,10 +47,14 @@ jobs:
           persist-credentials: false
 
       # pnpm (packageManager), the pinned Node (devEngines.runtime) and a
-      # frozen-lockfile install in one step.
+      # frozen-lockfile install in one step. As in the Rust job, only main
+      # saves the store cache so PRs cannot evict it; a PR or tag run restores
+      # it. save-cache gates the store alone: the pnpm executable and the
+      # lockfile-verification verdict are cached either way.
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           require-lockfile: true
 
       - name: Type check
@@ -106,6 +110,7 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           require-lockfile: true
 
       - name: knip
@@ -133,6 +138,7 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           require-lockfile: true
 
       # Headless shell only: every project in playwright.config.ts and the
