@@ -47,7 +47,7 @@ pub(crate) const STDERR_TAIL_CAP: usize = 4096;
 const READ_CHUNK: usize = 4096;
 
 /// A child's stderr as its `piped-err-<pid>` thread keeps it: the last
-/// [`STDERR_TAIL_CAP`] bytes, and whether the thread has stopped reading
+/// `STDERR_TAIL_CAP` bytes, and whether the thread has stopped reading
 /// (end of stream, a read error, or a panic), after which the bytes no
 /// longer change. A default tail has no reader, so it never ends.
 #[derive(Debug, Default)]
@@ -235,7 +235,7 @@ pub struct PipedHandle {
     /// on afterwards, but a value here means a protocol message was lost:
     /// the caller must treat it as a failure of the whole session.
     pub framer_errors: mpsc::UnboundedReceiver<AppError>,
-    /// The last [`STDERR_TAIL_CAP`] bytes of the child's stderr, updated
+    /// The last `STDERR_TAIL_CAP` bytes of the child's stderr, updated
     /// as they arrive, for diagnostics such as a provider's fatal startup
     /// message, and whether its end has been read. The `piped-err-<pid>`
     /// thread is the only writer.
