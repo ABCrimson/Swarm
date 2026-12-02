@@ -22,8 +22,7 @@ creates the parent directories and writes, so a `store:` grant let a compromised
 file the process could read and write a JSON object to any path it could write, past the fs deny list.
 It writes in place, so a crash mid-write left a cut-off file; it opens a file it cannot parse as empty,
 so the next write destroyed it; its auto-save writes inside a Tokio task, blocking a worker for as long
-as the file takes (up to 1 GiB of snapshots); it lends no borrowed view of its cache, so a size check
-cloned every entry; and it saves again at exit on its own schedule.
+as the file takes (up to 1 GiB of snapshots); and it saves again at exit on its own schedule.
 
 ## Decision
 
@@ -66,7 +65,9 @@ Two owners, no overlap:
   no persisted settings. The store files are opened only by the process that holds the data
   directory's instance lock.
 - A crash, kill or power loss leaves each file whole, as its last completed save wrote it; the changes
-  made in the 100 ms before it, not yet saved, are lost.
+  made since that save are lost: normally those of the last 100 ms, more while changes keep arriving
+  less than 100 ms apart (each one moves the save), and after a failed save every change until the
+  next change or the exit flush saves the file again.
 - The `SecretFiltered` policy is the only remote access to config
   ([ADR-0021](0021-command-registry-remote-policy.md)).
 - The integrity check (`store-integrity`) validates only keys something really persists, and never

@@ -481,8 +481,9 @@ replaced), an unreadable one is left alone, and writes are atomic and durable
 pretty-printed JSON object (the format tauri-plugin-store wrote, so older installs' files load
 unchanged), kept by swarm-core's `stores` module: one in-memory map per file, read on first use. The
 desktop shell writes a file 100 ms after its last change, on a blocking thread, at once on
-`store_save`, and at exit for each file with an unsaved change; a crash inside the 100 ms window loses
-the changes since the last save. The webview names one of them (`settings`, `snapshots`,
+`store_save`, and at exit for each file with an unsaved change; a crash loses the changes since the
+last completed save: normally those of the last 100 ms, more while changes keep arriving less than
+100 ms apart, and after a failed save everything until the next change or the exit flush saves again. The webview names one of them (`settings`, `snapshots`,
 `templates`), never a path, and the app registers no store plugin. A
 `store_set` refuses a new key over 256 bytes and a write that would grow an entry or the file past its
 store's bound (settings and templates: 32 MiB per entry, 64 MiB per file; snapshots: 256 MiB per
