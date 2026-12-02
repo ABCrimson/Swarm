@@ -92,10 +92,9 @@ function PreviewBody({
 }
 
 /**
- * What the viewer shows in place of the contents. It is a live region, as the
- * file tree's notices are, so a screen reader is told the contents were
- * replaced: an `alert` for a read that failed, a `status` for a file that is
- * not shown (binary, too large).
+ * What the viewer shows in place of the contents, as a live region like the
+ * file tree's notices: an `alert` for a read that failed, a `status` for a
+ * file that is not shown (binary, too large).
  */
 function Notice({
   children,
