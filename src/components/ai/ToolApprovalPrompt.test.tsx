@@ -446,6 +446,30 @@ describe("ToolApprovalPrompt", () => {
     expect(session).toHaveAccessibleDescription(SCROLL_REASON);
   });
 
+  it("after Show All, the end observed, Show Less and Show All again, keeps the scroll sentence back until the new content's first observation", async () => {
+    installIntersectionObserver({ intersecting: false });
+    render(<ToolApprovalPrompt workerId={W} />);
+
+    void executeTool("spawn_worker", { name: "n".repeat(2000) }, { originWorker: W, causeSeq: 1 });
+    const session = await screen.findByRole("button", { name: "Allow For Session" });
+    fireEvent.click(screen.getByRole("button", { name: "Show All" }));
+    expect(await screen.findByText(SCROLL_REASON, { ignore: "[aria-hidden]" })).toBeInTheDocument();
+
+    // Cut again: the Show All sentence names it at once.
+    fireEvent.click(screen.getByRole("button", { name: "Show Less" }));
+    expect(session).toHaveAccessibleDescription(/Show All .*\(Name\)/);
+
+    // Synchronous: the second growth's first entry is still on its way, and the first growth's does not count.
+    fireEvent.click(screen.getByRole("button", { name: "Show All" }));
+    expect(observations()).toHaveLength(CORNERS);
+    expect(session).toBeDisabled();
+    expect(session).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByText(SCROLL_REASON)).toHaveAttribute("aria-hidden", "true");
+
+    expect(await screen.findByText(SCROLL_REASON, { ignore: "[aria-hidden]" })).toBeInTheDocument();
+    expect(session).toHaveAccessibleDescription(SCROLL_REASON);
+  });
+
   it("stops watching when a held call is answered", async () => {
     installIntersectionObserver({ intersecting: false });
     const user = userEvent.setup();

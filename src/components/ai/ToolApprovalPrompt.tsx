@@ -97,34 +97,18 @@ function useArmed(): boolean {
 }
 
 /**
- * The scroll hold on Allow: whether the end of the argument scroller has
- * been on screen since the content last grew. The scroller's last child is
- * a one-pixel row laid over the list's last pixel row, holding two 1 px
- * sentinels at its inline start and end, and an IntersectionObserver with no
- * root watches both against the viewport; the end counts as seen only while
- * both are on screen at once, so every clip counts, sideways as well as
- * below: the scroller's, the band's, the pane's and the window's (rect
- * clips, so two visible corners mean the whole row between them is).
- * Arguments that fit on screen release at the first observation,
- * long ones when scrolled to their end, and a block the band or the pane
- * cuts off stays held until its end is scrolled into view (no scroll
- * listener, no layout read). A sentinel of zero height would sit on the
- * scroller's clip edge, half a pixel below it where the scroller's height is
- * fractional, and never intersect; one pixel over the content does, and
- * adds nothing to the scroll range. Scrolling back up keeps the release; each
- * Show All expansion (`grown`) holds again until the new end is reached,
- * with a new observer, because one reports only changes after its first
- * entry. No observer runs while a shortened value is shown cut (`whole` is
- * false): the end of a cut list is not the end of the value, so Show All
- * followed by Show Less never releases the hold, and only the expanded
- * value's end does. The hold starts on and stays on until an observer says
- * otherwise, so an engine without IntersectionObserver keeps Allow off, with
- * its reason shown, and Deny still answers once armed. `known` is false
- * from mount, and again from each Show All growth, until the first
- * observation of that content arrives: the hold applies meanwhile, but its
- * sentence waits, so arguments that fit, at mount or once grown, never flash
- * it for a frame. While a value is cut again no observation comes, so
- * `known` is true and the sentence naming that value shows at once.
+ * The scroll hold on Allow. `seen` is true once both 1 px corners of `end`
+ * (laid over the list's last pixel row: a zero-height row on a fractional
+ * clip edge never intersects) have been on screen at once since the last Show All
+ * growth (`grown`), judged by an IntersectionObserver with no root, so every
+ * clip counts; it stays true when scrolled back. No observer runs
+ * while a value is shown cut (`whole` false: a cut list's end is not the
+ * value's) or without IntersectionObserver, so the hold stays on. `known` is
+ * true while a value is cut, without IntersectionObserver, or once the
+ * current content's first observation has arrived; it is false from mount
+ * for a call with nothing cut and from each growth that leaves nothing cut,
+ * until that observation, so the hold's sentence waits and arguments that
+ * fit never flash it.
  */
 function useEndSeen(grown: number, whole: boolean) {
   const end = useRef<HTMLDivElement>(null);
@@ -174,7 +158,7 @@ function ApprovalRow({
   const { seen, known, end } = useEndSeen(review.expansions, review.collapsed.length === 0);
   const scrollHeld = review.args.length > 0 && !seen;
   const held = review.blocked || scrollHeld;
-  // The reason line, and the buttons' description pointing at it, wait for the current content's first observation.
+  // The scroll hold's reason line, and the buttons' description pointing at it, wait for `known`.
   const explained = review.blocked || (scrollHeld && known);
   // Once shown, the reason line's box stays for the row's life: mounting it
   // lifts the arguments, and dropping it on release would move an end just
