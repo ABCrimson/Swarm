@@ -27,9 +27,8 @@ const REMEDY_COMMAND_CLASS =
 /** The Git Output box around a failure's `output`: the remedy command's ground, scrolling on its own past 15rem and its widest line with the house scrollbar, whose monospace `<pre>` keeps columns lined up. */
 const OUTPUT_CLASS =
   "scroll-area max-h-60 self-stretch overflow-auto rounded-[6px] bg-void px-2 py-1.5 -outline-offset-2";
-/** The output's text: monospace with JetBrains Mono's ligatures off, so git's `->` or `!=` shows as the characters git printed, not one glyph. */
-const OUTPUT_TEXT_CLASS =
-  "whitespace-pre font-mono text-[0.6875rem] text-fg [font-variant-ligatures:none]";
+/** The output's text in monospace; `font-mono` carries the house ligatures-off setting (tokens.css), so git's `->` or `!=` shows as the characters git printed. */
+const OUTPUT_TEXT_CLASS = "whitespace-pre font-mono text-[0.6875rem] text-fg";
 
 /** A Title Case heading per failure kind, so the notice says *what* failed before the backend's own sentence says why. */
 const ERROR_TITLES = {

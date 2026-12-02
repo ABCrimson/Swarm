@@ -386,13 +386,8 @@ describe("ShipPanel", () => {
     expect(output.textContent).toBe(
       `${String.raw`pre-commit: \u001B[31mok\u202E C:\\repo`}\nline 2`,
     );
-    // Ligatures off: git's text, not JetBrains Mono's arrow glyphs.
-    expect(output.querySelector("pre")).toHaveClass(
-      "font-mono",
-      "whitespace-pre",
-      "[font-variant-ligatures:none]",
-    );
-    // The file viewer's thin dark scrollbars, not WebView2's default ones.
+    expect(output.querySelector("pre")).toHaveClass("font-mono", "whitespace-pre");
+    // Marked as a scroller; the house scrollbar itself is global (tokens.css).
     expect(output).toHaveClass("overflow-auto", "scroll-area");
   });
 
