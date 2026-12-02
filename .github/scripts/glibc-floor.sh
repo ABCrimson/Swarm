@@ -25,6 +25,11 @@ target=${TARGET:?TARGET is required}
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 status=0
 
+if ! command -v objdump >/dev/null; then
+  echo "::error::objdump not found (binutils)"
+  exit 1
+fi
+
 # max_nonweak <elf>...: prints "<version><TAB><file>" for the highest non-weak
 # GLIBC_ version any of the files references (the first file wins a tie), or
 # nothing when none does. A file objdump cannot read is skipped.
@@ -99,9 +104,14 @@ if ((${#images[@]} != 1)); then
 else
   scratch=$(mktemp -d)
   trap 'rm -rf "$scratch"' EXIT
-  (cd "$scratch" && "${images[0]}" --appimage-extract >/dev/null)
   libs=()
-  while IFS= read -r -d '' lib; do libs+=("$lib"); done < <(find "$scratch/squashfs-root/usr/lib" -type f \( -name '*.so' -o -name '*.so.*' \) -print0 | sort -z)
+  if (cd "$scratch" && "${images[0]}" --appimage-extract >/dev/null); then
+    while IFS= read -r -d '' lib; do libs+=("$lib"); done < <(find "$scratch/squashfs-root/usr/lib" -type f \( -name '*.so' -o -name '*.so.*' \) -print0 | sort -z)
+  else
+    echo "::error::${images[0]} --appimage-extract failed"
+    echo "| appimage | extract failed | | ${APPIMAGE_GLIBC_FLOOR:-unchecked} | FAIL |" >>"$summary"
+    exit 1
+  fi
   if ((${#libs[@]} == 0)); then
     echo "::error::the AppImage bundles no usr/lib/**/*.so* files"
     echo "| appimage | no libraries | | ${APPIMAGE_GLIBC_FLOOR:-unchecked} | FAIL |" >>"$summary"
