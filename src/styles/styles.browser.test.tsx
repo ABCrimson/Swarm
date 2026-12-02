@@ -382,20 +382,33 @@ describe("house scrollbar", () => {
   /** A pixel of a screenshot as "r,g,b". */
   type PixelAt = (x: number, y: number) => string;
 
+  /** A scroller's box, its content's size and its overflow, in CSS text. */
+  interface Scroller {
+    box: string;
+    content: string;
+    overflow: string;
+  }
+
+  /** A 300 x 200 scroller whose content overflows it 100 times both ways. */
+  const LONG_BOTH_WAYS: Scroller = {
+    box: "inline-size: 300px; block-size: 200px",
+    content: "inline-size: 30000px; block-size: 20000px",
+    overflow: "overflow: scroll",
+  };
+
   /**
-   * A 300 x 200 scroller on the void ground whose content overflows it 100
-   * times both ways, scrolled to its start or its end, read back from a
-   * screenshot at device scale 1, so the fallback bars are measured as WebKit
-   * paints them (no style API reports a scrollbar part's box).
+   * `scroller` on the void ground, scrolled to its start or its end, read back
+   * from a screenshot at device scale 1, so the fallback bars are measured as
+   * WebKit paints them (no style API reports a scrollbar part's box).
    */
   async function fallbackBars(
     edge: "start" | "end",
+    scroller: Scroller = LONG_BOTH_WAYS,
   ): Promise<{ at: PixelAt; w: number; h: number }> {
     const el = document.createElement("div");
-    el.style.cssText =
-      "inline-size: 300px; block-size: 200px; overflow: scroll; background: var(--color-void)";
+    el.style.cssText = `${scroller.box}; ${scroller.overflow}; background: var(--color-void)`;
     const content = document.createElement("div");
-    content.style.cssText = "inline-size: 30000px; block-size: 20000px";
+    content.style.cssText = scroller.content;
     el.append(content);
     mountHost().append(el);
     el.scrollTop = edge === "start" ? 0 : el.scrollHeight;
@@ -432,12 +445,28 @@ describe("house scrollbar", () => {
     return run;
   }
 
-  it("floors the fallback thumb at 1.5rem at the end of long content", async () => {
+  it("floors the fallback thumb at 1rem at the end of long content", async () => {
     // Chromium draws the standard thin bar and ignores the fallback.
     if (CSS.supports("scrollbar-color", "red transparent")) return;
     const { at, w, h } = await fallbackBars("end");
-    expect(thumbRun(at, h, (y) => [w - 3, y])).toHaveLength(24);
-    expect(thumbRun(at, w, (x) => [x, h - 3])).toHaveLength(24);
+    expect(thumbRun(at, h, (y) => [w - 3, y])).toHaveLength(16);
+    expect(thumbRun(at, w, (x) => [x, h - 3])).toHaveLength(16);
+  });
+
+  it("draws the floored fallback thumb in a scroller at the approval arguments' 26 px floor", async () => {
+    if (CSS.supports("scrollbar-color", "red transparent")) return;
+    // ToolApprovalPrompt's argument scroller bottoms out at one 18 px line
+    // plus 0.5rem: its track is 20 px between the 3 px margins, and WebKit
+    // draws no thumb at all when the floor is longer than the track.
+    const { at, w, h } = await fallbackBars("start", {
+      box: "inline-size: 300px; block-size: 26px",
+      content: "block-size: 60px",
+      overflow: "overflow-x: hidden; overflow-y: auto",
+    });
+    expect(h).toBe(26);
+    const run = thumbRun(at, h, (y) => [w - 3, y]);
+    expect(run[0]).toBe(3);
+    expect(run).toHaveLength(16);
   });
 
   it("stops the fallback thumb 3 px short of the box's edges", async () => {

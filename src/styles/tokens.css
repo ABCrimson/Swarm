@@ -170,13 +170,13 @@
     background: transparent;
   }
 
-  /* Without a floor WebKit shrinks the thumb with the content: 3 px at the end of a 1,010-line file, a stray dash too small to grab. */
+  /* Without a floor WebKit shrinks the thumb with the content: 3 px at the end of a 1,010-line file, a stray dash too small to grab. WebKit draws no thumb at all where the floor is longer than the track, so it is 1rem: the approval arguments' 26 px floor leaves a 20 px track between the 3 px margins. A scroller under 22 px along its bar draws no thumb. */
   ::-webkit-scrollbar-thumb:vertical {
-    min-height: 1.5rem;
+    min-height: 1rem;
   }
 
   ::-webkit-scrollbar-thumb:horizontal {
-    min-width: 1.5rem;
+    min-width: 1rem;
   }
 
   /* The metrics charts set `fontFamily: "var(--font-mono)"` inline (chart-theme.ts), where neither `font-mono` nor preflight reaches, so their wrapper carries the mono feature settings and the tick and tooltip text inherit them. */
