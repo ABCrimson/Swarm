@@ -6,9 +6,11 @@
 //! event stream over an authenticated WebSocket (see [`swarmd::ws`]).
 //! `swarmd --help` lists the options; [`swarmd::cli`] parses them.
 //!
-//! Startup order matters. The shutdown signal handlers are installed before
-//! any of it, and steps 1-4 (argument checks and blocking file work) run on
-//! the main thread before the async runtime serves anything:
+//! Startup order matters. On Unix the soft open-file limit is raised first
+//! (see `ensure_open_file_limit`), the shutdown signal handlers are
+//! installed before the rest, and steps 1-4 (argument checks and blocking
+//! file work) run on the main thread before the async runtime serves
+//! anything:
 //!
 //! 1. The exposure gate: a concrete `--bind` address that no connection
 //!    could be served on (a private-LAN address without
@@ -149,6 +151,8 @@ fn main() -> ExitCode {
 /// [`serve`] on a multi-threaded async runtime, so no blocking file or
 /// process work (`icacls.exe` on Windows) runs on a runtime worker.
 fn run(args: ServeArgs) -> Result<(), Fatal> {
+    #[cfg(unix)]
+    ensure_open_file_limit(&Limits::default());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -163,6 +167,39 @@ fn run(args: ServeArgs) -> Result<(), Fatal> {
     };
     let startup = prepare(&args)?;
     runtime.block_on(serve(args, startup, signals))
+}
+
+/// The soft open-file limit `swarmd` raises itself to on Unix: macOS gives
+/// a shell 256, below the client sockets `limits` allow, and the launchd
+/// agent's `SoftResourceLimits` covers only a daemon it starts.
+#[cfg(unix)]
+const OPEN_FILE_TARGET: u64 = 4096;
+
+/// Descriptors kept for worker pipes, git, the event log and replay
+/// readers beyond the client sockets `limits` allow.
+#[cfg(unix)]
+const OPEN_FILE_HEADROOM: usize = 256;
+
+/// Raises the soft open-file limit to [`OPEN_FILE_TARGET`] (as far as the
+/// hard limit allows) and warns when it is still below the client sockets
+/// `limits` allow plus [`OPEN_FILE_HEADROOM`]: past it, `accept` and every
+/// worker, git and log open fail with "Too many open files".
+#[cfg(unix)]
+fn ensure_open_file_limit(limits: &Limits) {
+    let needed = limits.max_open_connections
+        + limits.max_connections
+        + limits.max_pending_handshakes
+        + OPEN_FILE_HEADROOM;
+    let needed = u64::try_from(needed).unwrap_or(u64::MAX);
+    match swarm_core::runtime::raise_open_file_limit(OPEN_FILE_TARGET) {
+        Ok(Some(soft)) if soft < needed => tracing::warn!(
+            soft,
+            needed,
+            "the soft open-file limit is below what the connection limits need; raise it (ulimit -n)"
+        ),
+        Ok(_) => {}
+        Err(error) => tracing::warn!(%error, needed, "failed to raise the soft open-file limit"),
+    }
 }
 
 /// A startup or runtime failure: the message printed to stderr and the

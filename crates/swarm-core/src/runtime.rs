@@ -293,6 +293,39 @@ impl Runtime {
     }
 }
 
+/// Raises this process's soft open-file limit (`RLIMIT_NOFILE`) to `target`
+/// when it is lower, or to the hard limit when that is lower still, and
+/// returns the soft limit in effect afterwards (`None` for unlimited). The
+/// hard limit is left alone, and a soft limit already at or above `target`
+/// is never lowered. Rust's std does not raise the limit, and a shell's
+/// default can be as low as 256 (macOS), so a server that sizes its
+/// connection pools in descriptors calls this before it binds.
+///
+/// # Errors
+///
+/// The OS error when `setrlimit` refuses the raise.
+#[cfg(unix)]
+pub fn raise_open_file_limit(target: u64) -> std::io::Result<Option<u64>> {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    let limit = getrlimit(Resource::Nofile);
+    let Some(current) = limit.current else {
+        return Ok(None);
+    };
+    let raised = limit.maximum.map_or(target, |maximum| maximum.min(target));
+    if raised > current {
+        setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(raised),
+                maximum: limit.maximum,
+            },
+        )
+        .map_err(|errno| std::io::Error::from_raw_os_error(errno.raw_os_error()))?;
+    }
+    Ok(getrlimit(Resource::Nofile).current)
+}
+
 /// A persisted integer setting; `None` when absent or not an unsigned
 /// integer.
 fn read_u64(paths: &Paths, key: &str) -> Option<u64> {
@@ -371,6 +404,26 @@ mod tests {
             shell_name,
             bind: None,
         }
+    }
+
+    /// The soft open-file limit is raised to the target when the hard limit
+    /// allows (to the hard limit when it is lower), never lowered, and the
+    /// hard limit is left alone.
+    #[cfg(unix)]
+    #[test]
+    fn test_open_file_limit_is_raised_to_the_target_within_the_hard_limit() {
+        use rustix::process::{Resource, getrlimit};
+        const TARGET: u64 = 4096;
+        let before = getrlimit(Resource::Nofile);
+        let soft = raise_open_file_limit(TARGET).unwrap();
+        let after = getrlimit(Resource::Nofile);
+        assert_eq!(soft, after.current);
+        assert_eq!(after.maximum, before.maximum, "the hard limit is unchanged");
+        let reachable = before.maximum.map_or(TARGET, |maximum| maximum.min(TARGET));
+        assert_eq!(
+            after.current,
+            before.current.map(|current| current.max(reachable))
+        );
     }
 
     #[tokio::test]

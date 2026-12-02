@@ -120,11 +120,15 @@ pub struct Limits {
     /// hyper hands its socket off; those are bounded by
     /// [`Self::max_connections`] plus [`Self::max_pending_handshakes`]
     /// instead. It must exceed that sum, so a full set of WebSocket
-    /// sessions still leaves HTTP slots, and together with it stay well under Linux's default soft `RLIMIT_NOFILE`
-    /// of 1024 (512 + 32 + 16 = 560 client sockets at the defaults), which
-    /// leaves descriptors for worker pipes, git subprocesses, the event log
-    /// and replay readers. macOS's default soft limit is 256, so the launchd
-    /// agent (`service/dev.crimson.swarmd.plist`) raises it to 4096.
+    /// sessions still leaves HTTP slots, and together with it stay well
+    /// under Linux's default soft `RLIMIT_NOFILE` of 1024 (512 + 32 + 16 =
+    /// 560 client sockets at the defaults), which leaves descriptors for
+    /// worker pipes, git subprocesses, the event log and replay readers.
+    /// macOS gives a shell a soft limit of 256, so on Unix the `swarmd`
+    /// binary raises its own to 4096 at startup, as far as the hard limit
+    /// allows, and warns when the result is below those sockets plus 256;
+    /// the launchd agent (`service/dev.crimson.swarmd.plist`) also sets it
+    /// to 4096. A program that calls [`serve`] itself raises its own.
     pub max_open_connections: usize,
     /// How long a connection may take to send a complete request head. The
     /// clock starts whenever hyper waits for a head: on a new socket and on
