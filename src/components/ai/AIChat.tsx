@@ -31,10 +31,12 @@ const CHAT_CONTAINER = "flex h-full flex-col overflow-hidden bg-surface-0";
  * overflow, so the focus ring is drawn inside the scroller
  * (`-outline-offset-2`). The top 12px fade out under the pane label, so a
  * message is never cut hard mid-line there; the mask drops while the
- * scroller or a row in it has keyboard focus, so no ring is faded.
+ * scroller or a row in it has keyboard focus, so no ring is faded. Its
+ * `flex-1` grows from a zero basis, so it is the first to give up height
+ * to the approval prompt; the message box (`shrink-0`) never does.
  */
 const SCROLLER =
-  "scroll-area scrollbar-thin scrollbar-thumb-border-2 scrollbar-track-transparent flex flex-1 flex-col-reverse overflow-y-auto -outline-offset-2 mask-t-from-[calc(100%-12px)] focus-visible:mask-none has-focus-visible:mask-none";
+  "scroll-area flex flex-1 flex-col-reverse overflow-y-auto -outline-offset-2 mask-t-from-[calc(100%-12px)] focus-visible:mask-none has-focus-visible:mask-none";
 
 const MESSAGES = "flex flex-col gap-3 p-4";
 
@@ -52,7 +54,7 @@ const MESSAGES = "flex flex-col gap-3 p-4";
 const MESSAGE_ROW = "[contain-intrinsic-size:auto_112px] [content-visibility:auto]";
 
 const INPUT_AREA =
-  "flex items-end gap-2 border-t border-border bg-[oklch(0.10_0.02_220/0.9)] px-4 py-3 backdrop-blur-[8px]";
+  "flex shrink-0 items-end gap-2 border-t border-border bg-[oklch(0.10_0.02_220/0.9)] px-4 py-3 backdrop-blur-[8px]";
 
 const TEXTAREA =
   "swarm-input h-auto max-h-40 min-h-10.5 flex-1 resize-none bg-[oklch(0.12_0.03_220)] px-3.5 py-2.5 text-(length:--text-md) leading-normal text-[oklch(0.88_0.03_220)] [field-sizing:content]";

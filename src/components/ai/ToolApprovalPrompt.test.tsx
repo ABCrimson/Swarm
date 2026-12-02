@@ -1,7 +1,7 @@
-// The approval prompt shows a worker's waiting AI tool calls and answers
-// them: Allow Once, Allow For Session, Deny.
+// The approval prompt shows a worker's oldest waiting AI tool call, counts
+// the others, and answers it: Allow Once, Allow For Session, Deny.
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToolApprovalPrompt } from "#components/ai/ToolApprovalPrompt";
@@ -95,16 +95,66 @@ describe("ToolApprovalPrompt", () => {
       "alert",
     );
 
-    void executeTool("read_file", { path: "/home/u/b.txt" }, prov);
+    void executeTool("spawn_worker", { name: "builder" }, prov);
     await vi.waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
     // The first request's announcement is the same node, so it is not announced again.
     expect(screen.getAllByRole("alert")[0]).toBe(first);
+    expect(screen.getAllByRole("alert")[1]).toHaveTextContent("Approval Needed: spawn_worker");
 
-    await user.click(screen.getAllByRole("button", { name: "Deny" })[0] as HTMLElement);
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+    // The waiting call's alert is the node that announced it on arrival, so taking the row does not announce it again.
+    const second = screen.getByRole("alert");
+    expect(second).toHaveTextContent("Approval Needed: spawn_worker");
+    expect(screen.getByRole("group", { name: "Approve spawn_worker" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Deny" }));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("group", { name: "Tool Approval" })).toBeNull();
+  });
+
+  it("shows only the oldest waiting call and counts the others", async () => {
+    const user = userEvent.setup();
+    render(<ToolApprovalPrompt workerId={W} />);
+    const prov = { originWorker: W, causeSeq: 1 };
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, prov);
+    const prompt = await screen.findByRole("group", { name: "Tool Approval" });
+    expect(prompt).not.toHaveTextContent(/More Calls? Waiting/);
+
+    void executeTool("read_file", { path: "/home/u/b.txt" }, prov);
+    await vi.waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    expect(screen.getAllByRole("group", { name: /^Approve / })).toHaveLength(1);
+    expect(within(prompt).getByText("1 More Call Waiting")).toBeInTheDocument();
+    expect(prompt).toHaveTextContent("/home/u/a.txt");
+    expect(prompt).not.toHaveTextContent("/home/u/b.txt");
+
+    void executeTool("read_file", { path: "/home/u/c.txt" }, prov);
+    expect(await within(prompt).findByText("2 More Calls Waiting")).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(3);
+    expect(screen.getAllByRole("group", { name: /^Approve / })).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+    expect(prompt).toHaveTextContent("/home/u/b.txt");
+    expect(within(prompt).getByText("1 More Call Waiting")).toBeInTheDocument();
+  });
+
+  it("shows the next call with its Show All state reset once the first is answered", async () => {
+    const user = userEvent.setup();
+    render(<ToolApprovalPrompt workerId={W} />);
+    const prov = { originWorker: W, causeSeq: 1 };
+
+    void executeTool("spawn_worker", { name: "a".repeat(2000) }, prov);
+    void executeTool("spawn_worker", { name: "b".repeat(2000) }, prov);
+    await user.click(await screen.findByRole("button", { name: "Show All" }));
+    expect(screen.getByRole("button", { name: "Show Less" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+
+    const prompt = screen.getByRole("group", { name: "Tool Approval" });
+    expect(prompt).toHaveTextContent(`${"b".repeat(500)}…`);
+    expect(screen.getByRole("button", { name: "Show All" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show Less" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Allow For Session" })).toBeDisabled();
+    expect(prompt).not.toHaveTextContent(/More Calls? Waiting/);
   });
 
   it("denies the call on Deny", async () => {
@@ -204,18 +254,16 @@ describe("ToolApprovalPrompt", () => {
   });
 
   it("renders a literal backslash-n differently from a real newline", async () => {
+    const user = userEvent.setup();
     render(<ToolApprovalPrompt workerId={W} />);
     const prov = { originWorker: W, causeSeq: 1 };
 
     void executeTool("run_command", { workerId: W, command: "echo done\nrm -rf ~" }, prov);
     void executeTool("run_command", { workerId: W, command: "echo done\\nrm -rf ~" }, prov);
 
-    await vi.waitFor(() =>
-      expect(screen.getAllByRole("group", { name: /^Approve / })).toHaveLength(2),
-    );
-    const [real, literal] = screen
-      .getAllByRole("group", { name: /^Approve / })
-      .map((row) => row.textContent);
+    const real = (await screen.findByRole("group", { name: "run_command Arguments" })).textContent;
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+    const literal = screen.getByRole("group", { name: "run_command Arguments" }).textContent;
     expect(real).toContain("echo done\\nrm -rf ~");
     expect(literal).toContain("echo done\\\\nrm -rf ~");
     expect(real).not.toEqual(literal);
@@ -257,20 +305,28 @@ describe("ToolApprovalPrompt", () => {
 
     const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt.textContent).not.toContain("END");
-    expect(prompt).toHaveTextContent("… 1500 More Characters");
+    // The value ends in an ellipsis; the button and the count sit below it.
+    const value = screen.getAllByRole("definition").at(-1);
+    expect(prompt).toHaveTextContent(`${"x".repeat(500)}…Show All1500 More Characters`);
+    expect(within(prompt).getByText("1500 More Characters")).toBeInTheDocument();
+    expect(value).toContainElement(screen.getByRole("button", { name: "Show All" }));
     const allow = screen.getByRole("button", { name: "Allow Once" });
     expect(allow).toBeDisabled();
-    expect(allow).toHaveAccessibleDescription(/Show All/);
+    expect(allow).toHaveAccessibleDescription(
+      "Allow Is Off Until You Have Used Show All On Every Shortened Value (Content).",
+    );
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: "Show All" }));
 
     expect(prompt.textContent).toContain(content);
+    expect(within(prompt).queryByText(/More Characters$/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Show Less" })).toHaveFocus();
     expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: "Show Less" }));
 
-    expect(prompt).toHaveTextContent("… 1500 More Characters");
+    expect(within(prompt).getByText("1500 More Characters")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
   });
 
@@ -286,7 +342,7 @@ describe("ToolApprovalPrompt", () => {
 
     const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt).toHaveTextContent("x\\u202Ey");
-    expect(prompt).toHaveTextContent("… 1499 More Characters");
+    expect(prompt).toHaveTextContent("…Show All1499 More Characters");
   });
 
   it("never cuts between the halves of a surrogate pair", async () => {
@@ -301,7 +357,7 @@ describe("ToolApprovalPrompt", () => {
 
     const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt.textContent).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
-    expect(prompt).toHaveTextContent("… 601 More Characters");
+    expect(prompt).toHaveTextContent("…Show All601 More Characters");
   });
 
   it("never truncates a run_command command", async () => {

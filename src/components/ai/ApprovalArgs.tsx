@@ -8,14 +8,22 @@ import { escapeForDisplay } from "#lib/display-escape";
 // surfaces (the webview tool prompt and the agent permission row) take the
 // gate from here, so a change to the rule lands on both.
 
-const ARGS =
-  "mt-1 mb-0 mx-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-3 gap-y-0.5 font-mono text-[12px] leading-normal wrap-anywhere whitespace-pre-wrap text-[oklch(0.88_0.03_220)]";
+/** Keys in DM Sans, values in JetBrains Mono, one rule per row across both columns. */
+const ARGS = "m-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] text-[12px] leading-normal";
 
-const LABEL = "m-0 text-fg-muted";
+/** The key's `pr-3` is the column gap: a `gap-x-3` would break the row's rule in two. */
+const LABEL =
+  "m-0 border-t border-border py-1 pr-3 font-sans text-fg-muted wrap-anywhere first-of-type:border-t-0";
 
-const VALUE = "m-0";
+const VALUE =
+  "m-0 min-w-0 border-t border-border py-1 font-mono whitespace-pre-wrap wrap-anywhere text-[oklch(0.88_0.03_220)] first-of-type:border-t-0";
 
-const REASON = "mt-1.5 mb-0 mx-0 text-[12px] text-[oklch(0.78_0.1_75)]";
+const REASON = "mt-1.5 mb-0 mx-0 shrink-0 text-[12px] text-[oklch(0.78_0.1_75)]";
+
+/** Show All and the hidden count sit on their own line below the value, in the sans face. */
+const SHOW_ALL_ROW = "mt-1.5 mb-0.5 flex items-center gap-2 font-sans whitespace-normal";
+
+const HIDDEN_COUNT = "text-(length:--text-sm) text-fg-dim";
 
 /** Values longer than this are cut until the user asks for the rest. */
 const TRUNCATE_AT = 500;
@@ -118,11 +126,14 @@ function ArgValue({
   return (
     <dd className={VALUE}>
       {escapeForDisplay(arg.value.slice(0, cut))}
-      {hidden > 0 && ` … ${hidden} More Characters`}
+      {hidden > 0 && "…"}
       {long && (
-        <Button size="sm" variant="secondary" className="ml-2" onClick={onToggle}>
-          {showing ? "Show Less" : "Show All"}
-        </Button>
+        <span className={SHOW_ALL_ROW}>
+          <Button size="sm" variant="secondary" onClick={onToggle}>
+            {showing ? "Show Less" : "Show All"}
+          </Button>
+          {hidden > 0 && <span className={HIDDEN_COUNT}>{`${hidden} More Characters`}</span>}
+        </span>
       )}
     </dd>
   );
