@@ -1,6 +1,7 @@
 # A Codex app-server that completes the handshake and then hangs: it
 # ignores stdin EOF and never answers again, so only a kill ends it. Run
-# through codex.cmd (Windows) or codex.sh (Unix) by the adapter's shim test
+# through codex.cmd (Windows) or codex.sh (Unix) by the adapter's shim test,
+# and directly by its stop-panic teardown test
 # (crates/swarm-core/src/agent/codex/tests.rs). The fake records its pid
 # (`{"fake":"started"}`) before it reads this script.
 #DIRECTIVE EXPECT_REQUEST initialize

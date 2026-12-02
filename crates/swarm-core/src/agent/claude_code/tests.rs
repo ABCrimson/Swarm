@@ -1108,6 +1108,78 @@ async fn shutdown_is_idempotent() {
     assert_eq!(harness.recorder.count("agent_session_exited"), 1);
 }
 
+/// A teardown whose stop panics goes on: the panic is logged with its step
+/// and the worker, the CLI is still killed and reaped, the session's exit
+/// is emitted once with that status, and the child's lease is released.
+#[tokio::test]
+async fn a_teardown_whose_stop_panics_still_reaps_exits_and_releases_the_lease() {
+    let capture = crate::test_support::capture_logs(
+        tracing::Level::ERROR,
+        tracing_subscriber::fmt::format::FmtSpan::NONE,
+    );
+    let harness = Harness::new();
+    let adapter = harness.adapter("happy_turn.mjs");
+    let spec = harness.spec();
+    let worker_id = spec.worker_id;
+    let session = adapter.spawn(spec).await.expect("spawn");
+    *super::teardown::PANIC_STOP_FOR.lock() = Some(worker_id);
+
+    let exit = session.shutdown().await.expect("shutdown");
+
+    let text = capture.text();
+    assert!(text.contains("a teardown step failed"), "{text}");
+    assert!(
+        text.contains("test: stop panicked"),
+        "panic message missing: {text}"
+    );
+    assert!(
+        text.contains("stop the process tree"),
+        "step not named: {text}"
+    );
+    assert!(
+        text.contains(&worker_id.to_string()),
+        "worker id missing: {text}"
+    );
+    assert!(
+        exit.exit_code.is_some() || exit.signal.is_some(),
+        "the child was not reaped: {exit:?}"
+    );
+    harness.recorder.wait_for("agent_session_exited", 1).await;
+    let exited = harness.recorder.payloads("agent_session_exited");
+    assert_eq!(exited.len(), 1, "{exited:?}");
+    assert_eq!(exited[0]["exitCode"], json!(exit.exit_code));
+    assert_eq!(exited[0]["signal"], json!(exit.signal));
+    assert_eq!(adapter.child_leases().held(worker_id), 0);
+}
+
+/// A reap whose task panics is logged with the child's pid (a session's
+/// handshake logs it with the worker id), and yields no status.
+#[tokio::test]
+async fn a_reap_whose_task_panics_is_logged_with_the_pid() {
+    let capture = crate::test_support::capture_logs(
+        tracing::Level::ERROR,
+        tracing_subscriber::fmt::format::FmtSpan::NONE,
+    );
+    let harness = Harness::new();
+    let started = process::Process::start(
+        "node",
+        &["-e".to_owned(), String::new()],
+        &harness.cwd.display().to_string(),
+        None,
+    )
+    .await
+    .expect("node starts");
+    let leased = DropGuard::dismiss(started.child);
+    let pid = leased.child.id();
+    *process::PANIC_REAP_FOR.lock() = Some(pid);
+
+    assert_eq!(process::reap(leased).await, None);
+
+    let text = capture.text();
+    assert!(text.contains("the reap task failed"), "{text}");
+    assert!(text.contains(&format!("pid={pid}")), "pid missing: {text}");
+}
+
 /// A turn racing teardown is either refused or settled exactly once,
 /// never accepted and then forgotten.
 #[tokio::test]

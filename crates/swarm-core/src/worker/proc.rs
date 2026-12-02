@@ -46,6 +46,46 @@ pub(crate) const STDERR_TAIL_CAP: usize = 4096;
 /// Size of each blocking read from the child's stdout and stderr.
 const READ_CHUNK: usize = 4096;
 
+/// A child's stderr as its `piped-err-<pid>` thread keeps it: the last
+/// `STDERR_TAIL_CAP` bytes, and whether the thread has stopped reading
+/// (end of stream, a read error, or a panic), after which the bytes no
+/// longer change. A default tail has no reader, so it never ends.
+#[derive(Debug, Default)]
+pub struct StderrTail {
+    bytes: Mutex<VecDeque<u8>>,
+    ended: tokio::sync::watch::Sender<bool>,
+}
+
+impl StderrTail {
+    /// The kept bytes, oldest first.
+    pub fn bytes(&self) -> &Mutex<VecDeque<u8>> {
+        &self.bytes
+    }
+
+    /// Waits until the reader has stopped, for at most `limit`, and
+    /// returns whether it stopped. End of stream comes once the child and
+    /// every process that inherited its stderr have exited or closed it.
+    pub async fn ended_within(&self, limit: Duration) -> bool {
+        let mut ended = self.ended.subscribe();
+        matches!(
+            tokio::time::timeout(limit, ended.wait_for(|&ended| ended)).await,
+            Ok(Ok(_))
+        )
+    }
+
+    /// Appends one read, keeping the last [`STDERR_TAIL_CAP`] bytes.
+    fn push(&self, read: &[u8]) {
+        let mut bytes = self.bytes.lock();
+        bytes.extend(read);
+        bytes.retain_back(STDERR_TAIL_CAP);
+    }
+
+    /// Marks the reader stopped. Needs no runtime.
+    fn end(&self) {
+        self.ended.send_replace(true);
+    }
+}
+
 /// Capacity of the framed-lines channel. A slow consumer backs it up,
 /// and through it the reader thread and the child's stdout pipe, rather
 /// than anything being dropped. Buffering ahead of a slow consumer is
@@ -195,10 +235,11 @@ pub struct PipedHandle {
     /// on afterwards, but a value here means a protocol message was lost:
     /// the caller must treat it as a failure of the whole session.
     pub framer_errors: mpsc::UnboundedReceiver<AppError>,
-    /// The last [`STDERR_TAIL_CAP`] bytes of the child's stderr, updated
+    /// The last `STDERR_TAIL_CAP` bytes of the child's stderr, updated
     /// as they arrive, for diagnostics such as a provider's fatal startup
-    /// message. The `piped-err-<pid>` thread is the only writer.
-    pub stderr_tail: Arc<Mutex<VecDeque<u8>>>,
+    /// message, and whether its end has been read. The `piped-err-<pid>`
+    /// thread is the only writer.
+    pub stderr_tail: Arc<StderrTail>,
 }
 
 /// How a provider is asked to exit before [`stop_tree`] force-kills its
@@ -381,7 +422,7 @@ struct Readers {
     /// The framer's errors, from the same thread.
     framer_errors: mpsc::UnboundedReceiver<AppError>,
     /// Kept up to date by the `piped-err-<pid>` thread.
-    stderr_tail: Arc<Mutex<VecDeque<u8>>>,
+    stderr_tail: Arc<StderrTail>,
 }
 
 /// Takes the child's stdio and starts both reader threads.
@@ -398,7 +439,10 @@ fn start_readers(child: &mut Child, pid: u32) -> anyhow::Result<Readers> {
         .stderr
         .take()
         .context("failed to capture child stderr")?;
-    let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAP)));
+    let stderr_tail = Arc::new(StderrTail {
+        bytes: Mutex::new(VecDeque::with_capacity(STDERR_TAIL_CAP)),
+        ended: tokio::sync::watch::Sender::new(false),
+    });
     drain_stderr(pid, stderr, Arc::clone(&stderr_tail))
         .context("failed to start the stderr reader thread")?;
     let (lines, framer_errors) =
@@ -412,24 +456,20 @@ fn start_readers(child: &mut Child, pid: u32) -> anyhow::Result<Readers> {
 }
 
 /// Starts the `piped-err-<pid>` thread: reads stderr to its end, keeping
-/// the last [`STDERR_TAIL_CAP`] bytes in `tail`.
-fn drain_stderr(
-    pid: u32,
-    mut stderr: ChildStderr,
-    tail: Arc<Mutex<VecDeque<u8>>>,
-) -> io::Result<()> {
+/// the last [`STDERR_TAIL_CAP`] bytes in `tail`, and marks `tail` ended
+/// however the thread stops.
+fn drain_stderr(pid: u32, mut stderr: ChildStderr, tail: Arc<StderrTail>) -> io::Result<()> {
     std::thread::Builder::new()
         .name(format!("piped-err-{pid}"))
         .spawn(move || {
+            let tail = std::mem::DropGuard::new(tail, |tail| tail.end());
             let mut buf = [0u8; READ_CHUNK];
             loop {
                 match stderr.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
                         tracing::debug!(pid, bytes = n, "piped child stderr chunk");
-                        let mut tail = tail.lock();
-                        tail.extend(&buf[..n]);
-                        tail.retain_back(STDERR_TAIL_CAP);
+                        tail.push(&buf[..n]);
                     }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                     Err(e) => {
@@ -675,22 +715,19 @@ mod tests {
         }
     }
 
-    /// Polls `tail` until `done` accepts its contents, or panics after
-    /// ten seconds. The stderr thread races the child's exit.
-    async fn wait_for_tail(tail: &Arc<Mutex<VecDeque<u8>>>, done: impl Fn(&[u8]) -> bool) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        loop {
-            let observed: Vec<u8> = tail.lock().iter().copied().collect();
-            if done(&observed) {
-                return;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "stderr_tail never reached the expected state, got: {:?}",
-                String::from_utf8_lossy(&observed)
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+    /// Reaps `child`, then waits (up to 10 s) for the `piped-err-<pid>`
+    /// thread to reach end of stream, which it reaches at its own pace
+    /// after the child exits, and returns the final tail.
+    async fn final_stderr_tail(mut child: Child, tail: &StderrTail) -> Vec<u8> {
+        tokio::task::spawn_blocking(move || child.wait())
+            .await
+            .expect("the reap task ends")
+            .expect("the child is reaped");
+        assert!(
+            tail.ended_within(Duration::from_secs(10)).await,
+            "the stderr reader reaches end of stream"
+        );
+        tail.bytes().lock().iter().copied().collect()
     }
 
     /// Lines written to a real child's stdin come back, framed, on
@@ -847,13 +884,9 @@ mod tests {
         };
 
         let handle = spawn_piped(program, &args, "", &HashMap::new()).expect("spawns");
-        let mut child = handle.child;
-        let _ = tokio::task::spawn_blocking(move || child.wait()).await;
-
-        wait_for_tail(&handle.stderr_tail, |tail| {
-            String::from_utf8_lossy(tail).contains(EXPECTED)
-        })
-        .await;
+        let tail = final_stderr_tail(handle.child, &handle.stderr_tail).await;
+        let tail = String::from_utf8_lossy(&tail);
+        assert!(tail.contains(EXPECTED), "stderr_tail: {tail:?}");
     }
 
     /// Past its cap the tail keeps exactly the most recent
@@ -862,12 +895,12 @@ mod tests {
     async fn test_stderr_tail_keeps_only_the_last_bytes() {
         let (program, args) = platform_stderr_flood(3 * STDERR_TAIL_CAP);
         let handle = spawn_piped(program, &args, "", &HashMap::new()).expect("spawns");
-        let mut child = handle.child;
-        let _ = tokio::task::spawn_blocking(move || child.wait()).await;
-
-        wait_for_tail(&handle.stderr_tail, |tail| tail.ends_with(b"END")).await;
-        let tail = handle.stderr_tail.lock();
+        let tail = final_stderr_tail(handle.child, &handle.stderr_tail).await;
         assert_eq!(tail.len(), STDERR_TAIL_CAP);
+        assert!(
+            tail.ends_with(b"END"),
+            "the tail ends with the last bytes written"
+        );
         assert!(tail.iter().rev().skip(3).all(|&b| b == b'x'));
     }
 }

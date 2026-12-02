@@ -22,6 +22,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 /// The codex-cli release these shapes were verified against: the newest
 /// schema snapshot under `tests/fixtures/codex/schema/`.
@@ -155,22 +156,29 @@ pub enum RequestId {
 
 /// Any line the server writes, before it is classified.
 #[derive(Debug, Deserialize)]
-pub struct Incoming {
+pub struct Incoming<'a> {
     /// Present on requests and responses.
     #[serde(default)]
     pub id: Option<RequestId>,
     /// Present on requests and notifications.
     #[serde(default)]
     pub method: Option<String>,
-    /// Request/notification parameters (`Null` when absent).
-    #[serde(default)]
-    pub params: Value,
+    /// Request/notification parameters as the line's own bytes (`null`
+    /// when absent): each method's handler deserializes them once, into
+    /// its own type, without building a [`Value`] tree first.
+    #[serde(borrow, default = "null_params")]
+    pub params: &'a RawValue,
     /// A successful response's payload.
     #[serde(default)]
     pub result: Option<Value>,
     /// An error response's payload.
     #[serde(default)]
     pub error: Option<RpcError>,
+}
+
+/// [`Incoming::params`] of a line without a `params` member.
+fn null_params() -> &'static RawValue {
+    RawValue::NULL
 }
 
 /// The `error` member of a JSON-RPC error response.

@@ -31,9 +31,9 @@
 //! This is not a firewall: it decides what `swarmd` serves, not what can
 //! reach the port.
 //!
-//! [`Refusals`] throttles the warning lines for this gate's refusals and
+//! `Refusals` throttles the warning lines for this gate's refusals and
 //! for every other refusal a peer can trigger before it authenticates, one
-//! [`RefusalLog`] per kind.
+//! `RefusalLog` per kind.
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

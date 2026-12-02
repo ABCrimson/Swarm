@@ -100,7 +100,8 @@ pub(super) fn find_program(
 
 /// The program to run for `binary` — see [`find_program`] — or `None` when
 /// no absolute `PATH` entry holds it. The `PATH` scan touches the file
-/// system, so it runs on the blocking pool.
+/// system, so it runs on the blocking pool; a scan whose task panics is
+/// logged and finds nothing.
 pub(super) async fn resolve_program(binary: String) -> Option<String> {
     tokio::task::spawn_blocking(move || {
         find_program(
@@ -112,6 +113,7 @@ pub(super) async fn resolve_program(binary: String) -> Option<String> {
         .map(|path| path.to_string_lossy().into_owned())
     })
     .await
+    .inspect_err(|error| tracing::error!(%error, "codex adapter: the PATH scan task failed"))
     .ok()
     .flatten()
 }
@@ -425,7 +427,7 @@ pub(super) async fn open_thread(
     let closed = |failure: RequestFailure, what: &str| match failure {
         RequestFailure::Closed => AppError::Ai(format!(
             "codex exited before answering {what} ({})",
-            stderr_snippet(&shared.stderr_tail)
+            stderr_snippet(shared.stderr_tail.bytes())
         )),
         other => other.into_app_error(what),
     };

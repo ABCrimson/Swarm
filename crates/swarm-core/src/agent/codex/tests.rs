@@ -603,6 +603,22 @@ fn numeric_and_string_request_ids_stay_distinct() {
 }
 
 #[test]
+fn incoming_params_are_the_lines_own_bytes_and_null_when_absent() {
+    let line = r#"{"method":"item/agentMessage/delta","params":{"delta":"a\nb", "itemId":"i"}}"#;
+    let message: Incoming = serde_json::from_str(line).unwrap();
+    // Borrowed verbatim, whitespace and escapes included: nothing is parsed
+    // into a tree until a handler deserializes its own type.
+    assert_eq!(message.params.get(), r#"{"delta":"a\nb", "itemId":"i"}"#);
+    let params = message.params.get().as_ptr();
+    assert!(line.as_bytes().as_ptr_range().contains(&params));
+
+    let absent: Incoming = serde_json::from_str(r#"{"id":1,"result":{}}"#).unwrap();
+    assert_eq!(absent.params.get(), "null");
+    let null: Incoming = serde_json::from_str(r#"{"method":"m","params":null}"#).unwrap();
+    assert_eq!(null.params.get(), "null");
+}
+
+#[test]
 fn approval_answers_follow_the_decision_and_request_kind() {
     let answer = |kind, decision| {
         let line = approval_answer(
@@ -1089,6 +1105,83 @@ async fn shutdown_ends_a_hung_app_server_beneath_its_npm_shim() {
 
     session.shutdown().await.expect("shutdown");
     crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
+}
+
+/// A teardown whose stop panics goes on: the panic is logged with its step
+/// and the worker, the child is still killed and reaped (here a server
+/// that outlives its stdin, so only a kill ends it), the session's exit is
+/// emitted once with that status, the session closes, and the child's
+/// lease is released. A current-thread runtime keeps the teardown task's
+/// log on the capturing thread.
+#[tokio::test]
+async fn a_teardown_whose_stop_panics_still_reaps_exits_closes_and_releases_the_lease() {
+    let capture = crate::test_support::capture_logs(
+        tracing::Level::ERROR,
+        tracing_subscriber::fmt::format::FmtSpan::NONE,
+    );
+    let scratch = Scratch::new();
+    let record = scratch.path().join("wire.jsonl");
+    let h = Harness::build(
+        "node",
+        vec![
+            fixture("fake_codex_app_server.mjs"),
+            "--script".to_string(),
+            proc_fixture("hung_after_handshake.script"),
+            "--record".to_string(),
+            record.display().to_string(),
+        ],
+        test_timeouts(),
+        scratch,
+    );
+    let homes = h.adapter.homes.clone().expect("the harness has homes");
+    let session = h.spawn().await;
+    let pid = recorded_pid(&h).await;
+    *super::teardown::PANIC_STOP_FOR.lock() = Some(h.worker_id);
+
+    let exit = session.shutdown().await.expect("shutdown");
+
+    let text = capture.text();
+    assert!(text.contains("a teardown step failed"), "{text}");
+    assert!(
+        text.contains("test: stop panicked"),
+        "panic message missing: {text}"
+    );
+    assert!(
+        text.contains("stop the process tree"),
+        "step not named: {text}"
+    );
+    assert!(
+        text.contains(&h.worker_id.to_string()),
+        "worker id missing: {text}"
+    );
+    crate::test_support::assert_gone(pid, "the child whose stop panicked").await;
+    assert!(
+        exit.exit_code.is_some() || exit.signal.is_some(),
+        "the child was not reaped: {exit:?}"
+    );
+    let events = h
+        .wait_until("the session's exit", |events| events.iter().any(is_exit))
+        .await;
+    let exits: Vec<&AgentSessionExitedPayload> = events
+        .iter()
+        .filter_map(|event| match event {
+            SwarmEvent::AgentSessionExited(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(exits.len(), 1, "{events:#?}");
+    assert_eq!(
+        (exits[0].exit_code, exits[0].signal.as_deref()),
+        (exit.exit_code, exit.signal.as_deref())
+    );
+    tokio::time::timeout(
+        WAIT,
+        session.await_turn_completion("no-such-turn".to_owned()),
+    )
+    .await
+    .expect("a closed session ends every wait for a turn")
+    .expect("waiting succeeds");
+    assert_eq!(homes.children.held(h.worker_id), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1698,10 +1791,9 @@ async fn an_unreadable_turn_completion_settles_the_turn_as_an_error() {
     assert_eq!(settled.len(), 1);
     assert_eq!(settled[0].status, AgentTurnStatus::Error);
     assert!(
-        settled[0]
-            .error
-            .as_deref()
-            .is_some_and(|e| e.starts_with("Codex Sent A Turn Completion That Could Not Be Read (")),
+        settled[0].error.as_deref().is_some_and(|e| e
+            .starts_with("Codex Sent A Turn Completion That Could Not Be Read (")
+            && e.contains("expected i64 at line 1 column ")),
         "got {:?}",
         settled[0].error
     );

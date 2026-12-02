@@ -1,7 +1,6 @@
 //! The `claude` child process: binary resolution, stdin writer, spawn,
 //! reap and the `initialize` handshake.
 
-use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::io::Write;
 use std::mem::DropGuard;
@@ -19,7 +18,7 @@ use super::{EXIT_POLL_INTERVAL, SHUTDOWN_GRACE};
 use crate::agent::child_leases::ChildLease;
 use crate::agent::is_executable_file;
 use crate::error::AppError;
-use crate::worker::proc::{PipedHandle, spawn_piped, write_to_piped};
+use crate::worker::proc::{PipedHandle, StderrTail, spawn_piped, write_to_piped};
 
 // ── Binary resolution ────────────────────────────────────────────────
 
@@ -207,7 +206,7 @@ pub(super) struct Process {
     pub(super) stdin: StdinWriter,
     pub(super) lines: mpsc::Receiver<String>,
     pub(super) framer_errors: mpsc::UnboundedReceiver<AppError>,
-    pub(super) stderr_tail: Arc<parking_lot::Mutex<VecDeque<u8>>>,
+    pub(super) stderr_tail: Arc<StderrTail>,
 }
 
 impl Process {
@@ -281,27 +280,44 @@ impl Process {
     }
 }
 
-/// Kills `child` itself, not its tree, and waits for it, off the async
-/// threads. The session teardown stops the tree first
-/// ([`crate::worker::proc::stop_tree`]); the spawn-error path in
+/// [`reap_blocking`] off the async threads, for the spawn-error path in
 /// [`Process::start`] and the handshake/probe paths through
-/// [`Process::finish`] do not, since no tool call has run yet. The lease
-/// is released once the child has been reaped, even if this future is
-/// dropped first.
+/// [`Process::finish`], which kill only the child since no tool call has
+/// run yet. The lease is released once the child has been reaped, even if
+/// this future is dropped first. A reap whose task panics is logged with
+/// the child's pid (a session's handshake logs it with the worker id) and
+/// yields no status.
 pub(super) async fn reap(leased: LeasedChild) -> Option<ExitStatus> {
-    let LeasedChild { mut child, lease } = leased;
-    tokio::task::spawn_blocking(move || {
-        // Killing a process that already exited is not an error worth
-        // reporting: the end state is the same.
-        child.kill().ok();
-        let status = child.wait().ok();
-        drop(lease);
-        status
-    })
-    .await
-    .ok()
-    .flatten()
+    let pid = leased.child.id();
+    tokio::task::spawn_blocking(move || reap_blocking(leased))
+        .await
+        .inspect_err(|error| tracing::error!(pid, %error, "claude adapter: the reap task failed"))
+        .ok()
+        .flatten()
 }
+
+/// Kills `child` itself, not its tree, waits for it, and only then
+/// releases its lease. Blocking: call it on the blocking pool. The session
+/// teardown calls it in the task that stopped the tree
+/// ([`crate::worker::proc::stop_tree`]), or tried to.
+pub(super) fn reap_blocking(leased: LeasedChild) -> Option<ExitStatus> {
+    let LeasedChild { mut child, lease } = leased;
+    // Killing a process that already exited is not an error worth
+    // reporting: the end state is the same.
+    child.kill().ok();
+    let status = child.wait().ok();
+    drop(lease);
+    #[cfg(test)]
+    if *PANIC_REAP_FOR.lock() == Some(child.id()) {
+        panic!("test: reap panicked");
+    }
+    status
+}
+
+/// The pid whose reap panics once the child is reaped and its lease
+/// released: a test-only seam for a reap task that fails.
+#[cfg(test)]
+pub(super) static PANIC_REAP_FOR: parking_lot::Mutex<Option<u32>> = parking_lot::Mutex::new(None);
 
 /// Why the `initialize` handshake failed.
 #[derive(Debug)]

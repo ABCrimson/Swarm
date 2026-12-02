@@ -1,16 +1,26 @@
 //! Session teardown: runs exactly once.
 
+use std::fmt::Display;
 use std::mem::DropGuard;
 use std::sync::Arc;
 use std::time::Duration;
+
+use uuid::Uuid;
 
 use super::process::reap;
 use super::state::{Shared, TurnSlot};
 
 use crate::agent::adapter::{AgentTurnStatus, ExitSummary};
-use crate::agent::{PROCESS_EXITED_WITHOUT_RECEIPT, drained_stderr_snippet, signal_name};
+use crate::agent::{
+    PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, drained_stderr_snippet, signal_name,
+};
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
 use crate::worker::proc::{ExitSequence, stop_tree};
+
+/// The worker whose teardown stop panics before it stops anything: a
+/// test-only seam for a teardown step that fails.
+#[cfg(test)]
+pub(super) static PANIC_STOP_FOR: parking_lot::Mutex<Option<Uuid>> = parking_lot::Mutex::new(None);
 
 /// Arms teardown for a guard dropped without being dismissed (a
 /// panicking reader): spawns a teardown with [`teardown`]'s grace on the
@@ -99,11 +109,15 @@ async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
 /// event, request or answer is produced), claims a running turn, drops
 /// every pending request's reply channel (their callers resolve as
 /// closed) and forgets pending approvals. It then closes stdin, gives the
-/// child `grace` to exit, kills its process tree if it still runs, and
-/// reaps it, all on the blocking pool ([`stop_tree`]), releases the
-/// child's [`crate::agent::child_leases::ChildLease`], and — only for a session whose start
-/// was announced — synthesizes the running turn's settlement (Condition
-/// B) and emits `agent_session_exited`.
+/// child `grace` to exit, kills its process tree if it still runs, reaps
+/// it and only then releases the child's
+/// [`crate::agent::child_leases::ChildLease`], all in one blocking task
+/// ([`stop_tree`], then [`reap`]), and — only for a session whose start
+/// was announced — synthesizes the running turn's settlement (Condition B)
+/// and emits `agent_session_exited`. A stop that panics is logged
+/// ([`step_output`]) and the child is still killed and reaped; a reap
+/// whose task panics is logged and the teardown goes on with no exit
+/// status.
 async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
     let (running, child, home_lease, writer, announced) = {
         let mut inner = shared.state.lock();
@@ -125,27 +139,41 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
 
     let status = match child {
         Some(mut child) => {
-            tokio::task::spawn_blocking(move || {
-                // The app-server ends its session at stdin EOF. Through
-                // npm's `codex.cmd` the child is `cmd.exe`, so only the tree
-                // kill reaches the `node` and `codex` beneath it. Closing the
-                // writer's queue ends its thread, which drops stdin; `reap`
-                // then only collects the status (or kills the child itself
-                // if the tree kill could not run).
-                stop_tree(
-                    &mut child,
-                    || drop(writer),
-                    ExitSequence::CloseStdinThenWait,
-                    grace,
-                );
+            // The app-server ends its session at stdin EOF. Through npm's
+            // `codex.cmd` the child is `cmd.exe`, so only the tree kill
+            // reaches the `node` and `codex` beneath it. Closing the writer's
+            // queue ends its thread, which drops stdin.
+            //
+            // Stop and reap share one blocking task, which the blocking
+            // pool's shutdown waits for once it runs, and the lease goes
+            // last. A stop that panics is caught, and `reap` then kills the
+            // child itself; otherwise it only collects the status (or kills
+            // the child if the tree kill could not run).
+            #[cfg(test)]
+            let worker_id = shared.worker_id;
+            let joined = tokio::task::spawn_blocking(move || {
+                let stopped = catch_step_panic(|| {
+                    #[cfg(test)]
+                    if *PANIC_STOP_FOR.lock() == Some(worker_id) {
+                        panic!("test: stop panicked");
+                    }
+                    stop_tree(
+                        &mut child,
+                        || drop(writer),
+                        ExitSequence::CloseStdinThenWait,
+                        grace,
+                    );
+                });
                 let status = reap(child);
                 // Reaped: the child holds nothing in its home any more.
                 drop(home_lease);
+                (stopped, status)
+            })
+            .await;
+            step_output(shared.worker_id, "reap the child", joined).and_then(|(stopped, status)| {
+                step_output(shared.worker_id, "stop the process tree", stopped);
                 status
             })
-            .await
-            .ok()
-            .flatten()
         }
         None => {
             drop(writer);
@@ -194,4 +222,69 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
         settled.closed = true;
     });
     exit
+}
+
+/// The output of teardown `step`, or `None` after logging why it has none
+/// (its task's [`tokio::task::JoinError`], or a panic
+/// [`catch_step_panic`] caught); the teardown goes on. At runtime shutdown
+/// the task awaiting the step is dropped too, so nothing is logged.
+fn step_output<T, E: Display>(
+    worker_id: Uuid,
+    step: &'static str,
+    done: Result<T, E>,
+) -> Option<T> {
+    done.inspect_err(|error| {
+        tracing::error!(%worker_id, step, %error, "codex adapter: a teardown step failed");
+    })
+    .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use tracing::Level;
+    use tracing_subscriber::fmt::format::FmtSpan;
+    use uuid::Uuid;
+
+    use super::step_output;
+    use crate::test_support::capture_logs;
+
+    #[tokio::test]
+    async fn test_a_panicked_teardown_step_is_logged_with_its_name_and_yields_nothing() {
+        let capture = capture_logs(Level::ERROR, FmtSpan::NONE);
+        let worker_id = Uuid::new_v4();
+        let joined = tokio::task::spawn_blocking(|| -> u8 { panic!("the stop blew up") }).await;
+
+        assert_eq!(
+            step_output(worker_id, "stop the process tree", joined),
+            None
+        );
+
+        let text = capture.text();
+        assert!(text.contains("ERROR"), "logged below ERROR: {text}");
+        assert!(text.contains("a teardown step failed"), "{text}");
+        assert!(
+            text.contains("stop the process tree"),
+            "step not named: {text}"
+        );
+        assert!(
+            text.contains("the stop blew up"),
+            "panic message missing: {text}"
+        );
+        assert!(
+            text.contains(&worker_id.to_string()),
+            "worker id missing: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_a_finished_teardown_step_passes_its_output_through_unlogged() {
+        let capture = capture_logs(Level::ERROR, FmtSpan::NONE);
+        let joined = tokio::task::spawn_blocking(|| 7_u8).await;
+
+        assert_eq!(
+            step_output(Uuid::new_v4(), "reap the child", joined),
+            Some(7)
+        );
+        assert_eq!(capture.text(), "");
+    }
 }

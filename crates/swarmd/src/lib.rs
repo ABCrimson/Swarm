@@ -454,9 +454,9 @@ pub async fn serve(
 /// [`Limits::header_read_timeout`] closes a socket that sends no complete
 /// request head, and with upgrades, so `/ws` can take its socket over.
 /// hyper has no write timeout and reads no new head while a response waits
-/// to be flushed, so the socket is wrapped in a [`StallWatch`], and the
+/// to be flushed, so the socket is wrapped in a `StallWatch`, and the
 /// connection is dropped once its socket has accepted no write for
-/// [`Limits::write_stall_timeout`] (checked every [`WRITE_STALL_CHECK`]),
+/// [`Limits::write_stall_timeout`] (checked every `WRITE_STALL_CHECK`),
 /// while it is served and while it drains; after an upgrade the
 /// WebSocket's own deadlines apply instead. At
 /// most [`Limits::max_open_connections`] are served at once: the loop takes

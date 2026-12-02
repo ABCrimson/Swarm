@@ -1,6 +1,6 @@
 //! Per-session state shared by the session's methods and its reader task.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
@@ -19,6 +19,7 @@ use super::process::{LeasedChild, StdinWriter};
 use super::wire::ControlResponse;
 use crate::agent::adapter::{ExitSummary, PermissionId, SessionKey, TurnId};
 use crate::events::EventSink;
+use crate::worker::proc::StderrTail;
 
 // ── Session state ────────────────────────────────────────────────────
 
@@ -136,7 +137,7 @@ pub(super) struct Shared {
     pub(super) teardown_started: AtomicBool,
     /// The child's stderr tail, appended to a synthesized settlement error
     /// when no better cause is known.
-    pub(super) stderr_tail: Arc<parking_lot::Mutex<VecDeque<u8>>>,
+    pub(super) stderr_tail: Arc<StderrTail>,
     /// Why the session is torn down, when SWARM knows it (a framer error).
     /// Written once, by [`super::reader::watch_framer_errors`].
     pub(super) teardown_cause: OnceLock<String>,

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -85,8 +86,10 @@ fn record_framer_error(shared: &Shared, error: &AppError) {
 }
 
 /// Classifies one line by the JSON-RPC discriminators and dispatches it.
+/// The line is parsed once: `params` stay its own bytes until the
+/// method's handler deserializes them into that method's type.
 fn handle_line(shared: &Shared, line: &str) {
-    let message: Incoming = match serde_json::from_str(line) {
+    let message: Incoming<'_> = match serde_json::from_str(line) {
         Ok(message) => message,
         Err(error) => {
             tracing::warn!(worker_id = %shared.worker_id, %error, "codex adapter: unparseable line, skipped");
@@ -153,15 +156,15 @@ fn promote(shared: &Shared, inner: &mut Inner, turn_id: TurnId) {
 
 /// Deserializes notification `params`, logging (not failing) on a shape
 /// that does not match the schema.
-fn parse<T: DeserializeOwned>(method: &str, params: Value) -> Option<T> {
-    serde_json::from_value(params)
+fn parse<T: DeserializeOwned>(method: &str, params: &RawValue) -> Option<T> {
+    T::deserialize(params)
         .inspect_err(|error| {
             tracing::warn!(method, %error, "codex adapter: notification does not match the verified codex schema, skipped");
         })
         .ok()
 }
 
-fn handle_notification(shared: &Shared, method: &str, params: Value) {
+fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
     match method {
         method::ITEM_STARTED => {
             if let Some(notification) = parse(method, params) {
@@ -202,7 +205,7 @@ fn handle_notification(shared: &Shared, method: &str, params: Value) {
         }
         // A completion that cannot be read still settles the turn: skipping it
         // would leave the slot running until the process exits (Condition B).
-        method::TURN_COMPLETED => match TurnNotification::deserialize(&params) {
+        method::TURN_COMPLETED => match TurnNotification::deserialize(params) {
             Ok(TurnNotification { thread_id, turn }) => {
                 if shared.is_own_thread(&thread_id) {
                     settle(shared, turn);
@@ -214,6 +217,8 @@ fn handle_notification(shared: &Shared, method: &str, params: Value) {
                     %error,
                     "codex adapter: notification does not match the verified codex schema, settling the turn as an error"
                 );
+                // Only this path builds a tree, to read the two ids loosely.
+                let params: Value = serde_json::from_str(params.get()).unwrap_or_default();
                 if let (Some(thread_id), Some(turn_id)) = (
                     params.get("threadId").and_then(Value::as_str),
                     params.pointer("/turn/id").and_then(Value::as_str),
@@ -551,9 +556,10 @@ pub(super) fn permission_id(id: &RequestId) -> PermissionId {
 }
 
 /// Server requests: the three approval kinds are registered and surfaced
-/// as `agent_permission_request`; every other method is answered with
-/// JSON-RPC `-32601` so the server never blocks on it.
-fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: Value) {
+/// as `agent_permission_request` (their `params` forwarded whole as its
+/// `input`); every other method is answered with JSON-RPC `-32601` so the
+/// server never blocks on it.
+fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &RawValue) {
     let mut inner = shared.state.lock();
     if inner.closing {
         return;
@@ -572,8 +578,10 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: V
             return;
         }
     };
-    let request = match ApprovalRequest::deserialize(&params) {
-        Ok(request) => request,
+    let parsed = serde_json::from_str::<Value>(params.get())
+        .and_then(|params| ApprovalRequest::deserialize(&params).map(|request| (params, request)));
+    let (params, request) = match parsed {
+        Ok(parsed) => parsed,
         Err(error) => {
             tracing::warn!(method, %error, "codex adapter: approval request does not match the verified codex schema");
             let message = format!("invalid {method} params: {error}");
