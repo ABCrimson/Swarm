@@ -13,7 +13,7 @@ Breaking changes: `feat!:` / `fix!:` in the title plus a `BREAKING CHANGE:` foot
 
 ## Checklist
 
-- [ ] Frontend gates pass: `pnpm typecheck`, `pnpm exec biome ci .`, `pnpm test`, `pnpm build`, `pnpm check:compiler`, `pnpm test:e2e`
+- [ ] Frontend gates pass: `pnpm typecheck`, `pnpm exec biome ci .`, `pnpm test`, `pnpm build`, `pnpm check:compiler`, `pnpm test:e2e --shuffle --project=chromium --project=web --project=webkit --project=web-webkit`
 - [ ] Rust gates pass: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `cargo deny check`
 - [ ] New behavior and every bug fix come with a test
 - [ ] New or changed Tauri commands, events or `swarmd` frames are documented in `docs/api.md`
