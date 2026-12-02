@@ -138,8 +138,11 @@ sha2                      = { version = "=0.11.3", default-features = false }
 # ── swarmd (headless daemon) ─────────────────────────────────────────
 # axum is swarmd's HTTP/WebSocket server stack; only swarmd depends on it
 # (see docs/adr/0002-swarmd-separate-binary.md).
-axum                      = { version = "=0.8.9", features = ["ws"] }
-# swarmd-only: ServeDir (--serve-ui) and its security response headers.
+# Only the HTTP/1.1 server and WebSockets: no HTTP/2, and none of the
+# `json`/`query`/`form`/`matched-path`/`original-uri` extractors.
+axum                      = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "tracing", "ws"] }
+# swarmd-only: ServeDir (--serve-ui), its security response headers and its
+# gzip/zstd response compression.
 # Not shared with the desktop shell: tauri reaches tower-http only
 # through reqwest, which resolves the 0.6 line, so the lock carries 0.6
 # (desktop) and 0.7 (swarmd) side by side.
