@@ -17,6 +17,8 @@
 //! - [`codex`] — `CodexAdapter`/`CodexSession`: `codex app-server`'s
 //!   JSON-RPC 2.0 protocol over the same [`crate::worker::proc::spawn_piped`]
 //!   substrate
+//! - `child_leases` — per-worker counts of provider children not yet
+//!   reaped, which a kill waits on before it removes the worktree
 //! - [`scheduler`] — priority + concurrency gating for agent turns
 //! - [`registry`] — live `Arc<dyn AgentSession>` handles keyed by
 //!   worker id, the counterpart to
