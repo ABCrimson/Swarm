@@ -250,8 +250,9 @@ impl GitOutput {
     }
 
     /// stdout decoded as UTF-8 (lossily) and trimmed — for commands
-    /// whose whole output is one value: a sha, a branch name, a URL, a
-    /// path.
+    /// whose whole output is one value that cannot end in whitespace: a
+    /// sha, a branch name, a URL, a count. Never a path, whose name may
+    /// end in a space.
     #[must_use = "the decoded output is the only result of this call"]
     pub fn stdout_trimmed(&self) -> String {
         String::from_utf8_lossy(&self.stdout).trim().to_owned()

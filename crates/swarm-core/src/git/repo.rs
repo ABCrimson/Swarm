@@ -67,7 +67,10 @@ pub fn discover_toplevel(dir: &Path) -> Result<PathBuf, AppError> {
     if !output.success() {
         return Err(rev_parse_failure(dir, &output));
     }
-    let toplevel = output.stdout_trimmed();
+    // Only git's line terminator is stripped: a directory name may end in
+    // whitespace (legal on Unix), and that whitespace is part of the path.
+    let text = String::from_utf8_lossy(&output.stdout);
+    let toplevel = text.strip_suffix('\n').unwrap_or(&text);
     if toplevel.is_empty() {
         return Err(AppError::Git(format!(
             "git rev-parse --show-toplevel returned empty output for {}",
@@ -249,6 +252,23 @@ mod tests {
             "{err}"
         );
         assert!(!err.contains("is not inside a git repository"), "{err}");
+    }
+
+    /// git prints the toplevel followed by one newline; only that newline
+    /// is git's. A directory whose name ends in a space (legal on Unix)
+    /// keeps it, so the root resolves to the repository, never a sibling.
+    #[cfg(unix)]
+    #[test]
+    fn test_discover_toplevel_keeps_a_trailing_space_in_the_path() {
+        let base = std::env::temp_dir().join(format!("swarm-space-{}", uuid::Uuid::new_v4()));
+        let root = base.join("repo ");
+        std::fs::create_dir_all(&root).unwrap();
+        crate::git::test_support::git_in(&root, &["init", "-b", "main"]);
+
+        let toplevel = discover_toplevel(&root);
+        let expected = root.canonicalize().unwrap();
+        std::fs::remove_dir_all(&base).ok();
+        assert_eq!(toplevel.unwrap(), expected);
     }
 
     #[test]
