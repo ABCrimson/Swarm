@@ -13,7 +13,7 @@ import { appSettingsAtom } from "#store/ui";
  * snapshots when the session is deleted (`session_deleted`), so
  * `swarm-snapshots.json` does not keep them forever. Both are no-ops
  * unless the transport offers local stores and the Tauri bridge is
- * present: snapshots are plugin-store files, read and written without a
+ * present: snapshots are local store files, read and written without a
  * user action, so a plain-browser preview of the desktop build must not
  * reach for them either.
  */

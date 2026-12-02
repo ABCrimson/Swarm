@@ -30,7 +30,7 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   ...(await importOriginal<typeof import("#lib/tauri")>()),
   isTauri: () => true,
 }));
-// String form: the fake is a partial LazyStore, which the typed overload rejects.
+// String form: the fake is a partial NativeStore, which the typed overload rejects.
 vi.mock("#lib/lazy-store", () => ({
   settingsStore: {
     get: vi.fn(async (key: string) => saved.get(key)),

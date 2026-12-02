@@ -164,11 +164,10 @@ fn capability_is_least_privilege() {
 /// inspector shortcut. The page imports only `@tauri-apps/api/core`
 /// (`invoke`, `isTauri`, which needs no permission) and
 /// `@tauri-apps/api/event` (`listen`, whose unlisten function calls
-/// `unlisten`); plugin-store listens too and otherwise calls only its own
-/// `plugin:store|*` commands. The runtime's devtools shortcut script
-/// invokes the webview plugin's `internal_toggle_devtools`. `core:default`
-/// would add every window, menu, tray, path, app, image and resources
-/// command, none of which the page calls.
+/// `unlisten`). The runtime's devtools shortcut script invokes the
+/// webview plugin's `internal_toggle_devtools`. `core:default` would add
+/// every window, menu, tray, path, app, image and resources command, none
+/// of which the page calls.
 #[test]
 fn core_grants_are_events_and_the_devtools_shortcut() {
     let permissions = permissions();
@@ -238,6 +237,33 @@ fn fs_grants_are_the_v3_command_set() {
             "fs:allow-write-file",
         ]
     );
+}
+
+/// No tauri-plugin-store permission is granted, now or later: the plugin's
+/// `load` takes a path from the webview and resolves it against the app
+/// data directory with no check (an absolute path or `..` leaves it), and
+/// its `save` creates the parent directories and writes, so any `store:`
+/// grant reads and writes JSON files anywhere the process can, past the
+/// fs deny list. The webview reaches its three store files through the
+/// `store_*` app commands instead, which take a file from a closed set,
+/// never a path.
+#[test]
+fn no_store_plugin_permission_is_granted() {
+    let permissions = permissions();
+    let ids: Vec<&str> = permissions.iter().map(identifier).collect();
+    assert!(
+        !ids.iter().any(|id| id.starts_with("store:")),
+        "a tauri-plugin-store permission is granted: {ids:?}"
+    );
+    for command in [
+        "allow-store-delete",
+        "allow-store-entries",
+        "allow-store-get",
+        "allow-store-save",
+        "allow-store-set",
+    ] {
+        assert!(ids.contains(&command), "{command} is not granted");
+    }
 }
 
 /// The app's own data directory (the event log, swarmd's token, and the

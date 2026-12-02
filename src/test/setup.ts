@@ -46,19 +46,22 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@tauri-apps/plugin-store", () => {
-  function MockStore() {
-    return {
-      get: vi.fn().mockResolvedValue(undefined),
-      set: vi.fn().mockResolvedValue(undefined),
-      delete: vi.fn().mockResolvedValue(true),
-      entries: vi.fn().mockResolvedValue([]),
-      save: vi.fn().mockResolvedValue(undefined),
-    };
-  }
+// The store handles run desktop-shell commands (`store_*`), which the
+// `invoke` stub above rejects; each is an empty store instead. The seam
+// itself is tested against the real module in `#lib/lazy-store`'s suite.
+// String form: the fakes are partial NativeStores, which the typed overload rejects.
+vi.mock("#lib/lazy-store", () => {
+  const emptyStore = () => ({
+    get: vi.fn().mockResolvedValue(undefined),
+    set: vi.fn().mockResolvedValue(undefined),
+    delete: vi.fn().mockResolvedValue(true),
+    entries: vi.fn().mockResolvedValue([]),
+    save: vi.fn().mockResolvedValue(undefined),
+  });
   return {
-    LazyStore: vi.fn(MockStore),
-    load: vi.fn(async () => MockStore()),
+    settingsStore: emptyStore(),
+    snapshotsStore: emptyStore(),
+    templatesStore: emptyStore(),
   };
 });
 

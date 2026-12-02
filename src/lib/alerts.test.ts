@@ -270,7 +270,7 @@ describe("alertThresholdsAtom persistence", () => {
   it("writes a changed value to the settings store under its key", async () => {
     const next = { cpuWarning: 50, cpuCritical: 60, memoryWarning: 70, memoryCritical: 75 };
     createStore().set(alertThresholdsAtom, next);
-    // atomWithSettings hands writes to plugin-store through an ordered queue.
+    // atomWithSettings hands writes to the settings store through an ordered queue.
     await settingsWritesSettled();
     expect(settingsStore.set).toHaveBeenCalledWith("swarm:alerts:thresholds", next);
   });

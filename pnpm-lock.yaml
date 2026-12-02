@@ -216,9 +216,6 @@ importers:
       '@tauri-apps/plugin-opener':
         specifier: 3.0.0-alpha.3
         version: 3.0.0-alpha.3
-      '@tauri-apps/plugin-store':
-        specifier: 3.0.0-alpha.3
-        version: 3.0.0-alpha.3
       '@xterm/addon-fit':
         specifier: 0.12.0-beta.336
         version: 0.12.0-beta.336(@xterm/xterm@6.1.0-beta.340)
@@ -1911,9 +1908,6 @@ packages:
 
   '@tauri-apps/plugin-opener@3.0.0-alpha.3':
     resolution: {integrity: sha512-UnmgVn/8TZmXKf9s6dhX8jvSKsb4mVeefSJ3aL9NxeUwXCvaYRVCDU7hTqmbTAwwxKRmIqZ6h0LeT+5/e4zBAg==}
-
-  '@tauri-apps/plugin-store@3.0.0-alpha.3':
-    resolution: {integrity: sha512-VaI0/d7fINJQvl4X3cZvM/hyZBZGs3QIbYWLT1Si+z8YUdEknOW0RbnLIHcDNz1n0Ogi2sdI4Nf8dsO1Rp+9sQ==}
 
   '@testing-library/dom@10.4.2':
     resolution: {integrity: sha512-yzr2S9HyAIdhz2/6qHgbs665Q7PKVcDF05vsOlHPxG1mo36gKVesdYVeDLnXgfjJ03CrKRk08knc6+E/9m8v2Q==}
@@ -4593,10 +4587,6 @@ snapshots:
       '@tauri-apps/api': 3.0.0-alpha.3
 
   '@tauri-apps/plugin-opener@3.0.0-alpha.3':
-    dependencies:
-      '@tauri-apps/api': 3.0.0-alpha.3
-
-  '@tauri-apps/plugin-store@3.0.0-alpha.3':
     dependencies:
       '@tauri-apps/api': 3.0.0-alpha.3
 

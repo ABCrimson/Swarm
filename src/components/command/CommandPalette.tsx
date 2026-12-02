@@ -269,7 +269,7 @@ function PaletteBody({
       keywords: ["toggle", "view", "graph", "list", "switch"],
       action: () => setGraphView((prev) => (prev === "graph" ? "list" : "graph")),
     },
-    // Snapshots are local plugin-store files, which only the desktop transport offers.
+    // Snapshots are local store files, which only the desktop transport offers.
     ...(hasCapability("localStores")
       ? [
           {

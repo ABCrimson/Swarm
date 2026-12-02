@@ -1,6 +1,6 @@
 # API Reference
 
-> The command, event and wire-protocol contract of the SWARM Orchestrator backend: 39 commands, one ordered event stream, two transports.
+> The command, event and wire-protocol contract of the SWARM Orchestrator backend: 44 commands, one ordered event stream, two transports.
 
 The backend is one Rust library, `swarm-core`, behind two shells. Both expose the same command surface and the same event stream:
 
@@ -72,6 +72,7 @@ Application code never calls `invoke` or `listen` directly: `src/lib/transport.t
   - [check_for_updates](#check_for_updates)
   - [open_worker_directory](#open_worker_directory)
   - [send_notification](#send_notification)
+  - [Store Commands](#store-commands)
 - [Events](#events)
   - [The Envelope](#the-envelope)
   - [Type Tags](#type-tags)
@@ -95,7 +96,7 @@ Application code never calls `invoke` or `listen` directly: `src/lib/transport.t
 
 ### Conventions
 
-- **One table.** `swarm_core::commands::Registry` maps each command name to an `async fn(Ctx, serde_json::Value) -> Result<Value, Value>` and a `RemotePolicy`. It holds **36** commands. Three more, `check_for_updates`, `open_worker_directory` and `send_notification` (`swarm_core::commands::NATIVE_ONLY`), exist only as `#[tauri::command]` wrappers in `swarm-desktop` because they need the webview or the OS; they are not reachable through `swarmd`. That makes **39** commands on the desktop and 36 on the daemon.
+- **One table.** `swarm_core::commands::Registry` maps each command name to an `async fn(Ctx, serde_json::Value) -> Result<Value, Value>` and a `RemotePolicy`. It holds **36** commands. Eight more, `check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands over the webview's store files (`swarm_core::commands::NATIVE_ONLY`), exist only as `#[tauri::command]` wrappers in `swarm-desktop` because they need the webview or the OS; they are not reachable through `swarmd`. That makes **44** commands on the desktop and 36 on the daemon.
 - **One macro on the desktop side.** `src-tauri/src/commands/mod.rs` declares a forwarder per command with the `commands!` macro. The name list lives once in `src-tauri/src/commands/command_list.rs`, which `commands!` and `build.rs` (the ACL manifest, see [Who Can Call What](#who-can-call-what)) both `include!`, so a command cannot exist without its permission. Contract tests compare that list with `Registry::keys()` and `NATIVE_ONLY`, so a command added on one side only fails CI.
 - **Arguments are one JSON object.** Both dispatchers normalize them first: omitted or `null` becomes `{}`, and anything other than an object (a positional array, a bare string) is rejected before any policy check or handler runs with `Invalid Arguments: Expected A JSON Object.` Field names are `camelCase`. A missing required field is reported as ``Invalid Arguments: missing field `name` ``.
 - **Errors are values, mostly strings.** A failed command rejects with the registry's error `Value`. Almost always that is a plain string, the `Display` text of `swarm_core::error::AppError` (for example ``Worker `<uuid>` Not Found``, ``Registry At Capacity (64)``, ``Session `<uuid>` Not Found``, `AI Queue Full (256 Capacity)`). Two families carry structure instead: the ship commands reject with a [`ShipError`](#ship-commands) object, and `agent_spawn` rejects with `{ workerId, message }`. An unknown command is the string ``Unknown Command: "<name>".``
@@ -147,12 +148,17 @@ Application code never calls `invoke` or `listen` directly: `src/lib/transport.t
 | [`check_for_updates`](#check_for_updates) | none | `UpdateCheckResult` | native, desktop only |
 | [`open_worker_directory`](#open_worker_directory) | `workerId` | `void` | native, desktop only |
 | [`send_notification`](#send_notification) | `title`, `body` | `void` | native, desktop only |
+| [`store_get`](#store-commands) | `store`, `key` | value or `null` | native, desktop only |
+| [`store_set`](#store-commands) | `store`, `key`, `value` | `void` | native, desktop only |
+| [`store_delete`](#store-commands) | `store`, `key` | `boolean` | native, desktop only |
+| [`store_entries`](#store-commands) | `store` | `[key, value][]` | native, desktop only |
+| [`store_save`](#store-commands) | `store` | `void` | native, desktop only |
 
 ### Who Can Call What
 
 Three independent layers decide whether a command call runs. Each is enforced in code and pinned by a test; the webview chat's tools add a fourth, described below.
 
-1. **The Tauri ACL (desktop webview).** `src-tauri/build.rs` hands the command-name list to `tauri_build::AppManifest::commands`, which generates an `allow-<name>` / `deny-<name>` permission for every one of the 39 commands. `src-tauri/capabilities/default.json` grants exactly those `allow-*` entries to the `main` window (plus the `fs`, `dialog`, `opener` and `store` plugin permissions it needs). From Tauri core it grants exactly `core:event:allow-listen`, `core:event:allow-unlisten` and `core:webview:allow-internal-toggle-devtools`, never `core:default`, so the page has no window, menu, tray, path, app, image or resources command. A command with no `allow-*` entry cannot be invoked by the webview at all. `capability_contract.rs` fails the build when the capability names a command that does not exist, omits one that does, grants a bare non-`allow-` app permission, or grants any other `core:` permission (`core_grants_are_events_and_the_devtools_shortcut`).
+1. **The Tauri ACL (desktop webview).** `src-tauri/build.rs` hands the command-name list to `tauri_build::AppManifest::commands`, which generates an `allow-<name>` / `deny-<name>` permission for every one of the 44 commands. `src-tauri/capabilities/default.json` grants exactly those `allow-*` entries to the `main` window (plus the `fs`, `dialog` and `opener` plugin permissions it needs, and no `store` plugin permission: the webview reaches its store files through the [`store_*` commands](#store-commands), pinned by `no_store_plugin_permission_is_granted`). From Tauri core it grants exactly `core:event:allow-listen`, `core:event:allow-unlisten` and `core:webview:allow-internal-toggle-devtools`, never `core:default`, so the page has no window, menu, tray, path, app, image or resources command. A command with no `allow-*` entry cannot be invoked by the webview at all. `capability_contract.rs` fails the build when the capability names a command that does not exist, omits one that does, grants a bare non-`allow-` app permission, or grants any other `core:` permission (`core_grants_are_events_and_the_devtools_shortcut`).
 2. **`RemotePolicy` (swarmd).** Every registry entry declares a policy, and `swarmd` dispatches every `rpc` through `Registry::dispatch_remote`, never `dispatch`. `Allowed` commands are reachable by any authenticated client (including `spawn_worker` and `worker_input`: running commands as the daemon's user is the product). `SecretFiltered` commands (`read_config`, `write_config`) are refused when the `key` argument looks like a credential (`is_secret_key`: split into words at `_`, `-`, `:`, `.`, spaces and camelCase; secret-shaped when the last word (skipping trailing version words such as `2` or `v2`, and ignoring trailing digits) is `key`, `apikey`, `token`, `secret`, `password`, `passwd`, `pat`, `credential` or `credentials`, or any word (trailing digits ignored) is `apikey`, `secret`, `password`, `passwd`, `credential` or `credentials`) with ``Remote Access To Secret-Shaped Config Keys Is Denied.``. `Denied` commands (`read_file`, `write_file`) never reach their handler: `"read_file" Is Not Available Over A Remote Connection.` The local `dispatch` path ignores the policy, because the desktop user is not the boundary it defends.
 3. **The file scope (`read_file` / `write_file`).** Both commands canonicalize the path against the real filesystem (symlinks resolved), confine it to fixed scopes and refuse a deny list of credential files for every caller that reaches them (a remote call never does: layer 2 denies it first). See [File System Commands](#file-system-commands).
 
@@ -1543,6 +1549,29 @@ await invoke("send_notification", {
   title: "Worker finished",
   body: "Research Agent completed its task.",
 });
+```
+
+---
+
+### Store Commands
+
+`store_get`, `store_set`, `store_delete`, `store_entries` and `store_save` are the webview's key-value API over its three store files, which `src/lib/lazy-store.ts` wraps as `settingsStore`, `snapshotsStore` and `templatesStore`. Each takes `store`, one of `"settings"`, `"snapshots"` or `"templates"`, and never a path: any other value fails argument parsing (``invalid args `store` for command `store_get`: unknown variant …``) before the command runs. The shell opens `swarm-settings.json`, `swarm-snapshots.json` or `swarm-templates.json` directly in the app data directory with `tauri-plugin-store`'s `StoreBuilder` on first use and keeps one instance per file; the file is one pretty-printed JSON object, written 100 ms after the last change and again when the app exits. The webview holds no `plugin:store` permission: the plugin's own `load` resolves whatever path it is given, an absolute path or `..` included.
+
+| Command | Parameters | Returns |
+|---------|------------|---------|
+| `store_get` | `store`, `key: string` | The value stored under `key`, or `null` when there is none |
+| `store_set` | `store`, `key: string`, `value: JSON` | `void`; the file is written after the debounce |
+| `store_delete` | `store`, `key: string` | `true` when the key was present |
+| `store_entries` | `store` | Every `[key, value]` pair |
+| `store_save` | `store` | `void`; writes the file now |
+
+**Errors (string):** `store_set` refuses a key over 256 bytes (`A Store Key Is At Most 256 Bytes.`), a value over 32 MiB of JSON (``The Value Of "<key>" Is Larger Than 32 MiB.``) and a write that would make the file, as written, larger than 64 MiB (``Saving "<key>" Would Make <file> Larger Than 64 MiB.``), and stores nothing then. Every command reports the plugin's message when the file cannot be opened, and `store_save` when it cannot be written. A file that does not parse opens empty.
+
+**Example:**
+
+```typescript
+await invoke("store_set", { store: "settings", key: "swarm:ui:theme", value: "dark" });
+const theme = await invoke("store_get", { store: "settings", key: "swarm:ui:theme" });
 ```
 
 ---

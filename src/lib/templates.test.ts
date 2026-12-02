@@ -2,7 +2,7 @@
 //
 // applyTemplate creates a session, spawns one worker per workerConfigs
 // entry, and wires each into the session. User templates live in a
-// plugin-store file; building one from a session must capture that
+// local store file; building one from a session must capture that
 // session's workers (an empty workerConfigs would apply as a session
 // with no workers).
 
@@ -43,21 +43,22 @@ vi.mock(import("#lib/tauri"), () => ({
   readConfig: (...args: unknown[]) => readConfigMock(...args),
 }));
 
-/** In-memory stand-in for the `swarm-templates.json` plugin-store file. */
+/** In-memory stand-in for the `swarm-templates.json` store file. */
 const templateStore = vi.hoisted(() => ({
   data: new Map<string, unknown>(),
   failReads: false,
 }));
 
-vi.mock("@tauri-apps/plugin-store", () => ({
-  LazyStore: class {
+// String form: the fake is a partial NativeStore, which the typed overload rejects.
+vi.mock("#lib/lazy-store", () => ({
+  templatesStore: {
     async get(key: string) {
       if (templateStore.failReads) throw new Error("store unavailable");
       return structuredClone(templateStore.data.get(key));
-    }
+    },
     async set(key: string, value: unknown) {
       templateStore.data.set(key, structuredClone(value));
-    }
+    },
   },
 }));
 

@@ -17,7 +17,8 @@
 //!   entries on macOS and Linux.
 //! - [`commands`] exposes every [`swarm_core::commands::Registry`] command
 //!   under its own name (the same table `swarmd` serves as WebSocket `rpc`
-//!   frames), plus the three desktop-only commands that drive OS integrations.
+//!   frames), plus the eight desktop-only commands that drive OS integrations
+//!   and the webview's store files.
 //! - [`lifecycle`] shuts the runtime down in a plugin cleanup hook that
 //!   every exit path runs, and the release log is flushed after it.
 //! - [`quit_guard`] asks before a user's quit (closing the main window, or
@@ -136,6 +137,11 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
+        // Driven from Rust only: the `store_*` commands
+        // (`commands::native`) open the webview's three store files with
+        // its `StoreBuilder` by fixed name, and it saves every loaded store
+        // on exit. The capability grants none of its commands, whose
+        // `load` would take any path from the webview.
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())

@@ -1,7 +1,14 @@
 //! The commands that exist only in the desktop shell
 //! ([`swarm_core::commands::NATIVE_ONLY`]): each drives an OS integration
-//! through a Tauri plugin, which means nothing to a remote `swarmd`
-//! client, so none has a registry entry.
+//! or the webview's local store files ([`store`]) through a Tauri plugin,
+//! which means nothing to a remote `swarmd` client, so none has a
+//! registry entry.
+
+mod store;
+
+// The `store_*` commands, with the helper macros `#[tauri::command]`
+// re-exports beside each, so the handler names them from this module.
+pub use store::*;
 
 use serde::Serialize;
 use swarm_core::commands::Ctx;

@@ -3,7 +3,7 @@ import { useSessionStore } from "#store/sessions";
 import type { Session, Snapshot } from "#store/types";
 import { useWorkerStore } from "#store/workers";
 
-/** plugin-store key prefix for snapshots; one key per session. */
+/** Snapshot store key prefix; one key per session. */
 const SNAPSHOT_KEY_PREFIX = "swarm:snapshots:";
 
 /** Snapshots retained per session; older ones are evicted first. */

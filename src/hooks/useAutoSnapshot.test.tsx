@@ -34,7 +34,7 @@ const SESSION = "6ba7b810-9dad-41d1-80b4-00c04fd430c8";
 const INTERVAL_MS = DEFAULT_APP_SETTINGS.snapshotIntervalMin * 60_000;
 
 describe("useAutoSnapshot", () => {
-  // Snapshots are plugin-store files: the local-stores capability and the
+  // Snapshots are local store files: the local-stores capability and the
   // Tauri bridge itself are both needed.
   beforeEach(async () => {
     web.on = false;

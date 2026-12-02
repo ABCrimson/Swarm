@@ -137,8 +137,9 @@ Every handler's logic exists once, in `swarm_core::commands::*`, keyed by name i
 declared `RemotePolicy` ([ADR-0021](adr/0021-command-registry-remote-policy.md)). The desktop shell
 calls `Registry::dispatch`; `swarmd` calls `Registry::dispatch_remote`, which enforces the policy.
 Arguments are one JSON object (omitted or `null` becomes `{}`; anything else is refused). There are
-**36** registry commands, plus **3** native ones that exist only in the desktop shell
-(`check_for_updates`, `open_worker_directory`, `send_notification`; `NATIVE_ONLY`).
+**36** registry commands, plus **8** native ones that exist only in the desktop shell
+(`check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands
+over the webview's store files; `NATIVE_ONLY`).
 
 | Area | Commands | Remote policy |
 | --- | --- | --- |
@@ -471,12 +472,15 @@ The data directory is Tauri's app data directory for the bundle identifier
 | `codex-home/<worker id>/` | Rust | Each Codex worker's private `CODEX_HOME` (Swarm `config.toml` with Codex's built-in apps, remote-plugin, computer-use, browser (four features) and skill MCP-install features off, a copy of `auth.json`, Codex state); kept for `thread/resume` while the worker exists; `kill_worker` deletes it once the worker is gone (`CodexAdapter::remove_worker_home`; a kill that fails with the worker still registered keeps it) ([ADR-0038](adr/0038-agent-provider-trust-model.md)). |
 | `daemon.lock`, `daemon.lock.json` | Rust | The single-instance lock and who holds it. |
 | `daemon-token` | `swarmd` | The bearer token (`0600`, or a current-user DACL on Windows). |
-| `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json` | webview (`tauri-plugin-store`) | Preferences, session snapshots, templates. |
+| `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json` | webview, through the shell's `store_*` commands (`tauri-plugin-store` files) | Preferences, session snapshots, templates. |
 
 All JSON state files go through `state_file`: a malformed file is moved aside to
 `<name>.corrupt-<unix ms>`, an unreadable one is left alone, and writes are atomic and durable
-([ADR-0026](adr/0026-rust-owns-config-and-sessions.md)). The Rust side must never be opened through
-`tauri-plugin-store`.
+([ADR-0026](adr/0026-rust-owns-config-and-sessions.md)). The three webview files are
+tauri-plugin-store files (one pretty-printed JSON object, written 100 ms after the last change and on
+exit), but the webview names one of them (`settings`, `snapshots`, `templates`), never a path: the
+plugin's own `load` resolves any path it is given, so the capability grants none of its commands. A
+`store_set` is refused past a 256-byte key, a 32 MiB value or a 64 MiB file.
 
 ### Metrics
 
@@ -541,7 +545,7 @@ shells return the registry's value untouched, so desktop and daemon report ident
 **Capabilities** (`capabilities/default.json`, [ADR-0030](adr/0030-tauri-3-alpha-capability-scoped-fs.md)):
 from Tauri core only `core:event:allow-listen`, `core:event:allow-unlisten` and
 `core:webview:allow-internal-toggle-devtools` (the injected inspector shortcut), never `core:default`
-(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command (39; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one`), `dialog:default`, `store:default`; fs `read-file`, `read-dir`, `stat` and
+(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command (44; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one`), `dialog:default`, and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
 `write-file` with **no static path scope** (only what the user picks in a dialog), `fs:deny-default` and
 a deny list (app data, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.claude`,
 `.codex`, `.git-credentials`, `.netrc`); opener `openUrl` for `https://*/*/*/compare/*` and no
@@ -666,7 +670,7 @@ some backend is reachable, and `hasCapability(feature)` reads the transport's ca
 (`workspaceBrowsing`, `nativeNotifications`, `autoUpdate`, `localAiChat`, `localStores`; all on for `tauriTransport`, all off for
 `wsTransport`). Desktop-only controls gate on it: the remote build hides Graph Export / Import Workflow and
 disables Open Project, session file export and import, the snapshot and template controls (the local
-plugin-store files), the update check and native-notification toggles, the
+store files), the update check and native-notification toggles, the
 Settings API key field and Save API Key, the Ship preview's summary Generate / Regenerate (its text area stays
 editable), and the spawn dialog's Webview Anthropic provider (the dialog starts on Claude Code) and folder picker, each showing
 `DESKTOP_ONLY_REASON` ("Available In The Desktop App Only"). `checkForUpdates()` rejects with "Update Checks Need

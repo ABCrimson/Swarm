@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-08-15 (sessions off plugin-store), 2026-09-23 (damage handling, ownership split),
-  2026-11-04 (the API key leaves `swarm-config.json`)
+  2026-11-04 (the API key leaves `swarm-config.json`), 2026-12-02 (the webview reaches its files by
+  name, through native commands)
 
 ## Context
 
@@ -67,3 +68,18 @@ cached for `FAILURE_TTL` (30 s), never for the process life.
 The OS keychain holds one `swarm`/`anthropic_api_key` entry per OS user, shared by every data directory;
 migrating a legacy key, or adopting a `swarm-secrets.json` key, from any data directory replaces it, and
 clearing it clears it for all. Only `swarm-secrets.json` is per data directory.
+
+## Amendment (2026-12-02): the webview reaches its files by name, through native commands
+
+The webview no longer holds a `LazyStore` or any `store:` permission. The plugin's `load` command takes
+a path from IPC and resolves it against the app data directory with no check (an absolute path replaces
+the base, `..` walks out of it), and its `save` creates the parent directories and writes, so the grant
+let a compromised page read any JSON file the process could read and write a JSON object to any path it
+could write, past the fs deny list. Five desktop-only commands (`store_get`, `store_set`,
+`store_delete`, `store_entries`, `store_save`; `swarm_core::commands::NATIVE_ONLY`) take the file as a
+closed enum (`"settings"`, `"snapshots"`, `"templates"`) and never a path; the shell opens each file with
+the plugin's `StoreBuilder` under its fixed name, so the files, their location and their format, and the
+auto-save and exit-save behaviour, are the ones `LazyStore` used, and stored data loads unchanged.
+`store_set` refuses a key over 256 bytes, a value over 32 MiB and a file over 64 MiB. `src/lib/lazy-store.ts`
+keeps the three handles (`settingsStore`, `snapshotsStore`, `templatesStore`) with the same methods. The
+`swarm-config.json` rule above needs no guard of its own any more: no command reaches it as a store.

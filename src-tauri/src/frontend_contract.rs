@@ -170,10 +170,15 @@ const NOT_WIRED: &[&str] = &[
 /// shape is defined).
 #[test]
 fn frontend_invokes_match_the_handler() {
-    let native_params: [(&str, &[&str]); 3] = [
+    let native_params: [(&str, &[&str]); 8] = [
         ("check_for_updates", &[]),
         ("open_worker_directory", &["workerId"]),
         ("send_notification", &["title", "body"]),
+        ("store_delete", &["store", "key"]),
+        ("store_entries", &["store"]),
+        ("store_get", &["store", "key"]),
+        ("store_save", &["store"]),
+        ("store_set", &["store", "key", "value"]),
     ];
     let calls = all_frontend_calls();
     for call in &calls {

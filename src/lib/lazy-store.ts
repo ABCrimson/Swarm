@@ -1,25 +1,72 @@
-import { LazyStore } from "@tauri-apps/plugin-store";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
-// The webview's tauri-plugin-store files, one shared `LazyStore` per
-// file. plugin-store keeps one in-memory instance per path and applies
-// the options of whichever caller loaded it first; later `load()`
-// options are ignored. A second handle with different options therefore
-// silently changes the first one's behavior (a load with `autoSave:
-// false` that runs first switches auto-save off for every later write).
-// These handles pass no options, so plugin-store's defaults apply:
-// auto-save with a 100 ms debounce. Any other `load()` of these files
-// must not pass different options.
+// The webview's three store files, one handle per file. Each method is
+// one desktop-shell command (`store_get`, `store_set`, `store_delete`,
+// `store_entries`, `store_save`; `src-tauri/src/commands/native/store.rs`)
+// that names its file from a closed set and never a path: the shell opens
+// `swarm-settings.json`, `swarm-snapshots.json` or `swarm-templates.json`
+// in the app data directory with tauri-plugin-store, lazily on first use,
+// and the webview holds no `plugin:store` permission at all. The plugin
+// writes a change after a 100 ms auto-save debounce and saves every open
+// file again when the app exits.
 //
-// plugin-store also saves every file it has loaded when the app exits.
 // `swarm-config.json` belongs to the Rust side (`read_config` /
-// `write_config`), so it must never be opened through plugin-store: the
-// exit save would overwrite the config with the copy loaded here.
+// `write_config`) and is not a store: no command reaches it.
+//
+// The commands exist only in the desktop shell (`NATIVE_ONLY`), so a
+// swarmd-served page and a plain-browser preview have no stores: every
+// caller checks `isTauri()` first and falls back (defaults, hidden
+// controls), and a call that gets here anyway rejects without sending
+// anything.
+
+/** A store file, by the name the `store_*` commands take. */
+export type StoreName = "settings" | "snapshots" | "templates";
+
+/** Runs one `store_*` command over Tauri IPC; rejects outside the desktop shell. */
+async function storeCommand<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  if (!isTauri()) throw new Error("Local Stores Need The Desktop App");
+  return invoke<T>(command, args);
+}
+
+/** One store file's key-value API. Values are JSON; the shell bounds the key, the value and the file. */
+export class NativeStore {
+  readonly #name: StoreName;
+
+  constructor(name: StoreName) {
+    this.#name = name;
+  }
+
+  /** The value stored under `key`, or `undefined` when there is none. `T` is not checked: validate it. */
+  async get<T>(key: string): Promise<T | undefined> {
+    return (await storeCommand<T | null>("store_get", { store: this.#name, key })) ?? undefined;
+  }
+
+  /** Stores `value` under `key`; the file is written after the auto-save debounce. */
+  async set(key: string, value: unknown): Promise<void> {
+    await storeCommand<null>("store_set", { store: this.#name, key, value });
+  }
+
+  /** Removes `key`; `true` when it was present. */
+  async delete(key: string): Promise<boolean> {
+    return storeCommand<boolean>("store_delete", { store: this.#name, key });
+  }
+
+  /** Every `[key, value]` pair in the file. `T` is not checked: validate each value. */
+  async entries<T>(): Promise<Array<[key: string, value: T]>> {
+    return storeCommand<Array<[string, T]>>("store_entries", { store: this.#name });
+  }
+
+  /** Writes the file now; rejects on an I/O error (disk full, an unwritable app data directory). */
+  async save(): Promise<void> {
+    await storeCommand<null>("store_save", { store: this.#name });
+  }
+}
 
 /** `swarm-settings.json`: persisted UI preferences (see `#store/persisted`). */
-export const settingsStore = new LazyStore("swarm-settings.json");
+export const settingsStore = new NativeStore("settings");
 
 /** `swarm-snapshots.json`: session snapshots, one `swarm:snapshots:<sessionId>` key per session. */
-export const snapshotsStore = new LazyStore("swarm-snapshots.json");
+export const snapshotsStore = new NativeStore("snapshots");
 
 /** `swarm-templates.json`: user-created session templates under `swarm:templates`. */
-export const templatesStore = new LazyStore("swarm-templates.json");
+export const templatesStore = new NativeStore("templates");
