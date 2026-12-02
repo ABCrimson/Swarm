@@ -17,7 +17,13 @@ export function resetParticlesUnavailableWarning(): void {
   lastWarnedReason = null;
 }
 
-/** Writes to the Logs page and briefly toasts why the particle background cannot start, unless that reason was the last one reported. */
+/**
+ * Writes to the Logs page why the particle background cannot start, unless that
+ * reason was the last one reported. It also briefly toasts the reasons a user can
+ * act on or would not expect; a WebView that does not expose WebGPU at all (every
+ * launch on WebKitGTK) is logged only, because the user did not ask for the
+ * background and cannot enable it.
+ */
 export function warnParticlesUnavailable(reason: WebGPUUnavailableReason): void {
   if (lastWarnedReason === reason) return;
   lastWarnedReason = reason;
@@ -28,5 +34,6 @@ export function warnParticlesUnavailable(reason: WebGPUUnavailableReason): void 
     source: "particles",
     message: `Particle Background Unavailable: ${reason}`,
   });
+  if (reason === "WebGPU Is Not Exposed By This WebView") return;
   toast("Particle Background Off", { description: reason, duration: 3000 });
 }
