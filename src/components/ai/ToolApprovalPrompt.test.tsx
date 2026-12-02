@@ -1086,18 +1086,20 @@ describe("ToolApprovalPrompt arming", () => {
 
   it("keeps an armed call armed while the document is hidden", async () => {
     render(<ToolApprovalPrompt workerId={W} />);
-    await show("/home/u/a.txt");
+    const [result] = await show("/home/u/a.txt");
     paint();
     act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
 
     act(() => setVisibility("hidden"));
 
     for (const name of BUTTONS) expect(screen.getByRole("button", { name })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(await result).toMatchObject({ success: false });
   });
 
   it("stops listening for the window's return when the prompt unmounts", async () => {
     const { unmount } = render(<ToolApprovalPrompt workerId={W} />);
-    await show("/home/u/a.txt");
+    const [result] = await show("/home/u/a.txt");
     paint();
     act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
     unmount();
@@ -1106,6 +1108,8 @@ describe("ToolApprovalPrompt arming", () => {
     setVisibility("visible");
 
     expect(vi.getTimerCount()).toBe(0);
+    resetToolApprovals();
+    expect(await result).toMatchObject({ success: false });
   });
 
   it("drops a pointer click whose press began before the call was armed, and takes the next press or a key", async () => {
