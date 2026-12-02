@@ -175,7 +175,7 @@ build: {
   modulePreload: { polyfill: false },
   rolldownOptions: {
     output: {
-      codeSplitting: { groups: [ /* ... */ ] },  // manualChunks is gone in Vite 8/Rolldown
+      codeSplitting: { groups: [ /* ... */ ] },  // the vendor chunks
     },
   },
 }
@@ -187,7 +187,7 @@ Minification is Vite's default (Oxc). `pnpm build` writes `dist/` for the deskto
 
 ### Chunk Splitting (`codeSplitting`)
 
-`manualChunks` was removed in Vite 8/Rolldown; vendor code is split into dedicated chunks via `rolldownOptions.output.codeSplitting.groups` to maximize caching:
+Vendor code is split into dedicated chunks by `rolldownOptions.output.codeSplitting.groups` to maximize caching (Rolldown keeps `manualChunks` only as a deprecated, function-only alias that it ignores when `codeSplitting` is set):
 
 | Chunk | Contents |
 |-------|----------|
