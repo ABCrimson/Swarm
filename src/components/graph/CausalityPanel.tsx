@@ -252,7 +252,7 @@ export function CausalityPanel({ startSeq, onClose }: CausalityPanelProps): Reac
         {/* A rejected or malformed backfill is a failure to look, not a pruned cause. */}
         {result?.failure != null && (
           <p role="alert" className={PLACEHOLDER_CLASS}>
-            Could Not Load The Causality Trace: {result.failure}
+            Could Not Load The Causality Trace: {escapeForDisplay(result.failure)}
           </p>
         )}
 

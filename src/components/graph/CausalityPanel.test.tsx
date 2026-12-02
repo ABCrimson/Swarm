@@ -383,4 +383,16 @@ describe("CausalityPanel — Trojan Source", () => {
     expect(trace).toHaveTextContent(String.raw`Wrote /p/a\u202Eb`);
     expect(dialog.textContent).not.toContain("\u202E");
   });
+
+  it("shows a rejected events_since error with a bidi override as escaped data", async () => {
+    seedRing(ev({ seq: 50, type: "worker_killed", causeSeq: 10, payload: { workerId: "w-b" } }));
+    invoke.mockRejectedValueOnce(new Error("lo\u202Eg"));
+
+    const { dialog } = renderPanel(50);
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      String.raw`Could Not Load The Causality Trace: lo\u202Eg`,
+    );
+    expect(dialog.textContent).not.toContain("\u202E");
+  });
 });

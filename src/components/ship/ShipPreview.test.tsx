@@ -280,6 +280,13 @@ describe("ShipPreview — AI prose section", () => {
     ).toBeInTheDocument();
   });
 
+  it("escapes a bidi override in the reason a generation failed", () => {
+    renderPreview({ aiProseState: "failed", aiProseError: "x\u202Ey" });
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(String.raw`Still Works. x\u202Ey.`);
+    expect(alert.textContent).not.toContain("\u202E");
+  });
+
   it("surfaces a failure message without blocking the rest of the preview from rendering", () => {
     renderPreview({ aiProseState: "failed" });
     expect(

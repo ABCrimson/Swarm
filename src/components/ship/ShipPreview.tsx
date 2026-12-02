@@ -472,7 +472,7 @@ export function ShipPreview({
           {aiProseState === "failed" && (
             <span role="alert" className={ACTION_REASON_CLASS}>
               Generation Failed — Shipping With The Causal Record Alone Still Works.
-              {aiProseError != null && ` ${aiProseError.replace(/\.+$/, "")}.`}
+              {aiProseError != null && ` ${escapeForDisplay(aiProseError.replace(/\.+$/, ""))}.`}
             </span>
           )}
         </div>
