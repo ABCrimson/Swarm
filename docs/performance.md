@@ -73,7 +73,8 @@ The desktop process builds one multi-threaded Tokio runtime (`install_async_runt
 | `DashMap` | 7.0.0-rc2 | Sharded concurrent map: worker registry, session manager, agent session registry, per-repository git locks |
 | `parking_lot::Mutex` | 0.13.0 | PTY child wrapping, the shared sysinfo `System`, the config file lock |
 | `parking_lot::RwLock` | 0.13.0 | System configuration (max workers, default shell), the message bus topic registry (bounded at 1024 topics) |
-| `tokio::sync::Semaphore` | tokio 1.54.1 | Agent-turn concurrency limit (`AgentScheduler`, default 3, resizable at runtime) |
+| `tokio::sync::watch` | tokio 1.54.1 | The live agent-turn concurrency cap (`AgentScheduler`, default 3, changed at runtime); the dispatch loop starts a turn while its `JoinSet` holds fewer |
+| `tokio::sync::Semaphore` | tokio 1.54.1 | `swarmd` admission: authenticated WebSocket connections, upgrades still in their handshake, and 8 in-flight RPCs per connection |
 | `tokio::sync::mpsc` | tokio 1.54.1 | The scheduler's intake and the piped-process output channel (4096 capacity) |
 | `tokio::sync::broadcast` | tokio 1.54.1 | The orchestration engine's secondary fan-out of ordered events to subscribers (`OrchestrationEngine::subscribe`) |
 
@@ -117,7 +118,7 @@ TMPDIR=/path/on/the/disk/under/test \
 
 - **Log store:** Bounded at 10,000 entries (`MAX_ENTRIES` in `src/store/logs.ts`), oldest entries evicted on overflow
 - **Metrics loop:** 500ms interval, missed ticks delayed rather than caught up, one shared `sysinfo::System` reused across ticks for accurate CPU deltas
-- **Agent turn queue:** At most 256 turns wait for dispatch (`AGENT_TURN_QUEUE_CAPACITY`); `enqueue` beyond that fails with `QueueFull` instead of growing. Dispatch order is priority, then FIFO, and a follow-up for a busy worker waits without holding a permit
+- **Agent turn queue:** At most 256 turns wait for dispatch (`AGENT_TURN_QUEUE_CAPACITY`); `enqueue` beyond that fails with `QueueFull` instead of growing. Dispatch order is priority, then FIFO, and a follow-up for a busy worker waits without counting against the concurrency cap
 - **Worker output:** PTY output is read in 8 KiB chunks and emitted straight onto the ordered event stream; piped workers read 4 KiB chunks through a 4096-slot channel that applies backpressure
 
 ---

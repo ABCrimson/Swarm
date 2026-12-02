@@ -451,7 +451,7 @@ export async function setMaxWorkers(max: number): Promise<number | null> {
 
 /**
  * Sets the backend agent-turn scheduler's concurrency cap. Applies at
- * once (resizing the scheduler's semaphore, see
+ * once (updating the scheduler's live cap, see
  * `AgentScheduler::set_concurrency` in `crates/swarm-core`) and persists
  * across restarts (config key `agent_concurrency`). The backend
  * counterpart of `useAiStore`'s `concurrentLimit`, which only bounds the

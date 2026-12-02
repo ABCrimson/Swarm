@@ -441,10 +441,11 @@ live `Arc<dyn AgentSession>` through the
 - **Piped substrate** (`worker/proc.rs`, [ADR-0014](adr/0014-piped-stdio-for-json-providers.md)):
   `Stdio::piped()`, a bounded `mpsc(4096)`, `NdjsonFramer` with a 10 MiB line cap (`LineTooLong`), the last
   4 KiB of stderr kept for diagnostics. PTYs are for shells only.
-- **Scheduler** ([ADR-0018](adr/0018-agent-turn-scheduler.md)): one app-wide `AgentScheduler`. A turn runs
-  when a permit is free (default 3, range 1 to 16, live via `set_agent_concurrency`) and its worker has
-  no turn running; order is priority (`low`, `normal`, `high`, `critical`) then FIFO; at most 256 wait
-  (`QueueFull`). `agent_send_turn` confirms admission only.
+- **Scheduler** ([ADR-0018](adr/0018-agent-turn-scheduler.md)): one app-wide `AgentScheduler`. A turn starts
+  while fewer turns run than the cap (default 3, range 1 to 16, live via `set_agent_concurrency`; a
+  decrease cancels no running turn) and its worker has no turn running; order is priority (`low`,
+  `normal`, `high`, `critical`) then FIFO; at most 256 wait (`QueueFull`). `agent_send_turn` confirms
+  admission only.
 - Fixtures in `crates/swarm-core/tests/fixtures/` play real orderings from ESM fake CLIs.
 
 ### Message Bus
