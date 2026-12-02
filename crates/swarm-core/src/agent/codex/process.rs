@@ -5,7 +5,7 @@
 use std::io::Write;
 use std::mem::DropGuard;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use tokio::sync::{mpsc, oneshot};
@@ -274,28 +274,98 @@ pub(super) enum ProbeFailure {
     TimedOut,
 }
 
-/// Runs `program prefix... args...` with no stdin, bounded by `limit`;
-/// the child is killed if the wait is abandoned.
+/// The pause between `try_wait` polls of a running probe.
+const PROBE_POLL: Duration = Duration::from_millis(20);
+
+/// Runs `program prefix... args...` with no stdin, bounded by `limit`.
+/// Past `limit` the probe's whole process tree is killed: through npm's
+/// `codex.cmd`, `node` and the native binary run beneath the shim, which a
+/// drop-kill of the direct child would leave running. The limit also bounds
+/// the wait for the output pipes to close after the child exits. The blocking
+/// task enforces the limit even when this future is dropped.
 pub(super) async fn run_cli(
     program: &str,
     prefix: &[String],
     args: &[&str],
     limit: Duration,
 ) -> Result<std::process::Output, ProbeFailure> {
-    let mut command = tokio::process::Command::new(program);
+    let mut command = std::process::Command::new(program);
     command
         .args(prefix)
         .args(args)
         .env(NO_CWD_EXE_LOOKUP_ENV, "1")
         .stdin(Stdio::null())
-        .kill_on_drop(true);
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
-    command.creation_flags(CREATE_NO_WINDOW);
-    match tokio::time::timeout(limit, command.output()).await {
-        Ok(Ok(output)) => Ok(output),
-        Ok(Err(error)) => Err(ProbeFailure::Spawn(error)),
+    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    crate::worker::tree_kill::lead_own_group(&mut command);
+    match tokio::task::spawn_blocking(move || probe_blocking(command, limit)).await {
+        Ok(outcome) => outcome,
+        Err(error) if error.is_panic() => Err(ProbeFailure::Spawn(std::io::Error::other(error))),
         Err(_) => Err(ProbeFailure::TimedOut),
     }
+}
+
+/// The blocking body of [`run_cli`]: starts `command`, drains its output on
+/// two threads (a full pipe would stall the child) and polls the child until
+/// `limit`. At the deadline it kills the tree and reaps the child; the drain
+/// threads are not joined, since a descendant outside the tree may still
+/// hold the pipes. When the child exits first, it waits for both drains until
+/// the same deadline: a pipe still held then makes the probe `TimedOut` with
+/// nothing signalled, because the reaped child's ids may belong to another
+/// process.
+fn probe_blocking(
+    mut command: std::process::Command,
+    limit: Duration,
+) -> Result<std::process::Output, ProbeFailure> {
+    fn drain<R: std::io::Read + Send + 'static>(
+        pipe: Option<R>,
+    ) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                // A read error keeps what arrived before it.
+                pipe.read_to_end(&mut bytes).ok();
+            }
+            bytes
+        })
+    }
+    let mut child = command.spawn().map_err(ProbeFailure::Spawn)?;
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                // A descendant that outlived the child can still hold a
+                // pipe; the limit bounds the drain as it bounds the wait.
+                while !(stdout.is_finished() && stderr.is_finished()) {
+                    if Instant::now() >= deadline {
+                        return Err(ProbeFailure::TimedOut);
+                    }
+                    std::thread::sleep(PROBE_POLL);
+                }
+                return Ok(std::process::Output {
+                    status,
+                    stdout: stdout.join().unwrap_or_default(),
+                    stderr: stderr.join().unwrap_or_default(),
+                });
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(PROBE_POLL),
+            Ok(None) => break,
+            Err(error) => {
+                tracing::warn!(%error, "codex adapter: polling a probe failed");
+                break;
+            }
+        }
+    }
+    crate::worker::tree_kill::kill(&mut child);
+    child
+        .wait()
+        .inspect_err(|error| tracing::warn!(%error, "codex adapter: reaping a probe failed"))
+        .ok();
+    Err(ProbeFailure::TimedOut)
 }
 
 /// The first non-empty output line (stdout, else stderr), with recognized
@@ -403,4 +473,88 @@ pub(super) async fn open_thread(
     })?;
     verify_effective_policy(&opened, approval_policy, sandbox)?;
     Ok(opened)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A scratch directory under the OS temp dir, removed on drop.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("swarm-probe-{}", Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).expect("create the scratch dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    /// Whether `/proc/<pid>` names a live process (a zombie counts as gone).
+    #[cfg(unix)]
+    fn is_alive(pid: &str) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .map(|stat| {
+                stat.rsplit(')')
+                    .next()
+                    .is_some_and(|rest| !rest.trim_start().starts_with('Z'))
+            })
+            .unwrap_or(false)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_timed_out_probe_kills_its_whole_tree() {
+        let scratch = Scratch::new();
+        let pid_file = scratch.0.join("gc.pid");
+        let script = format!("sleep 30 & echo $! > '{}'; wait", pid_file.display());
+        let started = Instant::now();
+        let outcome = run_cli("/bin/sh", &[], &["-c", &script], Duration::from_millis(500)).await;
+        assert!(matches!(outcome, Err(ProbeFailure::TimedOut)));
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let pid = std::fs::read_to_string(&pid_file).expect("the grandchild wrote its pid");
+        // SIGKILL is delivered asynchronously: spin (no sleep) until the
+        // grandchild is gone or three seconds pass.
+        let patience = Instant::now() + Duration::from_secs(3);
+        while is_alive(pid.trim()) && Instant::now() < patience {
+            std::thread::yield_now();
+        }
+        assert!(
+            !is_alive(pid.trim()),
+            "grandchild {} survived the kill",
+            pid.trim()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_descendant_holding_the_pipes_cannot_outlast_the_limit() {
+        // The shell exits at once; its background `sleep` keeps stdout open.
+        let started = Instant::now();
+        let outcome = run_cli(
+            "/bin/sh",
+            &[],
+            &["-c", "sleep 10 & echo hi"],
+            Duration::from_millis(500),
+        )
+        .await;
+        assert!(matches!(outcome, Err(ProbeFailure::TimedOut)));
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_probe_that_exits_returns_its_output() {
+        let outcome = run_cli("/bin/sh", &[], &["-c", "echo hi"], Duration::from_secs(10)).await;
+        let Ok(output) = outcome else {
+            panic!("the probe should finish");
+        };
+        assert_eq!(first_line(&output).as_deref(), Some("hi"));
+    }
 }
