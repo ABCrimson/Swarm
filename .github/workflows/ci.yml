@@ -392,10 +392,10 @@ jobs:
           advanced-security: false
           annotations: true
 
-  # TEMPORARY: diagnoses the release Linux leg's linuxdeploy failure ("failed to
-  # bundle project: failed to run linuxdeploy") with the same container, packages
-  # and toolchain as release.yml, outside the signing environment. Remove before
-  # the PR is final. It is not in ci-ok's needs.
+  # TEMPORARY: runs exactly what the release Linux leg does up to the bundles
+  # (same container, packages, GNU coreutils swap and toolchain), outside the
+  # signing environment, and reports the glibc floors and the deb's
+  # dependencies. Remove before the PR is final. It is not in ci-ok's needs.
   appimage-probe:
     name: TEMP AppImage probe
     runs-on: ubuntu-26.04
@@ -416,6 +416,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # linuxdeploy-plugin-gtk's `cp --archive --parents` fails under the
+      # uutils cp of Ubuntu 26.10; see release.yml.
+      - name: Use GNU coreutils
+        run: |
+          bash .github/scripts/install-with-retry.sh apt-get install -y --no-install-recommends --allow-remove-essential coreutils-from-gnu
+          cp --version | head -1
+
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -433,49 +440,17 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # Updater artifacts are off: they need the signing key, which this job
-      # must not hold, and they are not what fails.
-      - name: Bundle deb and AppImage, then try fixes
-        run: |
-          set +e
-          summary() { printf '%s\n' "$@" >>"$GITHUB_STEP_SUMMARY"; }
-          bundle() { # bundle <label> <bundles> [VAR=value...]: runs tauri build, tees the log
-            local label=$1 bundles=$2
-            shift 2
-            env "$@" pnpm exec tauri build --target "$TARGET" --bundles "$bundles" --verbose \
-              --config '{"bundle":{"createUpdaterArtifacts":false}}' 2>&1 | tee "$RUNNER_TEMP/bundle-$label.log"
-            code=${PIPESTATUS[0]}
-            summary "- \`$label\` (bundles: $bundles, env: ${*:-none}): exit code $code"
-            return "$code"
-          }
-          summary "### AppImage probe" ""
-          if bundle baseline deb,appimage; then
-            summary "The baseline build produced the AppImage; nothing to fix."
-          else
-            echo "::group::Last 150 lines of the baseline build"
-            tail -n 150 "$RUNNER_TEMP/bundle-baseline.log"
-            echo "::endgroup::"
-            summary "" '```' "$(tail -n 150 "$RUNNER_TEMP/bundle-baseline.log")" '```' ""
-            echo "::group::linuxdeploy files and logs"
-            find "$HOME/.cache/tauri" target -maxdepth 7 \( -iname '*linuxdeploy*' -o -name '*.log' \) 2>/dev/null | head -50
-            echo "::endgroup::"
-            bundle no-strip appimage NO_STRIP=true
-            # The packages the hosted VM image has and the bare container
-            # lacks (recommends of the build set).
-            bash .github/scripts/install-with-retry.sh apt-get install -y \
-              librsvg2-common libgdk-pixbuf2.0-bin desktop-file-utils xdg-utils squashfs-tools
-            bundle recommends appimage
-            bundle recommends-and-no-strip appimage NO_STRIP=true
-          fi
-          ls -l "target/$TARGET/release/bundle/appimage" "target/$TARGET/release/bundle/deb" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      # must not hold.
+      - name: Bundle deb and AppImage
+        run: >-
+          pnpm exec tauri build --target "$TARGET" --bundles deb,appimage --verbose
+          --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
-      - name: Build swarmd
-        run: cargo build --release --locked -p swarmd --target "$TARGET"
-
-      - name: Measure the glibc floors and describe the deb
+      - name: Report the glibc floors and the deb
         run: |
-          bash .github/scripts/glibc-floor.sh || echo "::warning::glibc-floor.sh failed (no AppImage?)"
+          bash .github/scripts/glibc-floor.sh
+          find "target/$TARGET/release/bundle" -type f \( -name '*.deb' -o -name '*.AppImage' \) -print | sort
           for deb in target/"$TARGET"/release/bundle/deb/*.deb; do
-            [ -e "$deb" ] || continue
             {
               echo "### $deb"
               echo "Depends: $(dpkg-deb -f "$deb" Depends)"

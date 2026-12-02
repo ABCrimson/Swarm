@@ -12,7 +12,8 @@
 #              `--appimage-extract` (the highest across them, and the file that
 #              sets it)
 # Each measured value must equal its floor, in either direction. A class whose
-# floor variable is unset or empty is only reported. Writes a table to
+# floor variable is unset or empty is only reported (a binary that is not built
+# is then skipped). Writes a table to
 # $GITHUB_STEP_SUMMARY when it is set.
 #
 # Usage: TARGET=<triple> [SWARMD_GLIBC_FLOOR=x.y] [DESKTOP_GLIBC_FLOOR=x.y]
@@ -48,6 +49,12 @@ max_nonweak() {
 report() {
   local class=$1 floor=$2 result version file verdict
   shift 2
+  # With no floor to check, a file that was not built is only noted.
+  if [[ -z $floor && ! -e $1 ]]; then
+    echo "$class: $1 does not exist; not measured"
+    echo "| $class | not built | | unchecked | unchecked |" >>"$summary"
+    return
+  fi
   result=$(max_nonweak "$@")
   if [[ -z $result ]]; then
     echo "::error::$class: no non-weak GLIBC_ symbol version found in $*"
