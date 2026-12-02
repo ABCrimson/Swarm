@@ -232,7 +232,7 @@ pnpm build              # also: pnpm build:web
 pnpm check:compiler     # also: NAPI_RS_FORCE_WASI=true pnpm check:compiler
 pnpm check:raw-oklch    # the raw-OKLCH Biome plugins still fail their fixtures; no stale exception
 pnpm exec knip --treat-config-hints-as-errors   # dead code / unused deps (knip.jsonc)
-pnpm test:e2e --shuffle # Playwright (chromium and web; webkit, web-webkit and firefox are opt-in projects)
+pnpm test:e2e --shuffle --project=chromium --project=web --project=webkit --project=web-webkit   # Playwright in Chromium and WebKit; firefox is opt-in
 pnpm build:site         # docs site
 ```
 
@@ -252,7 +252,7 @@ Workflows (the `workflows` job of `ci.yml`; run it when you touch `.github/`):
 ```bash
 actionlint              # the version pinned in ci.yml
 bash .github/scripts/verify-updater-manifest.test.sh   # needs jq; the release verifier's URL allowlist
-bash .github/scripts/install-with-retry.test.sh        # the bounded install retry (e2e browser install, container bootstrap), against stand-in commands
+bash .github/scripts/install-with-retry.test.sh        # the bounded install retry (e2e browser install, container bootstrap, release GNU coreutils swap), against stand-in commands
 zizmor .github          # the version pinned in ci.yml; set GH_TOKEN so the online audits (pinned SHA vs its # vX.Y.Z comment, known-vulnerable actions) run as they do in CI
 ```
 

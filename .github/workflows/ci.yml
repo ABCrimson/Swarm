@@ -28,10 +28,11 @@ jobs:
   frontend:
     name: Frontend
     runs-on: ubuntu-26.04
-    # Every Linux job runs in Ubuntu 26.10, the newest release: GitHub's hosted
-    # images stop at 26.04, so `runs-on` stays the 26.04 VM and the job runs in
-    # this image (the multi-arch index digest of ubuntu:26.10). The anchor is
-    # the one place the digest is written; the later jobs alias it. `--init`
+    # Every Linux job but CI OK (ubuntu-slim, see there) runs in Ubuntu 26.10,
+    # the newest release: GitHub's hosted images stop at 26.04, so `runs-on`
+    # stays the 26.04 VM and the job runs in this image (the multi-arch index
+    # digest of ubuntu:26.10). The anchor is the one place the digest is
+    # written; the other container jobs alias it. `--init`
     # makes PID 1 an init that reaps orphans, as on a VM.
     container: &ubuntu
       image: ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
@@ -47,10 +48,14 @@ jobs:
           persist-credentials: false
 
       # pnpm (packageManager), the pinned Node (devEngines.runtime) and a
-      # frozen-lockfile install in one step.
+      # frozen-lockfile install in one step. As in the Rust job, only main
+      # saves the store cache so PRs cannot evict it; a PR or tag run restores
+      # it. save-cache gates the store alone: the pnpm executable and the
+      # lockfile-verification verdict are cached either way.
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           require-lockfile: true
 
       - name: Type check
@@ -106,6 +111,7 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           require-lockfile: true
 
       - name: knip
@@ -133,12 +139,15 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           require-lockfile: true
 
       # Headless shell only: every project in playwright.config.ts and the
       # Vitest browser project runs headless, so the full headed Chromium would
-      # be dead weight. WebKit is the Vitest browser project's second engine
-      # (the stand-in for WKWebView and WebKitGTK).
+      # be dead weight. --only-shell applies to Chromium alone: WebKit (the
+      # stand-in for WKWebView and WebKitGTK) installs its regular build, which the
+      # Playwright `webkit` and `web-webkit` projects and the Vitest browser
+      # project run headless.
       #
       # The apt download can stall on a mirror, so the install runs under
       # install-with-retry.sh: up to three attempts, an attempt that prints
@@ -171,9 +180,11 @@ jobs:
       # With CI set, playwright.config.ts builds both production bundles (the
       # desktop one, and the `--mode web` one `swarmd --serve-ui` serves) and
       # serves them with `vite preview` on 4173 and 4174, not the dev servers.
-      # --shuffle randomizes spec order each run: the suite must not depend on it.
+      # Chromium and WebKit both run, each against both bundles; Firefox stays
+      # opt-in. --shuffle randomizes spec order each run: the suite must not
+      # depend on it.
       - name: Playwright
-        run: pnpm test:e2e --shuffle
+        run: pnpm test:e2e --shuffle --project=chromium --project=web --project=webkit --project=web-webkit
 
       # The *.browser.test.tsx suites in real Chromium and WebKit (vitest.config.ts,
       # project `browser`); the unit project runs in the frontend job.
@@ -378,10 +389,11 @@ jobs:
       - name: Test the updater-manifest verifier
         run: bash .github/scripts/verify-updater-manifest.test.sh
 
-      # The e2e job's browser install and the container bootstrap trust this
-      # script to end a stalled attempt, including processes in another
-      # session, and to clear the locks it left behind; stand-in commands and
-      # stub sudo and dpkg commands prove it.
+      # The e2e job's browser install, the container bootstrap and the
+      # release's GNU coreutils swap trust this script to end a stalled
+      # attempt, including processes in another session, to clean up after a
+      # signal sent to it, and to clear the locks it left behind; stand-in
+      # commands and stub sudo and dpkg commands prove it.
       - name: Test the install retry
         run: bash .github/scripts/install-with-retry.test.sh
 

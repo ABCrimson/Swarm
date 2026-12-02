@@ -54,8 +54,9 @@ export default defineConfig({
     reducedMotion: "reduce",
   },
   // `chromium` and `web` run by default. WebKit (the engine behind WKWebView
-  // and WebKitGTK) and Firefox are opt-in: `--project=webkit --project=web-webkit`,
-  // or `--project=firefox`. docs/e2e.md records what passes on each engine.
+  // and WebKitGTK) runs with `--project=webkit --project=web-webkit`, which
+  // CI's e2e job adds, and Firefox with `--project=firefox`. docs/e2e.md
+  // records what passes on each engine.
   projects: [
     {
       name: "chromium",

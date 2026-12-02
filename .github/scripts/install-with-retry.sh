@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Runs an install command that can stall on a package mirror under a bounded
 # retry, so a stalled attempt costs minutes instead of the job's timeout.
-# Two callers: the e2e job's Playwright browser install (Playwright runs
+# Three callers: the e2e job's Playwright browser install (Playwright runs
 # `sh -c "apt-get update && apt-get install ..."` itself, with no sudo as root in
-# the job container and `sudo -- sh -c ...` outside one) and the container
-# bootstrap action (.github/actions/ubuntu-container).
+# the job container and `sudo -- sh -c ...` outside one), the container
+# bootstrap action (.github/actions/ubuntu-container), and the release's Linux
+# leg, which swaps uutils for GNU coreutils (release.yml).
 #
 # Why not `timeout` and a process-group kill: `pnpm exec` starts its child in a
 # new process group, so a kill of the group `timeout` leads reaches only
@@ -146,6 +147,7 @@ declare -A tracked=()     # pid -> starttime of every process the attempt starte
 declare -A cur_pp=() cur_st=() cur_state=()
 holder_pids=() holder_files=()
 leader=0
+prev_bang=
 active=0
 log=$(mktemp)
 status=0
@@ -272,9 +274,13 @@ run_attempt() {
   rm -f "$status_file"
   why=
   echo "::group::Attempt ${attempt} of ${attempts} (stall window ${stall_window}s, $(remaining)s left): $*"
+  # The attempt is active before it is forked: a signal that lands between the
+  # fork and `leader=$!` finds the new pid in $! (on_signal).
+  prev_bang=${!-}
+  leader=0
+  active=1
   perl -e "$wrapper" -- "$subreaper_nr" "$status_file" "$@" >"$log" 2>&1 </dev/null &
   leader=$!
-  active=1
   last=$SECONDS
   local reason=
   while :; do
@@ -393,9 +399,20 @@ need_budget() {
   fi
 }
 
-# A cancelled job must not leave the attempt running.
+# A signal sent to this script (a terminal's Ctrl-C, a parent's kill) must not
+# leave the attempt running, and a second INT or TERM must not end the script
+# between the freeze and the kill, which would leave the tracked set stopped and
+# alive. So the cleanup ignores both, and the exit code is the first signal's.
+# A cancelled Actions job never signals this script: the runner signals only
+# the step's process, which in these container jobs is the `docker exec`
+# client, and it forwards no signals; removing the job container ends the
+# attempt.
 on_signal() { # on_signal <exit code>: 130 after SIGINT, 143 after SIGTERM
-  trap - INT TERM
+  trap '' INT TERM
+  # Signalled after the fork but before `leader=$!`: $! already holds the
+  # attempt's pid. Comparing it with the $! saved before the fork keeps the
+  # previous attempt's reaped, possibly recycled, pid out.
+  if ((active && leader == 0)) && [[ ${!-} != "$prev_bang" ]]; then leader=$!; fi
   if ((active)); then end_attempt; fi
   exit "$1"
 }

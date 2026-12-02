@@ -23,13 +23,14 @@ The supported webview is WebKit 18.4 or Chromium 136 class or newer. `bundle.mac
 macOS 13 and 14, but `Info.plist` can only require an OS version). `vite.config.ts` records the same
 floor.
 
-Playwright runs Chromium by default and has opt-in `webkit` and `firefox` projects
-(`default: false`); the suite passes on all three except one arrow-key focus-ring test marked `fixme` on WebKit (`e2e/settings.spec.ts`), and CI runs it with `--shuffle` so no spec depends
-on order.
+Playwright's `webkit`, `web-webkit` and `firefox` projects are `default: false`; CI's e2e job
+selects `chromium`, `web`, `webkit` and `web-webkit`, so CI runs the suite in WebKit too (one
+arrow-key focus-ring test is `fixme` there, `e2e/settings.spec.ts`), with `--shuffle` so no spec
+depends on order; Firefox runs on request.
 
 ## Consequences
 
 - macOS 13 and 14 users cannot install the app, even with a current standalone Safari.
 - A new use of a recent API is checked against WebKit before it ships; the polyfill-or-avoid list
   grows only by decision.
-- Playwright's WebKit is not WKWebView, so the opt-in project narrows the gap but does not close it.
+- Playwright's WebKit is not WKWebView, so the WebKit projects narrow the gap but does not close it.
