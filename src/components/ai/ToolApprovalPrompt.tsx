@@ -258,6 +258,7 @@ function ApprovalRow({
         >
           <ApprovalArgList review={review} />
           {/* The scroll hold's sentinels: two 1 px corners over the list's last pixel row, at its inline start and end, so they add nothing to the scroll range. */}
+          {/* They assume one CSS pixel is at least one device pixel: in WebKit, under CSS zoom 0.67 or 0.5, a sentinel stops intersecting at the scroll end and a long call is never allowed. Nothing zooms the webview today; if zoom is ever enabled, make them two device pixels tall at the smallest zoom and rerun the heredoc test under zoom in WebKit. */}
           <div ref={end} className="pointer-events-none -mt-px flex h-px justify-between">
             <div className="size-px" />
             <div className="size-px" />
