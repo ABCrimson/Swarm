@@ -98,7 +98,7 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
 
 - **One table.** `swarm_core::commands::Registry` maps each command name to an `async fn(Ctx, serde_json::Value) -> Result<Value, Value>` and a `RemotePolicy`. It holds **36** commands. Eight more, `check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands over the webview's store files (`swarm_core::commands::NATIVE_ONLY`), exist only as `#[tauri::command]` wrappers in `swarm-desktop` because they need the webview or the OS; they are not reachable through `swarmd`. That makes **44** commands on the desktop and 36 on the daemon.
 - **One macro on the desktop side.** `src-tauri/src/commands/mod.rs` declares a forwarder per command with the `commands!` macro. The name list lives once in `src-tauri/src/commands/command_list.rs`, which `commands!` and `build.rs` (the ACL manifest, see [Who Can Call What](#who-can-call-what)) both `include!`, so a command cannot exist without its permission. Contract tests compare that list with `Registry::keys()` and `NATIVE_ONLY`, so a command added on one side only fails CI.
-- **Arguments are one JSON object.** Both dispatchers normalize them first: omitted or `null` becomes `{}`, and anything other than an object (a positional array, a bare string) is rejected before any policy check or handler runs with `Invalid Arguments: Expected A JSON Object.` Field names are `camelCase`. A missing required field is reported as ``Invalid Arguments: missing field `name` ``.
+- **Arguments are one JSON object.** Both dispatchers normalize them first: omitted or `null` becomes `{}`, and anything other than an object (a positional array, a bare string) is rejected before any policy check or handler runs with `Invalid Arguments: Expected A JSON Object.` On the desktop an invoke whose body is raw bytes is refused before that as ``Invalid Arguments: "<command>" Takes A JSON Object, Not Raw Bytes.`` Field names are `camelCase`. A missing required field is reported as ``Invalid Arguments: missing field `name` ``.
 - **Errors are values, mostly strings.** A failed command rejects with the registry's error `Value`. Almost always that is a plain string, the `Display` text of `swarm_core::error::AppError` (for example ``Worker `<uuid>` Not Found``, ``Registry At Capacity (64)``, ``Session `<uuid>` Not Found``, `AI Queue Full (256 Capacity)`). Two families carry structure instead: the ship commands reject with a [`ShipError`](#ship-commands) object, and `agent_spawn` rejects with `{ workerId, message }` once its arguments parse. An unknown command is the string ``Unknown Command: "<name>".``
 - **Provenance arguments.** Commands that cause a side effect accept an optional `originWorker` (UUID of the causer) and `causeSeq` (the `seq` being reacted to). They are stamped onto the resulting event envelopes; the engine records them and never infers them. A malformed `originWorker` is rejected, never silently dropped.
 - **Nothing blocks the runtime.** Every handler that touches a PTY, git, the filesystem or SQLite runs it on Tokio's blocking pool.
@@ -210,6 +210,7 @@ Creates a new worker process with a PTY and registers it in the worker registry.
 | `IO Error: could not resolve the home directory` | `repoRoot` given with worktree isolation, no configured worktrees root, and no resolvable home directory (the default root is `~/.swarm/worktrees`) |
 | `PTY Spawn Failed: ...`         | Shell executable not found or PTY error  |
 | `Registry At Capacity (N)`      | `max_workers` workers (default 64) already exist. Checked before anything is created: no worktree, branch or shell is left behind |
+| ``Invalid UUID "<id>": ...``    | `originWorker` is not a valid UUID string. Nothing is created |
 
 **Example:**
 
@@ -264,7 +265,7 @@ Pauses a running worker by transitioning its state from `running` to `paused`. T
 
 | Error (string)                                   | Condition                       |
 |--------------------------------------------------|---------------------------------|
-| ``Invalid UUID "<id>": ...``                     | `id` is not a valid UUID string |
+| ``Invalid UUID "<id>": ...``                     | `id` or `originWorker` is not a valid UUID string |
 | ``Worker `<id>` Not Found``                      | No worker with the given ID     |
 | `IPC Error: cannot transition worker <id> from <state> to paused (expected running)` | The worker is not `running` (already paused, or its shell exited) |
 
@@ -298,7 +299,7 @@ Resumes a paused worker by transitioning its state back to `running`.
 
 | Error (string)                                   | Condition                       |
 |--------------------------------------------------|---------------------------------|
-| ``Invalid UUID "<id>": ...``                     | `id` is not a valid UUID string |
+| ``Invalid UUID "<id>": ...``                     | `id` or `originWorker` is not a valid UUID string |
 | ``Worker `<id>` Not Found``                      | No worker with the given ID     |
 | `IPC Error: cannot transition worker <id> from <state> to running (expected paused)` | The worker is not `paused` |
 
@@ -338,7 +339,7 @@ If the worker was isolated into a git worktree, also unlocks and `git worktree r
 
 | Error (string)                                   | Condition                       |
 |--------------------------------------------------|---------------------------------|
-| ``Invalid UUID "<id>": ...``                     | `id` is not a valid UUID string |
+| ``Invalid UUID "<id>": ...``                     | `id` or `originWorker` is not a valid UUID string |
 | ``Worker `<id>` Not Found``                      | No worker with the given ID     |
 
 **Example:**
