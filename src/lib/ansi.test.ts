@@ -65,6 +65,12 @@ describe("stripAnsi", () => {
     ["an OSC cancelled by CAN", "a\u001b]0;title\u0018b", "ab"],
     ["8-bit CSI, OSC, DCS and ST", "\u009b1mbold\u009d0;title\u009c \u0090q\u009cend", "bold end"],
     ["a stray ESC before a complete sequence", "\u001b\u001b[31mx", "x"],
+    [
+      "a stray ST, as a tmux passthrough leaves",
+      "a\u001bPtmux;\u001b\u001b]52;c;Zm9v\u0007\u001b\\b",
+      "ab",
+    ],
+    ["a lone ST", "a\u001b\\b", "ab"],
     ["a CSI cut short by the next escape", "\u001b[38;5\u001b[0mx", "x"],
     ["a charset designation cancelled by SUB", "a\u001b(\u001ab", "ab"],
     ["an unterminated OSC at the end", "before\u001b]8;;https://example.com/pa", "before"],

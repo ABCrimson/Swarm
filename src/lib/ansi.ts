@@ -36,7 +36,7 @@ const NF = String.raw`\u001b[ -/]+(?:[0-~]|${INTERRUPT})`;
  * string and CSI openers `P`, `X`, `[`, `]`, `^`, `_`. With nothing after it
  * that this or an earlier alternative takes, the ESC is removed alone.
  */
-const SHORT_ESCAPE = String.raw`\u001b[0-OQ-WYZ\`-~]?`;
+const SHORT_ESCAPE = String.raw`\u001b[0-OQ-WYZ\\\`-~]?`;
 
 /**
  * Every escape sequence, longest form first. Each alternative is a run of one
