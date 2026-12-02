@@ -67,6 +67,17 @@ describe("stripAnsi", () => {
     ["a DEL inside a CSI", "\u001b[3\u007f1mx", "x"],
     ["a CSI around a newline, which xterm.js runs, keeping it", "a\u001b[1\n;2mb", "a\nb"],
     ["a CSI around a BEL and an EM, keeping both", "a\u001b[3\u00071\u0019mb", "a\u0007\u0019b"],
+    ["a two-character escape around a newline, keeping it", "a\u001b\n7b", "a\nb"],
+    ["a charset designation around a newline, keeping it", "a\u001b(\nBb", "a\nb"],
+    [
+      "a charset designation around a BEL and an EM after its ESC, keeping both",
+      "a\u001b\u0007\u0019(Bb",
+      "a\u0007\u0019b",
+    ],
+    ["a DEL after an ESC and inside a charset designation", "a\u001b\u007f(\u007fBb", "ab"],
+    ["a CSI whose ESC and [ a newline separates, keeping it", "a\u001b\n[31mb", "a\nb"],
+    ["an OSC whose ESC and ] a newline separates, keeping it", "a\u001b\n]0;title\u0007b", "a\nb"],
+    ["a DCS whose ESC and P a tab separates, keeping it", "a\u001b\tP$q\u001b\\b", "a\tb"],
     ["8-bit CSI, OSC, DCS and ST", "\u009b1mbold\u009d0;title\u009c \u0090q\u009cend", "bold end"],
     ["a stray ESC before a complete sequence", "\u001b\u001b[31mx", "x"],
     [
@@ -90,7 +101,7 @@ describe("stripAnsi", () => {
     expect(stripAnsi("a\u0007b\rc\u0085d")).toBe("a\u0007b\rc\u0085d");
   });
 
-  it("strips a 1 MB unterminated sequence in linear time", () => {
+  it("strips 1 MB sequences in linear time", () => {
     const body = "a".repeat(1_000_000);
     const start = performance.now();
     expect(stripAnsi(`x\u001b]0;${body}`)).toBe("x");
@@ -98,6 +109,8 @@ describe("stripAnsi", () => {
     expect(stripAnsi(`x\u001b[${"1;".repeat(500_000)}`)).toBe("x");
     expect(stripAnsi(`x${"\u001b]".repeat(500_000)}`)).toBe("x");
     expect(stripAnsi(`${"\u001b[1".repeat(300_000)}\u001b[mx`)).toBe("x");
+    expect(stripAnsi(`x\u001b(${"\n".repeat(500_000)}`)).toBe(`x${"\n".repeat(500_000)}`);
+    expect(stripAnsi(`x${"\u001b\n".repeat(500_000)}`)).toBe(`x${"\n".repeat(500_000)}`);
     // A linear scan takes milliseconds; a quadratic one takes minutes.
     expect(performance.now() - start).toBeLessThan(500);
   });
