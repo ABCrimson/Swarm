@@ -4574,6 +4574,8 @@ dependencies = [
  "axum",
  "futures-util",
  "getrandom 0.4.3",
+ "hyper",
+ "hyper-util",
  "parking_lot 0.13.0",
  "serde",
  "serde_json",

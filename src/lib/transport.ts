@@ -163,9 +163,10 @@ export const RPC_DEADLINE_MARGIN_MS = 30_000;
  *   `index_blob_sizes`' `ls-files --stage` and `cat-file --batch-check`;
  *   then `commit_diff_stat`'s `show --numstat`; all `SCAN_TIMEOUT`), 3
  *   mutations (the `restore --staged`, `add` and `commit` `mutate` calls;
- *   `MUTATE_TIMEOUT` each) and 2 reads (`repo::locate` in
- *   `guard_not_primary_checkout`, then `repo::head_sha`; `READ_TIMEOUT`
- *   each) = 7 × 60 s + 3 × 600 s + 2 × 15 s, plus the margin. The
+ *   `MUTATE_TIMEOUT` each) and 3 reads (`repo::locate` in
+ *   `guard_not_primary_checkout`, `resolve_live_branch`'s `symbolic-ref`,
+ *   then `repo::head_sha`; `READ_TIMEOUT` each) = 7 × 60 s + 3 × 600 s +
+ *   3 × 15 s, plus the margin. The
  *   first partition measures index blobs (2 scans) only for "staged" mode
  *   and `add` runs only for "all", so no single mode runs every call; the
  *   deadline takes the union because it does not see the mode.
@@ -202,7 +203,7 @@ export function rpcDeadlineMs(cmd: string): number {
       return (
         7 * GIT_SCAN_BUDGET_MS +
         3 * GIT_MUTATE_BUDGET_MS +
-        2 * GIT_READ_BUDGET_MS +
+        3 * GIT_READ_BUDGET_MS +
         RPC_DEADLINE_MARGIN_MS
       );
     case "git_push":

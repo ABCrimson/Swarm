@@ -6,9 +6,11 @@
 //! event stream over an authenticated WebSocket (see [`swarmd::ws`]).
 //! `swarmd --help` lists the options; [`swarmd::cli`] parses them.
 //!
-//! Startup order matters. The shutdown signal handlers are installed before
-//! any of it, and steps 1-4 (argument checks and blocking file work) run on
-//! the main thread before the async runtime serves anything:
+//! Startup order matters. On Unix the soft open-file limit is raised first
+//! (see `ensure_open_file_limit`), the shutdown signal handlers are
+//! installed before the rest, and steps 1-4 (argument checks and blocking
+//! file work) run on the main thread before the async runtime serves
+//! anything:
 //!
 //! 1. The exposure gate: a concrete `--bind` address that no connection
 //!    could be served on (a private-LAN address without
@@ -16,7 +18,8 @@
 //!    file is touched (see [`swarmd::exposure`]). A wildcard bind is judged
 //!    per connection.
 //! 2. The data directory is created (or tightened) to mode `0700` on Unix:
-//!    it holds the Anthropic API key, the event log and the token.
+//!    it holds the Anthropic API key, the event log and the token. On
+//!    Windows it keeps the ACL it inherits (see `restrict_dir`).
 //! 3. The non-loopback gate: `--bind` to a non-loopback address is refused
 //!    unless a valid token file already exists, and this check runs BEFORE
 //!    anything could mint one (see [`swarmd::auth`]).
@@ -148,6 +151,8 @@ fn main() -> ExitCode {
 /// [`serve`] on a multi-threaded async runtime, so no blocking file or
 /// process work (`icacls.exe` on Windows) runs on a runtime worker.
 fn run(args: ServeArgs) -> Result<(), Fatal> {
+    #[cfg(unix)]
+    ensure_open_file_limit(&Limits::default());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -162,6 +167,51 @@ fn run(args: ServeArgs) -> Result<(), Fatal> {
     };
     let startup = prepare(&args)?;
     runtime.block_on(serve(args, startup, signals))
+}
+
+/// The soft open-file limit `swarmd` raises itself to on Unix: macOS gives
+/// a shell 256, below the client sockets `limits` allow, and the launchd
+/// agent's `SoftResourceLimits` covers only a daemon it starts. It is
+/// `FD_SETSIZE`, which covers those sockets plus [`OPEN_FILE_HEADROOM`]
+/// (816 at the defaults), because every child (agent CLIs, git, hooks, the
+/// shells in terminal panes) inherits it: a child that uses `select()` then
+/// never sees a descriptor past 1023. That holds only when `swarmd` set the
+/// limit: a soft limit already higher is kept, and the children inherit it
+/// as it is. On Linux, whose default soft limit is already 1024, the raise
+/// does nothing.
+#[cfg(unix)]
+const OPEN_FILE_TARGET: u64 = 1024;
+
+/// Descriptors kept for worker pipes, git, the event log and replay
+/// readers beyond the client sockets `limits` allow. A fixed allowance: it
+/// does not grow with the worker cap, which the runtime reads from the
+/// config only after this check and which can be raised to 256 while the
+/// daemon runs, and each worker holds about three descriptors (a piped
+/// agent CLI's stdin, stdout and stderr). A daemon running many workers
+/// under full connection load needs a higher `ulimit -n`, which it keeps.
+#[cfg(unix)]
+const OPEN_FILE_HEADROOM: usize = 256;
+
+/// Raises the soft open-file limit to [`OPEN_FILE_TARGET`] (as far as the
+/// hard limit allows) and warns when it is still below the client sockets
+/// `limits` allow plus [`OPEN_FILE_HEADROOM`]: past it, `accept` and every
+/// worker, git and log open fail with "Too many open files".
+#[cfg(unix)]
+fn ensure_open_file_limit(limits: &Limits) {
+    let needed = limits.max_open_connections
+        + limits.max_connections
+        + limits.max_pending_handshakes
+        + OPEN_FILE_HEADROOM;
+    let needed = u64::try_from(needed).unwrap_or(u64::MAX);
+    match swarm_core::runtime::raise_open_file_limit(OPEN_FILE_TARGET) {
+        Ok(Some(soft)) if soft < needed => tracing::warn!(
+            soft,
+            needed,
+            "the soft open-file limit is below what the connection limits need; raise it (ulimit -n)"
+        ),
+        Ok(_) => {}
+        Err(error) => tracing::warn!(%error, needed, "failed to raise the soft open-file limit"),
+    }
 }
 
 /// A startup or runtime failure: the message printed to stderr and the
@@ -445,7 +495,8 @@ fn open_log_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Creates the data directory (and missing parents) private to the owner.
+/// Creates the data directory (and missing parents): mode `0700` on Unix,
+/// the inherited ACL on Windows.
 fn create_private_dir(dir: &Path) -> io::Result<()> {
     cfg_select! {
         unix => {
@@ -459,15 +510,17 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Tightens an existing data directory to mode `0700`. On Windows the
-/// default directory lives under the user's profile, which is already
-/// private to them; the token file gets its own owner-only ACL.
+/// Tightens an existing data directory to mode `0700` on Unix. On Windows it
+/// does nothing and never fails: the directory keeps the ACL it inherits.
+/// The default under `%APPDATA%` is private to the user; a `--data-dir`
+/// elsewhere is neither restricted nor checked. Only the token file gets an
+/// owner-only ACL there.
 fn restrict_dir(
     #[cfg_attr(
         not(unix),
         expect(
             unused_variables,
-            reason = "the directory is already private under the user profile on Windows"
+            reason = "Windows leaves the data directory's inherited ACL as it is: private for the default under %APPDATA%, unchecked for a custom --data-dir"
         )
     )]
     dir: &Path,

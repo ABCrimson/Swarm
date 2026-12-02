@@ -15,6 +15,7 @@
 //! level (not just "no caller passes --force today").
 
 use std::path::Path;
+use std::time::Duration;
 
 use super::cli::{self, CREATE_TIMEOUT, READ_TIMEOUT, REMOVE_TIMEOUT, args_in};
 use super::repo;
@@ -74,11 +75,17 @@ fn branch_delete_args(repo_root: &Path, branch: &str) -> Vec<String> {
 ///
 /// `git worktree add -b` creates `branch` before it validates the
 /// target directory, so a refused add (an occupied, non-empty target)
-/// can leave the branch behind. When git refuses the add (a non-zero exit;
-/// a timeout returns [`AppError::GitTimeout`] without a rollback), a
-/// `branch` that did not exist before the call and still points at
-/// `base_sha` is deleted with `git branch -d` (never `-D`); a branch that
-/// already existed, or one that moved, is left alone.
+/// can leave the branch behind. When git refuses the add (a non-zero
+/// exit), a `branch` that did not exist before the call and still points
+/// at `base_sha` is deleted with `git branch -d` (never `-D`); a branch
+/// that already existed, or one that moved, is left alone.
+///
+/// A checkout that exceeds [`CREATE_TIMEOUT`] is killed mid-way, which
+/// can leave the branch, a half-written directory and a worktree entry
+/// that git locked `initializing` for the checkout and never unlocked
+/// (`git worktree prune`, the startup sweep included, keeps a locked
+/// entry). The timeout is rolled back the same way, plus the entry and
+/// the directory the add created (see `clean_up_killed_add`).
 ///
 /// # Errors
 ///
@@ -87,12 +94,25 @@ fn branch_delete_args(repo_root: &Path, branch: &str) -> Vec<String> {
 ///   The message is git's refusal; a failed branch rollback is appended
 ///   to it.
 /// * [`AppError::GitTimeout`] — the checkout exceeded
-///   [`CREATE_TIMEOUT`].
+///   [`CREATE_TIMEOUT`] and was rolled back; each rollback step that
+///   failed is logged with `tracing::warn!` (see `timed_out_add`).
 pub fn add(
     repo_root: &Path,
     worktree_path: &Path,
     branch: &str,
     base_sha: &str,
+) -> Result<(), AppError> {
+    add_within(repo_root, worktree_path, branch, base_sha, CREATE_TIMEOUT)
+}
+
+/// [`add`] with the checkout budget as a parameter, so a test can reach
+/// the timeout path without a two-minute checkout.
+fn add_within(
+    repo_root: &Path,
+    worktree_path: &Path,
+    branch: &str,
+    base_sha: &str,
+    budget: Duration,
 ) -> Result<(), AppError> {
     if let Some(parent) = worktree_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
@@ -103,11 +123,28 @@ pub fn add(
         })?;
     }
     let branch_ref = format!("refs/heads/{branch}");
-    let branch_existed = repo::rev_parse(repo_root, &branch_ref).is_ok();
-    let output = cli::run(
+    let preexisting = Preexisting {
+        branch: repo::rev_parse(repo_root, &branch_ref).is_ok(),
+        path: worktree_path.exists(),
+    };
+    let output = match cli::run(
         &add_args(repo_root, worktree_path, branch, base_sha),
-        CREATE_TIMEOUT,
-    )?;
+        budget,
+    ) {
+        Ok(output) => output,
+        Err(AppError::GitTimeout { command, timeout }) => {
+            let failures =
+                clean_up_killed_add(repo_root, worktree_path, branch, base_sha, preexisting);
+            return Err(timed_out_add(
+                command,
+                timeout,
+                branch,
+                worktree_path,
+                &failures,
+            ));
+        }
+        Err(e) => return Err(e),
+    };
     if output.success() {
         return Ok(());
     }
@@ -116,13 +153,107 @@ pub fn add(
         worktree_path.display(),
         output.stderr.trim()
     );
-    if !branch_existed
+    if !preexisting.branch
         && repo::rev_parse(repo_root, &branch_ref).is_ok_and(|tip| tip == base_sha)
         && let Err(e) = delete_branch(repo_root, branch)
     {
         message = format!("{message}; rollback of branch `{branch}` failed: {e}");
     }
     Err(AppError::Git(message))
+}
+
+/// The error a timed-out [`add`] returns once [`clean_up_killed_add`]
+/// has run: the timeout itself, whatever the cleanup reported. Each
+/// cleanup step that failed is logged rather than folded into an
+/// [`AppError::Git`], because `RepoLocks::run_serialized` reruns an op
+/// whose `Git` message reads as lock contention: a `git branch -d` that
+/// met a held ref lock ("cannot lock ref") would rerun the whole add, and
+/// the rerun's "branch already exists" would replace the timeout.
+fn timed_out_add(
+    command: String,
+    timeout: Duration,
+    branch: &str,
+    worktree_path: &Path,
+    failures: &[String],
+) -> AppError {
+    for failure in failures {
+        tracing::warn!(
+            branch,
+            path = %worktree_path.display(),
+            %failure,
+            "cleanup after a timed-out worktree add failed"
+        );
+    }
+    AppError::GitTimeout { command, timeout }
+}
+
+/// What existed before an [`add`] ran, so its cleanup never removes
+/// anything the add did not create.
+#[derive(Debug, Clone, Copy)]
+struct Preexisting {
+    /// The branch `refs/heads/<branch>` already existed.
+    branch: bool,
+    /// The worktree directory already existed.
+    path: bool,
+}
+
+/// Undoes what a timed-out `git worktree add` may have left: the
+/// worktree entry, its directory and its branch. Returns one message per
+/// step that failed, empty when the repository is clean again.
+///
+/// git locks an entry `initializing` for the whole checkout and a killed
+/// add never unlocks it; `git worktree prune` keeps a locked entry, and
+/// `git branch -d` refuses a branch a registered worktree uses. So the
+/// steps run in this order:
+///
+/// 1. `git worktree unlock`, which finds the entry by path even when the
+///    directory is gone. "Is not a working tree" (git's own signal
+///    handler already removed the entry, as on Unix) and "is not locked"
+///    mean there is nothing to unlock.
+/// 2. The directory, when the add created it.
+/// 3. `git worktree prune`, which drops the entry now that it is
+///    unlocked and its directory is gone.
+/// 4. The branch, when the add created it and it still points at
+///    `base_sha`, with `git branch -d` (never `-D`).
+fn clean_up_killed_add(
+    repo_root: &Path,
+    worktree_path: &Path,
+    branch: &str,
+    base_sha: &str,
+    preexisting: Preexisting,
+) -> Vec<String> {
+    let mut failures = Vec::new();
+    match cli::run(&unlock_args(repo_root, worktree_path), READ_TIMEOUT) {
+        Ok(output) if output.success() || is_nothing_to_unlock(output.raw_stderr()) => {}
+        Ok(output) => failures.push(format!(
+            "git worktree unlock failed: {}",
+            output.stderr.trim()
+        )),
+        Err(e) => failures.push(format!("git worktree unlock failed: {e}")),
+    }
+    if !preexisting.path
+        && let Err(e) = std::fs::remove_dir_all(worktree_path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        failures.push(format!("removing {} failed: {e}", worktree_path.display()));
+    }
+    if let Err(e) = prune(repo_root) {
+        failures.push(e.to_string());
+    }
+    let branch_ref = format!("refs/heads/{branch}");
+    if !preexisting.branch
+        && repo::rev_parse(repo_root, &branch_ref).is_ok_and(|tip| tip == base_sha)
+        && let Err(e) = delete_branch(repo_root, branch)
+    {
+        failures.push(e.to_string());
+    }
+    failures
+}
+
+/// Whether a failed `git worktree unlock` says there was nothing to
+/// unlock: no entry at that path, or an entry that is not locked.
+fn is_nothing_to_unlock(stderr: &str) -> bool {
+    stderr.contains("is not a working tree") || stderr.contains("is not locked")
 }
 
 /// Locks `worktree_path` so `git worktree prune` (and a casual `git
@@ -511,6 +642,143 @@ mod tests {
             crate::git::repo::rev_parse(repo.root(), "refs/heads/swarm/preexisting-test").unwrap(),
             head
         );
+    }
+
+    /// Whether git still registers the worktree whose admin entry is
+    /// `.git/worktrees/<name>` (the worktree directory's base name). The
+    /// entry is checked instead of `git worktree list`'s paths, which Git
+    /// for Windows prints with forward slashes and macOS git as the
+    /// realpath (`/private/var/...`), so no `Path` would ever match them.
+    fn is_registered(repo: &TempRepo, name: &str) -> bool {
+        repo.root()
+            .join(".git")
+            .join("worktrees")
+            .join(name)
+            .exists()
+    }
+
+    /// A checkout that outlives its budget (a smudge filter that never
+    /// returns stands in for a huge tree or a slow LFS fetch) is killed
+    /// mid-way. `add` returns the timeout and leaves no branch, no
+    /// directory and no registered worktree, so the same spawn can run
+    /// again.
+    #[test]
+    fn test_add_that_times_out_leaves_no_branch_directory_or_entry() {
+        let repo = TempRepo::new("wt-timeout");
+        repo.write(".gitattributes", "slow.txt filter=slow\n");
+        repo.write("slow.txt", "slow\n");
+        repo.git(&["add", ".gitattributes", "slow.txt"]);
+        repo.git(&["commit", "-m", "slow checkout"]);
+        repo.git(&["config", "filter.slow.smudge", "sleep 60"]);
+        let head = crate::git::repo::head_sha(repo.root()).unwrap();
+        let worktree = repo.base().join("worktrees").join("w-timeout");
+        let budget = std::time::Duration::from_secs(2);
+
+        let result = add_within(repo.root(), &worktree, "swarm/timeout-test", &head, budget);
+        assert_matches!(result, Err(AppError::GitTimeout { .. }), "{result:?}");
+        assert!(
+            crate::git::repo::rev_parse(repo.root(), "refs/heads/swarm/timeout-test").is_err(),
+            "the branch the killed add created is gone"
+        );
+        assert!(!worktree.exists(), "the half checkout is gone");
+        assert!(
+            !is_registered(&repo, "w-timeout"),
+            "no worktree entry is left"
+        );
+
+        repo.git(&["config", "--unset", "filter.slow.smudge"]);
+        add(repo.root(), &worktree, "swarm/timeout-test", &head).unwrap();
+        assert!(worktree.join("slow.txt").exists());
+    }
+
+    /// The state a killed add leaves where git gets no chance to clean up
+    /// (Windows `taskkill /F`): the entry still locked `initializing`, its
+    /// directory gone or half written, the branch made. `prune` alone
+    /// keeps a locked entry and `branch -d` refuses a branch a worktree
+    /// uses, so the cleanup unlocks first.
+    #[test]
+    fn test_clean_up_killed_add_unlocks_prunes_and_deletes_the_branch() {
+        let repo = TempRepo::new("wt-killed-add");
+        let head = crate::git::repo::head_sha(repo.root()).unwrap();
+        let worktree = repo.add_worktree("w-killed", "swarm/killed-test");
+        std::fs::write(
+            repo.root()
+                .join(".git")
+                .join("worktrees")
+                .join("w-killed")
+                .join("locked"),
+            "initializing",
+        )
+        .unwrap();
+        std::fs::remove_file(worktree.join("README.md")).unwrap();
+        assert!(is_registered(&repo, "w-killed"));
+
+        let failures = clean_up_killed_add(
+            repo.root(),
+            &worktree,
+            "swarm/killed-test",
+            &head,
+            Preexisting {
+                branch: false,
+                path: false,
+            },
+        );
+        assert_eq!(failures, Vec::<String>::new());
+        assert!(!worktree.exists());
+        assert!(!is_registered(&repo, "w-killed"));
+        assert!(crate::git::repo::rev_parse(repo.root(), "refs/heads/swarm/killed-test").is_err());
+    }
+
+    /// A directory that existed before the add is never the cleanup's to
+    /// delete, so its entry survives `prune` and the branch stays in use:
+    /// the cleanup says what it could not undo instead of claiming success.
+    #[test]
+    fn test_clean_up_killed_add_reports_what_it_could_not_undo() {
+        let repo = TempRepo::new("wt-killed-kept");
+        let head = crate::git::repo::head_sha(repo.root()).unwrap();
+        let worktree = repo.add_worktree("w-kept", "swarm/kept-test");
+
+        let failures = clean_up_killed_add(
+            repo.root(),
+            &worktree,
+            "swarm/kept-test",
+            &head,
+            Preexisting {
+                branch: false,
+                path: true,
+            },
+        );
+        assert!(worktree.exists(), "a pre-existing directory is kept");
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            failures[0].contains("swarm/kept-test"),
+            "the failure names the branch: {failures:?}"
+        );
+    }
+
+    /// A timed-out add whose cleanup failed on a held ref lock still
+    /// reports the timeout, and `RepoLocks::run_serialized` does not
+    /// rerun the add: a cleanup failure is logged, never folded into an
+    /// [`AppError::Git`] that reads as lock contention.
+    #[test]
+    fn test_timed_out_add_with_a_failed_cleanup_is_the_timeout_and_is_not_retried() {
+        let locks = crate::git::RepoLocks::new();
+        let mut attempts = 0_u32;
+
+        let result = locks.run_serialized(Path::new("/tmp/timed-out-add-repo"), || {
+            attempts += 1;
+            Err::<(), _>(timed_out_add(
+                "worktree".to_owned(),
+                CREATE_TIMEOUT,
+                "swarm/timed-out-test",
+                Path::new("/tmp/timed-out-add-repo/w-test"),
+                &["git branch -d failed: error: cannot lock ref 'refs/heads/swarm/timed-out-test'"
+                    .to_owned()],
+            ))
+        });
+
+        assert_matches!(result, Err(AppError::GitTimeout { .. }), "{result:?}");
+        assert_eq!(attempts, 1, "the timed-out add is not rerun");
     }
 
     #[test]

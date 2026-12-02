@@ -46,7 +46,7 @@ pub struct SkippedFile {
 /// `true` when `rel_path`'s basename is `settings.json` and some
 /// component of its path is literally `.claude` — the worktree root's
 /// `.claude/settings.json` and any nested one. A pure path-shape check;
-/// see [`deny_reason`] for why the shape alone never denies a path.
+/// see [`name_deny_reason`] for why the shape alone never denies a path.
 fn is_claude_settings_json(rel_path: &str) -> bool {
     let path = Path::new(rel_path);
     path.file_name().and_then(|n| n.to_str()) == Some("settings.json")
@@ -56,11 +56,19 @@ fn is_claude_settings_json(rel_path: &str) -> bool {
 /// Why `rel_path` must be kept out of a commit by name alone, or `None`
 /// to allow it:
 ///
-/// - a credential-shaped name — a basename (case-insensitive) starting
-///   with `.env` or an SSH key name (`id_rsa`, `id_ed25519`, `id_ecdsa`,
-///   `id_dsa`) or ending in `.pem`, `.key`, `.p12` or `.pfx`, or `secret`
-///   anywhere in the full relative path (so `config/secrets/api.yaml`
-///   is caught although its basename looks innocuous);
+/// - a credential-shaped name, matched case-insensitively — a basename
+///   starting with `.env` or an SSH key name (`id_rsa`, `id_ed25519`,
+///   `id_ecdsa`, `id_dsa`); ending in `.pem`, `.key`, `.p12`, `.pfx`,
+///   `.jks`, `.keystore` or `.kdbx`; exactly `.netrc`, `_netrc`,
+///   `.git-credentials` or `.pgpass`; containing `.tfstate` (Terraform
+///   state and its `.backup`); a `credentials` or `credentials.toml`
+///   directly under a `.cargo` directory; or `secret` anywhere in the
+///   full relative path (so `config/secrets/api.yaml` is caught although
+///   its basename looks innocuous). A heuristic: a file it misses ships,
+///   and a file it catches wrongly is listed as skipped for the user to
+///   commit by hand. A name alone cannot tell an `.npmrc` or `.pypirc`
+///   holding a token from one holding only registry settings, so those
+///   are not on it;
 /// - an **untracked** `.claude/settings.json` (`is_untracked`, from a
 ///   `?` status entry).
 ///
@@ -83,21 +91,36 @@ fn name_deny_reason(rel_path: &str, is_untracked: bool) -> Option<String> {
         return Some("Skipped — SWARM Configuration File".to_owned());
     }
 
-    let basename = Path::new(rel_path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(rel_path)
-        .to_ascii_lowercase();
+    let path = rel_path.to_ascii_lowercase();
+    let mut components = path.rsplit('/');
+    let basename = components.next().unwrap_or_default();
+    let parent = components.next();
     let looks_like_credential = basename.starts_with(".env")
-        || [".pem", ".key", ".p12", ".pfx"]
-            .iter()
-            .any(|&suffix| basename.ends_with(suffix))
-        || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"]
+        || CREDENTIAL_PREFIXES
             .iter()
             .any(|&prefix| basename.starts_with(prefix))
-        || rel_path.to_ascii_lowercase().contains("secret");
+        || CREDENTIAL_SUFFIXES
+            .iter()
+            .any(|&suffix| basename.ends_with(suffix))
+        || CREDENTIAL_NAMES.contains(&basename)
+        || basename.contains(".tfstate")
+        || (parent == Some(".cargo") && matches!(basename, "credentials" | "credentials.toml"))
+        || path.contains("secret");
     looks_like_credential.then(|| "Skipped — Looks Like A Credential".to_owned())
 }
+
+/// Basename prefixes of SSH private (and public) key files.
+const CREDENTIAL_PREFIXES: [&str; 4] = ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"];
+
+/// Basename suffixes of key, certificate and password stores: PEM keys
+/// and certificates, PKCS #12 bundles, Java keystores and KeePass
+/// databases.
+const CREDENTIAL_SUFFIXES: [&str; 7] =
+    [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx"];
+
+/// Exact basenames of credential files: `.netrc` (`_netrc` on Windows),
+/// git's credential store and the PostgreSQL password file.
+const CREDENTIAL_NAMES: [&str; 4] = [".netrc", "_netrc", ".git-credentials", ".pgpass"];
 
 /// Sizes in bytes of the stage-0 index blobs of `paths`, from two
 /// plumbing calls through the single git runner: `git ls-files --stage
@@ -286,6 +309,18 @@ mod tests {
             "cert.p12",
             "MY_SECRET.txt",
             "config/secrets/api.yaml",
+            ".netrc",
+            "_netrc",
+            "home/.NETRC",
+            ".git-credentials",
+            ".pgpass",
+            "release.jks",
+            "android/app/upload.keystore",
+            "vault.KDBX",
+            "terraform.tfstate",
+            "infra/terraform.tfstate.backup",
+            ".cargo/credentials",
+            "ci/.cargo/credentials.toml",
         ] {
             assert_eq!(
                 name_deny_reason(name, false).as_deref(),
@@ -293,7 +328,16 @@ mod tests {
                 "expected {name} to be denied"
             );
         }
-        for name in ["README.md", "src/main.rs", "package.json", "environment.ts"] {
+        for name in [
+            "README.md",
+            "src/main.rs",
+            "package.json",
+            "environment.ts",
+            ".cargo/config.toml",
+            "credentials.json",
+            "docs/netrc.md",
+            "keystore/README.md",
+        ] {
             assert!(
                 name_deny_reason(name, false).is_none(),
                 "expected {name} to survive the deny list"

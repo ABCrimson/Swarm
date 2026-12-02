@@ -29,8 +29,9 @@ hold because the code cannot express the unsafe thing:
   `blockers`. `stage_and_commit` and `push` do not trust that anyone read `canShip`: each runs
   `guard_not_primary_checkout` before touching anything, so a stale preflight or a caller that skips
   preflight can never mutate the repo's primary checkout.
-- **A deny list is enforced, not narrated.** A credential-shaped name (basename starting `.env` or
-  `id_rsa`, ending `.pem` or `.key`, or `secret` anywhere in the path), a file over 5 MiB, or an
+- **A deny list is enforced, not narrated.** A credential-shaped name (a case-insensitive heuristic over
+  key, keystore and credential-file names, listed in the API reference under `SkippedFile`, or
+  `secret` anywhere in the path), a file over 5 MiB, or an
   untracked `.claude/settings.json` never reaches a commit SWARM makes. The size limit is measured on
   the bytes the commit would contain: the index blob in `staged` mode, the working-tree file `all`
   mode is about to stage, and the index blob again in the final pre-commit check in both modes. In

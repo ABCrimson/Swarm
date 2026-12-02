@@ -245,6 +245,9 @@ fn preview_diff_stat(
         },
     ];
     args.extend(NUMSTAT_ARGS);
+    // `--` ends the revisions: without it a file named `HEAD` at the
+    // worktree root makes `HEAD` ambiguous and git exits 128.
+    args.push("--");
     let mut stat = if counted.is_empty() {
         DiffStat::default()
     } else {

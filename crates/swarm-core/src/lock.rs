@@ -28,21 +28,21 @@
 //! - `daemon.lock.json` — informational only (pid, which shell, bind
 //!   address if any, start time), overwritten after every successful
 //!   acquire. A losing contender reads it (best-effort — a missing or
-//!   unreadable info file still yields an honest "already running,
-//!   details unknown" message rather than failing to report at all) to
-//!   build the "SWARM Is Already Running" message. Its content can go
-//!   stale between a crash and the next successful acquire; that is
-//!   expected and harmless, since it is never consulted to decide
-//!   whether the lock is held — only to describe who holds it.
+//!   unreadable info file yields "SWARM Is Already Running (Holder
+//!   Details Unavailable)" rather than a made-up pid or failing to
+//!   report at all) to build the "SWARM Is Already Running" message. Its
+//!   content can go stale between a crash and the next successful
+//!   acquire; that is expected and harmless, since it is never consulted
+//!   to decide whether the lock is held — only to describe who holds it.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-const LOCK_FILE: &str = "daemon.lock";
-const INFO_FILE: &str = "daemon.lock.json";
+pub(crate) const LOCK_FILE: &str = "daemon.lock";
+pub(crate) const INFO_FILE: &str = "daemon.lock.json";
 
 /// Informational snapshot of who holds (or last held) the lock.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,37 +58,36 @@ pub struct LockInfo {
     pub started_at: i64,
 }
 
-impl Default for LockInfo {
-    fn default() -> Self {
-        Self {
-            pid: 0,
-            shell: "unknown".to_string(),
-            bind: None,
-            started_at: 0,
-        }
-    }
-}
-
 /// Failure to acquire the single-instance lock. Its `Display` is the
 /// Title Case message a shell shows the user.
 #[derive(Debug, thiserror::Error)]
 pub enum LockError {
     /// Another process already holds the lock. Carries the
-    /// best-effort [`LockInfo`] describing it (pid `0`/`shell:
-    /// "unknown"` when the info file itself couldn't be read — the lock
-    /// contention is still real even when the description isn't).
-    #[error("{}", already_running_message(.0))]
-    AlreadyRunning(LockInfo),
+    /// best-effort [`LockInfo`] describing it, `None` when the info file
+    /// is missing or unreadable — the lock contention is still real even
+    /// when the description is not available.
+    #[error("{}", already_running_message(.0.as_ref()))]
+    AlreadyRunning(Option<LockInfo>),
     /// Any other I/O failure acquiring the lock (permission denied on
     /// the data dir, disk full, etc.) — distinct from contention.
-    #[error("Failed To Acquire The SWARM Instance Lock: {0}")]
-    Io(#[from] io::Error),
+    #[error("Failed To Acquire The SWARM Instance Lock At {}: {source}", path.display())]
+    Io {
+        /// The data directory or lock file the failing call touched.
+        path: PathBuf,
+        /// The underlying I/O error.
+        #[source]
+        source: io::Error,
+    },
 }
 
 /// "SWARM Is Already Running (<shell>, Pid <pid>)", plus where to
 /// connect when the holder is a daemon. Naming the shell tells the reader
-/// what to do next: close a desktop window or stop a daemon.
-fn already_running_message(info: &LockInfo) -> String {
+/// what to do next: close a desktop window or stop a daemon. Without a
+/// readable info file it says "Holder Details Unavailable" instead.
+fn already_running_message(info: Option<&LockInfo>) -> String {
+    let Some(info) = info else {
+        return "SWARM Is Already Running (Holder Details Unavailable)".to_string();
+    };
     let connect = info
         .bind
         .as_ref()
@@ -122,11 +121,10 @@ pub struct SingleInstanceLock {
     file: File,
 }
 
-fn read_info(info_path: &Path) -> LockInfo {
+fn read_info(info_path: &Path) -> Option<LockInfo> {
     std::fs::read_to_string(info_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
 }
 
 fn write_info(info_path: &Path, info: &LockInfo) -> io::Result<()> {
@@ -156,11 +154,18 @@ fn try_lock(lock_path: &Path, info_path: &Path) -> Result<File, LockError> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(lock_path)?;
+        .open(lock_path)
+        .map_err(|source| LockError::Io {
+            path: lock_path.to_path_buf(),
+            source,
+        })?;
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(LockError::AlreadyRunning(read_info(info_path))),
-        Err(TryLockError::Error(e)) => Err(LockError::Io(e)),
+        Err(TryLockError::Error(source)) => Err(LockError::Io {
+            path: lock_path.to_path_buf(),
+            source,
+        }),
     }
 }
 
@@ -178,7 +183,10 @@ impl SingleInstanceLock {
     /// the lock; [`LockError::Io`] for any other failure (e.g. the data
     /// directory cannot be created).
     pub fn acquire(data_dir: &Path, shell: &str, bind: Option<String>) -> Result<Self, LockError> {
-        std::fs::create_dir_all(data_dir)?;
+        std::fs::create_dir_all(data_dir).map_err(|source| LockError::Io {
+            path: data_dir.to_path_buf(),
+            source,
+        })?;
         let lock_path = data_dir.join(LOCK_FILE);
         let info_path = data_dir.join(INFO_FILE);
 
@@ -258,7 +266,7 @@ mod tests {
         let second =
             SingleInstanceLock::acquire(&dir, "swarmd", Some("127.0.0.1:8787".to_string()));
         match second {
-            Err(LockError::AlreadyRunning(info)) => {
+            Err(LockError::AlreadyRunning(Some(info))) => {
                 assert_eq!(info.pid, std::process::id());
                 assert_eq!(info.shell, "swarm-desktop");
             }
@@ -328,7 +336,7 @@ mod tests {
         let _cleanup = remove_on_drop(dir.clone());
 
         let _lock = SingleInstanceLock::acquire(&dir, "swarmd", None).unwrap();
-        let info = read_info(&dir.join(INFO_FILE));
+        let info = read_info(&dir.join(INFO_FILE)).unwrap();
         assert_eq!(
             (info.pid, info.shell.as_str()),
             (std::process::id(), "swarmd")
@@ -343,7 +351,7 @@ mod tests {
             bind: Some("http://127.0.0.1:8787".to_string()),
             started_at: 0,
         };
-        let msg = LockError::AlreadyRunning(info).to_string();
+        let msg = LockError::AlreadyRunning(Some(info)).to_string();
         assert!(msg.contains("SWARM Is Already Running"));
         assert!(msg.contains("4242"));
         assert!(msg.contains("http://127.0.0.1:8787"));
@@ -354,22 +362,63 @@ mod tests {
     /// daemon.
     #[test]
     fn test_already_running_message_names_the_holding_shell() {
-        let swarmd_msg = LockError::AlreadyRunning(LockInfo {
+        let swarmd_msg = LockError::AlreadyRunning(Some(LockInfo {
             pid: 1,
             shell: "swarmd".to_string(),
             bind: None,
             started_at: 0,
-        })
+        }))
         .to_string();
         assert!(swarmd_msg.contains("swarmd"));
 
-        let desktop_msg = LockError::AlreadyRunning(LockInfo {
+        let desktop_msg = LockError::AlreadyRunning(Some(LockInfo {
             pid: 2,
             shell: "swarm-desktop".to_string(),
             bind: None,
             started_at: 0,
-        })
+        }))
         .to_string();
         assert!(desktop_msg.contains("SWARM Desktop"));
+    }
+
+    /// Holds the OS lock, sets the info file to `info` (`None`: no file
+    /// at all) and returns what a losing contender is told.
+    fn contender_message(info: Option<&str>) -> String {
+        let dir = std::env::temp_dir().join(format!("swarm-lock-test-{}", uuid::Uuid::new_v4()));
+        let _cleanup = remove_on_drop(dir.clone());
+        let _first = SingleInstanceLock::acquire(&dir, "swarmd", None).unwrap();
+        let info_path = dir.join(INFO_FILE);
+        match info {
+            Some(text) => std::fs::write(&info_path, text).unwrap(),
+            None => std::fs::remove_file(&info_path).unwrap(),
+        }
+        SingleInstanceLock::acquire(&dir, "swarmd", None)
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn test_missing_info_file_reports_unavailable_details_not_a_placeholder_pid() {
+        let msg = contender_message(None);
+        assert_eq!(msg, "SWARM Is Already Running (Holder Details Unavailable)");
+    }
+
+    #[test]
+    fn test_unparseable_info_file_reports_unavailable_details_not_a_placeholder_pid() {
+        let msg = contender_message(Some("{ not json"));
+        assert_eq!(msg, "SWARM Is Already Running (Holder Details Unavailable)");
+        assert!(!msg.contains("Pid 0"));
+    }
+
+    #[test]
+    fn test_io_error_names_the_path_it_failed_on() {
+        let dir = std::env::temp_dir().join(format!("swarm-lock-test-{}", uuid::Uuid::new_v4()));
+        let _cleanup = DropGuard::new(dir.clone(), |dir| {
+            let _ = std::fs::remove_file(dir);
+        });
+        std::fs::write(&dir, "a file, not a directory").unwrap();
+        let error = SingleInstanceLock::acquire(&dir, "swarmd", None).unwrap_err();
+        assert!(matches!(&error, LockError::Io { path, .. } if *path == dir));
+        assert!(error.to_string().contains(&dir.display().to_string()));
     }
 }

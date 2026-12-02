@@ -257,8 +257,9 @@ fn current_branch(worktree: &Path) -> Result<Option<String>, AppError> {
 /// Resolves the branch **currently** checked out in `worktree`,
 /// hard-failing on a detached `HEAD` — never falling back to the
 /// possibly-stale `WorkerHandle.branch`. Every action that acts on the
-/// branch ([`push`], [`compare_url`]) resolves it here, once, so what it
-/// operates on can never drift from what the worktree has checked out.
+/// branch ([`stage_and_commit`], [`push`], [`compare_url`]) resolves it
+/// here, once, so what it operates on or reports can never drift from
+/// what the worktree has checked out.
 /// [`preflight`] reads the same fact from its status snapshot and
 /// reports a detached `HEAD` as a blocker instead.
 fn resolve_live_branch(worktree: &Path) -> Result<String, ShipError> {

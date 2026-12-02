@@ -339,7 +339,7 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
 | Command | What it does |
 | --- | --- |
 | `git_ship_preflight(workerId, mode?)` | Read-only. `mode` is `all` (default) or `staged`. Nine refusal conditions become Title Case `blockers` and `canShip = false`: not the worktree's toplevel, primary checkout, detached `HEAD`, branch equals the base branch, protected branch (`main`, `master`, `develop`, `release/*`), no `origin`, an `origin` with more than one push URL, unresolved merge conflicts, nothing to ship. The remote and host it shows are `origin`'s push URL (`git remote get-url --push --all`), the one `git push origin` reaches. Also returns the deny-list preview, diff stat, ahead/behind and whether the host supports a compare URL. |
-| `git_stage_commit(workerId, shipId, message, mode, finalStep)` | Primary-checkout guard, then one `git status --porcelain=v2 -z` snapshot (conflicts refuse), the deny list, `git restore --staged` of denied paths, in `all` mode `git add` of an explicit `:(top,literal)` path list, an index re-check, then `git commit --file=- --trailer=…`. Emits `ship_progress` and `commit_created`. |
+| `git_stage_commit(workerId, shipId, message, mode, finalStep)` | Primary-checkout guard, live branch (detached refuses, before anything is staged), then one `git status --porcelain=v2 -z` snapshot (conflicts refuse), the deny list, `git restore --staged` of denied paths, in `all` mode `git add` of an explicit `:(top,literal)` path list, an index re-check, then `git commit --file=- --cleanup=whitespace --trailer=…`. Emits `ship_progress` and `commit_created` (naming the live branch). |
 | `git_push(workerId, shipId, finalStep, expectedRemote?)` | Primary-checkout guard, live branch (detached, protected `main`/`master`/`develop`/`release/*` and the base branch refuse), sha of the branch tip; in one repo-lock hold, origin's push URLs (none: `noRemote`; more than one: `nonGitHubHost`; a redacted URL other than `expectedRemote`: `pushRejected` "Origin Changed Since The Preview", before git runs), then `git push --end-of-options origin <sha>:refs/heads/<branch>` (the exact commit, non-force), then `git branch --set-upstream-to=refs/remotes/origin/<branch>`. Every successful push is recorded as the worker's push record (sha, remote ref, `origin/<branch>`), which `ship_compare_url` reads. When the event-log seq read succeeds it also records `last_shipped_seq` and `last_shipped_commit` (the only writer). |
 | `ship_compare_url(workerId, shipId, title, body)` | `https://<host>/<owner>/<repo>/compare/<base>...<branch>?quick_pull=1&title=&body=`, capped at 6000 characters (the body is cut first, the title as a last resort, the path never). |
 
@@ -349,8 +349,8 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
 - Preflight is mode-aware: the deny-list preview and diff stat describe what `mode` would commit (rule
   **B3**; `setMode` refetches). The base branch is `origin/HEAD`, else `init.defaultBranch`, else
   `main`, never the primary checkout's current branch.
-- **Deny list:** basename (case-insensitive) starting `.env` or `id_rsa`, ending `.pem` or `.key`;
-  `secret` anywhere in the path; a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what SWARM stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked `.claude/settings.json`. Denied paths
+- **Deny list:** a credential-shaped name (the case-insensitive heuristic `name_deny_reason` in
+  `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path; a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what SWARM stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked `.claude/settings.json`. Denied paths
   are returned as `skipped[]` with a Title Case reason and never committed.
 - **Trailers:** `Swarm-Seq-Range: <from>..<to>` (omitted when unknown or degenerate) and the configured
   `Co-Authored-By` (`shipCoAuthoredBy`; dropped if it contains a newline). The range `(seqFrom, seqTo]`
@@ -578,8 +578,13 @@ and [api.md](api.md#wire-protocol-swarmd)):
   it; a plaintext exposure gate on both connection ends (loopback always, RFC 1918 and `100.64.0.0/10`
   only with `--allow-plaintext-lan`, public and native IPv6 beyond `::1` never; a concrete `--bind` no
   connection could use exits 1); a `Host`/`Origin` allow-list on every request (`--allow-host` for proxies); a 5 s handshake
-  deadline; 32 connections and 16 pending handshakes; a 2 MiB message cap; the token only in the connect
-  URL's fragment.
+  deadline; 32 connections and 16 pending handshakes; a 2 MiB message cap; at most 512 HTTP
+  connections, each closed if it sends no request head within 10 s or its socket accepts no write for
+  60 s; an authenticated WebSocket pinged on a 20 s tick, one ping in flight at a time, and dropped
+  once 60 s pass with no frame from it (a pong counting from no earlier than its ping's write) or,
+  if later, 40 s after its unanswered ping is written, or when one batch of frames to it takes over
+  40 s to write; refusal warnings
+  throttled to one line a second per kind; the token only in the connect URL's fragment.
 - **Delivery** ([ADR-0023](adr/0023-swarmd-one-ordered-lane.md)): each connection subscribes to the
   engine's broadcast fanout before reading the log head, replays `events_since` for a warm `hello`, heals
   lag by replaying again, and sends events on one ordered 4096-slot lane (ephemeral frames dropped past a

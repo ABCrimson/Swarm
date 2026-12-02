@@ -285,7 +285,8 @@ struct StageCommitArgs {
 /// `git_stage_commit { workerId, shipId, message, mode, finalStep }` →
 /// `CommitOutcome`. Stages per `mode` (deny list enforced), commits with
 /// the `Swarm-Seq-Range` and configured `Co-Authored-By` trailers, and
-/// emits `commit_created`. Errors are `ShipError` objects.
+/// emits `commit_created` naming the branch the commit landed on. Errors
+/// are `ShipError` objects.
 pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let StageCommitArgs {
         worker_id,
@@ -303,8 +304,8 @@ pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
     };
     reporter.progress("staging", ShipStepStatus::Running, None);
 
-    let (branch, last_shipped) = match git::ship::worktree_info_for_worker(&ctx.registry, id) {
-        Ok(info) => (info.branch, info.last_shipped_seq),
+    let last_shipped = match git::ship::worktree_info_for_worker(&ctx.registry, id) {
+        Ok(info) => info.last_shipped_seq,
         Err(error) => return Err(reporter.fail("staging", error)),
     };
 
@@ -344,7 +345,7 @@ pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
             sink.emit(SwarmEvent::CommitCreated(CommitCreatedPayload {
                 worker_id: id,
                 sha: outcome.sha.clone(),
-                branch,
+                branch: outcome.branch.clone(),
                 seq_from: outcome.seq_from,
                 seq_to: outcome.seq_to,
             }));
@@ -1001,6 +1002,49 @@ mod tests {
         let emitted = ship_events(&ctx, &events).await;
         assert!(has_progress(&emitted, "commit", ShipStepStatus::Error));
         assert!(receipts(&emitted).is_empty(), "{emitted:?}");
+    }
+
+    /// `commit_created` names the branch the commit landed on: an agent
+    /// that switched its worktree to another branch moves the commit
+    /// there, and the event (with the PR body's causal record built from
+    /// it) follows, never the branch recorded at spawn. The IPC result
+    /// keeps its shape.
+    #[tokio::test]
+    async fn test_git_stage_commit_reports_the_live_branch_in_commit_created() {
+        let (ctx, _dir, events) = test_ctx();
+        let repo = TempRepo::new("cmd-live-branch");
+        let recorded = "swarm/cmd-live-abcd1234";
+        let worktree = repo.add_worktree("wt", recorded);
+        let id = register_worker(&ctx, &repo, &worktree, recorded);
+        git_in(&worktree, &["switch", "-c", "feature/foo"]);
+        write_file(&worktree, "a.txt", "a");
+
+        let outcome = git_stage_commit(
+            ctx.clone(),
+            serde_json::json!({
+                "workerId": id.to_string(), "shipId": Uuid::new_v4().to_string(),
+                "message": "feat: a", "mode": "all", "finalStep": false
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.get("branch"), None, "{outcome}");
+
+        ctx.engine.flush().await.unwrap();
+        let created: Vec<CommitCreatedPayload> = events
+            .try_iter()
+            .filter_map(|envelope| match envelope.event {
+                SwarmEvent::CommitCreated(payload) => Some(payload),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(created.len(), 1, "{created:?}");
+        assert_eq!(created[0].branch, "feature/foo");
+        assert_eq!(Some(created[0].sha.as_str()), outcome["sha"].as_str());
+        assert_eq!(
+            git::repo::rev_parse(repo.root(), "refs/heads/feature/foo").unwrap(),
+            created[0].sha
+        );
     }
 
     /// A worker that cannot ship is a `ShipError`, never a guessed range.

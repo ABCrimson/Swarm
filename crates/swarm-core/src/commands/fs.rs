@@ -61,8 +61,7 @@ const MAX_READ_BYTES: u64 = 16 << 20;
 const DENIED_DATA_FILE_PREFIXES: [&str; 3] = [
     crate::config::CONFIG_FILE,
     crate::secrets::SECRETS_FILE,
-    // swarmd's `auth::TOKEN_FILE`; swarm-core cannot depend on swarmd.
-    "daemon-token",
+    crate::runtime::DAEMON_TOKEN_FILE,
 ];
 
 /// Data-dir file prefixes (lower-case, dots trimmed) of live app state; a
@@ -70,9 +69,9 @@ const DENIED_DATA_FILE_PREFIXES: [&str; 3] = [
 const DENIED_WRITE_DATA_FILE_PREFIXES: [&str; 6] = [
     crate::runtime::EVENT_LOG_FILE,
     crate::session::persist::SESSIONS_FILE,
-    // `lock::LOCK_FILE`; as a prefix it also covers the lock's
-    // `daemon.lock.json` info file (`lock::INFO_FILE`).
-    "daemon.lock",
+    // As a prefix it also covers the lock's `daemon.lock.json` info file
+    // (`lock::INFO_FILE`).
+    crate::lock::LOCK_FILE,
     // The webview's tauri-plugin-store files (`src/lib/lazy-store.ts`).
     "swarm-settings.json",
     "swarm-snapshots.json",

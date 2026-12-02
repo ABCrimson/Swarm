@@ -22,7 +22,8 @@ onto it, blocking the connection (never the engine) if it is momentarily full. E
 classified by the engine's own `is_persistent`) are dropped newest-first once the lane's occupied
 length reaches a watermark (512), reserving headroom so an ephemeral flood can never starve a
 persistent frame's blocking send; anything enqueued keeps its position. `rpcResult` frames carry no seq
-and ride a separate bounded (256) control lane, which is served first.
+and ride a separate bounded (256) control lane, which is served before the event lane. Pings ride a
+lane of their own with room for one, served before both.
 
 Each connection subscribes to the broadcast channel **before** reading the log head, so nothing
 published between snapshot and live cutover is missed, pages `events_since` for replay (page size 5000),

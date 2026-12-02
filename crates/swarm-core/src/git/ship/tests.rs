@@ -796,6 +796,28 @@ fn test_trailers_merge_into_an_existing_trailer_block() {
     );
 }
 
+/// A user's `commit.cleanup=strip` would delete every `#` line from a
+/// message passed with `--file`; the ship commit keeps the message the
+/// user reviewed, Markdown headings included.
+#[test]
+fn test_commit_keeps_hash_lines_under_a_strip_cleanup_config() {
+    let (repo, worktree, registry, id) = fixture("cleanup-strip", "swarm/cleanup-abcd1234");
+    repo.git(&["config", "commit.cleanup", "strip"]);
+    write_file(&worktree, "a.txt", "a");
+
+    let outcome = stage_and_commit(
+        &registry,
+        &RepoLocks::new(),
+        id,
+        &request(StagingMode::All, "# Summary\n\nbody\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        commit_message(&worktree, &outcome.sha).trim_end(),
+        "# Summary\n\nbody\n\nSwarm-Seq-Range: 0..1"
+    );
+}
+
 /// A multi-line co-author value is dropped, never injected.
 #[test]
 fn test_co_authored_by_with_embedded_newline_is_dropped_not_injected() {
@@ -1190,6 +1212,55 @@ fn test_staged_mode_preflight_and_commit_cover_the_index_alone() {
             insertions: outcome.insertions,
             deletions: outcome.deletions,
         }
+    );
+}
+
+/// A file named `HEAD` at the worktree root must not turn the preview's
+/// `git diff HEAD` into an ambiguous revision-or-path (exit 128), which
+/// would zero the diff stat for a real change.
+#[test]
+fn test_preview_diff_stat_counts_changes_beside_a_file_named_head() {
+    let (_repo, worktree, registry, id) = fixture("preview-head-file", "swarm/head-file-abcd1234");
+    write_file(&worktree, "HEAD", "not a revision\n");
+    write_file(&worktree, "README.md", "hello\nchanged\n");
+
+    let result = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(
+        result.diff_stat,
+        DiffStat {
+            files_changed: 2,
+            insertions: 2,
+            deletions: 0
+        }
+    );
+}
+
+/// A commit needs a branch to land on: on a detached `HEAD` it is
+/// refused as `InvalidBranch` (as preflight blocks and push refuses),
+/// and nothing is committed.
+#[test]
+fn test_commit_refuses_a_detached_head() {
+    let (_repo, worktree, registry, id) = fixture("commit-detached", "swarm/c-detached-abcd1234");
+    git_in(&worktree, &["checkout", "--detach"]);
+    let head = repo::head_sha(&worktree).unwrap();
+    write_file(&worktree, "a.txt", "a");
+
+    let err = stage_and_commit(
+        &registry,
+        &RepoLocks::new(),
+        id,
+        &request(StagingMode::All, "feat: nowhere to land"),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, ShipErrorKind::InvalidBranch);
+    assert_eq!(repo::head_sha(&worktree).unwrap(), head);
+    assert!(
+        status::StatusSnapshot::read(&worktree)
+            .unwrap()
+            .classify()
+            .staged
+            .is_empty(),
+        "nothing may have been staged"
     );
 }
 

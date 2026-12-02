@@ -1,7 +1,7 @@
 # ADR-0022: `swarmd` authentication and network exposure
 
 - **Status:** Accepted
-- **Date:** 2026-08-15 (hardened 2026-09-23; plaintext exposure classes 2026-11-04)
+- **Date:** 2026-08-15 (hardened 2026-09-23; plaintext exposure classes 2026-11-04; connection bounds, liveness and refusal-log throttle 2026-12-02)
 
 ## Context
 
@@ -45,13 +45,35 @@ reach the port.
   bracket-aware.
 - **A 5 s handshake deadline for every connection**, including one that pre-authenticated with an
   `Authorization: Bearer` header: a socket that never sends `hello` is closed. A wrong token closes
-  with `4401`, a protocol violation with `1008`.
+  with `4401`, a protocol violation with `1008`, and so do more than 4 pings or pongs before `hello`
+  (each ping queues a pong the socket must carry). Such a close frame gets 1 s to be written; then the
+  socket is dropped, so a peer that never reads cannot hold it.
 - **Admission pools.** Authenticated connections (32) and pre-authentication handshakes (16) are
   separate semaphores, so unauthenticated sockets cannot occupy a client's slot, and one client
   address (an IPv6 client by its `/64`) holds at most 4 handshakes. Loopback peers have no per-address
   share, because over `ssh -L` or behind a local reverse proxy every client arrives from loopback. A
   valid Bearer header takes the connection slot at upgrade. Messages and frames are capped at 2 MiB
   from the first byte.
+- **Bounded sockets before and after authentication.** `swarmd` runs its own accept loop over hyper's
+  HTTP/1 builder: at most 512 HTTP connections at once, taken from a semaphore before `accept`, and a
+  10 s header-read timeout that closes a socket (or idle keep-alive connection) that sends no request
+  head, whatever the exposure gate would decide. A refused request is answered with
+  `Connection: close`. hyper has no write timeout, so a connection whose socket has accepted no write
+  for 60 s (`Limits::write_stall_timeout`) is dropped: the OS reports a socket writable again only
+  once the peer has taken a share of its send buffer, so a peer reading slowly through a small
+  receive window can be dropped too, not only one that stopped reading. A served peer that sends a
+  request at least every 10 s and reads the answers keeps its HTTP slot. An authenticated WebSocket is pinged
+  every 20 s, one ping in flight at a time, and dropped once 60 s pass with no frame from it (the
+  ping interval plus the 40 s liveness timeout; an unanswered ping always gets 40 s for its pong from
+  when it is written, which a slow batch can push past the 60 s mark), or once one batch of frames to
+  it takes over 40 s to write. Each ping carries an eight-byte id that its pong echoes, so a pong that
+  comes back before the writer reports the batch flushed still answers its own ping, and counts as
+  heard from that report.
+- **A throttle per kind for pre-authentication refusal logs.** The exposure gate's refusals, the
+  `Host`/`Origin` allow-list's, the upgrade's `503`s, the handshake's closes for a bad `hello` or at
+  its deadline, and its closes for a wrong or missing token are each logged once, then at most one
+  line per second per kind, each counting the refusals of its kind it left out (`suppressed`), so a
+  refused flood adds at most one line a second and cannot hide a different kind of refusal.
 - **The token appears in the connect URL only in the fragment** (`http://host:port/#t=...`), which is
   never sent to the server or logged by a proxy, and is printed only on a terminal; `swarmd
   connect-url` prints it on demand.
@@ -65,7 +87,11 @@ reach the port.
 - The token is the only thing between an authenticated client and shell access as the daemon's user.
   Treat it like an SSH private key: never commit it, never paste it into a chat.
 - A local process, or through a proxy an unauthenticated remote one, can keep the handshake pool full
-  of idle sockets and hold off browser clients; clients that can send a Bearer header are not affected.
+  of idle sockets and hold off browser clients; clients that can send a Bearer header take no
+  handshake permit, so the full pool does not hold them off.
+- A local process, or a LAN peer under `--allow-plaintext-lan`, can hold all 512 HTTP connection
+  slots without the token by sending a request on each at least every 10 s and reading the answers;
+  new clients, Bearer clients included, then wait in the listen backlog.
 - There are no scoped sessions or per-method grants; `RemotePolicy` is the whole authorisation model.
 - A LAN outside RFC 1918 and `100.64.0.0/10`, and a tailnet's IPv6 addresses, are refused even with
   `--allow-plaintext-lan`; an SSH tunnel or a TLS proxy on the same machine is loopback and needs no

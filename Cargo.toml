@@ -145,6 +145,13 @@ sha2                      = { version = "=0.11.3", default-features = false }
 # Only the HTTP/1.1 server and WebSockets: no HTTP/2, and none of the
 # `json`/`query`/`form`/`matched-path`/`original-uri` extractors.
 axum                      = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "tracing", "ws"] }
+# swarmd serves each connection with hyper's own HTTP/1 connection builder
+# instead of `axum::serve`, which sets no timer: without one hyper drops its
+# header-read timeout, so a silent socket would be held for ever. hyper-util
+# supplies the Tokio timer and I/O adapters and the tower-to-hyper service
+# glue. Both are the versions axum resolves.
+hyper                     = { version = "=1.13.0", features = ["server", "http1"] }
+hyper-util                = { version = "=0.1.21", features = ["tokio", "service"] }
 # swarmd-only: ServeDir (--serve-ui), its security response headers and its
 # gzip/zstd response compression.
 # Not shared with the desktop shell: tauri reaches tower-http only
