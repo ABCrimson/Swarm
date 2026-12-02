@@ -153,13 +153,14 @@ pub(crate) fn strip_ansi(text: &str) -> Cow<'_, str> {
 /// because the snippet lands in persisted settlement errors. A full tail
 /// (`STDERR_TAIL_CAP` bytes) may have lost its front to the ring, possibly
 /// inside a token, and a token's tail alone matches no redaction pattern
-/// (`ant-api03-…`, `//u:tok@h`). Every pattern excludes whitespace, so the
-/// leading run of non-whitespace bytes is dropped before redacting; a full
-/// tail with nothing but whitespace left after that run yields
-/// `Stderr: [Truncated]`. An unterminated trailing run is dropped too (the
-/// drain thread can sit between two reads of one write, so it may be the
-/// front half of a token), and the rest is cleaned by
-/// [`stderr_snippet_text`].
+/// (`ant-api03-…`, `//u:tok@h`). Every pattern but `Bearer <token>` excludes
+/// whitespace, so the leading run of non-whitespace bytes is dropped before
+/// redacting (a ring cut inside the word `Bearer` or the whitespace after
+/// it leaves the token that follows shown); a full tail with nothing but
+/// whitespace left after that run yields `Stderr: [Truncated]`. An
+/// unterminated trailing run is dropped too (the drain thread can sit
+/// between two reads of one write, so it may be the front half of a
+/// token), and the rest is cleaned by [`stderr_snippet_text`].
 pub(crate) fn stderr_snippet(tail: &Mutex<VecDeque<u8>>) -> String {
     let mut tail = tail.lock();
     let full = tail.len() >= STDERR_TAIL_CAP;
