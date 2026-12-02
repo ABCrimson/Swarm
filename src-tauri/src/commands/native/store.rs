@@ -16,21 +16,28 @@
 //!
 //! [`StoreBuilder::build`] returns the instance the plugin already holds for
 //! a path (in its managed state, reached through the app handle), so every
-//! command shares one in-memory store per file. The builder's defaults
-//! apply: a change is written to disk after a 100 ms debounce, and the
-//! plugin saves every loaded store again when the app exits.
+//! command shares one in-memory store per file. Each store is opened with
+//! the plugin's auto-save off, because the plugin would write the file
+//! inside a Tokio task, blocking a worker thread for up to 64 MiB of
+//! serializing and writing. The shell debounces instead
+//! ([`schedule_save`]): a change is written [`SAVE_DEBOUNCE`] after the
+//! file's last change, on a blocking thread. The plugin still saves every
+//! loaded store when the app exits.
 //!
 //! A write is bounded ([`LIMITS`]): an unbounded `store_set` would let the
 //! webview fill the disk through IPC.
 
+use std::collections::BTreeMap;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde_json::Value;
 use tauri::AppHandle;
-use tauri_plugin_store::{Store, StoreBuilder};
+use tauri_plugin_store::{Store, StoreBuilder, resolve_store_path};
 
 /// The files the webview persists, by the name the `store_*` commands
 /// take (`"settings"`, `"snapshots"`, `"templates"`). Any other name,
@@ -93,6 +100,16 @@ const LIMITS: Limits = Limits {
 /// concurrent writes cannot both pass the file bound.
 static WRITES: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
+/// How long after a file's last change it is written: the plugin's own
+/// auto-save default.
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(100);
+
+/// The number of the latest change or save of each store file, by its
+/// resolved path. A scheduled save that finds a later number when its
+/// delay ends leaves the write to the change or save that took it.
+static CHANGES: parking_lot::Mutex<BTreeMap<PathBuf, u64>> =
+    parking_lot::Mutex::new(BTreeMap::new());
+
 /// The value stored under `key`, or `null` when there is none.
 ///
 /// # Errors
@@ -105,11 +122,11 @@ pub async fn store_get<R: tauri::Runtime>(
     store: StoreFile,
     key: String,
 ) -> Result<Option<Value>, String> {
-    blocking(move || Ok(open(&app, store)?.get(key))).await
+    blocking(move || Ok(open(&app, store)?.0.get(key))).await
 }
 
-/// Stores `value` under `key`; the file is written after the plugin's
-/// auto-save debounce.
+/// Stores `value` under `key`; the file is written after
+/// [`SAVE_DEBOUNCE`].
 ///
 /// # Errors
 ///
@@ -125,16 +142,20 @@ pub async fn store_set<R: tauri::Runtime>(
     value: Value,
 ) -> Result<(), String> {
     blocking(move || {
-        let file = open(&app, store)?;
-        let _writes = WRITES.lock();
-        admit(store, &key, &value, &LIMITS, || file.entries())?;
-        file.set(key, value);
+        let (file, path) = open(&app, store)?;
+        {
+            let _writes = WRITES.lock();
+            admit(store, &key, &value, &LIMITS, || file.entries())?;
+            file.set(key, value);
+        }
+        schedule_save(file, path);
         Ok(())
     })
     .await
 }
 
-/// Removes `key`; `true` when it was present.
+/// Removes `key`; `true` when it was present, and the file is then written
+/// after [`SAVE_DEBOUNCE`].
 ///
 /// # Errors
 ///
@@ -146,7 +167,15 @@ pub async fn store_delete<R: tauri::Runtime>(
     store: StoreFile,
     key: String,
 ) -> Result<bool, String> {
-    blocking(move || Ok(open(&app, store)?.delete(key))).await
+    blocking(move || {
+        let (file, path) = open(&app, store)?;
+        let deleted = file.delete(key);
+        if deleted {
+            schedule_save(file, path);
+        }
+        Ok(deleted)
+    })
+    .await
 }
 
 /// Every key and value in the file, as `[key, value]` pairs.
@@ -160,10 +189,11 @@ pub async fn store_entries<R: tauri::Runtime>(
     app: AppHandle<R>,
     store: StoreFile,
 ) -> Result<Vec<(String, Value)>, String> {
-    blocking(move || Ok(open(&app, store)?.entries())).await
+    blocking(move || Ok(open(&app, store)?.0.entries())).await
 }
 
-/// Writes the file now instead of after the auto-save debounce.
+/// Writes the file now; a save an earlier change scheduled is dropped,
+/// since this one writes that change too.
 ///
 /// # Errors
 ///
@@ -176,7 +206,9 @@ pub async fn store_save<R: tauri::Runtime>(
     store: StoreFile,
 ) -> Result<(), String> {
     blocking(move || {
-        open(&app, store)?.save().map_err(|error| {
+        let (file, path) = open(&app, store)?;
+        next_change(&path);
+        file.save().map_err(|error| {
             tracing::warn!(%error, "saving a store failed");
             error.to_string()
         })
@@ -185,7 +217,7 @@ pub async fn store_save<R: tauri::Runtime>(
 }
 
 /// Runs `op` off the async worker threads: the first open of a file reads
-/// it, and a save writes it.
+/// it, and `store_save` writes it.
 async fn blocking<T: Send + 'static>(
     op: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -194,15 +226,49 @@ async fn blocking<T: Send + 'static>(
         .map_err(|error| error.to_string())?
 }
 
-/// The plugin's store for `file`, loaded from disk on first use. A file
-/// that does not parse opens empty, as it did through the plugin's `load`.
-fn open<R: tauri::Runtime>(app: &AppHandle<R>, file: StoreFile) -> Result<Arc<Store<R>>, String> {
-    StoreBuilder::new(app, file.file_name())
-        .build()
-        .map_err(|error| {
-            tracing::warn!(%error, "opening a store failed");
-            error.to_string()
-        })
+/// The plugin's store for `file`, loaded from disk on first use, with its
+/// resolved path. A file that does not parse opens empty, as it did
+/// through the plugin's `load`.
+fn open<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    file: StoreFile,
+) -> Result<(Arc<Store<R>>, PathBuf), String> {
+    let opened = resolve_store_path(app, file.file_name()).and_then(|path| {
+        let store = StoreBuilder::new(app, &path).disable_auto_save().build()?;
+        Ok((store, path))
+    });
+    opened.map_err(|error| {
+        tracing::warn!(%error, "opening a store failed");
+        error.to_string()
+    })
+}
+
+/// Numbers a change or save of the file at `path`, superseding every save
+/// scheduled before it.
+fn next_change(path: &Path) -> u64 {
+    let mut changes = CHANGES.lock();
+    let latest = changes.entry(path.to_owned()).or_default();
+    *latest += 1;
+    *latest
+}
+
+/// Writes `store` once [`SAVE_DEBOUNCE`] has passed with no later change or
+/// save of `path`. The timer is a Tokio task; the write runs on a blocking
+/// thread. A failed write is logged, and the next change or the exit save
+/// tries again.
+fn schedule_save<R: tauri::Runtime>(store: Arc<Store<R>>, path: PathBuf) {
+    let change = next_change(&path);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SAVE_DEBOUNCE).await;
+        if CHANGES.lock().get(&path) != Some(&change) {
+            return;
+        }
+        match tauri::async_runtime::spawn_blocking(move || store.save()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "saving a store failed"),
+            Err(error) => tracing::warn!(%error, "the store save task failed"),
+        }
+    });
 }
 
 /// Checks a write of `value` under `key` against `limits`; `entries` is
@@ -312,7 +378,9 @@ mod tests {
     struct Harness {
         webview: WebviewWindow<MockRuntime>,
         app: tauri::App<MockRuntime>,
-        // Last: dropped after the app, whose stores flush a pending save.
+        // Last: dropped after the app. A test leaves no save scheduled
+        // (it waits for it or calls `store_save`), so none recreates the
+        // removed directory.
         data_dir: TempDir,
     }
 
@@ -538,6 +606,44 @@ mod tests {
             Ok(json!([]))
         );
         assert!(!harness.path(StoreFile::Templates).exists());
+    }
+
+    /// A change reaches the disk on its own after the debounce, as the
+    /// whole file: no `store_save` is needed.
+    #[test]
+    fn a_change_is_written_after_the_debounce() {
+        let harness = Harness::new("debounce");
+        let path = harness.path(StoreFile::Templates);
+        harness
+            .invoke(
+                "store_set",
+                json!({ "store": "templates", "key": "swarm:templates", "value": [1] }),
+            )
+            .unwrap();
+        harness
+            .invoke(
+                "store_set",
+                json!({ "store": "templates", "key": "other", "value": 2 }),
+            )
+            .unwrap();
+        let expected = HashMap::from([
+            ("swarm:templates".to_owned(), json!([1])),
+            ("other".to_owned(), json!(2)),
+        ]);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        // A read can land mid-write: only a complete file that parses counts.
+        let written = || {
+            std::fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<HashMap<String, Value>>(&bytes).ok())
+        };
+        while written().as_ref() != Some(&expected) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the change was not written"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// A key over the bound is refused over IPC and nothing is stored.

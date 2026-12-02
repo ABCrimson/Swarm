@@ -6,9 +6,9 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 // that names its file from a closed set and never a path: the shell opens
 // `swarm-settings.json`, `swarm-snapshots.json` or `swarm-templates.json`
 // in the app data directory with tauri-plugin-store, lazily on first use,
-// and the webview holds no `plugin:store` permission at all. The plugin
-// writes a change after a 100 ms auto-save debounce and saves every open
-// file again when the app exits.
+// and the webview holds no `plugin:store` permission at all. The shell
+// writes a file 100 ms after its last change, on a blocking thread, and
+// the plugin saves every open file again when the app exits.
 //
 // `swarm-config.json` belongs to the Rust side (`read_config` /
 // `write_config`) and is not a store: no command reaches it.
@@ -41,7 +41,7 @@ export class NativeStore {
     return (await storeCommand<T | null>("store_get", { store: this.#name, key })) ?? undefined;
   }
 
-  /** Stores `value` under `key`; the file is written after the auto-save debounce. */
+  /** Stores `value` under `key`; the shell writes the file 100 ms after its last change. */
   async set(key: string, value: unknown): Promise<void> {
     await storeCommand<null>("store_set", { store: this.#name, key, value });
   }
