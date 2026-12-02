@@ -65,9 +65,9 @@
 #        ELEVATE       command prefix for `kill` and `dpkg`, split on whitespace;
 #                      unset means `sudo` unless running as root, set (even empty)
 #                      means exactly that prefix. Root uses the bash builtin kill.
-# Needs: bash 5, perl, GNU coreutils (`timeout`, `stat`, `head`, `tail`, `wc`, `mktemp`),
-#        dpkg,
-#        a Linux /proc, and sudo when not root.
+# Needs: bash 5, perl, coreutils (GNU, or the uutils that Ubuntu 26.10 ships:
+#        `timeout`, `stat`, `head`, `tail`, `wc`, `mktemp`), dpkg, a Linux
+#        /proc, and sudo when not root.
 set -euo pipefail
 
 if (($# == 0)); then
@@ -121,8 +121,8 @@ syscall($nr, 36, 1, 0, 0, 0) == 0 or die "PR_SET_CHILD_SUBREAPER failed: $!\n";
 my $main = fork();
 die "fork failed: $!\n" unless defined $main;
 if (!$main) {
-  exec { $cmd[0] } @cmd;
-  print STDERR "cannot run $cmd[0]: $!\n";
+  no warnings "exec";
+  exec { $cmd[0] } @cmd or print STDERR "cannot run $cmd[0]: $!\n";
   POSIX::_exit(127);
 }
 my $written = 0;
@@ -394,12 +394,13 @@ need_budget() {
 }
 
 # A cancelled job must not leave the attempt running.
-on_signal() {
+on_signal() { # on_signal <exit code>: 130 after SIGINT, 143 after SIGTERM
   trap - INT TERM
   if ((active)); then end_attempt; fi
-  exit 143
+  exit "$1"
 }
-trap on_signal INT TERM
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
 
 for ((attempt = 1; attempt <= attempts; attempt++)); do
   if ((attempt > 1)); then

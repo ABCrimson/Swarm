@@ -16,7 +16,7 @@
 #
 # Usage: bash .github/scripts/install-with-retry.test.sh   (from the repo root)
 #        SCRIPT_UNDER_TEST=<file> bash ...   tests another copy of the script
-# Needs: bash, GNU coreutils, util-linux (`flock`, `setsid`), perl, a Linux /proc.
+# Needs: bash, coreutils (GNU, or the uutils that Ubuntu 26.10 ships), util-linux (`flock`, `setsid`), perl, a Linux /proc.
 set -euo pipefail
 
 script=${SCRIPT_UNDER_TEST:-$PWD/.github/scripts/install-with-retry.sh}
@@ -227,8 +227,8 @@ check "an intermediate that exits at once leaves no lock holder behind, and the 
 
 run success-leak LEAK=1 STALL_WINDOW=5
 ok=no
-if ((code == 0)) && [[ $(calls) == 1 ]] && leak_gone; then ok=yes; fi
-check "a successful attempt's leftover child in a new session is gone after the script returns" "$ok"
+if ((code == 0)) && [[ $(calls) == 1 ]] && leak_gone && ((took <= 10)); then ok=yes; fi
+check "a successful attempt's leftover child in a new session is gone after the script returns, without waiting for it" "$ok"
 
 # 6
 run deadline FOREVER=1 STALL_WINDOW=60 DEADLINE=8 KILL_WAIT=2 CLEANUP_PAD=1 MIN_ATTEMPT=4
