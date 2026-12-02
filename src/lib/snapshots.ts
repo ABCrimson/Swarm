@@ -30,8 +30,8 @@ function serialized<T>(op: () => Promise<T>): Promise<T> {
  * `swarm-snapshots.json`, keeping the newest
  * {@link MAX_SNAPSHOTS_PER_SESSION}: the new snapshot replaces the
  * session's oldest once it has that many. When the shell refuses the
- * write (a size bound, see `LIMITS` in
- * `src-tauri/src/commands/native/store.rs`), this rejects with the
+ * write (a size bound, see `StoreFile::limits` in
+ * `crates/swarm-core/src/stores.rs`), this rejects with the
  * shell's error and nothing changes: the session keeps every snapshot it
  * had. The session's `snapshotIds` are rewritten to exactly the retained
  * snapshots, on the session as it is in the store once the write lands.
