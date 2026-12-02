@@ -469,7 +469,9 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     await expect.element(allowOnce).toHaveAccessibleDescription(/Show All .*\(Content\)/);
   });
 
-  for (const delay of [0, 30, 120]) {
+  // No 0 ms case: both presses land before the next call's first observation, so the scroll hold
+  // alone stops the second, and the case passes with the row always armed.
+  for (const delay of [30, 120]) {
     it(`answers exactly one of two waiting calls from a real double click on Allow Once (${delay} ms presses)`, async () => {
       mount(330);
 
