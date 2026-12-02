@@ -8,6 +8,10 @@ import { expect, test } from "./fixtures.ts";
 // import on either.
 const MAIN_MODULE = /\/(src\/main\.tsx|assets\/main-[\w-]+\.js)(\?|$)/;
 
+// src/boot.ts rethrows the import failure from its top-level await after it
+// shows the message, so the page reports one uncaught error by design.
+test.use({ allowedPageErrors: [/dynamically imported module|Importing a module script failed/] });
+
 test("a failed app module load shows the start-failure message", async ({ page }) => {
   await page.route(MAIN_MODULE, (route) => route.fulfill({ status: 500, body: "" }));
   await page.goto("/");
