@@ -65,6 +65,8 @@ describe("stripAnsi", () => {
     ["an OSC cancelled by CAN", "a\u001b]0;title\u0018b", "ab"],
     ["an OSC cut short by an 8-bit CSI", "\u001b]0;title\u009b31mred", "red"],
     ["a DEL inside a CSI", "\u001b[3\u007f1mx", "x"],
+    ["a CSI around a newline, which xterm.js runs, keeping it", "a\u001b[1\n;2mb", "a\nb"],
+    ["a CSI around a BEL and an EM, keeping both", "a\u001b[3\u00071\u0019mb", "a\u0007\u0019b"],
     ["8-bit CSI, OSC, DCS and ST", "\u009b1mbold\u009d0;title\u009c \u0090q\u009cend", "bold end"],
     ["a stray ESC before a complete sequence", "\u001b\u001b[31mx", "x"],
     [

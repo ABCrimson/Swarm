@@ -24,8 +24,22 @@ const OSC = String.raw`(?:\u001b\]|\u009d)[^\u0007\u0018\u001a\u001b\u0080-\u009
 /** DCS (ESC `P`), SOS (ESC `X`), PM (ESC `^`) and APC (ESC `_`), or their 8-bit forms, ended by ST only; a BEL is part of their data. */
 const CONTROL_STRING = String.raw`(?:\u001b[PX^_]|[\u0090\u0098\u009e\u009f])[^\u0018\u001a\u001b\u0080-\u009f]*(?:${ST}|${INTERRUPT})`;
 
-/** CSI (colours, cursor moves, modes, bracketed paste markers): ESC `[` or U+009B, parameter and intermediate bytes 0x20-0x3F (DEL ignored), then a final byte 0x40-0x7E. */
-const CSI = String.raw`(?:\u001b\[|\u009b)[ -?\u007f]*(?:[@-~]|${INTERRUPT})`;
+/**
+ * The C0 controls xterm.js runs inside a CSI without ending it (its
+ * `EXECUTABLES`): every C0 control except CAN, SUB and ESC.
+ */
+const CSI_EXECUTED = String.raw`\u0000-\u0017\u0019\u001c-\u001f`;
+
+/**
+ * CSI (colours, cursor moves, modes, bracketed paste markers): ESC `[` or
+ * U+009B, parameter and intermediate bytes 0x20-0x3F (DEL ignored, a C0
+ * control run in place), then a final byte 0x40-0x7E. The body is captured
+ * so the controls run inside it are kept.
+ */
+const CSI = String.raw`(?:\u001b\[|\u009b)([${CSI_EXECUTED} -?\u007f]*)(?:[@-~]|${INTERRUPT})`;
+
+/** Everything in a CSI body but the controls xterm.js runs. */
+const CSI_NOT_EXECUTED = new RegExp(`[^${CSI_EXECUTED}]+`, "g");
 
 /** nF escapes (charset designations such as ESC `(` `B`, ESC `#` `8`, ESC `%` `G`): ESC, intermediates 0x20-0x2F, then a final byte 0x30-0x7E. */
 const NF = String.raw`\u001b[ -/]+(?:[0-~]|${INTERRUPT})`;
@@ -53,8 +67,15 @@ const ESCAPE_SEQUENCE = new RegExp([OSC, CONTROL_STRING, CSI, NF, SHORT_ESCAPE].
  * a PTY stream's buffer while the stream runs, the next chunk usually
  * completes the sequence, and xterm.js shows nothing for it meanwhile either.
  * Controls outside a sequence (BEL, a lone CR, C1 controls such as NEL) are
- * left for the caller to show or spell out.
+ * left for the caller to show or spell out, and so is a C0 control inside a
+ * CSI, which xterm.js runs without ending the CSI: it stays where the CSI was.
  */
 export function stripAnsi(text: string): string {
-  return text.replace(ESCAPE_SEQUENCE, "").replaceAll("\r\n", "\n");
+  return text
+    .replace(
+      ESCAPE_SEQUENCE,
+      (_sequence: string, csiBody: string | undefined) =>
+        csiBody?.replace(CSI_NOT_EXECUTED, "") ?? "",
+    )
+    .replaceAll("\r\n", "\n");
 }
