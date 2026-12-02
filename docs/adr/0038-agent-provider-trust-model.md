@@ -200,7 +200,7 @@ instructions as a system-prompt append whose bytes are counted against a committ
   32,768 bytes (Codex's default `project_doc_max_bytes`) on a character boundary and its section ends with a
   visible marker naming the kept and original bytes. A read stops one byte past 1 MiB and times out after 5 s.
 - **Budget.** `crates/swarm-core/src/agent/instruction-budget.json` records the appended system bytes per
-  provider CLI: `claude-code` 14,811 for this repository (file bytes plus 344 bytes of framing), `codex` 0
+  provider CLI: `claude-code` 15,414 for this repository (file bytes plus 344 bytes of framing), `codex` 0
   (SWARM appends nothing; the entry records what Codex loads itself). A test measures this repository's
   files and fails when a count differs from the file, so a change to a count changes the file in the same
   diff.
