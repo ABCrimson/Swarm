@@ -631,6 +631,25 @@ describe("wsTransport", () => {
       await expect(transport.invoke("list_workers")).rejects.toBeInstanceOf(DaemonAuthError);
     });
 
+    it("leaves swarm://refused silent while the reconnect loop of a connected tab fails without a refusal (offline)", async () => {
+      vi.useFakeTimers();
+      const refusals: unknown[] = [];
+      await transport.listen(REFUSED_CHANNEL, (err) => refusals.push(err));
+      const listening = transport.listen(EVENT_CHANNEL, () => {});
+      openAndReady(0);
+      await listening;
+
+      // The network drops: every backoff retry fails before a handshake.
+      latestSocket().simulateAbruptClose(1006);
+      await vi.advanceTimersByTimeAsync(1_000);
+      latestSocket().simulateError();
+      latestSocket().simulateAbruptClose(1006);
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(FakeWebSocket.instances.length).toBeGreaterThanOrEqual(3);
+      expect(refusals).toStrictEqual([]);
+    });
+
     it("reports a refusal the reconnect loop meets after a failed first handshake, since listen() has already resolved", async () => {
       vi.useFakeTimers();
       const refusals: unknown[] = [];
