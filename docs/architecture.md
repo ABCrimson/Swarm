@@ -673,8 +673,8 @@ editable), and the spawn dialog's Webview Anthropic provider (the dialog starts 
 The Desktop App" when it cannot run. The table is in [daemon.md](daemon.md#what-the-browser-build-offers).
 
 `wsTransport` also wakes on `visibilitychange` (to visible), `pageshow` and `online`, because a sleeping
-page throttles or freezes its timers and the link can die unseen (the 5 s idle watchdog and the 30 s rpc
-watchdog run on timers the sleeping page throttles). A pending reconnect timer is cleared and the connect runs at once with the backoff
+page throttles or freezes its timers and the link can die unseen (the idle watchdog, 5 s widening to at most 30 s,
+and the 30 s rpc watchdog run on timers the sleeping page throttles). A pending reconnect timer is cleared and the connect runs at once with the backoff
 reset; an open socket that delivers no frame within `WAKE_PROBE_MS` (1500 ms, three `system_metrics`
 periods) is abandoned and reconnects. A transport stopped by `DaemonAuthError` ignores wakes.
 

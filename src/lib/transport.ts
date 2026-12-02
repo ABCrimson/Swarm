@@ -119,13 +119,25 @@ const JITTER_FRACTION = 0.3;
  */
 export const WAKE_PROBE_MS = 1500;
 /**
- * The period of the idle watchdog, which runs while a ready socket has
- * an event listener: a check that finds no frame since the previous one
- * abandons the socket. The daemon's `system_metrics` heartbeat (every
- * 500 ms, see {@link WAKE_PROBE_MS}) makes that ten missed heartbeats,
- * so a dead link is noticed 5 to 10 s after its last frame. A false trip
- * (a daemon whose metrics task stalled) costs one reconnect, whose
- * `hello` replays from `lastSeq`.
+ * The idle watchdog's starting period. The watchdog runs while a ready
+ * socket has an event listener, and a check that finds no frame since
+ * the previous one abandons the socket. The daemon sends every session
+ * a `system_metrics` event every 500 ms (see {@link WAKE_PROBE_MS}), so
+ * 5 s is ten missed heartbeats and a dead link is noticed 5 to 10 s
+ * after its last frame.
+ *
+ * Silence does not prove a dead link. A browser delivers a WebSocket
+ * message only once all of it has arrived and reports nothing while one
+ * is in transit, and the heartbeats queue behind it on the same stream,
+ * so a live link carrying one message that takes longer than the period
+ * to arrive (an uncapped tool result over a slow tunnel: about 600 KB at
+ * 1 Mbit/s) looks the same. So does a page frozen just after a check,
+ * if its timer runs before the queued messages on resume. Each false
+ * trip costs one reconnect, whose `hello` replays from `lastSeq`, and
+ * doubles the next socket's period, up to {@link DEFAULT_RPC_DEADLINE_MS}
+ * (5, 10, 20, 30 s); the first check that sees a frame sets it back to
+ * 5 s for the socket after. A message that takes longer than 30 s to
+ * arrive trips every socket, as it trips the rpc watchdog.
  */
 export const IDLE_SILENCE_MS = 5_000;
 /**
@@ -432,6 +444,8 @@ export class WsTransport implements Transport {
   private readonly listeners = new Set<(payload: unknown) => void>();
   private readonly replayListeners = new Set<(marker: ReplayMarker) => void>();
   private reconnectAttempt = 0;
+  /** The period the next socket's idle watchdog runs with; see {@link IDLE_SILENCE_MS}. */
+  private idleSilenceMs = IDLE_SILENCE_MS;
   /** Correlates `rpc` with `rpcResult`; unique for the life of the tab (an opaque string to the daemon). */
   private lastRpcId = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -657,15 +671,23 @@ export class WsTransport implements Transport {
    * without waiting for the `close` event a half-open socket may never
    * deliver in time; the reconnect's `hello` replays the log from
    * `lastSeq`, so the ship flow can learn the outcome of a call it lost.
-   * Sound because the daemon sends an ephemeral `system_metrics` event
-   * every 500 ms (`METRICS_INTERVAL`, `crates/swarm-core/src/metrics.rs`):
-   * a period without any frame means the link is dead, not that a
-   * command is slow.
+   * It rests on the daemon's ephemeral `system_metrics` event every
+   * 500 ms (`METRICS_INTERVAL`, `crates/swarm-core/src/metrics.rs`): a
+   * period without any frame means the link is dead or one message is
+   * taking longer than the period to arrive (see {@link IDLE_SILENCE_MS}),
+   * never that a command is slow. `onCheck` hears each check's verdict
+   * before a silent one abandons the socket.
    */
-  private watchFrames(conn: Connection, periodMs: number): ReturnType<typeof setInterval> {
+  private watchFrames(
+    conn: Connection,
+    periodMs: number,
+    onCheck?: (sawFrames: boolean) => void,
+  ): ReturnType<typeof setInterval> {
     let framesAtLastCheck = conn.framesReceived;
     return setInterval(() => {
-      if (conn.framesReceived === framesAtLastCheck) {
+      const sawFrames = conn.framesReceived !== framesAtLastCheck;
+      onCheck?.(sawFrames);
+      if (!sawFrames) {
         this.abandon(conn);
         return;
       }
@@ -686,13 +708,17 @@ export class WsTransport implements Transport {
 
   /**
    * The idle watchdog: while `conn` is ready and at least one
-   * `swarm://events` listener exists, {@link watchFrames} with an
-   * {@link IDLE_SILENCE_MS} period, whether or not an rpc is pending. It
-   * catches a link that dies while the page shows live state with no
-   * command in flight (a dropped tunnel, a NAT timeout, a suspended
-   * daemon host), which the browser may not report as `close` for
-   * minutes. Called on `ready` and whenever a listener comes or goes;
-   * stopped with the socket (`close`, `abandon`, `dispose`).
+   * `swarm://events` listener exists, {@link watchFrames}, whether or
+   * not an rpc is pending. It catches a link that dies while the page
+   * shows live state with no command in flight (a dropped tunnel, a NAT
+   * timeout, a suspended daemon host), which the browser may not report
+   * as `close` for minutes. Its period is the transport's window when
+   * the socket arms it: a trip doubles the window for the next socket (at
+   * most {@link DEFAULT_RPC_DEADLINE_MS}) and a check that sees a frame
+   * sets it back to {@link IDLE_SILENCE_MS}, so a message that takes
+   * under 30 s to arrive gets through after at most three reconnects.
+   * Called on `ready` and whenever a listener comes or goes; stopped
+   * with the socket (`close`, `abandon`, `dispose`).
    */
   private syncIdleWatchdog(conn: Connection | null): void {
     if (conn === null) return;
@@ -700,7 +726,13 @@ export class WsTransport implements Transport {
       this.clearIdleWatchdog(conn);
       return;
     }
-    conn.idleWatchdog ??= this.watchFrames(conn, IDLE_SILENCE_MS);
+    if (conn.idleWatchdog !== null) return;
+    const periodMs = this.idleSilenceMs;
+    conn.idleWatchdog = this.watchFrames(conn, periodMs, (sawFrames) => {
+      this.idleSilenceMs = sawFrames
+        ? IDLE_SILENCE_MS
+        : Math.min(periodMs * 2, DEFAULT_RPC_DEADLINE_MS);
+    });
   }
 
   /**

@@ -960,6 +960,74 @@ describe("wsTransport", () => {
       expect(socket2.readyState).toBe(FakeWebSocket.CLOSED);
     });
 
+    /**
+     * Serves every socket the transport opens like a daemon on a slow
+     * link: `ready`, then the replay's one event, which takes
+     * `frameMs` to arrive, then the heartbeat every 500 ms (seq 0
+     * here, so `delivered` holds only the replayed event). A socket the
+     * transport abandons first never delivers it.
+     */
+    async function slowLink(frameMs: number): Promise<{ delivered: number[] }> {
+      vi.useFakeTimers();
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      const delivered: number[] = [];
+      const subscribed = transport.listen<{ seq: number }>("swarm://events", (payload) => {
+        if (payload.seq === 0) return;
+        delivered.push(payload.seq);
+        mockLastSeq = payload.seq;
+      });
+      const serve = (socket: FakeWebSocket): void => {
+        socket.simulateOpen();
+        socket.simulateServerFrame({ frame: "ready", serverSeq: 1, version: 1, caps: {} });
+        setTimeout(() => {
+          if (socket.readyState !== FakeWebSocket.OPEN) return;
+          if (mockLastSeq < 1) socket.simulateServerFrame(event(1));
+          socket.simulateServerFrame({ frame: "replayEnd", seq: 1 });
+          const heartbeat = setInterval(() => {
+            if (socket.readyState === FakeWebSocket.OPEN) socket.simulateServerFrame(event(0));
+            else clearInterval(heartbeat);
+          }, 500);
+        }, frameMs);
+      };
+      serve(latestSocket());
+      await subscribed;
+      let served = 1;
+      for (let elapsed = 0; elapsed < 120_000; elapsed += 250) {
+        await vi.advanceTimersByTimeAsync(250);
+        while (served < FakeWebSocket.instances.length) {
+          const socket = FakeWebSocket.instances[served];
+          if (socket) serve(socket);
+          served++;
+        }
+      }
+      return { delivered };
+    }
+
+    it("lets through a frame that takes longer than IDLE_SILENCE_MS to arrive, doubling the window after each trip", async () => {
+      const { delivered } = await slowLink(8_000);
+      expect(delivered).toEqual([1]);
+      // The first socket trips at 5 s; the second watches 10 s and gets the frame at 8 s.
+      expect(FakeWebSocket.instances).toHaveLength(2);
+      expect(latestSocket().readyState).toBe(FakeWebSocket.OPEN);
+    });
+
+    it("widens the window up to DEFAULT_RPC_DEADLINE_MS", async () => {
+      const { delivered } = await slowLink(DEFAULT_RPC_DEADLINE_MS - 1_000);
+      expect(delivered).toEqual([1]);
+      // 5 s, 10 s and 20 s trip; the fourth socket watches 30 s.
+      expect(FakeWebSocket.instances).toHaveLength(4);
+      expect(latestSocket().readyState).toBe(FakeWebSocket.OPEN);
+    });
+
+    it("returns to IDLE_SILENCE_MS for the next socket once a widened socket delivers frames", async () => {
+      await slowLink(8_000);
+      latestSocket().simulateAbruptClose(1001);
+      await vi.advanceTimersByTimeAsync(500);
+      const socket3 = openAndReady(1);
+      await vi.advanceTimersByTimeAsync(IDLE_SILENCE_MS);
+      expect(socket3.readyState).toBe(FakeWebSocket.CLOSED);
+    });
+
     it("does not run before ready, without a listener, or after the last listener leaves", async () => {
       vi.useFakeTimers();
       void transport.connect();
