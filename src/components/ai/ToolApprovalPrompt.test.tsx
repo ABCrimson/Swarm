@@ -1,7 +1,8 @@
 // The approval prompt shows a worker's oldest waiting AI tool call, counts
 // the others, and answers it: Allow Once, Allow For Session, Deny. Every
-// shown call is unarmed for its first 500 ms, a `setTimeout` these tests
-// fake (`arm()` moves past it). Allow is also held until the argument
+// shown call is unarmed for 500 ms from the frame after its first paint:
+// two animation frames, then a `setTimeout`, all of which these tests fake
+// (`arm()` moves past them). Allow is also held until the argument
 // scroller's end has been on screen, which jsdom cannot lay out:
 // `#test/intersection-observer` says what the observer on that end reports
 // (`intersecting: true` is a call whose arguments fit).
@@ -37,12 +38,29 @@ const SCROLL_REASON = "Allow Is Off Until You Have Scrolled To The End Of The Ar
 /** The prompt's arming delay: a shown call answers nothing before it. */
 const ARMING_DELAY_MS = 500;
 
+/** What the prompt's arming runs on: two frames, then a timeout. */
+const TIMERS = [
+  "setTimeout",
+  "clearTimeout",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+] as const;
+
+/** Runs the two frames after which the arming delay starts. */
+function paint(): void {
+  act(() => {
+    vi.advanceTimersToNextFrame();
+    vi.advanceTimersToNextFrame();
+  });
+}
+
 beforeEach(() => {
   // Arguments that fit their scroller, unless a test says otherwise.
   installIntersectionObserver({ intersecting: true });
-  // Only the timers: the observer's first entry is a microtask. The clock
-  // also follows real time, so a test that never calls `arm()` still arms.
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  // Only the timers and frames: the observer's first entry is a microtask.
+  // The clock also follows real time, so a test that never calls `arm()`
+  // still arms.
+  vi.useFakeTimers({ toFake: TIMERS, shouldAdvanceTime: true });
 });
 
 afterEach(() => {
@@ -50,8 +68,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** Moves the clock past the shown call's arming delay. */
+/** Moves the clock past the shown call's two frames and its arming delay. */
 function arm(): void {
+  paint();
   act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
 }
 
@@ -890,7 +909,7 @@ describe("ToolApprovalPrompt arming", () => {
   beforeEach(() => {
     // A clock that moves only when a test moves it.
     vi.useRealTimers();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: TIMERS });
   });
 
   /** Shows the calls and lets React render the first one; the clock stays where it is. */
@@ -923,10 +942,12 @@ describe("ToolApprovalPrompt arming", () => {
     expect(getPendingToolApprovals()).toHaveLength(1);
   }
 
-  it("answers nothing from a click or an Enter on any button at 0 and 499 ms, and Deny acts at 500 ms", async () => {
+  it("answers nothing from a click or an Enter on any button before its frames, or 0 and 499 ms after them, and Deny acts at 500 ms", async () => {
     render(<ToolApprovalPrompt workerId={W} />);
     const [result] = await show("/home/u/a.txt");
 
+    tryEveryButton();
+    paint();
     tryEveryButton();
     act(() => vi.advanceTimersByTime(ARMING_DELAY_MS - 1));
     tryEveryButton();
@@ -941,6 +962,7 @@ describe("ToolApprovalPrompt arming", () => {
     render(<ToolApprovalPrompt workerId={W} />);
     const [result] = await show("/home/u/a.txt");
 
+    paint();
     act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
     fireEvent.click(screen.getByRole("button", { name: "Allow Once" }));
 
@@ -954,6 +976,7 @@ describe("ToolApprovalPrompt arming", () => {
     it(`leaves the next call unanswered when a second click on ${name} lands at once (a double click)`, async () => {
       render(<ToolApprovalPrompt workerId={W} />);
       const [first] = await show("/home/u/a.txt", "/home/u/secret-b.txt");
+      paint();
       act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
 
       fireEvent.click(screen.getByRole("button", { name }));
@@ -975,6 +998,7 @@ describe("ToolApprovalPrompt arming", () => {
       </Activity>,
     );
     const [result] = await show("/home/u/a.txt");
+    paint();
     act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
     expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
 
@@ -991,6 +1015,8 @@ describe("ToolApprovalPrompt arming", () => {
     );
 
     tryEveryButton();
+    paint();
+    tryEveryButton();
     act(() => vi.advanceTimersByTime(ARMING_DELAY_MS - 1));
     tryEveryButton();
     act(() => vi.advanceTimersByTime(1));
@@ -998,17 +1024,47 @@ describe("ToolApprovalPrompt arming", () => {
     expect(await result).toMatchObject({ success: false });
   });
 
-  it("leaves no timer behind when the prompt unmounts before the call is armed", async () => {
-    const { unmount } = render(<ToolApprovalPrompt workerId={W} />);
+  it("counts the delay from the frames, so a call whose frames never come never arms", async () => {
+    // Frames by hand, a clock of its own: time passes with no frame, as in a hidden document.
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      frames.push(callback),
+    );
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const frame = (): void => act(() => frames.shift()?.(performance.now()));
+    render(<ToolApprovalPrompt workerId={W} />);
     const [result] = await show("/home/u/a.txt");
-    expect(vi.getTimerCount()).toBe(1);
 
-    unmount();
-
-    expect(vi.getTimerCount()).toBe(0);
-    // Unanswered, until the store itself denies it.
-    expect(getPendingToolApprovals()).toHaveLength(1);
-    resetToolApprovals();
+    act(() => vi.advanceTimersByTime(10 * ARMING_DELAY_MS));
+    tryEveryButton();
+    frame();
+    act(() => vi.advanceTimersByTime(10 * ARMING_DELAY_MS));
+    tryEveryButton();
+    frame();
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS - 1));
+    tryEveryButton();
+    act(() => vi.advanceTimersByTime(1));
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
     expect(await result).toMatchObject({ success: false });
   });
+
+  for (const painted of [false, true]) {
+    it(`leaves no ${painted ? "timer" : "frame"} behind when the prompt unmounts before the call is armed`, async () => {
+      const { unmount } = render(<ToolApprovalPrompt workerId={W} />);
+      const [result] = await show("/home/u/a.txt");
+      if (painted) paint();
+      // The first frame, or once both frames have run the arming timeout.
+      expect(vi.getTimerCount()).toBe(1);
+
+      unmount();
+
+      expect(vi.getTimerCount()).toBe(0);
+      // Unanswered, until the store itself denies it.
+      expect(getPendingToolApprovals()).toHaveLength(1);
+      resetToolApprovals();
+      expect(await result).toMatchObject({ success: false });
+    });
+  }
 });

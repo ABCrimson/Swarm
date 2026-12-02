@@ -457,6 +457,37 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     await expect.element(page.getByRole("textbox")).toHaveFocus();
   });
 
+  it("arms a call 500 ms after the first frame that paints it, even when a long task delays that frame", async () => {
+    const pane = mount(330);
+    let firstFrame = Number.NaN;
+    let armedAt = Number.NaN;
+    const watcher = new MutationObserver(() => {
+      const denyEl = pane.querySelector<HTMLButtonElement>("fieldset button:last-of-type");
+      if (denyEl === null) return;
+      if (Number.isNaN(firstFrame)) {
+        firstFrame = 0;
+        // A long task between the commit and the paint, as a heavy transcript render would be.
+        const until = performance.now() + 400;
+        while (performance.now() < until) {
+          // Busy: no frame can start.
+        }
+        // The callback's own clock: Chromium's frame timestamp can predate the long task.
+        requestAnimationFrame(() => {
+          firstFrame = performance.now();
+        });
+      }
+      if (Number.isNaN(armedAt) && !denyEl.disabled) armedAt = performance.now();
+    });
+    watcher.observe(pane, { childList: true, subtree: true, attributes: true });
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+    await prompt("read_file");
+    watcher.disconnect();
+
+    expect(firstFrame).toBeGreaterThan(0);
+    expect(armedAt - firstFrame).toBeGreaterThanOrEqual(500);
+  });
+
   it("answers nothing from a click in the commit that shows a hidden page again", async () => {
     mount(330);
     const mounted = root;

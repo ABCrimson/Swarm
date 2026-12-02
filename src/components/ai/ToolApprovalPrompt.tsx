@@ -48,17 +48,27 @@ const ARMING_DELAY_MS = 500;
 
 /**
  * Whether the shown call has been on screen for `ARMING_DELAY_MS`. False at
- * mount, and the row is keyed by the call, so every new call starts unarmed;
- * it fails closed, since a timer that never fires arms nothing, and an
- * unmount clears the timer. A hidden `<Activity>` (PageHost's pages, Tabs'
- * panels) runs the cleanup too, which disarms the call, so it is unarmed
- * again for `ARMING_DELAY_MS` each time its page is shown.
+ * mount, and the row is keyed by the call, so every new call starts unarmed.
+ * The delay counts from the frame after the first one that paints the call
+ * (two animation frames), not from the commit, so a long task between the
+ * commit and the paint, or a slow layout of a long call, takes nothing off
+ * the time the call is on screen and unanswerable. It fails closed: a frame
+ * or a timer that never comes (a hidden document runs no frames) arms
+ * nothing, and an unmount cancels both. A hidden `<Activity>` (PageHost's
+ * pages, Tabs' panels) runs the cleanup too, which disarms the call, so it is
+ * unarmed again for `ARMING_DELAY_MS` each time its page is shown.
  */
 function useArmed(): boolean {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setArmed(true), ARMING_DELAY_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        timer = setTimeout(() => setArmed(true), ARMING_DELAY_MS);
+      });
+    });
     return () => {
+      cancelAnimationFrame(frame);
       clearTimeout(timer);
       setArmed(false);
     };
