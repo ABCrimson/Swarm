@@ -142,9 +142,9 @@ Accepted limits at runtime shutdown, which drops a queued blocking task unrun:
   Code's guard kills the CLI before it queues the reap. Either child stays a zombie until the process
   exits.
 - A Codex child abandoned after its handshake started is torn down by a task `abandon_on_drop` spawns on
-  the runtime, and that teardown stops the child's tree and then reaps the child in two `spawn_blocking`
-  tasks. When shutdown drops the stop task unrun, the child is neither killed nor reaped; when it drops
-  only the reap task, the child is killed but not reaped. Either way its lease is released.
+  the runtime, and that teardown stops the child's tree, reaps the child and only then releases its
+  lease, all in one `spawn_blocking` task. Shutdown waits for that task once it runs; when it drops the
+  task still queued, the child is neither killed nor reaped, and its lease is released.
 
 Pinned by the `commands/agent.rs` tests listed in the Decision, `test_a_closing_abandons_a_handshake_running_under_unless_closing`,
 `test_unless_closing_never_polls_a_handshake_on_a_closing_worker`,

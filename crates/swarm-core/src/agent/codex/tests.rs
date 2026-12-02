@@ -1108,16 +1108,31 @@ async fn shutdown_ends_a_hung_app_server_beneath_its_npm_shim() {
 }
 
 /// A teardown whose stop panics goes on: the panic is logged with its step
-/// and the worker, the session's exit is emitted once with no status, the
-/// session closes, and the child's lease is released. A current-thread
-/// runtime keeps the teardown task's log on the capturing thread.
+/// and the worker, the child is still killed and reaped (here a server
+/// that outlives its stdin, so only a kill ends it), the session's exit is
+/// emitted once with that status, the session closes, and the child's
+/// lease is released. A current-thread runtime keeps the teardown task's
+/// log on the capturing thread.
 #[tokio::test]
-async fn a_teardown_whose_stop_panics_still_exits_closes_and_releases_the_lease() {
+async fn a_teardown_whose_stop_panics_still_reaps_exits_closes_and_releases_the_lease() {
     let capture = crate::test_support::capture_logs(
         tracing::Level::ERROR,
         tracing_subscriber::fmt::format::FmtSpan::NONE,
     );
-    let h = Harness::new("handshake.script");
+    let scratch = Scratch::new();
+    let record = scratch.path().join("wire.jsonl");
+    let h = Harness::build(
+        "node",
+        vec![
+            fixture("fake_codex_app_server.mjs"),
+            "--script".to_string(),
+            proc_fixture("hung_after_handshake.script"),
+            "--record".to_string(),
+            record.display().to_string(),
+        ],
+        test_timeouts(),
+        scratch,
+    );
     let homes = h.adapter.homes.clone().expect("the harness has homes");
     let session = h.spawn().await;
     let pid = recorded_pid(&h).await;
@@ -1128,12 +1143,21 @@ async fn a_teardown_whose_stop_panics_still_exits_closes_and_releases_the_lease(
     let text = capture.text();
     assert!(text.contains("a teardown step failed"), "{text}");
     assert!(
+        text.contains("test: stop panicked"),
+        "panic message missing: {text}"
+    );
+    assert!(
         text.contains("stop the process tree"),
         "step not named: {text}"
     );
     assert!(
         text.contains(&h.worker_id.to_string()),
         "worker id missing: {text}"
+    );
+    crate::test_support::assert_gone(pid, "the child whose stop panicked").await;
+    assert!(
+        exit.exit_code.is_some() || exit.signal.is_some(),
+        "the child was not reaped: {exit:?}"
     );
     let events = h
         .wait_until("the session's exit", |events| events.iter().any(is_exit))
@@ -1146,8 +1170,10 @@ async fn a_teardown_whose_stop_panics_still_exits_closes_and_releases_the_lease(
         })
         .collect();
     assert_eq!(exits.len(), 1, "{events:#?}");
-    assert_eq!(exits[0].exit_code, None);
-    assert_eq!(exit.exit_code, None);
+    assert_eq!(
+        (exits[0].exit_code, exits[0].signal.as_deref()),
+        (exit.exit_code, exit.signal.as_deref())
+    );
     tokio::time::timeout(
         WAIT,
         session.await_turn_completion("no-such-turn".to_owned()),
@@ -1156,18 +1182,6 @@ async fn a_teardown_whose_stop_panics_still_exits_closes_and_releases_the_lease(
     .expect("a closed session ends every wait for a turn")
     .expect("waiting succeeds");
     assert_eq!(homes.children.held(h.worker_id), 0);
-
-    // The panicked stop dropped the child unkilled: end it here.
-    let killed = if cfg!(windows) {
-        std::process::Command::new("taskkill")
-            .args(["/F", "/T", "/PID", &pid.to_string()])
-            .output()
-    } else {
-        std::process::Command::new("kill")
-            .args(["-KILL", &pid.to_string()])
-            .output()
-    };
-    killed.expect("the kill command runs");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

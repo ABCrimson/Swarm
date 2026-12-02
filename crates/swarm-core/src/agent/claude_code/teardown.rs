@@ -5,12 +5,20 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::SHUTDOWN_GRACE;
-use super::process::reap;
+use super::process::reap_blocking;
 use super::state::{Shared, Stop};
 use crate::agent::adapter::{AgentTurnStatus, ExitSummary};
-use crate::agent::{PROCESS_EXITED_WITHOUT_RECEIPT, drained_stderr_snippet, signal_name};
+use crate::agent::{
+    PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, drained_stderr_snippet, signal_name,
+};
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
 use crate::worker::proc::{ExitSequence, stop_tree};
+
+/// The worker whose teardown stop panics before it stops anything: a
+/// test-only seam for a teardown step that fails.
+#[cfg(test)]
+pub(super) static PANIC_STOP_FOR: parking_lot::Mutex<Option<uuid::Uuid>> =
+    parking_lot::Mutex::new(None);
 
 // ── Teardown ─────────────────────────────────────────────────────────
 
@@ -41,11 +49,14 @@ pub(super) async fn teardown(shared: &Arc<Shared>, stop: Stop) -> ExitSummary {
 }
 
 /// Claims the in-flight turn and the child in one critical section,
-/// stops the child and its process tree on the blocking pool
-/// ([`stop_tree`]: an idle CLI gets its stdin EOF and a grace to exit, a
-/// busy one is killed before its stdin closes), synthesizes Condition B's
-/// settlement for a turn that never got its receipt, emits
-/// `agent_session_exited`, and publishes the exit summary.
+/// stops the child and its process tree and reaps the child in one
+/// blocking task ([`stop_tree`]: an idle CLI gets its stdin EOF and a
+/// grace to exit, a busy one is killed before its stdin closes; then
+/// [`reap_blocking`]), synthesizes Condition B's settlement for a turn
+/// that never got its receipt, emits `agent_session_exited`, and
+/// publishes the exit summary. A stop that panics is logged and the child
+/// is still killed and reaped; a reap whose task panics is logged and the
+/// teardown goes on with no exit status.
 async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
     let (in_flight, child) = {
         let mut inner = shared.state.lock();
@@ -67,27 +78,41 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
     };
     let status = match child {
         Some(mut leased) => {
+            // Stop and reap share one blocking task, which the blocking
+            // pool's shutdown waits for once it runs, and the lease goes
+            // last. A stop that panics is caught, and the reap then kills
+            // the child itself; otherwise it only collects the status.
             let closing = Arc::clone(&shared);
-            let stopped = tokio::task::spawn_blocking(move || {
-                stop_tree(
-                    &mut leased.child,
-                    || closing.stdin.close(),
-                    ExitSequence::CloseStdinThenWait,
-                    grace,
-                );
-                leased
+            #[cfg(test)]
+            let worker_id = shared.worker_id;
+            let joined = tokio::task::spawn_blocking(move || {
+                let stopped = catch_step_panic(|| {
+                    #[cfg(test)]
+                    if *PANIC_STOP_FOR.lock() == Some(worker_id) {
+                        panic!("test: stop panicked");
+                    }
+                    stop_tree(
+                        &mut leased.child,
+                        || closing.stdin.close(),
+                        ExitSequence::CloseStdinThenWait,
+                        grace,
+                    );
+                });
+                // A stop that panicked may not have closed stdin yet.
+                // Closing again is a no-op.
+                closing.stdin.close();
+                (stopped, reap_blocking(leased))
             })
             .await;
-            match stopped {
-                // Only collects the status, or kills the child itself if
-                // the tree kill could not run.
-                Ok(leased) => reap(leased).await,
+            match joined {
+                Ok((stopped, status)) => {
+                    if let Err(error) = stopped {
+                        log_failed_step(&shared, "stop the process tree", &error);
+                    }
+                    status
+                }
                 Err(error) => {
-                    // The closure panicked, perhaps before it closed stdin:
-                    // close it here, so an idle CLI still gets its EOF.
-                    // Closing again is a no-op.
-                    shared.stdin.close();
-                    tracing::error!(worker_id = %shared.worker_id, %error, "claude adapter: the stop task failed");
+                    log_failed_step(&shared, "reap the child", &error);
                     None
                 }
             }
@@ -139,4 +164,12 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
     shared
         .status
         .send_modify(|status| status.exit = Some(summary));
+}
+
+/// Logs that teardown `step` failed with `error` (its task's
+/// [`tokio::task::JoinError`], or a panic [`catch_step_panic`] caught);
+/// the teardown goes on. At runtime shutdown the task awaiting the step
+/// is dropped too, so nothing is logged.
+fn log_failed_step(shared: &Shared, step: &'static str, error: &dyn std::fmt::Display) {
+    tracing::error!(worker_id = %shared.worker_id, step, %error, "claude adapter: a teardown step failed");
 }

@@ -109,6 +109,26 @@ cfg_select! {
     }
 }
 
+/// Runs `step`, a blocking teardown step such as
+/// [`crate::worker::proc::stop_tree`], and catches its panic, so the
+/// caller still holds the child to reap; the error reads like a
+/// [`tokio::task::JoinError`] for a panic. Shared by both adapters'
+/// teardowns.
+pub(crate) fn catch_step_panic(step: impl FnOnce()) -> Result<(), String> {
+    // Unwind safety: what `step` borrows (the child) is only reaped
+    // afterwards, which polls, kills and waits whatever state it is in.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(step)).map_err(|payload| {
+        match payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        {
+            Some(message) => format!("panicked with message {message:?}"),
+            None => "panicked".to_owned(),
+        }
+    })
+}
+
 /// ANSI escape sequences: CSI (SGR colours and the like) and OSC (e.g.
 /// hyperlinks). A provider CLI can colour its stderr even into a pipe, and a
 /// code glued to a token (`\x1b[0mhttps://u:p@h`, `\x1b[0msk-…`) defeats the

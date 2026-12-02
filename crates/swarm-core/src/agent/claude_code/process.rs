@@ -280,27 +280,32 @@ impl Process {
     }
 }
 
-/// Kills `child` itself, not its tree, and waits for it, off the async
-/// threads. The session teardown stops the tree first
-/// ([`crate::worker::proc::stop_tree`]); the spawn-error path in
+/// [`reap_blocking`] off the async threads, for the spawn-error path in
 /// [`Process::start`] and the handshake/probe paths through
-/// [`Process::finish`] do not, since no tool call has run yet. The lease
-/// is released once the child has been reaped, even if this future is
-/// dropped first. A reap whose task panics is logged and yields no status.
+/// [`Process::finish`], which kill only the child since no tool call has
+/// run yet. The lease is released once the child has been reaped, even if
+/// this future is dropped first. A reap whose task panics is logged and
+/// yields no status.
 pub(super) async fn reap(leased: LeasedChild) -> Option<ExitStatus> {
+    tokio::task::spawn_blocking(move || reap_blocking(leased))
+        .await
+        .inspect_err(|error| tracing::error!(%error, "claude adapter: the reap task failed"))
+        .ok()
+        .flatten()
+}
+
+/// Kills `child` itself, not its tree, waits for it, and only then
+/// releases its lease. Blocking: call it on the blocking pool. The session
+/// teardown calls it in the task that stopped the tree
+/// ([`crate::worker::proc::stop_tree`]), or tried to.
+pub(super) fn reap_blocking(leased: LeasedChild) -> Option<ExitStatus> {
     let LeasedChild { mut child, lease } = leased;
-    tokio::task::spawn_blocking(move || {
-        // Killing a process that already exited is not an error worth
-        // reporting: the end state is the same.
-        child.kill().ok();
-        let status = child.wait().ok();
-        drop(lease);
-        status
-    })
-    .await
-    .inspect_err(|error| tracing::error!(%error, "claude adapter: the reap task failed"))
-    .ok()
-    .flatten()
+    // Killing a process that already exited is not an error worth
+    // reporting: the end state is the same.
+    child.kill().ok();
+    let status = child.wait().ok();
+    drop(lease);
+    status
 }
 
 /// Why the `initialize` handshake failed.
