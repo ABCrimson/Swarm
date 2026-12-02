@@ -7,9 +7,10 @@
  * still pressed. Measured on 2026-12-02 under Playwright, `contextmenu` fires
  * on the press of a right-click in WebKit (Windows and Linux) and in Chromium
  * on Linux, and on the release in Chromium on Windows; macOS is unmeasured.
- * WebKit light-dismisses an open `popover="auto"` on a right-button press
- * outside it, during that press, after `contextmenu`; Chromium never does on
- * a right or middle button. A menu opened from a press-time `contextmenu`
+ * In the same measurements, WebKit light-dismisses an open `popover="auto"`
+ * on a right-button press outside it, during that press, after
+ * `contextmenu`; Chromium on Windows and Linux does not, on a right or
+ * middle button. A menu opened from a press-time `contextmenu`
  * would therefore close within the same press in the WebKit measured (the
  * engine of WebKitGTK on Linux; WKWebView and Safari on macOS share it but are
  * unmeasured), so with a button held the menu opens in a task queued by the

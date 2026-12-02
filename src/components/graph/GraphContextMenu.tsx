@@ -11,12 +11,12 @@ interface GraphContextMenuProps {
   readonly workerId: string;
   /**
    * The contextmenu event arrived while a button was still pressed (measured
-   * on Windows and Linux: WebKit, and Chromium on Linux, fire it on the
-   * press; Chromium on Windows on the release; macOS is unmeasured). The
-   * menu then opens once the button is released: WebKit light-dismisses an
-   * open popover during a right-button press, so a menu opened from the
-   * press would close within it (`openContextMenu` in `#lib/context-menu`
-   * has the measurements).
+   * on 2026-12-02 under Playwright on Windows and Linux: WebKit, and
+   * Chromium on Linux, fire it on the press; Chromium on Windows on the
+   * release; macOS is unmeasured). The menu then opens once the button is
+   * released: the WebKit measured light-dismisses an open popover during a
+   * right-button press, so a menu opened from the press would close within
+   * it (`openContextMenu` in `#lib/context-menu` has the measurements).
    */
   readonly openOnRelease?: boolean;
   /** Opens the worker's detail panel. */
