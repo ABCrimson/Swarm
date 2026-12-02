@@ -248,6 +248,28 @@ describe("ShipPanel", () => {
     expect(message).toHaveClass("whitespace-pre-wrap");
   });
 
+  // A hook that prints thousands of short lines must not push the heading and
+  // Refresh Preflight thousands of rows apart: the message scrolls on its own.
+  it("bounds a long message's height and lets the keyboard scroll it", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockRejectedValue(
+      new ShipCommandError({
+        kind: "hookFailed",
+        message: `Commit Was Rejected: ${"x\n".repeat(4096)}`,
+        remedy: null,
+      }),
+    );
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+
+    const alert = await screen.findByRole("alert");
+    const message = within(alert).getByRole("region", { name: "Error Message" });
+    expect(message).toHaveClass("max-h-60", "overflow-y-auto", "-outline-offset-2");
+    expect(message).toHaveAttribute("tabindex", "0");
+  });
+
   it("keeps a CRLF line ending of git's stderr as one line break", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight.mockResolvedValue(makePreflight());

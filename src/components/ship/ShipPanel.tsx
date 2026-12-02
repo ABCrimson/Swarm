@@ -203,7 +203,9 @@ function WorkerShipFlow({ workerId }: ShipPanelProps): React.ReactElement {
  * The failure notice: a Title Case heading for the error's `kind`, the
  * backend's own message (it can carry git stderr and hook output, so each
  * line is escaped on its own and keeps its line break, a CRLF ending
- * included), the concrete command behind its `remedy` (when
+ * included; past 15rem it scrolls on its own, so a hook that prints
+ * thousands of lines leaves the action below in reach), the concrete
+ * command behind its `remedy` (when
  * it has one), and a Refresh Preflight action — a failed action may
  * still have changed the worktree (a commit landed, then the push was
  * rejected), and the preview must show the real state before a retry.
@@ -227,7 +229,13 @@ function ShipErrorNotice({
       data-kind={error?.kind ?? "unknown"}
     >
       <strong>{ERROR_TITLES[error?.kind ?? "unknown"]}</strong>
-      <span className="whitespace-pre-wrap wrap-anywhere">
+      <span
+        role="region"
+        aria-label="Error Message"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the message scrolls on its own once it passes its height bound, and a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1).
+        tabIndex={0}
+        className="max-h-60 overflow-y-auto whitespace-pre-wrap wrap-anywhere -outline-offset-2"
+      >
         {(error?.message ?? "Ship Failed.")
           .split(/\r?\n/)
           .map((line) => escapeForDisplay(line))
