@@ -186,8 +186,9 @@ const BODY =
 /**
  * Collapsible card for one tool call: a status indicator (reduced-motion
  * aware), the tool's name badge, and — expanded — its input and result
- * as highlighted JSON (long results start collapsed). The expand button's
- * accessible name carries the tool and its status.
+ * as highlighted JSON (long results start collapsed). The browser owns the
+ * open state of the native details element; the summary's accessible name
+ * carries the tool and its status.
  */
 export function ToolCallDisplay({
   name,
@@ -195,21 +196,12 @@ export function ToolCallDisplay({
   result,
   status,
 }: ToolCallDisplayProps): React.ReactElement {
-  const [expanded, setExpanded] = useState(false);
   const badgeClasses = TOOL_BADGE_CLASSES[name] ?? DEFAULT_BADGE_CLASSES;
 
   return (
-    <details open={expanded} className={`group ${CONTAINER} ${DISCLOSURE}`}>
-      {/* biome-ignore lint/a11y/useSemanticElements: a summary is the details element's own disclosure control; the explicit role names it a button for assistive tech, as the card did before. */}
+    <details className={`group ${CONTAINER} ${DISCLOSURE}`}>
       <summary
-        role="button"
-        className={`${HEADER} list-none transition-[background-color] duration-150 ease-(--ease-out) [&::-webkit-details-marker]:hidden ${expanded ? "bg-[oklch(0.12_0.03_220/0.5)]" : "bg-transparent"}`}
-        onClick={(event) => {
-          // The attribute follows React state, not the browser's own toggle.
-          event.preventDefault();
-          setExpanded(!expanded);
-        }}
-        aria-expanded={expanded}
+        className={`${HEADER} list-none bg-transparent transition-[background-color] duration-150 ease-(--ease-out) group-open:bg-[oklch(0.12_0.03_220/0.5)] [&::-webkit-details-marker]:hidden`}
         aria-label={`Tool Call: ${escapeForDisplay(name)}, ${STATUS_LABEL[status]}`}
       >
         <StatusIndicator status={status} />
@@ -217,7 +209,8 @@ export function ToolCallDisplay({
           {escapeForDisplay(name)}
         </Pill>
         <span className="ml-auto text-[14px] text-[oklch(0.55_0.03_220)]" aria-hidden="true">
-          {expanded ? "▴" : "▾"}
+          <span className="group-open:hidden">▾</span>
+          <span className="hidden group-open:inline">▴</span>
         </span>
       </summary>
 
