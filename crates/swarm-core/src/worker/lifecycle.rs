@@ -72,7 +72,9 @@ impl WorktreeIsolation {
     ///
     /// # Errors
     ///
-    /// [`AppError::Git`] from any step. If the lock fails after the add
+    /// [`AppError::Git`] or [`AppError::GitTimeout`] from any step. A
+    /// refused or timed-out add rolls itself back (see
+    /// [`git::worktree::add`]). If the lock fails after the add
     /// succeeded, the new worktree and branch are rolled back first.
     fn create(
         repo_locks: &RepoLocks,
