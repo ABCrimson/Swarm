@@ -135,6 +135,43 @@ describe("AIChat", () => {
     expect(container.textContent).not.toMatch(/[\u202E\u2066\u2069]/);
   });
 
+  it("marks each spelled character of thinking as an escape, and nothing else", () => {
+    useMessageHistoryStore.setState({
+      threads: new Map([
+        [
+          W,
+          {
+            ...EMPTY_THREAD,
+            messages: [
+              {
+                id: "77777777-8888-4999-8aaa-bbbbbbbbbbbd",
+                role: "assistant",
+                content: "",
+                thinking: "plan\u202E \u2066x\u2069 C:\\Users\\dev",
+                timestamp: "2026-11-04T09:30:00.000Z",
+              },
+            ],
+          },
+        ],
+      ]),
+    });
+    const { container } = render(<AIChat workerId={W} />);
+
+    const marked = [...container.querySelectorAll("[data-escape]")];
+    expect(marked.map((span) => span.textContent)).toEqual([
+      String.raw`\u202E`,
+      String.raw`\u2066`,
+      String.raw`\u2069`,
+    ]);
+    expect(marked.map((span) => span.getAttribute("title"))).toEqual([
+      "Invisible Character U+202E",
+      "Invisible Character U+2066",
+      "Invisible Character U+2069",
+    ]);
+    // A backslash in the thinking reads as typed, never doubled.
+    expect(container).toHaveTextContent(String.raw`x\u2069 C:\Users\dev`);
+  });
+
   it("offers no message box when the transport has no webview AI chat", () => {
     web.on = true;
     render(<AIChat workerId={W} />);

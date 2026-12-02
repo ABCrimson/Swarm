@@ -1,8 +1,9 @@
 import { useAtomValue } from "jotai";
 import { useRef, useState } from "react";
 import { Button } from "#components/ui/Button";
+import { CodeText } from "#components/ui/CodeText";
 import { cancelChatTurn, clearChat, sendChatMessage } from "#lib/ai-chat";
-import { escapeForDisplay, escapeInvisibleInCode, settledStreamText } from "#lib/display-escape";
+import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { CLAUDE_MODELS } from "#lib/models";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
@@ -120,7 +121,9 @@ function Thinking({
       >
         Thinking
       </summary>
-      <div className={THINKING}>{escapeInvisibleInCode(text)}</div>
+      <div className={THINKING}>
+        <CodeText text={spellInvisibleInCode(text)} />
+      </div>
     </details>
   );
 }
