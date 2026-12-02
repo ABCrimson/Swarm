@@ -123,7 +123,8 @@ function TextView({
       aria-label={`Contents Of ${escapeForDisplay(name)}`}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1).
       tabIndex={0}
-      className="scroll-area flex flex-1 overflow-auto py-3 font-mono text-md leading-relaxed"
+      // The pane clips overflow, so the focus ring is drawn inside the section.
+      className="scroll-area flex flex-1 overflow-auto py-3 -outline-offset-2 font-mono text-md leading-relaxed"
     >
       <pre
         aria-hidden="true"
