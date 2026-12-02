@@ -40,10 +40,11 @@ have no backend side effect and are not gated. Answers are Allow Once, Allow For
   permission prompts restart their delay on focus too), or any `<dialog>` fires `cancel` or `close`,
   or the command palette (a Radix dialog, which fires neither) closes (a call that arrives under a
   modal dialog or the palette arms behind it, and the press that dismisses it, or a palette item
-  chosen over the button, would otherwise reach a button nobody could read; a press in the few milliseconds between a
-  dialog's own button closing it and its queued `close` is not covered), and fails closed (a frame
-  or timer that never comes arms nothing); a pointer press that began before the call armed answers
-  nothing when it is released after.
+  chosen over the button, would otherwise reach a button nobody could read; a press between a
+  `close()` call (a dialog's own button, or the backdrop fallback where `closedby` is missing) and
+  its queued `close`, up to a frame later, is not covered), and fails closed (a frame or timer that
+  never comes arms nothing); a pointer press that began before the call armed answers nothing when
+  it is released after.
 - Once the call is armed, Deny is live, and Allow Once and Allow For Session stay off until each cut
   value has been expanded with Show All and the end of the arguments, with no value cut, has been on
   screen. The arguments scroll in a box above the buttons that shrinks with the pane, so without

@@ -76,9 +76,11 @@ const ARMING_DELAY_MS = 500;
  * it, and the press that dismisses it (a backdrop click, Escape, a palette
  * item chosen over the buttons) would otherwise reach a button nobody could
  * read. The palette is a Radix dialog, not a `<dialog>`, and fires neither
- * event, so its open atom is watched instead. `cancel` comes before the second click of a double click on
- * the backdrop; `close` is a queued task, so a press in the few milliseconds
- * after a dialog's own button closes it is not covered. A button that has
+ * event, so its open atom is watched instead. `cancel` comes before the
+ * second click of a double click on the backdrop where the engine has
+ * `closedby`; `close` is queued and arrives up to a frame later, so a press
+ * between a `close()` call (a dialog's own button, or the backdrop fallback
+ * where `closedby` is missing) and that event is not covered. A button that has
  * focus when a restart disables it loses focus to the page, and it does not
  * come back on arming; Tab continues from the button's place.
  *
