@@ -79,7 +79,7 @@ Rows 1, 8 and 9 take their epics' planned sizes; rows 2 to 7 and row 10 are the 
 
 ### Outcome
 
-A command happens exactly once or visibly fails, survives a crash or restart, and reaches every client within bounded time and bytes. Today a reconnecting `swarmd` client replays every persisted event after its last seq however far behind it is (module doc of `crates/swarmd/src/ws.rs`), only a ship attempt ends in a receipt (`ship_settled`) while other commands carry no command id or durable receipt, there is no effect outbox, and killing a worker signals only its shell ([Known Gaps](architecture.md#known-gaps)).
+A command happens exactly once or visibly fails, survives a crash or restart, and reaches every client within bounded time and bytes. Today a reconnecting `swarmd` client replays every persisted event after its last seq however far behind it is (module doc of `crates/swarmd/src/ws.rs`), a ship attempt ends in a receipt (`ship_settled`) and an agent turn in `agent_turn_settled`, while other commands carry no command id or durable receipt, there is no effect outbox, and killing a worker signals only its shell ([Known Gaps](architecture.md#known-gaps)).
 
 ### Scope
 
