@@ -38,6 +38,8 @@ minimumReleaseAgeExclude:
   - "@typescript/typescript-linux-x64@7.1.0-dev.20261201.1"
   - "@typescript/typescript-win32-arm64@7.1.0-dev.20261201.1"
   - "@typescript/typescript-win32-x64@7.1.0-dev.20261201.1"
+  - "vite@8.4.1"
+  - "@testing-library/user-event@14.6.14"
   - "@playwright/test@1.66.0-alpha-2026-12-01"
   - "playwright-core@1.66.0-alpha-2026-12-01"
   - "playwright@1.66.0-alpha-2026-12-01"
