@@ -60,6 +60,11 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       // `swarmd --serve-ui dist-web` points at this one.
       outDir: mode === "web" ? "dist-web" : "dist",
       modulePreload: { polyfill: false },
+      // Writes the licenses of every bundled dependency to
+      // `THIRD-PARTY-LICENSES.md` at the root of the output directory. The
+      // default `.vite/license.md` would be a hidden path, which
+      // `swarmd --serve-ui` answers with a 404.
+      license: { fileName: "THIRD-PARTY-LICENSES.md" },
       rolldownOptions: {
         output: {
           // Rolldown's codeSplitting groups define the vendor chunks.
