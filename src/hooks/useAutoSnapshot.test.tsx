@@ -123,6 +123,19 @@ describe("useAutoSnapshot", () => {
     });
   });
 
+  it("spells out invisible characters in the backend's message", async () => {
+    vi.mocked(createSnapshot).mockRejectedValue(new Error("Could Not Write \u202Etxt.exe"));
+    useSessionStore.setState({ activeSessionId: SESSION });
+    renderHook(() => useAutoSnapshot());
+
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS);
+
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      String.raw`Auto-Snapshot Failed: Could Not Write \u202Etxt.exe`,
+      { id: "auto-snapshot-failed" },
+    );
+  });
+
   it("does nothing without an active session", () => {
     renderHook(() => useAutoSnapshot());
 

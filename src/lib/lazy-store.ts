@@ -1,5 +1,6 @@
 import { toast } from "sonner";
 import * as z from "zod";
+import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { invoke, isTauri, listen } from "#lib/tauri";
 
 // The webview's three store files, one handle per file. Each method is
@@ -43,7 +44,7 @@ const StoreProblemSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("saveFailed"), store: StoreNameSchema, message: z.string() }),
 ]);
 
-/** Shows the user one toast for a store problem the shell reports. */
+/** Shows the user one toast for a store problem the shell reports, its file name and message escaped (`#lib/display-escape`). */
 function reportStoreProblem(payload: unknown): void {
   const parsed = StoreProblemSchema.safeParse(payload);
   if (!parsed.success) {
@@ -55,10 +56,12 @@ function reportStoreProblem(payload: unknown): void {
   if (problem.kind === "setAside") {
     toast.error(`Saved ${label} Could Not Be Read`, {
       id: `store-set-aside-${problem.store}`,
-      description: `The Old File Was Kept As ${problem.keptAs}; New Changes Start From Empty.`,
+      description: `The Old File Was Kept As ${escapePathForDisplay(problem.keptAs)}; New Changes Start From Empty.`,
     });
   } else {
-    toast.error(`Could Not Save ${label}: ${problem.message}`, { id: "store-save-failed" });
+    toast.error(`Could Not Save ${label}: ${escapeForDisplay(problem.message)}`, {
+      id: "store-save-failed",
+    });
   }
 }
 
