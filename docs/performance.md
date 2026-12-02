@@ -154,6 +154,7 @@ The count starts at the 10,000 capacity. The averaged latency is exposed via `gp
 ### Fallback
 
 - **WebGPU unavailable:** solid background (`bg-void`), with the reason logged once; a toast appears only for failures after WebGPU is exposed (no adapter, no canvas context, device request), never for a WebView that has no WebGPU at all
+- **Software fallback adapter:** refused, since the passes would run on the CPU; solid background, and the reason, No Compatible GPU Adapter Found, is logged and toasted once per launch (so a machine whose only adapter is a software one, such as a VM, sees the toast at every launch)
 - **`prefers-reduced-motion`:** particle rendering disabled, solid background
 - **`particlesEnabled` off:** user toggle in theme preferences, solid background
 - **Device loss:** `useWebGPU` re-initializes after 1 second, up to 3 times in a row

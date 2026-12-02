@@ -16,7 +16,7 @@
   <a href="rust-toolchain.toml"><img alt="Rust toolchain pinned in rust-toolchain.toml" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2Frust-toolchain.toml&query=%24.toolchain.channel&label=Rust&color=7f6bd6&style=flat-square&labelColor=1c2033" /></a>
   <a href="package.json"><img alt="Node.js pinned in package.json devEngines" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2Fpackage.json&query=%24.devEngines.runtime.version&label=Node&color=7f6bd6&style=flat-square&labelColor=1c2033" /></a>
   <a href="package.json"><img alt="Package manager pinned in package.json" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2Fpackage.json&query=%24.packageManager&label=package%20manager&color=7f6bd6&style=flat-square&labelColor=1c2033" /></a>
-  <a href="Cargo.toml"><img alt="Tauri pinned in Cargo.toml" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2FCargo.toml&query=%24.workspace.dependencies.tauri.version&label=Tauri&color=7f6bd6&style=flat-square&labelColor=1c2033" /></a>
+  <a href="Cargo.toml"><img alt="Tauri, exact pin in Cargo.toml (the badge shows the = operator)" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FABCrimson%2FSwarm%2Fmain%2FCargo.toml&query=%24.workspace.dependencies.tauri.version&label=Tauri&color=7f6bd6&style=flat-square&labelColor=1c2033" /></a>
 </p>
 
 > [!IMPORTANT]
