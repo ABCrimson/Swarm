@@ -1352,17 +1352,17 @@ Over the `swarmd` WebSocket both commands are **`SecretFiltered`**: a secret-sha
 
 **Returns:** the stored value (any JSON value), or `null` if the key is unset. A missing config file, or a malformed one (logged without its contents), also reads as `null`.
 
-**Errors:** `Config Error: Failed To Read <path>: ...` when the file exists but cannot be read (locked, permission denied). The message carries path and I/O context, never a value.
+**Errors:** `Config Error: Failed To Read <path>: ...` when the file exists but cannot be read (locked, permission denied). For `anthropic_api_key` (desktop only, since `swarmd` refuses the key) the errors come from its store instead: `Config Error: OS Keychain Could Not Read The Secret: ...`, `Config Error: OS Keychain Holds A Secret That Is Not UTF-8` or `Config Error: OS Keychain Holds A Secret It Cannot Decode`, or, with no keychain, `Config Error: Failed To Read <path>: ...` for `swarm-secrets.json`. A failed keychain read is answered with the same error for 30 s without asking the OS again (`FAILURE_TTL`); a successful write of the key ends that early. The message carries path and I/O context, never a value.
 
 ---
 
 ### `write_config`
 
-**Parameters:** `{ key: string, value: <any JSON value> }`
+**Parameters:** `{ key: string, value: <any JSON value> }`. For `anthropic_api_key` the value must be a string or `null` (`""` or `null` deletes it); anything else fails with `Config Error: anthropic_api_key Must Be A String Or Null`.
 
 **Returns:** `void`
 
-**Errors:** `Config Error: ...` when the existing file cannot be read (it is left untouched), a malformed file cannot be moved aside, or the new file cannot be written. The message carries path and I/O context, never a value.
+**Errors:** `Config Error: ...` when the existing file cannot be read (it is left untouched), a malformed file cannot be moved aside, or the new file cannot be written. For `anthropic_api_key`, also when its store refuses the write, or the move of a copy left in `swarm-config.json` or `swarm-secrets.json` fails: `Config Error: OS Keychain Could Not Write The Secret: ...`, `Config Error: OS Keychain Could Not Delete The Secret: ...`, or `Config Error: Failed To <action> <path>: ...` for either file. The message carries path and I/O context, never a value.
 
 ---
 
