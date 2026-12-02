@@ -9,6 +9,11 @@
 // previous/next links in the nav's order and an edit link.
 // site/index.html is copied with the latest release filled in (package.json's
 // version, dated from its CHANGELOG.md heading), alongside the shared assets.
+// dist-site/404.html is the template shell, listed in no nav and without the
+// footer that holds the pager and the edit link, marked noindex, with every
+// local href and src rewritten to root-absolute
+// /Swarm/ (a regex in notFound, not SITE_URL), because GitHub Pages serves it
+// for a miss at any depth.
 //
 // The build fails rather than publish a page that drifted: a placeholder that
 // is missing or repeated, a nav that does not list every page, a heading link
@@ -56,7 +61,57 @@ const PAGER = "<!-- PAGER -->";
 const LATEST_RELEASE = "<!-- LATEST_RELEASE -->";
 
 /** Copied into dist-site/ beside the pages; each must exist. */
-const ASSETS = ["favicon.svg", ".nojekyll", "site.css", "site.js"] as const;
+const ASSETS = [
+  "favicon.svg",
+  "apple-touch-icon.png",
+  "og.png",
+  ".nojekyll",
+  "site.css",
+  "site.js",
+] as const;
+
+/** Where the site is served; the one place a page names its own origin. */
+const SITE_URL = "https://abcrimson.github.io/Swarm/";
+const META = "<!-- META -->";
+
+/**
+ * The per-page head metadata that repeats the title and description: canonical
+ * and Open Graph URLs, the social card, the tint of the browser chrome (the
+ * `--bg` branches in site.css) and the iOS icon. `url` is null for the 404
+ * page, which names no canonical address of its own. Both values arrive
+ * escaped. site/index.html carries the same tags as literals.
+ */
+function metaTags(title: string, description: string, url: string | null): string {
+  return [
+    ...(url === null
+      ? ['<meta name="robots" content="noindex">']
+      : [`<link rel="canonical" href="${url}">`]),
+    '<meta property="og:type" content="website">',
+    `<meta property="og:title" content="${title}">`,
+    `<meta property="og:description" content="${description}">`,
+    ...(url === null ? [] : [`<meta property="og:url" content="${url}">`]),
+    `<meta property="og:image" content="${SITE_URL}og.png">`,
+    '<meta name="twitter:card" content="summary_large_image">',
+    '<meta name="theme-color" media="(prefers-color-scheme: light)" content="oklch(0.975 0.007 266)">',
+    '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="oklch(0.165 0.028 266)">',
+    '<link rel="apple-touch-icon" href="./apple-touch-icon.png">',
+  ].join("\n");
+}
+
+/** Code-fence languages shown to assistive technology, in Title Case. */
+const CODE_LANGUAGES = new Map([
+  ["bash", "Shell"],
+  ["sh", "Shell"],
+  ["shell", "Shell"],
+  ["css", "CSS"],
+  ["json", "JSON"],
+  ["powershell", "PowerShell"],
+  ["toml", "TOML"],
+  ["ts", "TypeScript"],
+  ["typescript", "TypeScript"],
+  ["yaml", "YAML"],
+  ["yml", "YAML"],
+]);
 
 const read = (path: string): string => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 
@@ -194,7 +249,7 @@ function markCurrent(html: string, name: string, file: string): string {
  * The policy tag every page carries right after the charset: the browser, not
  * the scans below, refuses any load from another origin.
  */
-const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">`;
+const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'inline-speculation-rules'; base-uri 'none'; form-action 'none'; object-src 'none'">`;
 
 /** Fails unless the page has the policy exactly once, before its first link. */
 function checkCsp(html: string, file: string): void {
@@ -221,11 +276,15 @@ const LOADING_ATTR =
  * element whose src, href, xlink:href, data, srcset, imagesrcset or poster
  * (double-quoted, single-quoted or unquoted; each srcset candidate) is an
  * absolute or protocol-relative URL. In HTML and CSS: a url(), image-set() or
- * @import naming one. `<a href>` is a link, not a load, and is not checked.
+ * @import naming one. `<a href>` is a link, not a load, and is not checked,
+ * nor is `<link rel="canonical">`.
  */
 function checkNoExternalResources(text: string, file: string): void {
   const absolute = new RegExp(`^\\s*${ABSOLUTE}`, "i");
   for (const [tag] of text.matchAll(LOADING_TAG)) {
+    // A canonical link names the page's own address; it fetches nothing.
+    // Only a rel that is exactly `canonical`: `rel="canonical preload"` loads.
+    if (/\brel\s*=\s*(["']?)canonical\1(?=[\s/>])/i.test(tag)) continue;
     for (const [, dq, sq, bare] of tag.matchAll(LOADING_ATTR)) {
       const urls = (dq ?? sq ?? bare ?? "").split(",").map((candidate) => candidate.trim());
       if (urls.some((url) => absolute.test(url))) {
@@ -365,6 +424,18 @@ function renderPage(name: string, pages: readonly string[]): RenderedPage {
         const label = `<span class="alert-label">${ALERT_LABELS[kind]}</span>`;
         return `<div class="note alert-${kind}">${label}${inner}</div>\n`;
       },
+      // A scrollable code block is a keyboard stop, so it carries a role that
+      // allows a name (a bare <pre> is generic and may not have one).
+      code({ text, lang }) {
+        const word = (lang ?? "").trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+        const language = CODE_LANGUAGES.get(word);
+        const label = language === undefined ? "Code" : `${language} Code`;
+        const cls = word === "" ? "" : ` class="language-${escapeHtml(word)}"`;
+        return (
+          `<div class="code"><pre tabindex="0" role="group" aria-label="${label}">` +
+          `<code${cls}>${escapeHtml(text)}\n</code></pre></div>\n`
+        );
+      },
       link(token) {
         // Rewrite in place, then fall through to marked's own link renderer.
         token.href = rewriteHref(token.href);
@@ -438,15 +509,22 @@ function renderPage(name: string, pages: readonly string[]): RenderedPage {
   if (description === "") throw new Error(`${file}: no paragraph to describe the page with`);
 
   // Legacy aliases go in only once every real id is known, so an alias can
-  // never shadow a heading that appears later on the page. Code blocks and
-  // tables scroll inside themselves, so each is a keyboard stop.
+  // never shadow a heading that appears later on the page. Tables scroll
+  // inside themselves, so each is a keyboard stop, named after the nearest
+  // heading above it.
   const aliased = new Set<string>();
+  let section = "";
   const body = marked
     .parser(tokens)
-    .replaceAll("<table>", '<div class="tablewrap" tabindex="0"><table>')
+    .replace(/<h[23] id="[^"]+">([\s\S]*?)<\/h[23]>|<table>/g, (match, heading?: string) => {
+      if (heading !== undefined) {
+        section = stripTags(heading);
+        return match;
+      }
+      const name = section === "" ? "Table" : `${section} Table`;
+      return `<div class="tablewrap" role="group" tabindex="0" aria-label="${name}"><table>`;
+    })
     .replaceAll("</table>", "</table></div>")
-    .replaceAll("<pre>", '<div class="code"><pre tabindex="0">')
-    .replaceAll("</pre>", "</pre></div>")
     .replace(/<h[23] id="([^"]+)">/g, (open, id: string) => {
       const legacy = legacyIds.get(id);
       if (legacy === undefined || ids.has(legacy) || aliased.has(legacy)) return open;
@@ -626,6 +704,16 @@ const output = new Map(
     const file = "site/_template.html";
     let html = fillOnce(template, TITLE, escapeHtml(title), file);
     html = fillOnce(html, DESCRIPTION, escapeHtml(description), file);
+    html = fillOnce(
+      html,
+      META,
+      metaTags(
+        `${escapeHtml(title)} · SWARM Orchestrator`,
+        escapeHtml(description),
+        `${SITE_URL}${page}.html`,
+      ),
+      file,
+    );
     html = fillOnce(html, EDIT_URL, `${EDIT}docs/${page}.md`, file);
     html = fillOnce(html, TOC, renderToc(headings), file);
     html = fillOnce(html, PAGER, renderPager(page, order, titles), file);
@@ -637,10 +725,42 @@ const output = new Map(
   }),
 );
 
+// The 404 page: the docs shell with every local reference root-absolute, since
+// GitHub Pages serves it for a miss at any depth. It is not in the nav or
+// the pager, and checkNav has already run on the template.
+const notFound = ((): string => {
+  const file = "site/_template.html";
+  const title = "Page Not Found";
+  const description = "This page does not exist; the documentation index lists every page.";
+  let html = fillOnce(template, TITLE, title, file);
+  html = fillOnce(html, DESCRIPTION, description, file);
+  html = fillOnce(html, META, metaTags(`${title} · SWARM Orchestrator`, description, null), file);
+  const footers = html.match(/<footer class="doc-foot">[\s\S]*?<\/footer>/g) ?? [];
+  if (footers.length !== 1) {
+    throw new Error(
+      `${file}: expected exactly one <footer class="doc-foot">, found ${footers.length}`,
+    );
+  }
+  html = html.replace(footers[0] ?? "", "");
+  html = fillOnce(html, TOC, "", file);
+  html = fillOnce(
+    html,
+    CONTENT,
+    `<h1>${title}</h1>\n<p>No page lives at this address. It may have been renamed or removed.</p>\n` +
+      '<p><a href="./index.html">Back To The SWARM Orchestrator Index</a></p>',
+    file,
+  );
+  html = html.replace(/\b(href|src)="\.\//g, `$1="/Swarm/`);
+  checkCsp(html, "dist-site/404.html");
+  checkNoExternalResources(html, "dist-site/404.html");
+  return html;
+})();
+
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 for (const [page, html] of output) writeFileSync(join(outDir, `${page}.html`), html);
 writeFileSync(join(outDir, "index.html"), indexHtml);
+writeFileSync(join(outDir, "404.html"), notFound);
 for (const asset of ASSETS) copyFileSync(join(siteDir, asset), join(outDir, asset));
 
 console.log(
