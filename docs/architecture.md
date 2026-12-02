@@ -475,7 +475,8 @@ The data directory is Tauri's app data directory for the bundle identifier
 | `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json` | webview, through the shell's `store_*` commands (swarm-core `stores`) | Preferences, session snapshots, templates. |
 
 All JSON state files go through `state_file`: a malformed file is moved aside to
-`<name>.corrupt-<unix ms>`, an unreadable one is left alone, and writes are atomic and durable
+`<name>.corrupt-<unix ms>` (with `-1`, `-2` and so on when that name is taken, so no earlier copy is
+replaced), an unreadable one is left alone, and writes are atomic and durable
 ([ADR-0026](adr/0026-rust-owns-config-and-sessions.md)). The three webview files are each one
 pretty-printed JSON object (the format tauri-plugin-store wrote, so older installs' files load
 unchanged), kept by swarm-core's `stores` module: one in-memory map per file, read on first use. The

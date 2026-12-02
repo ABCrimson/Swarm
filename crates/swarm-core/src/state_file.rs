@@ -48,9 +48,23 @@ pub(crate) fn read_object(path: &Path) -> io::Result<StoredObject> {
 }
 
 /// Renames a malformed `path` to `<path>.corrupt-<unix ms>`, keeping it
-/// for manual recovery, and returns the new path.
+/// for manual recovery, and returns the new path. When that name is
+/// taken (a second set-aside in the same millisecond, or a clock stuck at
+/// one instant) it takes `<path>.corrupt-<unix ms>-1`, `-2` and so on, so
+/// an earlier copy is never replaced.
 pub(crate) fn quarantine(path: &Path) -> io::Result<PathBuf> {
-    let aside = path.with_added_extension(format!("corrupt-{}", crate::clock::unix_millis()));
+    quarantine_at(path, crate::clock::unix_millis())
+}
+
+fn quarantine_at(path: &Path, stamp: i64) -> io::Result<PathBuf> {
+    let mut aside = path.with_added_extension(format!("corrupt-{stamp}"));
+    for n in 1_u64.. {
+        match fs::symlink_metadata(&aside) {
+            Err(e) if e.kind() == ErrorKind::NotFound => break,
+            Err(e) => return Err(e),
+            Ok(_) => aside = path.with_added_extension(format!("corrupt-{stamp}-{n}")),
+        }
+    }
     fs::rename(path, &aside)?;
     Ok(aside)
 }
@@ -168,6 +182,35 @@ mod tests {
                 .starts_with("state.json.corrupt-")
         );
         assert_eq!(fs::read_to_string(aside).unwrap(), "{broken");
+    }
+
+    /// A second set-aside in the same millisecond (or under a clock stuck
+    /// at one instant) keeps the first copy.
+    #[test]
+    fn test_quarantine_never_replaces_an_earlier_copy() {
+        let (dir, _cleanup) = temp_dir("state-file");
+        let path = dir.join("state.json");
+        let mut kept = Vec::new();
+        for broken in ["{first", "{second", "{third"] {
+            fs::write(&path, broken).unwrap();
+            let aside = quarantine_at(&path, 7).unwrap();
+            kept.push((aside, broken));
+        }
+        for (aside, broken) in &kept {
+            assert_eq!(fs::read_to_string(aside).unwrap(), *broken, "{aside:?}");
+        }
+        let names: Vec<_> = kept
+            .iter()
+            .map(|(aside, _)| aside.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "state.json.corrupt-7",
+                "state.json.corrupt-7-1",
+                "state.json.corrupt-7-2"
+            ]
+        );
     }
 
     #[test]
