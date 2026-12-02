@@ -235,7 +235,8 @@ async fn test_client_that_never_answers_pings_is_dropped_and_frees_its_slot() {
     server.stop().await;
 }
 
-/// A client that keeps reading answers every ping, so it outlives several
+/// A client that keeps reading answers every ping (tungstenite echoes each
+/// ping's payload, an id the server counts up), so it outlives several
 /// liveness timeouts without sending a frame of its own and is still served
 /// at the end.
 #[tokio::test]
@@ -243,15 +244,19 @@ async fn test_client_that_answers_pings_is_never_dropped() {
     let server = Server::start().await;
     let (mut healthy, hello_sent) = server.attach().await;
 
-    let mut pings = 0_u32;
+    let mut ids = Vec::new();
     while hello_sent.elapsed() < 4 * LIVENESS_TIMEOUT {
         match next_message(&mut healthy).await {
-            WsMessage::Ping(_) => pings += 1,
+            WsMessage::Ping(payload) => {
+                let id: [u8; 8] = payload[..].try_into().expect("an eight-byte ping id");
+                ids.push(u64::from_be_bytes(id));
+            }
             WsMessage::Close(frame) => panic!("the server closed a live client: {frame:?}"),
             _ => {}
         }
     }
-    assert!(pings >= 2, "the server sent {pings} pings");
+    assert!(ids.len() >= 2, "the server sent {} pings", ids.len());
+    assert!(ids.is_sorted_by(|a, b| a < b), "ping ids count up: {ids:?}");
     round_trip(&mut healthy, "still-served").await;
     server.stop().await;
 }

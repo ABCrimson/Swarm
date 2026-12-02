@@ -156,19 +156,21 @@ pub struct Limits {
     pub write_stall_timeout: Duration,
     /// How often an authenticated WebSocket is sent a WebSocket `Ping`, so
     /// a client that is still there answers with a `Pong` (browsers and
-    /// tungstenite do so by themselves) even while it has nothing to say.
-    /// Must be shorter than [`Self::liveness_timeout`].
+    /// tungstenite do so by themselves) even while it has nothing to say. A
+    /// tick sends no ping while the previous one is unanswered or not yet
+    /// reported flushed. Must be shorter than [`Self::liveness_timeout`].
     pub ping_interval: Duration,
     /// How long one batch of frames to an authenticated WebSocket may take
     /// to write, and, added to [`Self::ping_interval`], how long it may hold
-    /// its slot without sending a frame (a `Pong` counts): its first ping
-    /// goes out at most one interval after its last frame. A ping a slow
-    /// batch held back gets this long for its pong from when it was
-    /// written. Past either, the connection is dropped without
-    /// a close frame, so a peer that vanished without a FIN, or that stopped reading
-    /// (a suspended mobile browser, a client advertising a zero TCP window),
-    /// gives its slot back, and RPC tasks waiting to queue a reply for it
-    /// stop waiting. See "Liveness" in the [`ws`] module doc.
+    /// its slot without sending a frame (a `Pong` counts): with the writer
+    /// idle, its next ping goes out at most one interval after its last
+    /// pong. An unanswered ping a slow batch held back gets this long for
+    /// its pong from when it was written. Past either, the connection is
+    /// dropped without a close frame, so a peer that vanished without a
+    /// FIN, or that stopped reading (a suspended mobile browser, a client
+    /// advertising a zero TCP window), gives its slot back, and RPC tasks
+    /// waiting to queue a reply for it stop waiting. See "Liveness" in the
+    /// [`ws`] module doc.
     pub liveness_timeout: Duration,
 }
 

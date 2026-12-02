@@ -86,23 +86,31 @@
 //!
 //! # Liveness
 //!
-//! An authenticated connection is sent a WebSocket `Ping` every
-//! [`Limits::ping_interval`] (never a second one while the first still
-//! waits in the writer), and is dropped, without a close frame, once
-//! [`Limits::ping_interval`] plus [`Limits::liveness_timeout`] (60 s at the
-//! defaults) passes with no frame from the client (its `Pong` counts;
-//! browsers answer pings by themselves), or once one batch of frames to it
+//! An authenticated connection is sent a WebSocket `Ping` on each
+//! [`Limits::ping_interval`] tick that finds no ping in flight. A ping is
+//! in flight from when it is queued until its `Pong` has arrived and the
+//! writer has reported flushing it, so pings never pile up behind a slow
+//! batch or an unanswered ping. Each ping carries its own id (a `u64`
+//! counting up from 0, as eight big-endian bytes), and a pong echoes its
+//! ping's data (browsers and tungstenite answer pings by themselves), so a
+//! pong answers only its own ping. The connection is dropped, without a
+//! close frame, once [`Limits::ping_interval`] plus
+//! [`Limits::liveness_timeout`] (60 s at the defaults) passes with no frame
+//! from the client (its pongs count), or once one batch of frames to it
 //! takes longer than [`Limits::liveness_timeout`] to write. The read
 //! deadline has the ping interval added because a client that sends nothing
 //! of its own (a browser during a replay) is heard only through its pong,
-//! and the ping is queued at most one interval after the last frame. The
-//! ping rides the control lane, which the writer serves only between
-//! batches, so it can wait for a batch in progress; the writer reports when
-//! it flushed the ping, and the pong always gets the full liveness timeout
-//! from that flush: a ping that a slow batch held back past the 60 s mark
-//! moves the read deadline to 40 s after it was written, and while it is
-//! still waiting in the writer there is no read deadline, only the write
-//! deadline (see `liveness::Liveness`). A client whose link cannot
+//! and while the writer is idle the next ping is queued at most one
+//! interval after the last pong. The ping rides the control lane, which
+//! the writer serves only between batches, so it can wait for a batch in
+//! progress; the writer reports when it flushed the batch holding the ping,
+//! and an unanswered ping's pong always gets the full liveness timeout from
+//! that flush: a ping that a slow batch held back past the 60 s mark moves
+//! the read deadline to 40 s after it was written, and while it is still
+//! waiting in the writer there is no read deadline, only the write
+//! deadline. A ping leads its batch, so in a slow batch it reaches the
+//! client, and its pong comes back, before the flush is reported; that
+//! pong still answers it (see `liveness::Liveness`). A client whose link cannot
 //! carry one batch of up to 64 frames within 40 s (for example a slow link
 //! in the middle of a long `lastSeq` replay) is dropped the same way and
 //! resumes from its `lastSeq` when it reconnects. Either way it gives its
@@ -425,13 +433,13 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
                 }
             },
             _ = ping.tick() => {
-                // A full control lane is still being written; the liveness
-                // deadline holds either way.
-                if liveness.wants_ping()
-                    && control_tx.try_send(Message::Ping(Bytes::new())).is_ok()
-                {
-                    liveness.ping_queued();
-                }
+                // A full control lane is still being written; the next tick
+                // tries again, and the liveness deadline holds either way.
+                liveness.tick(|payload| {
+                    control_tx
+                        .try_send(Message::Ping(Bytes::copy_from_slice(&payload)))
+                        .is_ok()
+                });
             }
             Ok(()) = ping_flushed.changed() => {
                 liveness.ping_flushed(*ping_flushed.borrow_and_update());
@@ -453,15 +461,18 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
                 }
             }
             message = stream.next() => {
-                liveness.heard(Instant::now());
+                match &message {
+                    Some(Ok(Message::Pong(payload))) => liveness.pong(Instant::now(), payload),
+                    _ => liveness.heard(Instant::now()),
+                }
                 match message {
                     Some(Ok(Message::Text(text))) => {
                         on_text(&state, &text, &control_tx, &rpc_slots);
                     }
                     Some(Ok(Message::Close(_))) | None => break None,
-                    // A pong only refreshes the liveness clock; pings are answered
-                    // by the protocol layer; binary frames are not part of
-                    // the protocol.
+                    // A pong only feeds the liveness clock; pings are
+                    // answered by the protocol layer; binary frames are not
+                    // part of the protocol.
                     Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Binary(_))) => {}
                     Some(Err(error)) => {
                         tracing::debug!(%peer, %error, "WebSocket receive failed");
