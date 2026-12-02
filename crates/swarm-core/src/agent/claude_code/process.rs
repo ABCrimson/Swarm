@@ -284,12 +284,14 @@ impl Process {
 /// [`Process::start`] and the handshake/probe paths through
 /// [`Process::finish`], which kill only the child since no tool call has
 /// run yet. The lease is released once the child has been reaped, even if
-/// this future is dropped first. A reap whose task panics is logged and
+/// this future is dropped first. A reap whose task panics is logged with
+/// the child's pid (a session's handshake logs it with the worker id) and
 /// yields no status.
 pub(super) async fn reap(leased: LeasedChild) -> Option<ExitStatus> {
+    let pid = leased.child.id();
     tokio::task::spawn_blocking(move || reap_blocking(leased))
         .await
-        .inspect_err(|error| tracing::error!(%error, "claude adapter: the reap task failed"))
+        .inspect_err(|error| tracing::error!(pid, %error, "claude adapter: the reap task failed"))
         .ok()
         .flatten()
 }
@@ -305,8 +307,17 @@ pub(super) fn reap_blocking(leased: LeasedChild) -> Option<ExitStatus> {
     child.kill().ok();
     let status = child.wait().ok();
     drop(lease);
+    #[cfg(test)]
+    if *PANIC_REAP_FOR.lock() == Some(child.id()) {
+        panic!("test: reap panicked");
+    }
     status
 }
+
+/// The pid whose reap panics once the child is reaped and its lease
+/// released: a test-only seam for a reap task that fails.
+#[cfg(test)]
+pub(super) static PANIC_REAP_FOR: parking_lot::Mutex<Option<u32>> = parking_lot::Mutex::new(None);
 
 /// Why the `initialize` handshake failed.
 #[derive(Debug)]
