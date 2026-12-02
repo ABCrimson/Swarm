@@ -392,7 +392,13 @@ describe("ShipPanel", () => {
     expect(
       [...output.querySelectorAll("[data-escape]")].map((run) => run.getAttribute("title")),
     ).toEqual(["Invisible Character U+001B", "Invisible Character U+202E"]);
-    expect(output.querySelector("pre")).toHaveClass("font-mono", "[tab-size:8]");
+    expect(output.querySelector("pre")).toHaveClass(
+      "font-mono",
+      "[tab-size:8]",
+      "whitespace-pre-wrap",
+      "wrap-anywhere",
+      "[text-indent:2ch_hanging_each-line]",
+    );
     // Marked as a scroller; the house scrollbar itself is global (tokens.css).
     expect(output).toHaveClass("overflow-auto", "scroll-area");
   });

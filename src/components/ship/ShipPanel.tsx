@@ -25,17 +25,21 @@ const ERROR_BOX_CLASS =
   "flex flex-col items-start gap-1.5 rounded-md border border-[oklch(0.68_0.20_25/0.3)] bg-[oklch(0.68_0.20_25/0.10)] px-3 py-2.5 font-body text-[0.8125rem] text-[oklch(0.80_0.15_25)]";
 const REMEDY_COMMAND_CLASS =
   "block select-all whitespace-pre-wrap rounded-[6px] bg-void px-2 py-1.5 font-mono text-[0.6875rem] text-fg";
-/** The Git Output box around a failure's `output`: the remedy command's ground, scrolling on its own past 15rem and its widest line with the house scrollbar, whose monospace `<pre>` keeps columns lined up. */
+/** The Git Output box around a failure's `output`: the remedy command's ground, scrolling on its own past 15rem with the house scrollbar, whose monospace `<pre>` keeps columns lined up and wraps long lines, so nothing scrolls sideways. */
 const OUTPUT_CLASS =
   "scroll-area max-h-60 self-stretch overflow-auto rounded-[6px] bg-void px-2 py-1.5 -outline-offset-2";
 /**
  * The output's text in monospace; `font-mono` carries the house ligatures-off
  * setting (tokens.css), so git's `->` or `!=` shows as the characters git
- * printed. Tabs stay raw on 8-column stops, as a terminal sets them:
- * Tailwind's preflight sets `tab-size: 4`, which would misalign git's and a
- * linter's tab-separated columns.
+ * printed. A long line wraps (anywhere, so a URL or path breaks too) instead
+ * of scrolling sideways: every source line starts at the left edge and its
+ * continuations step in 2ch (`hanging each-line`; an engine without it drops
+ * the declaration and wraps flush). Tabs stay raw on 8-column stops, as a
+ * terminal sets them: Tailwind's preflight sets `tab-size: 4`, which would
+ * misalign git's and a linter's tab-separated columns.
  */
-const OUTPUT_TEXT_CLASS = "whitespace-pre font-mono text-[0.6875rem] text-fg [tab-size:8]";
+const OUTPUT_TEXT_CLASS =
+  "whitespace-pre-wrap wrap-anywhere font-mono text-[0.6875rem] text-fg [text-indent:2ch_hanging_each-line] [tab-size:8]";
 
 /** A Title Case heading per failure kind, so the notice says *what* failed before the backend's own sentence says why. */
 const ERROR_TITLES = {
@@ -247,10 +251,10 @@ function splitLead(lead: string): LeadPart[] {
  * text, or the paths a refusal names), that output as a Git Output code block
  * (`spellInvisibleInCode` through `CodeText`: tabs, newlines and backslashes as
  * git printed them, a lone carriage return and every invisible character
- * spelled and marked) that keeps its columns and line breaks and scrolls on
- * its own past 15rem
- * and its widest line, so a hook that prints thousands of lines leaves the
- * action below in reach; the concrete command behind its `remedy` (when it
+ * spelled and marked) that keeps its columns and line breaks, wraps a long
+ * line with a hanging indent and scrolls on its own past 15rem, so a hook
+ * that prints thousands of lines leaves the action below in reach; the
+ * concrete command behind its `remedy` (when it
  * has one); and a Refresh Preflight action — a failed action may still have
  * changed the worktree (a commit landed, then the push was rejected), and
  * the preview must show the real state before a retry.
@@ -280,7 +284,7 @@ function ShipErrorNotice({
       {output !== null && (
         <section
           aria-label="Git Output"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: the output scrolls on its own past its height bound and its widest line, and a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1).
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: the output scrolls on its own past its height bound, and a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1).
           tabIndex={0}
           className={OUTPUT_CLASS}
         >
