@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::deny::{self, SizeBasis, SkippedFile};
+use super::error::output_text;
 use super::status::{self, DiffStat, NUMSTAT_ARGS, StatusSnapshot};
 use super::{
     RepoLocks, ShipError, ShipErrorKind, ShipRemedy, guard_not_primary_checkout, literal_pathspecs,
@@ -181,8 +182,8 @@ fn trailers(request: &CommitRequest) -> Vec<String> {
 
 /// Maps a failed `git commit` to a [`ShipError`]. Hook output reaches
 /// git's stderr; "nothing to commit" is printed on stdout, so both are
-/// matched. The message carries the redacted stderr (or stdout, when
-/// stderr is empty).
+/// matched. A rejected commit's `output` is the redacted stderr (or the
+/// sanitized stdout, when stderr is empty).
 fn classify_commit_error(output: &GitOutput) -> ShipError {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let detail = if output.stderr.trim().is_empty() {
@@ -194,7 +195,8 @@ fn classify_commit_error(output: &GitOutput) -> ShipError {
 }
 
 /// [`classify_commit_error`]'s decision: `output` is git's raw text,
-/// `detail` the redacted excerpt a hook rejection shows.
+/// `detail` the redacted excerpt a rejected commit carries as its
+/// `output`.
 fn classify_commit_failure(output: &str, detail: &str) -> ShipError {
     let text = output.to_lowercase();
     if text.contains("nothing to commit") || text.contains("no changes added to commit") {
@@ -213,10 +215,51 @@ fn classify_commit_failure(output: &str, detail: &str) -> ShipError {
         )
         .with_remedy(ShipRemedy::ConfigureIdentity);
     }
-    ShipError::new(
-        ShipErrorKind::HookFailed,
-        format!("Commit Was Rejected: {detail}"),
-    )
+    let output = output_text(detail);
+    let lead = if output.is_some() {
+        "Git Rejected The Commit — Fix What It Reports Below, Then Ship Again."
+    } else {
+        "Git Rejected The Commit Without Saying Why — Check The Repository's Commit Hooks, Then Ship Again."
+    };
+    ShipError::new(ShipErrorKind::HookFailed, lead).with_output(output)
+}
+
+/// The refusal when `git restore --staged` could not unstage the denied
+/// files; `stderr` is git's redacted stderr.
+fn unstage_failure(stderr: &str) -> ShipError {
+    let output = output_text(stderr);
+    let lead = if output.is_some() {
+        "Ship Could Not Unstage The Skipped Files, So It Committed Nothing — Fix What Git Reports Below, Then Refresh Preflight."
+    } else {
+        "Ship Could Not Unstage The Skipped Files, So It Committed Nothing — Refresh Preflight, Then Ship Again."
+    };
+    ShipError::new(ShipErrorKind::Unknown, lead).with_output(output)
+}
+
+/// The failure when `git add` could not stage the survivors; `stderr` is
+/// git's redacted stderr.
+fn stage_failure(stderr: &str) -> ShipError {
+    let output = output_text(stderr);
+    let lead = if output.is_some() {
+        "Git Could Not Stage The Changes — Fix What It Reports Below, Then Ship Again."
+    } else {
+        "Git Could Not Stage The Changes — Refresh Preflight, Then Ship Again."
+    };
+    ShipError::new(ShipErrorKind::Unknown, lead).with_output(output)
+}
+
+/// The refusal when denied `paths` are still in the index right before
+/// the commit: the paths are the output, one per line, capped at
+/// [`crate::redact::MAX_OUTPUT_BYTES`].
+fn still_staged(paths: &[&str]) -> ShipError {
+    let lead = match paths.len() {
+        1 => "1 Skipped File Is Still Staged, So Nothing Was Committed — Unstage The File Listed Below, Then Refresh Preflight.".to_owned(),
+        count => format!(
+            "{count} Skipped Files Are Still Staged, So Nothing Was Committed — Unstage The Files Listed Below, Then Refresh Preflight."
+        ),
+    };
+    let listed = crate::redact::truncate(&paths.join("\n"), crate::redact::MAX_OUTPUT_BYTES);
+    ShipError::new(ShipErrorKind::Unknown, lead).with_output(output_text(&listed))
 }
 
 /// Stages (per `request.mode`) and commits, with SWARM's trailers (see
@@ -299,13 +342,7 @@ pub fn stage_and_commit(
             MUTATE_TIMEOUT,
         )?;
         if !output.success() {
-            return Err(ShipError::new(
-                ShipErrorKind::Unknown,
-                format!(
-                    "Failed To Unstage Denied Files Before Commit — Refusing To Ship: {}",
-                    output.stderr.trim()
-                ),
-            ));
+            return Err(unstage_failure(&output.stderr));
         }
     }
 
@@ -318,10 +355,7 @@ pub fn stage_and_commit(
             MUTATE_TIMEOUT,
         )?;
         if !output.success() {
-            return Err(ShipError::new(
-                ShipErrorKind::Unknown,
-                format!("`git add` Failed: {}", output.stderr.trim()),
-            ));
+            return Err(stage_failure(&output.stderr));
         }
     }
 
@@ -337,13 +371,7 @@ pub fn stage_and_commit(
     let (_, still_denied) = deny::partition(wt, staged_now, &HashSet::new(), SizeBasis::Index)?;
     if !still_denied.is_empty() {
         let paths: Vec<&str> = still_denied.iter().map(|file| file.path.as_str()).collect();
-        return Err(ShipError::new(
-            ShipErrorKind::Unknown,
-            format!(
-                "Refusing To Commit — Denied Files Are Still Staged: {}",
-                paths.join(", ")
-            ),
-        ));
+        return Err(still_staged(&paths));
     }
 
     let output = mutate(
@@ -477,6 +505,103 @@ mod tests {
             classify("commit-msg: user.email must be a company address"),
             ShipErrorKind::HookFailed
         );
+    }
+
+    /// A rejected commit carries the hook's text as `output` and
+    /// says "Below" only when there is some.
+    #[test]
+    fn test_classify_commit_failure_hook_leads_with_and_without_output() {
+        let detail = "husky - pre-commit hook exited with code 1 (error)";
+        let err = classify_commit_failure(detail, &format!("\n{detail}\n"));
+        assert_eq!(err.kind, ShipErrorKind::HookFailed);
+        assert_eq!(
+            err.message,
+            "Git Rejected The Commit — Fix What It Reports Below, Then Ship Again."
+        );
+        assert_eq!(err.remedy, None);
+        assert_eq!(err.output.as_deref(), Some(detail));
+
+        let err = classify_commit_failure("", "  ");
+        assert_eq!(err.kind, ShipErrorKind::HookFailed);
+        assert_eq!(
+            err.message,
+            "Git Rejected The Commit Without Saying Why — Check The Repository's Commit Hooks, Then Ship Again."
+        );
+        assert_eq!(err.output, None);
+    }
+
+    /// A failed unstage, with and without git's text.
+    #[test]
+    fn test_unstage_failure_leads_with_and_without_output() {
+        let err = unstage_failure("error: pathspec 'x' did not match any file(s) known to git\n");
+        assert_eq!(err.kind, ShipErrorKind::Unknown);
+        assert_eq!(
+            err.message,
+            "Ship Could Not Unstage The Skipped Files, So It Committed Nothing — Fix What Git Reports Below, Then Refresh Preflight."
+        );
+        assert_eq!(
+            err.output.as_deref(),
+            Some("error: pathspec 'x' did not match any file(s) known to git")
+        );
+
+        let err = unstage_failure("");
+        assert_eq!(
+            err.message,
+            "Ship Could Not Unstage The Skipped Files, So It Committed Nothing — Refresh Preflight, Then Ship Again."
+        );
+        assert_eq!(err.output, None);
+    }
+
+    /// A failed `git add`, with and without git's text.
+    #[test]
+    fn test_stage_failure_leads_with_and_without_output() {
+        let err = stage_failure("fatal: unable to index file 'a.bin'\n");
+        assert_eq!(err.kind, ShipErrorKind::Unknown);
+        assert_eq!(
+            err.message,
+            "Git Could Not Stage The Changes — Fix What It Reports Below, Then Ship Again."
+        );
+        assert_eq!(
+            err.output.as_deref(),
+            Some("fatal: unable to index file 'a.bin'")
+        );
+
+        let err = stage_failure("\n");
+        assert_eq!(
+            err.message,
+            "Git Could Not Stage The Changes — Refresh Preflight, Then Ship Again."
+        );
+        assert_eq!(err.output, None);
+    }
+
+    /// The still-staged paths go to `output`, one per line, and the lead
+    /// counts them.
+    #[test]
+    fn test_still_staged_lists_the_paths_as_output() {
+        let err = still_staged(&[".env", "id_rsa"]);
+        assert_eq!(err.kind, ShipErrorKind::Unknown);
+        assert_eq!(
+            err.message,
+            "2 Skipped Files Are Still Staged, So Nothing Was Committed — Unstage The Files Listed Below, Then Refresh Preflight."
+        );
+        assert_eq!(err.output.as_deref(), Some(".env\nid_rsa"));
+
+        let err = still_staged(&[".env"]);
+        assert_eq!(
+            err.message,
+            "1 Skipped File Is Still Staged, So Nothing Was Committed — Unstage The File Listed Below, Then Refresh Preflight."
+        );
+        assert_eq!(err.output.as_deref(), Some(".env"));
+    }
+
+    /// The still-staged paths are capped like git's own output.
+    #[test]
+    fn test_still_staged_output_is_capped() {
+        let long = "a".repeat(400);
+        let paths: Vec<&str> = std::iter::repeat_n(long.as_str(), 100).collect();
+        let output = still_staged(&paths).output.unwrap();
+        assert!(output.len() < 100 * 401, "uncapped: {} bytes", output.len());
+        assert!(output.contains("[truncated "), "{output}");
     }
 
     #[test]

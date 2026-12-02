@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use super::error::output_text;
 use super::{
     RepoLocks, ShipError, ShipErrorKind, ShipRemedy, ShipWorktreeInfo, guard_not_primary_checkout,
     is_protected_branch, many_push_urls, mutate, preview_remote, push_urls, resolve_base_branch,
@@ -93,8 +94,10 @@ const AUTH_FAILURE_PHRASES: &[&str] = &[
 ];
 
 /// Maps a failed `git push` to a [`ShipError`]: `raw_stderr` is matched
-/// against, `surfaced_stderr` (redacted) goes into the message.
+/// against, `surfaced_stderr` (redacted) becomes the error's `output`.
+/// The lead never quotes git.
 fn classify_push_error(raw_stderr: &str, surfaced_stderr: &str) -> ShipError {
+    let output = output_text(surfaced_stderr);
     let lower = raw_stderr.to_lowercase();
     let non_fast_forward = lower.lines().any(|line| {
         line.contains("[rejected]")
@@ -105,9 +108,10 @@ fn classify_push_error(raw_stderr: &str, surfaced_stderr: &str) -> ShipError {
     if non_fast_forward {
         return ShipError::new(
             ShipErrorKind::PushRejected,
-            "Push Rejected — `origin` Has Commits You Don't Have. Fetch And Rebase, Then Ship Again.",
+            "`origin` Has Commits This Branch Doesn't.",
         )
-        .with_remedy(ShipRemedy::FetchAndRebase);
+        .with_remedy(ShipRemedy::FetchAndRebase)
+        .with_output(output);
     }
     // GitHub: "remote: Permission to <owner>/<repo>.git denied to <user>."
     let permission_denied_to_user = lower
@@ -120,14 +124,17 @@ fn classify_push_error(raw_stderr: &str, surfaced_stderr: &str) -> ShipError {
     {
         return ShipError::new(
             ShipErrorKind::AuthExpired,
-            "Authentication Failed — Re-Authenticate With Your Git Credential Helper And Ship Again.",
+            "Git Could Not Authenticate With `origin`.",
         )
-        .with_remedy(ShipRemedy::ReAuthenticate);
+        .with_remedy(ShipRemedy::ReAuthenticate)
+        .with_output(output);
     }
-    ShipError::new(
-        ShipErrorKind::Unknown,
-        format!("Push Failed: {}", surfaced_stderr.trim()),
-    )
+    let lead = if output.is_some() {
+        "Git Refused The Push — Fix What It Reports Below, Then Ship Again."
+    } else {
+        "Git Refused The Push Without Saying Why — Refresh Preflight, Then Ship Again."
+    };
+    ShipError::new(ShipErrorKind::Unknown, lead).with_output(output)
 }
 
 /// Pushes the tip of the worker's current branch to `origin`'s branch of
@@ -550,10 +557,69 @@ mod tests {
         let stderr = " ! [remote rejected] swarm/fix-403-ab403cd1 -> swarm/fix-403-ab403cd1 (pre-receive hook declined)";
         let err = classify_push_error(stderr, stderr);
         assert_eq!(err.kind, ShipErrorKind::Unknown);
-        assert!(
-            err.message.contains("pre-receive hook declined"),
-            "{}",
-            err.message
+        assert_eq!(err.output.as_deref(), Some(stderr.trim()));
+        assert!(!err.message.contains("hook declined"), "{}", err.message);
+    }
+
+    /// A non-fast-forward leads with what happened (the remedy
+    /// says what to do) and carries git's stderr as `output`.
+    #[test]
+    fn test_classify_push_error_non_fast_forward_lead_and_output() {
+        let stderr = "To /tmp/origin.git\n ! [rejected]        swarm/x -> swarm/x (non-fast-forward)\nerror: failed to push some refs\n";
+        let err = classify_push_error(stderr, stderr);
+        assert_eq!(err.kind, ShipErrorKind::PushRejected);
+        assert_eq!(err.message, "`origin` Has Commits This Branch Doesn't.");
+        assert_eq!(err.remedy, Some(ShipRemedy::FetchAndRebase));
+        assert_eq!(err.output.as_deref(), Some(stderr.trim()));
+    }
+
+    /// A credential failure, with git's stderr as `output`.
+    #[test]
+    fn test_classify_push_error_auth_lead_and_output() {
+        let stderr = "fatal: Authentication failed for 'https://github.com/o/r.git/'\n";
+        let err = classify_push_error(stderr, stderr);
+        assert_eq!(err.kind, ShipErrorKind::AuthExpired);
+        assert_eq!(err.message, "Git Could Not Authenticate With `origin`.");
+        assert_eq!(err.remedy, Some(ShipRemedy::ReAuthenticate));
+        assert_eq!(err.output.as_deref(), Some(stderr.trim()));
+    }
+
+    /// Any other refusal says "Below" only when there is output.
+    #[test]
+    fn test_classify_push_error_unknown_leads_with_and_without_output() {
+        let stderr = "error: src refspec does not match any\n";
+        let err = classify_push_error(stderr, stderr);
+        assert_eq!(err.kind, ShipErrorKind::Unknown);
+        assert_eq!(
+            err.message,
+            "Git Refused The Push — Fix What It Reports Below, Then Ship Again."
         );
+        assert_eq!(err.remedy, None);
+        assert_eq!(
+            err.output.as_deref(),
+            Some("error: src refspec does not match any")
+        );
+
+        let err = classify_push_error("", " \n");
+        assert_eq!(err.kind, ShipErrorKind::Unknown);
+        assert_eq!(
+            err.message,
+            "Git Refused The Push Without Saying Why — Refresh Preflight, Then Ship Again."
+        );
+        assert_eq!(err.output, None);
+    }
+
+    /// The surfaced (redacted) stderr is the output, never the raw one.
+    #[test]
+    fn test_classify_push_error_outputs_the_surfaced_stderr() {
+        let raw = "fatal: unable to access 'https://alice:hunter2@example.com/o/r.git/'";
+        let err = classify_push_error(raw, &crate::redact::sanitize(raw));
+        let output = err.output.unwrap();
+        assert!(!output.contains("hunter2"), "{output}");
+        assert!(
+            output.contains("https://[REDACTED]@example.com"),
+            "{output}"
+        );
+        assert!(!err.message.contains("example.com"), "{}", err.message);
     }
 }

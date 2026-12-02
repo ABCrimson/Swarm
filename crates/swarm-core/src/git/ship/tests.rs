@@ -87,6 +87,48 @@ fn skipped_paths(skipped: &[SkippedFile]) -> Vec<&str> {
     skipped.iter().map(|file| file.path.as_str()).collect()
 }
 
+/// Installs `script` as `repo`'s `name` hook through `core.hooksPath`,
+/// which every worktree of `repo` shares.
+fn install_hook(repo: &TempRepo, name: &str, script: &str) {
+    let hooks = repo.base().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join(name);
+    std::fs::write(&hook, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    repo.git(&["config", "core.hooksPath", &hooks.display().to_string()]);
+}
+
+/// A hook that prints a credentialed URL and a token to stderr, then
+/// fails.
+const LEAKY_HOOK: &str = "#!/bin/sh\necho 'hook: see https://alice:hunter2@example.com/o/r.git' >&2\necho 'hook: token ghp_abcdefghijklmnopqrstuvwxyz0123' >&2\nexit 1\n";
+
+/// What a [`LEAKY_HOOK`] failure must show: git's text, redacted.
+#[track_caller]
+fn assert_redacted_hook_output(err: &ShipError) {
+    let output = err
+        .output
+        .as_deref()
+        .expect("the hook's text is the output");
+    assert!(
+        output.contains("https://[REDACTED]@example.com"),
+        "{output}"
+    );
+    assert!(output.contains("token [REDACTED]"), "{output}");
+    for secret in ["hunter2", "alice", "ghp_abcdefghij"] {
+        assert!(!output.contains(secret), "{secret} leaked: {output}");
+        assert!(
+            !err.message.contains(secret),
+            "{secret} leaked: {}",
+            err.message
+        );
+    }
+    assert!(!err.message.contains("hook:"), "{}", err.message);
+}
+
 // ── worktree_info_for_worker ─────────────────────────────────────────
 
 #[test]
@@ -259,9 +301,16 @@ fn test_guard_accepts_a_linked_worktree_and_refuses_the_primary_checkout() {
     let err = guard_not_primary_checkout(&worktree.join("sub")).unwrap_err();
     assert_eq!(err.message, NOT_A_WORKTREE);
 
-    // Nor is a path that no longer exists.
+    // Nor is a path that no longer exists: git's own reason is the
+    // output, never the lead.
     let err = guard_not_primary_checkout(&repo.base().join("gone")).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::PrimaryCheckout);
+    assert_eq!(
+        err.message,
+        "Ship Could Not Confirm This Path Is An Isolated Worktree, So It Changed Nothing — Refresh Preflight Once The Worktree Is Back."
+    );
+    let output = err.output.expect("git's reason is the output");
+    assert!(!err.message.contains(&output), "{}", err.message);
 }
 
 // ── The primary-checkout guard ───────────────────────────────────────
@@ -486,7 +535,12 @@ fn test_staged_mode_never_commits_an_oversized_non_utf8_name() {
         &request(StagingMode::Staged, "feat: staged"),
     )
     .unwrap_err();
-    assert!(err.message.contains("Refusing To Ship"), "{}", err.message);
+    assert_eq!(err.kind, ShipErrorKind::Unknown);
+    assert_eq!(
+        err.message,
+        "Ship Could Not Unstage The Skipped Files, So It Committed Nothing — Fix What Git Reports Below, Then Refresh Preflight."
+    );
+    assert!(err.output.is_some(), "git's refusal is the output");
 
     let tree = git_in(&worktree, &["ls-tree", "-r", "--name-only", "HEAD"]);
     let tree = String::from_utf8_lossy_owned(tree.stdout);
@@ -1145,6 +1199,11 @@ fn test_preflight_errors_when_the_base_commit_is_gone() {
 
     let err = preflight(&registry, id, StagingMode::All).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::Unknown);
+    assert_eq!(
+        err.message,
+        "A Git Command Failed Before Ship Finished — Refresh Preflight To See What Landed, Then Ship Again."
+    );
+    assert!(err.output.is_some(), "git's text is the output");
 }
 
 /// After a push the upstream's ahead/behind comes from the same status
@@ -1389,10 +1448,55 @@ fn test_push_rejects_a_non_fast_forward_and_leaves_the_remote_unchanged() {
     git_in(&worktree, &["commit", "--allow-empty", "-m", "local work"]);
     let err = push(&registry, &repo_locks, id, None).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::PushRejected);
+    assert_eq!(err.message, "`origin` Has Commits This Branch Doesn't.");
+    let output = err.output.expect("git's rejection is the output");
+    assert!(output.contains("[rejected]"), "{output}");
     assert_eq!(
         repo::rev_parse(&bare, "swarm/nff-abcd1234").unwrap(),
         remote_before
     );
+}
+
+/// Any other push refusal end to end, and the redaction proof for a push: a `pre-push`
+/// hook that prints a credentialed URL and a token fails the push, and
+/// its text reaches `output` redacted while the lead quotes none of it.
+#[test]
+fn test_push_refused_by_a_hook_outputs_its_text_redacted() {
+    let (repo, _worktree, bare, registry, id) =
+        push_fixture("push-leaky-hook", "swarm/leak-abcd1234");
+    install_hook(&repo, "pre-push", LEAKY_HOOK);
+
+    let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
+    assert_eq!(err.kind, ShipErrorKind::Unknown);
+    assert_eq!(
+        err.message,
+        "Git Refused The Push — Fix What It Reports Below, Then Ship Again."
+    );
+    assert_redacted_hook_output(&err);
+    assert!(repo::rev_parse(&bare, "swarm/leak-abcd1234").is_err());
+}
+
+/// A rejected commit end to end, and the redaction proof for a commit: a
+/// `pre-commit` hook's text reaches `output` redacted.
+#[test]
+fn test_commit_rejected_by_a_hook_outputs_its_text_redacted() {
+    let (repo, worktree, registry, id) = fixture("commit-leaky-hook", "swarm/leak-abcd1234");
+    install_hook(&repo, "pre-commit", LEAKY_HOOK);
+    write_file(&worktree, "a.txt", "a");
+
+    let err = stage_and_commit(
+        &registry,
+        &RepoLocks::new(),
+        id,
+        &request(StagingMode::All, "feat: blocked"),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, ShipErrorKind::HookFailed);
+    assert_eq!(
+        err.message,
+        "Git Rejected The Commit — Fix What It Reports Below, Then Ship Again."
+    );
+    assert_redacted_hook_output(&err);
 }
 
 /// B2, the happy path: the outcome's sha is the remote tip and the local

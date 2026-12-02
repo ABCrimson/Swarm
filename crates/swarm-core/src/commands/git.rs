@@ -89,6 +89,7 @@ fn parse_worker_id(raw: &str) -> Result<Uuid, ShipError> {
         kind: ShipErrorKind::WorkerNotFound,
         message: format!("`{raw}` Is Not A Valid Worker ID."),
         remedy: None,
+        output: None,
     })
 }
 
@@ -100,6 +101,7 @@ fn parse_ship_id(raw: &str) -> Result<Uuid, ShipError> {
         kind: ShipErrorKind::Unknown,
         message: format!("`{raw}` Is Not A Valid Ship ID."),
         remedy: None,
+        output: None,
     })
 }
 

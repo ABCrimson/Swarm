@@ -65,6 +65,7 @@ use std::time::Duration;
 
 pub use self::commit::{CommitOutcome, CommitRequest, StagingMode, stage_and_commit};
 pub use self::deny::SkippedFile;
+use self::error::app_error_output;
 pub use self::error::{ShipError, ShipErrorKind, ShipRemedy};
 pub use self::preflight::{ShipPreflight, preflight};
 pub use self::push::{PushOutcome, compare_url, compare_url_with_record, push, recorded_push};
@@ -219,10 +220,15 @@ fn guard_not_primary_checkout(worktree: &Path) -> Result<(), ShipError> {
         Ok(location) => location,
         // A timeout says nothing about the path itself, so it surfaces as
         // `Timeout`; any other failure leaves the path unverifiable, and
-        // git's own (redacted) reason rides along, so a missing `git` or a
-        // dubious-ownership refusal does not read as a bare path problem.
+        // git's own (redacted) reason is the output, so a missing `git` or
+        // a dubious-ownership refusal does not read as a bare path problem.
         Err(err @ AppError::GitTimeout { .. }) => return Err(err.into()),
-        Err(err) => return Err(refuse(&format!("{NOT_A_WORKTREE} {err}"))),
+        Err(err) => {
+            return Err(refuse(
+                "Ship Could Not Confirm This Path Is An Isolated Worktree, So It Changed Nothing — Refresh Preflight Once The Worktree Is Back.",
+            )
+            .with_output(app_error_output(&err)));
+        }
     };
     if !location.is_toplevel(worktree) {
         return Err(refuse(NOT_A_WORKTREE));
