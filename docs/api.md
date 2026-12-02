@@ -1149,7 +1149,7 @@ A stale, already-settled or already-cancelling `turnId` is a benign no-op.
 
 **Errors:** an invalid UUID, no attached agent session for `workerId`, or ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress (the kill's session shutdown settles the turn).
 
-**Emits:** exactly one `agent_turn_settled` for the turn (`status: "error"`), and `agent_session_exited` only if the session itself had to be torn down.
+**Emits:** nothing for a stale, settled or already-cancelling `turnId`. For an in-flight turn, that turn's one `agent_turn_settled` follows: `status: "error"` when the cancel stopped it, or the turn's own status (`"ok"`) when it finished before the interrupt landed. `agent_session_exited` follows only if the session itself had to be torn down.
 
 ---
 
