@@ -407,9 +407,10 @@ Tests are **colocated**: `X.test.ts(x)` sits next to the `X.ts(x)` it covers, an
 
 | Location                          | Files | Focus                                                          |
 |-----------------------------------|-------|-----------------------------------------------------------------|
-| `src/components/**/*.test.{ts,tsx}` | 56  | UI primitives, the graph and causality surfaces, layout, logs, metrics charts, sessions, and the agent/ship surfaces |
+| `src/boot.test.ts`                | 1     | The entry point: zod runs jitless before the app module loads |
+| `src/components/**/*.test.{ts,tsx}` | 57  | UI primitives, the graph and causality surfaces, layout, logs, metrics charts, sessions, and the agent/ship surfaces |
 | `src/hooks/*.test.tsx`            | 15    | `useWorker`, `useElkLayout`, `useTerminal`, `useWebGPU`, `useSettingsBridge`, `useShip`, and the event-stream hooks |
-| `src/lib/*.test.{ts,tsx}`         | 56    | `anthropic`, `event-bus`, `export`, `keybindings`, `lineage`, `models`, `settings-sync`, `time`, the `tools*` suites, `transport` (the `wsTransport` client), `webgpu`, `worker-spawn`, ... |
+| `src/lib/*.test.{ts,tsx}`         | 58    | `anthropic`, `context-menu`, `event-bus`, `export`, `keybindings`, `lineage`, `models`, `settings-sync`, `time`, the `tools*` suites, `transport` (the `wsTransport` client), `webgpu`, `worker-spawn`, ... |
 | `src/pages/*.test.tsx`            | 4     | The pages with their own control surface (`Sessions`, `Settings`, `Tools`, `Workers`) |
 | `src/store/*.test.ts`             | 12    | The Zustand stores and persisted settings |
 
