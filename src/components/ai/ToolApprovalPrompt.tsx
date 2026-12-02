@@ -80,9 +80,9 @@ const ARMING_DELAY_MS = 500;
  * second click of a double click on the backdrop where the engine has
  * `closedby`; `close` is queued and arrives up to a frame later, so a press
  * between a `close()` call (a dialog's own button, or the backdrop fallback
- * where `closedby` is missing) and that event is not covered. A button that has
- * focus when a restart disables it loses focus to the page, and it does not
- * come back on arming; Tab continues from the button's place.
+ * where `closedby` is missing) and that event is not covered. A button that
+ * has focus when a restart disables it loses focus to the page, and it does
+ * not come back on arming; Tab continues from the button's place.
  *
  * `armed` draws the buttons; `armedNow` is the arming at this moment, which
  * an answer and a press read. A restart from outside an input event renders
@@ -315,26 +315,25 @@ function ApprovalRow({
  * commands and file paths never are. Only the arguments scroll: the
  * heading, the reason line and the buttons never shrink. Every shown call
  * is unarmed for its first `ARMING_DELAY_MS` on screen, and again after the
- * window comes back or a dialog or the command palette closes (see `useArmed`): all three buttons are disabled, so a double click or a key repeat cannot
- * answer the next call as it takes the previous one's place, and a pointer
- * press that began then answers nothing when it ends. Once armed, Allow
- * Once and Allow For Session stay off until each cut value has been
- * expanded once and the arguments' end, with no value cut, has been on
+ * window comes back or a dialog or the command palette closes (see
+ * `useArmed`): all three buttons are disabled, so a double click or a key
+ * repeat cannot answer the next call as it takes the previous one's place,
+ * and a pointer press that began then answers nothing when it ends. Once
+ * armed, Allow Once and Allow For Session stay off until each cut value has
+ * been expanded once and the arguments' end, with no value cut, has been on
  * screen (scrolled to, or fitting without scrolling), again after Show All
  * grows them; Deny is live once the call is armed. When the pane leaves the
- * band too short to show one argument row (a short window, or a long draft
- * in the message box), the hold fails closed: Allow stays off until the pane
- * is made taller or the band is scrolled to that row.
- * An answer hands focus on
- * unless focus is on something outside the row: while another call waits,
- * the next call's row focuses its arguments (its heading when it has none)
- * when it mounts, never a button, and with no call left `onResolved` runs
- * before the row is gone. Shows the calls made by `workerId`'s turn (and
- * any whose worker is unknown). The tool loop stays paused until each call
- * is answered. The prompt is a named group; every
- * waiting call has its own alert that mounts with it, so each call is
- * announced once on arrival and never again when it becomes the one shown.
- * Renders nothing when no call is waiting.
+ * band too short to show one argument row (a short window, or a long draft in
+ * the message box), the hold fails closed: Allow stays off until the pane is
+ * made taller or the band is scrolled to that row. An answer hands focus on
+ * unless focus is on something outside the row: while another call waits, the
+ * next call's row focuses its arguments (its heading when it has none) when
+ * it mounts, never a button, and with no call left `onResolved` runs before
+ * the row is gone. Shows the calls made by `workerId`'s turn (and any whose
+ * worker is unknown). The tool loop stays paused until each call is answered.
+ * The prompt is a named group; every waiting call has its own alert that
+ * mounts with it, so each call is announced once on arrival and never again
+ * when it becomes the one shown. Renders nothing when no call is waiting.
  */
 export function ToolApprovalPrompt({
   workerId,
