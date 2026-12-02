@@ -1,10 +1,11 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useEffectEvent } from "react";
 import { toast } from "sonner";
+import { CodeText } from "#components/ui/CodeText";
 import { Pill } from "#components/ui/Pill";
 import { Spinner } from "#components/ui/Spinner";
 import { type UseShipReturn, useShip } from "#hooks/useShip";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, spellInvisibleInCode } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { isTauri } from "#lib/tauri";
 import type { ShipError, ShipErrorKind, ShipPreflight, ShipRemedy } from "#store/types";
@@ -27,8 +28,14 @@ const REMEDY_COMMAND_CLASS =
 /** The Git Output box around a failure's `output`: the remedy command's ground, scrolling on its own past 15rem and its widest line with the house scrollbar, whose monospace `<pre>` keeps columns lined up. */
 const OUTPUT_CLASS =
   "scroll-area max-h-60 self-stretch overflow-auto rounded-[6px] bg-void px-2 py-1.5 -outline-offset-2";
-/** The output's text in monospace; `font-mono` carries the house ligatures-off setting (tokens.css), so git's `->` or `!=` shows as the characters git printed. */
-const OUTPUT_TEXT_CLASS = "whitespace-pre font-mono text-[0.6875rem] text-fg";
+/**
+ * The output's text in monospace; `font-mono` carries the house ligatures-off
+ * setting (tokens.css), so git's `->` or `!=` shows as the characters git
+ * printed. Tabs stay raw on 8-column stops, as a terminal sets them:
+ * Tailwind's preflight sets `tab-size: 4`, which would misalign git's and a
+ * linter's tab-separated columns.
+ */
+const OUTPUT_TEXT_CLASS = "whitespace-pre font-mono text-[0.6875rem] text-fg [tab-size:8]";
 
 /** A Title Case heading per failure kind, so the notice says *what* failed before the backend's own sentence says why. */
 const ERROR_TITLES = {
@@ -238,7 +245,10 @@ function splitLead(lead: string): LeadPart[] {
  * size and colour, no ground or border) and its backticks dropped; when the
  * error carries `output` (git's or a hook's own text, the failed call's error
  * text, or the paths a refusal names), that output as a Git Output code block
- * that keeps its columns and line breaks and scrolls on its own past 15rem
+ * (`spellInvisibleInCode` through `CodeText`: tabs, newlines and backslashes as
+ * git printed them, a lone carriage return and every invisible character
+ * spelled and marked) that keeps its columns and line breaks and scrolls on
+ * its own past 15rem
  * and its widest line, so a hook that prints thousands of lines leaves the
  * action below in reach; the concrete command behind its `remedy` (when it
  * has one); and a Refresh Preflight action — a failed action may still have
@@ -275,10 +285,7 @@ function ShipErrorNotice({
           className={OUTPUT_CLASS}
         >
           <pre className={OUTPUT_TEXT_CLASS}>
-            {output
-              .split(/\r?\n/)
-              .map((line) => escapeForDisplay(line))
-              .join("\n")}
+            <CodeText text={spellInvisibleInCode(output)} />
           </pre>
         </section>
       )}

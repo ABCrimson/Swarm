@@ -364,7 +364,10 @@ describe("ShipPanel", () => {
   // Git's or a hook's own text arrives in `output`, never in the lead: a bidi
   // control or an ANSI escape in it shows as a visible escape, never raw, and
   // each line keeps its own line, in monospace so its columns line up.
-  it("shows the lead in body type and the output, escaped, as a code block", async () => {
+  // Tabs and newlines stay raw (TSV columns line up on 8-column stops), a
+  // backslash stays single, and every invisible character is spelled and
+  // marked, so nothing reorders or hides the text around it.
+  it("shows the lead in body type and the output as code: raw tabs, single backslashes, invisibles spelled and marked", async () => {
     const user = userEvent.setup();
     const esc = String.fromCodePoint(0x1b);
     const rlo = String.fromCodePoint(0x202e);
@@ -372,7 +375,7 @@ describe("ShipPanel", () => {
     mockGitStageCommit.mockRejectedValue(
       new ShipCommandError({
         ...HOOK_FAILED,
-        output: `pre-commit: ${esc}[31mok${rlo} C:\\repo\nline 2`,
+        output: `pre-commit: ${esc}[31mok${rlo} C:\\repo\npath\tline 2`,
       }),
     );
 
@@ -384,9 +387,12 @@ describe("ShipPanel", () => {
     expect(leadOf(alert).textContent).toBe(HOOK_FAILED.message);
     const output = within(alert).getByRole("region", { name: "Git Output" });
     expect(output.textContent).toBe(
-      `${String.raw`pre-commit: \u001B[31mok\u202E C:\\repo`}\nline 2`,
+      `${String.raw`pre-commit: \u001B[31mok\u202E C:\repo`}\npath\tline 2`,
     );
-    expect(output.querySelector("pre")).toHaveClass("font-mono", "whitespace-pre");
+    expect(
+      [...output.querySelectorAll("[data-escape]")].map((run) => run.getAttribute("title")),
+    ).toEqual(["Invisible Character U+001B", "Invisible Character U+202E"]);
+    expect(output.querySelector("pre")).toHaveClass("font-mono", "[tab-size:8]");
     // Marked as a scroller; the house scrollbar itself is global (tokens.css).
     expect(output).toHaveClass("overflow-auto", "scroll-area");
   });
@@ -563,9 +569,12 @@ describe("ShipPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Commit Only" }));
 
     const alert = await screen.findByRole("alert");
-    expect(within(alert).getByRole("region", { name: "Git Output" }).textContent).toBe(
-      String.raw`one
-two\rthree`,
+    const output = within(alert).getByRole("region", { name: "Git Output" });
+    // The CRLF stays raw; only the lone carriage return is spelled.
+    expect(output.textContent).toBe(`one\r\ntwo${String.raw`\r`}three`);
+    expect(output.querySelector("[data-escape]")).toHaveAttribute(
+      "title",
+      "Carriage Return U+000D",
     );
   });
 
