@@ -21,10 +21,11 @@ pub struct ShipError {
     pub message: String,
     /// The suggested next action, when there is one.
     pub remedy: Option<ShipRemedy>,
-    /// Git's or a hook's own output (redacted and capped by
-    /// [`crate::redact`]), or the paths a refusal names, one per line;
-    /// `None` when there is none. Serialized as an explicit `null`, as
-    /// `remedy` is; a row persisted without the key reads as `None`.
+    /// Git's or a hook's own output, or the failed call's own error text,
+    /// redacted by [`crate::redact`] (git's stderr is also capped there),
+    /// or the paths a refusal names, one per line, capped; `None` when
+    /// there is none. Serialized as an explicit `null`, as `remedy` is; a
+    /// row persisted without the key reads as `None`.
     pub output: Option<String>,
 }
 
@@ -74,7 +75,8 @@ pub enum ShipErrorKind {
     /// A git invocation exceeded its time budget and was terminated.
     Timeout,
     /// Any failure not otherwise classified. `output` carries git's own
-    /// (redacted) text when there is any.
+    /// text, the failed call's error text or the paths a refusal names,
+    /// as [`ShipError::output`] says, when there is any.
     Unknown,
 }
 
