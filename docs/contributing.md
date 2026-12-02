@@ -163,7 +163,7 @@ Every user-facing UI string is Title Case.
 
 **Formatter:** `cargo fmt`
 
-**Linter:** `cargo clippy` with warnings denied (zero tolerance). The workspace lint tables in the root `Cargo.toml` and `clippy.toml` are part of the standard: `unsafe_code` is denied, `allow_attributes` is denied (suppress only with `#[expect(lint, reason = "...")]`), `must_use_without_reason` is denied (write `#[must_use = "why"]`), and `std::sync::Mutex`/`RwLock` are banned types. Also denied: `assert_is_empty` (write `assert_ne!(x, "")`, or `assert_eq!(v, [] as [T; 0])` when `T` is not inferable, so a failure prints the value), `redundant_clone`, `format_collect`, `needless_pass_by_ref_mut` and `duration_suboptimal_units` (`Duration::from_mins(2)`, not `from_secs(120)`).
+**Linter:** `cargo clippy` with warnings denied (zero tolerance). The workspace lint tables in the root `Cargo.toml` and `clippy.toml` are part of the standard: `unsafe_code` is denied, `allow_attributes` is denied (suppress only with `#[expect(lint, reason = "...")]`), `must_use_without_reason` is denied (write `#[must_use = "why"]`), and `std::sync::Mutex`/`RwLock` are banned types. Also denied: `assert_is_empty` (write `assert_ne!(x, "")`, or `assert_eq!(v, [] as [T; 0])` when `T` is not inferable, so a failure prints the value), `redundant_clone`, `format_collect`, `needless_pass_by_ref_mut`, `duration_suboptimal_units` (`Duration::from_mins(2)`, not `from_secs(120)`), `mem_forget` (teardown rides on `DropGuard`s, so a forgotten guard leaks what it should clean up) and `exit` (`std::process::exit` only in `main`, since it skips every destructor).
 
 ```bash
 # From the repository root
