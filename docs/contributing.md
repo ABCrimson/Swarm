@@ -401,26 +401,28 @@ cargo test --locked --doc -p swarm-core -p swarmd
 
 ### Frontend Testing
 
-Frontend tests run via Vitest, in two projects of `vitest.config.ts`. `unit` (`pnpm test`; `pnpm test:coverage` adds the coverage floor) runs every `*.test.{ts,tsx}` on jsdom, covering components, hooks, stores, and `lib/` utilities. `browser` (`pnpm test:browser`) runs the `*.browser.test.tsx` suites headless in real Chromium and WebKit through `@vitest/browser-playwright`, for what jsdom cannot model: the popover top layer, light dismiss, focus and layout (WebKit stands in for WKWebView and WebKitGTK). It needs the Playwright shells (`pnpm exec playwright install --only-shell chromium webkit`), loads no setup file, and serves from Vitest's own port range, never 1420. Its first suite is `ModelSelector.browser.test.tsx`; `tsconfig.json` excludes these files and `tsconfig.browser.json` type-checks them.
+Frontend tests run via Vitest, in two projects of `vitest.config.ts`. `unit` (`pnpm test`; `pnpm test:coverage` adds the coverage floor) runs every `*.test.{ts,tsx}` but the `*.browser.test.tsx` suites on jsdom, covering components, hooks, stores, and `lib/` utilities. `browser` (`pnpm test:browser`) runs the `*.browser.test.tsx` suites headless in real Chromium and WebKit through `@vitest/browser-playwright`, for what jsdom cannot model: the popover top layer, light dismiss, focus and layout (WebKit stands in for WKWebView and WebKitGTK). It needs the Playwright shells (`pnpm exec playwright install --only-shell chromium webkit`), loads no setup file, and serves from Vitest's own port range, never 1420. Its suites cover `ModelSelector`, `SplitPane`, the session card's actions menu and the three modal dialogs (`src/components/ui/dialog.browser.test.tsx`); `tsconfig.json` excludes these files and `tsconfig.browser.json` type-checks them.
 
 Tests are **colocated**: `X.test.ts(x)` sits next to the `X.ts(x)` it covers, and a suite that covers one facet of a larger module takes a dotted suffix (`src/lib/tools.file-io.test.ts`, `src/lib/tools.spawn-worker.test.ts`). Import the module under test through its `#` alias like any other code. Vitest collects `src/**/*.test.{ts,tsx}` only, so the Playwright `e2e/*.spec.ts` suites are never picked up.
 
 | Location                          | Files | Focus                                                          |
 |-----------------------------------|-------|-----------------------------------------------------------------|
-| `src/components/**/*.test.{ts,tsx}` | 54  | UI primitives, the graph and causality surfaces, layout, logs, metrics charts, sessions, and the agent/ship surfaces |
+| `src/components/**/*.test.{ts,tsx}` | 56  | UI primitives, the graph and causality surfaces, layout, logs, metrics charts, sessions, and the agent/ship surfaces |
 | `src/hooks/*.test.tsx`            | 15    | `useWorker`, `useElkLayout`, `useTerminal`, `useWebGPU`, `useSettingsBridge`, `useShip`, and the event-stream hooks |
-| `src/lib/*.test.ts`               | 54    | `anthropic`, `event-bus`, `export`, `keybindings`, `lineage`, `models`, `settings-sync`, `time`, the `tools*` suites, `transport` (the `wsTransport` client), `webgpu`, `worker-spawn`, ... |
+| `src/lib/*.test.{ts,tsx}`         | 56    | `anthropic`, `event-bus`, `export`, `keybindings`, `lineage`, `models`, `settings-sync`, `time`, the `tools*` suites, `transport` (the `wsTransport` client), `webgpu`, `worker-spawn`, ... |
 | `src/pages/*.test.tsx`            | 4     | The pages with their own control surface (`Sessions`, `Settings`, `Tools`, `Workers`) |
 | `src/store/*.test.ts`             | 12    | The Zustand stores and persisted settings |
 
 Tauri IPC is mocked globally in `src/test/setup.ts`: `vi.mock` stubs `@tauri-apps/api/core` (`invoke`, `isTauri`) and `@tauri-apps/api/event` (`listen`), plus the `dialog`, `fs`, `opener` and `store` plugins and `sonner`, each with only the members production code imports (for `fs`: `readDir`, `readTextFile`, `stat`, `writeTextFile`); a test that needs another member mocks it itself. Individual tests override the default rejected/no-op behavior with `vi.mocked(invoke).mockResolvedValueOnce(...)` as needed. `src/test/dom-polyfills.ts` fills the jsdom gaps.
 
+The `unit` project clears call history and restores spies, global stubs and env stubs before every test (`clearMocks`, `restoreMocks`, `unstubGlobals`, `unstubEnvs`), so a suite needs no cleanup hook of its own (the `vi.unstubAllGlobals()` calls left in a few suites drop a stub in the middle of a test on purpose); a module-level `vi.stubGlobal` is undone before the first test, so stub in a `beforeEach`. An override a test sets on a plain `vi.fn()` (`mockResolvedValue`, `mockImplementation`) stays for the file's later tests, since `mockReset` is off: reseed it in that file's `beforeEach`. Mock a repository module with `vi.mock(import("#lib/x"), factory)`, so tsc checks the fake against the module; the string form stays only where the fake cannot be typed (a partial `LazyStore`), with a comment saying so.
+
 ### End-to-End Tests (Playwright)
 
 ```bash
 pnpm exec playwright install --with-deps --only-shell chromium   # once per machine
-pnpm test:e2e
-pnpm exec playwright test --project=webkit   # opt-in: after `playwright install webkit firefox`; or --project=firefox
+pnpm test:e2e   # the chromium and web projects
+pnpm exec playwright test --project=webkit --project=web-webkit   # opt-in: after `playwright install webkit firefox`; or --project=firefox
 ```
 
-Playwright drives the frontend headless with no Tauri backend: the dev server locally, the production bundle (`vite build` + `vite preview`) in CI, where it runs as the `e2e` job (`.github/workflows/ci.yml`), Chromium only, with `--shuffle`. The per-spec coverage table, the no-backend boundary and the `tauri-driver` + event-log-oracle design for the next phase are in **[docs/e2e.md](e2e.md)**.
+Playwright drives the frontend headless with no Tauri backend: the dev servers locally, the production bundles (`vite build` + `vite preview`: the desktop bundle, and the `--mode web` bundle `swarmd --serve-ui` serves, whose spec answers the daemon socket with a stand-in) in CI, where it runs as the `e2e` job (`.github/workflows/ci.yml`), Chromium only, with `--shuffle`. The per-spec coverage table, the no-backend boundary and the `tauri-driver` + event-log-oracle design for the next phase are in **[docs/e2e.md](e2e.md)**.
