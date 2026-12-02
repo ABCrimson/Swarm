@@ -10,7 +10,7 @@ use super::deny::{self, SizeBasis, SkippedFile};
 use super::status::{self, DiffStat, NUMSTAT_ARGS, StatusSnapshot};
 use super::{
     RepoLocks, ShipError, ShipErrorKind, ShipRemedy, guard_not_primary_checkout, literal_pathspecs,
-    mutate, worktree_info_for_worker,
+    mutate, resolve_live_branch, worktree_info_for_worker,
 };
 use crate::error::AppError;
 use crate::git::cli::{GitOutput, MUTATE_TIMEOUT, args_in};
@@ -66,6 +66,10 @@ pub struct CommitOutcome {
     pub seq_to: u64,
     /// Files the deny list kept out of the commit.
     pub skipped: Vec<SkippedFile>,
+    /// The branch checked out when the commit was made. Not part of the
+    /// IPC result: `git_stage_commit` reports it in `commit_created`.
+    #[serde(skip)]
+    pub branch: String,
 }
 
 /// Deduplicated union of path lists, first occurrence first — the
@@ -218,7 +222,9 @@ fn classify_commit_failure(output: &str, detail: &str) -> ShipError {
 /// Stages (per `request.mode`) and commits, with SWARM's trailers (see
 /// `trailers`). In order:
 ///
-/// 1. The primary-checkout guard — before anything touches the tree.
+/// 1. The primary-checkout guard — before anything touches the tree —
+///    then the branch checked out now, which the commit lands on (never
+///    the branch recorded at spawn, which the agent may have left).
 /// 2. One status snapshot; refuses unresolved merge conflicts ("all"
 ///    mode would otherwise stage conflict markers as resolved).
 /// 3. The deny list over the mode's candidates. A denied path that is
@@ -240,6 +246,8 @@ fn classify_commit_failure(output: &str, detail: &str) -> ShipError {
 /// * [`ShipErrorKind::WorkerNotFound`] / [`ShipErrorKind::NoWorktree`] —
 ///   as [`super::worktree_info_for_worker`].
 /// * [`ShipErrorKind::PrimaryCheckout`] — the guard fired.
+/// * [`ShipErrorKind::InvalidBranch`] — `HEAD` is detached, so the
+///   commit would land on no branch.
 /// * [`ShipErrorKind::NothingToCommit`] — every candidate was denied,
 ///   or there are no changes.
 /// * [`ShipErrorKind::IdentityMissing`] / [`ShipErrorKind::HookFailed`]
@@ -258,6 +266,7 @@ pub fn stage_and_commit(
     let repo_root = info.repo_root.as_path();
 
     guard_not_primary_checkout(wt)?;
+    let branch = resolve_live_branch(wt)?;
 
     let before = StatusSnapshot::read(wt)?;
     if before.unmerged().next().is_some() {
@@ -362,6 +371,7 @@ pub fn stage_and_commit(
         seq_from: request.seq_from,
         seq_to: request.seq_to,
         skipped,
+        branch,
     })
 }
 

@@ -1215,6 +1215,35 @@ fn test_staged_mode_preflight_and_commit_cover_the_index_alone() {
     );
 }
 
+/// A commit needs a branch to land on: on a detached `HEAD` it is
+/// refused as `InvalidBranch` (as preflight blocks and push refuses),
+/// and nothing is committed.
+#[test]
+fn test_commit_refuses_a_detached_head() {
+    let (_repo, worktree, registry, id) = fixture("commit-detached", "swarm/c-detached-abcd1234");
+    git_in(&worktree, &["checkout", "--detach"]);
+    let head = repo::head_sha(&worktree).unwrap();
+    write_file(&worktree, "a.txt", "a");
+
+    let err = stage_and_commit(
+        &registry,
+        &RepoLocks::new(),
+        id,
+        &request(StagingMode::All, "feat: nowhere to land"),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, ShipErrorKind::InvalidBranch);
+    assert_eq!(repo::head_sha(&worktree).unwrap(), head);
+    assert!(
+        status::StatusSnapshot::read(&worktree)
+            .unwrap()
+            .classify()
+            .staged
+            .is_empty(),
+        "nothing may have been staged"
+    );
+}
+
 /// A detached `HEAD` is a blocker, never an error; the preflight then
 /// reports the branch recorded on the worker.
 #[test]
