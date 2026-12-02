@@ -225,7 +225,7 @@ async function backfill(afterSeq: number): Promise<void> {
   let outcome: "filled" | "ephemeral" | "failed" = "filled";
   try {
     let cursor = afterSeq;
-    pages: for (;;) {
+    for (;;) {
       const page = z.array(z.unknown()).parse(await invoke("events_since", { afterSeq: cursor }));
       if (page.length === 0) {
         outcome = "ephemeral";
@@ -237,20 +237,32 @@ async function backfill(afterSeq: number): Promise<void> {
       // already seen. Every persisted row reaches the live lane in order
       // (a lag heals by replay, and a lost one opens a new gap), so such a
       // row and the rest of the backfill are left to it.
-      const liveHigh = pending.reduce((high, e) => Math.max(high, e.seq), 0);
+      // Sorted once per page and walked with `next`: `dispatch` never
+      // buffers, so nothing joins `pending` until the next await.
+      pending.sort((a, b) => a.seq - b.seq);
+      const liveHigh = pending.at(-1)?.seq ?? 0;
+      let next = 0;
+      let overtaken = false;
       for (const raw of page) {
         const parsed = DomainEventSchema.safeParse(raw);
-        if (parsed.success) {
-          // The page holds every persisted event after the cursor, in order,
-          // so a buffered live event below this row is either an earlier row
-          // (dropped as seen) or ephemeral: it goes first, or this row's seq
-          // would make the flush drop it as already seen.
-          dispatchPendingBefore(parsed.data.seq);
-          if (parsed.data.seq > liveHigh) break pages;
-          dispatch(parsed.data);
-        } else console.error("event-bus: skipped an invalid backfill row", parsed.error.issues);
+        if (!parsed.success) {
+          console.error("event-bus: skipped an invalid backfill row", parsed.error.issues);
+          continue;
+        }
+        const row = parsed.data;
+        // The page holds every persisted event after the cursor, in order,
+        // so a buffered live event below this row is either an earlier row
+        // (dropped as seen) or ephemeral: it goes first, or this row's seq
+        // would make the flush drop it as already seen.
+        for (let e = pending[next]; e && e.seq < row.seq; e = pending[++next]) dispatch(e);
+        if (row.seq > liveHigh) {
+          overtaken = true;
+          break;
+        }
+        dispatch(row);
       }
-      if (page.length < PAGE_LIMIT) break;
+      pending.splice(0, next);
+      if (overtaken || page.length < PAGE_LIMIT) break;
       // The next page starts after this page's last row, valid or not.
       const last = PageCursorSchema.safeParse(page.at(-1));
       if (!last.success || last.data.seq <= cursor) break;
