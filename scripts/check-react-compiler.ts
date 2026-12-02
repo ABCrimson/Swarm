@@ -31,6 +31,7 @@
  */
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { stderr } from "node:process";
 import { styleText } from "node:util";
 import { __napiBindingTarget, transformSync } from "oxc-transform-react";
 import type { Plugin, Rolldown } from "vite";
@@ -153,7 +154,9 @@ if (uncompiled.length > 0) console.log(`  without a memo cache: ${uncompiled.joi
 for (const [path, reason] of Object.entries(SKIPPED)) console.log(`  skipped: ${path} — ${reason}`);
 
 if (failures.length > 0) {
-  console.error(styleText("red", `check:compiler FAILED (${failures.length}):`));
+  console.error(
+    styleText("red", `check:compiler FAILED (${failures.length}):`, { stream: stderr }),
+  );
   for (const failure of failures) console.error(`  - ${failure}`);
   process.exitCode = 1;
 } else {
