@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "#lib/tauri";
 
 // The webview's three store files, one handle per file. Each method is
 // one desktop-shell command (`store_get`, `store_set`, `store_delete`,
@@ -17,12 +17,13 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 // swarmd-served page and a plain-browser preview have no stores: every
 // caller checks `isTauri()` first and falls back (defaults, hidden
 // controls), and a call that gets here anyway rejects without sending
-// anything.
+// anything: `#lib/tauri`'s `invoke` alone would resolve `undefined` in a
+// browser preview, and send the command to swarmd on a served page.
 
 /** A store file, by the name the `store_*` commands take. */
 export type StoreName = "settings" | "snapshots" | "templates";
 
-/** Runs one `store_*` command over Tauri IPC; rejects outside the desktop shell. */
+/** Runs one `store_*` command on the Tauri transport; rejects outside the desktop shell. */
 async function storeCommand<T>(command: string, args: Record<string, unknown>): Promise<T> {
   if (!isTauri()) throw new Error("Local Stores Need The Desktop App");
   return invoke<T>(command, args);

@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The setup file stubs this module with empty stores; this suite tests
-// the real seam over the `invoke` stub.
+// the real seam over the `invoke` stub, which `#lib/tauri`'s Tauri
+// transport forwards to.
 const { NativeStore, settingsStore, snapshotsStore, templatesStore } =
   await vi.importActual<typeof import("#lib/lazy-store")>("#lib/lazy-store");
 
