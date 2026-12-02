@@ -112,7 +112,7 @@ describe("ToolCallDisplay", () => {
 }`);
     });
 
-    it("escapes a collapsed result's preview and cuts it between code points", () => {
+    it("escapes a collapsed result's preview and keeps an emoji that fits whole", () => {
       const long = `\u202E${"a".repeat(198)}\u{1F600}${"b".repeat(400)}`;
       const { container } = render(
         <ToolCallDisplay name="read_file" input={{}} result={long} status="complete" />,
@@ -120,6 +120,24 @@ describe("ToolCallDisplay", () => {
       const [, preview] = blocks(container);
 
       expect(preview?.textContent).toBe(`\\u202E${"a".repeat(198)}\u{1F600}…`);
+    });
+
+    it("cuts a collapsed result's preview between grapheme clusters, never inside an emoji", () => {
+      const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+      const flag = "\u{1F1FA}\u{1F1F8}";
+      for (const [result, expected] of [
+        [`${"x".repeat(198)}${family}${"b".repeat(400)}`, `${"x".repeat(198)}…`],
+        [`${"x".repeat(199)}${flag}${"b".repeat(400)}`, `${"x".repeat(199)}…`],
+        [`${"x".repeat(195)}${family}${"b".repeat(400)}`, `${"x".repeat(195)}${family}…`],
+      ] as const) {
+        const { container, unmount } = render(
+          <ToolCallDisplay name="read_file" input={{}} result={result} status="complete" />,
+        );
+        const [, preview] = blocks(container);
+
+        expect(preview?.textContent).toBe(expected);
+        unmount();
+      }
     });
   });
 });

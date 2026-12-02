@@ -120,17 +120,19 @@ function StatusIndicator({ status }: { readonly status: ToolStatus }): React.Rea
 /** Results longer than this start collapsed. */
 const COLLAPSE_THRESHOLD = 500;
 
-/** How many code points of a collapsed result its preview shows. */
+/** How many code points of a collapsed result its preview shows at most, in whole grapheme clusters. */
 const PREVIEW_CODE_POINTS = 200;
 
-/** The first `count` code points of `text`, never ending between the halves of a surrogate pair. */
-function codePointPrefix(text: string, count: number): string {
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The whole grapheme clusters at the start of `text` that together hold at most `count` code points, so the cut never splits an emoji or a letter from its marks. */
+function graphemePrefix(text: string, count: number): string {
   let end = 0;
   let taken = 0;
-  for (const char of text) {
-    if (taken === count) break;
-    end += char.length;
-    taken += 1;
+  for (const { segment } of GRAPHEMES.segment(text)) {
+    taken += [...segment].length;
+    if (taken > count) break;
+    end += segment.length;
   }
   return text.slice(0, end);
 }
@@ -155,7 +157,7 @@ function ResultViewer({ result }: { readonly result: string }): React.ReactEleme
         <pre
           className={`${JSON_BOX} m-0 max-h-30 overflow-hidden font-mono wrap-anywhere whitespace-pre-wrap`}
         >
-          {escapeInvisibleInCode(codePointPrefix(result, PREVIEW_CODE_POINTS))}…
+          {escapeInvisibleInCode(graphemePrefix(result, PREVIEW_CODE_POINTS))}…
         </pre>
         <button type="button" onClick={() => setCollapsed(false)} className={EXPAND_BUTTON}>
           Show Full Result
@@ -206,8 +208,9 @@ const BODY =
  * details element; the summary's accessible name carries the tool and its
  * status. The name goes through `escapeForDisplay`, the input, result and
  * collapsed preview through `escapeInvisibleInCode`, so no bidi, zero-width or
- * other invisible character in the card reaches the screen raw, as none does in
- * the escaped approval row beside it.
+ * other invisible character in the card reaches the screen raw (only the
+ * joiners and selectors of an emoji or of an Arabic, Syriac or Indic word
+ * do), as none does in the escaped approval row beside it.
  */
 export function ToolCallDisplay({
   name,

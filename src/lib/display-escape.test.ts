@@ -256,6 +256,54 @@ describe("escapeInvisibleInCode", () => {
   });
 });
 
+describe("sequences every escaper keeps raw", () => {
+  const escapers = [escapeForDisplay, escapePathForDisplay, escapeInvisibleInCode] as const;
+
+  // Real text whose zero-width joiners, variation selectors and tag characters are part of what it says.
+  const kept: Readonly<Record<string, string>> = {
+    "a heart with its emoji variation selector": "I \u2764\uFE0F it",
+    "a warning sign with its emoji variation selector": "\u26A0\uFE0F Careful",
+    "a ZWJ family": "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}",
+    "a ZWJ profession": "\u{1F468}\u200D\u{1F4BB} At Work",
+    "a keycap": "Press 1\uFE0F\u20E3",
+    "a subdivision flag's tag sequence":
+      "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+    "a Persian ZWNJ": "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645",
+    "a Devanagari conjunct ZWJ after the virama": "\u0915\u094D\u200D\u0937",
+  };
+
+  for (const [name, text] of Object.entries(kept)) {
+    it(`keeps ${name} as it is`, () => {
+      for (const escaper of escapers) expect(escaper(text)).toBe(text);
+    });
+  }
+
+  it("still escapes a bidi control between emoji", () => {
+    for (const escaper of escapers) {
+      expect(escaper("\u{1F468}\u202E\u{1F469}")).toBe("\u{1F468}\\u202E\u{1F469}");
+    }
+  });
+
+  it("still escapes a variation selector a bidi control has cut off from its emoji", () => {
+    for (const escaper of escapers) {
+      expect(escaper("\u2764\u202E\uFE0F")).toBe("\u2764\\u202E\\uFE0F");
+    }
+  });
+
+  it("still escapes a joiner beside a letter of another script, or one that ends no emoji", () => {
+    for (const escaper of escapers) {
+      expect(escaper("a\u200D\u0915")).toBe("a\\u200D\u0915");
+      expect(escaper("\u0915\u200Ca")).toBe("\u0915\\u200Ca");
+      expect(escaper("\u{1F468}\u200D")).toBe("\u{1F468}\\u200D");
+      expect(escaper("x\uFE0F")).toBe("x\\uFE0F");
+    }
+  });
+
+  it("still escapes a soft hyphen", () => {
+    for (const escaper of escapers) expect(escaper("co\u00ADoperate")).toBe("co\\u00ADoperate");
+  });
+});
+
 // Every non-test source module, as text (Vite's raw import).
 const sources = import.meta.glob<string>(["/src/**/*.{ts,tsx}", "!/src/**/*.test.{ts,tsx}"], {
   query: "?raw",
