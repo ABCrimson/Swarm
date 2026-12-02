@@ -68,9 +68,11 @@ const WRITE_STALL_CHECK: Duration = Duration::from_secs(1);
 /// reached it is answered `431` and its connection closed (hyper checks it
 /// between reads, so one read can carry a head past it and still be
 /// served). hyper's default is about 400 KiB (`8192 + 4096 * 100`), so 512
-/// connections each holding a partial head could pin some 200 MiB; at
-/// 64 KiB, far above any head a browser or the CLI sends, they pin about
-/// 32 MiB. It also caps hyper's write buffer, which only makes a large
+/// connections each holding a partial head could pin some 200 MiB. At
+/// 64 KiB, far above any head a browser or the CLI sends, a held head stays
+/// under 64 KiB in a buffer of at most about 128 KiB (hyper reserves each
+/// read's chunk, and the buffer grows by doubling), so they pin at most
+/// about 64 MiB. It also caps hyper's write buffer, which only makes a large
 /// response wait for the socket sooner.
 const MAX_HTTP_BUFFER: usize = 64 * 1024;
 
