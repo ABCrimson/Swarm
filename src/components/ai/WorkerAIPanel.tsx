@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { SplitPane } from "#components/layout/SplitPane";
 import { Button } from "#components/ui/Button";
+import { isOutside, showModalOnMount } from "#components/ui/dialog";
 import { ProviderBadge } from "#components/worker/ProviderBadge";
 import { WorkerTerminal } from "#components/worker/WorkerTerminal";
 import { PROVIDER_LABELS } from "#lib/agent-events";
@@ -61,21 +62,11 @@ const PANE_BODY = "min-h-0 flex-1";
 // ── Inject Instruction Dialog ───────────────────────
 
 /**
- * Ref callback that opens its `<dialog>` as a modal when it mounts.
- * Unmounting needs no cleanup — removing a dialog from the document takes
- * it out of the top layer without a `close` event — and returning none
- * keeps React Strict Mode's dev-only ref re-run from closing (and so
- * dismissing) the dialog it just opened.
- */
-function showModalOnMount(dialog: HTMLDialogElement | null): void {
-  if (dialog && !dialog.open) dialog.showModal();
-}
-
-/**
  * Modal for injecting an instruction into the running conversation — a
  * native `<dialog>` opened with `showModal()` (top layer, inert page,
- * Escape and backdrop-click dismissal via `closedby="any"`, or an `onClick`
- * backdrop test where WebKit lacks it). Cancel and Inject
+ * Escape and backdrop-click dismissal via `closedby="any"`, or a
+ * press-and-release backdrop test where the engine lacks `closedby`, so a
+ * drag-select that ends on the backdrop never discards the draft). Cancel and Inject
  * also close it with `close()`, never by unmounting it: only the native close
  * returns focus to the button that opened it; its `close` event then unmounts it.
  */
@@ -89,6 +80,7 @@ function InjectDialog({
   const titleId = useId();
   const [value, setValue] = useState("");
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const backdropPressRef = useRef(false);
 
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the keyboard path is Escape (the dialog's native `cancel`); this click handler only adds backdrop dismissal where `closedby` is missing.
@@ -99,14 +91,23 @@ function InjectDialog({
       }}
       closedby="any"
       aria-labelledby={titleId}
+      onPointerDown={(event) => {
+        backdropPressRef.current =
+          event.target === event.currentTarget &&
+          isOutside(event.currentTarget, event.clientX, event.clientY);
+      }}
       onClick={(event) => {
-        // WebKit ships no `closedby` yet. A backdrop click targets the
-        // dialog itself at a point outside its border box.
+        // Only engines without `closedby` (WebKit today) take this path. A
+        // backdrop click is pressed and released on the dialog itself at a
+        // point outside its border box; a drag-select that starts in the
+        // textarea and ends on the backdrop fires `click` on the dialog too
+        // and must not dismiss it.
+        const pressed = backdropPressRef.current;
+        backdropPressRef.current = false;
+        if ("closedBy" in HTMLDialogElement.prototype) return;
         const dialog = event.currentTarget;
-        if (event.target !== dialog) return;
-        const box = dialog.getBoundingClientRect();
-        const { clientX: x, clientY: y } = event;
-        if (x < box.left || x > box.right || y < box.top || y > box.bottom) dialog.close();
+        if (pressed && event.target === dialog && isOutside(dialog, event.clientX, event.clientY))
+          dialog.close();
       }}
       onClose={onClose}
       className={DIALOG}

@@ -34,8 +34,8 @@ test.describe("Transcript fixture", () => {
     await expect(log.getByText("Fix the lint errors")).toBeVisible();
     await expect(log.getByText("Turn 1: check the lint output before editing.")).toBeAttached();
     await expect(log.getByText(/Turn 1: the linter reports/)).toBeAttached();
-    await expect(log.getByRole("button", { name: "Tool Call: Read, Complete" })).toBeAttached();
-    await expect(log.getByRole("button", { name: "Tool Call: Bash, Error" })).toBeAttached();
+    await expect(log.getByLabel("Tool Call: Read, Complete", { exact: true })).toBeAttached();
+    await expect(log.getByLabel("Tool Call: Bash, Error", { exact: true })).toBeAttached();
     await expect(log.getByText("Turn Complete, 8.4s, 3 Turns, $0.0123")).toBeAttached();
     const approval = log.getByRole("group", { name: "Permission Request: Bash" });
     await expect(approval).toBeVisible();
@@ -57,9 +57,7 @@ test.describe("Transcript fixture", () => {
 
     await sendChatMessages(app, log, ["Summarize the worker", "Show the metrics"]);
     await expect(log.getByText(/Reply 1: the worker finished its/)).toBeVisible();
-    await expect(
-      log.getByRole("button", { name: "Tool Call: get_metrics, Complete" }),
-    ).toBeVisible();
+    await expect(log.getByLabel("Tool Call: get_metrics, Complete", { exact: true })).toBeVisible();
     await expect(log.getByText(/The metrics show/)).toBeVisible();
 
     await sendChatMessage(app, "Now read the file");
@@ -81,7 +79,7 @@ test.describe("Transcript fixture", () => {
       const log = await openWorkerChat(app, AGENT_WORKER_NAME);
       await emitEvents(page, new EventLog().turn(AGENT_WORKER, "turn-1", 1));
 
-      const card = log.getByRole("button", { name: "Tool Call: Read, Complete" });
+      const card = log.getByLabel("Tool Call: Read, Complete", { exact: true });
       await card.scrollIntoViewIfNeeded();
       await expect(card).toBeVisible();
       const samples = await card.evaluate(async (element) => {
@@ -101,7 +99,7 @@ test.describe("Transcript fixture", () => {
       if (reducedMotion === "reduce") {
         expect(samples[0]).toBe(1);
       } else {
-        // Frames before React commits the open state read 0; the fade then climbs through (0, 1).
+        // The opened body starts from its @starting-style opacity 0; the fade then climbs through (0, 1).
         expect(
           samples.some((opacity) => opacity > 0 && opacity < 1),
           `opacity per frame: ${samples}`,

@@ -4,6 +4,7 @@ import {
   DEFAULT_SIM_PARAMS,
   dispatchCompute,
   PARTICLE_COMPUTE_WGSL,
+  renderParticles,
   SIM_TIME_OFFSET,
   WORKGROUP_SIZE,
   writeSimParams,
@@ -41,6 +42,26 @@ describe("createParticleSystem", () => {
     expect(system.computePipeline).toMatchObject({ kind: "compute-pipeline" });
     expect(system.renderPipeline).toMatchObject({ kind: "render-pipeline" });
     expect(device.createBuffer.mock.calls.map(([d]) => d.size)).toEqual([48 * 1000, 48, 8]);
+  });
+});
+
+describe("createParticleSystem labels", () => {
+  it("labels every resource it creates", async () => {
+    const { device, asGpu } = recordingDevice();
+
+    await createParticleSystem(asGpu, "bgra8unorm", 64);
+
+    const created = [
+      device.createBuffer,
+      device.createBindGroupLayout,
+      device.createPipelineLayout,
+      device.createShaderModule,
+      device.createBindGroup,
+      device.createComputePipelineAsync,
+      device.createRenderPipelineAsync,
+    ].flatMap((factory) => factory.mock.calls.map(([descriptor]) => descriptor));
+    expect(created).toHaveLength(14);
+    for (const descriptor of created) expect(descriptor.label).toEqual(expect.any(String));
   });
 });
 
@@ -140,6 +161,20 @@ describe("writeSimTime", () => {
     expect(buffer).toBe(system.simUniformBuffer);
     expect(offset).toBe(SIM_TIME_OFFSET);
     expect(data).toEqual(Float32Array.of(3.25));
+  });
+});
+
+describe("renderParticles", () => {
+  it("labels its render pass", async () => {
+    const { device, asGpu } = recordingDevice();
+    const system = await createParticleSystem(asGpu, "bgra8unorm", 64);
+    const encoder = device.createCommandEncoder();
+
+    renderParticles(encoder as unknown as GPUCommandEncoder, system, {} as GPUTextureView, 64);
+
+    expect(encoder.beginRenderPass).toHaveBeenCalledWith(
+      expect.objectContaining({ label: "particles-draw" }),
+    );
   });
 });
 

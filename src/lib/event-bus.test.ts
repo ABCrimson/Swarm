@@ -120,6 +120,25 @@ describe("event-bus", () => {
       expect(getLastSeq()).toBe(0);
     });
 
+    it.each([
+      ["a fractional seq", { ...ev(1), seq: 1.5 }],
+      ["a negative seq", { ...ev(1), seq: -1 }],
+      ["an unsafe-integer seq", { ...ev(1), seq: 2 ** 53 }],
+      ["a fractional ts", { ...ev(1), ts: 1000.5 }],
+      ["a negative causeSeq", { ...ev(1), causeSeq: -1 }],
+    ])("drops an envelope with %s", async (_, e) => {
+      await connectEventBus();
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const all = vi.fn();
+      onEvent("*", all);
+
+      push(e);
+
+      expect(all).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith("event-bus: invalid envelope", expect.any(Array));
+      expect(getLastSeq()).toBe(0);
+    });
+
     it("delivers every event to wildcard subscribers and tracks the last seq", async () => {
       await connectEventBus();
       const seen: string[] = [];

@@ -51,22 +51,10 @@ describe("ErrorBoundary", () => {
     expect(retryButton()).toHaveTextContent(`Retry (${MAX_RETRIES} Remaining)`);
   });
 
-  // Every Error has a string `message`, so the Tauri-error check must
-  // exclude Error instances.
-  it("toasts a plain Error with its own message, not as an IPC error", () => {
+  it("toasts a plain Error with its own message", () => {
     renderBoundary();
 
     expect(toast.error).toHaveBeenCalledExactlyOnceWith("Test Render Error");
-  });
-
-  it("toasts a serialized Tauri error object as an IPC error", () => {
-    failure.thrown = { message: "Worker Not Found", kind: "NotFound" };
-    renderBoundary();
-
-    expect(toast.error).toHaveBeenCalledExactlyOnceWith("IPC Error: Worker Not Found", {
-      description: "NotFound",
-    });
-    expect(screen.getByRole("alert")).toHaveTextContent("Worker Not Found");
   });
 
   it("normalizes a thrown non-Error value into a readable message", () => {

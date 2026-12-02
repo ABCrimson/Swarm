@@ -15,44 +15,21 @@ const BASE_DELAY_MS = 1000;
  */
 export const STABLE_RESET_MS = 10_000;
 
-/**
- * An error rejected by a Tauri command: the IPC layer delivers the
- * serialized Rust error as a plain object, never as an `Error` instance.
- */
-interface TauriError {
-  readonly message: string;
-  readonly kind?: string;
-}
-
-function isTauriError(error: unknown): error is TauriError {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    !isError(error) &&
-    typeof (error as { message?: unknown }).message === "string"
-  );
-}
-
 /** Shows a toast describing a caught error. */
 function toastError(error: unknown): void {
-  if (isError(error)) {
-    toast.error(error.message || "An Unexpected Error Occurred.");
-  } else if (isTauriError(error)) {
-    toast.error(`IPC Error: ${error.message}`, {
-      description: error.kind ?? "An Error Occurred Communicating With The Backend.",
-    });
-  } else {
-    toast.error("An Unexpected Error Occurred.");
-  }
+  toast.error(
+    isError(error)
+      ? error.message || "An Unexpected Error Occurred."
+      : "An Unexpected Error Occurred.",
+  );
 }
 
 /**
  * React passes along whatever was thrown, and a non-`Error` throw
- * (a string, a Tauri error object) has no `.message` to show; wrap it.
+ * (a string) has no `.message` to show; wrap it.
  */
 function toError(thrown: unknown): Error {
   if (isError(thrown)) return thrown;
-  if (isTauriError(thrown)) return new Error(thrown.message, { cause: thrown });
   return new Error(String(thrown), { cause: thrown });
 }
 
@@ -72,8 +49,7 @@ interface ErrorBoundaryState {
  * Error boundary with a retry-with-backoff fallback. React 19 still has
  * no hook for catching render errors, so this is a class component.
  *
- * - Every caught error raises a toast (a typed Tauri IPC error gets its
- *   own title). The root's `onCaughtError` (`reportRenderError` in
+ * - Every caught error raises a toast. The root's `onCaughtError` (`reportRenderError` in
  *   main.tsx) already logs the error to the console and records it, with
  *   the component stack, on the Logs page, so this boundary does not log
  *   it a second time.

@@ -25,7 +25,7 @@ import { gpuFrameTimeAtom, particleCountAtom, reducedMotionAtom, themeAtom } fro
 
 // ── Simulation constants ─────────────────────────────
 
-/** Particles the GPU buffer holds; the compute pass simulates all of them every step. */
+/** Particles the GPU buffer holds; the compute pass simulates the drawn count of them. */
 export const PARTICLE_CAPACITY = 10_000;
 /** Fewest particles the adaptive count will draw. */
 export const MIN_PARTICLE_COUNT = 2_000;
@@ -160,6 +160,7 @@ function ParticleCanvas(): React.ReactElement {
           return;
         }
         const intermediate = device.createTexture({
+          label: "particle-scene",
           size: { width: canvasWidth, height: canvasHeight },
           format,
           usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
@@ -232,26 +233,26 @@ function ParticleCanvas(): React.ReactElement {
 
       try {
         const submitted = performance.now();
+        const drawCount = Math.min(drawCountRef.current, system.maxParticles);
         for (let step = 0; step < steps; step++) {
           writeSimTime(device, system, (now - (steps - 1 - step) * STEP_MS) / 1000);
           const encoder = device.createCommandEncoder({ label: "particles-simulate" });
-          dispatchCompute(encoder, system);
+          dispatchCompute(encoder, system, drawCount);
           device.queue.submit([encoder.finish()]);
         }
 
-        const drawCount = Math.min(drawCountRef.current, system.maxParticles);
-        const encoder = device.createCommandEncoder({ label: "particles-draw" });
+        // Draw and post-processing share one encoder and one submit.
+        const encoder = device.createCommandEncoder({ label: "particles-frame" });
         const output = context.getCurrentTexture().createView();
         // Until the post-processing for a new device is ready, draw unprocessed.
         const post = targets?.device === device ? targets : null;
         if (post) {
           renderParticles(encoder, system, post.intermediate.createView(), drawCount);
-          device.queue.submit([encoder.finish()]);
-          renderPostProcess(device, post.pipeline, post.intermediate, output);
+          renderPostProcess(encoder, post.pipeline, post.intermediate, output);
         } else {
           renderParticles(encoder, system, output, drawCount);
-          device.queue.submit([encoder.finish()]);
         }
+        device.queue.submit([encoder.finish()]);
 
         if (!loop.measuring) {
           loop.measuring = true;

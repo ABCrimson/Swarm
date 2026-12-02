@@ -506,7 +506,7 @@ function WorkerGraphInner({
         // Focus leaving the graph disarms a pending link. (On the flow
         // wrapper, not the outer div: Biome rejects handlers on static elements.)
         onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setLinkSource(null);
+          if (!e.currentTarget.contains(e.relatedTarget)) setLinkSource(null);
         }}
         // 13 flipped this default to true to ease reconnecting overlapping
         // edges; this app has no reconnect, so selection keeps 12's stacking.

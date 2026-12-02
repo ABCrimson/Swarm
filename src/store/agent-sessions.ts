@@ -19,7 +19,7 @@
  * @module agent-sessions
  */
 
-import { type Draft, enableMapSet } from "immer";
+import { type Draft, enableArrayMethods, enableMapSet } from "immer";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import type {
@@ -35,6 +35,11 @@ import type {
 
 // Required for immer producers that mutate native Map instances (below).
 enableMapSet();
+// Makes `find`, `filter` and the other searching array methods read the base
+// array and draft only the rows they return, so a settle or a tool result does
+// not build a proxy per transcript row. `map` is not covered: the reducers
+// below locate rows and mutate them instead of rebuilding the array.
+enableArrayMethods();
 
 /**
  * Where a permission request stands. `report`: the provider already
@@ -210,12 +215,11 @@ function reduce(
       return;
     case "agent_tool_result": {
       const result = event.payload;
-      const index = t.items.findIndex(
+      const target = t.items.find(
         (item) => item.kind === "tool_call" && item.payload.toolUseId === result.toolUseId,
       );
-      const target = t.items[index];
       if (target?.kind === "tool_call") {
-        t.items[index] = { ...target, result };
+        target.result = result;
       } else {
         // No matching call in this transcript (e.g. it predates the
         // backfill window): show the result honestly under an unknown
@@ -256,20 +260,21 @@ function reduce(
         if (block.turnId === turnId) t.streaming.delete(key);
       }
       // Its unanswered permission questions can no longer be answered.
-      t.items = t.items.map((item) =>
-        item.kind === "permission" &&
-        item.payload.turnId === turnId &&
-        (item.state === "pending" || item.state === "answering")
-          ? { ...item, state: "expired" }
-          : item,
+      const unanswered = t.items.filter(
+        (item) =>
+          item.kind === "permission" &&
+          item.payload.turnId === turnId &&
+          (item.state === "pending" || item.state === "answering"),
       );
+      for (const item of unanswered) {
+        if (item.kind === "permission") item.state = "expired";
+      }
       t.pendingTurns = Math.max(0, t.pendingTurns - 1);
       t.currentTurnId = null;
       const bubbleId = t.turnBubbles.get(turnId);
       if (status === "error" && bubbleId) {
-        t.items = t.items.map((item) =>
-          item.id === bubbleId && item.kind === "user" ? { ...item, failed: true } : item,
-        );
+        const bubble = t.items.find((item) => item.id === bubbleId && item.kind === "user");
+        if (bubble?.kind === "user") bubble.failed = true;
       }
       t.turnBubbles.delete(turnId);
       return;
@@ -331,9 +336,8 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         // waiting for its first event keeps its own bubble.
         t.unmappedBubbles = t.unmappedBubbles.filter((id) => id !== bubbleId);
         t.pendingTurns = Math.max(0, t.pendingTurns - 1);
-        t.items = t.items.map((item) =>
-          item.id === bubbleId && item.kind === "user" ? { ...item, failed: true } : item,
-        );
+        const bubble = t.items.find((item) => item.id === bubbleId && item.kind === "user");
+        if (bubble?.kind === "user") bubble.failed = true;
       });
     },
 
@@ -342,12 +346,12 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
       set((s) => {
         const t = s.transcripts.get(workerId);
         if (!t) return;
-        t.items = t.items.map((item) => {
-          if (item.kind !== "permission" || item.payload.requestId !== requestId) return item;
-          if (from !== undefined && item.state !== from) return item;
-          moved = true;
-          return { ...item, state };
-        });
+        const item = t.items.find(
+          (row) => row.kind === "permission" && row.payload.requestId === requestId,
+        );
+        if (item?.kind !== "permission" || (from !== undefined && item.state !== from)) return;
+        item.state = state;
+        moved = true;
       });
       return moved;
     },

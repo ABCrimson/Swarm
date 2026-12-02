@@ -18,7 +18,8 @@ of `swarmd --serve-ui`. `date-fns` was also in the tree for formatting.
   `Temporal` evaluates before it exists.
 - `ensureTemporal()` (`src/lib/polyfills.ts`) installs the `temporal-polyfill` implementation (ISO 8601
   and Gregorian calendars) as the global only when `globalThis.Temporal` is missing. It is its own
-  on-demand chunk (about 20 kB gzip) that Chromium and WebView2 never fetch. Like the polyfill's
+  on-demand chunk (about 20 kB gzip) that Chromium 144 or newer, WebView2 included, never fetches; an older
+  WebView2 (the floor is 136, see [ADR-0037](0037-webkit-floor-and-macos-15-4.md)) loads it. Like the polyfill's
   `global` entry it installs the Temporal-aware `Intl.DateTimeFormat` and
   `Date.prototype.toTemporalInstant`.
 - `date-fns` is removed. `src/lib/time.ts` formats relative times, elapsed spans, date-times and 24-hour

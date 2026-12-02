@@ -59,8 +59,10 @@ from `Runtime::start`), on the key's first read or write, and on any rewrite of 
 refuses it leaves the file as it was. A key the `swarm-secrets.json` fallback holds is moved into the keychain,
 and deleted from the file, by the next process that has one (`config::adopt_file_secrets`, under `SECRET_LOCK`);
 a keychain refusal leaves the file copy for a later pass. Every store call blocks and runs
-off the Tokio workers; a value lives in a `SecretString`, zeroed on drop, with a redacted `Debug`; a
-failed keychain read is cached for `FAILURE_TTL` (30 s), never for the process life.
+off the Tokio workers; a value crosses the store API as a `SecretString`, whose own buffer is zeroed on
+drop and whose `Debug` is redacted (transient copies are not: the file fallback's JSON parse and serialize
+buffers, and the `Value::String` that `config` hands to the command layer); a failed keychain read is
+cached for `FAILURE_TTL` (30 s), never for the process life.
 
 The OS keychain holds one `swarm`/`anthropic_api_key` entry per OS user, shared by every data directory;
 migrating a legacy key, or adopting a `swarm-secrets.json` key, from any data directory replaces it, and

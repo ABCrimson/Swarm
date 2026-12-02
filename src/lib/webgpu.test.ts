@@ -43,8 +43,10 @@ function makeMockDevice(lost: Promise<GPUDeviceLostInfo> = new Promise(() => {})
 function makeMockAdapter(
   device: GPUDevice,
   requestDeviceImpl?: () => Promise<GPUDevice>,
+  isFallbackAdapter = false,
 ): GPUAdapter {
   return {
+    info: { isFallbackAdapter },
     requestDevice: vi.fn(requestDeviceImpl ?? (() => Promise.resolve(device))),
   } as unknown as GPUAdapter;
 }
@@ -105,6 +107,18 @@ describe("initWebGPU", () => {
     );
   });
 
+  it("refuses a software fallback adapter without requesting a device", async () => {
+    const device = makeMockDevice();
+    const adapter = makeMockAdapter(device, undefined, true);
+    setNavigatorGpu({ requestAdapter: vi.fn().mockResolvedValue(adapter) });
+
+    const result = await initWebGPU(makeCanvas({ configure: vi.fn() }));
+
+    expect(result).toEqual({ ok: false, reason: "No Compatible GPU Adapter Found" });
+    expect(adapter.requestDevice).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("software fallback"));
+  });
+
   it("returns 'Failed To Acquire Canvas Rendering Context' and warns when getContext resolves null", async () => {
     const device = makeMockDevice();
     const adapter = makeMockAdapter(device);
@@ -156,13 +170,13 @@ describe("initWebGPU", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.device).toBe(device);
-      expect(result.value.adapter).toBe(adapter);
+      expect(result.value.context).toBe(mockGpuContext);
       expect(result.value.format).toBe("bgra8unorm");
     }
     expect(mockGpuContext.configure).toHaveBeenCalledWith({
       device,
       format: "bgra8unorm",
-      alphaMode: "premultiplied",
+      alphaMode: "opaque",
     });
     expect(warnSpy).not.toHaveBeenCalled();
   });

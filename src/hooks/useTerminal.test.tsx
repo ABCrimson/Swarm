@@ -120,6 +120,16 @@ describe("useTerminal (via WorkerTerminal)", () => {
     }
   });
 
+  // The PTY's termios translates \n to \r\n; a raw-mode program (vim, htop)
+  // sends a bare \n as cursor-down, which convertEol would also return to column 0.
+  it("leaves line-feed translation to the PTY (no convertEol)", () => {
+    render(<WorkerTerminal workerId="w1" />);
+
+    const options = terminals.at(-1)?.options;
+    if (options === undefined) throw new Error("WorkerTerminal created no terminal");
+    expect(options).not.toHaveProperty("convertEol");
+  });
+
   // A remount (worker switch, page switch) replays the store's buffered
   // history at once, not a blank terminal until the next chunk.
   it("replays the buffered history on mount", () => {

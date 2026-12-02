@@ -683,7 +683,7 @@ mod tests {
 
     use super::*;
     use crate::events::{
-        CommitCreatedPayload, InputSource, ShipProgressPayload, ShipSettledPayload,
+        CommitCreatedPayload, InputSource, ShipProgressPayload, ShipSettledPayload, ShipStepStatus,
         SystemMetricsPayload, WorkerInputPayload, WorkerOutputPayload, WorkerSpawnedPayload,
         WorktreeCreatedPayload, WorktreeRemovedPayload,
     };
@@ -831,7 +831,7 @@ mod tests {
                 ship_id: Uuid::nil(),
                 worker_id,
                 step: "commit".to_string(),
-                status: "running".to_string(),
+                status: ShipStepStatus::Running,
                 detail: None,
             }),
             SwarmEvent::ShipSettled(ShipSettledPayload {
@@ -840,7 +840,7 @@ mod tests {
                 commit_sha: None,
                 pushed_ref: None,
                 pr_url: None,
-                status: "ok".to_string(),
+                status: ShipStepStatus::Ok,
                 error: None,
             }),
             SwarmEvent::CommitCreated(CommitCreatedPayload {

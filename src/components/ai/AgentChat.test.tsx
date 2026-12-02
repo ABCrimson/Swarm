@@ -149,19 +149,19 @@ describe("AgentChat", () => {
       content: "file.txt",
     });
 
-    const summary = screen.getByRole("button", { name: "Tool Call: run_command, Complete" });
+    const summary = screen.getByLabelText("Tool Call: run_command, Complete");
     expect(screen.getByText("Input")).not.toBeVisible();
 
     await user.click(summary);
 
-    expect(summary).toHaveAttribute("aria-expanded", "true");
+    expect(summary.closest("details")).toHaveAttribute("open");
     expect(screen.getByText("Input")).toBeVisible();
     expect(screen.getByText(/"command"/)).toBeVisible();
     expect(screen.getByText("file.txt")).toBeVisible();
 
     await user.click(summary);
 
-    expect(summary).toHaveAttribute("aria-expanded", "false");
+    expect(summary.closest("details")).not.toHaveAttribute("open");
     expect(screen.getByText("Input")).not.toBeVisible();
   });
 
@@ -176,9 +176,7 @@ describe("AgentChat", () => {
       content: "nope",
     });
 
-    expect(
-      screen.getByRole("button", { name: "Tool Call: write_file, Error" }),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Tool Call: write_file, Error")).toBeInTheDocument();
   });
 
   it("reports a Claude Code denial with its Title Case subclass and no answer buttons", () => {
@@ -606,7 +604,7 @@ describe("AgentChat — Trojan Source", () => {
       content: "ok",
     });
 
-    const call = screen.getByRole("button", { name: String.raw`Tool Call: ru\u202En, Complete` });
+    const call = screen.getByLabelText(String.raw`Tool Call: ru\u202En, Complete`);
     expect(call).toHaveTextContent(String.raw`ru\u202En`);
     expect(call.textContent).not.toContain("\u202E");
   });

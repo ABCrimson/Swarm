@@ -250,6 +250,12 @@ describe("createSession", () => {
     expect(session.updatedAt).toBe(session.createdAt);
   });
 
+  it("rejects a fractional createdAt — Rust's created_at is an integer", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce({ ...RAW_SESSION, createdAt: 1_700_000_000.5 });
+
+    await expect(createSession("Research Session")).rejects.toThrow(/Unexpected Shape/);
+  });
+
   it("throws instead of returning a value that would fail SessionSchema downstream", async () => {
     vi.mocked(tauriInvoke).mockResolvedValueOnce({ id: "not-even-a-uuid" });
 
@@ -362,7 +368,15 @@ describe("listWorkers", () => {
         lastShippedSeq: null,
         lastShippedCommit: null,
       },
-      { id: SESSION_UUID, state: "running", name: "Shell", pid: null, startedAt: 0 },
+      {
+        id: SESSION_UUID,
+        state: "running",
+        name: "Shell",
+        pid: null,
+        startedAt: 0,
+        worktreePath: null,
+        branch: null,
+      },
     ]);
 
     await expect(listWorkers()).resolves.toStrictEqual([
@@ -388,6 +402,30 @@ describe("listWorkers", () => {
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toBe("List Workers Returned An Unexpected Shape.");
     expect((err as Error).cause).toBeInstanceOf(z.ZodError);
+  });
+
+  it("rejects a row that omits a key Rust always sends, so a rename cannot pass silently", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce([
+      { id: WORKER_UUID, state: "running", name: "Shell", pid: null, startedAt: 0, branch: null },
+    ]);
+
+    await expect(listWorkers()).rejects.toThrow(/Unexpected Shape/);
+  });
+
+  it("rejects a fractional startedAt", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce([
+      {
+        id: WORKER_UUID,
+        state: "running",
+        name: "Shell",
+        pid: null,
+        startedAt: 1.5,
+        worktreePath: null,
+        branch: null,
+      },
+    ]);
+
+    await expect(listWorkers()).rejects.toThrow(/Unexpected Shape/);
   });
 
   it("returns [] without a backend", async () => {

@@ -612,10 +612,14 @@ The canvas, xterm, WebGPU, SVG-attribute and syntax-highlight consumers (`useTer
 they need concrete colours, and `tokens.css` itself is too.
 
 The bundle targets `esnext` and calls recent APIs (iterator helpers, `Error.isError`, `RegExp.escape`)
-unguarded, so the webview must be WebKit 18.4 class or newer: WebView2 (Chromium) on Windows, WKWebView
-on macOS, WebKitGTK on Linux ([ADR-0037](adr/0037-webkit-floor-and-macos-15-4.md)). macOS 15.4 is the
-minimum system version (`bundle.macOS.minimumSystemVersion`); `Temporal` is the one API WebKit lacks and
-is polyfilled at boot.
+unguarded, so the webview must be WebKit 18.4 or Chromium 136 class or newer: WebView2 (Chromium) on
+Windows, WKWebView on macOS, WebKitGTK on Linux ([ADR-0037](adr/0037-webkit-floor-and-macos-15-4.md)).
+macOS 15.4 is the minimum system version (`bundle.macOS.minimumSystemVersion`). On Windows
+`bundle.windows.minimumWebview2Version` makes both installers update an older WebView2: the NSIS
+installer skips the update without an EdgeUpdate registry path and installs over the old runtime
+when the user ignores a failed update, so that floor is not guaranteed there, while the MSI runs the
+update as a checked custom action and fails its install when the update fails. `Temporal`, which
+WebKit and WebView2 before 144 lack, is polyfilled at boot.
 
 ### Boot
 
@@ -762,8 +766,10 @@ whose endpoint is gone without deleting them.
 reduced motion is off; otherwise it draws the plain background colour. `lib/webgpu.ts` initialises the
 device with reason-specific failures and recovers a lost device. `lib/particles.ts` is a WGSL compute
 shader (workgroup size 64; PCG respawn, damping, one gravity well per running worker, parameters from
-live metrics) feeding an instanced additive billboard render; `lib/postprocess.ts` chains ping-pong
-textures: bloom (threshold, dual Kawase blur, composite), chromatic aberration, vignette.
+live metrics) feeding an instanced additive billboard render; `lib/postprocess.ts` runs bloom
+(threshold, dual Kawase blur) and then one final pass onto the canvas that adds the bloom and applies
+chromatic aberration and the vignette. The canvas backing store holds at most 1920 × 1080 pixels in
+total.
 
 ---
 

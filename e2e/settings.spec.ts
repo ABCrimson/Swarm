@@ -1,5 +1,3 @@
-/// <reference lib="dom" />
-// `evaluate` callbacks run in the browser: type them against the DOM lib.
 import { expect, test } from "./fixtures.ts";
 
 // ── Settings ──────────────────────────────────────────
@@ -157,7 +155,7 @@ test.describe("Settings accessibility", () => {
   test("the primary buttons use dark text on the accent", async ({ page }) => {
     // --color-void text on --color-plasma: ~11.8:1.
     const button = page.getByRole("button", { name: "Check For Updates" });
-    const [text, background, voidColor, plasma] = await button.evaluate((el) => {
+    const [voidColor, plasma] = await page.evaluate(() => {
       const probe = (value: string): string => {
         const span = document.createElement("span");
         span.style.color = value;
@@ -166,16 +164,10 @@ test.describe("Settings accessibility", () => {
         span.remove();
         return color;
       };
-      const style = getComputedStyle(el);
-      return [
-        style.color,
-        style.backgroundColor,
-        probe("var(--color-void)"),
-        probe("var(--color-plasma)"),
-      ];
+      return [probe("var(--color-void)"), probe("var(--color-plasma)")] as const;
     });
-    expect(text).toBe(voidColor);
-    expect(background).toBe(plasma);
+    await expect(button).toHaveCSS("color", voidColor);
+    await expect(button).toHaveCSS("background-color", plasma);
   });
 
   test("an inverted threshold pair is refused with an inline error", async ({ page }) => {

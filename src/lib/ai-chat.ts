@@ -251,6 +251,8 @@ interface TurnOutcome {
   rollbackTo: number | null;
   /** The turn was cancelled: its queued injections are dropped, never replayed by a later turn. */
   discardInjections?: boolean;
+  /** Oldest exchanges the context fit left out of what the model sees (the UI thread still shows them). */
+  droppedExchanges: number;
 }
 
 /**
@@ -297,27 +299,14 @@ function applyDelta(workerId: string, delta: StreamDelta, buffer: LiveBuffer): v
       patchLive(workerId, (live) => ({ ...live, servedBy: delta.to }));
       break;
     case "tool_use": {
-      const { id, toolName, partialInput, complete } = delta.toolUse;
-      if (!complete && partialInput !== "") return;
+      const { id, toolName } = delta.toolUse;
       buffer.flush();
-      patchLive(workerId, (live) => {
-        const existing = live.toolCalls.find((call) => call.id === id);
-        if (!complete) {
-          return existing
-            ? live
-            : { ...live, toolCalls: [...live.toolCalls, { id, name: toolName, input: {} }] };
-        }
-        let input: Record<string, unknown> = {};
-        try {
-          input = asRecord(JSON.parse(partialInput || "{}"));
-        } catch {
-          // Shown as `{}` until the final message carries the SDK's parse.
-        }
-        return {
-          ...live,
-          toolCalls: live.toolCalls.map((call) => (call.id === id ? { ...call, input } : call)),
-        };
-      });
+      // The card shows `{}` until the final message carries the parsed input.
+      patchLive(workerId, (live) =>
+        live.toolCalls.some((call) => call.id === id)
+          ? live
+          : { ...live, toolCalls: [...live.toolCalls, { id, name: toolName, input: {} }] },
+      );
       break;
     }
   }
@@ -349,6 +338,7 @@ async function runTurn(workerId: string, userText: string): Promise<void> {
 
   // Index of this turn's user message: rolling back to it drops the turn.
   let turnBase = 0;
+  let droppedExchanges = 0;
   update(workerId, (t) => {
     const previous =
       t.prefixKey !== null && t.prefixKey !== prefixKey
@@ -359,6 +349,7 @@ async function runTurn(workerId: string, userText: string): Promise<void> {
       model.contextWindow - reserve,
     );
     turnBase = fitted.messages.length - 1;
+    droppedExchanges = fitted.droppedExchanges;
     return {
       ...t,
       messages: [...t.messages, userMessage],
@@ -377,7 +368,7 @@ async function runTurn(workerId: string, userText: string): Promise<void> {
     status: "pending",
   });
 
-  const outcome: TurnOutcome = { rollbackTo: turnBase };
+  const outcome: TurnOutcome = { rollbackTo: turnBase, droppedExchanges };
   let error: string | null = null;
   // Where the current round's output starts (its refusal rolls back to here).
   let roundStart = turnBase;
@@ -447,8 +438,8 @@ async function runTurn(workerId: string, userText: string): Promise<void> {
         break;
       }
 
-      // The final message's parsed inputs replace the streamed previews
-      // (and add any call whose deltas never arrived).
+      // The final message's parsed inputs replace the empty cards the
+      // stream opened (and add any call whose start never arrived).
       patchLive(workerId, (live) => ({
         ...live,
         phase: "tools",
@@ -575,13 +566,24 @@ function finishTurn(
       "Not Run — The Turn Ended Before This Call Executed.",
     );
     const discarded = outcome.discardInjections ? t.injections.length : 0;
-    const notice: ChatNotice | undefined =
+    const dropped = outcome.droppedExchanges;
+    const droppedLabel = dropped === 1 ? "1 Earlier Exchange" : `${dropped} Earlier Exchanges`;
+    const withDiscarded: ChatNotice | undefined =
       discarded > 0 && outcome.notice
         ? {
             ...outcome.notice,
             text: `${outcome.notice.text} — ${discarded === 1 ? "Queued Instruction" : `${discarded} Queued Instructions`} Discarded`,
           }
         : outcome.notice;
+    const notice: ChatNotice | undefined =
+      dropped === 0
+        ? withDiscarded
+        : withDiscarded
+          ? {
+              ...withDiscarded,
+              text: `${withDiscarded.text} — ${droppedLabel} Left Out Of Context`,
+            }
+          : { tone: "warning", text: `${droppedLabel} Left Out Of The Model's Context` };
 
     const text = live?.text.trim() ?? "";
     const toolCalls = live?.toolCalls.length ? [...live.toolCalls] : undefined;

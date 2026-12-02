@@ -310,14 +310,14 @@ describe("streamMessage", () => {
       expect(sentBody(2)).toHaveProperty("fallbacks", "default");
     });
 
-    it("marks every tool for eager input streaming", async () => {
+    it("sends the tools as defined, without eager input streaming or strict", async () => {
       useFreshKey();
       fetchMock.mockResolvedValue(textResponse(CLAUDE_MODELS.sonnet.id, "Hi"));
       const tool = zodToTool("echo", "Echo text.", z.object({ text: z.string() }));
 
       await run({ ...SONNET, tools: [tool] });
 
-      expect(sentBody()).toHaveProperty("tools", [{ ...tool, eager_input_streaming: true }]);
+      expect(sentBody()).toHaveProperty("tools", [tool]);
     });
   });
 
@@ -364,7 +364,7 @@ describe("streamMessage", () => {
       expect(replayableContent(final)).toEqual(final.content);
     });
 
-    it("streams tool_use input and returns the parsed block in model order", async () => {
+    it("announces a tool_use block and returns its parsed input in model order", async () => {
       useFreshKey();
       fetchMock.mockResolvedValue(
         sse([
@@ -391,12 +391,7 @@ describe("streamMessage", () => {
 
       const { deltas, final } = await run(SONNET);
 
-      expect(deltas.map((d) => d.toolUse)).toEqual([
-        { id: "toolu_1", toolName: "echo", partialInput: "", complete: false },
-        { id: "toolu_1", toolName: "echo", partialInput: '{"text":', complete: false },
-        { id: "toolu_1", toolName: "echo", partialInput: '{"text":"hi"}', complete: false },
-        { id: "toolu_1", toolName: "echo", partialInput: '{"text":"hi"}', complete: true },
-      ]);
+      expect(deltas.map((d) => d.toolUse)).toEqual([{ id: "toolu_1", toolName: "echo" }]);
       expect(final.stop_reason).toBe("tool_use");
       expect(toolUseBlocks(final)).toEqual([
         { type: "tool_use", id: "toolu_1", name: "echo", input: { text: "hi" } },
@@ -418,6 +413,27 @@ describe("streamMessage", () => {
       const { final } = await run(SONNET);
 
       expect(final.stop_reason).toBe("max_tokens");
+    });
+
+    it("records the usage of a stream abandoned after message_start", async () => {
+      useFreshKey();
+      fetchMock.mockResolvedValue(
+        sse([
+          messageStart(CLAUDE_MODELS.sonnet.id),
+          { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+          { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Part" } },
+          { type: "content_block_stop", index: 0 },
+          ...messageEnd("end_turn"),
+        ]),
+      );
+
+      const gen = streamMessage(SONNET);
+      expect((await gen.next()).value).toMatchObject({ type: "text", content: "Part" });
+      await gen.return(undefined as never);
+
+      const usage = useAiStore.getState().cumulativeUsage;
+      expect(usage.totalInputTokens).toBe(10);
+      expect(usage.totalCostUsd).toBeGreaterThan(0);
     });
 
     it("records token usage and catalog-priced cost in the AI store", async () => {

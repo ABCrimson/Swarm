@@ -229,7 +229,7 @@ export function ModelSelector({ workerId }: ModelSelectorProps): React.ReactElem
         onBlur={(e) => {
           // Tab (or any focus move) out of the listbox closes it. Focus
           // moving to the trigger is its own popovertarget toggle.
-          const next = e.relatedTarget as Node | null;
+          const next = e.relatedTarget;
           if (next && next !== triggerRef.current && !e.currentTarget.contains(next)) {
             e.currentTarget.hidePopover();
           }

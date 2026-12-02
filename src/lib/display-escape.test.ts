@@ -195,7 +195,7 @@ const sources = import.meta.glob<string>(["/src/**/*.{ts,tsx}", "!/src/**/*.test
 });
 
 describe("escapeForDisplay's home", () => {
-  // knip's `exports` rule only warns, so nothing else stops a second copy.
+  // knip reports only unused exports, not a second copy that is in use, so this test is what stops one.
   it("is defined only in #lib/display-escape and imported only from there", () => {
     const entries = Object.entries(sources);
     const definers = entries

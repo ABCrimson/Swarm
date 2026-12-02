@@ -94,7 +94,6 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
       cursorStyle: "bar",
       theme: TERMINAL_THEME,
       scrollback: 10_000,
-      convertEol: true,
     });
 
     // Load order: FitAddon -> open -> WebglAddon (it needs the DOM).

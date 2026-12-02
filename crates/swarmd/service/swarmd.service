@@ -41,7 +41,8 @@ RestartPreventExitStatus=75
 # is about 52.5 s: up to 5 s each to drain HTTP requests and WebSocket
 # connections (Limits::drain_timeout), 40 s to stop workers
 # (STOP_WORKERS_TIMEOUT in main.rs: a kill abandons an agent handshake at
-# once and waits only for session teardowns and a Codex home release) and 2.5 s for agent sessions
+# once and waits only for session teardowns, an abandoned attach's CLI
+# reap and a Codex home release) and 2.5 s for agent sessions
 # still registered. The event-log drain has no timer: it waits until every
 # event accepted before the shutdown is committed (about 2 ms per event on
 # ext4), and only its 120 s DRAIN_CEILING ends it early, with an error line
@@ -49,6 +50,19 @@ RestartPreventExitStatus=75
 # that ceiling with margin, so systemd never kills swarmd before it can log
 # an overrun; ExitTimeOut in dev.crimson.swarmd.plist matches it.
 TimeoutStopSec=180
+# SIGTERM goes to swarmd alone, which then stops its workers itself (provider
+# session, shell, then worktree). The default, KillMode=control-group, would
+# SIGTERM every worker in the cgroup at the same instant. After the main
+# process exits, or after TimeoutStopSec, systemd SIGKILLs whatever is left in
+# the cgroup. The mixed value needs systemd 209. (systemd.kill(5))
+KillMode=mixed
+# A worker process killed by the kernel OOM killer must not stop the daemon
+# and every other worker; swarmd reports the dead worker itself. This covers
+# the kernel OOM killer only: systemd-oomd kills the unit's whole cgroup,
+# swarmd included, and OOMPolicy then only sets the unit's state afterwards.
+# Needs systemd 243; older versions ignore the line with a warning.
+# (systemd.service(5))
+OOMPolicy=continue
 
 # Loopback only: no --bind. swarmd refuses a non-loopback bind until a
 # loopback run has minted its token, and the token is the only

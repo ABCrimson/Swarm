@@ -408,6 +408,19 @@ pub struct WorktreeRemovedPayload {
     pub reason: Option<String>,
 }
 
+/// One ship step's status, and a ship attempt's final one. Serialized as
+/// the lowercase words `"running"`, `"ok"` and `"error"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShipStepStatus {
+    /// The step has started and not yet finished.
+    Running,
+    /// The step finished, or the attempt settled, successfully.
+    Ok,
+    /// The step failed, or the attempt settled with a failure.
+    Error,
+}
+
 /// Payload for the `ship_progress` event.
 ///
 /// Emitted for each step of a ship operation (`staging`, `commit`,
@@ -425,8 +438,8 @@ pub struct ShipProgressPayload {
     pub worker_id: Uuid,
     /// Free-form step name: `"staging"`, `"commit"`, `"push"`, `"compare"`.
     pub step: String,
-    /// `"running"`, `"ok"`, or `"error"`.
-    pub status: String,
+    /// The step's status.
+    pub status: ShipStepStatus,
     /// Human-readable detail (e.g. a file count, a Title Case message).
     pub detail: Option<String>,
 }
@@ -452,9 +465,9 @@ pub struct ShipSettledPayload {
     /// final `compare` step (`ship_compare_url`); `null` when it settles
     /// at the commit or push step, or fails.
     pub pr_url: Option<String>,
-    /// `"ok"` or `"error"`.
-    pub status: String,
-    /// The typed failure, when `status == "error"`.
+    /// [`ShipStepStatus::Ok`] or [`ShipStepStatus::Error`].
+    pub status: ShipStepStatus,
+    /// The typed failure, when `status` is [`ShipStepStatus::Error`].
     pub error: Option<ShipError>,
 }
 
@@ -1359,7 +1372,7 @@ mod tests {
             ship_id,
             worker_id,
             step: "push".to_string(),
-            status: "running".to_string(),
+            status: ShipStepStatus::Running,
             detail: None,
         });
         let json = serde_json::to_string(&event).expect("serialize");
@@ -1375,6 +1388,26 @@ mod tests {
         }
     }
 
+    /// The status words on the wire are the lowercase strings the frontend's
+    /// `ShipStepStatusSchema` accepts.
+    #[test]
+    fn test_ship_step_status_serializes_as_lowercase_words() {
+        for (status, word) in [
+            (ShipStepStatus::Running, "running"),
+            (ShipStepStatus::Ok, "ok"),
+            (ShipStepStatus::Error, "error"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(status).expect("serialize"),
+                serde_json::json!(word)
+            );
+            let parsed: ShipStepStatus =
+                serde_json::from_value(serde_json::json!(word)).expect("deserialize");
+            assert_eq!(parsed, status);
+        }
+        assert!(serde_json::from_value::<ShipStepStatus>(serde_json::json!("done")).is_err());
+    }
+
     #[test]
     fn test_ship_settled_roundtrip_with_error() {
         use crate::git::{ShipErrorKind, ShipRemedy};
@@ -1386,7 +1419,7 @@ mod tests {
             commit_sha: None,
             pushed_ref: None,
             pr_url: None,
-            status: "error".to_string(),
+            status: ShipStepStatus::Error,
             error: Some(ShipError {
                 kind: ShipErrorKind::PushRejected,
                 message: "Push Rejected".to_string(),
@@ -1398,7 +1431,7 @@ mod tests {
         assert!(json.contains("\"pushRejected\""));
         let deserialized: SwarmEvent = serde_json::from_str(&json).expect("deserialize");
         if let SwarmEvent::ShipSettled(p) = deserialized {
-            assert_eq!(p.status, "error");
+            assert_eq!(p.status, ShipStepStatus::Error);
             assert_eq!(p.error.unwrap().kind, ShipErrorKind::PushRejected);
         } else {
             panic!("expected ShipSettled variant");
@@ -1881,7 +1914,7 @@ mod tests {
                 ship_id: id,
                 worker_id: id,
                 step: "push".to_string(),
-                status: "ok".to_string(),
+                status: ShipStepStatus::Ok,
                 detail: None,
             }),
             SwarmEvent::ShipSettled(ShipSettledPayload {
@@ -1890,7 +1923,7 @@ mod tests {
                 commit_sha: None,
                 pushed_ref: None,
                 pr_url: None,
-                status: "ok".to_string(),
+                status: ShipStepStatus::Ok,
                 error: None,
             }),
             SwarmEvent::CommitCreated(CommitCreatedPayload {

@@ -1,5 +1,3 @@
-/// <reference lib="dom" />
-// `page.evaluate` callbacks run in the browser: type them against the DOM lib.
 import { expect, SwarmApp, test } from "./fixtures.ts";
 
 // ── Stylesheet cascade ────────────────────────────────
@@ -90,9 +88,7 @@ test.describe("Stylesheet cascade", () => {
     await expect(rows.first()).toHaveCSS("backdrop-filter", "none");
     await expect(rows.first()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(rows.first()).toHaveCSS("border-bottom-width", "1px");
-    expect(await rows.first().evaluate((el) => getComputedStyle(el).gridTemplateColumns)).toMatch(
-      /^200px /,
-    );
+    await expect(rows.first()).toHaveCSS("grid-template-columns", /^200px /);
 
     // A custom name may run to 64 characters with no natural break point.
     const name = `fetch_repository_documentation_index_${"x".repeat(27)}`;
@@ -103,7 +99,7 @@ test.describe("Stylesheet cascade", () => {
     await page.getByRole("button", { name: "Save Tool" }).click();
     const heading = app.main.getByRole("heading", { level: 3, name });
     await expect(heading).toBeVisible();
-    expect(await heading.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect.poll(() => heading.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   });
 
   test.describe("with a log entry present", () => {
@@ -126,7 +122,7 @@ test.describe("Stylesheet cascade", () => {
       // The label text is Title Case; `.log-row__level` paints it uppercase.
       await expect(label).toHaveText("Warn");
       await expect(label).toHaveCSS("text-transform", "uppercase");
-      expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await expect.poll(() => label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     });
   });
 

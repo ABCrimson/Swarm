@@ -308,8 +308,19 @@ async fn http_get(
     path: &str,
     host: &str,
 ) -> (u16, Vec<(String, String)>, String) {
+    http_get_with(addr, path, host, "").await
+}
+
+/// [`http_get`] with extra request header lines, each ending in `\r\n`.
+async fn http_get_with(
+    addr: SocketAddr,
+    path: &str,
+    host: &str,
+    extra_headers: &str,
+) -> (u16, Vec<(String, String)>, String) {
     let mut stream = TcpStream::connect(addr).await.unwrap();
-    let request = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n{extra_headers}Connection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut raw = Vec::new();
     tokio::time::timeout(WAIT, stream.read_to_end(&mut raw))
@@ -1648,6 +1659,101 @@ async fn test_serve_ui_security_headers_caching_and_fallbacks() {
     // The static routes sit behind the same Host allow-list as /ws.
     let (status, _, _) = http_get(server.addr, "/", "evil.example.com").await;
     assert_eq!(status, 403);
+}
+
+/// A client that accepts gzip gets a compressed body that still carries the
+/// asset and security headers; a client that sends no `Accept-Encoding`
+/// gets the plain body. Both carry the same weak `ETag`, and revalidating
+/// with it gets a 304.
+#[tokio::test]
+async fn test_serve_ui_compresses_when_the_client_accepts_it() {
+    let bundle = web_bundle();
+    let source = "export const line = 'compressible';\n".repeat(64);
+    std::fs::write(bundle.path().join("assets").join("big-1234.js"), &source).unwrap();
+    let server = TestServer::start_with(Options {
+        serve_ui: Some(bundle.path().to_path_buf()),
+        ..Options::default()
+    })
+    .await;
+    let host = server.addr.to_string();
+
+    let (status, headers, _) = http_get_with(
+        server.addr,
+        "/assets/big-1234.js",
+        &host,
+        "Accept-Encoding: gzip\r\n",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "content-encoding"), Some("gzip"));
+    assert_eq!(header(&headers, "vary"), Some("accept-encoding"));
+    assert_eq!(
+        header(&headers, "cache-control"),
+        Some("public, max-age=31536000, immutable")
+    );
+    assert_eq!(
+        header(&headers, "content-security-policy"),
+        Some(swarmd::serve_ui::CSP)
+    );
+    assert_eq!(header(&headers, "x-content-type-options"), Some("nosniff"));
+    let gzip_etag = header(&headers, "etag").unwrap().to_owned();
+    assert!(gzip_etag.starts_with("W/\""), "{gzip_etag}");
+
+    let (status, headers, body) = http_get(server.addr, "/assets/big-1234.js", &host).await;
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "content-encoding"), None);
+    assert_eq!(body, source);
+    assert_eq!(header(&headers, "etag"), Some(gzip_etag.as_str()));
+
+    let (status, headers, _) = http_get_with(
+        server.addr,
+        "/assets/big-1234.js",
+        &host,
+        &format!("Accept-Encoding: gzip\r\nIf-None-Match: {gzip_etag}\r\n"),
+    )
+    .await;
+    assert_eq!(status, 304);
+    assert_eq!(header(&headers, "etag"), Some(gzip_etag.as_str()));
+}
+
+/// tower-http's negotiation, as the `serve_ui` module doc states it: a `*`
+/// entry counts for zstd and gzip, and a request that refuses identity and
+/// accepts neither coding gets a 406 (the body passes through unchanged).
+#[tokio::test]
+async fn test_serve_ui_negotiates_a_wildcard_and_a_refused_identity() {
+    let bundle = web_bundle();
+    let source = "export const line = 'compressible';\n".repeat(64);
+    std::fs::write(bundle.path().join("assets").join("big-1234.js"), &source).unwrap();
+    let server = TestServer::start_with(Options {
+        serve_ui: Some(bundle.path().to_path_buf()),
+        ..Options::default()
+    })
+    .await;
+    let host = server.addr.to_string();
+
+    let (status, headers, _) = http_get_with(
+        server.addr,
+        "/assets/big-1234.js",
+        &host,
+        "Accept-Encoding: *\r\n",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "content-encoding"), Some("zstd"));
+
+    for refusal in ["br, identity;q=0", "*;q=0"] {
+        let (status, headers, body) = http_get_with(
+            server.addr,
+            "/assets/big-1234.js",
+            &host,
+            &format!("Accept-Encoding: {refusal}\r\n"),
+        )
+        .await;
+        assert_eq!(status, 406, "{refusal}");
+        assert_eq!(header(&headers, "content-encoding"), None, "{refusal}");
+        assert_eq!(body, source, "{refusal}");
+        assert_eq!(header(&headers, "x-content-type-options"), Some("nosniff"));
+    }
 }
 
 // ── The compiled binary ─────────────────────────────────────────────────

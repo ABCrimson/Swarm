@@ -252,7 +252,8 @@ async fn guard_host(State(state): State<AppState>, request: Request, next: Next)
     let origin_unreadable = headers
         .get(header::ORIGIN)
         .is_some_and(|value| value.to_str().is_err());
-    // HTTP/2 carries the authority in the request line instead of `Host`.
+    // An HTTP/1.1 request target in absolute form (`GET http://host/ HTTP/1.1`)
+    // carries the authority in the URI instead of `Host`.
     let host = headers
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())

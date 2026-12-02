@@ -10,7 +10,7 @@ describe("ToolCallDisplay", () => {
   ] as const)("draws the %s status as a line icon, not a text glyph", (status, label, tone) => {
     render(<ToolCallDisplay name="read_file" input={{ path: "a.ts" }} status={status} />);
 
-    const header = screen.getByRole("button", { name: `Tool Call: read_file, ${label}` });
+    const header = screen.getByLabelText(`Tool Call: read_file, ${label}`);
     const icon = header.querySelector("svg");
     expect(icon).toHaveAttribute("stroke", "currentColor");
     expect(icon).toHaveAttribute("aria-hidden", "true");
@@ -21,9 +21,7 @@ describe("ToolCallDisplay", () => {
   it("draws its focus ring inside the card, which clips overflow", () => {
     render(<ToolCallDisplay name="read_file" input={{}} status="executing" />);
 
-    expect(screen.getByRole("button", { name: /^Tool Call: read_file/ })).toHaveClass(
-      "-outline-offset-2",
-    );
+    expect(screen.getByLabelText(/^Tool Call: read_file/)).toHaveClass("-outline-offset-2");
   });
 
   it("fades the body in with the open state", async () => {
@@ -37,9 +35,21 @@ describe("ToolCallDisplay", () => {
     expect(body).toHaveClass("opacity-0", "group-open:opacity-100", "transition-opacity");
     expect(details).not.toHaveAttribute("open");
 
-    await user.click(screen.getByRole("button", { name: /^Tool Call: read_file/ }));
+    await user.click(screen.getByLabelText(/^Tool Call: read_file/));
 
     expect(details).toHaveAttribute("open");
     expect(body).toHaveTextContent("Input");
+  });
+
+  it("closes on the first click when the browser opened it (find-in-page)", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<ToolCallDisplay name="read_file" input={{}} status="complete" />);
+    const details = container.querySelector("details");
+    if (!details) throw new Error("the card has no details element");
+    details.open = true;
+
+    await user.click(screen.getByLabelText(/^Tool Call: read_file/));
+
+    expect(details).not.toHaveAttribute("open");
   });
 });

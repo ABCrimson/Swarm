@@ -213,7 +213,7 @@ Frontend (all must pass):
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm typecheck          # tsconfig.json, tsconfig.worker.json, tsconfig.node.json, tsconfig.browser.json
+pnpm typecheck          # tsconfig.json, tsconfig.worker.json, tsconfig.node.json, tsconfig.e2e.json, tsconfig.browser.json
 pnpm exec biome ci .
 pnpm test:coverage      # Vitest unit project (jsdom) plus the coverage floor in vitest.config.ts
 pnpm test:browser       # Vitest browser project: *.browser.test.tsx in Chromium and WebKit

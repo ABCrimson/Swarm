@@ -89,33 +89,6 @@
     --radius: 0.625rem;
     --page: 72rem;
   }
-
-  /* light-dark() is newer than the rest of this sheet. Where it is missing,
-     every token above is invalid and the page would lose its colors (an
-     unlit diagram, no focus ring), so those browsers get the light scheme
-     outright. Keep these values identical to the light branches above. */
-  @supports not (color: light-dark(oklch(0 0 0), oklch(1 0 0))) {
-    :root {
-      color-scheme: light;
-      --bg: oklch(0.975 0.007 266);
-      --surface: oklch(0.995 0.002 266);
-      --sunken: oklch(0.945 0.01 266);
-      --ink: oklch(0.24 0.035 266);
-      --ink-2: oklch(0.43 0.035 266);
-      --line: oklch(0.88 0.015 266);
-      --line-strong: oklch(0.58 0.03 266);
-      --amber: oklch(0.5 0.105 65);
-      --cyan: oklch(0.47 0.08 215);
-      --on-amber: oklch(0.99 0.004 85);
-      --amber-hover: oklch(0.44 0.1 65);
-      --selection: oklch(0.88 0.08 82);
-      --header-bg: oklch(0.975 0.007 266 / 0.9);
-      --alert-note: oklch(0.48 0.12 255);
-      --alert-tip: oklch(0.48 0.1 150);
-      --alert-important: oklch(0.48 0.15 300);
-      --alert-caution: oklch(0.5 0.16 25);
-    }
-  }
 }
 
 @layer base {

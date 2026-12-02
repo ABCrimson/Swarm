@@ -12,12 +12,11 @@ const isNative = (): boolean => Temporal.Now.instant.toString().includes("[nativ
 test.describe("Temporal polyfill", () => {
   test("loads where Temporal is missing, and the app's Temporal paths run on it", async ({
     page,
+    pageErrors,
   }) => {
     await page.addInitScript(() => {
       Reflect.deleteProperty(globalThis, "Temporal");
     });
-    const errors: Error[] = [];
-    page.on("pageerror", (error) => errors.push(error));
 
     const app = new SwarmApp(page);
     await app.open();
@@ -34,7 +33,7 @@ test.describe("Temporal polyfill", () => {
     await app.goTo("Metrics");
     await app.goTo("Logs");
 
-    expect(errors).toEqual([]);
+    expect(pageErrors).toEqual([]);
   });
 
   test("leaves a native Temporal in place", async ({ page }) => {

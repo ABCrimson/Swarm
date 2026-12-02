@@ -47,6 +47,12 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
+          // No test uses a Vitest global (every file imports from "vitest"),
+          // but @testing-library/react registers its `beforeAll` that sets
+          // IS_REACT_ACT_ENVIRONMENT only when `beforeAll` exists on
+          // globalThis. Without this switch React stops warning about updates
+          // outside act(). Drop it only together with a setup-file
+          // `beforeAll` that sets that flag.
           globals: true,
           environment: "jsdom",
           // Measured 2026-09-23 (Vitest 5.0.1): isolate:false failed 3–18 tests (shared module state);

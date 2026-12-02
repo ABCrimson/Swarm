@@ -2,6 +2,8 @@ import { act, render } from "@testing-library/react";
 import { StrictMode, useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  cappedBackingSize,
+  MAX_BACKING_PIXELS,
   MAX_RECOVERIES,
   RECOVERY_DELAY_MS,
   type UseWebGPUResult,
@@ -23,7 +25,6 @@ class StubResizeObserver {
 function fakeContext(): WebGPUContext {
   return {
     device: { destroy: vi.fn() } as unknown as GPUDevice,
-    adapter: {} as GPUAdapter,
     context: {} as GPUCanvasContext,
     format: "bgra8unorm",
   };
@@ -170,5 +171,96 @@ describe("useWebGPU", () => {
 
     expect(latest?.isReady).toBe(false);
     expect(latest?.failureReason).toBe("No Compatible GPU Adapter Found");
+  });
+});
+
+describe("cappedBackingSize", () => {
+  it("keeps a size at or under the pixel cap as is", () => {
+    expect(cappedBackingSize(1920, 1080)).toEqual({ width: 1920, height: 1080 });
+    expect(cappedBackingSize(800, 600)).toEqual({ width: 800, height: 600 });
+  });
+
+  it("scales a larger size down uniformly to the cap", () => {
+    expect(cappedBackingSize(3840, 2160)).toEqual({ width: 1920, height: 1080 });
+    const { width, height } = cappedBackingSize(5120, 2880);
+    expect(width * height).toBeLessThanOrEqual(MAX_BACKING_PIXELS);
+    expect(width / height).toBeCloseTo(5120 / 2880, 2);
+  });
+
+  it.each([
+    [3456, 2234],
+    [2736, 1824],
+    [2880, 1800],
+    [5120, 2160],
+  ])("never passes the cap after rounding (%i x %i)", (deviceWidth, deviceHeight) => {
+    const { width, height } = cappedBackingSize(deviceWidth, deviceHeight);
+    expect(width * height).toBeLessThanOrEqual(MAX_BACKING_PIXELS);
+    expect(width / height).toBeCloseTo(deviceWidth / deviceHeight, 2);
+  });
+
+  it("never yields an empty axis, and the other axis gives way", () => {
+    expect(cappedBackingSize(10_000_000, 1)).toEqual({ width: MAX_BACKING_PIXELS, height: 1 });
+    expect(cappedBackingSize(1, 10_000_000)).toEqual({ width: 1, height: MAX_BACKING_PIXELS });
+  });
+});
+
+describe("useWebGPU backing store", () => {
+  let observe: (entry: Partial<ResizeObserverEntry>) => void;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          observe = (entry) => callback([entry as ResizeObserverEntry], this as never);
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    );
+    vi.mocked(initWebGPU).mockResolvedValue({
+      ok: false,
+      reason: "No Compatible GPU Adapter Found",
+    });
+    latest = null;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.mocked(initWebGPU).mockReset();
+  });
+
+  it("caps the canvas and the reported size at the pixel cap, from the device-pixel box", async () => {
+    const { container } = render(<Probe />);
+    await settle();
+
+    act(() => observe({ devicePixelContentBoxSize: [{ inlineSize: 3840, blockSize: 2160 }] }));
+
+    const canvas = container.querySelector("canvas");
+    expect([canvas?.width, canvas?.height]).toEqual([1920, 1080]);
+    expect([latest?.canvasWidth, latest?.canvasHeight]).toEqual([1920, 1080]);
+  });
+
+  it("caps the WebKit fallback (CSS box times the device pixel ratio) the same way", async () => {
+    vi.stubGlobal("devicePixelRatio", 2);
+    const { container } = render(<Probe />);
+    await settle();
+
+    act(() => observe({ contentRect: { width: 1920, height: 1080 } as DOMRectReadOnly }));
+
+    const canvas = container.querySelector("canvas");
+    expect([canvas?.width, canvas?.height]).toEqual([1920, 1080]);
+  });
+
+  it("leaves a small canvas at its exact device-pixel size", async () => {
+    const { container } = render(<Probe />);
+    await settle();
+
+    act(() => observe({ devicePixelContentBoxSize: [{ inlineSize: 1000, blockSize: 700 }] }));
+
+    const canvas = container.querySelector("canvas");
+    expect([canvas?.width, canvas?.height]).toEqual([1000, 700]);
   });
 });

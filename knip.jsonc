@@ -30,14 +30,5 @@
     // loads it by name when NAPI_RS_FORCE_WASI=true (`pnpm check:compiler`
     // in CI) or when the native binding cannot load; no source imports it.
     "@oxc-transform-react/binding-wasm32-wasip1"
-  ],
-
-  "rules": {
-    // The dead-file and dependency checks gate the build. The export and
-    // type checks currently report real dead exports (zod schemas kept next
-    // to their types, test-only helpers); they stay visible as warnings until
-    // the polish phase removes or justifies each one, then become errors.
-    "exports": "warn",
-    "types": "warn"
-  }
+  ]
 }

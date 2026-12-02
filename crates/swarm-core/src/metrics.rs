@@ -165,13 +165,16 @@ impl MetricsSnapshot {
         let host = HostUsage::refresh(&mut sys);
         // Every process, not only the workers' shells: their
         // descendants are only found through the parent links of the
-        // whole table. CPU and memory only, no command lines; tasks stay
-        // on (the sysinfo default), so ProcessTree::new skips the thread
-        // entries.
+        // whole table. CPU and memory only, no command lines, and no
+        // tasks: the table then holds processes only, and Linux skips the
+        // `/proc/<pid>/task` walk per process.
         sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::nothing().with_cpu().with_memory(),
+            ProcessRefreshKind::nothing()
+                .with_cpu()
+                .with_memory()
+                .without_tasks(),
         );
         let per_worker = collect_per_worker_metrics(registry, &sys);
         drop(sys);
@@ -221,10 +224,7 @@ impl<'s> ProcessTree<'s> {
     fn new(sys: &'s System) -> Self {
         let mut children = HashMap::<Pid, Vec<Pid>>::new();
         for (&pid, process) in sys.processes() {
-            // Threads listed as tasks share their process's memory.
-            if process.thread_kind().is_none()
-                && let Some(parent) = process.parent()
-            {
+            if let Some(parent) = process.parent() {
                 children.entry(parent).or_default().push(pid);
             }
         }
@@ -348,7 +348,7 @@ mod tests {
             sys.refresh_processes_specifics(
                 ProcessesToUpdate::All,
                 true,
-                ProcessRefreshKind::nothing().with_memory(),
+                ProcessRefreshKind::nothing().with_memory().without_tasks(),
             );
             let child = sys
                 .processes()
@@ -458,7 +458,7 @@ mod tests {
             sys.refresh_processes_specifics(
                 ProcessesToUpdate::All,
                 true,
-                ProcessRefreshKind::nothing().with_cpu(),
+                ProcessRefreshKind::nothing().with_cpu().without_tasks(),
             );
         };
         // Spinning before the first refresh too gives this process a
@@ -485,8 +485,9 @@ mod tests {
         );
     }
 
-    /// The loop emits `system_metrics` ticks and stops when cancelled.
-    #[tokio::test]
+    /// The loop emits `system_metrics` ticks and stops when cancelled; the
+    /// clock is paused, so the interval is stepped, never waited for.
+    #[tokio::test(start_paused = true)]
     async fn test_metrics_loop_emits_system_metrics_until_cancelled() {
         use crate::orchestration::{DomainEvent, EventLog, OrchestrationEngine};
 
@@ -496,10 +497,11 @@ mod tests {
                 let _ = tx.send(e.clone());
             });
         let cancel = CancellationToken::new();
+        let shared = SharedSystem::new().unwrap();
         start_metrics_loop(
             engine.sink(),
             WorkerRegistry::new(),
-            SharedSystem::new().unwrap(),
+            shared.clone(),
             cancel.clone(),
         );
         let ticks = || {
@@ -510,23 +512,37 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let first = loop {
+        // The first tick is immediate; the host refresh runs on the
+        // blocking pool, which holds the paused clock back while it works.
+        let first_deadline = Instant::now() + Duration::from_secs(10);
+        let mut first = None;
+        while Instant::now() < first_deadline {
             engine.flush().await.unwrap();
             if let Some(payload) = ticks().into_iter().next() {
-                break payload;
+                first = Some(payload);
+                break;
             }
-            assert!(Instant::now() < deadline, "no system_metrics tick");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        };
+            tokio::time::advance(METRICS_INTERVAL).await;
+        }
+        let first = first.expect("no system_metrics tick");
         assert!(first.memory_total_mb > 0.0);
         assert_eq!(first.worker_count, 0);
 
+        // A sample already on the blocking pool when the token fires still
+        // lands, so wait for the loop to end: it holds the only other
+        // handle to `shared`.
         cancel.cancel();
-        tokio::time::sleep(METRICS_INTERVAL * 2).await;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Arc::strong_count(&shared.0) > 1 {
+            assert!(
+                Instant::now() < deadline,
+                "the loop never stopped after cancel"
+            );
+            tokio::task::yield_now().await;
+        }
         engine.flush().await.unwrap();
         let _ = ticks();
-        tokio::time::sleep(METRICS_INTERVAL * 3).await;
+        tokio::time::advance(METRICS_INTERVAL * 5).await;
         engine.flush().await.unwrap();
         assert!(ticks().is_empty(), "the loop kept emitting after cancel");
     }

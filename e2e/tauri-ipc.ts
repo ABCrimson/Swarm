@@ -1,5 +1,3 @@
-/// <reference lib="dom" />
-// The init script and `page.evaluate` callbacks run in the browser: type them against the DOM lib.
 import type { Page } from "@playwright/test";
 
 /**

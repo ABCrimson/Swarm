@@ -39,7 +39,7 @@
 
 ### Boot
 
-`index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`. WebView2 (Chromium) has `Temporal`, so it never fetches the polyfill chunk; WKWebView and WebKitGTK load `temporal-polyfill` before the first app module evaluates.
+`index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`. WebView2 144 or newer has `Temporal` and never fetches the polyfill chunk; an older WebView2 (the floor is 136), WKWebView and WebKitGTK load `temporal-polyfill` before the first app module evaluates.
 
 ### Long Lists
 
@@ -128,12 +128,15 @@ TMPDIR=/path/on/the/disk/under/test \
 
 The particle system runs a three-stage GPU pipeline:
 
-1. **Compute:** WGSL compute shader with `@workgroup_size(64)`, dispatch = `ceil(particleCount / 64)`. PCG hash RNG, gravity-well attractors from active workers, velocity damping.
+1. **Compute:** WGSL compute shader with `@workgroup_size(64)`, dispatch = `ceil(drawnCount / 64)`: only the drawn particles are simulated, so the adaptive count sheds simulation cost too. PCG hash RNG, gravity-well attractors from active workers, velocity damping.
 2. **Render:** Instanced billboard quads with additive blending (`src-alpha + one`). Triangle-strip topology, 4 vertices per particle.
-3. **Post-process:** Ping-pong framebuffer chain:
-   - Dual-Kawase bloom (4-level mip chain: threshold, downsample, upsample, composite)
-   - Barrel-distortion chromatic aberration (per-channel UV offset)
-   - Vignette (smoothstep edge darkening)
+3. **Post-process:** The scene renders into one intermediate texture, then:
+   - Dual-Kawase bloom (4-level mip chain: threshold, downsample, upsample)
+   - One final pass onto the canvas that adds the bloom, applies the chromatic aberration (per-channel radial UV offset) and the vignette (smoothstep edge darkening), so no full-resolution texture besides the scene is held
+
+Draw and post-processing share one command encoder and one queue submit per frame; each simulation step has its own submit because its clock write must land before its dispatch.
+
+The canvas backing store holds at most 1920 × 1080 = 2,073,600 pixels in total (`MAX_BACKING_PIXELS` in `src/hooks/useWebGPU.ts`): a larger device-pixel box is scaled down uniformly, keeping its aspect ratio, and the CSS box stretches it, because every post-processing pass scales with the pixel count.
 
 Pipeline compilation uses `createComputePipelineAsync` / `createRenderPipelineAsync` for non-blocking initialization.
 
@@ -150,7 +153,8 @@ The count starts at the 10,000 capacity. The averaged latency is exposed via `gp
 
 ### Fallback
 
-- **WebGPU unavailable:** solid background (`bg-void`), with the reason logged once
+- **WebGPU unavailable:** solid background (`bg-void`), with the reason logged once; a toast appears only for failures after WebGPU is exposed (no adapter, no canvas context, device request), never for a WebView that has no WebGPU at all
+- **Software fallback adapter:** refused, since the passes would run on the CPU; solid background, and the reason, No Compatible GPU Adapter Found, is logged and toasted once per launch (so a machine whose only adapter is a software one, such as a VM, sees the toast at every launch)
 - **`prefers-reduced-motion`:** particle rendering disabled, solid background
 - **`particlesEnabled` off:** user toggle in theme preferences, solid background
 - **Device loss:** `useWebGPU` re-initializes after 1 second, up to 3 times in a row
@@ -176,7 +180,7 @@ build: {
 }
 ```
 
-`esnext` is safe because WebView2 is Chromium and WKWebView/WebKitGTK are current WebKit; the one engine gap, Temporal, is polyfilled at boot (`src/boot.ts`). The code also calls iterator helpers, `Error.isError` and `RegExp.escape` unguarded, so the WebKit floor is Safari 18.4: `bundle.macOS.minimumSystemVersion` is `15.4`, the oldest macOS that guarantees it (`vite.config.ts` states the reasoning).
+`esnext` is safe because WebView2 is Chromium and WKWebView/WebKitGTK are current WebKit; the one engine gap, Temporal, is polyfilled at boot (`src/boot.ts`). The code also calls iterator helpers, `Error.isError` and `RegExp.escape` unguarded, so the WebKit floor is Safari 18.4: `bundle.macOS.minimumSystemVersion` is `15.4`, the oldest macOS that guarantees it. The Chromium floor is 136 (`RegExp.escape`): `bundle.windows.minimumWebview2Version` makes both Windows installers update an older WebView2. The NSIS installer skips the update without an EdgeUpdate registry path, and when an update fails it asks Abort, Retry or Ignore; only Ignore installs over the old runtime, so the NSIS path has no hard floor. The MSI runs the update as a checked custom action, so a failed update fails the MSI install (`vite.config.ts` states the reasoning).
 
 Minification is Vite's default (Oxc). `pnpm build` writes `dist/` for the desktop bundle; `pnpm build:web` writes `dist-web/` for `swarmd --serve-ui`.
 

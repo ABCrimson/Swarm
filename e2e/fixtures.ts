@@ -74,10 +74,33 @@ export class SwarmApp {
 }
 
 /**
- * `test` with an `app` fixture that has already opened the app and waited
- * for it to be ready, so no spec presses a key into a half-mounted shell.
+ * `test` with two fixtures:
+ *
+ * - `pageErrors` is automatic: every spec records the page's uncaught errors
+ *   and fails at teardown if any is left after `allowedPageErrors`. A spec
+ *   that provokes an error on purpose declares it with
+ *   `test.use({ allowedPageErrors: [/message/] })`.
+ * - `app` has already opened the app and waited for it to be ready, so no
+ *   spec presses a key into a half-mounted shell.
  */
-export const test = base.extend<{ app: SwarmApp }>({
+export const test = base.extend<{
+  app: SwarmApp;
+  allowedPageErrors: RegExp[];
+  pageErrors: Error[];
+}>({
+  allowedPageErrors: [[], { option: true }],
+  pageErrors: [
+    async ({ page, allowedPageErrors }, use) => {
+      const errors: Error[] = [];
+      page.on("pageerror", (error) => errors.push(error));
+      await use(errors);
+      const unexpected = errors.filter((error) =>
+        allowedPageErrors.every((pattern) => !pattern.test(error.message)),
+      );
+      expect(unexpected, "Uncaught page errors").toEqual([]);
+    },
+    { auto: true },
+  ],
   app: async ({ page }, use) => {
     const app = new SwarmApp(page);
     await app.open();

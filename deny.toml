@@ -1,4 +1,4 @@
-# cargo-deny 0.22 supply-chain gate for the Rust workspace:
+# cargo-deny 0.22.1+ supply-chain gate for the Rust workspace:
 # `cargo deny check` (advisories, licenses, bans, sources).
 [graph]
 # The four release triples; platform-only dependencies of other targets
@@ -20,13 +20,18 @@ unmaintained = "workspace"
 # included (the default scope is "workspace", which would hide them); each
 # accepted one is listed below with its reason and re-checked at every bump.
 unsound = "all"
+# An ignored advisory that has a patch every dependent can take, or that no longer
+# matches anything in the graph, fails the check instead of warning.
+patched = "deny"
+unused-ignored-advisory = "deny"
 ignore = [
   # glib 0.18.5 reaches the Linux target only, through Tauri 3 alpha's GTK3
   # stack (gtk 0.18 via tauri, tauri-runtime-wry, tao, wry, muda, webkit2gtk).
   # The unsoundness is confined to glib::VariantStrIter, which nothing in this
   # workspace or that stack iterates; the fix, glib 0.20, pairs with GTK4,
-  # which Tauri tracks in its 3.0 milestone (tauri-apps/tauri#14684).
-  { id = "RUSTSEC-2024-0429", reason = "glib::VariantStrIter unsoundness; transitive via Tauri 3 alpha's GTK3 stack on Linux; fixed only by glib 0.20 (GTK4), which Tauri 3 does not use yet; the affected iterator is not called" },
+  # which Tauri tracks in its 3.0 milestone (tauri-apps/tauri#14684). The ignore
+  # lapses on its expiry date, so the acceptance is reviewed again then.
+  { id = "RUSTSEC-2024-0429", expiry = "2027-03-01", reason = "glib::VariantStrIter unsoundness; transitive via Tauri 3 alpha's GTK3 stack on Linux; fixed only by glib 0.20 (GTK4), which Tauri 3 does not use yet; the affected iterator is not called" },
 ]
 
 [licenses]

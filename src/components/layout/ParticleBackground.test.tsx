@@ -122,29 +122,24 @@ describe("ParticleBackground diagnostics", () => {
     expect(fallback?.tagName).toBe("DIV");
   });
 
-  it("warns and toasts once with the specific unavailability reason", async () => {
+  it("logs the unavailability reason without a toast when WebGPU is not exposed", async () => {
     setNavigatorGpu(undefined);
 
     render(<ParticleBackground />);
 
     await waitFor(() => {
-      expect(toast).toHaveBeenCalledTimes(1);
+      expect(particleLogs()).toStrictEqual([
+        "Particle Background Unavailable: WebGPU Is Not Exposed By This WebView",
+      ]);
     });
-
-    expect(toast).toHaveBeenCalledWith(
-      "Particle Background Off",
-      expect.objectContaining({ description: "WebGPU Is Not Exposed By This WebView" }),
-    );
-    expect(particleLogs()).toStrictEqual([
-      "Particle Background Unavailable: WebGPU Is Not Exposed By This WebView",
-    ]);
+    expect(toast).not.toHaveBeenCalled();
   });
 
-  it("fires the toast/warning at most once per session, even across remounts", async () => {
+  it("logs the warning at most once per session, even across remounts", async () => {
     setNavigatorGpu(undefined);
 
     const first = render(<ParticleBackground />);
-    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(particleLogs()).toHaveLength(1));
 
     first.unmount();
     render(<ParticleBackground />);
@@ -153,7 +148,6 @@ describe("ParticleBackground diagnostics", () => {
     // Give any (incorrect) second effect a chance to fire before asserting.
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(toast).toHaveBeenCalledTimes(1);
     expect(particleLogs()).toHaveLength(1);
   });
 
@@ -178,12 +172,8 @@ describe("ParticleBackground diagnostics", () => {
     setNavigatorGpu(undefined);
 
     const first = render(<ParticleBackground />);
-    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
-    expect(toast).toHaveBeenNthCalledWith(
-      1,
-      "Particle Background Off",
-      expect.objectContaining({ description: "WebGPU Is Not Exposed By This WebView" }),
-    );
+    await waitFor(() => expect(particleLogs()).toHaveLength(1));
+    expect(toast).not.toHaveBeenCalled();
 
     first.unmount();
 
@@ -196,9 +186,8 @@ describe("ParticleBackground diagnostics", () => {
 
     render(<ParticleBackground />);
 
-    await waitFor(() => expect(toast).toHaveBeenCalledTimes(2));
-    expect(toast).toHaveBeenNthCalledWith(
-      2,
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    expect(toast).toHaveBeenCalledWith(
       "Particle Background Off",
       expect.objectContaining({ description: "No Compatible GPU Adapter Found" }),
     );
@@ -328,6 +317,23 @@ describe("ParticleBackground canvas", () => {
     expect(renderPostProcess).toHaveBeenCalled();
   });
 
+  it("shares one submit between drawing and post-processing, after one per simulation step", async () => {
+    vi.mocked(createParticleSystem).mockResolvedValue(system);
+    render(<ParticleBackground />);
+    await act(async () => {});
+    tick(5);
+    vi.mocked(device.queue.submit).mockClear();
+    vi.mocked(dispatchCompute).mockClear();
+    vi.mocked(renderPostProcess).mockClear();
+
+    tick(1);
+
+    expect(renderPostProcess).toHaveBeenCalledOnce();
+    expect(vi.mocked(device.queue.submit).mock.calls.length).toBe(
+      vi.mocked(dispatchCompute).mock.calls.length + 1,
+    );
+  });
+
   it("survives a frame that throws", async () => {
     vi.mocked(createParticleSystem).mockResolvedValue(system);
     vi.spyOn(console, "debug").mockImplementation(() => {});
@@ -377,6 +383,8 @@ describe("ParticleBackground canvas", () => {
     expect(store.get(particleCountAtom)).toBe(reduced);
     tick(1);
     expect(vi.mocked(renderParticles).mock.lastCall?.[3]).toBe(reduced);
+    // Only the drawn particles are simulated.
+    expect(vi.mocked(dispatchCompute).mock.lastCall?.[2]).toBe(reduced);
 
     // Single flight: frames rendered while a measurement is pending start none.
     const started = vi.mocked(device.queue.onSubmittedWorkDone).mock.calls.length;

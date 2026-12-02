@@ -58,8 +58,8 @@ pub use emitter::{
     AgentTurnDeltaPayload, AgentTurnSettledPayload, AgentTurnStartedPayload, BusMessagePayload,
     CommitCreatedPayload, EventSink, FileWrittenPayload, InputSource, Provenance,
     SessionCreatedPayload, SessionDeletedPayload, SessionWorkerAddedPayload,
-    SessionWorkerRemovedPayload, ShipProgressPayload, ShipSettledPayload, SwarmEvent,
-    SystemLogPayload, SystemMetricsPayload, WorkerInputPayload, WorkerKilledPayload,
+    SessionWorkerRemovedPayload, ShipProgressPayload, ShipSettledPayload, ShipStepStatus,
+    SwarmEvent, SystemLogPayload, SystemMetricsPayload, WorkerInputPayload, WorkerKilledPayload,
     WorkerOutputPayload, WorkerSpawnedPayload, WorkerStatePayload, WorktreeCreatedPayload,
     WorktreeRemovedPayload,
 };

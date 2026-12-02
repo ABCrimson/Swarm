@@ -67,7 +67,9 @@ export function LogViewer(): React.ReactElement {
   const [searchQuery, setSearchQuery] = useState("");
   const deferredQuery = useDeferredValue(searchQuery);
   const [autoScroll, setAutoScroll] = useState(true);
-  const [scrollTop, setScrollTop] = useState(0);
+  // The first row in view, not the raw offset: the window only moves when a
+  // row boundary is crossed, and React skips the commit for an equal state.
+  const [firstRow, setFirstRow] = useState(0);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const { height: containerHeight = 0 } = useResizeObserver({
@@ -97,16 +99,16 @@ export function LogViewer(): React.ReactElement {
   const handleScroll = (): void => {
     const el = containerRef.current;
     if (!el) return;
-    setScrollTop(el.scrollTop);
+    setFirstRow(Math.floor(el.scrollTop / LOG_ROW_HEIGHT));
     // Anything more than two rows above the bottom counts as the user
     // having scrolled away; content growing below fires no scroll event.
     setAutoScroll(el.scrollHeight - el.scrollTop - el.clientHeight < LOG_ROW_HEIGHT * 2);
   };
 
-  const startIndex = Math.max(0, Math.floor(scrollTop / LOG_ROW_HEIGHT) - LOG_OVERSCAN);
+  const startIndex = Math.max(0, firstRow - LOG_OVERSCAN);
   const endIndex = Math.min(
     filteredEntries.length,
-    Math.ceil((scrollTop + containerHeight) / LOG_ROW_HEIGHT) + LOG_OVERSCAN,
+    firstRow + Math.ceil(containerHeight / LOG_ROW_HEIGHT) + 1 + LOG_OVERSCAN,
   );
   const visibleEntries = filteredEntries.slice(startIndex, endIndex);
 

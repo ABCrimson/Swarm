@@ -45,8 +45,17 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "publisher": "Crimson",
+    "homepage": "https://github.com/ABCrimson/Swarm",
+    "copyright": "Copyright (c) 2026 Albert Badalov",
+    "category": "DeveloperTool",
+    "shortDescription": "Run teams of AI coding agents.",
+    "longDescription": "SWARM Orchestrator runs teams of AI coding agents (Claude Code and Codex) in isolated worktrees, with a replayable event log, as a desktop app or a headless daemon.",
     "macOS": {
       "minimumSystemVersion": "15.4"
+    },
+    "windows": {
+      "minimumWebview2Version": "136.0.0.0"
     }
   },
   "plugins": {

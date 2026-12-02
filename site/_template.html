@@ -2,13 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'inline-speculation-rules'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="PAGE_DESCRIPTION">
+<!-- META -->
 <title>PAGE_TITLE · SWARM Orchestrator</title>
 <link rel="icon" href="./favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="./site.css">
+<script type="speculationrules">{"prerender":[{"where":{"href_matches":"/Swarm/*.html"},"eagerness":"moderate"}]}</script>
 <script type="module" src="./site.js"></script>
 </head>
 <body>

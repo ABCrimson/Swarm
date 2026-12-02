@@ -353,3 +353,34 @@ impl WorkerHandle {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::*;
+
+    /// A `list_workers` row writes `pid`, `worktreePath` and `branch` as
+    /// `null` when unset, never omits them: `WorkerInfoSchema` in
+    /// `src/lib/tauri.ts` takes each as `.nullable()` and rejects a row
+    /// without one, so a `skip_serializing_if` here would fail every
+    /// unisolated worker's row at runtime.
+    #[test]
+    fn test_worker_info_writes_unset_fields_as_null() {
+        let info = WorkerInfo {
+            id: Uuid::new_v4(),
+            state: WorkerState::Running,
+            name: "agent-1".to_owned(),
+            pid: None,
+            started_at: 1_700_000_000,
+            worktree_path: None,
+            branch: None,
+            last_shipped_seq: None,
+            last_shipped_commit: None,
+        };
+        let row = serde_json::to_value(&info).unwrap();
+        for key in ["pid", "worktreePath", "branch"] {
+            assert_eq!(row.get(key), Some(&Value::Null), "{key} in {row}");
+        }
+    }
+}

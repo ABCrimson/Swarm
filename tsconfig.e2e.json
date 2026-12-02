@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "lib": ["esnext", "DOM"]
+  },
+  "include": ["e2e"]
+}
