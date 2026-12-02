@@ -503,14 +503,19 @@ describe("readConfig", () => {
 
 describe("typed command errors", () => {
   it("turns a structured ship rejection into a ShipCommandError with the raw value as cause", async () => {
-    const shipError = { kind: "pushRejected", message: "Rejected.", remedy: "fetchAndRebase" };
+    const shipError = {
+      kind: "pushRejected",
+      message: "`origin` Has Commits This Branch Doesn't.",
+      remedy: "fetchAndRebase",
+    };
     vi.mocked(tauriInvoke).mockRejectedValueOnce(shipError);
 
     const err = await gitPush(WORKER_UUID, SESSION_UUID, true).catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(ShipCommandError);
-    expect((err as ShipCommandError).shipError).toStrictEqual(shipError);
-    expect((err as ShipCommandError).message).toBe("Rejected.");
+    // A rejection without `output` (a row persisted before the key) parses with `output: null`.
+    expect((err as ShipCommandError).shipError).toStrictEqual({ ...shipError, output: null });
+    expect((err as ShipCommandError).message).toBe("`origin` Has Commits This Branch Doesn't.");
     expect((err as ShipCommandError).cause).toBe(shipError);
   });
 

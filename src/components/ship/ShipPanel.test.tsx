@@ -4,9 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ShipPanel } from "#components/ship/ShipPanel";
+import { useShip } from "#hooks/useShip";
 import type { DomainEvent } from "#lib/event-bus";
 import { ShipCommandError } from "#lib/tauri";
-import type { ShipContext, ShipPreflight } from "#store/types";
+import type { ShipContext, ShipError, ShipPreflight } from "#store/types";
 
 // ── Mocks: the real useShip, driven through a fake event bus + IPC ──
 
@@ -44,7 +45,158 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   shipContext: (...args) => mockShipContext(...args),
 }));
 
+// The real hook throughout; one case stubs it for a state it never produces.
+vi.mock(import("#hooks/useShip"), { spy: true });
+
 // ── Fixtures ──────────────────────────────────────────
+
+// Leads the backend sends (crates/swarm-core/src/git/ship), one per kind.
+const NO_WORKTREE_LEAD =
+  "This Worker Runs Without Worktree Isolation, So There Is Nothing Ship Can Commit From — Spawn A New Worker With Worktree Isolation To Ship.";
+const NOTHING_TO_COMMIT_LEAD =
+  "The Working Tree Matches HEAD — Make A Change, Then Refresh Preflight.";
+const NO_REMOTE_LEAD =
+  "The Repository Has No `origin` Remote To Push To — Add One, Then Refresh Preflight.";
+const IDENTITY_LEAD = "Git Has No `user.name` Or `user.email` For This Worktree.";
+
+const HOOK_FAILED = {
+  kind: "hookFailed",
+  message: "Git Rejected The Commit — Fix What It Reports Below, Then Ship Again.",
+  remedy: null,
+  output: "husky - pre-commit hook exited with code 1 (error)",
+} as const satisfies ShipError;
+
+const PUSH_REJECTED = {
+  kind: "pushRejected",
+  message: "`origin` Has Commits This Branch Doesn't.",
+  remedy: "fetchAndRebase",
+  output:
+    " ! [rejected]        swarm/agent-abcd1234 -> swarm/agent-abcd1234 (non-fast-forward)\nerror: failed to push some refs to 'https://github.com/example/repo.git'",
+} as const satisfies ShipError;
+
+/** One notice per kind: its heading, the error as sent, and the lead as shown (backticks dropped). */
+const KIND_CASES: readonly {
+  readonly heading: string;
+  readonly error: ShipError;
+  readonly shown: string;
+}[] = [
+  {
+    heading: "Worker Not Found",
+    error: {
+      kind: "workerNotFound",
+      message: "This Worker No Longer Exists — Select Another Worker To Ship.",
+      remedy: null,
+      output: null,
+    },
+    shown: "This Worker No Longer Exists — Select Another Worker To Ship.",
+  },
+  {
+    heading: "No Worktree To Ship",
+    error: { kind: "noWorktree", message: NO_WORKTREE_LEAD, remedy: null, output: null },
+    shown: NO_WORKTREE_LEAD,
+  },
+  {
+    heading: "Primary Checkout Is Protected",
+    error: {
+      kind: "primaryCheckout",
+      message:
+        "Ship Could Not Confirm This Path Is An Isolated Worktree, So It Changed Nothing — Refresh Preflight Once The Worktree Is Back.",
+      remedy: null,
+      output: "fatal: not a git repository (or any of the parent directories): .git",
+    },
+    shown:
+      "Ship Could Not Confirm This Path Is An Isolated Worktree, So It Changed Nothing — Refresh Preflight Once The Worktree Is Back.",
+  },
+  {
+    heading: "Branch Cannot Be Shipped",
+    error: {
+      kind: "invalidBranch",
+      message:
+        "Branch `main` Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+      remedy: null,
+      output: null,
+    },
+    shown:
+      "Branch main Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+  },
+  {
+    heading: "No Remote Configured",
+    error: { kind: "noRemote", message: NO_REMOTE_LEAD, remedy: null, output: null },
+    shown: "The Repository Has No origin Remote To Push To — Add One, Then Refresh Preflight.",
+  },
+  {
+    heading: "Compare Links Need A GitHub Remote",
+    error: {
+      kind: "nonGitHubHost",
+      message:
+        "`gitlab.example.com` Is Not A GitHub Host, So No Compare Link Was Built. The Push Is Unaffected — Open The Compare Page On `gitlab.example.com`.",
+      remedy: null,
+      output: null,
+    },
+    shown:
+      "gitlab.example.com Is Not A GitHub Host, So No Compare Link Was Built. The Push Is Unaffected — Open The Compare Page On gitlab.example.com.",
+  },
+  {
+    heading: "Nothing To Commit",
+    error: { kind: "nothingToCommit", message: NOTHING_TO_COMMIT_LEAD, remedy: null, output: null },
+    shown: NOTHING_TO_COMMIT_LEAD,
+  },
+  {
+    heading: "Git Identity Missing",
+    error: {
+      kind: "identityMissing",
+      message: IDENTITY_LEAD,
+      remedy: "configureIdentity",
+      output: null,
+    },
+    shown: "Git Has No user.name Or user.email For This Worktree.",
+  },
+  { heading: "Commit Rejected", error: HOOK_FAILED, shown: HOOK_FAILED.message },
+  {
+    heading: "Push Rejected",
+    error: PUSH_REJECTED,
+    shown: "origin Has Commits This Branch Doesn't.",
+  },
+  {
+    heading: "Authentication Failed",
+    error: {
+      kind: "authExpired",
+      message: "Git Could Not Authenticate With `origin`.",
+      remedy: "reAuthenticate",
+      output: "fatal: Authentication failed for 'https://github.com/example/repo.git/'",
+    },
+    shown: "Git Could Not Authenticate With origin.",
+  },
+  {
+    heading: "Git Timed Out",
+    error: {
+      kind: "timeout",
+      message:
+        "`git push` Ran Longer Than 600 Seconds And Was Stopped — Refresh Preflight To See What Landed, Then Ship Again.",
+      remedy: null,
+      output: null,
+    },
+    shown:
+      "git push Ran Longer Than 600 Seconds And Was Stopped — Refresh Preflight To See What Landed, Then Ship Again.",
+  },
+  {
+    heading: "Ship Failed",
+    error: {
+      kind: "unknown",
+      message: "Git Refused The Push — Fix What It Reports Below, Then Ship Again.",
+      remedy: null,
+      output: "remote: error: GH006: Protected branch update failed for refs/heads/main.",
+    },
+    shown: "Git Refused The Push — Fix What It Reports Below, Then Ship Again.",
+  },
+];
+
+/** The notice's lead: the element right after its heading. */
+function leadOf(alert: HTMLElement): HTMLElement {
+  const lead = alert.querySelector("strong")?.nextElementSibling;
+  if (!(lead instanceof HTMLElement)) throw new Error("the notice has no lead after its heading");
+  return lead;
+}
 
 const WORKER_A = "aaaaaaaa-1111-4222-8333-444444444444";
 const WORKER_B = "bbbbbbbb-1111-4222-8333-444444444444";
@@ -155,7 +307,7 @@ describe("ShipPanel", () => {
     expect(message.value).not.toContain("a.ts");
   });
 
-  it("shows a failed action's kind, message and remedy command, and refreshes the preview on request", async () => {
+  it("shows a failed action's kind, lead and remedy command, and refreshes the preview on request", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight.mockResolvedValue(makePreflight());
     mockGitStageCommit.mockResolvedValue({
@@ -167,13 +319,7 @@ describe("ShipPanel", () => {
       seqTo: 1,
       skipped: [],
     });
-    mockGitPush.mockRejectedValue(
-      new ShipCommandError({
-        kind: "pushRejected",
-        message: "Push Rejected — Fetch And Rebase, Then Ship Again.",
-        remedy: "fetchAndRebase",
-      }),
-    );
+    mockGitPush.mockRejectedValue(new ShipCommandError(PUSH_REJECTED));
 
     render(<ShipPanel workerId={WORKER_A} />);
     await user.click(await screen.findByRole("button", { name: "Commit + Push" }));
@@ -182,9 +328,7 @@ describe("ShipPanel", () => {
     // Focus lands on the failure once the progress section is gone, not on the document.
     expect(alert).toHaveFocus();
     expect(within(alert).getByText("Push Rejected")).toBeInTheDocument();
-    expect(
-      within(alert).getByText("Push Rejected — Fetch And Rebase, Then Ship Again."),
-    ).toBeInTheDocument();
+    expect(leadOf(alert).textContent).toBe("origin Has Commits This Branch Doesn't.");
     expect(
       within(alert).getByText("git pull --rebase origin swarm/agent-abcd1234"),
     ).toBeInTheDocument();
@@ -208,13 +352,7 @@ describe("ShipPanel", () => {
       seqTo: 1,
       skipped: [],
     });
-    mockGitPush.mockRejectedValue(
-      new ShipCommandError({
-        kind: "pushRejected",
-        message: "Push Rejected — Fetch And Rebase, Then Ship Again.",
-        remedy: "fetchAndRebase",
-      }),
-    );
+    mockGitPush.mockRejectedValue(new ShipCommandError(PUSH_REJECTED));
 
     render(<ShipPanel workerId={WORKER_A} />);
     await user.click(await screen.findByRole("button", { name: "Commit + Push" }));
@@ -223,18 +361,18 @@ describe("ShipPanel", () => {
     expect(within(alert).getByText("git pull --rebase origin <branch>")).toBeInTheDocument();
   });
 
-  // Hook output and git stderr reach the message: a bidi control or an ANSI
-  // escape shows as a visible escape, never raw, and each line of the output
-  // keeps its own line, in monospace so its columns line up.
-  it("shows the backend's sentence in body type and the hook output escaped, line by line, as a code block", async () => {
+  // Git's or a hook's own text arrives in `output`, never in the lead: a bidi
+  // control or an ANSI escape in it shows as a visible escape, never raw, and
+  // each line keeps its own line, in monospace so its columns line up.
+  it("shows the lead in body type and the output, escaped, as a code block", async () => {
     const user = userEvent.setup();
+    const esc = String.fromCodePoint(0x1b);
+    const rlo = String.fromCodePoint(0x202e);
     mockGitShipPreflight.mockResolvedValue(makePreflight());
     mockGitStageCommit.mockRejectedValue(
       new ShipCommandError({
-        kind: "hookFailed",
-        message:
-          "Commit Was Rejected: pre-commit: \u001B[31mok\u202E\u2066 C:\\repo\u2069\u200B\nline 2\uFEFF",
-        remedy: null,
+        ...HOOK_FAILED,
+        output: `pre-commit: ${esc}[31mok${rlo} C:\\repo\nline 2`,
       }),
     );
 
@@ -242,10 +380,11 @@ describe("ShipPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Commit Only" }));
 
     const alert = await screen.findByRole("alert");
-    expect(within(alert).getByText("Commit Was Rejected:")).toHaveClass("wrap-anywhere");
+    expect(leadOf(alert)).toHaveClass("wrap-anywhere");
+    expect(leadOf(alert).textContent).toBe(HOOK_FAILED.message);
     const output = within(alert).getByRole("region", { name: "Git Output" });
     expect(output.textContent).toBe(
-      `${String.raw`pre-commit: \u001B[31mok\u202E\u2066 C:\\repo\u2069\u200B`}\n${String.raw`line 2\uFEFF`}`,
+      `${String.raw`pre-commit: \u001B[31mok\u202E C:\\repo`}\nline 2`,
     );
     // Ligatures off: git's text, not JetBrains Mono's arrow glyphs.
     expect(output.querySelector("pre")).toHaveClass(
@@ -257,24 +396,146 @@ describe("ShipPanel", () => {
     expect(output).toHaveClass("overflow-auto", "scroll-area");
   });
 
-  it("shows a message with no output in body type alone", async () => {
-    const user = userEvent.setup();
-    mockGitShipPreflight.mockResolvedValue(makePreflight());
-    mockGitStageCommit.mockRejectedValue(
+  // Each kind with a lead the backend really sends: the heading names the
+  // kind, the lead shows as sent (its backticked runs as code, the backticks
+  // dropped), and the Git Output region exists exactly when `output` does.
+  it.each(KIND_CASES)(
+    "shows $error.kind under its heading with its lead and output",
+    async ({ heading, error, shown }) => {
+      mockGitShipPreflight.mockRejectedValue(new ShipCommandError(error));
+
+      render(<ShipPanel workerId={WORKER_A} />);
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveAttribute("data-kind", error.kind);
+      expect(within(alert).getByText(heading, { selector: "strong" })).toBeInTheDocument();
+      expect(leadOf(alert).textContent).toBe(shown);
+      const region = within(alert).queryByRole("region", { name: "Git Output" });
+      if (error.output === null) {
+        expect(region).not.toBeInTheDocument();
+      } else {
+        expect(region?.textContent).toBe(error.output);
+      }
+    },
+  );
+
+  // The lead keeps commands, remotes and branches between backticks so the
+  // wire text stays plain; the notice draws each run as code instead.
+  it.each([
+    ["no run", NOTHING_TO_COMMIT_LEAD, []],
+    ["one run", NO_REMOTE_LEAD, ["origin"]],
+    ["two runs", IDENTITY_LEAD, ["user.name", "user.email"]],
+  ] as const)(
+    "draws a lead with %s as text and code, without its backticks",
+    async (_name, lead, runs) => {
+      mockGitShipPreflight.mockRejectedValue(
+        new ShipCommandError({ kind: "unknown", message: lead, remedy: null, output: null }),
+      );
+
+      render(<ShipPanel workerId={WORKER_A} />);
+
+      const shown = leadOf(await screen.findByRole("alert"));
+      expect([...shown.querySelectorAll("code")].map((code) => code.textContent)).toEqual(runs);
+      expect(shown.textContent).toBe(lead.replaceAll("`", ""));
+    },
+  );
+
+  it("shows a backtick without a partner as typed", async () => {
+    // Row 16's lead with its closing backtick removed: no lead the backend
+    // sends has an unmatched one, so this pins the splitter itself.
+    const lead = "Git Could Not Authenticate With `origin.";
+    mockGitShipPreflight.mockRejectedValue(
+      new ShipCommandError({ kind: "authExpired", message: lead, remedy: null, output: null }),
+    );
+
+    render(<ShipPanel workerId={WORKER_A} />);
+
+    const shown = leadOf(await screen.findByRole("alert"));
+    expect(shown.querySelector("code")).toBeNull();
+    expect(shown.textContent).toBe(lead);
+  });
+
+  it("escapes an invisible character inside a lead's code run", async () => {
+    const rlo = String.fromCodePoint(0x202e);
+    mockGitShipPreflight.mockRejectedValue(
       new ShipCommandError({
-        kind: "nothingToCommit",
-        message: "Nothing To Commit — The Working Tree Matches HEAD.",
+        kind: "invalidBranch",
+        message: `Branch \`ma${rlo}in\` Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.`,
         remedy: null,
+        output: null,
       }),
     );
 
     render(<ShipPanel workerId={WORKER_A} />);
-    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+
+    const shown = leadOf(await screen.findByRole("alert"));
+    expect(shown.querySelector("code")?.textContent).toBe(String.raw`ma\u202Ein`);
+    expect(shown.textContent).not.toContain(rlo);
+  });
+
+  // Row 31: a failure that is not a typed ShipError.
+  it("shows an untyped failure under Ship Failed with row 31's lead and its text as Git Output", async () => {
+    mockGitShipPreflight.mockRejectedValue(new Error("task 7 panicked"));
+
+    render(<ShipPanel workerId={WORKER_A} />);
 
     const alert = await screen.findByRole("alert");
-    expect(
-      within(alert).getByText("Nothing To Commit — The Working Tree Matches HEAD."),
-    ).toBeInTheDocument();
+    expect(within(alert).getByText("Ship Failed", { selector: "strong" })).toBeInTheDocument();
+    expect(leadOf(alert).textContent).toBe(
+      "The Ship Request Failed, And Ship Cannot Tell Whether Git Ran — Refresh Preflight To See What Landed, Then Ship Again.",
+    );
+    expect(within(alert).getByRole("region", { name: "Git Output" }).textContent).toBe(
+      "task 7 panicked",
+    );
+  });
+
+  // Row 30: the daemon's receipt says the ship failed but carries no error.
+  it("shows a receipt that failed without an error under Ship Failed with row 30's lead", async () => {
+    const user = userEvent.setup();
+    const { RpcConnectionLostError } = await import("#lib/transport");
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockResolvedValue({
+      sha: "deadbeefcafe0123",
+      filesChanged: 1,
+      insertions: 5,
+      deletions: 1,
+      seqFrom: 0,
+      seqTo: 1,
+      skipped: [],
+    });
+    mockGitPush.mockImplementation(async (workerId: string, shipId: string) => {
+      emit("ship_settled", { shipId, workerId, status: "error", error: null });
+      throw new RpcConnectionLostError("git_push");
+    });
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit + Push" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Ship Failed", { selector: "strong" })).toBeInTheDocument();
+    expect(leadOf(alert).textContent).toBe(
+      "The Daemon Reported The Ship Failed Without Saying Why — Refresh Preflight To See What Landed.",
+    );
+    expect(within(alert).queryByRole("region", { name: "Git Output" })).not.toBeInTheDocument();
+  });
+
+  // Row 32: a failed flow with no error at all (useShip never produces one,
+  // so the hook is stubbed for this case).
+  it("shows a failure with no error under Ship Failed with row 32's lead and no output", async () => {
+    const actual = await vi.importActual<typeof import("#hooks/useShip")>("#hooks/useShip");
+    using _ = vi.mocked(useShip).mockImplementation((workerId) => ({
+      ...actual.useShip(workerId),
+      state: "failed",
+      error: null,
+    }));
+
+    render(<ShipPanel workerId={WORKER_A} />);
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Ship Failed", { selector: "strong" })).toBeInTheDocument();
+    expect(leadOf(alert).textContent).toBe(
+      "The Ship Failed Without Saying Why — Refresh Preflight To See What Landed.",
+    );
     expect(within(alert).queryByRole("region", { name: "Git Output" })).not.toBeInTheDocument();
   });
 
@@ -284,11 +545,7 @@ describe("ShipPanel", () => {
     const user = userEvent.setup();
     mockGitShipPreflight.mockResolvedValue(makePreflight());
     mockGitStageCommit.mockRejectedValue(
-      new ShipCommandError({
-        kind: "hookFailed",
-        message: `Commit Was Rejected: ${"x\n".repeat(4096)}`,
-        remedy: null,
-      }),
+      new ShipCommandError({ ...HOOK_FAILED, output: "x\n".repeat(4096).trim() }),
     );
 
     render(<ShipPanel workerId={WORKER_A} />);
@@ -300,21 +557,20 @@ describe("ShipPanel", () => {
     expect(output).toHaveAttribute("tabindex", "0");
   });
 
-  it("keeps a CRLF line ending of git's stderr as one line break", async () => {
+  it("keeps a CRLF line ending of the output as one line break", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight.mockResolvedValue(makePreflight());
     mockGitStageCommit.mockRejectedValue(
-      new ShipCommandError({ kind: "hookFailed", message: "one\r\ntwo\rthree", remedy: null }),
+      new ShipCommandError({ ...HOOK_FAILED, output: "one\r\ntwo\rthree" }),
     );
 
     render(<ShipPanel workerId={WORKER_A} />);
     await user.click(await screen.findByRole("button", { name: "Commit Only" }));
 
     const alert = await screen.findByRole("alert");
-    // No `: ` in the first line: all of it is the lead, the rest is output.
-    expect(within(alert).getByText("one")).toBeInTheDocument();
     expect(within(alert).getByRole("region", { name: "Git Output" }).textContent).toBe(
-      String.raw`two\rthree`,
+      String.raw`one
+two\rthree`,
     );
   });
 
@@ -324,8 +580,9 @@ describe("ShipPanel", () => {
       .mockRejectedValueOnce(
         new ShipCommandError({
           kind: "noWorktree",
-          message: "This Worker Has No Worktree.",
+          message: NO_WORKTREE_LEAD,
           remedy: null,
+          output: null,
         }),
       )
       .mockResolvedValueOnce(makePreflight());

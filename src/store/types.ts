@@ -231,7 +231,7 @@ export type CumulativeUsage = z.infer<typeof CumulativeUsageSchema>;
 // exactly: `ShipError`
 // is a documented divergence from the rest of the IPC surface's
 // `Result<T, String>` convention — it serializes as a structured
-// `{ kind, message, remedy }` object so the UI can branch on `kind`.
+// `{ kind, message, remedy, output }` object so the UI can branch on `kind`.
 
 /** Zod schema mirroring Rust's `ShipErrorKind` (camelCased variant names). */
 const ShipErrorKindSchema = z.enum([
@@ -265,15 +265,21 @@ export type ShipRemedy = z.infer<typeof ShipRemedySchema>;
  * this shape rather than a bare string on error — see
  * `#lib/tauri`'s `ShipCommandError`, which wraps a parsed instance of
  * this in a real `Error` subclass so callers can `catch` normally
- * while still reading `.shipError.kind`.
+ * while still reading `.shipError.kind`. `message` is one Title Case
+ * sentence and never carries git's text; `output` is git's or a hook's own
+ * text, the failed call's error text or the paths a refusal names, and
+ * `null` when there is none. The backend always sends `output` (an explicit
+ * `null` when empty), but a `ship_settled` row persisted before the field
+ * existed has no such key, so a missing one parses as `null`.
  */
 export const ShipErrorSchema = z.object({
   kind: ShipErrorKindSchema,
   message: z.string(),
   remedy: ShipRemedySchema.nullable(),
+  output: z.string().nullable().default(null),
 });
 
-/** A typed ship failure — `{ kind, message, remedy }`. */
+/** A typed ship failure — `{ kind, message, remedy, output }`. */
 export type ShipError = z.infer<typeof ShipErrorSchema>;
 
 /** Zod schema for one file the secret/size deny list caught. */

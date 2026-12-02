@@ -624,10 +624,12 @@ async function reconcileUnconfirmed(
     };
   }
   if (receipt.status !== "ok") {
-    const error = receipt.error ?? {
+    const error: ShipError = receipt.error ?? {
       kind: "unknown",
-      message: "The Daemon Reported That The Ship Failed.",
+      message:
+        "The Daemon Reported The Ship Failed Without Saying Why — Refresh Preflight To See What Landed.",
       remedy: null,
+      output: null,
     };
     dispatch({
       type: "progressReported",
@@ -900,8 +902,20 @@ async function requireReceipt(recorder: ShipRecorder, cmd: string): Promise<void
   if ((await recorder.next(SHIP_SETTLED_TIMEOUT_MS)) === "timeout") throw new ReceiptMissing(cmd);
 }
 
-/** Extracts the typed `ShipError` from a thrown `ShipCommandError`, falling back to a generic `"unknown"` for anything else (a task panic, a network hiccup). */
+/**
+ * Extracts the typed `ShipError` from a thrown `ShipCommandError`. Anything
+ * else (a task panic, a network hiccup) is an `"unknown"` failure whose lead
+ * says Ship cannot tell whether git ran, with the error's own text as its
+ * `output` (`null` when that text is blank).
+ */
 function toShipError(err: unknown): ShipError {
   if (err instanceof ShipCommandError) return err.shipError;
-  return { kind: "unknown", message: errorMessage(err), remedy: null };
+  const text = errorMessage(err);
+  return {
+    kind: "unknown",
+    message:
+      "The Ship Request Failed, And Ship Cannot Tell Whether Git Ran — Refresh Preflight To See What Landed, Then Ship Again.",
+    remedy: null,
+    output: text.trim() === "" ? null : text,
+  };
 }

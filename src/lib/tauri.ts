@@ -775,7 +775,8 @@ export async function writeConfig<T>(key: string, value: T): Promise<void> {
 // ── Ship chain ────────────────────────────────────────
 //
 // Every ship command can reject with a typed `ShipError`
-// (`{ kind, message, remedy }`, see `swarm_core::git::ship::ShipError`)
+// (`{ kind, message, remedy, output }`, see `swarm_core::git::ship::ShipError`;
+// a rejection without `output` parses with `output: null`)
 // instead of a string. Each wrapper re-throws that as a
 // `ShipCommandError`, so callers catch a real `Error` and narrow with
 // `instanceof ShipCommandError` when they need `kind`/`remedy`.
@@ -877,9 +878,10 @@ export async function gitStageCommit(
  * "Commit + Push" and `false` when a {@link shipCompareUrl} call follows.
  * `expectedRemote` is the `ShipPreflight.remote` the user was shown: the
  * backend re-reads `origin`'s redacted push URL under the repo lock and
- * refuses a mismatch as `pushRejected` ("Origin Changed Since The
- * Preview") before anything is sent. Omitted (or `null`), the push is
- * not bound to a preview.
+ * refuses a mismatch as `pushRejected` ("The `origin` Push URL Changed
+ * After The Preview, So Nothing Was Pushed — Refresh Preflight To Review
+ * The New Destination.") before anything is sent. Omitted (or `null`), the
+ * push is not bound to a preview.
  */
 export async function gitPush(
   workerId: string,

@@ -24,7 +24,7 @@ const ERROR_BOX_CLASS =
   "flex flex-col items-start gap-1.5 rounded-md border border-[oklch(0.68_0.20_25/0.3)] bg-[oklch(0.68_0.20_25/0.10)] px-3 py-2.5 font-body text-[0.8125rem] text-[oklch(0.80_0.15_25)]";
 const REMEDY_COMMAND_CLASS =
   "block select-all whitespace-pre-wrap rounded-[6px] bg-void px-2 py-1.5 font-mono text-[0.6875rem] text-fg";
-/** The box around the message's output (`splitShipMessage`): the remedy command's ground, scrolling on its own past 15rem and its widest line with the file viewer's thin `scroll-area` scrollbars, whose monospace `<pre>` keeps columns lined up. */
+/** The Git Output box around a failure's `output`: the remedy command's ground, scrolling on its own past 15rem and its widest line with the house scrollbar, whose monospace `<pre>` keeps columns lined up. */
 const OUTPUT_CLASS =
   "scroll-area max-h-60 self-stretch overflow-auto rounded-[6px] bg-void px-2 py-1.5 -outline-offset-2";
 /** The output's text: monospace with JetBrains Mono's ligatures off, so git's `->` or `!=` shows as the characters git printed, not one glyph. */
@@ -205,40 +205,46 @@ function WorkerShipFlow({ workerId }: ShipPanelProps): React.ReactElement {
   return <div className={CONTAINER_CLASS}>{preview}</div>;
 }
 
-/**
- * A backend message split for the notice, each line escaped on its own: the
- * lead is the first line up to its first `": "` and the output is the rest of
- * it, the following lines included. Where the backend appends git's stderr or
- * a hook's output (a rejected commit or push), the message reads
- * `<sentence>: <output>` and the output is that text; for any other message
- * with a `": "` it is the rest of SWARM's own sentence (a timeout reads
- * ``Git Error: `git push` Timed Out After 600s``, so its lead is `Git Error:`).
- * A first line without `": "` is the whole lead and the following lines the
- * output; a single line without one is all lead, and output that is only
- * whitespace is none. A CRLF ending is one line break.
- */
-function splitShipMessage(message: string): {
-  readonly lead: string;
-  readonly output: string | null;
-} {
-  const [first = "", ...rest] = message.split(/\r?\n/).map((line) => escapeForDisplay(line));
-  const colon = first.indexOf(": ");
-  const lead = colon === -1 ? first : first.slice(0, colon + 1);
-  const output = (colon === -1 ? rest : [first.slice(colon + 2), ...rest]).join("\n");
-  return { lead, output: output.trim() === "" ? null : output };
+/** A backticked run in a lead (a command, remote or branch): one or more characters between two backticks. */
+const CODE_RUN = /`([^`]+)`/g;
+
+/** One stretch of a lead: plain text, or a backticked run without its backticks; `at` is where it starts. */
+interface LeadPart {
+  readonly text: string;
+  readonly code: boolean;
+  readonly at: number;
 }
 
 /**
- * The failure notice: a Title Case heading for the error's `kind`, the
- * message's lead in body type, the rest of it (`splitShipMessage`: git's
- * stderr or the hook's output for a rejected commit or push, the rest of
- * SWARM's own sentence otherwise) as a code block that keeps its columns and
- * line breaks and scrolls on its own past 15rem and its widest line, so a
- * hook that prints thousands of lines leaves the action below in reach, the
- * concrete command behind its `remedy` (when
- * it has one), and a Refresh Preflight action — a failed action may
- * still have changed the worktree (a commit landed, then the push was
- * rejected), and the preview must show the real state before a retry.
+ * A lead cut at its backticked runs, in order. Each run loses its two
+ * backticks; a backtick without a partner stays in the text as typed.
+ */
+function splitLead(lead: string): LeadPart[] {
+  const parts: LeadPart[] = [];
+  let last = 0;
+  for (const match of lead.matchAll(CODE_RUN)) {
+    if (match.index > last)
+      parts.push({ text: lead.slice(last, match.index), code: false, at: last });
+    parts.push({ text: match[1] ?? "", code: true, at: match.index });
+    last = match.index + match[0].length;
+  }
+  if (last < lead.length) parts.push({ text: lead.slice(last), code: false, at: last });
+  return parts;
+}
+
+/**
+ * The failure notice: a Title Case heading for the error's `kind`; the lead
+ * (the backend's one-sentence `message`) in body type, escaped, with each
+ * backticked run drawn as `<code>` (preflight's JetBrains Mono at the lead's
+ * size and colour, no ground or border) and its backticks dropped; when the
+ * error carries `output` (git's or a hook's own text, the failed call's error
+ * text, or the paths a refusal names), that output as a Git Output code block
+ * that keeps its columns and line breaks and scrolls on its own past 15rem
+ * and its widest line, so a hook that prints thousands of lines leaves the
+ * action below in reach; the concrete command behind its `remedy` (when it
+ * has one); and a Refresh Preflight action — a failed action may still have
+ * changed the worktree (a commit landed, then the push was rejected), and
+ * the preview must show the real state before a retry.
  */
 function ShipErrorNotice({
   error,
@@ -249,26 +255,32 @@ function ShipErrorNotice({
   readonly preflight: ShipPreflight | null;
   readonly onRefresh: () => void;
 }): React.ReactElement {
+  const kind = error?.kind ?? "unknown";
   const remedy = error?.remedy != null ? remedyInstructions(error.remedy, preflight) : null;
-  const message = splitShipMessage(error?.message ?? "Ship Failed.");
+  const lead =
+    error?.message ?? "The Ship Failed Without Saying Why — Refresh Preflight To See What Landed.";
+  const output = error?.output ?? null;
   return (
-    <div
-      className={ERROR_BOX_CLASS}
-      role="alert"
-      ref={focusIfLost}
-      tabIndex={-1}
-      data-kind={error?.kind ?? "unknown"}
-    >
-      <strong>{ERROR_TITLES[error?.kind ?? "unknown"]}</strong>
-      <span className="wrap-anywhere">{message.lead}</span>
-      {message.output !== null && (
+    <div className={ERROR_BOX_CLASS} role="alert" ref={focusIfLost} tabIndex={-1} data-kind={kind}>
+      <strong>{ERROR_TITLES[kind]}</strong>
+      <span className="wrap-anywhere">
+        {splitLead(escapeForDisplay(lead)).map((part) =>
+          part.code ? <code key={part.at}>{part.text}</code> : part.text,
+        )}
+      </span>
+      {output !== null && (
         <section
           aria-label="Git Output"
           // biome-ignore lint/a11y/noNoninteractiveTabindex: the output scrolls on its own past its height bound and its widest line, and a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1).
           tabIndex={0}
           className={OUTPUT_CLASS}
         >
-          <pre className={OUTPUT_TEXT_CLASS}>{message.output}</pre>
+          <pre className={OUTPUT_TEXT_CLASS}>
+            {output
+              .split(/\r?\n/)
+              .map((line) => escapeForDisplay(line))
+              .join("\n")}
+          </pre>
         </section>
       )}
       {remedy != null && (

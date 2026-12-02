@@ -126,18 +126,24 @@ function makePushOutcome(overrides: Partial<PushOutcome> = {}): PushOutcome {
 function nothingToCommitError(): ShipCommandError {
   return new ShipCommandError({
     kind: "nothingToCommit",
-    message: "Nothing To Commit — Every Changed File Was Skipped Or There Are No Changes.",
+    message: "The Working Tree Matches HEAD — Make A Change, Then Refresh Preflight.",
     remedy: null,
+    output: null,
   });
 }
 
 function pushRejectedError(): ShipCommandError {
   return new ShipCommandError({
     kind: "pushRejected",
-    message: "Push Rejected — Fetch And Rebase, Then Ship Again.",
+    message: "`origin` Has Commits This Branch Doesn't.",
     remedy: "fetchAndRebase",
+    output: " ! [rejected]        swarm/agent-abcd1234 -> swarm/agent-abcd1234 (non-fast-forward)",
   });
 }
+
+/** Row 31's lead: a failure that is not a typed `ShipError`. */
+const REQUEST_FAILED_LEAD =
+  "The Ship Request Failed, And Ship Cannot Tell Whether Git Ran — Refresh Preflight To See What Landed, Then Ship Again.";
 
 /** Resolves a `(workerId, shipId, …)` mock after emitting that ship's `ship_settled` receipt. */
 function settlesWith<T>(value: T) {
@@ -266,7 +272,12 @@ describe("useShip", () => {
 
   it("transitions to failed when preflight itself rejects", async () => {
     mockGitShipPreflight.mockRejectedValue(
-      new ShipCommandError({ kind: "workerNotFound", message: "Worker Not Found.", remedy: null }),
+      new ShipCommandError({
+        kind: "workerNotFound",
+        message: "This Worker No Longer Exists — Select Another Worker To Ship.",
+        remedy: null,
+        output: null,
+      }),
     );
 
     const { result } = renderHook(() => useShip(WORKER_ID));
@@ -275,10 +286,47 @@ describe("useShip", () => {
     });
 
     expect(result.current.state).toBe("failed");
-    expect(result.current.error).toEqual({
+    expect(result.current.error).toStrictEqual({
       kind: "workerNotFound",
-      message: "Worker Not Found.",
+      message: "This Worker No Longer Exists — Select Another Worker To Ship.",
       remedy: null,
+      output: null,
+    });
+  });
+
+  // Row 31: anything that is not a typed ShipError (a task panic, a missing
+  // backend) gets the client's own lead, with its text as the output.
+  it("turns an untyped preflight failure into row 31's lead with the error's text as output", async () => {
+    mockGitShipPreflight.mockRejectedValue(new Error("task 7 panicked"));
+
+    const { result } = renderHook(() => useShip(WORKER_ID));
+    await act(async () => {
+      await result.current.runPreflight();
+    });
+
+    expect(result.current.error).toStrictEqual({
+      kind: "unknown",
+      message: REQUEST_FAILED_LEAD,
+      remedy: null,
+      output: "task 7 panicked",
+    });
+  });
+
+  it("gives an untyped failure with no text row 31's lead and no output", async () => {
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockRejectedValue(new Error(" \n"));
+
+    const { result } = await renderPreviewing();
+    await act(async () => {
+      await result.current.commitOnly();
+    });
+
+    expect(result.current.state).toBe("failed");
+    expect(result.current.error).toStrictEqual({
+      kind: "unknown",
+      message: REQUEST_FAILED_LEAD,
+      remedy: null,
+      output: null,
     });
   });
 
@@ -958,12 +1006,13 @@ describe("useShip", () => {
     expect(result.current.preflight).toBe(before);
   });
 
-  it("escapes the git stderr a failed refresh toasts", async () => {
+  it("escapes the lead a failed refresh toasts", async () => {
     mockGitShipPreflight.mockResolvedValueOnce(makePreflight()).mockRejectedValueOnce(
       new ShipCommandError({
         kind: "unknown",
         message: "a\u202Eb\n",
         remedy: null,
+        output: null,
       }),
     );
 
@@ -1114,6 +1163,61 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(result.current.state).toBe("failed");
     expect(result.current.error).toEqual(rejected);
     expect(mockGitShipPreflight.mock.calls.length).toBeGreaterThan(preflightCalls);
+  });
+
+  // Row 30: a receipt that says the ship failed but carries no error.
+  it("fails with row 30's lead when the replayed receipt says the push failed without an error", async () => {
+    const { RpcConnectionLostError } = await import("#lib/transport");
+    mockGitPush.mockRejectedValue(new RpcConnectionLostError("git_push"));
+    const { result } = await renderPreviewing();
+    const { action, shipId } = await startShip(() => result.current.commitAndPush(), mockGitPush);
+
+    await act(async () => {
+      emit("ship_settled", receipt(shipId, { status: "error", error: null }));
+      await vi.advanceTimersByTimeAsync(0);
+      await action;
+    });
+
+    const lead =
+      "The Daemon Reported The Ship Failed Without Saying Why — Refresh Preflight To See What Landed.";
+    expect(result.current.state).toBe("failed");
+    expect(result.current.error).toStrictEqual({
+      kind: "unknown",
+      message: lead,
+      remedy: null,
+      output: null,
+    });
+    expect(result.current.progress.at(-1)).toStrictEqual({
+      step: "Awaiting Confirmation",
+      status: "error",
+      detail: lead,
+    });
+  });
+
+  // A `ship_settled` row persisted before `output` existed replays without
+  // the key; the event bus parses it with `output: null`.
+  it("fails with a replayed receipt's error that has no output key, as output null", async () => {
+    const { RpcConnectionLostError } = await import("#lib/transport");
+    mockGitPush.mockRejectedValue(new RpcConnectionLostError("git_push"));
+    const { result } = await renderPreviewing();
+    const { action, shipId } = await startShip(() => result.current.commitAndPush(), mockGitPush);
+    const oldError = {
+      kind: "pushRejected",
+      message: "`origin` Has Commits This Branch Doesn't.",
+      remedy: "fetchAndRebase",
+    };
+    const payload = EVENT_PAYLOAD_SCHEMAS.ship_settled.parse(
+      receipt(shipId, { status: "error", error: oldError }),
+    );
+
+    await act(async () => {
+      emit("ship_settled", payload);
+      await vi.advanceTimersByTimeAsync(0);
+      await action;
+    });
+
+    expect(result.current.state).toBe("failed");
+    expect(result.current.error).toStrictEqual({ ...oldError, output: null });
   });
 
   it("S3: a lost commit reply with a commit ok row and no receipt returns to idle (the panel reloads the preview), and a second ship meanwhile does not re-commit", async () => {

@@ -45,13 +45,47 @@ describe.each(calls)("%s", (_name, call) => {
     expect(isOutcomeUnknown(caught)).toBe(true);
   });
 
-  it("still turns a ShipError-shaped rejection into a ShipCommandError", async () => {
-    const shipError = { kind: "pushRejected", message: "Push Rejected.", remedy: null };
+  it("still turns a ShipError-shaped rejection into a ShipCommandError, keeping its output", async () => {
+    const shipError = {
+      kind: "unknown",
+      message: "Git Refused The Push — Fix What It Reports Below, Then Ship Again.",
+      remedy: null,
+      output: "remote: error: GH006: Protected branch update failed",
+    };
     mockInvoke.mockRejectedValue(shipError);
 
     const caught = await call().catch((e: unknown) => e);
     expect(caught).toBeInstanceOf(ShipCommandError);
-    expect((caught as ShipCommandError).shipError).toEqual(shipError);
+    expect((caught as ShipCommandError).shipError).toStrictEqual(shipError);
     expect(isOutcomeUnknown(caught)).toBe(false);
+  });
+
+  it("parses a rejection whose output is an explicit null", async () => {
+    const shipError = {
+      kind: "noRemote",
+      message:
+        "The Repository Has No `origin` Remote To Push To — Add One, Then Refresh Preflight.",
+      remedy: null,
+      output: null,
+    };
+    mockInvoke.mockRejectedValue(shipError);
+
+    const caught = await call().catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(ShipCommandError);
+    expect((caught as ShipCommandError).shipError).toStrictEqual(shipError);
+  });
+
+  // A `ship_settled` row persisted before `output` existed has no such key.
+  it("parses a rejection without an output key as output null", async () => {
+    const shipError = {
+      kind: "pushRejected",
+      message: "`origin` Has Commits This Branch Doesn't.",
+      remedy: "fetchAndRebase",
+    };
+    mockInvoke.mockRejectedValue(shipError);
+
+    const caught = await call().catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(ShipCommandError);
+    expect((caught as ShipCommandError).shipError).toStrictEqual({ ...shipError, output: null });
   });
 });
