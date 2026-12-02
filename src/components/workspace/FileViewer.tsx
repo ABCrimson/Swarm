@@ -131,7 +131,7 @@ function TextView({
       >
         <pre
           aria-hidden="true"
-          className="sticky left-0 shrink-0 select-none bg-surface-0 pr-4 pl-4 text-right text-fg-dim min-w-(--gutter-width)"
+          className="sticky left-0 min-h-full shrink-0 self-start select-none bg-surface-0 pr-4 pl-4 text-right text-fg-dim min-w-(--gutter-width)"
           style={{ "--gutter-width": `${String(lineCount).length + 2}ch` } as CSSProperties}
         >
           {gutter}

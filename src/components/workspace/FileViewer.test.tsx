@@ -31,6 +31,14 @@ describe("FileViewer", () => {
     expect(code?.textContent).toBe("one\ntwo\nthree");
   });
 
+  // A stretched flex item is only as tall as the scroller's viewport, so below
+  // it horizontally scrolled code would show through the line numbers.
+  it("sizes the gutter to its lines, at least the pane's height, so its ground covers every line", async () => {
+    const { gutter } = await renderPreview("/proj/a.txt", { kind: "text", text: "one\ntwo" });
+
+    expect(gutter).toHaveClass("sticky", "self-start", "min-h-full", "bg-surface-0");
+  });
+
   // The pane clips overflow and the sticky gutter paints over anything inside
   // the scroller, so the ring is an overlay above both, inside the edge.
   it("draws the contents' focus ring on an overlay above the sticky gutter, inside its edge", async () => {
