@@ -277,7 +277,11 @@ describe("ToolApprovalPrompt", () => {
       expect(button).toBeEnabled();
       expect(button).not.toHaveAttribute("aria-describedby");
     }
-    expect(screen.queryByText(SCROLL_REASON)).toBeNull();
+    // The sentence goes, its box stays (invisible, unnamed), so nothing below the arguments moves.
+    const box = screen.getByText(SCROLL_REASON);
+    expect(box).toHaveClass("invisible");
+    expect(box).toHaveAttribute("aria-hidden", "true");
+    expect(box).not.toHaveAttribute("id");
     // Scrolling back up does not take the release back.
     scrollEnd(false);
     expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();

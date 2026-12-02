@@ -71,10 +71,10 @@ const WRITE_CONTENT = [
 let root: Root | undefined;
 let host: HTMLElement | undefined;
 
-/** Renders the real AIChat in a fixed 480 px column `height` pixels tall. */
-function mount(height: number): HTMLElement {
+/** Renders the real AIChat in a fixed 480 px column `height` pixels tall, its top `top` pixels down the viewport. */
+function mount(height: number, top = 0): HTMLElement {
   host = document.createElement("div");
-  host.style.cssText = `position: fixed; inset-block-start: 0; inset-inline-start: 0; inline-size: 480px; block-size: ${height}px`;
+  host.style.cssText = `position: fixed; inset-block-start: ${top}px; inset-inline-start: 0; inline-size: 480px; block-size: ${height}px`;
   document.body.append(host);
   root = createRoot(host);
   const mounted = root;
@@ -239,6 +239,32 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     await expect.element(allowOnce).toBeEnabled();
   });
 
+  it("never enables Allow Once with the arguments' end below the window when the window cuts the pane", async () => {
+    // The window cuts the pane's last 130 px: the reason line, mounting, lifts
+    // the arguments into view; a release must not drop them out again.
+    mount(330, window.innerHeight - 200);
+    void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+    const { args } = await prompt("read_file");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const sentinel = args.lastElementChild;
+    if (sentinel === null) throw new Error("The scroller has no sentinel");
+    const allowed = !allowOnce.element().matches(":disabled");
+    const endOnScreen = sentinel.getBoundingClientRect().bottom <= window.innerHeight;
+    expect({ allowed, endOnScreen }).not.toEqual({ allowed: true, endOnScreen: false });
+  });
+
+  it("holds a call whose arguments' end the window cuts away, with the scroll sentence", async () => {
+    mount(330, window.innerHeight - 60);
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+    await prompt("read_file");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    await expect.element(allowOnce).toBeDisabled();
+    await expect.element(allowOnce).toHaveAccessibleDescription(SCROLL_REASON);
+  });
+
   it("holds the heredoc at 330 px until End in the focused scroller reaches its end; Deny is live throughout", async () => {
     mount(330);
 
@@ -258,7 +284,7 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       .toBeGreaterThanOrEqual(args.scrollHeight - 1);
     await expect.element(allowOnce).toBeEnabled();
     await expect.element(allowSession).toBeEnabled();
-    await expect.element(page.getByText(SCROLL_REASON)).not.toBeInTheDocument();
+    await expect.element(page.getByText(SCROLL_REASON)).not.toBeVisible();
     await expect.element(deny).toBeEnabled();
 
     // Back at the top, the release stands.

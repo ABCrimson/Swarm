@@ -208,6 +208,8 @@ export function ApprovalArgList({
   );
 }
 
+const SCROLL_REASON = "Allow Is Off Until You Have Scrolled To The End Of The Arguments.";
+
 /**
  * Why Allow is off, as the element the held buttons' `aria-describedby`
  * names (`review.reasonId`): the Show All sentence while a shortened value
@@ -215,14 +217,18 @@ export function ApprovalArgList({
  * prompt's hold on arguments whose end has not been on screen) the same
  * sentence names the values Show Less has cut again, since their end can
  * only come on screen expanded, and the scroll sentence shows when none is
- * cut. Renders nothing when neither holds Allow.
+ * cut. When neither holds Allow it renders nothing, or with `keepBox` the
+ * scroll sentence's box, invisible, hidden from assistive technology and
+ * with no id, so a release moves nothing below the arguments.
  */
 export function ApprovalBlockedReason({
   review,
   scrollHeld = false,
+  keepBox = false,
 }: {
   readonly review: ApprovalReview;
   readonly scrollHeld?: boolean;
+  readonly keepBox?: boolean;
 }): React.ReactElement | null {
   const named = review.blocked ? review.unseen : scrollHeld ? review.collapsed : [];
   if (named.length > 0) {
@@ -233,10 +239,17 @@ export function ApprovalBlockedReason({
       </p>
     );
   }
-  if (!scrollHeld) return null;
+  if (scrollHeld) {
+    return (
+      <p id={review.reasonId} className={REASON}>
+        {SCROLL_REASON}
+      </p>
+    );
+  }
+  if (!keepBox) return null;
   return (
-    <p id={review.reasonId} className={REASON}>
-      Allow Is Off Until You Have Scrolled To The End Of The Arguments.
+    <p aria-hidden="true" className={`${REASON} invisible`}>
+      {SCROLL_REASON}
     </p>
   );
 }

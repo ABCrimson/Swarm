@@ -129,6 +129,11 @@ function ApprovalRow({
   const held = review.blocked || scrollHeld;
   // The reason line, and the buttons' description pointing at it, wait for the first observation.
   const explained = review.blocked || (scrollHeld && known);
+  // Once shown, the reason line's box stays for the row's life: mounting it
+  // lifts the arguments, and dropping it on release would move an end just
+  // seen back out of a clip below the band (the pane's or the window's).
+  const [boxKept, setBoxKept] = useState(false);
+  if (explained && !boxKept) setBoxKept(true);
   const heading = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -165,7 +170,7 @@ function ApprovalRow({
           <div ref={end} className="pointer-events-none -mt-px h-px" />
         </div>
       )}
-      <ApprovalBlockedReason review={review} scrollHeld={scrollHeld && known} />
+      <ApprovalBlockedReason review={review} scrollHeld={scrollHeld && known} keepBox={boxKept} />
       <div className={ACTIONS}>
         <Button
           size="sm"
