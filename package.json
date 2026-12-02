@@ -20,7 +20,7 @@
     "build": "pnpm typecheck && vite build",
     "build:web": "pnpm typecheck && vite build --mode web",
     "build:site": "node scripts/build-site.ts",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.node.json && tsc -p tsconfig.e2e.json && tsc -p tsconfig.browser.json",
+    "typecheck": "tsc -b tsconfig.json tsconfig.worker.json tsconfig.node.json tsconfig.e2e.json tsconfig.browser.json",
     "check:compiler": "node scripts/check-react-compiler.ts",
     "check:raw-oklch": "node biome-plugins/check-raw-oklch.ts",
     "check": "biome check --write .",
