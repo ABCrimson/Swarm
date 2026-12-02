@@ -174,7 +174,7 @@ function PaletteBody({
       });
       if (id === null) toast.error("Spawning Workers Needs The Desktop App");
     } catch (err) {
-      toast.error(`Spawn Failed: ${errorMessage(err)}`);
+      toast.error(`Spawn Failed: ${escapeForDisplay(errorMessage(err))}`);
     }
   };
 
@@ -184,7 +184,7 @@ function PaletteBody({
       useWorkerStore.getState().removeWorker(id);
       useWorkerAgentStore.getState().removeAgentMetadata(id);
     } catch (err) {
-      toast.error(`Kill Failed: ${errorMessage(err)}`);
+      toast.error(`Kill Failed: ${escapeForDisplay(errorMessage(err))}`);
     }
   };
 
@@ -211,7 +211,7 @@ function PaletteBody({
       await createSnapshot(session);
       toast.success("Snapshot Created");
     } catch (err) {
-      toast.error(`Failed To Create Snapshot: ${errorMessage(err)}`);
+      toast.error(`Failed To Create Snapshot: ${escapeForDisplay(errorMessage(err))}`);
     }
   };
 

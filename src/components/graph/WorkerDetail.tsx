@@ -221,7 +221,7 @@ export function WorkerDetail({ worker }: WorkerDetailProps): React.ReactElement 
       // path it holds (the displayed one included) can be opened.
       await openWorkerDirectory(worker.id);
     } catch (err) {
-      toast.error(`Could Not Open Worktree: ${errorMessage(err)}`);
+      toast.error(`Could Not Open Worktree: ${escapeForDisplay(errorMessage(err))}`);
     }
   };
 

@@ -16,6 +16,7 @@ import {
   thresholdsError,
 } from "#lib/alerts";
 import { ANTHROPIC_API_KEY_CONFIG_KEY } from "#lib/anthropic-config";
+import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { bindingFromEvent, formatBinding, type Keybindings } from "#lib/keybindings";
 import {
@@ -665,7 +666,7 @@ function ApiKeyForm({
         setApiKeySaved(key);
         toast.success("API Key Saved");
       } catch (err) {
-        toast.error("Failed To Save API Key", { description: errorMessage(err) });
+        toast.error("Failed To Save API Key", { description: escapeForDisplay(errorMessage(err)) });
       }
     });
   };
@@ -760,7 +761,7 @@ export function Settings(): React.ReactElement {
           toast.success("You Are On The Latest Version");
         }
       } catch (err) {
-        toast.error("Update Check Failed", { description: errorMessage(err) });
+        toast.error("Update Check Failed", { description: escapeForDisplay(errorMessage(err)) });
       }
     });
 

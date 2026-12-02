@@ -222,13 +222,13 @@ describe("createAcknowledgedSync", () => {
   it("rejection rolls back with Retry toast", async () => {
     const h = harness();
     h.sync.push(12);
-    h.reply(0).reject(new Error("refused"));
+    h.reply(0).reject(new Error("re\u202Efused"));
     await flush();
     expect(h.shown).toBe(64);
     expect(toast.error).toHaveBeenCalledWith(
       "Probe Failed",
       expect.objectContaining({
-        description: "refused",
+        description: String.raw`re\u202Efused`,
         id: "probe",
         action: expect.objectContaining({ label: "Retry" }),
       }),

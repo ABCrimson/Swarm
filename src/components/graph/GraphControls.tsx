@@ -4,6 +4,7 @@ import { useReactFlow } from "@xyflow/react";
 import { useAtomValue } from "jotai";
 import { useEffect, useEffectEvent } from "react";
 import { toast } from "sonner";
+import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { hasCapability, isTauri } from "#lib/tauri";
 import type { WorkflowDefinition } from "#lib/workflow";
@@ -93,7 +94,7 @@ export function GraphControls({
       await writeTextFile(filePath, JSON.stringify(getWorkflow(), null, 2));
       toast.success("Workflow Exported", { description: filePath });
     } catch (err) {
-      toast.error("Export Failed", { description: errorMessage(err) });
+      toast.error("Export Failed", { description: escapeForDisplay(errorMessage(err)) });
     }
   };
 
@@ -108,7 +109,7 @@ export function GraphControls({
       const workflow = parseWorkflow(await readTextFile(filePath));
       toast.success("Workflow Imported", { description: onImport(workflow) });
     } catch (err) {
-      toast.error("Import Failed", { description: errorMessage(err) });
+      toast.error("Import Failed", { description: escapeForDisplay(errorMessage(err)) });
     }
   };
 

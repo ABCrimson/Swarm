@@ -6,6 +6,7 @@
 
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentChat } from "#components/ai/AgentChat";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
@@ -579,6 +580,32 @@ describe("AgentChat", () => {
     );
     expect(screen.getByText("Not Sent")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+  });
+
+  it("escapes the backend's error in the Send and permission-answer toasts", async () => {
+    vi.mocked(agentSendTurn).mockRejectedValueOnce(new Error("queue\u202E full"));
+    vi.mocked(agentPermissionRespond).mockRejectedValueOnce(new Error("stdin\u2066 closed"));
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+
+    await submit("hello");
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(String.raw`Send Turn Failed: queue\u202E full`),
+    );
+
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "r",
+      tool: "fileChange",
+      input: {},
+    });
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        String.raw`Permission Answer Failed: stdin\u2066 closed`,
+      ),
+    );
   });
 
   it("keeps the transcript when the chat unmounts (tab switch)", () => {

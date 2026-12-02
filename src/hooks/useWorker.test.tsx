@@ -137,14 +137,14 @@ describe("useWorker", () => {
     const worker = seed();
     // jsdom's DOMException lives in another realm than `Error`; WebKit's reaches
     // Error.prototype, which an Error named AbortError reproduces.
-    const abort = Object.assign(new Error("Backend Gone"), { name: "AbortError" });
+    const abort = Object.assign(new Error("Backend\u202E Gone"), { name: "AbortError" });
     vi.mocked(killWorker).mockRejectedValue(abort);
     const { result } = renderHook(() => useWorker(worker.id));
 
     await act(async () => result.current.kill());
 
     expect(toast.error).toHaveBeenCalledExactlyOnceWith("Could Not Kill Worker", {
-      description: "Backend Gone",
+      description: String.raw`Backend\u202E Gone`,
     });
   });
 });

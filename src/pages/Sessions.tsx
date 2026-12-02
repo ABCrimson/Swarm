@@ -41,7 +41,7 @@ async function deleteSession(id: string): Promise<void> {
     if (await deleteSessionAfterConfirm(session))
       toast.success(`Session "${escapeForDisplay(session.name)}" Deleted`);
   } catch (err) {
-    toast.error(`Failed To Delete Session: ${errorMessage(err)}`);
+    toast.error(`Failed To Delete Session: ${escapeForDisplay(errorMessage(err))}`);
   }
 }
 
@@ -52,7 +52,7 @@ async function exportSessionJson(id: string): Promise<void> {
     const path = await exportSessionToFile(session);
     if (path != null) toast.success(`Session Exported To ${path}`);
   } catch (err) {
-    toast.error(`Export Failed: ${errorMessage(err)}`);
+    toast.error(`Export Failed: ${escapeForDisplay(errorMessage(err))}`);
   }
 }
 
@@ -67,7 +67,7 @@ async function exportSessionMarkdown(session: Session): Promise<void> {
     );
     if (path != null) toast.success(`Session Exported To ${path}`);
   } catch (err) {
-    toast.error(`Export Failed: ${errorMessage(err)}`);
+    toast.error(`Export Failed: ${escapeForDisplay(errorMessage(err))}`);
   }
 }
 
@@ -78,7 +78,7 @@ async function exportMetrics(): Promise<void> {
     const path = await saveToFile(csv, "swarm-metrics.csv", "CSV", "csv");
     if (path != null) toast.success(`Metrics Exported To ${path}`);
   } catch (err) {
-    toast.error(`Metrics Export Failed: ${errorMessage(err)}`);
+    toast.error(`Metrics Export Failed: ${escapeForDisplay(errorMessage(err))}`);
   }
 }
 
@@ -87,7 +87,7 @@ async function snapshotSession(session: Session): Promise<void> {
     await createSnapshot(session);
     toast.success("Snapshot Created");
   } catch (err) {
-    toast.error(`Failed To Create Snapshot: ${errorMessage(err)}`);
+    toast.error(`Failed To Create Snapshot: ${escapeForDisplay(errorMessage(err))}`);
   }
 }
 
@@ -125,7 +125,7 @@ async function applyTemplateWithReport(template: SessionTemplate): Promise<void>
     }
   } catch (err) {
     toast.error(
-      `Failed To Apply Template "${escapeForDisplay(template.name)}": ${errorMessage(err)}`,
+      `Failed To Apply Template "${escapeForDisplay(template.name)}": ${escapeForDisplay(errorMessage(err))}`,
     );
   }
 }
@@ -164,7 +164,7 @@ async function saveSessionAsTemplate(session: Session, form: FormData): Promise<
   try {
     await saveUserTemplate(template);
   } catch (err) {
-    return failure(`Failed To Save Template: ${errorMessage(err)}`);
+    return failure(`Failed To Save Template: ${escapeForDisplay(errorMessage(err))}`);
   }
   toast.success(`Template "${escapeForDisplay(name)}" Saved`);
   return { ...INITIAL_TEMPLATE_FORM, saved: true };

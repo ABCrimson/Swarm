@@ -191,7 +191,7 @@ function PermissionRow({
       }
     } catch (err) {
       if (setPermissionState(workerId, payload.requestId, "pending", "answering")) {
-        toast.error(`Permission Answer Failed: ${errorMessage(err)}`);
+        toast.error(`Permission Answer Failed: ${escapeForDisplay(errorMessage(err))}`);
       }
     }
   };
@@ -363,7 +363,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
       // Never admitted (e.g. the scheduler queue is full): no settle
       // will arrive for it, so the bubble fails here.
       useAgentSessionStore.getState().failUserTurn(workerId, bubbleId);
-      toast.error(`Send Turn Failed: ${errorMessage(err)}`);
+      toast.error(`Send Turn Failed: ${escapeForDisplay(errorMessage(err))}`);
     });
   };
 
@@ -373,7 +373,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
     const turnId = transcript.currentTurnId;
     if (!turnId) return;
     agentCancel(workerId, turnId).catch((err: unknown) => {
-      toast.error(`Cancel Failed: ${errorMessage(err)}`);
+      toast.error(`Cancel Failed: ${escapeForDisplay(errorMessage(err))}`);
     });
   };
 

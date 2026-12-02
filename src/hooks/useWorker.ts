@@ -1,5 +1,6 @@
 import { useOptimistic, useTransition } from "react";
 import { toast } from "sonner";
+import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { killWorker, pauseWorker, resumeWorker } from "#lib/tauri";
 import type { Worker, WorkerState } from "#store/types";
@@ -44,7 +45,7 @@ export function useWorker(id: string): UseWorkerReturn {
         await command(id);
         onSuccess();
       } catch (err) {
-        toast.error(failure, { description: errorMessage(err) });
+        toast.error(failure, { description: escapeForDisplay(errorMessage(err)) });
       }
     });
   };

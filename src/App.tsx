@@ -15,6 +15,7 @@ import { useSessionEvents } from "#hooks/useSessionEvents";
 import { useSettingsBridge } from "#hooks/useSettingsBridge";
 import { useSystemLogEvents } from "#hooks/useSystemLogEvents";
 import { useWorkerEvents } from "#hooks/useWorkerEvents";
+import { escapeForDisplay } from "#lib/display-escape";
 import { connectEventBus } from "#lib/event-bus";
 import { onIdle } from "#lib/idle";
 import { errorMessage } from "#lib/is-error";
@@ -54,7 +55,7 @@ export function App(): React.ReactElement {
         console.error("[App] Event bus connection failed:", err);
         // A refused daemon token is final (the transport never retries it), so its toast stays up.
         toast.error("Live Updates Unavailable", {
-          description: errorMessage(err),
+          description: escapeForDisplay(errorMessage(err)),
           ...(err instanceof DaemonAuthError && { duration: Number.POSITIVE_INFINITY }),
         });
       });

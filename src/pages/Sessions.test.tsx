@@ -279,6 +279,30 @@ describe("Sessions — export and templates", () => {
     );
   });
 
+  it("escapes the error of a failed export and a failed template save", async () => {
+    const user = userEvent.setup();
+    useWorkerStore.getState().addWorker({
+      id: WORKER_ID,
+      state: "running",
+      name: "Analyst",
+      startedAt: "2026-09-01T12:00:00.000Z",
+    });
+    const session = addSession({ workerIds: [WORKER_ID] });
+    useSessionStore.getState().setActiveSession(session.id);
+    mockSaveToFile.mockRejectedValue(new Error("disk\u202E full"));
+    mockSaveUserTemplate.mockRejectedValue(new Error("store\u2066 locked"));
+    await renderPage();
+
+    await user.click(screen.getByRole("button", { name: "Export MD" }));
+    expect(toast.error).toHaveBeenCalledWith(String.raw`Export Failed: disk\u202E full`);
+
+    chooseMenuItem("Save As Template");
+    await user.click(screen.getByRole("button", { name: "Save Template" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      String.raw`Failed To Save Template: store\u2066 locked`,
+    );
+  });
+
   it("exports the active session as Markdown under a filesystem-safe name", async () => {
     const user = userEvent.setup();
     const session = addSession({ name: 'Q3: "Big" Plan' });

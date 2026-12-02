@@ -220,7 +220,7 @@ describe("Settings — API key", () => {
 
   it("keeps Save enabled and reports a failed write", async () => {
     const user = userEvent.setup();
-    vi.mocked(writeConfig).mockRejectedValue(new Error("disk full"));
+    vi.mocked(writeConfig).mockRejectedValue(new Error("disk\u202E full"));
     await renderPage(<Settings />);
 
     await user.type(screen.getByLabelText("API Key"), "sk-ant-x");
@@ -228,7 +228,7 @@ describe("Settings — API key", () => {
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith("Failed To Save API Key", {
-        description: "disk full",
+        description: String.raw`disk\u202E full`,
       }),
     );
     expect(screen.getByRole("button", { name: "Save API Key" })).toBeEnabled();
@@ -633,13 +633,15 @@ describe("Settings — updates", () => {
 
   it("reports why the update check failed", async () => {
     const user = userEvent.setup();
-    vi.mocked(checkForUpdates).mockRejectedValue(new Error("offline"));
+    vi.mocked(checkForUpdates).mockRejectedValue(new Error("off\u202Eline"));
     await renderPage(<Settings />);
 
     await user.click(screen.getByRole("button", { name: "Check For Updates" }));
 
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith("Update Check Failed", { description: "offline" }),
+      expect(toast.error).toHaveBeenCalledWith("Update Check Failed", {
+        description: String.raw`off\u202Eline`,
+      }),
     );
   });
 });
