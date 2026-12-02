@@ -147,6 +147,7 @@ Accepted limits at runtime shutdown, which drops a queued blocking task unrun:
 
 Pinned by the `commands/agent.rs` tests listed in the Decision, `test_a_closing_abandons_a_handshake_running_under_unless_closing`,
 `test_unless_closing_never_polls_a_handshake_on_a_closing_worker`,
+`test_unless_closing_fails_closed_when_the_fence_is_gone`,
 `test_a_handshake_finishing_as_the_closing_begins_hands_its_session_back` (`agent/registry.rs`),
 `test_a_kill_reaps_an_abandoned_claude_code_cli_before_removing_its_worktree`,
 `test_a_kill_reaps_an_abandoned_codex_app_server_before_removing_its_worktree` (`commands/agent.rs`),

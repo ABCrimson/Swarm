@@ -295,7 +295,7 @@ pub async fn set_max_workers(ctx: Ctx, args: Value) -> Result<Value, Value> {
 /// Under the setting's lock, persists `max` with `write` (on the
 /// blocking pool), applies it to the registry and resolves to the cap
 /// then in force. `write` is the config write, a parameter so tests can
-/// slow it down.
+/// hold it open while a second call queues on the lock.
 async fn apply_max_workers(
     ctx: &Ctx,
     max: usize,
@@ -370,13 +370,15 @@ mod tests {
 
     /// A provider session whose `shutdown` records whether its worker's
     /// worktree directory and registry entry still existed at that
-    /// moment, then, given a `release`, waits for it before it resolves.
+    /// moment and signals `entered`, then, given a `release`, waits for it
+    /// before it resolves.
     struct RecordingSession {
         key: crate::agent::SessionKey,
         worker_id: uuid::Uuid,
         worktree: std::path::PathBuf,
         registry: crate::worker::registry::WorkerRegistry,
         seen: Arc<parking_lot::Mutex<Option<AtShutdown>>>,
+        entered: Arc<tokio::sync::Notify>,
         release: Option<Arc<tokio::sync::Notify>>,
     }
 
@@ -418,6 +420,7 @@ mod tests {
                 worktree_existed: self.worktree.exists(),
                 worker_registered: self.registry.get_worker(&self.worker_id).is_ok(),
             });
+            self.entered.notify_one();
             let release = self.release.clone();
             Box::pin(async move {
                 if let Some(release) = release {
@@ -434,8 +437,9 @@ mod tests {
     /// Spawns an isolated worker of `repo` through the real handler, with
     /// worktrees under the repo's temp base, and attaches a
     /// [`RecordingSession`] to it whose shutdown waits for `release`, if
-    /// given. Resolves to the worker id, its worktree, and what the
-    /// session's shutdown will record.
+    /// given. Resolves to the worker id, its worktree, what the session's
+    /// shutdown will record, and the signal that shutdown sends once it
+    /// has recorded it.
     async fn isolated_worker_with_session(
         ctx: &Ctx,
         repo: &crate::git::test_support::TempRepo,
@@ -444,6 +448,7 @@ mod tests {
         uuid::Uuid,
         std::path::PathBuf,
         Arc<parking_lot::Mutex<Option<AtShutdown>>>,
+        Arc<tokio::sync::Notify>,
     ) {
         ctx.registry.config.write().worktrees_root = Some(repo.base().join("worktrees"));
         let id = spawn_worker(
@@ -456,6 +461,7 @@ mod tests {
         let worktree =
             std::path::PathBuf::from(ctx.registry.get_worker(&id).unwrap().worktree_path.unwrap());
         let seen = Arc::default();
+        let entered = Arc::default();
         ctx.agent_session_registry
             .begin_attach(id)
             .unwrap()
@@ -465,10 +471,11 @@ mod tests {
                 worktree: worktree.clone(),
                 registry: ctx.registry.clone(),
                 seen: Arc::clone(&seen),
+                entered: Arc::clone(&entered),
                 release,
             }))
             .unwrap();
-        (id, worktree, seen)
+        (id, worktree, seen, entered)
     }
 
     /// Every event the engine has emitted so far.
@@ -487,7 +494,7 @@ mod tests {
     async fn test_kill_worker_deletes_the_workers_codex_home_after_its_session() {
         let repo = crate::git::test_support::TempRepo::new("kill-codex-home");
         let (ctx, _dir, _events) = test_ctx();
-        let (id, _worktree, seen) = isolated_worker_with_session(&ctx, &repo, None).await;
+        let (id, _worktree, seen, _) = isolated_worker_with_session(&ctx, &repo, None).await;
         let homes = ctx
             .paths
             .data_dir
@@ -516,7 +523,7 @@ mod tests {
     async fn test_kill_worker_stops_the_provider_session_before_removing_the_worktree() {
         let repo = crate::git::test_support::TempRepo::new("kill-order");
         let (ctx, _dir, _events) = test_ctx();
-        let (id, worktree, seen) = isolated_worker_with_session(&ctx, &repo, None).await;
+        let (id, worktree, seen, _) = isolated_worker_with_session(&ctx, &repo, None).await;
 
         kill_worker(ctx.clone(), json!({"id": id.to_string()}))
             .await
@@ -535,16 +542,12 @@ mod tests {
         assert!(ctx.agent_session_registry.get(&id).is_err());
     }
 
-    /// Polls `done` every 10 ms until it holds; fails after 10 s.
-    async fn wait_until(what: &str, done: impl Fn() -> bool) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !done() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "timed out waiting for {what}"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+    /// Waits for the session's shutdown to have begun (and recorded what
+    /// it saw); fails after 10 s.
+    async fn shutdown_entered(entered: &tokio::sync::Notify, what: &str) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), entered.notified())
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
     }
 
     /// Asserts that, while the session's shutdown is held, `kill` has not
@@ -572,14 +575,11 @@ mod tests {
         let repo = crate::git::test_support::TempRepo::new("kill-twice");
         let (ctx, _dir, _events) = test_ctx();
         let release = Arc::new(tokio::sync::Notify::new());
-        let (id, worktree, seen) =
+        let (id, worktree, _seen, entered) =
             isolated_worker_with_session(&ctx, &repo, Some(Arc::clone(&release))).await;
 
         let first = tokio::spawn(kill_worker(ctx.clone(), json!({"id": id.to_string()})));
-        wait_until("the first kill's session shutdown", || {
-            seen.lock().is_some()
-        })
-        .await;
+        shutdown_entered(&entered, "the first kill's session shutdown").await;
         let second = tokio::spawn(kill_worker(ctx.clone(), json!({"id": id.to_string()})));
         assert_kill_held(&ctx, id, &worktree, &second).await;
 
@@ -607,14 +607,14 @@ mod tests {
         let repo = crate::git::test_support::TempRepo::new("kill-after-shutdown");
         let (ctx, _dir, _events) = test_ctx();
         let release = Arc::new(tokio::sync::Notify::new());
-        let (id, worktree, seen) =
+        let (id, worktree, _seen, entered) =
             isolated_worker_with_session(&ctx, &repo, Some(Arc::clone(&release))).await;
 
         let shutdown = tokio::spawn(crate::commands::agent::agent_shutdown(
             ctx.clone(),
             json!({"workerId": id.to_string()}),
         ));
-        wait_until("the agent_shutdown in progress", || seen.lock().is_some()).await;
+        shutdown_entered(&entered, "the agent_shutdown in progress").await;
         let kill = tokio::spawn(kill_worker(ctx.clone(), json!({"id": id.to_string()})));
         assert_kill_held(&ctx, id, &worktree, &kill).await;
 
@@ -631,7 +631,7 @@ mod tests {
     async fn test_kill_worker_preserves_a_dirty_worktree_with_a_session_attached() {
         let repo = crate::git::test_support::TempRepo::new("kill-dirty");
         let (ctx, _dir, events) = test_ctx();
-        let (id, worktree, seen) = isolated_worker_with_session(&ctx, &repo, None).await;
+        let (id, worktree, seen, _) = isolated_worker_with_session(&ctx, &repo, None).await;
         std::fs::write(worktree.join("scratch.txt"), "uncommitted agent output").unwrap();
 
         kill_worker(ctx.clone(), json!({"id": id.to_string()}))
@@ -659,34 +659,45 @@ mod tests {
         assert!(ctx.agent_session_registry.get(&id).is_err());
     }
 
-    /// Two overlapping calls, the first with a slow config write: the
-    /// later call is the one in force, in the file and in the registry,
-    /// and each reply names the cap in force when it was applied.
+    /// Two overlapping calls: the first holds its config write open until
+    /// the second has queued on the setting's lock. The later call is the
+    /// one in force, in the file and in the registry, and each reply names
+    /// the cap in force when it was applied.
     #[tokio::test]
     async fn test_set_max_workers_applies_the_last_call_to_start() {
         let (ctx, _dir, _events) = test_ctx();
-        let (entered_tx, entered) = std::sync::mpsc::channel();
+        let (entered_tx, entered) = tokio::sync::oneshot::channel();
+        let (release_tx, release) = std::sync::mpsc::channel::<()>();
         let first = tokio::spawn({
             let ctx = ctx.clone();
             async move {
                 apply_max_workers(&ctx, 4, move |paths| {
                     entered_tx.send(()).unwrap();
-                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    // A panicking test drops `release_tx`, which ends this wait.
+                    release.recv().unwrap();
                     crate::config::write_value(paths, "max_workers", json!(4))
                 })
                 .await
             }
         });
-        wait_until("the first call's config write", || {
-            entered.try_recv().is_ok()
-        })
-        .await;
+        entered.await.unwrap();
 
-        let second = apply_max_workers(&ctx, 7, |paths| {
+        let mut second = std::pin::pin!(apply_max_workers(&ctx, 7, |paths| {
+            assert_eq!(
+                crate::config::read_value(paths, "max_workers"),
+                Some(json!(4)),
+                "the second write starts only once the first has written"
+            );
             crate::config::write_value(paths, "max_workers", json!(7))
-        })
-        .await
-        .unwrap();
+        }));
+        // One poll queues the second call on the lock the first holds.
+        tokio::select! {
+            biased;
+            _ = &mut second => unreachable!("the setting lock is held"),
+            () = std::future::ready(()) => {}
+        }
+        release_tx.send(()).unwrap();
+        let second = second.await.unwrap();
         let first = first.await.unwrap().unwrap();
 
         assert_eq!(

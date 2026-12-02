@@ -137,6 +137,23 @@ pub(crate) fn is_running(pid: u32) -> bool {
     }
 }
 
+/// Polls `probe` every 10 ms until it yields a value, on Tokio's clock,
+/// and panics naming `what` after 10 s. For a condition with no signal to
+/// await: a file, a process or another thread's progress.
+pub(crate) async fn wait_for<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(value) = probe() {
+            return value;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 /// Polls until `pid` is gone, or panics after 30 s.
 pub(crate) async fn assert_gone(pid: u32, what: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);

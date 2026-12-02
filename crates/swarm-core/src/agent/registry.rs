@@ -48,8 +48,9 @@ use crate::error::AppError;
 struct Fence {
     /// Kills in progress. A count, so of two overlapping kills of one
     /// worker, the first to finish does not reopen it under the other.
-    /// [`AttachPermit::unless_closing`] subscribes and abandons its
-    /// handshake once it leaves zero.
+    /// Every [`AttachPermit`] holds a receiver, and
+    /// [`AttachPermit::unless_closing`] abandons its handshake once the
+    /// count leaves zero.
     closing: watch::Sender<usize>,
     /// Live [`AttachPermit`]s. A closer subscribes and waits for zero.
     attaches: watch::Sender<usize>,
@@ -132,6 +133,8 @@ fn worker_closing(worker_id: Uuid) -> AppError {
 pub struct AttachPermit {
     registry: AgentSessionRegistry,
     worker_id: Uuid,
+    /// The fence's kill count, subscribed when the permit was taken.
+    closing: watch::Receiver<usize>,
 }
 
 impl AttachPermit {
@@ -150,27 +153,18 @@ impl AttachPermit {
     /// before this call or since; `handshake` was dropped unfinished (never
     /// polled, when the closing came first).
     pub async fn unless_closing<F: Future>(&self, handshake: F) -> Result<F::Output, AppError> {
-        // The permit's attach count keeps the fence, and so the sender,
-        // in the map until the permit drops: the lookup cannot miss.
-        let closing = self
-            .registry
-            .fences
-            .get(&self.worker_id)
-            .map(|fence| fence.closing.subscribe());
-        debug_assert!(
-            closing.is_some(),
-            "a held attach permit keeps its worker's fence"
-        );
-        let Some(mut closing) = closing else {
-            return Ok(handshake.await);
-        };
+        // The permit's attach count keeps the fence, and so the sender, in
+        // the map until the permit drops. Should the channel close anyway,
+        // `wait_for` fails and that refuses too: the handshake never runs
+        // unfenced.
+        let mut closing = self.closing.clone();
         if *closing.borrow_and_update() > 0 {
             return Err(worker_closing(self.worker_id));
         }
         tokio::select! {
             biased;
             finished = handshake => Ok(finished),
-            Ok(_) = closing.wait_for(|kills| *kills > 0) => Err(worker_closing(self.worker_id)),
+            _ = closing.wait_for(|kills| *kills > 0) => Err(worker_closing(self.worker_id)),
         }
     }
 
@@ -284,10 +278,12 @@ impl AgentSessionRegistry {
             return Err(worker_closing(worker_id));
         }
         fence.attaches.send_modify(|attaches| *attaches += 1);
+        let closing = fence.closing.subscribe();
         drop(fence);
         Ok(AttachPermit {
             registry: self.clone(),
             worker_id,
+            closing,
         })
     }
 
@@ -357,8 +353,10 @@ impl AgentSessionRegistry {
     ///
     /// [`crate::agent::scheduler::AgentScheduler`] already runs at most
     /// one turn per worker, so for scheduler traffic this lock is
-    /// uncontended; it guards any other caller that dispatches turns for
-    /// the same worker. It is NOT the lock behind
+    /// uncontended; it keeps `execute_turn` correct on its own, so a
+    /// caller outside the scheduler would serialize behind a running turn
+    /// instead of racing into `AgentSessionBusy` (no such production
+    /// caller exists today). It is NOT the lock behind
     /// [`AgentSession::send_turn`]'s own busy check — that contract (a
     /// session never queues internally) is unchanged.
     ///
@@ -484,22 +482,36 @@ mod tests {
         AgentScheduler, AgentSchedulerConfig, AgentTurnRequest, TurnPriority,
     };
 
-    /// A session that does nothing except count `shutdown` calls.
-    struct NoopSession {
+    /// A session that does nothing except record its `shutdown` calls:
+    /// each one counts in `shutdowns` and signals `shut_down`, then, given
+    /// a `release`, resolves only once that fires.
+    struct StubSession {
         key: SessionKey,
         shutdowns: Arc<AtomicUsize>,
+        shut_down: Arc<tokio::sync::Notify>,
+        release: Option<Arc<tokio::sync::Notify>>,
     }
 
-    impl NoopSession {
+    impl StubSession {
         fn new(key: &str) -> Self {
             Self {
                 key: key.to_string(),
                 shutdowns: Arc::default(),
+                shut_down: Arc::default(),
+                release: None,
+            }
+        }
+
+        /// A session whose `shutdown` resolves only once `release` fires.
+        fn held_until(key: &str, release: &Arc<tokio::sync::Notify>) -> Self {
+            Self {
+                release: Some(Arc::clone(release)),
+                ..Self::new(key)
             }
         }
     }
 
-    impl AgentSession for NoopSession {
+    impl AgentSession for StubSession {
         fn session_key(&self) -> &SessionKey {
             &self.key
         }
@@ -522,7 +534,11 @@ mod tests {
         }
         fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
             self.shutdowns.fetch_add(1, Ordering::SeqCst);
+            self.shut_down.notify_one();
             Box::pin(async {
+                if let Some(release) = &self.release {
+                    release.notified().await;
+                }
                 Ok(ExitSummary {
                     exit_code: Some(0),
                     signal: None,
@@ -545,7 +561,7 @@ mod tests {
     fn test_insert_get_remove_roundtrip() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
-        attach(&registry, worker_id, Arc::new(NoopSession::new("key-1")));
+        attach(&registry, worker_id, Arc::new(StubSession::new("key-1")));
 
         let fetched = registry.get(&worker_id).expect("session should exist");
         assert_eq!(fetched.session_key(), "key-1");
@@ -557,11 +573,11 @@ mod tests {
     /// While a kill holds a worker closing, a new attach and a lookup are
     /// refused as closing, other workers are untouched, and the worker
     /// reopens once the guard drops, its fence gone.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_a_closing_worker_refuses_attach_and_lookup_until_the_guard_drops() {
         let registry = AgentSessionRegistry::new();
         let (closing_id, other_id) = (Uuid::new_v4(), Uuid::new_v4());
-        attach(&registry, closing_id, Arc::new(NoopSession::new("a")));
+        attach(&registry, closing_id, Arc::new(StubSession::new("a")));
 
         let guard = registry.begin_close(closing_id).await;
 
@@ -592,7 +608,7 @@ mod tests {
 
     /// `begin_close` waits for an attach already holding a permit, and
     /// that attach can no longer register its session.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_begin_close_waits_for_an_in_flight_attach_that_may_not_register() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
@@ -602,16 +618,15 @@ mod tests {
             let registry = registry.clone();
             async move { registry.begin_close(worker_id).await }
         });
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while !registry.is_closing(&worker_id) {
-            assert!(tokio::time::Instant::now() < deadline, "never closed");
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        crate::test_support::wait_for("the close to begin", || {
+            registry.is_closing(&worker_id).then_some(())
+        })
+        .await;
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(!close.is_finished(), "the close must wait for the permit");
 
         assert_matches!(
-            permit.insert(Arc::new(NoopSession::new("late"))),
+            permit.insert(Arc::new(StubSession::new("late"))),
             Err(AppError::WorkerClosing { .. })
         );
         assert!(
@@ -645,7 +660,7 @@ mod tests {
     /// bound only keeps a regression from hanging the suite), the
     /// handshake future is dropped unfinished, the attach is refused as
     /// closing, and the fence is gone once the kill ends.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_a_closing_abandons_a_handshake_running_under_unless_closing() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
@@ -679,9 +694,35 @@ mod tests {
         assert!(registry.fences.is_empty());
     }
 
+    /// A permit whose worker's fence is gone refuses its handshake instead
+    /// of running it unfenced. The permit's attach count keeps the fence,
+    /// so only a broken invariant (forced here) can remove it.
+    #[tokio::test(start_paused = true)]
+    async fn test_unless_closing_fails_closed_when_the_fence_is_gone() {
+        let registry = AgentSessionRegistry::new();
+        let worker_id = Uuid::new_v4();
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let permit = registry.begin_attach(worker_id).unwrap();
+        drop(registry.fences.remove(&worker_id));
+
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(5),
+            permit.unless_closing(endless_handshake(&dropped)),
+        )
+        .await
+        .expect("a fenceless handshake is refused, never run to completion");
+
+        assert_matches!(outcome, Err(AppError::WorkerClosing { id }) if id == worker_id.to_string());
+        assert_eq!(
+            dropped.load(Ordering::SeqCst),
+            1,
+            "the handshake was dropped"
+        );
+    }
+
     /// On a worker already closing, `unless_closing` refuses without
     /// polling the handshake at all.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_unless_closing_never_polls_a_handshake_on_a_closing_worker() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
@@ -690,9 +731,10 @@ mod tests {
             let registry = registry.clone();
             async move { registry.begin_close(worker_id).await }
         });
-        while !registry.is_closing(&worker_id) {
-            tokio::task::yield_now().await;
-        }
+        crate::test_support::wait_for("the close to begin", || {
+            registry.is_closing(&worker_id).then_some(())
+        })
+        .await;
 
         let polled = AtomicUsize::new(0);
         let outcome = permit
@@ -712,7 +754,7 @@ mod tests {
     /// closing begin wins the race: its session comes back, the
     /// registration refuses it as closing (its caller shuts it down), and
     /// the kill proceeds once the permit drops.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_a_handshake_finishing_as_the_closing_begins_hands_its_session_back() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
@@ -727,7 +769,7 @@ mod tests {
                 while !registry.is_closing(&worker_id) {
                     tokio::task::yield_now().await;
                 }
-                (Arc::new(NoopSession::new("late")), close)
+                (Arc::new(StubSession::new("late")), close)
             })
             .await
             .expect("the finished handshake wins over the closing");
@@ -746,7 +788,7 @@ mod tests {
 
     /// Of two overlapping kills, the first to finish leaves the worker
     /// closing for the second.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_overlapping_closes_keep_the_worker_closing_until_the_last_ends() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
@@ -760,47 +802,10 @@ mod tests {
         assert!(registry.fences.is_empty());
     }
 
-    /// A session whose `shutdown` resolves only once `release` fires.
-    struct HeldShutdownSession {
-        key: SessionKey,
-        release: Arc<tokio::sync::Notify>,
-    }
-
-    impl AgentSession for HeldShutdownSession {
-        fn session_key(&self) -> &SessionKey {
-            &self.key
-        }
-        fn send_turn(&self, _turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
-            Box::pin(async { Ok("t".to_string()) })
-        }
-        fn await_turn_completion(&self, _turn: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
-            Box::pin(async { Ok(()) })
-        }
-        fn cancel(&self, _turn: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
-            Box::pin(async { Ok(()) })
-        }
-        fn respond_permission(
-            &self,
-            _req: PermissionId,
-            _decision: PermissionDecision,
-        ) -> BoxFuture<'_, Result<(), AppError>> {
-            Box::pin(async { Ok(()) })
-        }
-        fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
-            Box::pin(async {
-                self.release.notified().await;
-                Ok(ExitSummary {
-                    exit_code: Some(0),
-                    signal: None,
-                })
-            })
-        }
-    }
-
     /// A session replaced by a later attach is shut down under a counted
     /// stop: a kill's `wait_stopped` waits for that background shutdown
     /// as for any other.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_wait_stopped_waits_for_a_replaced_sessions_shutdown() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
@@ -808,12 +813,9 @@ mod tests {
         attach(
             &registry,
             worker_id,
-            Arc::new(HeldShutdownSession {
-                key: "stale".to_owned(),
-                release: Arc::clone(&release),
-            }),
+            Arc::new(StubSession::held_until("stale", &release)),
         );
-        attach(&registry, worker_id, Arc::new(NoopSession::new("fresh")));
+        attach(&registry, worker_id, Arc::new(StubSession::new("fresh")));
 
         let closing = registry.begin_close(worker_id).await;
         drop(
@@ -839,12 +841,12 @@ mod tests {
 
     /// `wait_stopped` waits for a taken session's stop to drop, and
     /// returns at once when no stop is running.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_wait_stopped_waits_for_a_taken_session_to_be_released() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
         registry.wait_stopped(worker_id).await;
-        attach(&registry, worker_id, Arc::new(NoopSession::new("s")));
+        attach(&registry, worker_id, Arc::new(StubSession::new("s")));
         let stop = registry.take_session(&worker_id).unwrap();
         assert_eq!(stop.session_key(), "s", "the stop derefs to the session");
 
@@ -861,7 +863,7 @@ mod tests {
 
     /// A close whose wait is abandoned (its kill future dropped) still
     /// clears its mark.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_an_abandoned_close_clears_its_mark() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
@@ -891,7 +893,7 @@ mod tests {
     fn test_turn_lock_is_shared_per_session_and_dropped_with_it() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
-        attach(&registry, worker_id, Arc::new(NoopSession::new("k")));
+        attach(&registry, worker_id, Arc::new(StubSession::new("k")));
 
         let a = registry.turn_lock(&worker_id);
         let b = registry.turn_lock(&worker_id);
@@ -912,25 +914,22 @@ mod tests {
 
     /// A replaced live session is shut down, never silently dropped with
     /// its child process still running.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_insert_over_a_live_session_shuts_the_replaced_one_down() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
-        let first = NoopSession::new("first");
-        let first_shutdowns = first.shutdowns.clone();
+        let first = StubSession::new("first");
+        let (first_shutdowns, first_shut_down) =
+            (Arc::clone(&first.shutdowns), Arc::clone(&first.shut_down));
         attach(&registry, worker_id, Arc::new(first));
         let lock_before = registry.turn_lock(&worker_id);
 
-        attach(&registry, worker_id, Arc::new(NoopSession::new("second")));
+        attach(&registry, worker_id, Arc::new(StubSession::new("second")));
 
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while first_shutdowns.load(Ordering::SeqCst) == 0 {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the replaced session was never shut down"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        tokio::time::timeout(Duration::from_secs(5), first_shut_down.notified())
+            .await
+            .expect("the replaced session was never shut down");
+        assert_eq!(first_shutdowns.load(Ordering::SeqCst), 1);
         assert_eq!(registry.get(&worker_id).unwrap().session_key(), "second");
         assert!(
             Arc::ptr_eq(&lock_before, &registry.turn_lock(&worker_id)),
@@ -939,29 +938,32 @@ mod tests {
     }
 
     // ── send_turn -> await_turn_completion -> release, per-session
-    // serialization, and real semaphore bounding ──────────────────────
+    // serialization, and the scheduler's concurrency cap ───────────────
 
     /// Mutable state behind [`GatedSession`], in its own `Arc` so the
     /// detached task in `send_turn` can own a clone.
     #[derive(Default)]
     struct GatedInner {
         in_flight: parking_lot::Mutex<Option<TurnId>>,
-        last_settled: parking_lot::Mutex<Option<TurnId>>,
+        /// The turn that settled last; `await_turn_completion` waits on it.
+        settled: watch::Sender<Option<TurnId>>,
     }
 
     #[derive(Default)]
     struct ConcurrencyTracker {
         in_flight: AtomicUsize,
         max_observed: AtomicUsize,
-        completed: AtomicUsize,
+        /// Turns finished so far; `wait_for_completed` waits on it.
+        completed: watch::Sender<usize>,
     }
 
     /// A session whose `send_turn` returns almost immediately (like a
     /// real adapter's: acceptance, not execution) while the "work" runs
     /// on a detached task for `delay` and only then marks the turn
     /// settled — `await_turn_completion` blocks until that happens. This
-    /// is what makes these tests exercise a permit held across real
-    /// executing time.
+    /// is what makes these tests exercise a turn that counts against the
+    /// scheduler's cap across its executing time (on the test's paused
+    /// clock, which auto-advances through `delay`).
     struct GatedSession {
         key: SessionKey,
         label: &'static str,
@@ -1021,21 +1023,24 @@ mod tests {
                     tokio::time::sleep(delay).await;
                     exec_log.lock().push(format!("{label}:{}:end", turn.prompt));
                     tracker.in_flight.fetch_sub(1, Ordering::SeqCst);
-                    tracker.completed.fetch_add(1, Ordering::SeqCst);
+                    tracker.completed.send_modify(|completed| *completed += 1);
                     *inner.in_flight.lock() = None;
-                    *inner.last_settled.lock() = Some(turn_id_bg);
+                    inner.settled.send_replace(Some(turn_id_bg));
                 });
                 Ok(turn_id)
             })
         }
 
         fn await_turn_completion(&self, turn: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
-            let inner = self.inner.clone();
+            // `wait_for` checks the current value first, so a turn that
+            // settled before this call resolves at once.
+            let mut settled = self.inner.settled.subscribe();
             Box::pin(async move {
-                while inner.last_settled.lock().as_deref() != Some(turn.as_str()) {
-                    tokio::time::sleep(Duration::from_millis(2)).await;
-                }
-                Ok(())
+                settled
+                    .wait_for(|settled| settled.as_deref() == Some(turn.as_str()))
+                    .await
+                    .map(drop)
+                    .map_err(|_| AppError::ChannelClosed("the gated session is gone".to_owned()))
             })
         }
 
@@ -1082,30 +1087,35 @@ mod tests {
         (executor, events)
     }
 
+    /// Waits until `total` turns have completed. A turn that never does
+    /// fails the test once the 10 s bound elapses, which on the paused
+    /// clock is as soon as nothing else can run; a synthesized receipt
+    /// (the executor failed a dispatch) is reported as the cause.
     async fn wait_for_completed(
         tracker: &ConcurrencyTracker,
         total: usize,
         exec_log: &parking_lot::Mutex<Vec<String>>,
         events: &std::sync::mpsc::Receiver<crate::events::WriterMsg>,
     ) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while tracker.completed.load(Ordering::SeqCst) < total {
-            // A synthesized receipt means the executor failed a dispatch:
-            // fail now instead of at the deadline.
-            if let Ok(msg) = events.try_recv() {
-                panic!("synthesized receipt: {:?}", msg.event);
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "timed out: {}/{total} completed, log: {:?}",
-                tracker.completed.load(Ordering::SeqCst),
-                exec_log.lock()
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
+        let mut completed = tracker.completed.subscribe();
+        let done = tokio::time::timeout(
+            Duration::from_secs(10),
+            completed.wait_for(|completed| *completed >= total),
+        )
+        .await
+        .is_ok_and(|waited| waited.is_ok());
+        if let Ok(msg) = events.try_recv() {
+            panic!("synthesized receipt: {:?}", msg.event);
         }
+        assert!(
+            done,
+            "timed out: {}/{total} completed, log: {:?}",
+            *tracker.completed.borrow(),
+            exec_log.lock()
+        );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_two_rapid_turns_to_one_session_complete_in_order_not_dropped() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
@@ -1157,8 +1167,8 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn test_semaphore_bounds_concurrent_executions_across_three_sessions_two_turns_each() {
+    #[tokio::test(start_paused = true)]
+    async fn test_the_cap_bounds_concurrent_executions_across_three_sessions_two_turns_each() {
         const CONCURRENT_LIMIT: usize = 2;
         const TURNS_PER_SESSION: usize = 2;
         let labels = ["s0", "s1", "s2"];
@@ -1220,7 +1230,7 @@ mod tests {
         assert_eq!(
             tracker.max_observed.load(Ordering::SeqCst),
             CONCURRENT_LIMIT,
-            "expected the semaphore to both REACH and never EXCEED the concurrency limit"
+            "expected the running turns to both REACH and never EXCEED the concurrency limit"
         );
 
         // Each session's own two turns ran in order, never interleaved
