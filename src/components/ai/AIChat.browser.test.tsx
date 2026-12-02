@@ -3,7 +3,9 @@
 // 900 px column. The assistant bubble shrinks to fit its content, so an
 // opened tool call card is as wide as its longest line up to the bubble's
 // 85 % cap, which jsdom cannot lay out. A message row is `content-visibility:
-// auto`, so its size is read once the engine has found it on screen.
+// auto`, so its size is read once the engine has found it on screen. In a
+// 480 px column the empty message box stays one row high beside New Chat and
+// Send, its placeholder cut on one line with an ellipsis.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -81,7 +83,59 @@ function bubbleCap(bubble: HTMLElement): number {
   return content * 0.85;
 }
 
+/** Renders the real AIChat in a fixed 480 by 400 px column, its thread one finished exchange, with a turn running when `running`, and returns the message box once the fonts are in. */
+async function messageBox(running: boolean): Promise<HTMLTextAreaElement> {
+  useMessageHistoryStore.setState({
+    threads: new Map([
+      [
+        W,
+        {
+          ...EMPTY_THREAD,
+          messages: [
+            {
+              id: "77777777-8888-4999-8aaa-bbbbbbbbbbbe",
+              role: "assistant",
+              content: "Done.",
+              timestamp: "2026-12-02T09:30:00.000Z",
+            },
+          ],
+          live: running
+            ? { itemId: "item-1", phase: "streaming", text: "", thinking: "", toolCalls: [] }
+            : null,
+        },
+      ],
+    ]),
+  });
+  host = document.createElement("div");
+  host.style.cssText =
+    "position: fixed; inset-block-start: 0; inset-inline-start: 0; inline-size: 480px; block-size: 400px";
+  document.body.append(host);
+  root = createRoot(host);
+  const mounted = root;
+  flushSync(() => mounted.render(<AIChat workerId={W} />));
+  await document.fonts.ready;
+  const box = host.querySelector("textarea");
+  if (!box) throw new Error("No message box rendered");
+  return box;
+}
+
 describe("AIChat in a real engine", () => {
+  it.each([
+    ["New Chat and Send", false, ["New Chat", "Send"]],
+    ["Stop", true, ["Stop"]],
+  ] as const)("keeps the empty message box one row high in a 480 px column beside %s", async (_, running, buttons) => {
+    const box = await messageBox(running);
+    const form = box.form;
+
+    expect([...(form?.querySelectorAll("button") ?? [])].map((b) => b.textContent)).toEqual(buttons);
+    // One 14 px line at leading 1.5 with its py-2.5 and border: min-h-10.5.
+    expect(box.getBoundingClientRect().height).toBe(42);
+    // The placeholder neither grows the box nor overflows it into a scrollbar,
+    // and its cut end draws an ellipsis.
+    expect(box.scrollHeight).toBeLessThanOrEqual(box.clientHeight);
+    expect(getComputedStyle(box, "::placeholder").textOverflow).toBe("ellipsis");
+  });
+
   it("opens a tool call card as wide as its result's 66-character line", async () => {
     const details = openedCard(
       "error: the quick brown fox jumps over the lazy dog, again and again",
