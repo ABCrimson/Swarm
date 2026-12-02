@@ -385,8 +385,20 @@ async function refreshPreflight(
     const preflight = await gitShipPreflight(workerId, mode);
     dispatch({ type: "preflightRefreshed", preflight, mode });
   } catch (err) {
-    if (!quiet && latestRefresh.get(workerId) === token)
-      toast.error(`Could Not Refresh The Preview: ${escapeForDisplay(toShipError(err).message)}`);
+    if (quiet || latestRefresh.get(workerId) !== token) return;
+    // A typed failure toasts its lead without the backticks (a toast draws no
+    // code; a run closes as ShipPanel's `CODE_RUN` does, so a branch name
+    // holding a backtick stays whole) and git's output as the description;
+    // any other failure toasts its own text.
+    const failure = err instanceof ShipCommandError ? err.shipError : null;
+    const reason =
+      failure == null
+        ? errorMessage(err)
+        : failure.message.replaceAll(/`(.+?)`(?=[\s.,]|$)/g, "$1");
+    toast.error(
+      `Could Not Refresh The Preview: ${escapeForDisplay(reason)}`,
+      failure?.output == null ? undefined : { description: escapeForDisplay(failure.output) },
+    );
   }
 }
 

@@ -1001,9 +1001,66 @@ describe("useShip", () => {
       await Promise.resolve();
     });
 
-    expect(toast.error).toHaveBeenCalledOnce();
-    expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toMatch(/^Could Not Refresh The Preview:/);
+    // An untyped failure toasts its own text, not the client's lead for a ship request.
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Could Not Refresh The Preview: boom",
+      undefined,
+    );
     expect(result.current.preflight).toBe(before);
+  });
+
+  it("toasts a failed refresh's lead with git's output as the description", async () => {
+    mockGitShipPreflight.mockResolvedValueOnce(makePreflight()).mockRejectedValueOnce(
+      new ShipCommandError({
+        kind: "unknown",
+        message:
+          "A Git Command Failed Before Ship Finished — Refresh Preflight To See What Landed, Then Ship Again.",
+        remedy: null,
+        output: "fatal: unable to read tree 4b825dc6",
+      }),
+    );
+
+    const { result } = await renderPreviewing();
+    await act(async () => {
+      result.current.setMode("staged");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Could Not Refresh The Preview: A Git Command Failed Before Ship Finished — Refresh Preflight To See What Landed, Then Ship Again.",
+      { description: "fatal: unable to read tree 4b825dc6" },
+    );
+  });
+
+  it.each([
+    [
+      "`git status` Ran Longer Than 30 Seconds And Was Stopped — Refresh Preflight To See What Landed, Then Ship Again.",
+      "git status Ran Longer Than 30 Seconds And Was Stopped — Refresh Preflight To See What Landed, Then Ship Again.",
+    ],
+    // Git allows a backtick inside a branch name; it stays in the name.
+    [
+      "Branch `release/v1`rc` Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+      "Branch release/v1`rc Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+    ],
+  ])("drops a failed refresh lead's backticks from the toast: %s", async (message, shown) => {
+    mockGitShipPreflight
+      .mockResolvedValueOnce(makePreflight())
+      .mockRejectedValueOnce(
+        new ShipCommandError({ kind: "timeout", message, remedy: null, output: null }),
+      );
+
+    const { result } = await renderPreviewing();
+    await act(async () => {
+      result.current.setMode("staged");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      `Could Not Refresh The Preview: ${shown}`,
+      undefined,
+    );
   });
 
   it("escapes the lead a failed refresh toasts", async () => {
@@ -1025,6 +1082,7 @@ describe("useShip", () => {
 
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
       String.raw`Could Not Refresh The Preview: a\u202Eb\n`,
+      undefined,
     );
   });
 
