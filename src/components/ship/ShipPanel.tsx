@@ -9,6 +9,7 @@ import { escapeForDisplay, spellInvisibleInCode } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { isTauri } from "#lib/tauri";
 import type { ShipError, ShipErrorKind, ShipPreflight, ShipRemedy } from "#store/types";
+import { ShipLead } from "./ShipLead.tsx";
 import { ShipPreview } from "./ShipPreview.tsx";
 import { ShipProgress } from "./ShipProgress.tsx";
 
@@ -248,38 +249,6 @@ function overflowTabStop(el: HTMLElement | null): (() => void) | undefined {
 }
 
 /**
- * A backticked run in a lead (a command, remote or branch): one or more
- * characters from a backtick to the first backtick followed by whitespace, a
- * full stop, a comma or the end. Git allows a backtick inside a branch name,
- * so the closing one is known by what follows it, never by the next backtick.
- */
-const CODE_RUN = /`(.+?)`(?=[\s.,]|$)/g;
-
-/** One stretch of a lead: plain text, or a backticked run without its backticks; `at` is where it starts. */
-interface LeadPart {
-  readonly text: string;
-  readonly code: boolean;
-  readonly at: number;
-}
-
-/**
- * A lead cut at its backticked runs, in order. Each run loses its two
- * backticks; a backtick without a partner stays in the text as typed.
- */
-function splitLead(lead: string): LeadPart[] {
-  const parts: LeadPart[] = [];
-  let last = 0;
-  for (const match of lead.matchAll(CODE_RUN)) {
-    if (match.index > last)
-      parts.push({ text: lead.slice(last, match.index), code: false, at: last });
-    parts.push({ text: match[1] ?? "", code: true, at: match.index });
-    last = match.index + match[0].length;
-  }
-  if (last < lead.length) parts.push({ text: lead.slice(last), code: false, at: last });
-  return parts;
-}
-
-/**
  * The failure notice: a Title Case heading for the error's `kind`; the lead
  * (the backend's one-sentence `message`) in body type, escaped, with each
  * backticked run drawn as `<code>` (preflight's JetBrains Mono at the lead's
@@ -340,9 +309,7 @@ function ShipErrorNotice({
       >
         <strong>{ERROR_TITLES[kind]}</strong>
         <span className="wrap-anywhere">
-          {splitLead(escapeForDisplay(lead)).map((part) =>
-            part.code ? <code key={part.at}>{part.text}</code> : part.text,
-          )}
+          <ShipLead text={lead} />
         </span>
         {output !== null && (
           <section aria-label="Git Output" ref={overflowTabStop} className={OUTPUT_CLASS}>

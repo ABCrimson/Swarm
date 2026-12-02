@@ -439,7 +439,8 @@ describe("ShipPanel", () => {
   // The lead keeps commands, remotes and branches between backticks so the
   // wire text stays plain; the notice draws each run as code instead. Git
   // allows a backtick inside a branch name, so a run closes only at a
-  // backtick followed by whitespace, a full stop, a comma or the end.
+  // backtick followed by whitespace, the end, or a full stop or comma that
+  // whitespace or the end follows.
   it.each([
     ["no run", NOTHING_TO_COMMIT_LEAD, [], NOTHING_TO_COMMIT_LEAD],
     ["one run", NO_REMOTE_LEAD, ["origin"], NO_REMOTE_LEAD.replaceAll("`", "")],
@@ -449,6 +450,20 @@ describe("ShipPanel", () => {
       "Branch `release/v1`rc` Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
       ["release/v1`rc"],
       "Branch release/v1`rc Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+    ],
+    // A full stop or comma inside the name does not close the run: one closes
+    // it only when whitespace or the end follows.
+    [
+      "a branch holding a backtick and a full stop",
+      "Branch `release/fix`.v2` Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+      ["release/fix`.v2"],
+      "Branch release/fix`.v2 Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+    ],
+    [
+      "a branch holding a backtick and a comma",
+      "Branch `feat`,x` Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+      ["feat`,x"],
+      "Branch feat`,x Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
     ],
   ] as const)(
     "draws a lead with %s as text and code, without its backticks",

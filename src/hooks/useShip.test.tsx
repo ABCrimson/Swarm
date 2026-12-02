@@ -1043,6 +1043,14 @@ describe("useShip", () => {
       "Branch `release/v1`rc` Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
       "Branch release/v1`rc Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
     ],
+    [
+      "Branch `release/fix`.v2` Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+      "Branch release/fix`.v2 Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+    ],
+    [
+      "Branch `feat`,x` Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+      "Branch feat`,x Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+    ],
   ])("drops a failed refresh lead's backticks from the toast: %s", async (message, shown) => {
     mockGitShipPreflight
       .mockResolvedValueOnce(makePreflight())

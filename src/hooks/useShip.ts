@@ -34,6 +34,7 @@ import type { EventPayload } from "#lib/event-payloads";
 import { errorMessage } from "#lib/is-error";
 import { CLAUDE_MODELS } from "#lib/models";
 import { composeShipBody, generateCausalProse } from "#lib/ship-causal";
+import { plainLead } from "#lib/ship-lead";
 import { generateCommitMessage } from "#lib/ship-message";
 import {
   gitPush,
@@ -387,14 +388,11 @@ async function refreshPreflight(
   } catch (err) {
     if (quiet || latestRefresh.get(workerId) !== token) return;
     // A typed failure toasts its lead without the backticks (a toast draws no
-    // code; a run closes as ShipPanel's `CODE_RUN` does, so a branch name
-    // holding a backtick stays whole) and git's output as the description;
-    // any other failure toasts its own text.
+    // code; `plainLead` cuts runs as the notice does, so a branch name holding
+    // a backtick stays whole) and git's output as the description; any other
+    // failure toasts its own text.
     const failure = err instanceof ShipCommandError ? err.shipError : null;
-    const reason =
-      failure == null
-        ? errorMessage(err)
-        : failure.message.replaceAll(/`(.+?)`(?=[\s.,]|$)/g, "$1");
+    const reason = failure == null ? errorMessage(err) : plainLead(failure.message);
     toast.error(
       `Could Not Refresh The Preview: ${escapeForDisplay(reason)}`,
       failure?.output == null ? undefined : { description: escapeForDisplay(failure.output) },
