@@ -26,6 +26,13 @@ import { ShipErrorSchema, WorkerStateSchema } from "#store/types";
 
 const Count = z.int().nonnegative();
 
+/** Where a `worker_input` event's bytes came from: Rust's `InputSource`. */
+export const WorkerInputSourceSchema = z.enum(["terminal", "tool", "automation"]);
+export type WorkerInputSource = z.infer<typeof WorkerInputSourceSchema>;
+
+/** One ship step's status, and a ship attempt's final one: Rust's `ShipStepStatus`. */
+export const ShipStepStatusSchema = z.enum(["running", "ok", "error"]);
+
 /** Every payload schema, keyed by event type. */
 export const EVENT_PAYLOAD_SCHEMAS = {
   worker_spawned: z.looseObject({
@@ -42,7 +49,7 @@ export const EVENT_PAYLOAD_SCHEMAS = {
   worker_input: z.looseObject({
     workerId: z.uuid(),
     bytes: Count,
-    source: z.enum(["terminal", "tool", "automation"]),
+    source: WorkerInputSourceSchema,
     preview: z.string().nullish(),
   }),
 
@@ -96,7 +103,7 @@ export const EVENT_PAYLOAD_SCHEMAS = {
     shipId: z.uuid(),
     workerId: z.uuid(),
     step: z.string(),
-    status: z.enum(["running", "ok", "error"]),
+    status: ShipStepStatusSchema,
     detail: z.string().nullish(),
   }),
   ship_settled: z.looseObject({
@@ -105,7 +112,7 @@ export const EVENT_PAYLOAD_SCHEMAS = {
     commitSha: z.string().nullish(),
     pushedRef: z.string().nullish(),
     prUrl: z.string().nullish(),
-    status: z.string(),
+    status: ShipStepStatusSchema,
     error: ShipErrorSchema.nullish(),
   }),
   commit_created: z.looseObject({

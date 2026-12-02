@@ -29,6 +29,7 @@ import { useAtomValue } from "jotai";
 import { useEffect, useReducer, useRef } from "react";
 import { toast } from "sonner";
 import { onEvent } from "#lib/event-bus";
+import type { EventPayload } from "#lib/event-payloads";
 import { errorMessage } from "#lib/is-error";
 import { CLAUDE_MODELS } from "#lib/models";
 import { composeShipBody, generateCausalProse } from "#lib/ship-causal";
@@ -58,7 +59,7 @@ type ShipState = "idle" | "preflighting" | "previewing" | "running" | "settled" 
 /** One row of the live progress checklist, fed by `ship_progress` events. */
 export interface ShipProgressRow {
   readonly step: string;
-  readonly status: "running" | "ok" | "error";
+  readonly status: EventPayload<"ship_progress">["status"];
   readonly detail: string | null;
 }
 

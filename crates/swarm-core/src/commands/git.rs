@@ -33,6 +33,7 @@ use uuid::Uuid;
 
 use super::{Ctx, err_value, ok_value, parse_args};
 use crate::error::AppError;
+use crate::events::emitter::ShipStepStatus;
 use crate::events::{
     CommitCreatedPayload, EventSink, ShipProgressPayload, ShipSettledPayload, SwarmEvent,
 };
@@ -106,13 +107,13 @@ struct ShipReporter<'a> {
 }
 
 impl ShipReporter<'_> {
-    fn progress(&self, step: &str, status: &str, detail: Option<String>) {
+    fn progress(&self, step: &str, status: ShipStepStatus, detail: Option<String>) {
         self.sink
             .emit(SwarmEvent::ShipProgress(ShipProgressPayload {
                 ship_id: self.ship_id,
                 worker_id: self.worker_id,
                 step: step.to_owned(),
-                status: status.to_owned(),
+                status,
                 detail,
             }));
     }
@@ -133,14 +134,18 @@ impl ShipReporter<'_> {
         pr_url: Option<String>,
         error: Option<ShipError>,
     ) {
-        let status = if error.is_some() { "error" } else { "ok" };
+        let status = if error.is_some() {
+            ShipStepStatus::Error
+        } else {
+            ShipStepStatus::Ok
+        };
         self.sink.emit(SwarmEvent::ShipSettled(ShipSettledPayload {
             ship_id: self.ship_id,
             worker_id: self.worker_id,
             commit_sha,
             pushed_ref,
             pr_url,
-            status: status.to_owned(),
+            status,
             error,
         }));
     }
@@ -148,7 +153,7 @@ impl ShipReporter<'_> {
     /// Reports `error` as `step`'s failure, settles the attempt with it,
     /// and returns it as the handler's error value.
     fn fail(&self, step: &str, error: ShipError) -> Value {
-        self.progress(step, "error", Some(error.message.clone()));
+        self.progress(step, ShipStepStatus::Error, Some(error.message.clone()));
         let value = err_value(&error);
         self.settle(None, None, None, Some(error));
         value
@@ -296,7 +301,7 @@ pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
         ship_id,
         worker_id: id,
     };
-    reporter.progress("staging", "running", None);
+    reporter.progress("staging", ShipStepStatus::Running, None);
 
     let (branch, last_shipped) = match git::ship::worktree_info_for_worker(&ctx.registry, id) {
         Ok(info) => (info.branch, info.last_shipped_seq),
@@ -332,10 +337,10 @@ pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
         Ok(outcome) => {
             reporter.progress(
                 "staging",
-                "ok",
+                ShipStepStatus::Ok,
                 Some(format!("{} File(s) Skipped", outcome.skipped.len())),
             );
-            reporter.progress("commit", "ok", Some(outcome.sha.clone()));
+            reporter.progress("commit", ShipStepStatus::Ok, Some(outcome.sha.clone()));
             sink.emit(SwarmEvent::CommitCreated(CommitCreatedPayload {
                 worker_id: id,
                 sha: outcome.sha.clone(),
@@ -349,7 +354,7 @@ pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
             ok_value(&outcome)
         }
         Err(error) if error.kind == ShipErrorKind::NothingToCommit => {
-            reporter.progress("commit", "error", Some(error.message.clone()));
+            reporter.progress("commit", ShipStepStatus::Error, Some(error.message.clone()));
             Err(err_value(&error))
         }
         Err(error) => Err(reporter.fail("commit", error)),
@@ -388,7 +393,7 @@ pub async fn git_push(ctx: Ctx, args: Value) -> Result<Value, Value> {
         ship_id,
         worker_id: id,
     };
-    reporter.progress("push", "running", None);
+    reporter.progress("push", ShipStepStatus::Running, None);
 
     // Read before pushing: everything up to here is what this push ships.
     let seq_to = current_max_seq(&ctx.engine).await;
@@ -415,7 +420,7 @@ pub async fn git_push(ctx: Ctx, args: Value) -> Result<Value, Value> {
                     tracing::warn!(worker_id = %id, %error, "ship: event log unreadable; last_shipped left unchanged after a successful push");
                 }
             }
-            reporter.progress("push", "ok", Some(outcome.pushed_ref.clone()));
+            reporter.progress("push", ShipStepStatus::Ok, Some(outcome.pushed_ref.clone()));
             if final_step {
                 reporter.settle_ok(
                     Some(outcome.sha.clone()),
@@ -459,7 +464,7 @@ pub async fn ship_compare_url(ctx: Ctx, args: Value) -> Result<Value, Value> {
         ship_id,
         worker_id: id,
     };
-    reporter.progress("compare", "running", None);
+    reporter.progress("compare", ShipStepStatus::Running, None);
 
     let registry = ctx.registry.clone();
     let result = tokio::task::spawn_blocking(move || {
@@ -470,7 +475,7 @@ pub async fn ship_compare_url(ctx: Ctx, args: Value) -> Result<Value, Value> {
 
     match result {
         Ok((url, recorded)) => {
-            reporter.progress("compare", "ok", Some(url.clone()));
+            reporter.progress("compare", ShipStepStatus::Ok, Some(url.clone()));
             let (commit_sha, pushed_ref) =
                 recorded.map_or((None, None), |push| (Some(push.sha), Some(push.pushed_ref)));
             reporter.settle_ok(commit_sha, pushed_ref, Some(url.clone()));
@@ -769,7 +774,7 @@ mod tests {
             .collect()
     }
 
-    fn has_progress(events: &[SwarmEvent], step: &str, status: &str) -> bool {
+    fn has_progress(events: &[SwarmEvent], step: &str, status: ShipStepStatus) -> bool {
         events.iter().any(|event| {
             matches!(event, SwarmEvent::ShipProgress(p) if p.step == step && p.status == status)
         })
@@ -803,12 +808,15 @@ mod tests {
             .unwrap();
 
             let emitted = ship_events(&ctx, &events).await;
-            assert!(has_progress(&emitted, "push", "ok"), "{final_step}");
+            assert!(
+                has_progress(&emitted, "push", ShipStepStatus::Ok),
+                "{final_step}"
+            );
             let settled = receipts(&emitted);
             if final_step {
                 assert_eq!(settled.len(), 1, "exactly one receipt per attempt");
                 assert_eq!(settled[0].ship_id, ship_id);
-                assert_eq!(settled[0].status, "ok");
+                assert_eq!(settled[0].status, ShipStepStatus::Ok);
                 assert_eq!(settled[0].commit_sha.as_deref(), Some(sha.as_str()));
                 assert_eq!(
                     settled[0].pushed_ref.as_deref(),
@@ -908,11 +916,11 @@ mod tests {
         assert_eq!(err["kind"], "workerNotFound");
 
         let emitted = ship_events(&ctx, &events).await;
-        assert!(has_progress(&emitted, "push", "error"));
+        assert!(has_progress(&emitted, "push", ShipStepStatus::Error));
         let settled = receipts(&emitted);
         assert_eq!(settled.len(), 1, "exactly one receipt per attempt");
         assert_eq!(settled[0].ship_id, ship_id);
-        assert_eq!(settled[0].status, "error");
+        assert_eq!(settled[0].status, ShipStepStatus::Error);
         assert_eq!(
             settled[0].error.as_ref().map(|error| error.kind),
             Some(ShipErrorKind::WorkerNotFound)
@@ -953,7 +961,7 @@ mod tests {
         assert_eq!(err["message"], "Origin Changed Since The Preview");
 
         let emitted = ship_events(&ctx, &events).await;
-        assert!(has_progress(&emitted, "push", "error"));
+        assert!(has_progress(&emitted, "push", ShipStepStatus::Error));
         let settled = receipts(&emitted);
         assert_eq!(settled.len(), 1, "exactly one receipt per attempt");
         assert_eq!(settled[0].ship_id, ship_id);
@@ -991,7 +999,7 @@ mod tests {
         assert_eq!(err["kind"], "nothingToCommit");
 
         let emitted = ship_events(&ctx, &events).await;
-        assert!(has_progress(&emitted, "commit", "error"));
+        assert!(has_progress(&emitted, "commit", ShipStepStatus::Error));
         assert!(receipts(&emitted).is_empty(), "{emitted:?}");
     }
 

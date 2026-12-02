@@ -6,8 +6,6 @@
 // closed enum's snake_case variants (rename_all read from the source)
 // must equal its Zod enum's options.
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type * as z from "zod";
 import {
@@ -27,51 +25,7 @@ import {
   ProviderIdSchema,
   TrustTierSchema,
 } from "#lib/agent-events";
-
-/** A Rust core source file, resolved from the repository root vitest runs in. */
-function source(path: string): string {
-  return readFileSync(join(process.cwd(), "crates/swarm-core/src", path), "utf8");
-}
-
-/** The body of `pub <kind> <name> { … }` — doc comments and attributes stripped. */
-function body(src: string, kind: "struct" | "enum", name: string): string[] {
-  const start = src.search(new RegExp(String.raw`pub ${kind} ${name} \{`));
-  if (start === -1) throw new Error(`pub ${kind} ${name} not found`);
-  const open = src.indexOf("{", start);
-  const close = src.indexOf("\n}", open);
-  return src
-    .slice(open + 1, close)
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("//") && !line.startsWith("#["));
-}
-
-const camel = (snake: string) => snake.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-const snake = (pascal: string) => pascal.replace(/(?<!^)([A-Z])/g, "_$1").toLowerCase();
-
-/** The `rename_all` rule of the `#[serde(…)]` attribute directly above `pub <kind> <name> {`. */
-function renameAll(src: string, kind: "struct" | "enum", name: string): string | undefined {
-  return new RegExp(
-    String.raw`#\[serde\([^)\n]*\brename_all = "([^"]+)"[^)\n]*\)\]\s*pub ${kind} ${name} \{`,
-  ).exec(src)?.[1];
-}
-
-/** Each serde field name (camelCase) mapped to its Rust type. */
-function structFields(src: string, name: string): Map<string, string> {
-  return new Map(
-    body(src, "struct", name).flatMap((line) => {
-      const match = /^pub (\w+): (.+),$/.exec(line);
-      return match?.[1] && match[2] ? [[camel(match[1]), match[2]]] : [];
-    }),
-  );
-}
-
-function enumVariants(src: string, name: string): string[] {
-  return body(src, "enum", name).flatMap((line) => {
-    const match = /^([A-Z]\w*),$/.exec(line);
-    return match?.[1] ? [snake(match[1])] : [];
-  });
-}
+import { enumVariants, renameAll, source, structFields } from "#test/rust-source";
 
 const emitter = source("events/emitter.rs");
 const adapter = source("agent/adapter.rs");
