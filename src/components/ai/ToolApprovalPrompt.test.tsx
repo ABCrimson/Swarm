@@ -35,6 +35,9 @@ const OTHER = "66666666-7777-4888-8999-aaaaaaaaaaaa";
 
 const SCROLL_REASON = "Allow Is Off Until You Have Scrolled To The End Of The Arguments.";
 
+/** How many sentinels the scroll hold watches: the two ends of the arguments' last pixel row. */
+const CORNERS = 2;
+
 /** The prompt's arming delay: a shown call answers nothing before it. */
 const ARMING_DELAY_MS = 500;
 
@@ -310,7 +313,7 @@ describe("ToolApprovalPrompt", () => {
       { originWorker: W, causeSeq: 1 },
     );
     const group = await screen.findByRole("group", { name: "read_file Arguments" });
-    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    await vi.waitFor(() => expect(observations()).toHaveLength(CORNERS));
     for (const name of ["Allow Once", "Allow For Session"]) {
       const button = screen.getByRole("button", { name });
       expect(button).toBeDisabled();
@@ -343,21 +346,30 @@ describe("ToolApprovalPrompt", () => {
     expect((await result).success).toBe(true);
   });
 
-  it("watches a sentinel that is the scroller's last, empty child, against the viewport", async () => {
+  it("watches two empty corner sentinels in the scroller's last child, against the viewport", async () => {
     installIntersectionObserver({ intersecting: false });
     render(<ToolApprovalPrompt workerId={W} />);
 
     void executeTool("read_file", { path: "/home/u/a.txt" }, { originWorker: W, causeSeq: 1 });
     const group = await screen.findByRole("group", { name: "read_file Arguments" });
-    await vi.waitFor(() => expect(observations()).toHaveLength(1));
-    const [watch] = observations();
-    // No root: the scroller, the band, the pane and the window all clip what counts as seen.
-    expect(watch?.root).toBeNull();
-    expect(watch?.target).toBe(group.lastElementChild);
-    expect(watch?.target.childNodes).toHaveLength(0);
-    // Reached once, the observer is done.
+    await vi.waitFor(() => expect(observations()).toHaveLength(CORNERS));
+    const edge = group.lastElementChild;
+    expect(observations().map((watch) => watch.target)).toEqual([...(edge?.children ?? [])]);
+    for (const watch of observations()) {
+      // No root: the scroller, the band, the pane and the window all clip what counts as seen.
+      expect(watch.root).toBeNull();
+      expect(watch.target.childNodes).toHaveLength(0);
+    }
     arm();
-    scrollEnd(true);
+    // One corner on screen is not the row: the other may be cut sideways.
+    const [start, endCorner] = observations().map((watch) => watch.target);
+    act(() => setIntersecting(true, start));
+    expect(screen.getByRole("button", { name: "Allow Once" })).toBeDisabled();
+    act(() => setIntersecting(false, start));
+    act(() => setIntersecting(true, endCorner));
+    expect(screen.getByRole("button", { name: "Allow Once" })).toBeDisabled();
+    // Both at once is. Reached, the observer is done.
+    act(() => setIntersecting(true, start));
     expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
     expect(observations()).toHaveLength(0);
   });
@@ -424,7 +436,7 @@ describe("ToolApprovalPrompt", () => {
 
     // Synchronous: the new observer exists, its first entry is still on its way.
     fireEvent.click(screen.getByRole("button", { name: "Show All" }));
-    expect(observations()).toHaveLength(1);
+    expect(observations()).toHaveLength(CORNERS);
     expect(session).toBeDisabled();
     expect(session).not.toHaveAttribute("aria-describedby");
     expect(screen.queryByText(SCROLL_REASON)).toHaveAttribute("aria-hidden", "true");
@@ -440,7 +452,7 @@ describe("ToolApprovalPrompt", () => {
     render(<ToolApprovalPrompt workerId={W} />);
 
     void executeTool("read_file", { path: "/home/u/a.txt" }, { originWorker: W, causeSeq: 1 });
-    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    await vi.waitFor(() => expect(observations()).toHaveLength(CORNERS));
     arm();
     await user.click(screen.getByRole("button", { name: "Deny" }));
 
@@ -466,7 +478,7 @@ describe("ToolApprovalPrompt", () => {
 
     const first = executeTool("read_file", { path: "/home/u/a.txt" }, prov);
     const second = executeTool("read_file", { path: "/home/u/b.txt" }, prov);
-    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    await vi.waitFor(() => expect(observations()).toHaveLength(CORNERS));
     arm();
     scrollEnd(true);
     await user.click(screen.getByRole("button", { name: "Allow Once" }));
@@ -478,7 +490,7 @@ describe("ToolApprovalPrompt", () => {
     expect(screen.getByRole("button", { name: "Allow Once" })).toHaveAccessibleDescription(
       SCROLL_REASON,
     );
-    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    await vi.waitFor(() => expect(observations()).toHaveLength(CORNERS));
     arm();
     scrollEnd(true);
     await user.click(screen.getByRole("button", { name: "Allow Once" }));
@@ -491,7 +503,7 @@ describe("ToolApprovalPrompt", () => {
     const prov = { originWorker: W, causeSeq: 1 };
 
     void executeTool("read_file", { path: "/home/u/a.txt" }, prov);
-    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    await vi.waitFor(() => expect(observations()).toHaveLength(CORNERS));
     void executeTool("read_file", { path: "/home/u/b.txt" }, prov);
 
     expect(await screen.findByText("1 More Call Waiting")).toBeInTheDocument();
@@ -518,9 +530,11 @@ describe("ToolApprovalPrompt", () => {
 
     expect(session).toBeDisabled();
     expect(session).toHaveAccessibleDescription(SCROLL_REASON);
-    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    await vi.waitFor(() => expect(observations()).toHaveLength(CORNERS));
     const group = screen.getByRole("group", { name: "spawn_worker Arguments" });
-    expect(observations()).toEqual([expect.objectContaining({ target: group.lastElementChild })]);
+    expect(observations().map((watch) => watch.target)).toEqual([
+      ...(group.lastElementChild?.children ?? []),
+    ]);
     arm();
     scrollEnd(true);
     expect(session).toBeEnabled();
@@ -544,7 +558,7 @@ describe("ToolApprovalPrompt", () => {
 
     void executeTool("spawn_worker", { name: "n".repeat(2000) }, { originWorker: W, causeSeq: 1 });
     await user.click(await screen.findByRole("button", { name: "Show All" }));
-    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    await vi.waitFor(() => expect(observations()).toHaveLength(CORNERS));
     await user.click(screen.getByRole("button", { name: "Show Less" }));
     // Cutting the value again stops the expanded value's observer.
     expect(observations()).toHaveLength(0);
@@ -563,7 +577,7 @@ describe("ToolApprovalPrompt", () => {
     }
 
     await user.click(screen.getByRole("button", { name: "Show All" }));
-    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    await vi.waitFor(() => expect(observations()).toHaveLength(CORNERS));
     arm();
     scrollEnd(true);
     expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();

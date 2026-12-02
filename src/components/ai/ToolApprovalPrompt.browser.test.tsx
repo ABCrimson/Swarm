@@ -72,10 +72,10 @@ const WRITE_CONTENT = [
 let root: Root | undefined;
 let host: HTMLElement | undefined;
 
-/** Renders the real AIChat in a fixed 480 px column `height` pixels tall, its top `top` pixels down the viewport. */
-function mount(height: number, top = 0): HTMLElement {
+/** Renders the real AIChat in a fixed 480 px column `height` pixels tall, its top-left corner at `left`, `top` in the viewport. */
+function mount(height: number, top = 0, left = 0): HTMLElement {
   host = document.createElement("div");
-  host.style.cssText = `position: fixed; inset-block-start: ${top}px; inset-inline-start: 0; inline-size: 480px; block-size: ${height}px`;
+  host.style.cssText = `position: fixed; inset-block-start: ${top}px; inset-inline-start: ${left}px; inline-size: 480px; block-size: ${height}px`;
   document.body.append(host);
   root = createRoot(host);
   const mounted = root;
@@ -244,7 +244,7 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     expect(overflows(args)).toBe(false);
   });
 
-  it("ends the scroller in a one-pixel sentinel over the list's last pixel row", async () => {
+  it("ends the scroller in a one-pixel row over the list's last pixel row, with a 1 px sentinel at each end", async () => {
     mount(330);
 
     void executeTool("run_command", { workerId: W, command: HEREDOC }, PROV);
@@ -259,6 +259,15 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       list.getBoundingClientRect().bottom,
       1,
     );
+    const [start, end] = [sentinel.firstElementChild, sentinel.lastElementChild];
+    if (start === null || end === null || start === end)
+      throw new Error("The row has no two corners");
+    for (const corner of [start, end]) {
+      expect(corner.getBoundingClientRect().width).toBe(1);
+      expect(corner.getBoundingClientRect().height).toBe(1);
+    }
+    expect(start.getBoundingClientRect().left).toBeCloseTo(list.getBoundingClientRect().left, 1);
+    expect(end.getBoundingClientRect().right).toBeCloseTo(list.getBoundingClientRect().right, 1);
   });
 
   it("holds a one-row call in a 90 px pane until the row's end is inside the band", async () => {
@@ -324,6 +333,22 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     const allowed = !allowOnce.element().matches(":disabled");
     const endOnScreen = sentinel.getBoundingClientRect().bottom <= window.innerHeight;
     expect({ allowed, endOnScreen }).not.toEqual({ allowed: true, endOnScreen: false });
+  });
+
+  it("holds a call whose arguments' last row the window cuts on the right", async () => {
+    // Only the pane's left 60 px are inside the viewport: every line is cut after about 44 px.
+    mount(330, 0, window.innerWidth - 60);
+
+    void executeTool(
+      "read_file",
+      { path: "/home/u/.swarm/worktrees/builder/src/lib/display-escape.ts" },
+      PROV,
+    );
+    await prompt("read_file");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    await expect.element(allowOnce).toBeDisabled();
+    await expect.element(allowOnce).toHaveAccessibleDescription(SCROLL_REASON);
   });
 
   it("holds a call whose arguments' end the window cuts away, with the scroll sentence", async () => {

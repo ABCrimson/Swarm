@@ -81,17 +81,20 @@ function useArmed(): boolean {
 
 /**
  * The scroll hold on Allow: whether the end of the argument scroller has
- * been on screen since the content last grew. A one-pixel sentinel is the
- * scroller's last child, laid over the list's last pixel row, and an
- * IntersectionObserver with no root watches it against the viewport, so
- * every clip counts: the scroller's, the band's, the pane's and the
- * window's. Arguments that fit on screen release at the first observation,
+ * been on screen since the content last grew. The scroller's last child is
+ * a one-pixel row laid over the list's last pixel row, holding two 1 px
+ * sentinels at its inline start and end, and an IntersectionObserver with no
+ * root watches both against the viewport; the end counts as seen only while
+ * both are on screen at once, so every clip counts, sideways as well as
+ * below: the scroller's, the band's, the pane's and the window's (rect
+ * clips, so two visible corners mean the whole row between them is).
+ * Arguments that fit on screen release at the first observation,
  * long ones when scrolled to their end, and a block the band or the pane
  * cuts off stays held until its end is scrolled into view (no scroll
  * listener, no layout read). A sentinel of zero height would sit on the
  * scroller's clip edge, half a pixel below it where the scroller's height is
- * fractional, and never intersect; one pixel over the content does, and adds
- * nothing to the scroll range. Scrolling back up keeps the release; each
+ * fractional, and never intersect; one pixel over the content does, and
+ * adds nothing to the scroll range. Scrolling back up keeps the release; each
  * Show All expansion (`grown`) holds again until the new end is reached,
  * with a new observer, because one reports only changes after its first
  * entry. No observer runs while a shortened value is shown cut (`whole` is
@@ -112,15 +115,20 @@ function useEndSeen(grown: number, whole: boolean) {
   // The `grown` count of the last observation, so a growth waits for its own.
   const [observedAt, setObservedAt] = useState<number | null>(null);
   useEffect(() => {
-    const target = end.current;
-    if (!whole || target === null || typeof IntersectionObserver !== "function") return;
+    const edge = end.current;
+    if (!whole || edge === null || typeof IntersectionObserver !== "function") return;
+    const corners = [...edge.children];
+    // Each corner's latest entry: the row counts as seen only while both are on screen at once.
+    const onScreen = new Map<Element, boolean>();
     const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) onScreen.set(entry.target, entry.isIntersecting);
+      if (onScreen.size < corners.length) return;
       setObservedAt(grown);
-      if (entries.every((entry) => !entry.isIntersecting)) return;
+      if (![...onScreen.values()].every(Boolean)) return;
       setSeenAt(grown);
       observer.disconnect();
     });
-    observer.observe(target);
+    for (const corner of corners) observer.observe(corner);
     return () => observer.disconnect();
   }, [grown, whole]);
   return {
@@ -249,8 +257,11 @@ function ApprovalRow({
           }}
         >
           <ApprovalArgList review={review} />
-          {/* The scroll hold's sentinel: one pixel over the list's last pixel row, so it adds nothing to the scroll range. */}
-          <div ref={end} className="pointer-events-none -mt-px h-px" />
+          {/* The scroll hold's sentinels: two 1 px corners over the list's last pixel row, at its inline start and end, so they add nothing to the scroll range. */}
+          <div ref={end} className="pointer-events-none -mt-px flex h-px justify-between">
+            <div className="size-px" />
+            <div className="size-px" />
+          </div>
         </div>
       )}
       <ApprovalBlockedReason review={review} scrollHeld={scrollHeld && known} keepBox={boxKept} />

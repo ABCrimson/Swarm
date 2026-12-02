@@ -96,10 +96,12 @@ export function installIntersectionObserver({
   vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
 }
 
-/** Delivers an entry saying `isIntersecting` to every observer watching a target. */
-export function setIntersecting(isIntersecting: boolean): void {
+/** Delivers an entry saying `isIntersecting` for every observed target, or only for `only`. */
+export function setIntersecting(isIntersecting: boolean, only?: Element): void {
   for (const observer of [...live]) {
-    for (const { target } of observer.watches()) observer.deliver(target, isIntersecting);
+    for (const { target } of observer.watches()) {
+      if (only === undefined || target === only) observer.deliver(target, isIntersecting);
+    }
   }
 }
 
