@@ -220,6 +220,14 @@ describe("WorkerStore", () => {
       expect(keptAfter(`ok\u001b]52;c;${"A".repeat(OUTPUT_BUFFER_CHARS)}`)).toBe("");
     });
 
+    const CSI_8BIT = String.fromCodePoint(0x9b);
+
+    it("starts the kept output past an 8-bit CSI the cut falls inside", () => {
+      const head = `${CSI_8BIT}31m`;
+
+      expect(keptAfter(cutInto(head, 2))).toBe(fillAfter(head, 2));
+    });
+
     it("does nothing for a non-existent worker", () => {
       useWorkerStore.getState().appendOutput("non-existent", "data");
 
