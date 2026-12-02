@@ -322,7 +322,7 @@ describe("WorkerStore", () => {
       ]);
     });
 
-    it("forgets a dropped sequence still arriving when its worker is removed and added again", () => {
+    it("starts a worker removed and added again with empty output, not the opener its old buffer kept", () => {
       const worker = createWorker();
       const { addWorker, appendOutput, removeWorker } = useWorkerStore.getState();
       addWorker(worker);
@@ -334,7 +334,7 @@ describe("WorkerStore", () => {
       expect(useWorkerStore.getState().workers.get(worker.id)?.output).toBe("hi");
     });
 
-    it("forgets a dropped sequence still arriving when its worker is added again", () => {
+    it("starts a worker added again with empty output, not the opener its old buffer kept", () => {
       // A replayed worker_spawned for a worker the store holds.
       const worker = createWorker();
       const { addWorker, appendOutput } = useWorkerStore.getState();
@@ -346,7 +346,7 @@ describe("WorkerStore", () => {
       expect(useWorkerStore.getState().workers.get(worker.id)?.output).toBe("hi");
     });
 
-    it("forgets a dropped sequence still arriving when its removed worker comes back as a missing one", () => {
+    it("starts a removed worker that comes back as a missing one with empty output, not the opener its old buffer kept", () => {
       // A list_workers snapshot or the spawn placeholder re-adds it.
       const worker = createWorker();
       const { addWorker, addMissingWorkers, appendOutput, removeWorker } =

@@ -329,8 +329,8 @@ importers:
         specifier: 18.4.0
         version: 18.4.0
       node:
-        specifier: runtime:28.0.0-nightly20261201d4318d93f3
-        version: runtime:28.0.0-nightly20261201d4318d93f3
+        specifier: runtime:28.0.0-nightly20261202ccf9d2d2f9
+        version: runtime:28.0.0-nightly20261202ccf9d2d2f9
       oxc-transform-react:
         specifier: 0.158.0
         version: 0.158.0
@@ -2625,7 +2625,7 @@ packages:
     cpu: [x64, arm64]
     os: [win32]
 
-  node@runtime:28.0.0-nightly20261201d4318d93f3:
+  node@runtime:28.0.0-nightly20261202ccf9d2d2f9:
     resolution:
       type: variations
       variants:
@@ -2633,19 +2633,9 @@ packages:
             archive: tarball
             bin:
               node: bin/node
-            integrity: sha256-y4q4zteRyYqOh0Y71GOzx2OTCSmhs0YhixtOhEtjDUk=
+            integrity: sha256-jvrQqJ6ynTi3QeJrqlDkkG5td6/NyzgzkrzwOETY9/U=
             type: binary
-            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261201d4318d93f3/node-v28.0.0-nightly20261201d4318d93f3-aix-ppc64.tar.gz
-          targets:
-            - cpu: ppc64
-              os: aix
-        - resolution:
-            archive: tarball
-            bin:
-              node: bin/node
-            integrity: sha256-AONpY+smKwFNubPXlFGK75ztESN4FVTz3u4QRJfiiaA=
-            type: binary
-            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261201d4318d93f3/node-v28.0.0-nightly20261201d4318d93f3-darwin-arm64.tar.gz
+            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261202ccf9d2d2f9/node-v28.0.0-nightly20261202ccf9d2d2f9-darwin-arm64.tar.gz
           targets:
             - cpu: arm64
               os: darwin
@@ -2653,9 +2643,9 @@ packages:
             archive: tarball
             bin:
               node: bin/node
-            integrity: sha256-lTTsWdnxQjXL85Zq5cP8iKs7eaUfSBcMXdPWVJ5V/Bk=
+            integrity: sha256-vyQJEPwvA4rXqY2OGK981l7kWskyUMDlrxIzXjQbEAo=
             type: binary
-            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261201d4318d93f3/node-v28.0.0-nightly20261201d4318d93f3-linux-arm64.tar.gz
+            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261202ccf9d2d2f9/node-v28.0.0-nightly20261202ccf9d2d2f9-linux-arm64.tar.gz
           targets:
             - cpu: arm64
               os: linux
@@ -2663,9 +2653,9 @@ packages:
             archive: tarball
             bin:
               node: bin/node
-            integrity: sha256-4PMpl4FhpeQ7vfYxe/H5rZnD1rmRz5w5/TDxxgYyQfs=
+            integrity: sha256-eGOvA8ciut4/mZqjcEhMbGCg4BmtEPellYNUw5IY3mA=
             type: binary
-            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261201d4318d93f3/node-v28.0.0-nightly20261201d4318d93f3-linux-ppc64le.tar.gz
+            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261202ccf9d2d2f9/node-v28.0.0-nightly20261202ccf9d2d2f9-linux-ppc64le.tar.gz
           targets:
             - cpu: ppc64le
               os: linux
@@ -2673,9 +2663,9 @@ packages:
             archive: tarball
             bin:
               node: bin/node
-            integrity: sha256-3XzPhotDSBuCvKChcuC+bU+hrmEG9E2hiozF4kaL6DM=
+            integrity: sha256-o5+5znYI1b3H84D60vm+5EhQwQqHljZ6xevkqNSN+fk=
             type: binary
-            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261201d4318d93f3/node-v28.0.0-nightly20261201d4318d93f3-linux-s390x.tar.gz
+            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261202ccf9d2d2f9/node-v28.0.0-nightly20261202ccf9d2d2f9-linux-s390x.tar.gz
           targets:
             - cpu: s390x
               os: linux
@@ -2683,20 +2673,9 @@ packages:
             archive: tarball
             bin:
               node: bin/node
-            integrity: sha256-6h12wwN3Ty7Z7HUQH1FB2/kY9863k6j+sZfogj+f+X8=
+            integrity: sha256-e3wXEdqCJet877zX176r/1sjzUinwLVFr287AJeFraw=
             type: binary
-            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261201d4318d93f3/node-v28.0.0-nightly20261201d4318d93f3-linux-x64-musl.tar.gz
-          targets:
-            - cpu: x64
-              os: linux
-              libc: musl
-        - resolution:
-            archive: tarball
-            bin:
-              node: bin/node
-            integrity: sha256-M/f3wmBKuCBpB9w3JzbRLy8pYDl2fLRLwrnuktJGqn8=
-            type: binary
-            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261201d4318d93f3/node-v28.0.0-nightly20261201d4318d93f3-linux-x64.tar.gz
+            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261202ccf9d2d2f9/node-v28.0.0-nightly20261202ccf9d2d2f9-linux-x64.tar.gz
           targets:
             - cpu: x64
               os: linux
@@ -2704,10 +2683,10 @@ packages:
             archive: zip
             bin:
               node: node.exe
-            integrity: sha256-3Lx+mobxI0QtW3AYi6Q9zrVeIirXEXbC5vb+HvnZJCg=
-            prefix: node-v28.0.0-nightly20261201d4318d93f3-win-arm64
+            integrity: sha256-muuwidVAKzc+V7TyAmU3PtNcPm1ovTJRd02md2pNOiM=
+            prefix: node-v28.0.0-nightly20261202ccf9d2d2f9-win-arm64
             type: binary
-            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261201d4318d93f3/node-v28.0.0-nightly20261201d4318d93f3-win-arm64.zip
+            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261202ccf9d2d2f9/node-v28.0.0-nightly20261202ccf9d2d2f9-win-arm64.zip
           targets:
             - cpu: arm64
               os: win32
@@ -2715,14 +2694,14 @@ packages:
             archive: zip
             bin:
               node: node.exe
-            integrity: sha256-nRRoRzDaHcvrMLmX+SS1RlAmsAB36QyKdUjcvhVZr+U=
-            prefix: node-v28.0.0-nightly20261201d4318d93f3-win-x64
+            integrity: sha256-A0Xit2FyaI980RoHNJQUKWluqkujHCAuYd56aCDG2LE=
+            prefix: node-v28.0.0-nightly20261202ccf9d2d2f9-win-x64
             type: binary
-            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261201d4318d93f3/node-v28.0.0-nightly20261201d4318d93f3-win-x64.zip
+            url: https://nodejs.org/download/nightly/v28.0.0-nightly20261202ccf9d2d2f9/node-v28.0.0-nightly20261202ccf9d2d2f9-win-x64.zip
           targets:
             - cpu: x64
               os: win32
-    version: 28.0.0-nightly20261201d4318d93f3
+    version: 28.0.0-nightly20261202ccf9d2d2f9
     hasBin: true
 
   obug@3.0.0:
@@ -5234,7 +5213,7 @@ snapshots:
   napi-windows-process-start-time@0.1.0:
     optional: true
 
-  node@runtime:28.0.0-nightly20261201d4318d93f3: {}
+  node@runtime:28.0.0-nightly20261202ccf9d2d2f9: {}
 
   obug@3.0.0: {}
 
