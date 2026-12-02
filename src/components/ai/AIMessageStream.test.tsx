@@ -50,6 +50,14 @@ describe("AIMessageStream", () => {
     expect(elapsed).toBeLessThan(1000);
   });
 
+  it("marks a code block as a house scroller that the keyboard can reach", () => {
+    const { container } = render(<AIMessageStream content={"```\nx\n```"} isStreaming={false} />);
+    const block = container.querySelector("pre");
+
+    expect(block).toHaveClass("scroll-area", "overflow-x-auto");
+    expect(block).toHaveAttribute("tabindex", "0");
+  });
+
   it("treats # as a comment only in hash-comment languages", () => {
     render(<AIMessageStream content={"```rust\n#[derive(Debug)]\n```"} isStreaming={false} />);
     const hash = screen.getByText("#[");

@@ -101,6 +101,8 @@ describe("AgentChat", () => {
     // scroller starts (and stays, until the user scrolls up) at its end.
     const log = screen.getByRole("log");
     expect(log).toHaveClass("flex", "flex-col-reverse", "overflow-y-auto");
+    // The house scroller hook (src/styles/components.css).
+    expect(log).toHaveClass("scroll-area");
     // A single child: the reversal moves the scroll anchor, never the message order.
     expect(log.children).toHaveLength(1);
     expect(log.firstElementChild).toHaveClass("flex", "flex-col");

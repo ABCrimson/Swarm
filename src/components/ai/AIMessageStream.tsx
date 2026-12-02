@@ -14,7 +14,7 @@ const CONTAINER =
   "relative rounded-md border border-border bg-surface-2/60 px-4 py-3 font-sans text-(length:--text-md) leading-[1.7] wrap-anywhere whitespace-pre-wrap text-[oklch(0.88_0.03_220)] backdrop-blur-[12px] backdrop-saturate-150";
 
 const CODE_BLOCK =
-  "my-2 block overflow-x-auto rounded-[6px] border border-[oklch(0.20_0.03_220)] bg-surface-0 px-3.5 py-3 font-mono text-[13px] leading-[1.6] text-fg [tab-size:2]";
+  "scroll-area my-2 block overflow-x-auto rounded-[6px] border border-[oklch(0.20_0.03_220)] bg-surface-0 px-3.5 py-3 font-mono text-[13px] leading-[1.6] text-fg [tab-size:2]";
 
 const INLINE_CODE_CLASS =
   "rounded-sm bg-[oklch(0.12_0.02_220)] px-1.5 py-0.5 font-mono text-[0.9em] text-plasma";
