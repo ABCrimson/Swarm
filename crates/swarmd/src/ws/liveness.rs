@@ -45,7 +45,8 @@ pub(super) struct Liveness {
     /// [`Limits::liveness_timeout`]: how long a client has to answer a ping
     /// once the writer has flushed it.
     liveness_timeout: Duration,
-    /// When the client's last frame arrived.
+    /// When the client's last frame arrived, or the writer reported flushing
+    /// a ping the client had already answered, whichever is later.
     last_heard: Instant,
     ping: Ping,
     /// The id the next ping carries.
@@ -95,10 +96,14 @@ impl Liveness {
     }
 
     /// The writer flushed the batch holding the ping in flight at `at`.
+    /// A ping answered before this report counts as heard at `at`.
     pub(super) fn ping_flushed(&mut self, at: Instant) {
         self.ping = match self.ping {
             Ping::Queued { id } => Ping::Flushed { id, at },
-            Ping::Answered => Ping::Idle,
+            Ping::Answered => {
+                self.last_heard = self.last_heard.max(at);
+                Ping::Idle
+            }
             // No ping waits in the writer, so there is no flush to record.
             ping @ (Ping::Idle | Ping::Flushed { .. }) => ping,
         };
@@ -225,8 +230,11 @@ mod tests {
         // P1 queued at 20 s and taken into a batch written from 20 s to 55 s.
         let first = tick(&mut liveness).unwrap();
         liveness.pong(start + secs(21.0), &first);
-        liveness.ping_flushed(start + secs(55.0));
         assert_eq!(liveness.deadline(), Some(start + secs(81.0)));
+        // The answered ping counts as heard when its flush is reported, so
+        // the deadline is 60 s after the flush, not after the pong.
+        liveness.ping_flushed(start + secs(55.0));
+        assert_eq!(liveness.deadline(), Some(start + secs(115.0)));
         // P2 queued at 60 s behind a batch that takes 39.9 s.
         assert!(tick(&mut liveness).is_some());
         assert_eq!(liveness.deadline(), None, "P2 still waits in the writer");
@@ -239,11 +247,13 @@ mod tests {
     ///
     /// - C1: a peer that answers every ping within the liveness timeout of
     ///   the moment it was handed to the socket is never dropped by the read
-    ///   side, however flush reports, pongs, other frames and batches below
-    ///   the write deadline interleave.
+    ///   side, however flush reports, pongs, other frames and batches that
+    ///   finish by the write deadline interleave (a tick may run before a
+    ///   flush reported at the same instant).
     /// - C2: a read deadline is armed whenever the writer holds no ping, and
     ///   it is no later than the interval plus the timeout after the last
-    ///   frame heard, or the timeout after the flush of an unanswered ping.
+    ///   frame heard (or the flush of a ping answered before it), or the
+    ///   timeout after the flush of an unanswered ping.
     /// - C3: no ping is queued while another is in the writer or flushed and
     ///   unanswered.
     ///
@@ -255,7 +265,7 @@ mod tests {
         use super::*;
 
         /// Events per sequence.
-        const DEPTH: usize = 6;
+        const DEPTH: usize = 7;
 
         /// The fixed steps time advances by, in seconds.
         const STEPS: [u64; 3] = [1, 20, 39];
@@ -441,6 +451,9 @@ mod tests {
             fn flushed(&mut self) {
                 if let Some(flight) = self.flight.as_mut() {
                     flight.flushed = Some(self.now);
+                    if flight.answered {
+                        self.last_heard = self.now;
+                    }
                 }
                 self.clock.ping_flushed(self.at(self.now));
                 self.settle();
@@ -466,8 +479,10 @@ mod tests {
                 if let Some(flight) = self.flight
                     && let Some(entered) = flight.entered
                 {
-                    // The batch the ping led is under the write deadline.
-                    if flight.flushed.is_none() && end >= entered + T {
+                    // The batch holding the ping is flushed by its write
+                    // deadline, on the deadline's instant at the latest:
+                    // tokio's `Timeout` polls the batch before its timer.
+                    if flight.flushed.is_none() && end > entered + T {
                         return false;
                     }
                     if self.peer == Peer::Answers && !flight.answered && end >= entered + T {
