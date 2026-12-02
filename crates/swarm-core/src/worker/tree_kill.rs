@@ -205,8 +205,9 @@ fn kill_tree(pid: u32) {
 
 #[cfg(test)]
 mod tests {
-    use std::process::Stdio;
-    use std::time::{Duration, Instant};
+    use std::process::{ExitStatus, Stdio};
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::time::Duration;
 
     use super::*;
 
@@ -233,14 +234,21 @@ mod tests {
         cmd
     }
 
-    fn wait_with_deadline(child: &mut Child) -> std::process::ExitStatus {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            if let Some(status) = child.try_wait().expect("try_wait") {
-                return status;
-            }
-            assert!(Instant::now() < deadline, "the child outlived its kill");
-            std::thread::sleep(Duration::from_millis(20));
+    /// Reaps `child` with its own blocking `wait` on a helper thread and
+    /// hands it back with its status, or fails the test if it has not
+    /// exited 30 s after the signal (the helper thread is then left
+    /// blocked in `wait`).
+    fn reap_within_deadline(mut child: Child) -> (Child, ExitStatus) {
+        let pid = child.id();
+        let (reaped_tx, reaped_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let status = child.wait();
+            let _ = reaped_tx.send((child, status));
+        });
+        match reaped_rx.recv_timeout(Duration::from_secs(30)) {
+            Ok((child, status)) => (child, status.expect("the child is reaped")),
+            Err(RecvTimeoutError::Timeout) => panic!("the child (pid {pid}) outlived its signal"),
+            Err(RecvTimeoutError::Disconnected) => panic!("the reaping thread died"),
         }
     }
 
@@ -248,7 +256,7 @@ mod tests {
     fn test_kill_ends_a_running_child() {
         let mut child = sleeper().spawn().expect("the sleeper spawns");
         kill(&mut child);
-        assert!(!wait_with_deadline(&mut child).success());
+        assert!(!reap_within_deadline(child).1.success());
     }
 
     /// Once reaped, a child is left alone: a second kill (and a
@@ -257,7 +265,7 @@ mod tests {
     fn test_kill_and_terminate_after_the_child_was_reaped_are_no_ops() {
         let mut child = sleeper().spawn().expect("the sleeper spawns");
         kill(&mut child);
-        let status = wait_with_deadline(&mut child);
+        let (mut child, status) = reap_within_deadline(child);
         kill(&mut child);
         terminate(&mut child);
         assert_eq!(child.try_wait().expect("try_wait"), Some(status));
@@ -292,6 +300,6 @@ mod tests {
 
         let mut child = sleeper().spawn().expect("the sleeper spawns");
         terminate(&mut child);
-        assert_eq!(wait_with_deadline(&mut child).signal(), Some(15));
+        assert_eq!(reap_within_deadline(child).1.signal(), Some(15));
     }
 }

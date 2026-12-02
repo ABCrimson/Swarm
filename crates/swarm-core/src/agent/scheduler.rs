@@ -448,6 +448,7 @@ mod tests {
     use tokio::sync::Notify;
 
     use super::*;
+    use crate::test_support::wait_for;
 
     fn make_request(worker_id: Uuid, priority: TurnPriority) -> AgentTurnRequest {
         make_labeled(worker_id, priority, "test")
@@ -460,19 +461,6 @@ mod tests {
                 prompt: label.to_string(),
             },
             priority,
-        }
-    }
-
-    /// Polls `condition` every 5ms until it holds, panicking with `what`
-    /// after 5 seconds.
-    async fn eventually(what: &str, condition: impl Fn() -> bool) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while !condition() {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "timed out waiting for: {what}"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 
@@ -591,7 +579,10 @@ mod tests {
             .scheduler
             .enqueue(make_labeled(Uuid::new_v4(), TurnPriority::Low, "first"))
             .unwrap();
-        eventually("first turn running", || gated.in_flight() == 1).await;
+        wait_for("first turn running", || {
+            (gated.in_flight() == 1).then_some(())
+        })
+        .await;
 
         for (priority, label) in [
             (TurnPriority::Low, "low"),
@@ -631,7 +622,10 @@ mod tests {
             .enqueue(make_labeled(b, TurnPriority::Normal, "b1"))
             .unwrap();
 
-        eventually("a1 and b1 running together", || gated.in_flight() == 2).await;
+        wait_for("a1 and b1 running together", || {
+            (gated.in_flight() == 2).then_some(())
+        })
+        .await;
         assert_eq!(
             gated.started(),
             ["a1", "b1"],
@@ -655,7 +649,10 @@ mod tests {
             .scheduler
             .enqueue(make_request(worker, TurnPriority::Normal))
             .unwrap();
-        eventually("first turn running", || gated.in_flight() == 1).await;
+        wait_for("first turn running", || {
+            (gated.in_flight() == 1).then_some(())
+        })
+        .await;
 
         for _ in 0..AGENT_TURN_QUEUE_CAPACITY {
             gated
@@ -731,8 +728,8 @@ mod tests {
         scheduler
             .enqueue(make_labeled(worker, TurnPriority::Normal, "after"))
             .unwrap();
-        eventually("the turn after the panic ran", || {
-            completed.load(AtomicOrdering::SeqCst) == 1
+        wait_for("the turn after the panic ran", || {
+            (completed.load(AtomicOrdering::SeqCst) == 1).then_some(())
         })
         .await;
     }
@@ -749,7 +746,10 @@ mod tests {
                 .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
                 .unwrap();
         }
-        eventually("two turns running", || gated.in_flight() == 2).await;
+        wait_for("two turns running", || {
+            (gated.in_flight() == 2).then_some(())
+        })
+        .await;
         tokio::time::sleep(Duration::from_millis(30)).await;
         assert_eq!(gated.in_flight(), 2, "must not exceed the limit");
         gated.drain().await;
@@ -764,7 +764,10 @@ mod tests {
             .scheduler
             .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
             .unwrap();
-        eventually("a turn runs at a clamped limit", || gated.in_flight() == 1).await;
+        wait_for("a turn runs at a clamped limit", || {
+            (gated.in_flight() == 1).then_some(())
+        })
+        .await;
         gated.drain().await;
 
         gated.scheduler.set_concurrency(0);
@@ -787,13 +790,19 @@ mod tests {
                 .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
                 .unwrap();
         }
-        eventually("first turn running", || gated.in_flight() == 1).await;
+        wait_for("first turn running", || {
+            (gated.in_flight() == 1).then_some(())
+        })
+        .await;
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert_eq!(gated.in_flight(), 1, "the second turn must still be queued");
 
         gated.scheduler.set_concurrency(2);
         assert_eq!(gated.scheduler.concurrency(), 2);
-        eventually("second turn admitted", || gated.in_flight() == 2).await;
+        wait_for("second turn admitted", || {
+            (gated.in_flight() == 2).then_some(())
+        })
+        .await;
         gated.drain().await;
     }
 
@@ -809,7 +818,10 @@ mod tests {
                 .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
                 .unwrap();
         }
-        eventually("every slot taken", || gated.in_flight() == 3).await;
+        wait_for("every slot taken", || {
+            (gated.in_flight() == 3).then_some(())
+        })
+        .await;
         for _ in 0..3 {
             gated
                 .scheduler
@@ -826,8 +838,8 @@ mod tests {
         // Release the three running turns at once: of the three queued,
         // only one may start under the new cap.
         gated.release.notify_waiters();
-        eventually("the first queued turn running", || {
-            gated.started().len() == 4
+        wait_for("the first queued turn running", || {
+            (gated.started().len() == 4).then_some(())
         })
         .await;
         tokio::time::sleep(Duration::from_millis(30)).await;
@@ -850,7 +862,10 @@ mod tests {
                 .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
                 .unwrap();
         }
-        eventually("one turn running", || gated.in_flight() == 1).await;
+        wait_for("one turn running", || {
+            (gated.in_flight() == 1).then_some(())
+        })
+        .await;
         tokio::time::sleep(Duration::from_millis(30)).await;
         assert_eq!(
             gated.in_flight(),
@@ -879,7 +894,10 @@ mod tests {
                 .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
                 .unwrap();
         }
-        eventually("every slot taken", || gated.in_flight() == limit).await;
+        wait_for("every slot taken", || {
+            (gated.in_flight() == limit).then_some(())
+        })
+        .await;
         sample(&peak);
 
         for _ in 0..3 {

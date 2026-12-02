@@ -675,22 +675,21 @@ mod tests {
         }
     }
 
-    /// Polls `tail` until `done` accepts its contents, or panics after
-    /// ten seconds. The stderr thread races the child's exit.
-    async fn wait_for_tail(tail: &Arc<Mutex<VecDeque<u8>>>, done: impl Fn(&[u8]) -> bool) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        loop {
-            let observed: Vec<u8> = tail.lock().iter().copied().collect();
-            if done(&observed) {
-                return;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "stderr_tail never reached the expected state, got: {:?}",
-                String::from_utf8_lossy(&observed)
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+    /// Reaps `child`, then waits for the `piped-err-<pid>` thread to reach
+    /// end of stream and returns the final `tail`. The thread ends at its
+    /// own pace after the child exits and gives no signal of it but
+    /// dropping its clone of `tail`, so that is polled (with
+    /// `test_support::wait_for`'s deadline).
+    async fn final_stderr_tail(mut child: Child, tail: &Arc<Mutex<VecDeque<u8>>>) -> Vec<u8> {
+        tokio::task::spawn_blocking(move || child.wait())
+            .await
+            .expect("the reap task ends")
+            .expect("the child is reaped");
+        crate::test_support::wait_for("the stderr reader to reach end of stream", || {
+            (Arc::strong_count(tail) == 1).then_some(())
+        })
+        .await;
+        tail.lock().iter().copied().collect()
     }
 
     /// Lines written to a real child's stdin come back, framed, on
@@ -847,13 +846,9 @@ mod tests {
         };
 
         let handle = spawn_piped(program, &args, "", &HashMap::new()).expect("spawns");
-        let mut child = handle.child;
-        let _ = tokio::task::spawn_blocking(move || child.wait()).await;
-
-        wait_for_tail(&handle.stderr_tail, |tail| {
-            String::from_utf8_lossy(tail).contains(EXPECTED)
-        })
-        .await;
+        let tail = final_stderr_tail(handle.child, &handle.stderr_tail).await;
+        let tail = String::from_utf8_lossy(&tail);
+        assert!(tail.contains(EXPECTED), "stderr_tail: {tail:?}");
     }
 
     /// Past its cap the tail keeps exactly the most recent
@@ -862,12 +857,12 @@ mod tests {
     async fn test_stderr_tail_keeps_only_the_last_bytes() {
         let (program, args) = platform_stderr_flood(3 * STDERR_TAIL_CAP);
         let handle = spawn_piped(program, &args, "", &HashMap::new()).expect("spawns");
-        let mut child = handle.child;
-        let _ = tokio::task::spawn_blocking(move || child.wait()).await;
-
-        wait_for_tail(&handle.stderr_tail, |tail| tail.ends_with(b"END")).await;
-        let tail = handle.stderr_tail.lock();
+        let tail = final_stderr_tail(handle.child, &handle.stderr_tail).await;
         assert_eq!(tail.len(), STDERR_TAIL_CAP);
+        assert!(
+            tail.ends_with(b"END"),
+            "the tail ends with the last bytes written"
+        );
         assert!(tail.iter().rev().skip(3).all(|&b| b == b'x'));
     }
 }
