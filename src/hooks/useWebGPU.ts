@@ -8,6 +8,32 @@ import { reducedMotionAtom, themeAtom } from "#store/ui";
 export const RECOVERY_DELAY_MS = 1000;
 /** Device losses in a row after which the hook stops re-initializing. */
 export const MAX_RECOVERIES = 3;
+/**
+ * Most pixels the canvas backing store holds (1080p). A larger display is
+ * rendered at a uniformly smaller size and stretched by the CSS box: the
+ * background is soft, bloomed and dim, and every post-processing pass scales
+ * with the pixel count.
+ */
+export const MAX_BACKING_PIXELS = 1920 * 1080;
+
+/**
+ * Scales a device-pixel size down, keeping its aspect ratio, to at most
+ * {@link MAX_BACKING_PIXELS}. Each axis is rounded down, so the product never
+ * passes the cap; an axis never drops below one pixel, and the other axis
+ * gives way when one is pinned there.
+ */
+export function cappedBackingSize(
+  width: number,
+  height: number,
+): { readonly width: number; readonly height: number } {
+  const scale = Math.min(1, MAX_BACKING_PIXELS / (width * height)) ** 0.5;
+  const cappedHeight = Math.max(1, Math.min(Math.floor(height * scale), MAX_BACKING_PIXELS));
+  const cappedWidth = Math.max(
+    1,
+    Math.min(Math.floor(width * scale), Math.floor(MAX_BACKING_PIXELS / cappedHeight)),
+  );
+  return { width: cappedWidth, height: cappedHeight };
+}
 
 export interface UseWebGPUResult {
   /** Ref for the `<canvas>` to render into (a stable state setter). */
@@ -18,7 +44,7 @@ export interface UseWebGPUResult {
   readonly isSupported: boolean;
   /** A device and configured context are available. */
   readonly isReady: boolean;
-  /** Canvas size in device pixels (0 until first measured). */
+  /** Canvas backing-store size in pixels, capped at {@link MAX_BACKING_PIXELS} (0 until first measured). */
   readonly canvasWidth: number;
   readonly canvasHeight: number;
   /** Why initialization most recently failed, or `null`. */
@@ -28,8 +54,8 @@ export interface UseWebGPUResult {
 /**
  * Owns the WebGPU device for a canvas: initializes it while particles are
  * enabled (supported, `particlesEnabled`, motion not reduced), keeps the
- * canvas backing store at its device-pixel size, and recovers from device
- * loss.
+ * canvas backing store at its device-pixel size (capped at
+ * {@link MAX_BACKING_PIXELS}), and recovers from device loss.
  *
  * Lifecycle rules:
  * - Initializations are serialized: a new one starts only after the
@@ -59,15 +85,18 @@ export function useWebGPU(): UseWebGPUResult {
   const supported = isWebGPUSupported();
   const enabled = supported && theme.particlesEnabled && !reducedMotion;
 
-  // Keep the canvas backing store at the element's device-pixel size.
+  // Keep the canvas backing store at the element's device-pixel size, capped.
   useEffect(() => {
     if (!canvas) return;
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
       const exact = entry.devicePixelContentBoxSize?.[0];
-      const width = exact?.inlineSize ?? Math.round(entry.contentRect.width * devicePixelRatio);
-      const height = exact?.blockSize ?? Math.round(entry.contentRect.height * devicePixelRatio);
-      if (width === 0 || height === 0) return;
+      const deviceWidth =
+        exact?.inlineSize ?? Math.round(entry.contentRect.width * devicePixelRatio);
+      const deviceHeight =
+        exact?.blockSize ?? Math.round(entry.contentRect.height * devicePixelRatio);
+      if (deviceWidth === 0 || deviceHeight === 0) return;
+      const { width, height } = cappedBackingSize(deviceWidth, deviceHeight);
       canvas.width = width;
       canvas.height = height;
       setSize((prev) =>

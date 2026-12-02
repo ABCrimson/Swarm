@@ -1,8 +1,9 @@
 // ── Post-Processing Pipeline ─────────────────────────
-// Bloom (threshold + dual Kawase blur + composite), chromatic aberration
-// and vignette over the particle scene, chained through ping-pong
-// textures. Every texture view and bind group is built once per pipeline
-// (per canvas size); a frame only encodes passes.
+// Bloom (threshold + dual Kawase blur) over the particle scene, then one
+// final pass that adds the bloom, applies chromatic aberration and the
+// vignette, and writes the output. Every texture view and bind group is
+// built once per pipeline (per canvas size); a frame only encodes passes
+// into the caller's command encoder.
 
 // ── Shared fullscreen triangle vertex shader ────────
 const FULLSCREEN_VERTEX_WGSL = /* wgsl */ `
@@ -95,75 +96,56 @@ fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
 }
 `;
 
-// ── Bloom Composite ────────────────────────────────
-const BLOOM_COMPOSITE_WGSL = /* wgsl */ `
-@group(0) @binding(0) var sceneTex: texture_2d<f32>;
-@group(0) @binding(1) var bloomTex: texture_2d<f32>;
-@group(0) @binding(2) var inputSampler: sampler;
-
-@fragment
-fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
-  let scene = textureSample(sceneTex, inputSampler, uv);
-  let bloom = textureSample(bloomTex, inputSampler, uv);
-  return scene + bloom * 0.3;
-}
-`;
-
-// ── Chromatic Aberration ───────────────────────────
-const CHROMATIC_ABERRATION_WGSL = /* wgsl */ `
-struct CAParams {
+// ── Final Pass: Bloom Composite + Chromatic Aberration + Vignette ──
+const FINAL_WGSL = /* wgsl */ `
+struct FinalParams {
   intensity: f32,
 }
 
-@group(0) @binding(0) var inputTex: texture_2d<f32>;
-@group(0) @binding(1) var inputSampler: sampler;
-@group(0) @binding(2) var<uniform> params: CAParams;
+@group(0) @binding(0) var sceneTex: texture_2d<f32>;
+@group(0) @binding(1) var bloomTex: texture_2d<f32>;
+@group(0) @binding(2) var inputSampler: sampler;
+@group(0) @binding(3) var<uniform> params: FinalParams;
 
-@fragment
-fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
-  let center = vec2f(0.5);
-  let toCenter = uv - center;
-  let dist = length(toCenter);
-  let distortion = dist * dist * params.intensity;
-
-  let r = textureSample(inputTex, inputSampler, uv + toCenter * distortion).r;
-  let g = textureSample(inputTex, inputSampler, uv).g;
-  let b = textureSample(inputTex, inputSampler, uv - toCenter * distortion).b;
-  let a = textureSample(inputTex, inputSampler, uv).a;
-
-  return vec4f(r, g, b, a);
+// Scene plus bloom at one (possibly offset) position.
+fn composite(uv: vec2f) -> vec3f {
+  return textureSample(sceneTex, inputSampler, uv).rgb
+    + textureSample(bloomTex, inputSampler, uv).rgb * 0.3;
 }
-`;
-
-// ── Vignette ──────────────────────────────────────
-const VIGNETTE_WGSL = /* wgsl */ `
-@group(0) @binding(0) var inputTex: texture_2d<f32>;
-@group(0) @binding(1) var inputSampler: sampler;
 
 @fragment
 fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
-  let color = textureSample(inputTex, inputSampler, uv);
+  // Chromatic aberration: red and blue shift radially in opposite
+  // directions by (uv - 0.5) × dist² × intensity, a shift of
+  // dist³ × intensity in UV units.
+  let toCenter = uv - vec2f(0.5);
+  let offset = toCenter * (dot(toCenter, toCenter) * params.intensity);
+  let color = vec3f(
+    composite(uv + offset).r,
+    composite(uv).g,
+    composite(uv - offset).b,
+  );
 
   // Vignette: oklch(0 0 0 / 0.4) at edges, clear center
-  let center = vec2f(0.5);
-  let dist = length(uv - center) * 1.4;
+  let dist = length(toCenter) * 1.4;
   let vignette = 1.0 - smoothstep(0.4, 1.2, dist) * 0.4;
 
-  return vec4f(color.rgb * vignette, color.a);
+  // The canvas is opaque: alpha is 1.
+  return vec4f(color * vignette, 1.0);
 }
 `;
 
 // ── Bloom mip levels ────────────────────────────────
 const BLOOM_MIP_COUNT = 4;
 
-/** Radial chromatic-aberration strength (distortion = dist² × intensity). */
+/** Radial chromatic-aberration strength: the red/blue offset is (uv - 0.5) × dist² × intensity. */
 const CA_INTENSITY = 2.0;
 
 /** Bind groups that sample the scene texture, rebuilt only when that texture changes. */
 interface InputBindGroups {
   readonly input: GPUTexture;
   readonly threshold: GPUBindGroup;
-  readonly composite: GPUBindGroup;
+  readonly final: GPUBindGroup;
 }
 
 /**
@@ -181,9 +163,7 @@ export interface PostProcessPipeline {
     readonly threshold: GPURenderPipeline;
     readonly down: GPURenderPipeline;
     readonly up: GPURenderPipeline;
-    readonly composite: GPURenderPipeline;
-    readonly chromatic: GPURenderPipeline;
-    readonly vignette: GPURenderPipeline;
+    readonly final: GPURenderPipeline;
   };
   /** Bloom mip views (index 0 = half resolution). */
   readonly mipViews: readonly GPUTextureView[];
@@ -191,10 +171,6 @@ export interface PostProcessPipeline {
   readonly downBindGroups: readonly GPUBindGroup[];
   /** Up pass i reads mip i + 1 into mip i. */
   readonly upBindGroups: readonly GPUBindGroup[];
-  readonly pingView: GPUTextureView;
-  readonly pongView: GPUTextureView;
-  readonly chromaticBindGroup: GPUBindGroup;
-  readonly vignetteBindGroup: GPUBindGroup;
   /** Everything {@link destroyPostProcessPipeline} releases. */
   readonly owned: readonly (GPUTexture | GPUBuffer)[];
 }
@@ -208,8 +184,8 @@ function at<T>(items: readonly T[], index: number): T {
 
 /**
  * Creates the post-processing chain for a `width` × `height` scene: its
- * six pipelines (compiled concurrently, sharing one vertex module), the
- * ping-pong and bloom-mip textures, uniforms, views and bind groups.
+ * four pipelines (compiled concurrently, sharing one vertex module), the
+ * bloom-mip textures, uniforms, views and bind groups.
  */
 export async function createPostProcessPipeline(
   device: GPUDevice,
@@ -217,7 +193,11 @@ export async function createPostProcessPipeline(
   width: number,
   height: number,
 ): Promise<PostProcessPipeline> {
-  const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+  const sampler = device.createSampler({
+    label: "post-sampler",
+    magFilter: "linear",
+    minFilter: "linear",
+  });
   const vertexModule = device.createShaderModule({
     label: "fullscreen-vertex",
     code: FULLSCREEN_VERTEX_WGSL,
@@ -244,23 +224,27 @@ export async function createPostProcessPipeline(
   // ── Layouts ────────────────────────────────────
   const fragment = GPUShaderStage.FRAGMENT;
   const texSamplerLayout = device.createBindGroupLayout({
+    label: "post-texture-sampler",
     entries: [
       { binding: 0, visibility: fragment, texture: {} },
       { binding: 1, visibility: fragment, sampler: {} },
     ],
   });
   const texSamplerUniformLayout = device.createBindGroupLayout({
+    label: "post-texture-sampler-uniform",
     entries: [
       { binding: 0, visibility: fragment, texture: {} },
       { binding: 1, visibility: fragment, sampler: {} },
       { binding: 2, visibility: fragment, buffer: { type: "uniform" } },
     ],
   });
-  const compositeLayout = device.createBindGroupLayout({
+  const finalLayout = device.createBindGroupLayout({
+    label: "post-final",
     entries: [
       { binding: 0, visibility: fragment, texture: {} },
       { binding: 1, visibility: fragment, texture: {} },
       { binding: 2, visibility: fragment, sampler: {} },
+      { binding: 3, visibility: fragment, buffer: { type: "uniform" } },
     ],
   });
 
@@ -272,23 +256,19 @@ export async function createPostProcessPipeline(
   ): Promise<GPURenderPipeline> =>
     device.createRenderPipelineAsync({
       label,
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+      layout: device.createPipelineLayout({ label, bindGroupLayouts: [layout] }),
       vertex: { module: vertexModule },
       fragment: { module: device.createShaderModule({ label, code }), targets: [{ format }] },
     });
 
-  const [threshold, down, up, composite, chromatic, vignette] = await Promise.all([
+  const [threshold, down, up, final] = await Promise.all([
     fullscreenPipeline("bloom-threshold", BLOOM_THRESHOLD_WGSL, texSamplerLayout),
     fullscreenPipeline("kawase-down", KAWASE_DOWN_WGSL, texSamplerUniformLayout),
     fullscreenPipeline("kawase-up", KAWASE_UP_WGSL, texSamplerUniformLayout),
-    fullscreenPipeline("bloom-composite", BLOOM_COMPOSITE_WGSL, compositeLayout),
-    fullscreenPipeline("chromatic-aberration", CHROMATIC_ABERRATION_WGSL, texSamplerUniformLayout),
-    fullscreenPipeline("vignette", VIGNETTE_WGSL, texSamplerLayout),
+    fullscreenPipeline("post-final", FINAL_WGSL, finalLayout),
   ]);
 
   // ── Textures, views, uniforms ──────────────────
-  const ping = texture(width, height, "ping");
-  const pong = texture(width, height, "pong");
   const mips = Array.from({ length: BLOOM_MIP_COUNT }, (_, i) =>
     texture(width >> (i + 1), height >> (i + 1), `bloom-mip-${i}`),
   );
@@ -298,12 +278,11 @@ export async function createPostProcessPipeline(
   const texelBuffers = mips.map((mip, i) =>
     uniform(Float32Array.of(1 / mip.width, 1 / mip.height), `bloom-texel-${i}`),
   );
-  const caBuffer = uniform(Float32Array.of(CA_INTENSITY), "chromatic-params");
-  const pingView = ping.createView();
-  const pongView = pong.createView();
+  const finalBuffer = uniform(Float32Array.of(CA_INTENSITY), "final-params");
 
-  const blurBindGroup = (source: GPUTextureView, texel: GPUBuffer): GPUBindGroup =>
+  const blurBindGroup = (label: string, source: GPUTextureView, texel: GPUBuffer): GPUBindGroup =>
     device.createBindGroup({
+      label,
       layout: texSamplerUniformLayout,
       entries: [
         { binding: 0, resource: source },
@@ -314,26 +293,10 @@ export async function createPostProcessPipeline(
 
   const downBindGroups = mipViews
     .slice(1)
-    .map((_, k) => blurBindGroup(at(mipViews, k), at(texelBuffers, k + 1)));
+    .map((_, k) => blurBindGroup(`kawase-down-${k}`, at(mipViews, k), at(texelBuffers, k + 1)));
   const upBindGroups = mipViews
     .slice(1)
-    .map((_, i) => blurBindGroup(at(mipViews, i + 1), at(texelBuffers, i)));
-
-  const chromaticBindGroup = device.createBindGroup({
-    layout: texSamplerUniformLayout,
-    entries: [
-      { binding: 0, resource: pingView },
-      { binding: 1, resource: sampler },
-      { binding: 2, resource: { buffer: caBuffer } },
-    ],
-  });
-  const vignetteBindGroup = device.createBindGroup({
-    layout: texSamplerLayout,
-    entries: [
-      { binding: 0, resource: pongView },
-      { binding: 1, resource: sampler },
-    ],
-  });
+    .map((_, i) => blurBindGroup(`kawase-up-${i}`, at(mipViews, i + 1), at(texelBuffers, i)));
 
   let cached: InputBindGroups | null = null;
   const inputBindGroups = (input: GPUTexture): InputBindGroups => {
@@ -342,18 +305,21 @@ export async function createPostProcessPipeline(
     cached = {
       input,
       threshold: device.createBindGroup({
+        label: "bloom-threshold",
         layout: texSamplerLayout,
         entries: [
           { binding: 0, resource: inputView },
           { binding: 1, resource: sampler },
         ],
       }),
-      composite: device.createBindGroup({
-        layout: compositeLayout,
+      final: device.createBindGroup({
+        label: "post-final",
+        layout: finalLayout,
         entries: [
           { binding: 0, resource: inputView },
           { binding: 1, resource: at(mipViews, 0) },
           { binding: 2, resource: sampler },
+          { binding: 3, resource: { buffer: finalBuffer } },
         ],
       }),
     };
@@ -364,38 +330,35 @@ export async function createPostProcessPipeline(
     width,
     height,
     inputBindGroups,
-    passes: { threshold, down, up, composite, chromatic, vignette },
+    passes: { threshold, down, up, final },
     mipViews,
     downBindGroups,
     upBindGroups,
-    pingView,
-    pongView,
-    chromaticBindGroup,
-    vignetteBindGroup,
-    owned: [ping, pong, ...mips, ...texelBuffers, caBuffer],
+    owned: [...mips, ...texelBuffers, finalBuffer],
   };
 }
 
 /**
- * Encodes and submits the whole chain, reading the scene from
+ * Encodes the whole chain into `encoder`, reading the scene from
  * `inputTexture` and writing the final image to `outputView` — the only
- * per-frame resource (normally the canvas's current texture). The scene
- * texture's bind groups are built on first use and reused while the same
- * texture comes back.
+ * per-frame resource (normally the canvas's current texture). The caller
+ * finishes and submits the encoder. The scene texture's bind groups are
+ * built on first use and reused while the same texture comes back.
  */
 export function renderPostProcess(
-  device: GPUDevice,
+  encoder: GPUCommandEncoder,
   pipeline: PostProcessPipeline,
   inputTexture: GPUTexture,
   outputView: GPUTextureView,
 ): void {
-  const encoder = device.createCommandEncoder({ label: "post-process" });
   const draw = (
+    label: string,
     renderPipeline: GPURenderPipeline,
     bindGroup: GPUBindGroup,
     target: GPUTextureView,
   ): void => {
     const pass = encoder.beginRenderPass({
+      label,
       colorAttachments: [
         { view: target, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] },
       ],
@@ -409,21 +372,16 @@ export function renderPostProcess(
   const { passes, mipViews } = pipeline;
   const input = pipeline.inputBindGroups(inputTexture);
 
-  // Bloom: bright-pass into mip 0, blur down the chain and back up, then
-  // add it onto the scene.
-  draw(passes.threshold, input.threshold, at(mipViews, 0));
+  // Bloom: bright-pass into mip 0, then blur down the chain and back up.
+  draw("bloom-threshold", passes.threshold, input.threshold, at(mipViews, 0));
   pipeline.downBindGroups.forEach((bindGroup, k) => {
-    draw(passes.down, bindGroup, at(mipViews, k + 1));
+    draw(`kawase-down-${k}`, passes.down, bindGroup, at(mipViews, k + 1));
   });
   for (let i = pipeline.upBindGroups.length - 1; i >= 0; i--) {
-    draw(passes.up, at(pipeline.upBindGroups, i), at(mipViews, i));
+    draw(`kawase-up-${i}`, passes.up, at(pipeline.upBindGroups, i), at(mipViews, i));
   }
-  draw(passes.composite, input.composite, pipeline.pingView);
-
-  draw(passes.chromatic, pipeline.chromaticBindGroup, pipeline.pongView);
-  draw(passes.vignette, pipeline.vignetteBindGroup, outputView);
-
-  device.queue.submit([encoder.finish()]);
+  // Scene + bloom, chromatic aberration and vignette in one pass.
+  draw("post-final", passes.final, input.final, outputView);
 }
 
 /** Destroys every texture and buffer the pipeline owns. */

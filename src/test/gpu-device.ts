@@ -34,16 +34,27 @@ export function recordingDevice() {
     };
   };
   const device = {
-    createSampler: vi.fn(() => ({ kind: "sampler" })),
-    createShaderModule: vi.fn((d: GPUShaderModuleDescriptor) => ({ kind: "module", code: d.code })),
+    createSampler: vi.fn((d: GPUSamplerDescriptor) => ({ kind: "sampler", label: d.label })),
+    createShaderModule: vi.fn((d: GPUShaderModuleDescriptor) => ({
+      kind: "module",
+      label: d.label,
+      code: d.code,
+    })),
     createTexture: vi.fn(texture),
     createBuffer: vi.fn((d: GPUBufferDescriptor) => ({
       kind: "buffer",
+      label: d.label,
       size: d.size,
       destroy: vi.fn(),
     })),
-    createBindGroupLayout: vi.fn(() => ({ kind: "layout" })),
-    createPipelineLayout: vi.fn(() => ({ kind: "pipeline-layout" })),
+    createBindGroupLayout: vi.fn((d: GPUBindGroupLayoutDescriptor) => ({
+      kind: "layout",
+      label: d.label,
+    })),
+    createPipelineLayout: vi.fn((d: GPUPipelineLayoutDescriptor) => ({
+      kind: "pipeline-layout",
+      label: d.label,
+    })),
     createRenderPipelineAsync: vi.fn(async (d: GPURenderPipelineDescriptor) => ({
       kind: "render-pipeline",
       descriptor: d,
@@ -52,7 +63,7 @@ export function recordingDevice() {
       kind: "compute-pipeline",
       descriptor: d,
     })),
-    createBindGroup: vi.fn(() => ({ kind: "bind-group" })),
+    createBindGroup: vi.fn((d: GPUBindGroupDescriptor) => ({ kind: "bind-group", label: d.label })),
     createCommandEncoder: vi.fn(() => ({
       beginRenderPass: vi.fn(() => pass),
       beginComputePass: vi.fn(() => pass),

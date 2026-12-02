@@ -128,12 +128,15 @@ TMPDIR=/path/on/the/disk/under/test \
 
 The particle system runs a three-stage GPU pipeline:
 
-1. **Compute:** WGSL compute shader with `@workgroup_size(64)`, dispatch = `ceil(particleCount / 64)`. PCG hash RNG, gravity-well attractors from active workers, velocity damping.
+1. **Compute:** WGSL compute shader with `@workgroup_size(64)`, dispatch = `ceil(drawnCount / 64)`: only the drawn particles are simulated, so the adaptive count sheds simulation cost too. PCG hash RNG, gravity-well attractors from active workers, velocity damping.
 2. **Render:** Instanced billboard quads with additive blending (`src-alpha + one`). Triangle-strip topology, 4 vertices per particle.
-3. **Post-process:** Ping-pong framebuffer chain:
-   - Dual-Kawase bloom (4-level mip chain: threshold, downsample, upsample, composite)
-   - Barrel-distortion chromatic aberration (per-channel UV offset)
-   - Vignette (smoothstep edge darkening)
+3. **Post-process:** The scene renders into one intermediate texture, then:
+   - Dual-Kawase bloom (4-level mip chain: threshold, downsample, upsample)
+   - One final pass onto the canvas that adds the bloom, applies the chromatic aberration (per-channel radial UV offset) and the vignette (smoothstep edge darkening), so no full-resolution texture besides the scene is held
+
+Draw and post-processing share one command encoder and one queue submit per frame; each simulation step has its own submit because its clock write must land before its dispatch.
+
+The canvas backing store holds at most 1920 × 1080 = 2,073,600 pixels in total (`MAX_BACKING_PIXELS` in `src/hooks/useWebGPU.ts`): a larger device-pixel box is scaled down uniformly, keeping its aspect ratio, and the CSS box stretches it, because every post-processing pass scales with the pixel count.
 
 Pipeline compilation uses `createComputePipelineAsync` / `createRenderPipelineAsync` for non-blocking initialization.
 

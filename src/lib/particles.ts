@@ -310,22 +310,26 @@ export async function createParticleSystem(
 ): Promise<ParticleSystem> {
   // ── Buffers ────────────────────────────────────
   const particleBuffer = device.createBuffer({
+    label: "particles",
     size: PARTICLE_BYTE_SIZE * maxParticles,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
 
   const simUniformBuffer = device.createBuffer({
+    label: "particle-sim-params",
     size: SIM_PARAMS_BYTE_SIZE,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
 
   const renderUniformBuffer = device.createBuffer({
+    label: "particle-render-params",
     size: RENDER_PARAMS_BYTE_SIZE,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
 
   // ── Compute Pipeline ───────────────────────────
   const computeBindGroupLayout = device.createBindGroupLayout({
+    label: "particle-compute",
     entries: [
       {
         binding: 0,
@@ -341,16 +345,19 @@ export async function createParticleSystem(
   });
 
   const computePipelinePromise = device.createComputePipelineAsync({
+    label: "particle-simulate",
     layout: device.createPipelineLayout({
+      label: "particle-compute",
       bindGroupLayouts: [computeBindGroupLayout],
     }),
     compute: {
-      module: device.createShaderModule({ code: PARTICLE_COMPUTE_WGSL }),
+      module: device.createShaderModule({ label: "particle-compute", code: PARTICLE_COMPUTE_WGSL }),
       constants: { WORKGROUP_SIZE },
     },
   });
 
   const computeBindGroup = device.createBindGroup({
+    label: "particle-compute",
     layout: computeBindGroupLayout,
     entries: [
       { binding: 0, resource: { buffer: particleBuffer } },
@@ -360,6 +367,7 @@ export async function createParticleSystem(
 
   // ── Render Pipeline ────────────────────────────
   const renderBindGroupLayout = device.createBindGroupLayout({
+    label: "particle-draw",
     entries: [
       {
         binding: 0,
@@ -375,12 +383,19 @@ export async function createParticleSystem(
   });
 
   const renderPipelinePromise = device.createRenderPipelineAsync({
+    label: "particle-draw",
     layout: device.createPipelineLayout({
+      label: "particle-draw",
       bindGroupLayouts: [renderBindGroupLayout],
     }),
-    vertex: { module: device.createShaderModule({ code: PARTICLE_VERTEX_WGSL }) },
+    vertex: {
+      module: device.createShaderModule({ label: "particle-vertex", code: PARTICLE_VERTEX_WGSL }),
+    },
     fragment: {
-      module: device.createShaderModule({ code: PARTICLE_FRAGMENT_WGSL }),
+      module: device.createShaderModule({
+        label: "particle-fragment",
+        code: PARTICLE_FRAGMENT_WGSL,
+      }),
       targets: [
         {
           format,
@@ -404,6 +419,7 @@ export async function createParticleSystem(
   });
 
   const renderBindGroup = device.createBindGroup({
+    label: "particle-draw",
     layout: renderBindGroupLayout,
     entries: [
       { binding: 0, resource: { buffer: particleBuffer } },
@@ -532,6 +548,7 @@ export function renderParticles(
   particleCount: number,
 ): void {
   const pass = encoder.beginRenderPass({
+    label: "particles-draw",
     colorAttachments: [
       {
         view: textureView,
