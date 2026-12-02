@@ -314,6 +314,11 @@ describe("house scrollbar", () => {
     const thumbs = styleRules().filter((rule) => rule.selectorText === "::-webkit-scrollbar-thumb");
     expect(thumbs).toHaveLength(1);
     expect(thumbs[0]?.style.getPropertyValue("background")).toContain("--color-border-control");
+    const hovers = styleRules().filter(
+      (rule) => rule.selectorText === "::-webkit-scrollbar-thumb:hover",
+    );
+    expect(hovers).toHaveLength(1);
+    expect(hovers[0]?.style.getPropertyValue("background")).toContain("--color-fg-dim");
     const bars = styleRules().filter((rule) => rule.selectorText === "::-webkit-scrollbar");
     expect(bars).toHaveLength(1);
     expect(bars[0]?.style.getPropertyValue("width")).toBe("6px");
