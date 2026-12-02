@@ -170,7 +170,7 @@ fn packaged_builds_drop_ungranted_commands() {
 /// into the ACL without any capability contract test reading it.
 #[test]
 fn no_inline_capabilities() {
-    assert!(config().app.security.capabilities.is_empty());
+    assert_eq!(config().app.security.capabilities.len(), 0);
     let conf: serde_json::Value = serde_json::from_str(TAURI_CONF).unwrap();
     assert!(conf["app"]["security"].get("capabilities").is_none());
 }
