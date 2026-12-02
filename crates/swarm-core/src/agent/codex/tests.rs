@@ -2282,8 +2282,15 @@ async fn a_framer_error_mid_turn_settles_with_its_cause() {
     );
 }
 
+/// A server that overruns the line cap by one byte and exits settles the
+/// in-flight turn with the framer error as its cause. Whether the reader
+/// sees the error before or together with the end of stdout is up to the
+/// scheduler, so this test passes even without the reader's end-of-stream
+/// check; the deterministic unit test
+/// `a_framer_error_raised_just_before_stdout_ends_is_still_the_cause` is
+/// the regression guard for that.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_framer_error_just_before_the_server_exits_settles_with_its_cause() {
+async fn a_framer_error_followed_by_the_server_exiting_settles_with_its_cause() {
     let h = Harness::with_timeouts(
         "oversized_then_exit.script",
         Timeouts {

@@ -48,8 +48,11 @@
  *   RESPOND <json-result>         answer the last request with this result
  *   RESPOND_ERROR <code> <text>   answer the last request with an error
  *   REPEAT <n> <line>             write <line> n times
- *   EMIT_OVERSIZED_LINE [<code>]  write 11 MiB with no newline, then exit
- *                                 with <code> if given, else hang
+ *   EMIT_OVERSIZED_LINE [<code>]  with no <code>, write 11 MiB with no
+ *                                 newline and hang; with <code>, write
+ *                                 exactly the 10 MiB cap plus one byte
+ *                                 (no newline), so the framer errors on
+ *                                 the last read, then exit with <code>
  *   IGNORE_STDIN_EOF              keep running after stdin closes (a hung server)
  *   ON_STDIN_EOF <line>           keep running after stdin closes and write
  *                                 <line> then (repeatable: lines queue up)
@@ -317,9 +320,14 @@ const directives = {
     for (let n = 0; n < Number(count); n++) send(fill(line.join(" "), n));
   },
   async EMIT_OVERSIZED_LINE(code) {
-    writeAll("x".repeat(11 * 1024 * 1024));
-    if (code !== "") process.exit(Number(code));
-    await hang();
+    if (code === "") {
+      writeAll("x".repeat(11 * 1024 * 1024));
+      await hang();
+    }
+    // `MAX_LINE_BYTES` in `src/worker/proc.rs`, plus the one byte that
+    // overruns it: nothing is left to read between the error and EOF.
+    writeAll("x".repeat(10 * 1024 * 1024 + 1));
+    process.exit(Number(code));
   },
   ON_STDIN_EOF(line) {
     state.exitOnEof = false;
