@@ -75,6 +75,21 @@ interface FileRow {
   readonly reason: string | null;
 }
 
+/**
+ * A Staging Mode pill's mark: a check when selected, a dim ring when not, so
+ * both pills show a mark and centre their labels alike. Both glyphs share one
+ * grid cell, the other one `invisible`, so the slot is the wider glyph's
+ * width whichever is shown and a selection change resizes neither pill.
+ */
+function StagingMark({ checked }: { readonly checked: boolean }): React.ReactElement {
+  return (
+    <span aria-hidden="true" className="inline-grid justify-items-center">
+      <span className={`[grid-area:1/1] ${checked ? "" : "invisible"}`}>✓</span>
+      <span className={`[grid-area:1/1] text-fg-dim ${checked ? "invisible" : ""}`}>○</span>
+    </span>
+  );
+}
+
 /** Deduplicated union of `staged`/`unstaged`/`untracked` paths, annotated with each file's skip reason (if any). */
 function buildFileRows(preflight: ShipPreflight): FileRow[] {
   const skipped = new Map(preflight.skipped.map((s) => [s.path, s.reason]));
@@ -378,10 +393,7 @@ export function ShipPreview({
                   onChange={() => onModeChange("all")}
                 />
                 <span className="swarm-pill-label">
-                  <span aria-hidden="true" className={mode === "all" ? undefined : "invisible"}>
-                    ✓{" "}
-                  </span>
-                  All Changes
+                  <StagingMark checked={mode === "all"} /> All Changes
                 </span>
               </label>
               <label
@@ -398,10 +410,7 @@ export function ShipPreview({
                   onChange={() => onModeChange("staged")}
                 />
                 <span className="swarm-pill-label">
-                  <span aria-hidden="true" className={mode === "staged" ? undefined : "invisible"}>
-                    ✓{" "}
-                  </span>
-                  Already Staged
+                  <StagingMark checked={mode === "staged"} /> Already Staged
                 </span>
               </label>
             </div>

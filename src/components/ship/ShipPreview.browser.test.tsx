@@ -144,9 +144,10 @@ describe("ShipPreview Staging Mode (real browser)", () => {
     await expect.element(allChanges).toBeChecked();
   });
 
-  // Both pills reserve the check mark's slot (hidden in the unchecked one),
-  // so a selection change moves neither pill. The width difference is the
-  // mark's text, so it shows without the app's CSS.
+  // Each pill holds both marks, the check and the ring, with one of them
+  // invisible, so a selection change moves neither pill. The suite loads no
+  // CSS, so both glyphs show side by side here: a pill that held only the
+  // shown glyph would change width with the selection.
   it("keeps both pills' boxes the same through a selection change", async () => {
     mount("all", vi.fn());
     const boxes = () =>

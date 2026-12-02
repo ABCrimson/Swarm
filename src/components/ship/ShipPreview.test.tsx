@@ -426,6 +426,27 @@ describe("ShipPreview — preview details and editing", () => {
     expect(props.onModeChange).toHaveBeenCalledExactlyOnceWith("staged");
   });
 
+  // A hidden mark in the unchecked pill left its label off-centre; each pill
+  // shows a mark (✓ checked, ○ not), and both stack the two glyphs in one
+  // cell so the slot is the wider glyph's width whichever is shown.
+  it("shows a mark in both staging pills, a check in the selected one and a ring in the other", () => {
+    renderPreview({ preflight: makePreflight({ staged: ["src/main.rs"] }) });
+
+    const marks = (name: string) => {
+      const label = screen.getByRole("radio", { name }).closest("label");
+      const check = within(label ?? document.body).getByText("✓");
+      const ring = within(label ?? document.body).getByText("○");
+      return { check, ring };
+    };
+    const all = marks("All Changes");
+    const staged = marks("Already Staged");
+    expect(all.check).not.toHaveClass("invisible");
+    expect(all.ring).toHaveClass("invisible");
+    expect(staged.check).toHaveClass("invisible");
+    expect(staged.ring).not.toHaveClass("invisible");
+    expect(staged.ring).toHaveClass("text-fg-dim");
+  });
+
   it("moves the staging mode with the arrow keys", async () => {
     const user = userEvent.setup();
     const props = renderPreview({ preflight: makePreflight({ staged: ["src/main.rs"] }) });
