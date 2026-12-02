@@ -13,9 +13,10 @@
 # failing `dpkg --configure -a` fails the step; a lock error in the output is
 # named as one; as root (ELEVATE set empty) `kill` and `dpkg` run without sudo,
 # and otherwise through the ELEVATE prefix with one SIGKILL call; SIGINT or
-# SIGTERM mid-attempt kills what the attempt started and exits 130 or 143, and
-# a second signal during that cleanup neither cuts it short nor changes the
-# exit code.
+# SIGTERM mid-attempt kills what the attempt started and exits 130 or 143, a
+# signal that lands after the attempt is forked but before the script records
+# its pid kills it too, and a second signal during that cleanup neither cuts it
+# short nor changes the exit code.
 #
 # Usage: bash .github/scripts/install-with-retry.test.sh   (from the repo root)
 #        SCRIPT_UNDER_TEST=<file> bash ...   tests another copy of the script
@@ -109,6 +110,17 @@ exec @ARGV or die "exec: $!\n";
 STUB
 chmod +x "$work/fresh-session"
 
+# Sourced through BASH_ENV by the script under test: just before the script
+# runs `leader=$!`, which records the attempt it has just forked, the script
+# sends itself $AT_FORK_SIGNAL, so the signal lands in the window between the
+# fork and that record. Only the script reads it: BASH_ENV is unset for its
+# children.
+cat >"$work/at-fork.bash" <<'HOOK'
+unset BASH_ENV
+set -o functrace
+trap 'if [[ $BASH_COMMAND == "leader=\$!" ]]; then trap - DEBUG; kill "-$AT_FORK_SIGNAL" "$$"; fi' DEBUG
+HOOK
+
 # run <name> [VAR=value...]: runs the script with the stubs first on PATH and
 # short windows; sets $code and $took (seconds), leaves the output in
 # $work/out, the sudo calls in $work/sudo.log, the dpkg calls in
@@ -153,16 +165,21 @@ wait_file() {
   return 1
 }
 
-# kill_session <sid>: SIGKILLs every process still in session <sid>.
+# kill_session <sid>: SIGKILLs every process still in session <sid> and sets
+# $session_left to how many of them were running (not zombies).
 kill_session() {
   local f line pid
   local -a fld
+  session_left=0
   for f in /proc/[0-9]*/stat; do
     line=
     { read -r line <"$f"; } 2>/dev/null || continue
     read -ra fld <<<"${line##*) }"
     pid=${f#/proc/}
-    if [[ ${fld[3]-} == "$1" ]]; then kill -KILL "${pid%/stat}" 2>/dev/null || true; fi
+    if [[ ${fld[3]-} == "$1" ]]; then
+      if [[ ${fld[0]} != Z ]]; then session_left=$((session_left + 1)); fi
+      kill -KILL "${pid%/stat}" 2>/dev/null || true
+    fi
   done
 }
 
@@ -171,10 +188,12 @@ kill_session() {
 # and then stays silent, and sends <signal> to the script once the holder is
 # up. With a second signal, the stub sudo holds the script at the first
 # `kill -STOP` of its cleanup, the second signal is sent there, and only then
-# is the cleanup let go. The script runs in a session of its own with INT and
-# TERM at their defaults: a background job of a non-interactive shell starts
-# with INT ignored, which the script could not trap. Whatever a broken script
-# leaves in that session is killed afterwards.
+# is the cleanup let go. With AT_FORK=1 the script sends <signal> to itself
+# instead, through the at-fork.bash hook, as the attempt is forked. The script
+# runs in a session of its own with INT and TERM at their defaults: a
+# background job of a non-interactive shell starts with INT ignored, which the
+# script could not trap. Whatever a broken script leaves running in that
+# session is counted in $session_left and killed afterwards.
 run_signalled() {
   local name=$1 first=$2 second='' pid
   shift 2
@@ -185,10 +204,11 @@ run_signalled() {
   start_case "$name" LEAK=1 SILENT_ATTEMPTS=1 STALL_WINDOW=30 "$@"
   rm -f "$work/gate.entered" "$work/gate.go"
   if [[ -n $second ]]; then case_env+=(SUDO_GATE="$work/gate"); fi
+  if [[ -n ${AT_FORK:-} ]]; then case_env+=(BASH_ENV="$work/at-fork.bash" AT_FORK_SIGNAL="$first"); fi
   local started=$SECONDS
   env "${case_env[@]}" "$work/fresh-session" bash "$script" "$work/install" >"$work/out" 2>&1 &
   pid=$!
-  if wait_file -s "$work/leak"; then
+  if [[ -z ${AT_FORK:-} ]] && wait_file -s "$work/leak"; then
     kill "-$first" "$pid" 2>/dev/null || true
     if [[ -n $second ]] && wait_file -e "$work/gate.entered"; then
       kill "-$second" "$pid" 2>/dev/null || true
@@ -410,6 +430,16 @@ run_signalled second-signal INT TERM
 ok=no
 if ((code == 130)) && [[ -e $work/gate.entered ]] && cleaned_up; then ok=yes; fi
 check "a SIGTERM during the cleanup after a SIGINT neither cuts the cleanup short nor changes the exit code" "$ok"
+
+# The attempt may not have run the install yet when the signal lands, so the
+# install is not required to have run, only to leave nothing behind: one
+# SIGKILL call, nothing left running in the script's session, and no leaked
+# holder (if the install got that far).
+AT_FORK=1 run_signalled at-fork TERM
+ok=no
+if ((code == 143)) && ((session_left == 0)) && [[ $(grep -c '^kill -KILL ' "$work/sudo.log") == 1 ]] &&
+  { [[ ! -s $work/leak ]] || leak_gone; }; then ok=yes; fi
+check "a SIGTERM between the attempt's fork and the script recording its pid kills the attempt and exits 143" "$ok"
 
 if ((failures)); then
   echo "$failures check(s) failed"

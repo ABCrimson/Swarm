@@ -147,6 +147,7 @@ declare -A tracked=()     # pid -> starttime of every process the attempt starte
 declare -A cur_pp=() cur_st=() cur_state=()
 holder_pids=() holder_files=()
 leader=0
+prev_bang=
 active=0
 log=$(mktemp)
 status=0
@@ -273,9 +274,13 @@ run_attempt() {
   rm -f "$status_file"
   why=
   echo "::group::Attempt ${attempt} of ${attempts} (stall window ${stall_window}s, $(remaining)s left): $*"
+  # The attempt is active before it is forked: a signal that lands between the
+  # fork and `leader=$!` finds the new pid in $! (on_signal).
+  prev_bang=${!-}
+  leader=0
+  active=1
   perl -e "$wrapper" -- "$subreaper_nr" "$status_file" "$@" >"$log" 2>&1 </dev/null &
   leader=$!
-  active=1
   last=$SECONDS
   local reason=
   while :; do
@@ -401,6 +406,10 @@ need_budget() {
 # The exit code is the first signal's.
 on_signal() { # on_signal <exit code>: 130 after SIGINT, 143 after SIGTERM
   trap '' INT TERM
+  # Signalled after the fork but before `leader=$!`: $! already holds the
+  # attempt's pid. Comparing it with the $! saved before the fork keeps the
+  # previous attempt's reaped, possibly recycled, pid out.
+  if ((active && leader == 0)) && [[ ${!-} != "$prev_bang" ]]; then leader=$!; fi
   if ((active)); then end_attempt; fi
   exit "$1"
 }
