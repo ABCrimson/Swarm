@@ -7,7 +7,7 @@ import { SessionList } from "#components/session/SessionList";
 import { TemplateSelector } from "#components/session/TemplateSelector";
 import { Button } from "#components/ui/Button";
 import { SEGMENT_LIST_CLASS, SEGMENT_TAB_CLASS } from "#components/ui/Tabs";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { exportAsMarkdown, exportMetricsCSV, saveToFile, sessionFileSlug } from "#lib/export";
 import { pluralizeWorkers } from "#lib/format";
 import { errorMessage } from "#lib/is-error";
@@ -50,7 +50,7 @@ async function exportSessionJson(id: string): Promise<void> {
   if (session == null) return;
   try {
     const path = await exportSessionToFile(session);
-    if (path != null) toast.success(`Session Exported To ${path}`);
+    if (path != null) toast.success(`Session Exported To ${escapePathForDisplay(path)}`);
   } catch (err) {
     toast.error(`Export Failed: ${escapeForDisplay(errorMessage(err))}`);
   }
@@ -65,7 +65,7 @@ async function exportSessionMarkdown(session: Session): Promise<void> {
       "Markdown",
       "md",
     );
-    if (path != null) toast.success(`Session Exported To ${path}`);
+    if (path != null) toast.success(`Session Exported To ${escapePathForDisplay(path)}`);
   } catch (err) {
     toast.error(`Export Failed: ${escapeForDisplay(errorMessage(err))}`);
   }
@@ -76,7 +76,7 @@ async function exportMetrics(): Promise<void> {
     // Read at click time: subscribing would re-render this page on every metrics tick.
     const csv = exportMetricsCSV(useSystemStore.getState().metrics.history);
     const path = await saveToFile(csv, "swarm-metrics.csv", "CSV", "csv");
-    if (path != null) toast.success(`Metrics Exported To ${path}`);
+    if (path != null) toast.success(`Metrics Exported To ${escapePathForDisplay(path)}`);
   } catch (err) {
     toast.error(`Metrics Export Failed: ${escapeForDisplay(errorMessage(err))}`);
   }
