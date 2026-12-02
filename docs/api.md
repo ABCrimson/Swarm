@@ -14,7 +14,7 @@ import { invoke } from "@tauri-apps/api/core";
 const result = await invoke("command_name", { arg1: value1 });
 ```
 
-Application code never calls `invoke` or `listen` directly: `src/lib/transport.ts` picks the Tauri or the WebSocket transport at build time (`__SWARM_TRANSPORT__`), `src/lib/tauri.ts` holds the typed command wrappers, and `src/lib/event-bus.ts` is the only place that listens for events (application code subscribes through `onEvent()` and `waitFor()`). See [Events](#events) for the envelope contract and [Wire Protocol (swarmd)](#wire-protocol-swarmd) for the socket.
+Application code never calls `invoke` or `listen` from `@tauri-apps/api` directly: `src/lib/transport.ts` picks the Tauri or the WebSocket transport at build time (`__SWARM_TRANSPORT__`), `src/lib/tauri.ts` holds the typed command wrappers (the `store_*` commands are wrapped in `src/lib/lazy-store.ts`), and `src/lib/event-bus.ts` is the only place that listens on `swarm://events` (application code subscribes through `onEvent()` and `waitFor()`); `src/lib/lazy-store.ts` alone listens on the shell's `swarm://store-problem`. See [Events](#events) for the envelope contract and [Wire Protocol (swarmd)](#wire-protocol-swarmd) for the socket.
 
 ---
 

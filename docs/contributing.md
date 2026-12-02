@@ -393,9 +393,9 @@ cargo test --locked --doc -p swarm-core -p swarmd
 | `swarm-core` `events`         | Wire serialization, `snake_case` type tags, `camelCase` payloads, provenance |
 | `swarm-core` `session`        | Session manager CRUD and atomic persistence |
 | `swarm-core` `bus`            | Channels and the router |
-| `swarm-core` top-level modules | `error`, `config`, `lock`, `metrics`, `protocol`, `runtime`, `state_file`, `clock`, `paths`, `redact`, `secrets` |
+| `swarm-core` top-level modules | `error`, `config`, `lock`, `metrics`, `protocol`, `runtime`, `state_file`, `stores`, `clock`, `paths`, `redact`, `secrets` |
 | `swarmd`                      | Unit tests (CLI parsing, the daemon token and Host/Origin policy, the WebSocket writer, per-peer caps and replay) and integration tests that drive a real daemon over WebSocket and HTTP (the static UI included) and cover the service scripts (`install.sh`/`uninstall.sh` against shims on Linux; the PowerShell scripts and unit files checked statically) |
-| `swarm-desktop`               | Unit tests (command list and per-command ACL, capability and config contracts, dialog grants, lifecycle teardown, the attention badge count, the quit guard's decisions, the second-launch focus on a mock window) and an integration test of the shared Tokio runtime |
+| `swarm-desktop`               | Unit tests (command list and per-command ACL, capability and config contracts, dialog grants, lifecycle teardown, the attention badge count, the quit guard's decisions, the second-launch focus on a mock window, the `store_*` commands: closed store names, debounced saves, the exit flush, store problems) and an integration test of the shared Tokio runtime |
 
 `cargo test --workspace --locked --all-targets` prints the current count per target; the counts move with every change, so this page does not record them.
 

@@ -114,7 +114,7 @@ at the repository root; run cargo from there. The frontend uses Node subpath imp
 | `git` | `cli` (runner, probe), `repo`, `worktree`, `remote`, `ship/*`, `causal`. |
 | `session` | `manager` (in memory), `persist` (`sessions.json`). |
 | `bus` | `channel` (topic registry), `router` (a send becomes an event). |
-| `config`, `state_file`, `paths`, `clock`, `error`, `lock`, `metrics`, `protocol`, `redact`, `secrets` | Settings file, atomic JSON files, data-directory paths, epoch timestamps, `AppError`, the single-instance lock, sampling, `swarmd` frames, secret redaction and size capping for surfaced text, the API key's store (OS keychain, or `swarm-secrets.json`). |
+| `config`, `state_file`, `stores`, `paths`, `clock`, `error`, `lock`, `metrics`, `protocol`, `redact`, `secrets` | Settings file, atomic JSON files, the webview's three store files (settings, snapshots, templates), data-directory paths, epoch timestamps, `AppError`, the single-instance lock, sampling, `swarmd` frames, secret redaction and size capping for surfaced text, the API key's store (OS keychain, or `swarm-secrets.json`). |
 
 **Start** (`Runtime::start`): take the single-instance lock ([ADR-0025](adr/0025-single-instance-lock.md));
 open the event log and start the writer; build the worker registry, session manager, bus and router;
