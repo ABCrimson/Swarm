@@ -17,8 +17,9 @@
 //! - A body is compressed on the fly with the coding tower-http's negotiation
 //!   picks: of zstd and gzip, the one `Accept-Encoding` gives the highest
 //!   q-value, a `*` entry counting for every coding it does not name. A
-//!   request with no `Accept-Encoding`, or whose best acceptable coding is
-//!   identity or one this build lacks (`br`), gets the body as it is; one
+//!   request with no `Accept-Encoding`, or that ranks identity above both
+//!   (a coding this build lacks, such as `br`, counts as unlisted), gets
+//!   the body as it is; one
 //!   that refuses identity (`identity;q=0`, `*;q=0`) and accepts neither
 //!   coding gets a 406 with the plain body. The default predicate skips
 //!   bodies under 32 bytes, images other than SVG and event streams. The
