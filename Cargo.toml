@@ -146,7 +146,7 @@ axum                      = { version = "=0.8.9", default-features = false, feat
 # Not shared with the desktop shell: tauri reaches tower-http only
 # through reqwest, which resolves the 0.6 line, so the lock carries 0.6
 # (desktop) and 0.7 (swarmd) side by side.
-tower-http                = { version = "=0.7.1", features = ["fs", "set-header"] }
+tower-http                = { version = "=0.7.1", features = ["compression-gzip", "compression-zstd", "fs", "set-header"] }
 # The 256-bit daemon token; the same version uuid v4 draws its randomness
 # from, so the lock keeps one copy.
 getrandom                 = "=0.4.3"

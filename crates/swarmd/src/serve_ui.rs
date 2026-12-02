@@ -14,6 +14,13 @@
 //! - A path with a hidden segment (`.git`, `.env`, ...), with an encoded
 //!   separator (`%2f`, `%5c`) that would smuggle one past that check, or with
 //!   a `~` or `:` (an 8.3 short name or an NTFS stream on Windows), is a 404.
+//! - A body is compressed on the fly with the coding tower-http's negotiation
+//!   picks: the one the request's `Accept-Encoding` lists at the highest
+//!   q-value, zstd or gzip. A request that lists neither, or ranks identity
+//!   higher (or sends no `Accept-Encoding`), gets the body as it is, and the
+//!   default predicate skips bodies under 32 bytes, images other than SVG and
+//!   event streams. The layer sits inside the security headers, which stay on
+//!   every response.
 //! - Every response carries [`CSP`] and the other headers in
 //!   [`SECURITY_HEADERS`].
 //!
@@ -33,6 +40,7 @@ use axum::extract::Request;
 use axum::http::{HeaderName, HeaderValue, Response, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::IntoResponse;
+use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeader;
 use tower_http::set_header::response::SetMultipleResponseHeadersLayer;
@@ -122,6 +130,7 @@ pub fn router(dir: &Path) -> Router<AppState> {
     Router::new()
         .nest_service("/assets", assets)
         .fallback_service(pages)
+        .layer(CompressionLayer::new())
         .layer(middleware::from_fn(deny_hidden))
         .layer(SetMultipleResponseHeadersLayer::<Response<Body>>::overriding(headers))
 }
