@@ -803,7 +803,7 @@ Read-only: the causal record for a worker's current ship range — the evidence 
 
 **`CausalCommit` object:** `{ sha: string, branch: string, seqFrom: number, seqTo: number }` — mirrors the commit's own `Swarm-Seq-Range` trailer.
 
-**Errors:** `ShipError` with kind `workerNotFound` when `workerId` is not a valid UUID. A well-formed id that names no live worker is not an error: the range falls back to that id's `worktree_created` row (or `0`), and the record is whatever the log holds for it, usually empty. An unreadable event log or a task panic rejects with a plain string (it is never papered over with an empty record).
+**Errors:** `ShipError` with kind `workerNotFound` when `workerId` is not a valid UUID or names no worker, or `noWorktree` when the worker was spawned without worktree isolation (the same two as `git_ship_preflight`). A worker that exists and has never shipped is not an error: its range starts at its `worktree_created` row (or `0`). An unreadable event log or a task panic rejects with a plain string (it is never papered over with an empty record).
 
 **Example:**
 
