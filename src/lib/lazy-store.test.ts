@@ -164,7 +164,7 @@ describe("#lib/lazy-store without the Tauri bridge (a swarmd-served page, a brow
 
 describe("store access in the sources", () => {
   it("no module reaches tauri-plugin-store from the webview", () => {
-    // Its `load` takes any path; the capability grants none of its commands.
+    // The shell registers no store plugin, and its `load` would take any path.
     const plugin = /@tauri-apps\/plugin-store|plugin:store\|/;
     const offenders = Object.entries(sources)
       .filter(([, text]) => plugin.test(text))

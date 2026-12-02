@@ -263,23 +263,23 @@ fn fs_grants_are_the_v3_command_set() {
     );
 }
 
-/// No tauri-plugin-store permission is granted: the plugin's `load` takes
-/// a path from the webview and resolves it against the app data directory
-/// with no check (an absolute path or `..` leaves it), and its `save`
-/// creates the parent directories and writes, so any `store:` grant reads
-/// and writes JSON files anywhere the process can, past the fs deny list.
+/// No `store:` permission is granted. The app registers no store plugin,
+/// and tauri-plugin-store, were it brought back, takes a path in its
+/// `load` and resolves it against the app data directory with no check
+/// (an absolute path or `..` leaves it), so a `store:` grant would read
+/// and write JSON files anywhere the process can, past the fs deny list.
 /// The webview reaches its three store files through the `store_*` app
-/// commands instead, which take a file from a closed set, never a path.
-/// This test reads `default.json` only; [`default_json_is_the_only_capability`]
-/// and `config_contract::no_inline_capabilities` keep it the only
-/// capability, so no other file or inline entry can grant one.
+/// commands, which take a file from a closed set, never a path. This test
+/// reads `default.json` only; [`default_json_is_the_only_capability`] and
+/// `config_contract::no_inline_capabilities` keep it the only capability,
+/// so no other file or inline entry can grant one.
 #[test]
 fn no_store_plugin_permission_is_granted() {
     let permissions = permissions();
     let ids: Vec<&str> = permissions.iter().map(identifier).collect();
     assert!(
         !ids.iter().any(|id| id.starts_with("store:")),
-        "a tauri-plugin-store permission is granted: {ids:?}"
+        "a store plugin permission is granted: {ids:?}"
     );
     for command in [
         "allow-store-delete",
