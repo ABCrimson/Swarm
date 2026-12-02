@@ -588,6 +588,90 @@ describe("ShipPanel", () => {
     );
   });
 
+  // S3: both notice pills draw in the --color-fg tone instead of fg-dim.
+  it("puts Refresh Preflight and Copy Git Output side by side in the --color-fg tone", async () => {
+    mockGitShipPreflight.mockRejectedValue(new ShipCommandError(HOOK_FAILED));
+
+    render(<ShipPanel workerId={WORKER_A} />);
+
+    const alert = await screen.findByRole("alert");
+    const refresh = within(alert).getByRole("button", { name: "Retry Preflight" });
+    const copy = within(alert).getByText("Copy Git Output").closest("button");
+    expect(copy?.parentElement).toBe(refresh.parentElement);
+    expect(alert.lastElementChild).toBe(refresh.parentElement);
+    for (const pill of [refresh, copy]) {
+      expect(pill).toHaveClass("[--pill-tone:var(--color-fg)]");
+      expect(pill).toHaveAttribute("data-size", "md");
+    }
+  });
+
+  it("offers Copy Git Output only when there is output", async () => {
+    mockGitShipPreflight.mockRejectedValue(
+      new ShipCommandError({
+        kind: "noRemote",
+        message: NO_REMOTE_LEAD,
+        remedy: null,
+        output: null,
+      }),
+    );
+
+    render(<ShipPanel workerId={WORKER_A} />);
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByRole("button", { name: "Retry Preflight" })).toHaveClass(
+      "[--pill-tone:var(--color-fg)]",
+    );
+    expect(within(alert).queryByText("Copy Git Output")).not.toBeInTheDocument();
+  });
+
+  // S2b: the output exactly as received, not the spelled text the block shows.
+  it("copies the output as received, says Copied for 2 s, then reverts", async () => {
+    const user = userEvent.setup();
+    const rlo = String.fromCodePoint(0x202e);
+    const output = `C:\\Users\\dev\tline 1\n${rlo}txt.exe`;
+    mockGitShipPreflight.mockRejectedValue(new ShipCommandError({ ...HOOK_FAILED, output }));
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    const alert = await screen.findByRole("alert");
+    // The live region exists, empty, outside the alert before anything is copied.
+    const status = screen.getByRole("status");
+    expect(alert).not.toContainElement(status);
+    expect(status).toHaveTextContent("");
+
+    await user.click(within(alert).getByText("Copy Git Output"));
+
+    expect(await navigator.clipboard.readText()).toBe(output);
+    expect(within(alert).getByText("Copied")).not.toHaveClass("invisible");
+    expect(within(alert).getByText("Copy Git Output")).toHaveClass("invisible");
+    expect(status).toHaveTextContent("Git Output Copied.");
+    await vi.waitFor(
+      () => {
+        expect(status).toHaveTextContent("");
+      },
+      { timeout: 3000 },
+    );
+    expect(within(alert).getByText("Copied")).toHaveClass("invisible");
+    expect(within(alert).getByText("Copy Git Output")).not.toHaveClass("invisible");
+  });
+
+  it("says so in an error toast when the clipboard refuses the copy", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockRejectedValue(new ShipCommandError(HOOK_FAILED));
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    const alert = await screen.findByRole("alert");
+    await user.click(within(alert).getByText("Copy Git Output"));
+
+    await vi.waitFor(() => {
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+        "Could Not Copy The Git Output — Select It In The Notice And Copy It.",
+      );
+    });
+    expect(within(alert).getByText("Copied")).toHaveClass("invisible");
+    expect(screen.getByRole("status")).toHaveTextContent("");
+  });
+
   it("offers Retry Preflight when preflight itself failed", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight

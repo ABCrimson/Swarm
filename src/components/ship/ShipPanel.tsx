@@ -1,5 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { toast } from "sonner";
 import { CodeText } from "#components/ui/CodeText";
 import { Pill } from "#components/ui/Pill";
@@ -23,6 +23,10 @@ const RECEIPT_CLASS = "flex flex-col gap-2 p-4 font-mono text-[0.75rem]";
 const RECEIPT_ROW_CLASS = "flex justify-between gap-2 text-[oklch(0.80_0.03_220)]";
 const ERROR_BOX_CLASS =
   "flex flex-col items-start gap-1.5 rounded-md border border-[oklch(0.68_0.20_25/0.3)] bg-[oklch(0.68_0.20_25/0.10)] px-3 py-2.5 font-body text-[0.8125rem] text-[oklch(0.80_0.15_25)]";
+/** The notice's action pills draw in the `--color-fg` tone: the neutral fg-dim tone fell below 4.5:1 on the rose notice and read as disabled. */
+const NOTICE_ACTION_CLASS = "[--pill-tone:var(--color-fg)]";
+/** How long Copy Git Output reads "Copied" after a copy. */
+const COPIED_MS = 2000;
 const REMEDY_COMMAND_CLASS =
   "block select-all whitespace-pre-wrap rounded-[6px] bg-void px-2 py-1.5 font-mono text-[0.6875rem] text-fg";
 /** The Git Output box around a failure's `output`: the remedy command's ground, scrolling on its own past 15rem with the house scrollbar, whose monospace `<pre>` keeps columns lined up and wraps long lines, so nothing scrolls sideways. */
@@ -273,11 +277,15 @@ function splitLead(lead: string): LeadPart[] {
  * git printed them, a lone carriage return and every invisible character
  * spelled and marked) that keeps its columns and line breaks, wraps a long
  * line with a hanging indent and scrolls on its own past 15rem, so a hook
- * that prints thousands of lines leaves the action below in reach; the
- * concrete command behind its `remedy` (when it
- * has one); and a Refresh Preflight action — a failed action may still have
- * changed the worktree (a commit landed, then the push was rejected), and
- * the preview must show the real state before a retry.
+ * that prints thousands of lines leaves the actions below in reach; the
+ * concrete command behind its `remedy` (when it has one); and, last, the
+ * action row: Refresh Preflight — a failed action may still have changed
+ * the worktree (a commit landed, then the push was rejected), and the
+ * preview must show the real state before a retry — and, beside it when
+ * there is output, Copy Git Output, which writes `output` exactly as
+ * received (not the spelled text the block shows) and reads "Copied" for
+ * 2 s, while a status region outside the alert says "Git Output Copied.";
+ * a refused write raises an error toast instead.
  */
 function ShipErrorNotice({
   error,
@@ -293,31 +301,85 @@ function ShipErrorNotice({
   const lead =
     error?.message ?? "The Ship Failed Without Saying Why — Refresh Preflight To See What Landed.";
   const output = error?.output ?? null;
+  // When the last copy succeeded (`performance.now()`), so a second copy restarts the 2 s.
+  const [copiedAt, setCopiedAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (copiedAt === null) return;
+    const timer = setTimeout(() => setCopiedAt(null), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copiedAt]);
+  const copy = async (text: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedAt(performance.now());
+    } catch {
+      toast.error("Could Not Copy The Git Output — Select It In The Notice And Copy It.");
+    }
+  };
   return (
-    <div className={ERROR_BOX_CLASS} role="alert" ref={focusIfLost} tabIndex={-1} data-kind={kind}>
-      <strong>{ERROR_TITLES[kind]}</strong>
-      <span className="wrap-anywhere">
-        {splitLead(escapeForDisplay(lead)).map((part) =>
-          part.code ? <code key={part.at}>{part.text}</code> : part.text,
+    <>
+      <div
+        className={ERROR_BOX_CLASS}
+        role="alert"
+        ref={focusIfLost}
+        tabIndex={-1}
+        data-kind={kind}
+      >
+        <strong>{ERROR_TITLES[kind]}</strong>
+        <span className="wrap-anywhere">
+          {splitLead(escapeForDisplay(lead)).map((part) =>
+            part.code ? <code key={part.at}>{part.text}</code> : part.text,
+          )}
+        </span>
+        {output !== null && (
+          <section aria-label="Git Output" ref={overflowTabStop} className={OUTPUT_CLASS}>
+            <pre className={OUTPUT_TEXT_CLASS}>
+              <CodeText text={spellInvisibleInCode(output)} />
+            </pre>
+          </section>
         )}
+        {remedy != null && (
+          <>
+            <span>{remedy.hint}</span>
+            <code className={REMEDY_COMMAND_CLASS}>{remedy.command}</code>
+          </>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Pill
+            interactive
+            tone="neutral"
+            size="md"
+            className={NOTICE_ACTION_CLASS}
+            onClick={onRefresh}
+          >
+            {preflight == null ? "Retry Preflight" : "Refresh Preflight"}
+          </Pill>
+          {output !== null && (
+            <Pill
+              interactive
+              tone="neutral"
+              size="md"
+              className={NOTICE_ACTION_CLASS}
+              onClick={() => void copy(output)}
+            >
+              {/* Both labels share one grid cell, so the pill keeps the wider one's width and the row never jumps; the hidden one is not part of the name. */}
+              <span className="inline-grid">
+                <span className={`[grid-area:1/1] ${copiedAt === null ? "" : "invisible"}`}>
+                  Copy Git Output
+                </span>
+                <span className={`[grid-area:1/1] ${copiedAt === null ? "invisible" : ""}`}>
+                  Copied
+                </span>
+              </span>
+            </Pill>
+          )}
+        </div>
+      </div>
+      {/* Outside the alert, and always rendered, so the live region exists before its text changes. */}
+      <span role="status" className="sr-only">
+        {copiedAt === null ? "" : "Git Output Copied."}
       </span>
-      {output !== null && (
-        <section aria-label="Git Output" ref={overflowTabStop} className={OUTPUT_CLASS}>
-          <pre className={OUTPUT_TEXT_CLASS}>
-            <CodeText text={spellInvisibleInCode(output)} />
-          </pre>
-        </section>
-      )}
-      {remedy != null && (
-        <>
-          <span>{remedy.hint}</span>
-          <code className={REMEDY_COMMAND_CLASS}>{remedy.command}</code>
-        </>
-      )}
-      <Pill interactive tone="neutral" size="md" onClick={onRefresh}>
-        {preflight == null ? "Retry Preflight" : "Refresh Preflight"}
-      </Pill>
-    </div>
+    </>
   );
 }
 
