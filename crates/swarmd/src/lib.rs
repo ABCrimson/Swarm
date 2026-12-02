@@ -128,8 +128,10 @@ pub struct Limits {
     /// worker pipes, git subprocesses, the event log and replay readers.
     /// macOS gives a shell a soft limit of 256, so on Unix the `swarmd`
     /// binary raises its own to 1024 at startup (`FD_SETSIZE`, which its
-    /// children inherit), as far as the hard limit allows, and warns when
-    /// the result is below those sockets plus 256; the launchd agent
+    /// children inherit; a soft limit already higher is kept), as far as
+    /// the hard limit allows, and warns when the result is below those
+    /// sockets plus a fixed 256, which does not grow with the worker count
+    /// (about three descriptors per worker); the launchd agent
     /// (`service/dev.crimson.swarmd.plist`) also sets it to 1024. A program
     /// that calls [`serve`] itself raises its own.
     pub max_open_connections: usize,

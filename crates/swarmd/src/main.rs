@@ -175,13 +175,20 @@ fn run(args: ServeArgs) -> Result<(), Fatal> {
 /// `FD_SETSIZE`, which covers those sockets plus [`OPEN_FILE_HEADROOM`]
 /// (816 at the defaults), because every child (agent CLIs, git, hooks, the
 /// shells in terminal panes) inherits it: a child that uses `select()` then
-/// never sees a descriptor past 1023. On Linux, whose default soft limit is
-/// already 1024, the raise does nothing.
+/// never sees a descriptor past 1023. That holds only when `swarmd` set the
+/// limit: a soft limit already higher is kept, and the children inherit it
+/// as it is. On Linux, whose default soft limit is already 1024, the raise
+/// does nothing.
 #[cfg(unix)]
 const OPEN_FILE_TARGET: u64 = 1024;
 
 /// Descriptors kept for worker pipes, git, the event log and replay
-/// readers beyond the client sockets `limits` allow.
+/// readers beyond the client sockets `limits` allow. A fixed allowance: it
+/// does not grow with the worker cap, which the runtime reads from the
+/// config only after this check and which can be raised to 256 while the
+/// daemon runs, and each worker holds about three descriptors (a piped
+/// agent CLI's stdin, stdout and stderr). A daemon running many workers
+/// under full connection load needs a higher `ulimit -n`, which it keeps.
 #[cfg(unix)]
 const OPEN_FILE_HEADROOM: usize = 256;
 

@@ -111,6 +111,16 @@ fn test_a_low_soft_limit_is_raised_to_fd_setsize() {
     );
 }
 
+/// A soft limit already raised to the hard limit is kept, so the children
+/// inherit it as it is: where the hard limit is above `FD_SETSIZE`, a limit
+/// `select()` cannot cover.
+#[test]
+fn test_a_soft_limit_at_the_hard_limit_is_kept() {
+    let daemon = Daemon::start("ulimit -Sn \"$(ulimit -Hn)\"");
+    let (soft, hard) = daemon.open_file_limits();
+    assert_eq!(soft, hard, "stderr:\n{}", daemon.stderr);
+}
+
 /// A hard limit below what the default connection limits need leaves the
 /// soft limit at the hard limit, and the daemon warns with both numbers.
 #[test]

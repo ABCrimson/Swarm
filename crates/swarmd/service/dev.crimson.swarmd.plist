@@ -61,9 +61,13 @@
     <string>Adaptive</string>
     <!-- launchd's default soft descriptor limit is 256, below the 560 client
          sockets swarmd's defaults allow (Limits::max_open_connections plus
-         the WebSocket pools) before worker pipes, git and the event log
-         take theirs: 816 in all. 1024 covers that and is FD_SETSIZE, so
-         the workers, git and hooks that inherit it can still use select(). -->
+         the WebSocket pools). swarmd's startup check adds a fixed 256 for
+         worker pipes, git and the event log: 816 in all. That 256 does not
+         grow with the worker count, and each worker holds about three
+         descriptors, so many workers under full connection load need a
+         higher limit here, which swarmd keeps. 1024 covers the 816 and is
+         FD_SETSIZE, so the workers, git and hooks that inherit it can still
+         use select(). -->
     <key>SoftResourceLimits</key>
     <dict>
         <key>NumberOfFiles</key>
