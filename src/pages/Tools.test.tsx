@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { toast } from "sonner";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Tools } from "#pages/Tools";
 import { customToolsReady, useCustomToolsStore } from "#store/custom-tools";
 
@@ -41,6 +42,24 @@ describe("Tools page focus management", () => {
     await user.click(screen.getByRole("button", { name: "Save Tool" }));
     await act(() => customToolsReady());
     expect(screen.getByRole("button", { name: "Edit renamed" })).toHaveFocus();
+  });
+
+  it("escapes the deleted tool's name in its toast", async () => {
+    // Saving and loading keep a name to [A-Za-z0-9_-]; the toast escapes it all the same.
+    const success = vi.spyOn(toast, "success");
+    const name = `my${String.fromCodePoint(0x202e)}tool`;
+    useCustomToolsStore.setState({
+      customTools: [{ id: "t1", name, description: "", params: [], script: "" }],
+    });
+    const user = userEvent.setup();
+    render(<Tools />);
+
+    await user.click(screen.getByRole("button", { name: `Delete ${name}` }));
+
+    expect(success).toHaveBeenCalledWith(
+      `Deleted my${String.fromCodePoint(0x5c)}u202Etool`,
+      expect.anything(),
+    );
   });
 
   it("returns focus to the edited tool's Edit button on Cancel", async () => {

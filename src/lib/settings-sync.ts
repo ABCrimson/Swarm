@@ -17,6 +17,7 @@ import type { getDefaultStore } from "jotai";
 import { toast } from "sonner";
 import * as z from "zod";
 import { createAcknowledgedSync } from "#lib/acknowledged-sync";
+import { escapeForDisplay } from "#lib/display-escape";
 import {
   checkForUpdates,
   hasCapability,
@@ -196,7 +197,7 @@ export function createSettingsSync(store: Store): { start: () => () => void } {
     checkForUpdates()
       .then((result) => {
         if (result.available) {
-          toast.info(`Update Available: Version ${result.version ?? "Unknown"}`);
+          toast.info(`Update Available: Version ${escapeForDisplay(result.version ?? "Unknown")}`);
         }
       })
       .catch(() => {});
