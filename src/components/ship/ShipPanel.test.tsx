@@ -1,10 +1,10 @@
 // ResizeObserver (Git Output's tab stop) and scrollIntoView (the notice).
 import "#test/dom-polyfills";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ShipPanel } from "#components/ship/ShipPanel";
 import { useShip } from "#hooks/useShip";
 import type { DomainEvent } from "#lib/event-bus";
@@ -684,34 +684,69 @@ describe("ShipPanel", () => {
     expect(within(alert).queryByText("Copy Git Output")).not.toBeInTheDocument();
   });
 
-  // S2b: the output exactly as received, not the spelled text the block shows.
-  it("copies the output as received, says Copied for 2 s, then reverts", async () => {
-    const user = userEvent.setup();
-    const rlo = String.fromCodePoint(0x202e);
-    const output = `C:\\Users\\dev\tline 1\n${rlo}txt.exe`;
+  /**
+   * Renders a failure whose output is `output`, then hands the timeouts to a
+   * clock that moves only when the test moves it (the notice is found on the
+   * real one). Returns the notice, the status region and a click that lets
+   * the clipboard write settle. The clicks are `fireEvent`'s: user-event's
+   * async wrapper waits on a real 0 ms timeout that this clock never fires.
+   */
+  async function renderCopyable(output: string) {
+    // Installs user-event's clipboard stub on `navigator`.
+    userEvent.setup();
     mockGitShipPreflight.mockRejectedValue(new ShipCommandError({ ...HOOK_FAILED, output }));
-
     render(<ShipPanel workerId={WORKER_A} />);
     const alert = await screen.findByRole("alert");
-    // The live region exists, empty, outside the alert before anything is copied.
-    const status = screen.getByRole("status");
-    expect(alert).not.toContainElement(status);
-    expect(status).toHaveTextContent("");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const click = async (label: string): Promise<void> => {
+      fireEvent.click(within(alert).getByText(label));
+      await act(async () => {});
+    };
+    return { alert, status: screen.getByRole("status"), click };
+  }
 
-    await user.click(within(alert).getByText("Copy Git Output"));
+  /** Whether the Copy Git Output pill reads Copied, and the status region says so. */
+  function expectCopied(alert: HTMLElement, status: HTMLElement, copied: boolean): void {
+    expect(within(alert).getByText("Copied").classList.contains("invisible")).toBe(!copied);
+    expect(within(alert).getByText("Copy Git Output").classList.contains("invisible")).toBe(copied);
+    expect(status.textContent).toBe(copied ? "Git Output Copied." : "");
+  }
+
+  // S2b: the output exactly as received, not the spelled text the block shows.
+  it("copies the output as received, says Copied for 2 s, then reverts", async () => {
+    const rlo = String.fromCodePoint(0x202e);
+    const output = `C:\\Users\\dev\tline 1\n${rlo}txt.exe`;
+    const { alert, status, click } = await renderCopyable(output);
+    // The live region exists, empty, outside the alert before anything is copied.
+    expect(alert).not.toContainElement(status);
+    expectCopied(alert, status, false);
+
+    await click("Copy Git Output");
 
     expect(await navigator.clipboard.readText()).toBe(output);
-    expect(within(alert).getByText("Copied")).not.toHaveClass("invisible");
-    expect(within(alert).getByText("Copy Git Output")).toHaveClass("invisible");
-    expect(status).toHaveTextContent("Git Output Copied.");
-    await vi.waitFor(
-      () => {
-        expect(status).toHaveTextContent("");
-      },
-      { timeout: 3000 },
-    );
-    expect(within(alert).getByText("Copied")).toHaveClass("invisible");
-    expect(within(alert).getByText("Copy Git Output")).not.toHaveClass("invisible");
+    expectCopied(alert, status, true);
+    act(() => vi.advanceTimersByTime(1999));
+    expectCopied(alert, status, true);
+    act(() => vi.advanceTimersByTime(1));
+    expectCopied(alert, status, false);
+  });
+
+  it("restarts the 2 s on a second copy inside them", async () => {
+    const { alert, status, click } = await renderCopyable("pre-commit: lint failed");
+
+    await click("Copy Git Output");
+    act(() => vi.advanceTimersByTime(1500));
+    expectCopied(alert, status, true);
+    await click("Copied");
+
+    // 3499 ms after the first copy, 1999 ms after the second.
+    act(() => vi.advanceTimersByTime(1999));
+    expectCopied(alert, status, true);
+    act(() => vi.advanceTimersByTime(1));
+    expectCopied(alert, status, false);
   });
 
   it("says so in an error toast when the clipboard refuses the copy", async () => {
