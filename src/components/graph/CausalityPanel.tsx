@@ -3,6 +3,7 @@ import "./graph.css";
 import { useSetAtom } from "jotai";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { isOutside } from "#components/ui/dialog";
 import { Spinner } from "#components/ui/Spinner";
 import {
   type CausalityWalkResult,
@@ -118,15 +119,6 @@ interface CausalityPanelProps {
  * Forward traversal (from a cause to everything it caused) is
  * deliberately out of scope for v1.
  */
-/**
- * Whether a viewport point lies outside the dialog's border box (on its
- * `::backdrop`).
- */
-function isOutside(dialog: HTMLDialogElement, x: number, y: number): boolean {
-  const box = dialog.getBoundingClientRect();
-  return x < box.left || x > box.right || y < box.top || y > box.bottom;
-}
-
 export function CausalityPanel({ startSeq, onClose }: CausalityPanelProps): React.ReactElement {
   // Names of live workers, compared shallowly: a PTY output chunk (which
   // replaces a worker object) does not re-render the open inspector.

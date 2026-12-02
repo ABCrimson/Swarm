@@ -82,11 +82,34 @@ describe("WorkerAIPanel inject dialog", () => {
     const dialog = screen.getByRole("dialog", { name: "Inject Mid-Conversation Instruction" });
     // A backdrop click targets the dialog at a point outside its box.
     act(() => {
+      dialog.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, clientX: -1, clientY: -1 }),
+      );
       dialog.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: -1, clientY: -1 }));
     });
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(injectInstruction).not.toHaveBeenCalled();
+  });
+
+  it("stays open, keeping the draft, when a press inside the dialog is released on the backdrop", async () => {
+    const user = userEvent.setup();
+    render(<WorkerAIPanel workerId="w1" />);
+
+    await user.click(screen.getByRole("button", { name: "Inject Instruction" }));
+    const dialog = screen.getByRole("dialog", { name: "Inject Mid-Conversation Instruction" });
+    const box = screen.getByRole("textbox", { name: "Instruction" });
+    await user.type(box, "keep me");
+    // A drag-select from the textarea that ends outside the dialog.
+    act(() => {
+      box.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10 }),
+      );
+      dialog.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: -1, clientY: -1 }));
+    });
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Instruction" })).toHaveValue("keep me");
   });
 });
 

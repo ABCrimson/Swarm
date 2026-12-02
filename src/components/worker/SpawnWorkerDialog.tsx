@@ -2,6 +2,7 @@ import { open as openFolderPicker } from "@tauri-apps/plugin-dialog";
 import { Suspense, use, useActionState, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
+import { isOutside, showModalOnMount } from "#components/ui/dialog";
 import { Reveal } from "#components/ui/Reveal";
 import { PROVIDER_LABELS, type TrustTier, TrustTierSchema } from "#lib/agent-events";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
@@ -273,17 +274,6 @@ function isAgentProvider(p: SpawnProvider): p is AgentProvider {
   return p === "claude_code" || p === "codex";
 }
 
-/**
- * Ref callback that opens its `<dialog>` as a modal when it mounts.
- * Unmounting needs no cleanup — removing a dialog from the document takes
- * it out of the top layer without a `close` event — and returning none
- * keeps React Strict Mode's dev-only ref re-run from closing (and so
- * dismissing) the dialog it just opened.
- */
-function showModalOnMount(dialog: HTMLDialogElement | null): void {
-  if (dialog && !dialog.open) dialog.showModal();
-}
-
 // ── Styles (utility classes) ───────────────────────────────────────────────────────────
 
 /**
@@ -350,15 +340,6 @@ const ERROR_BANNER_CLASS =
   "rounded-md border border-[oklch(0.45_0.18_25)] bg-[oklch(0.16_0.08_25/0.4)] px-3 py-2 font-sans text-[oklch(0.82_0.19_25)] text-sm leading-[1.4]";
 
 const FOOTER_CLASS = "flex shrink-0 justify-end gap-2 border-t border-border px-4 py-3";
-
-/**
- * Whether a viewport point lies outside the dialog's border box (on its
- * `::backdrop`).
- */
-function isOutside(dialog: HTMLDialogElement, x: number, y: number): boolean {
-  const box = dialog.getBoundingClientRect();
-  return x < box.left || x > box.right || y < box.top || y > box.bottom;
-}
 
 // ── Component ─────────────────────────────────────────
 
