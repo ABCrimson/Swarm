@@ -466,8 +466,9 @@ pub async fn serve(
 /// an idle keep-alive connection, or one that has sent nothing yet, closes;
 /// a request in flight finishes and then its connection closes. A connection
 /// still open when the drain timeout passes (a partial request head, until
-/// its header-read timeout, or a request still being handled) is left to
-/// end on its own.
+/// its header-read timeout; a response its peer is not reading, until its
+/// write-stall timeout; or a request still being handled) is left to end on
+/// its own.
 pub async fn serve_router(
     listener: TcpListener,
     app: Router,
