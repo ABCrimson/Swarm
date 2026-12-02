@@ -141,10 +141,12 @@ pub struct Limits {
     /// tungstenite do so by themselves) even while it has nothing to say.
     /// Must be shorter than [`Self::liveness_timeout`].
     pub ping_interval: Duration,
-    /// How long an authenticated WebSocket may hold its slot without sending
-    /// a frame (a `Pong` counts), and how long one batch of frames to it may
-    /// take to write. Past either, the connection is dropped without a close
-    /// frame, so a peer that vanished without a FIN, or that stopped reading
+    /// How long one batch of frames to an authenticated WebSocket may take
+    /// to write, and, added to [`Self::ping_interval`], how long it may hold
+    /// its slot without sending a frame (a `Pong` counts): its first ping
+    /// goes out at most one interval after its last frame and may wait for
+    /// the batch in progress. Past either, the connection is dropped without
+    /// a close frame, so a peer that vanished without a FIN, or that stopped reading
     /// (a suspended mobile browser, a client advertising a zero TCP window),
     /// gives its slot back, and RPC tasks waiting to queue a reply for it
     /// stop waiting. See "Liveness" in the [`ws`] module doc.

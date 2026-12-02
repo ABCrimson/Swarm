@@ -1,7 +1,7 @@
 //! The liveness check on authenticated WebSockets ([`Limits::ping_interval`]
 //! and [`Limits::liveness_timeout`]) on real loopback sockets: a client that
-//! never answers a ping gives its connection slot back once the timeout
-//! passes, and a client that answers (tungstenite does so whenever it reads)
+//! never answers a ping gives its connection slot back once one ping
+//! interval plus the timeout passes, and a client that answers (tungstenite does so whenever it reads)
 //! is never dropped.
 //!
 //! The limits are shrunk so no test waits long; every wait is bounded by
@@ -37,10 +37,15 @@ const PING_INTERVAL: Duration = Duration::from_millis(100);
 /// The liveness timeout the tests run with.
 const LIVENESS_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// How late past [`LIVENESS_TIMEOUT`] the server may drop a silent client
+/// How late past [`SILENCE_LIMIT`] the server may drop a silent client
 /// and still count as on time: scheduling slack on a loaded test machine,
 /// far below anything a missing liveness check could produce.
 const SLACK: Duration = Duration::from_secs(3);
+
+/// How long the server hears nothing from a client before it drops it: the
+/// first ping goes out at most one interval after the last frame, and the
+/// writer gets the liveness timeout to write it.
+const SILENCE_LIMIT: Duration = PING_INTERVAL.saturating_add(LIVENESS_TIMEOUT);
 
 /// `swarmd::serve` with the full router on an ephemeral loopback port, one
 /// authenticated connection slot and the shrunk liveness limits.
@@ -190,8 +195,8 @@ async fn round_trip(ws: &mut WsStream, id: &str) {
 }
 
 /// A client that stays connected but never reads again, so it never
-/// answers a ping, is dropped once the liveness timeout passes after its
-/// last frame (`hello`), and its connection slot comes back: with one slot,
+/// answers a ping, is dropped once [`SILENCE_LIMIT`] passes after its last
+/// frame (`hello`), and its connection slot comes back: with one slot,
 /// a second client then attaches at once.
 #[tokio::test]
 async fn test_client_that_never_answers_pings_is_dropped_and_frees_its_slot() {
@@ -216,11 +221,11 @@ async fn test_client_that_never_answers_pings_is_dropped_and_frees_its_slot() {
     }
     let dropped_after = hello_sent.elapsed();
     assert!(
-        dropped_after >= LIVENESS_TIMEOUT,
-        "dropped {dropped_after:?} after the last frame, before the liveness timeout"
+        dropped_after >= SILENCE_LIMIT,
+        "dropped {dropped_after:?} after the last frame, before the ping interval plus the liveness timeout"
     );
     assert!(
-        dropped_after < LIVENESS_TIMEOUT + SLACK,
+        dropped_after < SILENCE_LIMIT + SLACK,
         "dropped {dropped_after:?} after the last frame"
     );
 

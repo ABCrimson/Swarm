@@ -61,8 +61,8 @@ reach the port.
   `Connection: close`. hyper has no write timeout, so a connection whose writes have been blocked for
   10 s (a peer that stopped reading its responses) is dropped. A served peer that sends a request at
   least every 10 s and reads the answers keeps its HTTP slot. An authenticated WebSocket is pinged
-  every 20 s and dropped once 40 s pass with no frame from it, or once one batch of frames to it takes
-  40 s to write.
+  every 20 s and dropped once 60 s pass with no frame from it (the ping interval plus the 40 s a ping
+  may wait behind the batch being written), or once one batch of frames to it takes 40 s to write.
 - **One throttle for pre-authentication refusal logs.** The first refusal a peer can trigger before it
   authenticates is logged, then at most one line per second for every kind together, each counting the
   refusals it left out (`suppressed`), so a refused flood cannot grow the log without bound.
