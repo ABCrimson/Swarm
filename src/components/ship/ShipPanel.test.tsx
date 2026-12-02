@@ -223,9 +223,10 @@ describe("ShipPanel", () => {
     expect(within(alert).getByText("git pull --rebase origin <branch>")).toBeInTheDocument();
   });
 
-  // Hook output and git stderr reach the message: a bidi control, an ANSI
-  // escape or a line break shows as a visible escape, never raw.
-  it("shows a hook failure's message escaped", async () => {
+  // Hook output and git stderr reach the message: a bidi control or an ANSI
+  // escape shows as a visible escape, never raw, and each line of the output
+  // keeps its own line.
+  it("shows a hook failure's message escaped, line by line", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight.mockResolvedValue(makePreflight());
     mockGitStageCommit.mockRejectedValue(
@@ -240,11 +241,25 @@ describe("ShipPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Commit Only" }));
 
     const alert = await screen.findByRole("alert");
-    expect(
-      within(alert).getByText(
-        String.raw`pre-commit: \u001B[31mok\u202E\u2066 C:\\repo\u2069\u200B\nline 2\uFEFF`,
-      ),
-    ).toBeInTheDocument();
+    const message = within(alert).getByText(/^pre-commit:/);
+    expect(message.textContent).toBe(
+      `${String.raw`pre-commit: \u001B[31mok\u202E\u2066 C:\\repo\u2069\u200B`}\n${String.raw`line 2\uFEFF`}`,
+    );
+    expect(message).toHaveClass("whitespace-pre-wrap");
+  });
+
+  it("keeps a CRLF line ending of git's stderr as one line break", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockRejectedValue(
+      new ShipCommandError({ kind: "hookFailed", message: "one\r\ntwo\rthree", remedy: null }),
+    );
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText(/^one/).textContent).toBe(`one\n${String.raw`two\rthree`}`);
   });
 
   it("offers Retry Preflight when preflight itself failed", async () => {
