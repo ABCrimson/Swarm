@@ -34,6 +34,7 @@ import type { EventPayload } from "#lib/event-payloads";
 import { errorMessage } from "#lib/is-error";
 import { CLAUDE_MODELS } from "#lib/models";
 import { composeShipBody, generateCausalProse } from "#lib/ship-causal";
+import { plainLead } from "#lib/ship-lead";
 import { generateCommitMessage } from "#lib/ship-message";
 import {
   gitPush,
@@ -365,6 +366,32 @@ async function loadPreflight(
   await fetchContext(workerId, dispatch);
 }
 
+/** How many characters (code points) of git's first output line a failed refresh's toast shows. */
+const TOAST_OUTPUT_CHARS = 200;
+
+/** How long a failed refresh's toast stays up when it shows a line of git's output: long enough to read it, where sonner's default is 4 s. */
+const TOAST_OUTPUT_MS = 10_000;
+
+/**
+ * The toast's view of git's output: the first non-blank line, cut at
+ * {@link TOAST_OUTPUT_CHARS} code points (so no surrogate half is left) and
+ * escaped, with an ellipsis when anything was left out; `null` when every
+ * line is blank. A toast cannot scroll and nothing copies from it, and
+ * `escapeForDisplay` would show every newline as a literal `\n`, so it
+ * carries one line, not the report.
+ */
+function toastOutput(output: string): string | null {
+  const lines = output.split(/\r?\n/);
+  const at = lines.findIndex((line) => line.trim() !== "");
+  const line = lines[at];
+  if (line === undefined) return null;
+  const chars = [...line];
+  const cut = chars.length > TOAST_OUTPUT_CHARS;
+  const rest = lines.slice(at + 1).some((later) => later.trim() !== "");
+  const shown = escapeForDisplay(cut ? chars.slice(0, TOAST_OUTPUT_CHARS).join("") : line);
+  return cut || rest ? `${shown}…` : shown;
+}
+
 /**
  * Refetches preflight without leaving the current state — a failure
  * keeps the previous preview rather than clobbering the UI over a
@@ -385,8 +412,22 @@ async function refreshPreflight(
     const preflight = await gitShipPreflight(workerId, mode);
     dispatch({ type: "preflightRefreshed", preflight, mode });
   } catch (err) {
-    if (!quiet && latestRefresh.get(workerId) === token)
-      toast.error(`Could Not Refresh The Preview: ${escapeForDisplay(toShipError(err).message)}`);
+    if (quiet || latestRefresh.get(workerId) !== token) return;
+    // A typed failure toasts its lead without the backticks (a toast draws no
+    // code; `plainLead` cuts runs as the notice does, so a branch name holding
+    // a backtick stays whole) and the first line of git's output as the
+    // description, for 10 s; any other failure toasts its own text, and one
+    // whose text is blank (a null or undefined rejection reaches here as an
+    // empty Error) toasts the sentence alone, with no colon.
+    const failure = err instanceof ShipCommandError ? err.shipError : null;
+    const reason = failure == null ? errorMessage(err) : plainLead(failure.message);
+    const description = failure?.output == null ? null : toastOutput(failure.output);
+    toast.error(
+      reason.trim() === ""
+        ? "Could Not Refresh The Preview."
+        : `Could Not Refresh The Preview: ${escapeForDisplay(reason)}`,
+      description == null ? undefined : { description, duration: TOAST_OUTPUT_MS },
+    );
   }
 }
 
@@ -624,10 +665,12 @@ async function reconcileUnconfirmed(
     };
   }
   if (receipt.status !== "ok") {
-    const error = receipt.error ?? {
+    const error: ShipError = receipt.error ?? {
       kind: "unknown",
-      message: "The Daemon Reported That The Ship Failed.",
+      message:
+        "The Daemon Reported The Ship Failed Without Saying Why — Refresh Preflight To See What Landed.",
       remedy: null,
+      output: null,
     };
     dispatch({
       type: "progressReported",
@@ -900,8 +943,20 @@ async function requireReceipt(recorder: ShipRecorder, cmd: string): Promise<void
   if ((await recorder.next(SHIP_SETTLED_TIMEOUT_MS)) === "timeout") throw new ReceiptMissing(cmd);
 }
 
-/** Extracts the typed `ShipError` from a thrown `ShipCommandError`, falling back to a generic `"unknown"` for anything else (a task panic, a network hiccup). */
+/**
+ * Extracts the typed `ShipError` from a thrown `ShipCommandError`. Anything
+ * else (a task panic, a network hiccup) is an `"unknown"` failure whose lead
+ * says Ship cannot tell whether git ran, with the error's own text as its
+ * `output` (`null` when that text is blank).
+ */
 function toShipError(err: unknown): ShipError {
   if (err instanceof ShipCommandError) return err.shipError;
-  return { kind: "unknown", message: errorMessage(err), remedy: null };
+  const text = errorMessage(err);
+  return {
+    kind: "unknown",
+    message:
+      "The Ship Request Failed, And Ship Cannot Tell Whether Git Ran — Refresh Preflight To See What Landed, Then Ship Again.",
+    remedy: null,
+    output: text.trim() === "" ? null : text,
+  };
 }

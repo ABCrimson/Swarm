@@ -87,8 +87,11 @@ fn configured_co_author(paths: &crate::Paths) -> Option<String> {
 fn parse_worker_id(raw: &str) -> Result<Uuid, ShipError> {
     Uuid::parse_str(raw).map_err(|_| ShipError {
         kind: ShipErrorKind::WorkerNotFound,
-        message: format!("`{raw}` Is Not A Valid Worker ID."),
+        message:
+            "The Ship Request Named An Invalid Worker ID — Select The Worker Again, Then Ship."
+                .to_owned(),
         remedy: None,
+        output: None,
     })
 }
 
@@ -98,8 +101,10 @@ fn parse_worker_id(raw: &str) -> Result<Uuid, ShipError> {
 fn parse_ship_id(raw: &str) -> Result<Uuid, ShipError> {
     Uuid::parse_str(raw).map_err(|_| ShipError {
         kind: ShipErrorKind::Unknown,
-        message: format!("`{raw}` Is Not A Valid Ship ID."),
+        message: "The Ship Request Carried An Invalid Ship ID, So Nothing Ran — Ship Again."
+            .to_owned(),
         remedy: None,
+        output: None,
     })
 }
 
@@ -605,11 +610,12 @@ mod tests {
     #[test]
     fn test_parse_ship_id_rejects_a_malformed_id() {
         let err = parse_ship_id("not-a-uuid").unwrap_err();
-        assert!(
-            err.message.contains("Not A Valid Ship ID"),
-            "{}",
-            err.message
+        assert_eq!(err.kind, ShipErrorKind::Unknown);
+        assert_eq!(
+            err.message,
+            "The Ship Request Carried An Invalid Ship ID, So Nothing Ran — Ship Again."
         );
+        assert_eq!((err.remedy, err.output), (None, None));
         let id = Uuid::new_v4();
         assert_eq!(parse_ship_id(&id.to_string()).unwrap(), id);
     }
@@ -618,6 +624,11 @@ mod tests {
     fn test_parse_worker_id_rejects_a_malformed_id() {
         let err = parse_worker_id("nope").unwrap_err();
         assert_eq!(err.kind, ShipErrorKind::WorkerNotFound);
+        assert_eq!(
+            err.message,
+            "The Ship Request Named An Invalid Worker ID — Select The Worker Again, Then Ship."
+        );
+        assert_eq!((err.remedy, err.output), (None, None));
     }
 
     /// Before the first ship the range starts at `worktree_created`;
@@ -972,7 +983,15 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err["kind"], "pushRejected");
-        assert_eq!(err["message"], "Origin Changed Since The Preview");
+        assert_eq!(
+            err["message"],
+            "The `origin` Push URL Changed After The Preview, So Nothing Was Pushed — Refresh Preflight To Review The New Destination."
+        );
+        assert_eq!(
+            err.get("output"),
+            Some(&Value::Null),
+            "an explicit null: {err}"
+        );
 
         let emitted = ship_events(&ctx, &events).await;
         assert!(has_progress(&emitted, "push", ShipStepStatus::Error));

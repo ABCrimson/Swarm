@@ -1,3 +1,4 @@
+import tailwindcss from "@tailwindcss/vite";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
 import pkg from "./package.json" with { type: "json" };
@@ -5,10 +6,13 @@ import pkg from "./package.json" with { type: "json" };
 // `#components/*`, `#lib/*`, … resolve through package.json `imports`
 // (see vite.config.ts) — no alias block here either.
 //
-// Deliberately no plugins: unit tests run on Vite's built-in Oxc JSX/TS
-// transform WITHOUT the React Compiler, so they exercise plain component
-// semantics. Compiler coverage is gated separately by
-// `pnpm check:compiler` (scripts/check-react-compiler.ts).
+// Deliberately no React plugin: both projects run on Vite's built-in Oxc
+// JSX/TS transform WITHOUT the React Compiler, so they exercise plain
+// component semantics. Compiler coverage is gated separately by
+// `pnpm check:compiler` (scripts/check-react-compiler.ts). The browser
+// project compiles Tailwind (`@tailwindcss/vite`), so a suite that imports
+// `#test/browser-styles` can assert computed styles; the unit project has no
+// plugins and `css: false`.
 //
 // Two projects share this file. `unit` runs every `*.test.{ts,tsx}` on jsdom
 // (`pnpm test`, `pnpm test:coverage`). `browser` runs the
@@ -90,6 +94,9 @@ export default defineConfig({
         // follow statically); neither Vitest nor Vite has a switch that fails
         // the run on that reload, so read the warning.
         optimizeDeps: { force: true },
+        // Compiles a suite's stylesheet imports (`#test/browser-styles`) the
+        // way vite.config.ts does for the app.
+        plugins: [tailwindcss()],
         test: {
           name: "browser",
           include: ["src/**/*.browser.test.tsx"],

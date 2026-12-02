@@ -65,6 +65,7 @@ use std::time::Duration;
 
 pub use self::commit::{CommitOutcome, CommitRequest, StagingMode, stage_and_commit};
 pub use self::deny::SkippedFile;
+use self::error::app_error_output;
 pub use self::error::{ShipError, ShipErrorKind, ShipRemedy};
 pub use self::preflight::{ShipPreflight, preflight};
 pub use self::push::{PushOutcome, compare_url, compare_url_with_record, push, recorded_push};
@@ -115,7 +116,7 @@ pub fn worktree_info_for_worker(
         let handle = registry
             .workers
             .get(&id)
-            .ok_or_else(|| ShipError::worker_not_found(id))?;
+            .ok_or_else(ShipError::worker_not_found)?;
         (
             handle.worktree_path.clone(),
             handle.repo_root.clone(),
@@ -128,7 +129,7 @@ pub fn worktree_info_for_worker(
     let (Some(worktree_path), Some(repo_root), Some(branch), Some(base_commit)) =
         (worktree_path, repo_root, branch, base_commit)
     else {
-        return Err(ShipError::no_worktree(id));
+        return Err(ShipError::no_worktree());
     };
     Ok(ShipWorktreeInfo {
         repo_root: repo_root.into(),
@@ -205,6 +206,9 @@ fn literal_pathspecs<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<u8> {
 
 // ── Guards and branch resolution ─────────────────────────────────────
 
+/// [`preflight()`]'s blockers for a path that is not a worktree's toplevel
+/// and for the primary checkout. The guard's refusals lead with their
+/// own sentences.
 const NOT_A_WORKTREE: &str = "Refusing To Ship — This Path Is Not A Valid, Isolated Worktree.";
 const PRIMARY_CHECKOUT: &str =
     "Refusing To Ship From The Primary Checkout — This Is Not A Worker's Isolated Worktree.";
@@ -219,16 +223,25 @@ fn guard_not_primary_checkout(worktree: &Path) -> Result<(), ShipError> {
         Ok(location) => location,
         // A timeout says nothing about the path itself, so it surfaces as
         // `Timeout`; any other failure leaves the path unverifiable, and
-        // git's own (redacted) reason rides along, so a missing `git` or a
-        // dubious-ownership refusal does not read as a bare path problem.
+        // git's own (redacted) reason is the output, so a missing `git` or
+        // a dubious-ownership refusal does not read as a bare path problem.
         Err(err @ AppError::GitTimeout { .. }) => return Err(err.into()),
-        Err(err) => return Err(refuse(&format!("{NOT_A_WORKTREE} {err}"))),
+        Err(err) => {
+            return Err(refuse(
+                "Ship Could Not Confirm This Path Is An Isolated Worktree, So It Changed Nothing — Refresh Preflight Once The Worktree Is Back.",
+            )
+            .with_output(app_error_output(&err)));
+        }
     };
     if !location.is_toplevel(worktree) {
-        return Err(refuse(NOT_A_WORKTREE));
+        return Err(refuse(
+            "This Path Is Not The Top Of An Isolated Worktree, So Ship Changed Nothing — Refresh Preflight Once The Worktree Is Back.",
+        ));
     }
     if location.is_primary_checkout() {
-        return Err(refuse(PRIMARY_CHECKOUT));
+        return Err(refuse(
+            "This Is The Repository's Primary Checkout, And Ship Only Commits From A Worker's Isolated Worktree.",
+        ));
     }
     Ok(())
 }
@@ -266,7 +279,7 @@ fn resolve_live_branch(worktree: &Path) -> Result<String, ShipError> {
     current_branch(worktree)?.ok_or_else(|| {
         ShipError::new(
             ShipErrorKind::InvalidBranch,
-            "Worktree Is In A Detached HEAD State — Nothing To Ship From.",
+            "The Worktree Has A Detached HEAD, So A Commit Would Land On No Branch — Check Out A Branch, Then Refresh Preflight.",
         )
     })
 }
@@ -308,8 +321,9 @@ fn push_urls(worktree: &Path, remote_name: &str) -> Result<Vec<String>, AppError
         .collect())
 }
 
-/// The blocker (and compare-page refusal) for an `origin` that pushes to
-/// more than one URL: no single host can show where the push goes.
+/// [`preflight()`]'s blocker for an `origin` that pushes to more than one
+/// URL: no single host can show where the push goes. A push or compare
+/// refusal for the same state leads with its own sentence.
 fn many_push_urls(count: usize) -> String {
     format!("Remote `origin` Has {count} Push URLs — Git Pushes To All Of Them.")
 }

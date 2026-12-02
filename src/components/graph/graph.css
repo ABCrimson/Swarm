@@ -161,6 +161,7 @@
     background: oklch(0.1 0.03 220 / 0.85);
     color: var(--color-fg-bright);
     font-family: var(--font-mono);
+    font-feature-settings: var(--font-mono--font-feature-settings);
     font-size: var(--text-2xs);
     font-weight: 600;
   }
@@ -235,6 +236,7 @@
   .graph-context-menu__title {
     padding: 4px 12px 6px;
     font-family: var(--font-mono);
+    font-feature-settings: var(--font-mono--font-feature-settings);
     font-size: var(--text-xs);
     color: var(--color-fg-dim);
     user-select: text;

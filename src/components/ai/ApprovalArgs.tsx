@@ -6,16 +6,26 @@ import { escapeForDisplay } from "#lib/display-escape";
 // labelled data, and the gate on Allow: while any shortened value has not been
 // expanded with Show All, `useApprovalReview` reports `blocked`. Both approval
 // surfaces (the webview tool prompt and the agent permission row) take the
-// gate from here, so a change to the rule lands on both.
+// gate from here, so a change to the rule lands on both. The webview prompt
+// also holds Allow until the end of its arguments has been on screen; that
+// hold is the prompt's own, and only its sentence is shared here.
 
-const ARGS =
-  "mt-1 mb-0 mx-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-3 gap-y-0.5 font-mono text-[12px] leading-normal wrap-anywhere whitespace-pre-wrap text-[oklch(0.88_0.03_220)]";
+/** Keys in DM Sans, values in JetBrains Mono, one rule per row across both columns. */
+const ARGS = "m-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] text-[12px] leading-normal";
 
-const LABEL = "m-0 text-fg-muted";
+/** The key's `pr-3` is the column gap: a `gap-x-3` would break the row's rule in two. */
+const LABEL =
+  "m-0 border-t border-border py-1 pr-3 font-sans text-fg-muted wrap-anywhere first-of-type:border-t-0";
 
-const VALUE = "m-0";
+const VALUE =
+  "m-0 min-w-0 border-t border-border py-1 font-mono whitespace-pre-wrap wrap-anywhere text-[oklch(0.88_0.03_220)] first-of-type:border-t-0";
 
-const REASON = "mt-1.5 mb-0 mx-0 text-[12px] text-[oklch(0.78_0.1_75)]";
+const REASON = "mt-1.5 mb-0 mx-0 shrink-0 text-[12px] text-[oklch(0.78_0.1_75)]";
+
+/** Show All and the hidden count sit on their own line below the value, in the sans face. */
+const SHOW_ALL_ROW = "mt-1.5 mb-0.5 flex items-center gap-2 font-sans whitespace-normal";
+
+const HIDDEN_COUNT = "text-(length:--text-sm) text-fg-dim";
 
 /** Values longer than this are cut until the user asks for the rest. */
 const TRUNCATE_AT = 500;
@@ -118,11 +128,14 @@ function ArgValue({
   return (
     <dd className={VALUE}>
       {escapeForDisplay(arg.value.slice(0, cut))}
-      {hidden > 0 && ` … ${hidden} More Characters`}
+      {hidden > 0 && "…"}
       {long && (
-        <Button size="sm" variant="secondary" className="ml-2" onClick={onToggle}>
-          {showing ? "Show Less" : "Show All"}
-        </Button>
+        <span className={SHOW_ALL_ROW}>
+          <Button size="sm" variant="secondary" onClick={onToggle}>
+            {showing ? "Show Less" : "Show All"}
+          </Button>
+          {hidden > 0 && <span className={HIDDEN_COUNT}>{`${hidden} More Characters`}</span>}
+        </span>
       )}
     </dd>
   );
@@ -133,11 +146,15 @@ interface ApprovalReview {
   readonly args: ReadonlyArray<ApprovalArg>;
   /** Shortened values the user has not yet expanded. */
   readonly unseen: ReadonlyArray<ApprovalArg>;
+  /** Shortened values shown cut right now (never expanded, or expanded and then put back with Show Less). */
+  readonly collapsed: ReadonlyArray<ApprovalArg>;
   /** Allow stays off while this is true. */
   readonly blocked: boolean;
   /** The id of the reason text; point `aria-describedby` at it while blocked. */
   readonly reasonId: string;
   readonly showing: ReadonlySet<string>;
+  /** How many times Show All has grown a value; each one adds content the user has not seen. */
+  readonly expansions: number;
   toggle(key: string): void;
 }
 
@@ -145,16 +162,28 @@ interface ApprovalReview {
 export function useApprovalReview(tool: string, input: unknown): ApprovalReview {
   const [showing, setShowing] = useState<ReadonlySet<string>>(new Set());
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
+  const [expansions, setExpansions] = useState(0);
   const reasonId = useId();
   const args = approvalArgs(tool, input);
   const unseen = args.filter((arg) => isTruncated(arg) && !seen.has(arg.key));
+  const collapsed = args.filter((arg) => isTruncated(arg) && !showing.has(arg.key));
   const toggle = (key: string): void => {
+    if (!showing.has(key)) setExpansions((count) => count + 1);
     setShowing((prev) =>
       prev.has(key) ? prev.difference(new Set([key])) : prev.union(new Set([key])),
     );
     setSeen((prev) => prev.union(new Set([key])));
   };
-  return { args, unseen, blocked: unseen.length > 0, reasonId, showing, toggle };
+  return {
+    args,
+    unseen,
+    collapsed,
+    blocked: unseen.length > 0,
+    reasonId,
+    showing,
+    expansions,
+    toggle,
+  };
 }
 
 /** Every field of the call as escaped, labelled data. */
@@ -179,17 +208,48 @@ export function ApprovalArgList({
   );
 }
 
-/** Why Allow is off; renders nothing once every shortened value has been expanded. */
+const SCROLL_REASON = "Allow Is Off Until You Have Scrolled To The End Of The Arguments.";
+
+/**
+ * Why Allow is off, as the element the held buttons' `aria-describedby`
+ * names (`review.reasonId`): the Show All sentence while a shortened value
+ * is unexpanded, naming those values; while `scrollHeld` (the webview
+ * prompt's hold on arguments whose end has not been on screen) the same
+ * sentence names the values Show Less has cut again, since their end can
+ * only come on screen expanded, and the scroll sentence shows when none is
+ * cut. When neither holds Allow it renders nothing, or with `keepBox` the
+ * scroll sentence's box, invisible, hidden from assistive technology and
+ * with no id, so a release moves nothing below the arguments.
+ */
 export function ApprovalBlockedReason({
   review,
+  scrollHeld = false,
+  keepBox = false,
 }: {
   readonly review: ApprovalReview;
+  readonly scrollHeld?: boolean;
+  readonly keepBox?: boolean;
 }): React.ReactElement | null {
-  if (!review.blocked) return null;
+  const named = review.blocked ? review.unseen : scrollHeld ? review.collapsed : [];
+  if (named.length > 0) {
+    return (
+      <p id={review.reasonId} className={REASON}>
+        Allow Is Off Until You Have Used Show All On Every Shortened Value (
+        {named.map((arg) => arg.label).join(", ")}).
+      </p>
+    );
+  }
+  if (scrollHeld) {
+    return (
+      <p id={review.reasonId} className={REASON}>
+        {SCROLL_REASON}
+      </p>
+    );
+  }
+  if (!keepBox) return null;
   return (
-    <p id={review.reasonId} className={REASON}>
-      Allow Is Off Until You Have Used Show All On Every Shortened Value (
-      {review.unseen.map((arg) => arg.label).join(", ")}).
+    <p aria-hidden="true" className={`${REASON} invisible`}>
+      {SCROLL_REASON}
     </p>
   );
 }

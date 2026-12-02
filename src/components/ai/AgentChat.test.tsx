@@ -101,6 +101,8 @@ describe("AgentChat", () => {
     // scroller starts (and stays, until the user scrolls up) at its end.
     const log = screen.getByRole("log");
     expect(log).toHaveClass("flex", "flex-col-reverse", "overflow-y-auto");
+    // The house scroller hook (src/styles/components.css).
+    expect(log).toHaveClass("scroll-area");
     // A single child: the reversal moves the scroll anchor, never the message order.
     expect(log.children).toHaveLength(1);
     expect(log.firstElementChild).toHaveClass("flex", "flex-col");
@@ -668,6 +670,26 @@ describe("AgentChat — Trojan Source", () => {
       String.raw`Assistant (thinking): plan\u202E \u2066step\u2069\u200B`,
     );
     expect(log.textContent).not.toContain("\u202E");
+  });
+
+  it("marks each spelled character of a streaming and a finished thinking block as an escape", () => {
+    render(<Harness />);
+    const thinking = `plan${String.fromCodePoint(0x202e)} ${String.fromCodePoint(0x2066)}C:${String.fromCodePoint(0x5c)}dev`;
+    const titles = (root: Element): (string | null)[] =>
+      [...root.querySelectorAll("[data-escape]")].map((span) => span.getAttribute("title"));
+
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "thinking", text: thinking });
+    const log = screen.getByRole("log");
+    const streaming = log.querySelector("[aria-busy='true']");
+    if (streaming === null) throw new Error("No streaming thinking block rendered");
+    expect(titles(streaming)).toEqual(["Invisible Character U+202E", "Invisible Character U+2066"]);
+
+    fire("agent_block", { turnId: "t1", blockIndex: 0, kind: "thinking", content: { thinking } });
+    expect(log.querySelector("[aria-busy='true']")).toBeNull();
+    expect(titles(log)).toEqual(["Invisible Character U+202E", "Invisible Character U+2066"]);
+    // A backslash in the thinking reads as typed, never doubled.
+    expect(log.textContent).toContain(`C:${String.fromCodePoint(0x5c)}dev`);
+    expect(log.textContent).not.toContain(`${String.fromCodePoint(0x5c).repeat(2)}dev`);
   });
 
   it("holds back a streaming thinking block's emoji cut after its joiner, and shows it escaped once the block is final", () => {

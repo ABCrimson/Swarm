@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::deny::{self, SizeBasis, SkippedFile};
+use super::error::output_text;
 use super::status::{self, DiffStat, NUMSTAT_ARGS, StatusSnapshot};
 use super::{
     RepoLocks, ShipError, ShipErrorKind, ShipRemedy, guard_not_primary_checkout, literal_pathspecs,
@@ -181,26 +182,35 @@ fn trailers(request: &CommitRequest) -> Vec<String> {
 
 /// Maps a failed `git commit` to a [`ShipError`]. Hook output reaches
 /// git's stderr; "nothing to commit" is printed on stdout, so both are
-/// matched. The message carries the redacted stderr (or stdout, when
-/// stderr is empty).
+/// matched. A rejected commit's `output` is [`commit_detail`].
 fn classify_commit_error(output: &GitOutput) -> ShipError {
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let detail = if output.stderr.trim().is_empty() {
-        crate::redact::sanitize(stdout.trim())
+    classify_commit_failure(
+        &format!("{}\n{stdout}", output.raw_stderr()),
+        &commit_detail(&output.stderr, &output.stdout),
+    )
+}
+
+/// The excerpt a rejected commit carries as its `output`: `stderr`
+/// (git's redacted stderr) trimmed, or, when that is empty, `stdout`
+/// sanitized by [`crate::redact::sanitize`], since git's stdout is raw.
+fn commit_detail(stderr: &str, stdout: &[u8]) -> String {
+    if stderr.trim().is_empty() {
+        crate::redact::sanitize(String::from_utf8_lossy(stdout).trim())
     } else {
-        output.stderr.trim().to_owned()
-    };
-    classify_commit_failure(&format!("{}\n{stdout}", output.raw_stderr()), &detail)
+        stderr.trim().to_owned()
+    }
 }
 
 /// [`classify_commit_error`]'s decision: `output` is git's raw text,
-/// `detail` the redacted excerpt a hook rejection shows.
+/// `detail` the redacted excerpt a rejected commit carries as its
+/// `output`.
 fn classify_commit_failure(output: &str, detail: &str) -> ShipError {
     let text = output.to_lowercase();
     if text.contains("nothing to commit") || text.contains("no changes added to commit") {
         return ShipError::new(
             ShipErrorKind::NothingToCommit,
-            "Nothing To Commit — The Working Tree Matches HEAD.",
+            "The Working Tree Matches HEAD — Make A Change, Then Refresh Preflight.",
         );
     }
     if text.contains("please tell me who you are")
@@ -209,14 +219,55 @@ fn classify_commit_failure(output: &str, detail: &str) -> ShipError {
     {
         return ShipError::new(
             ShipErrorKind::IdentityMissing,
-            "Git Identity Not Configured — Set `user.name` And `user.email` Before Shipping.",
+            "Git Has No `user.name` Or `user.email` For This Worktree.",
         )
         .with_remedy(ShipRemedy::ConfigureIdentity);
     }
-    ShipError::new(
-        ShipErrorKind::HookFailed,
-        format!("Commit Was Rejected: {detail}"),
-    )
+    let output = output_text(detail);
+    let lead = if output.is_some() {
+        "Git Rejected The Commit — Fix What It Reports Below, Then Ship Again."
+    } else {
+        "Git Rejected The Commit Without Saying Why — Check The Repository's Commit Hooks, Then Ship Again."
+    };
+    ShipError::new(ShipErrorKind::HookFailed, lead).with_output(output)
+}
+
+/// The refusal when `git restore --staged` could not unstage the denied
+/// files; its output is git's redacted stderr.
+fn unstage_failure(output: &GitOutput) -> ShipError {
+    let output = output_text(&output.stderr);
+    let lead = if output.is_some() {
+        "Ship Could Not Unstage The Skipped Files, So It Committed Nothing — Fix What Git Reports Below, Then Refresh Preflight."
+    } else {
+        "Ship Could Not Unstage The Skipped Files, So It Committed Nothing — Refresh Preflight, Then Ship Again."
+    };
+    ShipError::new(ShipErrorKind::Unknown, lead).with_output(output)
+}
+
+/// The failure when `git add` could not stage the survivors; its output
+/// is git's redacted stderr.
+fn stage_failure(output: &GitOutput) -> ShipError {
+    let output = output_text(&output.stderr);
+    let lead = if output.is_some() {
+        "Git Could Not Stage The Changes — Fix What It Reports Below, Then Ship Again."
+    } else {
+        "Git Could Not Stage The Changes — Refresh Preflight, Then Ship Again."
+    };
+    ShipError::new(ShipErrorKind::Unknown, lead).with_output(output)
+}
+
+/// The refusal when denied `paths` (never empty) are still in the index
+/// right before the commit: the paths are the output as written, one per
+/// line, capped at [`crate::redact::MAX_OUTPUT_BYTES`].
+fn still_staged(paths: &[&str]) -> ShipError {
+    let lead = match paths.len() {
+        1 => "1 Skipped File Is Still Staged, So Nothing Was Committed — Unstage The File Listed Below, Then Refresh Preflight.".to_owned(),
+        count => format!(
+            "{count} Skipped Files Are Still Staged, So Nothing Was Committed — Unstage The Files Listed Below, Then Refresh Preflight."
+        ),
+    };
+    let listed = crate::redact::truncate(&paths.join("\n"), crate::redact::MAX_OUTPUT_BYTES);
+    ShipError::new(ShipErrorKind::Unknown, lead).with_output(Some(listed))
 }
 
 /// Stages (per `request.mode`) and commits, with SWARM's trailers (see
@@ -272,7 +323,7 @@ pub fn stage_and_commit(
     if before.unmerged().next().is_some() {
         return Err(ShipError::new(
             ShipErrorKind::Unknown,
-            "The Worktree Has Unresolved Merge Conflicts — Resolve Them Before Shipping.",
+            "The Worktree Has Unresolved Merge Conflicts — Resolve Them, Then Refresh Preflight.",
         ));
     }
     let classified = before.classify();
@@ -299,13 +350,7 @@ pub fn stage_and_commit(
             MUTATE_TIMEOUT,
         )?;
         if !output.success() {
-            return Err(ShipError::new(
-                ShipErrorKind::Unknown,
-                format!(
-                    "Failed To Unstage Denied Files Before Commit — Refusing To Ship: {}",
-                    output.stderr.trim()
-                ),
-            ));
+            return Err(unstage_failure(&output));
         }
     }
 
@@ -318,10 +363,7 @@ pub fn stage_and_commit(
             MUTATE_TIMEOUT,
         )?;
         if !output.success() {
-            return Err(ShipError::new(
-                ShipErrorKind::Unknown,
-                format!("`git add` Failed: {}", output.stderr.trim()),
-            ));
+            return Err(stage_failure(&output));
         }
     }
 
@@ -329,7 +371,7 @@ pub fn stage_and_commit(
     if staged_now.is_empty() {
         return Err(ShipError::new(
             ShipErrorKind::NothingToCommit,
-            "Nothing To Commit — Every Changed File Was Skipped Or There Are No Changes.",
+            "Every Changed File Was Skipped, Or There Are No Changes — Review The Skipped Files, Then Refresh Preflight.",
         ));
     }
     // The commit is the index, so this last check measures index blobs in
@@ -337,13 +379,7 @@ pub fn stage_and_commit(
     let (_, still_denied) = deny::partition(wt, staged_now, &HashSet::new(), SizeBasis::Index)?;
     if !still_denied.is_empty() {
         let paths: Vec<&str> = still_denied.iter().map(|file| file.path.as_str()).collect();
-        return Err(ShipError::new(
-            ShipErrorKind::Unknown,
-            format!(
-                "Refusing To Commit — Denied Files Are Still Staged: {}",
-                paths.join(", ")
-            ),
-        ));
+        return Err(still_staged(&paths));
     }
 
     let output = mutate(
@@ -477,6 +513,204 @@ mod tests {
             classify("commit-msg: user.email must be a company address"),
             ShipErrorKind::HookFailed
         );
+    }
+
+    /// Nothing to commit and a missing identity carry no output; the
+    /// identity lead leaves what to do to its remedy.
+    #[test]
+    fn test_classify_commit_failure_nothing_and_identity_leads() {
+        let text = "On branch x\nnothing to commit, working tree clean";
+        let err = classify_commit_failure(text, text);
+        assert_eq!(err.kind, ShipErrorKind::NothingToCommit);
+        assert_eq!(
+            err.message,
+            "The Working Tree Matches HEAD — Make A Change, Then Refresh Preflight."
+        );
+        assert_eq!((err.remedy, err.output), (None, None));
+
+        let text = "Author identity unknown\n\n*** Please tell me who you are.\n";
+        let err = classify_commit_failure(text, text);
+        assert_eq!(err.kind, ShipErrorKind::IdentityMissing);
+        assert_eq!(
+            err.message,
+            "Git Has No `user.name` Or `user.email` For This Worktree."
+        );
+        assert_eq!(err.remedy, Some(ShipRemedy::ConfigureIdentity));
+        assert_eq!(err.output, None);
+    }
+
+    /// A rejected commit carries the hook's text as `output` and
+    /// says "Below" only when there is some.
+    #[test]
+    fn test_classify_commit_failure_hook_leads_with_and_without_output() {
+        let detail = "husky - pre-commit hook exited with code 1 (error)";
+        let err = classify_commit_failure(detail, &format!("\n{detail}\n"));
+        assert_eq!(err.kind, ShipErrorKind::HookFailed);
+        assert_eq!(
+            err.message,
+            "Git Rejected The Commit — Fix What It Reports Below, Then Ship Again."
+        );
+        assert_eq!(err.remedy, None);
+        assert_eq!(err.output.as_deref(), Some(detail));
+
+        let err = classify_commit_failure("", "  ");
+        assert_eq!(err.kind, ShipErrorKind::HookFailed);
+        assert_eq!(
+            err.message,
+            "Git Rejected The Commit Without Saying Why — Check The Repository's Commit Hooks, Then Ship Again."
+        );
+        assert_eq!(err.output, None);
+    }
+
+    /// A git call that failed with a credentialed URL in its stderr: `-C`
+    /// into a directory that does not exist prints the path it could not
+    /// enter.
+    fn failed_git_echoing_a_credential() -> GitOutput {
+        let output = crate::git::cli::run(
+            &["-C", "https://alice:hunter2@example.com/o/r.git", "status"],
+            MUTATE_TIMEOUT,
+        )
+        .unwrap();
+        assert!(!output.success());
+        assert!(
+            output.raw_stderr().contains("hunter2"),
+            "{}",
+            output.raw_stderr()
+        );
+        output
+    }
+
+    /// A git call that failed without a word: reading a config key that
+    /// is not set.
+    fn failed_git_saying_nothing() -> GitOutput {
+        let dir = std::env::temp_dir().display().to_string();
+        let output = crate::git::cli::run(
+            &[
+                "-C",
+                dir.as_str(),
+                "config",
+                "--get",
+                "swarm.ship-test.unset",
+            ],
+            MUTATE_TIMEOUT,
+        )
+        .unwrap();
+        assert!(!output.success());
+        assert_eq!(output.raw_stderr(), "");
+        output
+    }
+
+    /// `output` holds git's text with the credential redacted.
+    fn assert_redacted(output: Option<&str>) {
+        let output = output.unwrap();
+        assert!(output.contains("cannot change to"), "{output}");
+        assert!(!output.contains("hunter2"), "{output}");
+        assert!(!output.contains("alice"), "{output}");
+        assert!(
+            output.contains("https://[REDACTED]@example.com"),
+            "{output}"
+        );
+    }
+
+    /// A failed unstage, with git's text (redacted) and without any.
+    #[test]
+    fn test_unstage_failure_leads_with_and_without_output() {
+        let err = unstage_failure(&failed_git_echoing_a_credential());
+        assert_eq!(err.kind, ShipErrorKind::Unknown);
+        assert_eq!(
+            err.message,
+            "Ship Could Not Unstage The Skipped Files, So It Committed Nothing — Fix What Git Reports Below, Then Refresh Preflight."
+        );
+        assert_redacted(err.output.as_deref());
+
+        let err = unstage_failure(&failed_git_saying_nothing());
+        assert_eq!(
+            err.message,
+            "Ship Could Not Unstage The Skipped Files, So It Committed Nothing — Refresh Preflight, Then Ship Again."
+        );
+        assert_eq!(err.output, None);
+    }
+
+    /// A failed `git add`, with git's text (redacted) and without any.
+    #[test]
+    fn test_stage_failure_leads_with_and_without_output() {
+        let err = stage_failure(&failed_git_echoing_a_credential());
+        assert_eq!(err.kind, ShipErrorKind::Unknown);
+        assert_eq!(
+            err.message,
+            "Git Could Not Stage The Changes — Fix What It Reports Below, Then Ship Again."
+        );
+        assert_redacted(err.output.as_deref());
+
+        let err = stage_failure(&failed_git_saying_nothing());
+        assert_eq!(
+            err.message,
+            "Git Could Not Stage The Changes — Refresh Preflight, Then Ship Again."
+        );
+        assert_eq!(err.output, None);
+    }
+
+    /// A rejected commit's detail is git's redacted stderr when there is
+    /// any, else its stdout, sanitized, since git's stdout is raw.
+    #[test]
+    fn test_commit_detail_redacts_stdout_and_prefers_stderr() {
+        let detail = commit_detail("", b"fatal: https://alice:hunter2@example.com/o/r.git\n");
+        assert!(!detail.contains("hunter2"), "{detail}");
+        assert!(
+            detail.contains("https://[REDACTED]@example.com"),
+            "{detail}"
+        );
+        assert_eq!(
+            commit_detail("\n  pre-commit: lint failed\n", b"stdout text"),
+            "pre-commit: lint failed"
+        );
+    }
+
+    /// The still-staged paths go to `output`, one per line, and the lead
+    /// counts them.
+    #[test]
+    fn test_still_staged_lists_the_paths_as_output() {
+        let err = still_staged(&[".env", "id_rsa"]);
+        assert_eq!(err.kind, ShipErrorKind::Unknown);
+        assert_eq!(
+            err.message,
+            "2 Skipped Files Are Still Staged, So Nothing Was Committed — Unstage The Files Listed Below, Then Refresh Preflight."
+        );
+        assert_eq!(err.output.as_deref(), Some(".env\nid_rsa"));
+
+        let err = still_staged(&[".env"]);
+        assert_eq!(
+            err.message,
+            "1 Skipped File Is Still Staged, So Nothing Was Committed — Unstage The File Listed Below, Then Refresh Preflight."
+        );
+        assert_eq!(err.output.as_deref(), Some(".env"));
+    }
+
+    /// A path keeps the spaces it begins or ends with, even first or last
+    /// in the list: the user must unstage that exact path.
+    #[test]
+    fn test_still_staged_keeps_a_path_as_written() {
+        assert_eq!(still_staged(&[" .env "]).output.as_deref(), Some(" .env "));
+        assert_eq!(
+            still_staged(&[" .env", "id_rsa "]).output.as_deref(),
+            Some(" .env\nid_rsa ")
+        );
+    }
+
+    /// The still-staged paths are capped like git's own output.
+    #[test]
+    fn test_still_staged_output_is_capped() {
+        let long = "a".repeat(400);
+        let paths: Vec<&str> = std::iter::repeat_n(long.as_str(), 100).collect();
+        let output = still_staged(&paths).output.unwrap();
+        // The truncation marker `\n... [truncated N bytes] ...\n` is
+        // under 64 bytes.
+        assert!(
+            output.len() <= crate::redact::MAX_OUTPUT_BYTES + 64,
+            "uncapped: {} bytes",
+            output.len()
+        );
+        assert!(output.contains("[truncated "), "{output}");
     }
 
     #[test]

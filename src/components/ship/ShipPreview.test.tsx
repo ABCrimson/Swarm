@@ -426,25 +426,31 @@ describe("ShipPreview — preview details and editing", () => {
     expect(props.onModeChange).toHaveBeenCalledExactlyOnceWith("staged");
   });
 
-  // A hidden mark in the unchecked pill left its label off-centre; each pill
-  // shows a mark (✓ checked, ○ not), and both stack the two glyphs in one
-  // cell so the slot is the wider glyph's width whichever is shown.
-  it("shows a mark in both staging pills, a check in the selected one and a ring in the other", () => {
+  // Each pill shows one inline SVG mark in the pill's own colour between the
+  // radio and its label: a check in the selected pill, a ring in the other.
+  it("shows a hidden SVG mark in both staging pills, a check in the selected one and a ring in the other", () => {
     renderPreview({ preflight: makePreflight({ staged: ["src/main.rs"] }) });
 
-    const marks = (name: string) => {
-      const label = screen.getByRole("radio", { name }).closest("label");
-      const check = within(label ?? document.body).getByText("✓");
-      const ring = within(label ?? document.body).getByText("○");
-      return { check, ring };
+    const mark = (name: string): SVGSVGElement => {
+      const radio = screen.getByRole("radio", { name });
+      const svg = radio.nextElementSibling;
+      if (!(svg instanceof SVGSVGElement))
+        throw new Error(`${name} has no SVG mark after its radio`);
+      expect(svg.nextElementSibling).toHaveClass("swarm-pill-label");
+      expect(svg.nextElementSibling).toHaveTextContent(name);
+      return svg;
     };
-    const all = marks("All Changes");
-    const staged = marks("Already Staged");
-    expect(all.check).not.toHaveClass("invisible");
-    expect(all.ring).toHaveClass("invisible");
-    expect(staged.check).toHaveClass("invisible");
-    expect(staged.ring).not.toHaveClass("invisible");
-    expect(staged.ring).toHaveClass("text-fg-dim");
+    const all = mark("All Changes");
+    const staged = mark("Already Staged");
+    for (const svg of [all, staged]) {
+      expect(svg).toHaveAttribute("aria-hidden", "true");
+      expect(svg).toHaveAttribute("viewBox", "0 0 10 10");
+      expect(svg).toHaveAttribute("stroke", "currentColor");
+    }
+    expect(all.querySelector("path")).toHaveAttribute("d", "M1.75 5.25 4 7.5 8.25 2.75");
+    expect(all.querySelector("circle")).toBeNull();
+    expect(staged.querySelector("circle")).toHaveAttribute("r", "3");
+    expect(staged.querySelector("path")).toBeNull();
   });
 
   it("moves the staging mode with the arrow keys", async () => {
@@ -470,6 +476,19 @@ describe("ShipPreview — preview details and editing", () => {
 
     await user.type(screen.getByLabelText("What Changed / Why (AI-Generated, Editable)"), "y");
     expect(props.onAiProseChange).toHaveBeenLastCalledWith("y");
+  });
+
+  it("marks every scroller as a house scroller with scroll-area", () => {
+    renderPreview();
+
+    for (const scroller of [
+      screen.getByRole("list", { name: "Changed Files" }),
+      screen.getByLabelText("Commit Message"),
+      screen.getByLabelText("What Changed / Why (AI-Generated, Editable)"),
+      screen.getByRole("region", { name: "Causal Record Tool Calls" }),
+    ]) {
+      expect(scroller).toHaveClass("scroll-area");
+    }
   });
 });
 
@@ -499,11 +518,47 @@ describe("ShipPreview — agent-controlled names", () => {
     expect(within(group).getByRole("radio", { name: /Already Staged/ })).toBeInTheDocument();
   });
 
-  it("escapes control characters in a blocker", () => {
+  it("escapes control characters in a blocker, inside its code run too", () => {
+    const rlo = String.fromCodePoint(0x202e);
     renderPreview({
-      preflight: makePreflight({ canShip: false, blockers: ["Branch `a\u202Eb` Is Protected"] }),
+      preflight: makePreflight({ canShip: false, blockers: [`Branch \`a${rlo}b\` Is Protected`] }),
     });
-    expect(screen.getByText("Branch `a\\u202Eb` Is Protected")).toBeInTheDocument();
+    const blocker = screen.getByRole("alert").firstElementChild;
+    expect(blocker?.querySelector("code")?.textContent).toBe(String.raw`a\u202Eb`);
+    expect(blocker?.textContent).toBe(String.raw`Branch a\u202Eb Is Protected`);
+  });
+
+  // The backend's preflight blockers (git/ship/preflight.rs, mod.rs) name a
+  // branch or remote between backticks; the list draws each as code and
+  // drops the backticks, as the failure notice does.
+  it.each([
+    [
+      "Branch `main` Is Protected \u2014 Ship Refuses To Push Directly To It.",
+      ["main"],
+      "Branch main Is Protected \u2014 Ship Refuses To Push Directly To It.",
+    ],
+    [
+      "Branch `x` Is The Same As The Base Branch \u2014 Nothing To Compare.",
+      ["x"],
+      "Branch x Is The Same As The Base Branch \u2014 Nothing To Compare.",
+    ],
+    [
+      "No `origin` Remote Configured \u2014 Add One Before Shipping.",
+      ["origin"],
+      "No origin Remote Configured \u2014 Add One Before Shipping.",
+    ],
+    [
+      "Remote `origin` Has 2 Push URLs \u2014 Git Pushes To All Of Them.",
+      ["origin"],
+      "Remote origin Has 2 Push URLs \u2014 Git Pushes To All Of Them.",
+    ],
+  ])("draws a blocker's backticked run as code: %s", (sent, runs, shown) => {
+    renderPreview({ preflight: makePreflight({ canShip: false, blockers: [sent] }) });
+    const blocker = screen.getByRole("alert").firstElementChild;
+    expect([...(blocker?.querySelectorAll("code") ?? [])].map((code) => code.textContent)).toEqual(
+      runs,
+    );
+    expect(blocker?.textContent).toBe(shown);
   });
 });
 

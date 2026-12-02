@@ -1,13 +1,15 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { toast } from "sonner";
+import { CodeText } from "#components/ui/CodeText";
 import { Pill } from "#components/ui/Pill";
 import { Spinner } from "#components/ui/Spinner";
 import { type UseShipReturn, useShip } from "#hooks/useShip";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, spellInvisibleInCode } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { isTauri } from "#lib/tauri";
 import type { ShipError, ShipErrorKind, ShipPreflight, ShipRemedy } from "#store/types";
+import { ShipLead } from "./ShipLead.tsx";
 import { ShipPreview } from "./ShipPreview.tsx";
 import { ShipProgress } from "./ShipProgress.tsx";
 
@@ -15,21 +17,35 @@ interface ShipPanelProps {
   readonly workerId: string;
 }
 
-const CONTAINER_CLASS = "flex h-full flex-col overflow-y-auto bg-surface-1";
+const CONTAINER_CLASS = "scroll-area flex h-full flex-col overflow-y-auto bg-surface-1";
 const CENTERED_CLASS = "flex flex-1 flex-col items-center justify-center gap-3 p-6";
 const MESSAGE_CLASS = "text-center font-body text-[0.8125rem] text-fg-dim";
 const RECEIPT_CLASS = "flex flex-col gap-2 p-4 font-mono text-[0.75rem]";
 const RECEIPT_ROW_CLASS = "flex justify-between gap-2 text-[oklch(0.80_0.03_220)]";
 const ERROR_BOX_CLASS =
-  "flex flex-col items-start gap-1.5 rounded-md border border-[oklch(0.68_0.20_25/0.3)] bg-[oklch(0.68_0.20_25/0.10)] px-3 py-2.5 font-body text-[0.8125rem] text-[oklch(0.80_0.15_25)]";
+  "flex scroll-mb-4 flex-col items-start gap-1.5 rounded-md border border-[oklch(0.68_0.20_25/0.3)] bg-[oklch(0.68_0.20_25/0.10)] px-3 py-2.5 font-body text-[0.8125rem] text-[oklch(0.80_0.15_25)]";
+/** The notice's action pills draw in the `--color-fg` tone: the neutral fg-dim tone fell below 4.5:1 on the rose notice and read as disabled. */
+const NOTICE_ACTION_CLASS = "[--pill-tone:var(--color-fg)]";
+/** How long Copy Git Output reads "Copied" after a copy. */
+const COPIED_MS = 2000;
+/** The remedy command, on the void ground it shares with Git Output; forced colours paint that ground in the page colour, so a border draws its edge there. */
 const REMEDY_COMMAND_CLASS =
-  "block select-all whitespace-pre-wrap rounded-[6px] bg-void px-2 py-1.5 font-mono text-[0.6875rem] text-fg";
-/** The box around the message's output (`splitShipMessage`): the remedy command's ground, scrolling on its own past 15rem and its widest line with the file viewer's thin `scroll-area` scrollbars, whose monospace `<pre>` keeps columns lined up. */
+  "block select-all whitespace-pre-wrap rounded-[6px] bg-void px-2 py-1.5 font-mono text-[0.6875rem] text-fg forced-colors:border";
+/** The Git Output box around a failure's `output`: the remedy command's ground, scrolling on its own past 15rem with the house scrollbar, whose monospace `<pre>` keeps columns lined up and wraps long lines, so nothing scrolls sideways. Under forced colours, where that ground is the page colour, a border draws its edge. */
 const OUTPUT_CLASS =
-  "scroll-area max-h-60 self-stretch overflow-auto rounded-[6px] bg-void px-2 py-1.5 -outline-offset-2";
-/** The output's text: monospace with JetBrains Mono's ligatures off, so git's `->` or `!=` shows as the characters git printed, not one glyph. */
+  "scroll-area max-h-60 self-stretch overflow-auto rounded-[6px] bg-void px-2 py-1.5 -outline-offset-2 forced-colors:border";
+/**
+ * The output's text in monospace; `font-mono` carries the house ligatures-off
+ * setting (tokens.css), so git's `->` or `!=` shows as the characters git
+ * printed. A long line wraps (anywhere, so a URL or path breaks too) instead
+ * of scrolling sideways: every source line starts at the left edge and its
+ * continuations step in 2ch (`hanging each-line`; an engine without it drops
+ * the declaration and wraps flush). Tabs stay raw on 8-column stops, as a
+ * terminal sets them: Tailwind's preflight sets `tab-size: 4`, which would
+ * misalign git's and a linter's tab-separated columns.
+ */
 const OUTPUT_TEXT_CLASS =
-  "whitespace-pre font-mono text-[0.6875rem] text-fg [font-variant-ligatures:none]";
+  "whitespace-pre-wrap wrap-anywhere font-mono text-[0.6875rem] text-fg [text-indent:2ch_hanging_each-line] [tab-size:8]";
 
 /** A Title Case heading per failure kind, so the notice says *what* failed before the backend's own sentence says why. */
 const ERROR_TITLES = {
@@ -107,6 +123,14 @@ function focusIfLost(el: HTMLElement | null): void {
   if (el != null && (document.activeElement == null || document.activeElement === document.body)) {
     el.focus();
   }
+}
+
+/** Scrolls the failure notice into view; takes focus only when focus was lost, so a user who moved it elsewhere keeps it. */
+function revealNotice(el: HTMLElement | null): void {
+  if (el == null) return;
+  el.scrollIntoView({ block: "nearest" });
+  if (document.activeElement == null || document.activeElement === document.body)
+    el.focus({ preventScroll: true });
 }
 
 /**
@@ -206,39 +230,46 @@ function WorkerShipFlow({ workerId }: ShipPanelProps): React.ReactElement {
 }
 
 /**
- * A backend message split for the notice, each line escaped on its own: the
- * lead is the first line up to its first `": "` and the output is the rest of
- * it, the following lines included. Where the backend appends git's stderr or
- * a hook's output (a rejected commit or push), the message reads
- * `<sentence>: <output>` and the output is that text; for any other message
- * with a `": "` it is the rest of SWARM's own sentence (a timeout reads
- * ``Git Error: `git push` Timed Out After 600s``, so its lead is `Git Error:`).
- * A first line without `": "` is the whole lead and the following lines the
- * output; a single line without one is all lead, and output that is only
- * whitespace is none. A CRLF ending is one line break.
+ * A tab stop only while the block scrolls, so a short output costs the
+ * keyboard nothing and a long one can still be scrolled without a mouse
+ * (WCAG 2.1.1). A ResizeObserver reads the overflow after layout, so nothing
+ * forces a reflow; it also watches the `<pre>`, whose size changes with its
+ * text. React never sets `tabIndex` on the block, so nothing fights the
+ * observer, and React runs the returned cleanup on unmount.
  */
-function splitShipMessage(message: string): {
-  readonly lead: string;
-  readonly output: string | null;
-} {
-  const [first = "", ...rest] = message.split(/\r?\n/).map((line) => escapeForDisplay(line));
-  const colon = first.indexOf(": ");
-  const lead = colon === -1 ? first : first.slice(0, colon + 1);
-  const output = (colon === -1 ? rest : [first.slice(colon + 2), ...rest]).join("\n");
-  return { lead, output: output.trim() === "" ? null : output };
+function overflowTabStop(el: HTMLElement | null): (() => void) | undefined {
+  if (el == null) return undefined;
+  const sync = (): void => {
+    if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth) el.tabIndex = 0;
+    else el.removeAttribute("tabindex");
+  };
+  const observer = new ResizeObserver(sync);
+  observer.observe(el);
+  for (const child of el.children) observer.observe(child);
+  return () => observer.disconnect();
 }
 
 /**
- * The failure notice: a Title Case heading for the error's `kind`, the
- * message's lead in body type, the rest of it (`splitShipMessage`: git's
- * stderr or the hook's output for a rejected commit or push, the rest of
- * SWARM's own sentence otherwise) as a code block that keeps its columns and
- * line breaks and scrolls on its own past 15rem and its widest line, so a
- * hook that prints thousands of lines leaves the action below in reach, the
- * concrete command behind its `remedy` (when
- * it has one), and a Refresh Preflight action — a failed action may
- * still have changed the worktree (a commit landed, then the push was
- * rejected), and the preview must show the real state before a retry.
+ * The failure notice: a Title Case heading for the error's `kind`; the lead
+ * (the backend's `message`) in body type, escaped, with each
+ * backticked run drawn as `<code>` (preflight's JetBrains Mono at the lead's
+ * size and colour, no ground or border) and its backticks dropped; when the
+ * error carries `output` (git's or a hook's own text, the failed call's error
+ * text, or the paths a refusal names), that output as a Git Output code block
+ * (`spellInvisibleInCode` through `CodeText`: tabs, newlines and backslashes as
+ * git printed them, a lone carriage return and every invisible character
+ * spelled and marked) that keeps its columns and line breaks, wraps a long
+ * line with a hanging indent and scrolls on its own past 15rem, so a hook
+ * that prints thousands of lines leaves the actions below in reach; the
+ * concrete command behind its `remedy` (when it has one); and, last, the
+ * action row: Refresh Preflight — a failed action may still have changed
+ * the worktree (a commit landed, then the push was rejected), and the
+ * preview must show the real state before a retry — and, beside it when
+ * there is output, Copy Git Output, which writes `output` exactly as
+ * received (not the spelled text the block shows) and reads "Copied" for
+ * 2 s from the latest copy, while a status region outside the alert says
+ * "Git Output Copied." for each copy; a refused write raises an error toast
+ * instead.
  */
 function ShipErrorNotice({
   error,
@@ -249,38 +280,90 @@ function ShipErrorNotice({
   readonly preflight: ShipPreflight | null;
   readonly onRefresh: () => void;
 }): React.ReactElement {
+  const kind = error?.kind ?? "unknown";
   const remedy = error?.remedy != null ? remedyInstructions(error.remedy, preflight) : null;
-  const message = splitShipMessage(error?.message ?? "Ship Failed.");
+  const lead =
+    error?.message ?? "The Ship Failed Without Saying Why — Refresh Preflight To See What Landed.";
+  const output = error?.output ?? null;
+  // Copies counted since the label last read Copy Git Output (`null` while it
+  // does): each copy changes it, so a second copy restarts the 2 s and keys a
+  // new status node.
+  const [copies, setCopies] = useState<number | null>(null);
+  useEffect(() => {
+    if (copies === null) return;
+    const timer = setTimeout(() => setCopies(null), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copies]);
+  const copy = async (text: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopies((count) => (count ?? 0) + 1);
+    } catch {
+      toast.error("Could Not Copy The Git Output — Select It In The Notice And Copy It.");
+    }
+  };
   return (
-    <div
-      className={ERROR_BOX_CLASS}
-      role="alert"
-      ref={focusIfLost}
-      tabIndex={-1}
-      data-kind={error?.kind ?? "unknown"}
-    >
-      <strong>{ERROR_TITLES[error?.kind ?? "unknown"]}</strong>
-      <span className="wrap-anywhere">{message.lead}</span>
-      {message.output !== null && (
-        <section
-          aria-label="Git Output"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: the output scrolls on its own past its height bound and its widest line, and a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1).
-          tabIndex={0}
-          className={OUTPUT_CLASS}
-        >
-          <pre className={OUTPUT_TEXT_CLASS}>{message.output}</pre>
-        </section>
-      )}
-      {remedy != null && (
-        <>
-          <span>{remedy.hint}</span>
-          <code className={REMEDY_COMMAND_CLASS}>{remedy.command}</code>
-        </>
-      )}
-      <Pill interactive tone="neutral" size="md" onClick={onRefresh}>
-        {preflight == null ? "Retry Preflight" : "Refresh Preflight"}
-      </Pill>
-    </div>
+    <>
+      <div
+        className={ERROR_BOX_CLASS}
+        role="alert"
+        ref={revealNotice}
+        tabIndex={-1}
+        data-kind={kind}
+      >
+        <strong>{ERROR_TITLES[kind]}</strong>
+        <span className="wrap-anywhere">
+          <ShipLead text={lead} />
+        </span>
+        {output !== null && (
+          <section aria-label="Git Output" ref={overflowTabStop} className={OUTPUT_CLASS}>
+            <pre className={OUTPUT_TEXT_CLASS}>
+              <CodeText text={spellInvisibleInCode(output)} />
+            </pre>
+          </section>
+        )}
+        {remedy != null && (
+          <>
+            <span>{remedy.hint}</span>
+            <code className={REMEDY_COMMAND_CLASS}>{remedy.command}</code>
+          </>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Pill
+            interactive
+            tone="neutral"
+            size="md"
+            className={NOTICE_ACTION_CLASS}
+            onClick={onRefresh}
+          >
+            {preflight == null ? "Retry Preflight" : "Refresh Preflight"}
+          </Pill>
+          {output !== null && (
+            <Pill
+              interactive
+              tone="neutral"
+              size="md"
+              className={NOTICE_ACTION_CLASS}
+              onClick={() => void copy(output)}
+            >
+              {/* Both labels share one grid cell, so the pill keeps the wider one's width and the row never jumps; the hidden one is not part of the name. */}
+              <span className="inline-grid">
+                <span className={`[grid-area:1/1] ${copies === null ? "" : "invisible"}`}>
+                  Copy Git Output
+                </span>
+                <span className={`[grid-area:1/1] ${copies === null ? "invisible" : ""}`}>
+                  Copied
+                </span>
+              </span>
+            </Pill>
+          )}
+        </div>
+      </div>
+      {/* Outside the alert, and always rendered, so the live region exists before its text changes; each copy adds a new keyed node, which a screen reader announces even when the text is the same. */}
+      <span role="status" className="sr-only">
+        {copies === null ? null : <span key={copies}>Git Output Copied.</span>}
+      </span>
+    </>
   );
 }
 

@@ -41,7 +41,8 @@ describe("ShipProgress", () => {
     expect(screen.getByRole("listitem")).toHaveTextContent("Compare Page Link — Done");
   });
 
-  // The detail carries git stderr, hook output and a worker-chosen ref.
+  // A failed step's detail is the backend's lead, which can name a
+  // worker-chosen branch; an ok step's can be the pushed ref.
   it("shows a step's detail and its tooltip escaped", () => {
     render(
       <ShipProgress
@@ -60,6 +61,37 @@ describe("ShipProgress", () => {
       "title",
       String.raw`hook\u202E\u2066x\u2069\u200B\uFEFF\u001B[0m\nmore`,
     );
+  });
+
+  // A failed step's detail is a lead: its backticked runs show as code, and
+  // the tooltip and the live region read them without the backticks.
+  it("draws a failed step's backticked run as code, without its backticks", () => {
+    render(
+      <ShipProgress
+        rows={[
+          { step: "push", status: "error", detail: "`origin` Has Commits This Branch Doesn't." },
+        ]}
+      />,
+    );
+
+    const row = screen.getByRole("listitem");
+    const code = row.querySelector("code");
+    expect(code?.textContent).toBe("origin");
+    const detail = code?.parentElement;
+    expect(detail?.textContent).toBe("origin Has Commits This Branch Doesn't.");
+    expect(detail).toHaveAttribute("title", "origin Has Commits This Branch Doesn't.");
+    expect(row.textContent).not.toContain("`");
+  });
+
+  // Only a failed step's detail is a lead: a pushed ref is a name, so a
+  // backtick in it shows as typed.
+  it("shows an ok step's detail as typed, backticks included", () => {
+    const ref = "origin/feat`x`";
+    render(<ShipProgress rows={[{ step: "push", status: "ok", detail: ref }]} />);
+
+    const detail = screen.getByText(ref);
+    expect(detail.querySelector("code")).toBeNull();
+    expect(detail).toHaveAttribute("title", ref);
   });
 
   it("falls back to the raw step name for a step it has no label for", () => {

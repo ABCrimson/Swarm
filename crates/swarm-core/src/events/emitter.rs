@@ -1425,8 +1425,11 @@ mod tests {
             status: ShipStepStatus::Error,
             error: Some(ShipError {
                 kind: ShipErrorKind::PushRejected,
-                message: "Push Rejected".to_string(),
+                message: "`origin` Has Commits This Branch Doesn't.".to_string(),
                 remedy: Some(ShipRemedy::FetchAndRebase),
+                output: Some(
+                    " ! [rejected]        swarm/x -> swarm/x (non-fast-forward)".to_string(),
+                ),
             }),
         });
         let json = serde_json::to_string(&event).expect("serialize");
@@ -1435,10 +1438,41 @@ mod tests {
         let deserialized: SwarmEvent = serde_json::from_str(&json).expect("deserialize");
         if let SwarmEvent::ShipSettled(p) = deserialized {
             assert_eq!(p.status, ShipStepStatus::Error);
-            assert_eq!(p.error.unwrap().kind, ShipErrorKind::PushRejected);
+            let error = p.error.unwrap();
+            assert_eq!(error.kind, ShipErrorKind::PushRejected);
+            assert_eq!(
+                error.output.as_deref(),
+                Some(" ! [rejected]        swarm/x -> swarm/x (non-fast-forward)")
+            );
         } else {
             panic!("expected ShipSettled variant");
         }
+    }
+
+    /// `ship_settled` is persistent: a row written before `ShipError`
+    /// carried `output` replays with `output: None`.
+    #[test]
+    fn test_ship_settled_row_without_output_replays_with_none() {
+        use crate::git::ShipErrorKind;
+
+        let row = serde_json::json!({
+            "type": "ship_settled",
+            "payload": {
+                "shipId": Uuid::new_v4(),
+                "workerId": Uuid::new_v4(),
+                "commitSha": null,
+                "pushedRef": null,
+                "prUrl": null,
+                "status": "error",
+                "error": { "kind": "unknown", "message": "Push Failed: x", "remedy": null },
+            },
+        });
+        let SwarmEvent::ShipSettled(p) = serde_json::from_value(row).expect("deserialize") else {
+            panic!("expected ShipSettled variant");
+        };
+        let error = p.error.unwrap();
+        assert_eq!(error.kind, ShipErrorKind::Unknown);
+        assert_eq!(error.output, None);
     }
 
     #[test]

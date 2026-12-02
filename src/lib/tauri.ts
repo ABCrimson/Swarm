@@ -775,7 +775,8 @@ export async function writeConfig<T>(key: string, value: T): Promise<void> {
 // ── Ship chain ────────────────────────────────────────
 //
 // Every ship command can reject with a typed `ShipError`
-// (`{ kind, message, remedy }`, see `swarm_core::git::ship::ShipError`)
+// (`{ kind, message, remedy, output }`, see `swarm_core::git::ship::ShipError`;
+// a rejection without `output` parses with `output: null`)
 // instead of a string. Each wrapper re-throws that as a
 // `ShipCommandError`, so callers catch a real `Error` and narrow with
 // `instanceof ShipCommandError` when they need `kind`/`remedy`.
@@ -798,7 +799,9 @@ export class ShipCommandError extends Error {
 /**
  * Runs a ship command: a rejection matching `ShipErrorSchema` becomes a
  * {@link ShipCommandError}, any other one (a task panic, a missing
- * backend) an `Error`; the result is validated with `schema`.
+ * backend) an `Error`; the result is validated with `schema`. A `null` or
+ * `undefined` rejection carries no text, so its `Error` is blank (the ship
+ * flow then shows no Git Output for it) instead of reading "null".
  */
 async function shipCommand<S extends z.ZodType>(
   cmd: string,
@@ -811,7 +814,8 @@ async function shipCommand<S extends z.ZodType>(
     raw = await invoke(cmd, args);
   } catch (err) {
     const parsed = ShipErrorSchema.safeParse(err);
-    throw parsed.success ? new ShipCommandError(parsed.data, { cause: err }) : asError(err);
+    if (parsed.success) throw new ShipCommandError(parsed.data, { cause: err });
+    throw err == null ? new Error("", { cause: err }) : asError(err);
   }
   return parseResponse(schema, raw, shapeError);
 }
@@ -877,9 +881,10 @@ export async function gitStageCommit(
  * "Commit + Push" and `false` when a {@link shipCompareUrl} call follows.
  * `expectedRemote` is the `ShipPreflight.remote` the user was shown: the
  * backend re-reads `origin`'s redacted push URL under the repo lock and
- * refuses a mismatch as `pushRejected` ("Origin Changed Since The
- * Preview") before anything is sent. Omitted (or `null`), the push is
- * not bound to a preview.
+ * refuses a mismatch as `pushRejected` ("The `origin` Push URL Changed
+ * After The Preview, So Nothing Was Pushed — Refresh Preflight To Review
+ * The New Destination.") before anything is sent. Omitted (or `null`), the
+ * push is not bound to a preview.
  */
 export async function gitPush(
   workerId: string,

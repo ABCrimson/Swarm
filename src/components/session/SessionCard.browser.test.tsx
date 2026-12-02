@@ -10,8 +10,8 @@
 // light-dismiss it, and that focuses the first item again when the menu is
 // already open.
 //
-// No layout assertions: the anchored placement is Tailwind utilities, and the
-// browser project loads no CSS plugins, so they would be inert here.
+// No layout assertions: the anchored placement is Tailwind utilities, and this
+// suite imports no stylesheet, so they would be inert here.
 // `#lib/tauri` is mocked in spy mode, not with an `importOriginal` factory:
 // it sits in an import cycle (`#lib/transport` → `#lib/event-bus` →
 // `#lib/tauri`), and the browser mocker's `importOriginal` never settles on it.

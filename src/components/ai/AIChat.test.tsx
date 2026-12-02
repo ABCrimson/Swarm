@@ -135,6 +135,43 @@ describe("AIChat", () => {
     expect(container.textContent).not.toMatch(/[\u202E\u2066\u2069]/);
   });
 
+  it("marks each spelled character of thinking as an escape, and nothing else", () => {
+    useMessageHistoryStore.setState({
+      threads: new Map([
+        [
+          W,
+          {
+            ...EMPTY_THREAD,
+            messages: [
+              {
+                id: "77777777-8888-4999-8aaa-bbbbbbbbbbbd",
+                role: "assistant",
+                content: "",
+                thinking: "plan\u202E \u2066x\u2069 C:\\Users\\dev",
+                timestamp: "2026-11-04T09:30:00.000Z",
+              },
+            ],
+          },
+        ],
+      ]),
+    });
+    const { container } = render(<AIChat workerId={W} />);
+
+    const marked = [...container.querySelectorAll("[data-escape]")];
+    expect(marked.map((span) => span.textContent)).toEqual([
+      String.raw`\u202E`,
+      String.raw`\u2066`,
+      String.raw`\u2069`,
+    ]);
+    expect(marked.map((span) => span.getAttribute("title"))).toEqual([
+      "Invisible Character U+202E",
+      "Invisible Character U+2066",
+      "Invisible Character U+2069",
+    ]);
+    // A backslash in the thinking reads as typed, never doubled.
+    expect(container).toHaveTextContent(String.raw`x\u2069 C:\Users\dev`);
+  });
+
   it("offers no message box when the transport has no webview AI chat", () => {
     web.on = true;
     render(<AIChat workerId={W} />);
@@ -259,7 +296,7 @@ describe("AIChat", () => {
     expect(screen.getByText("Send A Message To Start Chatting")).toBeInTheDocument();
   });
 
-  it("returns focus to the message box after a tool approval is answered from the keyboard", async () => {
+  it("returns focus to the message box after the last tool approval is answered from the keyboard", async () => {
     const user = userEvent.setup();
     render(<AIChat workerId={W} />);
     const call = executeTool(
@@ -268,10 +305,30 @@ describe("AIChat", () => {
       { originWorker: W, causeSeq: 1 },
     );
 
-    (await screen.findByRole("button", { name: "Deny" })).focus();
+    // A shown call is armed after 500 ms.
+    const deny = await screen.findByRole("button", { name: "Deny" });
+    await vi.waitFor(() => expect(deny).toBeEnabled(), { timeout: 2000 });
+    deny.focus();
     await user.keyboard("{Enter}");
 
     expect((await call).success).toBe(false);
     expect(screen.getByRole("textbox", { name: /^Message Claude/ })).toHaveFocus();
+  });
+
+  it("moves focus to the next waiting call's arguments, not the message box, while one remains", async () => {
+    const user = userEvent.setup();
+    render(<AIChat workerId={W} />);
+    const prov = { originWorker: W, causeSeq: 1 };
+    const first = executeTool("read_file", { path: "/home/u/a.txt" }, prov);
+    void executeTool("read_file", { path: "/home/u/b.txt" }, prov);
+
+    const deny = await screen.findByRole("button", { name: "Deny" });
+    await vi.waitFor(() => expect(deny).toBeEnabled(), { timeout: 2000 });
+    deny.focus();
+    await user.keyboard("{Enter}");
+
+    expect((await first).success).toBe(false);
+    expect(screen.getByRole("group", { name: "read_file Arguments" })).toHaveFocus();
+    expect(screen.getByRole("group", { name: "Tool Approval" })).toHaveTextContent("/home/u/b.txt");
   });
 });

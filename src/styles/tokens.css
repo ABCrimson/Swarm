@@ -52,6 +52,8 @@
   /* Alias kept for inline `fontFamily: "var(--font-body)"` styles. */
   --font-body: var(--font-sans);
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  /* JetBrains Mono's code ligatures live in `calt`: off, so `->`, `!=` and `<=` show the characters the text holds, never a glyph that reads as `→`, `≠` or `≤`. Tailwind applies it with `font-mono` and to preflight's code, kbd, samp and pre. It inherits, so a non-mono child of a mono element carries it too. */
+  --font-mono--font-feature-settings: "calt" 0;
   --font-display: "Syne Variable", sans-serif;
 
   /* ── Type scale: size + line height per step ───── */
@@ -130,6 +132,62 @@
   :focus-visible {
     outline: 2px solid var(--color-plasma);
     outline-offset: 2px;
+  }
+
+  /* Every scroller draws the thin house scrollbar. `scrollbar-color` inherits, so it is set once on html; `scrollbar-width` does not, so every element takes it where `scrollbar-color` exists. The thumb is the form-control boundary token (3:1 or more on void through surface-3). Chromium and Edge draw it as a 10 px bar and have no author hover colour. */
+  html {
+    scrollbar-color: var(--color-border-control) transparent;
+  }
+
+  @supports (scrollbar-color: auto) {
+    * {
+      scrollbar-width: thin;
+    }
+  }
+
+  /* WebKit (WKWebView/WebKitGTK) fallback: scrollbar-color needs WebKit 26.2 and the floor is 18.4, so these stay. Chromium ignores them once the standard properties are set. In WebKit a non-auto `scrollbar-width` turns `::-webkit-scrollbar` off, so thin is set only where `scrollbar-color` exists; Playwright's WebKit 27.2, which has `scrollbar-width` and not `scrollbar-color`, draws the 6 px fallback. */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-border-control);
+    border-radius: 3px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-fg-dim);
+  }
+
+  /* The thumb stops short of the box's ends, clear of a rounded corner and of the 2 px inset focus ring's curve there. */
+  ::-webkit-scrollbar-track {
+    margin: 3px;
+  }
+
+  /* Where both bars meet WebKit paints a neutral grey square of its own; the scroller's ground shows instead. */
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  /* Without a floor WebKit shrinks the thumb with the content: 3 px at the end of a 1,010-line file, a stray dash too small to grab. WebKit draws no thumb at all where the floor is longer than the track, so it is 1rem: the approval arguments' 26 px floor leaves a 20 px track between the 3 px margins. A scroller under 22 px along its bar draws no thumb. */
+  ::-webkit-scrollbar-thumb:vertical {
+    min-height: 1rem;
+  }
+
+  ::-webkit-scrollbar-thumb:horizontal {
+    min-width: 1rem;
+  }
+
+  /* The metrics charts set `fontFamily: "var(--font-mono)"` inline (chart-theme.ts), where neither `font-mono` nor preflight reaches, so their wrapper carries the mono feature settings and the tick and tooltip text inherit them. */
+  .recharts-wrapper {
+    font-feature-settings: var(--font-mono--font-feature-settings);
+  }
+
+  /* Recharts 3 paints an axis tick label in the axis stroke (CartesianAxis gives the tick `fill: stroke`, and Text writes it into the inline style over the theme's typography colour), 1.21:1 on the chart ground, and its theme has no tick colour apart from the axis line's. Only `!important` outranks an inline style. */
+  .recharts-cartesian-axis-tick-value {
+    /* biome-ignore lint/complexity/noImportantStyles: Recharts sets the tick's fill inline (see above) */
+    fill: var(--color-fg-dim) !important;
   }
 }
 

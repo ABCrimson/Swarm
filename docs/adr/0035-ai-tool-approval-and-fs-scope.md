@@ -1,7 +1,7 @@
 # ADR-0035: Webview AI tools need per-call approval; the file commands canonicalize and deny secrets
 
 - **Status:** Accepted
-- **Date:** 2026-10-10
+- **Date:** 2026-10-10 (one call at a time, the arming delay and the scroll hold 2026-12-02)
 
 ## Context
 
@@ -23,11 +23,36 @@ have no backend side effect and are not gated. Answers are Allow Once, Allow For
 - A session grant is keyed by tool, worker and the exact argument (the command string, the path as
   given, the worker id, the spawn name). It never releases another pending call, and `write_file`
   is never offered one.
-- `ToolApprovalPrompt` shows the tool and every field of the validated input as escaped data:
-  backslashes doubled, newline/CR/tab spelled out, other control, bidi and zero-width characters as
-  `\uXXXX`, non-string values as canonical JSON, `write_file` also the byte size. A value over 500
-  characters is cut on the raw value with a hidden-count, commands and paths are never cut, and the
-  Allow buttons stay off until each cut value has been expanded.
+- `ToolApprovalPrompt` shows one waiting call at a time, the oldest, with the count of the others
+  beside its tool name. It shows the tool and every field of the validated input as escaped data:
+  backslashes doubled, newline/CR/tab spelled out, every other control, bidi and zero-width
+  character as `\uXXXX` (`\u{XXXXX}` above U+FFFF; only a joiner, variation selector or tag
+  character inside an RGI emoji, or a ZWNJ or ZWJ inside an Arabic, Syriac or Indic word, stays raw,
+  and a bidi control never does), non-string values as canonical JSON, `write_file` also the byte
+  size. A value over 500 characters is cut on the raw value with a hidden-count; commands and paths
+  are never cut.
+- A shown call answers nothing for its first 500 ms on screen (`ARMING_DELAY_MS`): all three buttons
+  are disabled. Answering one call puts the next call's buttons where the pointer and the keyboard
+  already are, so without the delay a double click or a key repeat would answer a call nobody has
+  read. The delay counts from the frame after the one that first paints the call, starts again each
+  time the call's page is shown after being hidden, the window regains focus or the document becomes
+  visible (the click that brings a window forward lands on whatever is under the pointer, so browser
+  permission prompts restart their delay on focus too), or any `<dialog>` fires `cancel` or `close`,
+  or the command palette (a Radix dialog, which fires neither) closes (a call that arrives under a
+  modal dialog or the palette arms behind it, and the press that dismisses it, or a palette item
+  chosen over the button, would otherwise reach a button nobody could read; a press between a
+  `close()` call (a dialog's own button, or the backdrop fallback where `closedby` is missing) and
+  its queued `close`, up to a frame later, is not covered), and fails closed (a frame or timer that
+  never comes arms nothing); a pointer press that began before the call armed answers nothing when
+  it is released after.
+- Once the call is armed, Deny is live, and Allow Once and Allow For Session stay off until each cut
+  value has been expanded with Show All and the end of the arguments, with no value cut, has been on
+  screen. The arguments scroll in a box above the buttons that shrinks with the pane, so without
+  this hold Allow could be given with part of the arguments never shown. An `IntersectionObserver` with no root watches
+  1 px sentinels at both ends of the arguments' last pixel row, so the end counts only while both are
+  visible at once through every clip (the argument scroller, the prompt band, the chat pane and the window),
+  whether scrolled to or fitting without scrolling; each Show All expansion holds Allow again until
+  the new end has been on screen. An engine without `IntersectionObserver` keeps Allow off.
 - Stopping a turn or killing its worker denies the turn's pending tool calls: `runTurn` denies them
   when its abort signal fires, and `worker_killed` cancels the worker's turn.
 

@@ -24,6 +24,40 @@ describe("ToolCallDisplay", () => {
     expect(screen.getByLabelText(/^Tool Call: read_file/)).toHaveClass("-outline-offset-2");
   });
 
+  it("tints the summary and borders the card on hover, and draws the open card with a border only", () => {
+    const { container } = render(<ToolCallDisplay name="read_file" input={{}} status="complete" />);
+    const details = container.querySelector("details");
+    const summary = screen.getByLabelText(/^Tool Call: read_file/);
+    const chevron = summary.lastElementChild;
+
+    expect(details).toHaveClass(
+      "transition-[border-color]",
+      "duration-150",
+      "ease-(--ease-out)",
+      "open:border-border-2",
+      "has-[>summary:hover]:border-border-3",
+    );
+    expect(summary).toHaveClass(
+      "group/summary",
+      "bg-transparent",
+      "hover:bg-surface-2",
+      "active:bg-surface-3",
+      "active:duration-50",
+    );
+    expect(chevron).toHaveAttribute("aria-hidden", "true");
+    expect(chevron).toHaveClass(
+      "ml-auto",
+      "transition-[color]",
+      "duration-150",
+      "ease-(--ease-out)",
+      "group-hover/summary:text-fg-muted",
+    );
+    // The open tint drew nothing (1.01:1 on the card), so the card has none.
+    for (const element of container.querySelectorAll("*")) {
+      expect(element.getAttribute("class") ?? "").not.toMatch(/group-open:bg-/);
+    }
+  });
+
   it("fades the body in with the open state", async () => {
     const user = userEvent.setup();
     const { container } = render(
@@ -75,10 +109,65 @@ describe("ToolCallDisplay", () => {
   "command": "rm -rf /tmp/x\u202E\u2066 #safe\u2069",
   "note": "a\u200Bb\uFEFF"
 }`);
-      const value = [...(input?.querySelectorAll("span") ?? [])].find(
-        (span) => span.textContent === String.raw`"a\u200Bb\uFEFF"`,
+      // Each spelled character is marked, and the string around it stays lime.
+      const marked = [...(input?.querySelectorAll("[data-escape]") ?? [])];
+      expect(marked.map((span) => span.getAttribute("title"))).toEqual(
+        [0x202e, 0x2066, 0x2069, 0x200b, 0xfeff].map(
+          (code) => `Invisible Character U+${code.toString(16).toUpperCase()}`,
+        ),
       );
-      expect(value?.style.getPropertyValue("--token-color")).toBe("var(--color-lime)");
+      const note = marked.slice(3);
+      expect(note.map((span) => span.previousElementSibling?.textContent)).toEqual(['"a', "b"]);
+      expect(note.at(-1)?.nextElementSibling?.textContent).toBe('"');
+      const pieces = [
+        ...note.map((span) => span.previousElementSibling),
+        note.at(-1)?.nextElementSibling,
+      ];
+      expect(
+        pieces.map((piece) =>
+          piece instanceof HTMLElement ? piece.style.getPropertyValue("--token-color") : undefined,
+        ),
+      ).toEqual(["var(--color-lime)", "var(--color-lime)", "var(--color-lime)"]);
+    });
+
+    it("marks a non-JSON result's spelled characters, and keeps a collapsed preview's ellipsis outside them", () => {
+      const rlo = String.fromCodePoint(0x202e);
+      const { container } = render(
+        <ToolCallDisplay
+          name="read_file"
+          input={{}}
+          result={`ok${rlo}done ${"x".repeat(600)}`}
+          status="complete"
+        />,
+      );
+      const [, preview] = blocks(container);
+      // The preview's text sits in the span that clips it on a line boundary.
+      const clip = preview?.firstElementChild;
+
+      const marked = [...(preview?.querySelectorAll("[data-escape]") ?? [])];
+      expect(marked.map((span) => span.getAttribute("title"))).toEqual([
+        "Invisible Character U+202E",
+      ]);
+      expect(marked[0]?.parentElement).toBe(clip);
+      expect(clip?.lastChild?.nodeType).toBe(Node.TEXT_NODE);
+      expect(clip?.lastChild?.textContent).toBe("\u2026");
+    });
+
+    it("marks the spelled characters of a full non-JSON result", () => {
+      const { container } = render(
+        <ToolCallDisplay
+          name="read_file"
+          input={{}}
+          result={`ok${String.fromCodePoint(0x2066)}done`}
+          status="complete"
+        />,
+      );
+      const [, result] = blocks(container);
+
+      expect(result?.querySelector("[data-escape]")).toHaveAttribute(
+        "title",
+        "Invisible Character U+2066",
+      );
     });
 
     it("shows a non-JSON result's invisible characters as escapes", () => {

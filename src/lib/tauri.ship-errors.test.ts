@@ -45,13 +45,112 @@ describe.each(calls)("%s", (_name, call) => {
     expect(isOutcomeUnknown(caught)).toBe(true);
   });
 
-  it("still turns a ShipError-shaped rejection into a ShipCommandError", async () => {
-    const shipError = { kind: "pushRejected", message: "Push Rejected.", remedy: null };
+  it("still turns a ShipError-shaped rejection into a ShipCommandError, keeping its output", async () => {
+    const shipError = {
+      kind: "unknown",
+      message: "Git Refused The Push — Fix What It Reports Below, Then Ship Again.",
+      remedy: null,
+      output: "remote: error: GH006: Protected branch update failed",
+    };
     mockInvoke.mockRejectedValue(shipError);
 
     const caught = await call().catch((e: unknown) => e);
     expect(caught).toBeInstanceOf(ShipCommandError);
-    expect((caught as ShipCommandError).shipError).toEqual(shipError);
+    expect((caught as ShipCommandError).shipError).toStrictEqual(shipError);
     expect(isOutcomeUnknown(caught)).toBe(false);
+  });
+
+  it("parses a rejection whose output is an explicit null", async () => {
+    const shipError = {
+      kind: "noRemote",
+      message:
+        "The Repository Has No `origin` Remote To Push To — Add One, Then Refresh Preflight.",
+      remedy: null,
+      output: null,
+    };
+    mockInvoke.mockRejectedValue(shipError);
+
+    const caught = await call().catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(ShipCommandError);
+    expect((caught as ShipCommandError).shipError).toStrictEqual(shipError);
+  });
+
+  // A `ship_settled` row persisted before `output` existed has no such key.
+  it("parses a rejection without an output key as output null", async () => {
+    const shipError = {
+      kind: "pushRejected",
+      message: "`origin` Has Commits This Branch Doesn't.",
+      remedy: "fetchAndRebase",
+    };
+    mockInvoke.mockRejectedValue(shipError);
+
+    const caught = await call().catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(ShipCommandError);
+    expect((caught as ShipCommandError).shipError).toStrictEqual({ ...shipError, output: null });
+  });
+
+  // A newer daemon (over `swarmd --serve-ui`) may send a kind this client
+  // does not know: its own lead and output still reach the notice.
+  it("parses a rejection with an unknown kind as kind unknown, keeping its lead and output", async () => {
+    mockInvoke.mockRejectedValue({
+      kind: "futureKind",
+      message: "L.",
+      remedy: null,
+      output: "git text",
+    });
+
+    const caught = await call().catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(ShipCommandError);
+    expect(caught instanceof ShipCommandError ? caught.shipError : caught).toStrictEqual({
+      kind: "unknown",
+      message: "L.",
+      remedy: null,
+      output: "git text",
+    });
+  });
+
+  // A remedy this client does not know cannot be acted on, so it drops to no
+  // remedy; the daemon's lead and git's output still reach the notice.
+  it("parses a rejection with an unknown remedy as remedy null, keeping its kind, lead and output", async () => {
+    mockInvoke.mockRejectedValue({
+      kind: "pushRejected",
+      message: "L.",
+      remedy: "futureRemedy",
+      output: "git text",
+    });
+
+    const caught = await call().catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(ShipCommandError);
+    expect(caught instanceof ShipCommandError ? caught.shipError : caught).toStrictEqual({
+      kind: "pushRejected",
+      message: "L.",
+      remedy: null,
+      output: "git text",
+    });
+  });
+
+  // The `remedy` key is what tells a typed failure from an `Error`, which has
+  // an own `message` too: an `Error` stays itself, so its text reaches the
+  // notice as output under the lead that says Ship cannot tell whether git ran.
+  // A rejection with no value carries no text git printed: its Error is blank,
+  // so the notice shows no Git Output, where String() would say "null".
+  it.each([null, undefined])(
+    "turns a rejection with %s into an Error with no text",
+    async (value) => {
+      mockInvoke.mockImplementation(() => Promise.reject(value));
+
+      const caught = await call().catch((e: unknown) => e);
+      expect(caught).toBeInstanceOf(Error);
+      expect(caught).not.toBeInstanceOf(ShipCommandError);
+      expect(caught instanceof Error ? caught.message : caught).toBe("");
+    },
+  );
+
+  it("leaves an Error rejection, which has no remedy key, as the same instance", async () => {
+    const err = new Error("Socket Reset.");
+    mockInvoke.mockRejectedValue(err);
+
+    const caught = await call().catch((e: unknown) => e);
+    expect(caught).toBe(err);
   });
 });

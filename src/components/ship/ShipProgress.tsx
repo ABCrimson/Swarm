@@ -1,6 +1,8 @@
 import { Spinner } from "#components/ui/Spinner";
 import type { ShipProgressRow } from "#hooks/useShip";
 import { escapeForDisplay } from "#lib/display-escape";
+import { plainLead } from "#lib/ship-lead";
+import { ShipLead } from "./ShipLead.tsx";
 
 interface ShipProgressProps {
   readonly rows: readonly ShipProgressRow[];
@@ -67,9 +69,12 @@ function StatusIcon({
  * chosen action actually runs (never pre-rendered as pending), since
  * this app doesn't fabricate progress for steps that might not
  * happen. The list is a polite live region, so each step's completion
- * or failure is announced as it lands. A row's detail (git stderr, hook
- * output, a commit sha, the pushed ref, the compare link) is escaped
- * with `escapeForDisplay`, in the text and its tooltip.
+ * or failure is announced as it lands. A row's detail (a failed step's
+ * lead sentence, a skipped-file count, a commit sha, the pushed ref, the
+ * compare link) is escaped with `escapeForDisplay`, in the text and its
+ * tooltip. Only a failed step's detail is a lead: its backticked runs show
+ * as code (`ShipLead`) and its tooltip drops their backticks; any other
+ * detail is a name or a count and shows as typed.
  */
 export function ShipProgress({ rows }: ShipProgressProps): React.ReactElement {
   // Collapse to the latest row per step (a step transitions
@@ -88,11 +93,16 @@ export function ShipProgress({ rows }: ShipProgressProps): React.ReactElement {
               {STEP_LABELS.get(row.step) ?? row.step}
               <span className="sr-only">{` — ${STATUS_LABELS[row.status]}`}</span>
             </span>
-            {row.detail != null && (
-              <span className={DETAIL_CLASS} title={escapeForDisplay(row.detail)}>
-                {escapeForDisplay(row.detail)}
-              </span>
-            )}
+            {row.detail != null &&
+              (row.status === "error" ? (
+                <span className={DETAIL_CLASS} title={plainLead(escapeForDisplay(row.detail))}>
+                  <ShipLead text={row.detail} />
+                </span>
+              ) : (
+                <span className={DETAIL_CLASS} title={escapeForDisplay(row.detail)}>
+                  {escapeForDisplay(row.detail)}
+                </span>
+              ))}
           </li>
         ))
         .toArray()}

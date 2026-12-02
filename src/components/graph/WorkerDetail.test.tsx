@@ -213,6 +213,36 @@ describe("WorkerDetail", () => {
     );
   });
 
+  // A spelled character is marked, so it never reads the same as an agent
+  // that printed the backslash sequence itself; a stripped terminal sequence
+  // stays stripped, never spelled.
+  it("marks each spelled character in the output preview, after the terminal sequences are stripped", () => {
+    const esc = String.fromCodePoint(0x1b);
+    const worker = createWorker({
+      output: `ok ${esc}[31m${String.fromCodePoint(0x202e)}red${esc}[0m done`,
+    });
+    seedWorker(worker);
+    render(<WorkerDetail worker={worker} />);
+
+    const pre = screen.getByRole("region", { name: "Output" }).querySelector("pre");
+    const escapes = [...(pre?.querySelectorAll("[data-escape]") ?? [])];
+    expect(escapes.map((span) => [span.textContent, span.getAttribute("title")])).toStrictEqual([
+      [`${String.fromCodePoint(0x5c)}u202E`, "Invisible Character U+202E"],
+    ]);
+    expect(pre?.textContent).not.toContain(esc);
+    expect(pre?.textContent).not.toContain("[31m");
+    expect(pre?.textContent).not.toContain(`${String.fromCodePoint(0x5c)}u001b`);
+  });
+
+  it("shows no Output region for output that holds only terminal sequences", () => {
+    const esc = String.fromCodePoint(0x1b);
+    const worker = createWorker({ output: `${esc}[31m${esc}[0m` });
+    seedWorker(worker);
+    render(<WorkerDetail worker={worker} />);
+
+    expect(screen.queryByRole("region", { name: "Output" })).toBeNull();
+  });
+
   it("spells out a progress line's lone carriage returns in the output preview", () => {
     const worker = createWorker({ output: "10%\r20%\r30%" });
     seedWorker(worker);

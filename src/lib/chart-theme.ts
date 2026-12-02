@@ -6,6 +6,8 @@
  * styled in one place instead of per-component prop spreads. Series
  * colours stay explicit on each `<Line>`/`<Area>`/`<Bar>`, because they
  * carry meaning (a model, a priority) that a positional palette would not.
+ * The one exception is the tick labels' colour: Recharts paints a tick in
+ * its axis stroke, so tokens.css sets it (fg-dim) for every chart.
  *
  * Colours are OKLCH literals, not `var(--…)` tokens: most of them land in
  * SVG presentation attributes, where custom properties do not resolve.

@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { CodeText } from "#components/ui/CodeText";
 import { Pill } from "#components/ui/Pill";
-import { escapeForDisplay, escapeInvisibleInCode } from "#lib/display-escape";
+import { escapeForDisplay, spellInvisibleInCode } from "#lib/display-escape";
 import { HighlightedJson } from "./HighlightedJson.tsx";
 
 // ── Types ───────────────────────────────────────────
@@ -48,8 +49,50 @@ const TOOL_BADGE_CLASSES: Record<string, string> = {
 const DEFAULT_BADGE_CLASSES =
   "bg-[oklch(0.18_0.04_220/0.4)] text-[oklch(0.65_0.06_220)] border-[oklch(0.30_0.05_220)]";
 
+/** Every input and result `<pre>`; `boxFor` adds `LONG_LINE_BOX` to one with a long line. */
 const JSON_BOX =
   "border-t border-[oklch(0.18_0.03_220)] bg-surface-0 px-3.5 py-2.5 text-[12px] leading-[1.6]";
+
+/** The most characters a line of an input or result holds before its `<pre>` takes `LONG_LINE_BOX`. */
+const LONG_LINE = 1000;
+
+/**
+ * An opened card is as wide as its longest line, up to the width it is given:
+ * `AIChat`'s assistant bubble shrinks to fit, and the disclosure's grid
+ * (`DISCLOSURE`) sizes its column from its content. Measuring a long line is
+ * what WebKit is slow at: in `AIChat` at 900 px, a result of 50,000 spelled
+ * NULs on one line, 1,000 of them marked, took 1.23 to 1.31 s to lay out
+ * measured and 0.33 to 0.38 s with this box, while a line of 1,000 marked NULs
+ * or U+202E, the most a line of `LONG_LINE` characters marks, took 0.07 s
+ * measured. So a `<pre>` with a longer line is not measured:
+ * `contain-inline-size` drops its content from its width, and the viewport's
+ * width stands in, which every cap is under. 1,000 characters of 12 px
+ * JetBrains Mono are over 6,500 px in both engines, so a card with such a line
+ * reaches its cap either way, unless the line is mostly combining marks.
+ */
+const LONG_LINE_BOX = "contain-inline-size [contain-intrinsic-inline-size:100vw]";
+
+/** Whether a line of `text` is longer than `LONG_LINE` characters. */
+function hasLongLine(text: string): boolean {
+  let start = 0;
+  for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
+    if (end - start > LONG_LINE) return true;
+    start = end + 1;
+  }
+  return text.length - start > LONG_LINE;
+}
+
+/** `JSON_BOX` for a `<pre>` showing `text`, with `LONG_LINE_BOX` when a line of it is long. */
+function boxFor(text: string): string {
+  return hasLongLine(text) ? `${JSON_BOX} ${LONG_LINE_BOX}` : JSON_BOX;
+}
+
+/** `data` as highlighted JSON in its box, measured on the text `HighlightedJson` prints. */
+function JsonBox({ data }: { readonly data: unknown }): React.ReactElement {
+  return (
+    <HighlightedJson data={data} className={boxFor(JSON.stringify(data, null, 2) ?? "undefined")} />
+  );
+}
 
 const SECTION_LABEL =
   "block bg-surface-0 px-3.5 pt-1.5 pb-0.5 font-display text-(length:--text-md) font-semibold tracking-[-0.01em] text-fg-dim";
@@ -123,6 +166,19 @@ const COLLAPSE_THRESHOLD = 500;
 /** How many code points of a collapsed result its preview shows at most, in whole grapheme clusters. */
 const PREVIEW_CODE_POINTS = 200;
 
+/**
+ * The preview shows at most six lines and is cut between two of them: the
+ * engine's own clamp (`-webkit-line-clamp: 6`) ends the box after the sixth of
+ * the pre's 19.2 px lines, so the clip never runs through a line's descenders
+ * or the dotted underline of a marked escape on it, and the pre's bottom
+ * padding stays empty below it. When the 200 code points run past line six,
+ * the typed ellipsis falls on a hidden line and the clamp draws its own at the
+ * end of line six, in Chromium and WebKit alike, so the preview never ends on
+ * a whole line that reads as the complete output; a preview of six lines or
+ * fewer shows the typed one.
+ */
+const PREVIEW_CLIP = "line-clamp-6";
+
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** The whole grapheme clusters at the start of `text` that together hold at most `count` code points, so the cut never splits an emoji or a letter from its marks. */
@@ -154,10 +210,10 @@ function ResultViewer({ result }: { readonly result: string }): React.ReactEleme
   if (collapsed) {
     return (
       <div>
-        <pre
-          className={`${JSON_BOX} m-0 max-h-30 overflow-hidden font-mono wrap-anywhere whitespace-pre-wrap`}
-        >
-          {escapeInvisibleInCode(graphemePrefix(result, PREVIEW_CODE_POINTS))}…
+        <pre className={`${JSON_BOX} m-0 font-mono wrap-anywhere whitespace-pre-wrap`}>
+          <span className={PREVIEW_CLIP}>
+            <CodeText text={spellInvisibleInCode(graphemePrefix(result, PREVIEW_CODE_POINTS))} />…
+          </span>
         </pre>
         <button type="button" onClick={() => setCollapsed(false)} className={EXPAND_BUTTON}>
           Show Full Result
@@ -167,10 +223,10 @@ function ResultViewer({ result }: { readonly result: string }): React.ReactEleme
   }
 
   return parsed.ok ? (
-    <HighlightedJson data={parsed.value} className={JSON_BOX} />
+    <JsonBox data={parsed.value} />
   ) : (
-    <pre className={`${JSON_BOX} m-0 font-mono wrap-anywhere whitespace-pre-wrap text-fg`}>
-      {escapeInvisibleInCode(result)}
+    <pre className={`${boxFor(result)} m-0 font-mono wrap-anywhere whitespace-pre-wrap text-fg`}>
+      <CodeText text={spellInvisibleInCode(result)} />
     </pre>
   );
 }
@@ -198,6 +254,23 @@ const DISCLOSURE =
 const BODY =
   "min-h-0 overflow-hidden opacity-0 transition-opacity duration-200 ease-in-out group-open:opacity-100 starting:group-open:opacity-0 motion-reduce:transition-none";
 
+/**
+ * The open card draws a `border-2` border, and hovering its summary, open or
+ * closed, a `border-3` one. The hover rule (`:has(> summary:hover)`,
+ * specificity 0,2,1) outranks the open rule (`:is([open], :popover-open,
+ * :open)`, 0,2,0), so the order they are emitted in does not matter.
+ */
+const CARD_STATES =
+  "transition-[border-color] duration-150 ease-(--ease-out) open:border-border-2 has-[>summary:hover]:border-border-3";
+
+/** The summary tints on hover and darker while pressed (a 50 ms transition in); the open state adds no tint of its own. */
+const SUMMARY_STATES =
+  "group/summary list-none bg-transparent transition-[background-color] duration-150 ease-(--ease-out) hover:bg-surface-2 active:bg-surface-3 active:duration-50";
+
+/** The open and close arrow, brighter while the summary is hovered. */
+const CHEVRON =
+  "ml-auto text-[14px] text-[oklch(0.55_0.03_220)] transition-[color] duration-150 ease-(--ease-out) group-hover/summary:text-fg-muted";
+
 // ── Component ───────────────────────────────────────
 
 /**
@@ -207,10 +280,13 @@ const BODY =
  * results start collapsed). The browser owns the open state of the native
  * details element; the summary's accessible name carries the tool and its
  * status. The name goes through `escapeForDisplay`, the input, result and
- * collapsed preview through `escapeInvisibleInCode`, so no bidi, zero-width or
+ * collapsed preview through `spellInvisibleInCode`, so no bidi, zero-width or
  * other invisible character in the card reaches the screen raw (only the
  * joiners and selectors of an emoji or of an Arabic, Syriac or Indic word
- * do), as none does in the escaped approval row beside it.
+ * do), as none does in the escaped approval row beside it. Each spelled
+ * character in them is drawn as a marked escape (`#components/ui/CodeText`),
+ * up to `MAX_MARKED_RUNS` in each of the input, the result and the preview,
+ * across all of its lines; any after that stay spelled, unmarked.
  */
 export function ToolCallDisplay({
   name,
@@ -221,16 +297,16 @@ export function ToolCallDisplay({
   const badgeClasses = TOOL_BADGE_CLASSES[name] ?? DEFAULT_BADGE_CLASSES;
 
   return (
-    <details className={`group ${CONTAINER} ${DISCLOSURE}`}>
+    <details className={`group ${CONTAINER} ${DISCLOSURE} ${CARD_STATES}`}>
       <summary
-        className={`${HEADER} list-none bg-transparent transition-[background-color] duration-150 ease-(--ease-out) group-open:bg-[oklch(0.12_0.03_220/0.5)] [&::-webkit-details-marker]:hidden`}
+        className={`${HEADER} ${SUMMARY_STATES} [&::-webkit-details-marker]:hidden`}
         aria-label={`Tool Call: ${escapeForDisplay(name)}, ${STATUS_LABEL[status]}`}
       >
         <StatusIndicator status={status} />
         <Pill tone="neutral" size="sm" className={`font-mono ${badgeClasses}`}>
           {escapeForDisplay(name)}
         </Pill>
-        <span className="ml-auto text-[14px] text-[oklch(0.55_0.03_220)]" aria-hidden="true">
+        <span className={CHEVRON} aria-hidden="true">
           <span className="group-open:hidden">▾</span>
           <span className="hidden group-open:inline">▴</span>
         </span>
@@ -238,7 +314,7 @@ export function ToolCallDisplay({
 
       <div className={BODY}>
         <span className={SECTION_LABEL}>Input</span>
-        <HighlightedJson data={input} className={JSON_BOX} />
+        <JsonBox data={input} />
         {result !== undefined && (
           <>
             <span className={SECTION_LABEL}>Result</span>

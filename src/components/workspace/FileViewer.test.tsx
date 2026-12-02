@@ -2,7 +2,15 @@ import { act, render, screen } from "@testing-library/react";
 import { Suspense, startTransition } from "react";
 import { describe, expect, it } from "vitest";
 import { FileViewer } from "#components/workspace/FileViewer";
+import { escapeInvisibleInCode } from "#lib/display-escape";
 import type { FilePreview } from "#lib/file-preview";
+
+/** A backslash, built from its code point. */
+const BS = String.fromCodePoint(0x5c);
+/** U+202E built from its code point, so no line of this file holds it raw. */
+const RLO = String.fromCodePoint(0x202e);
+/** The six characters that spell U+202E. */
+const SPELLED_RLO = `${BS}u202E`;
 
 async function renderPreview(path: string, preview: FilePreview) {
   const selection = { path, preview: Promise.resolve(preview) };
@@ -33,10 +41,18 @@ describe("FileViewer", () => {
 
   // A stretched flex item is only as tall as the scroller's viewport, so below
   // it horizontally scrolled code would show through the line numbers.
-  it("sizes the gutter to its lines, at least the pane's height, so its ground covers every line", async () => {
+  // The rule is the border token, the same boundary as the header's bottom rule.
+  it("sizes the gutter to its lines, at least the pane's height, so its ground and its rule cover every line", async () => {
     const { gutter } = await renderPreview("/proj/a.txt", { kind: "text", text: "one\ntwo" });
 
-    expect(gutter).toHaveClass("sticky", "self-start", "min-h-full", "bg-surface-0");
+    expect(gutter).toHaveClass(
+      "sticky",
+      "self-start",
+      "min-h-full",
+      "bg-surface-0",
+      "border-r",
+      "border-border",
+    );
   });
 
   // The pane clips overflow and the sticky gutter paints over anything inside
@@ -122,19 +138,73 @@ describe("FileViewer", () => {
     expect(code?.textContent).toBe("a\uD800b");
   });
 
-  it("still highlights JSON whose strings carry an escaped bidi control", async () => {
-    const { code } = await renderPreview("/proj/a.json", {
+  // A spelled character is marked, so it never reads the same as the six
+  // characters typed into the file.
+  it("marks each spelled character in plain contents, titled with the character it stands for", async () => {
+    const { code } = await renderPreview("/proj/a.txt", {
       kind: "text",
-      text: '{\n  "name": "ad\u202Emin"\n}',
+      text: `a${RLO}b typed ${SPELLED_RLO}`,
     });
 
-    expect(code?.textContent).toBe(String.raw`{
-  "name": "ad\u202Emin"
-}`);
-    const value = [...(code?.querySelectorAll("span") ?? [])].find(
-      (span) => span.textContent === String.raw`"ad\u202Emin"`,
-    );
-    expect(value?.style.getPropertyValue("--token-color")).toBe("var(--color-lime)");
+    const escapes = [...(code?.querySelectorAll("[data-escape]") ?? [])];
+    expect(escapes).toHaveLength(1);
+    expect(escapes[0]?.textContent).toBe(SPELLED_RLO);
+    expect(escapes[0]).toHaveAttribute("title", "Invisible Character U+202E");
+    expect(code?.textContent).toBe(`a${SPELLED_RLO}b typed ${SPELLED_RLO}`);
+  });
+
+  it("marks a spelled character in JSON as a sibling of the token spans, keeping the string's colour on both sides", async () => {
+    const { code } = await renderPreview("/proj/a.json", {
+      kind: "text",
+      text: `{\n  "name": "ad${RLO}min",\n  "n": 42\n}`,
+    });
+    const colorOf = (text: string) =>
+      [...(code?.querySelectorAll<HTMLElement>("span:not([data-escape])") ?? [])]
+        .find((span) => span.textContent === text)
+        ?.style.getPropertyValue("--token-color");
+
+    const escapes = [...(code?.querySelectorAll("[data-escape]") ?? [])];
+    expect(escapes).toHaveLength(1);
+    expect(escapes[0]?.parentElement).toBe(code);
+    expect(escapes[0]).toHaveAttribute("title", "Invisible Character U+202E");
+    expect(code?.querySelectorAll("span [data-escape], [data-escape] span")).toHaveLength(0);
+    expect(colorOf('"ad')).toBe("var(--color-lime)");
+    expect(colorOf('min"')).toBe("var(--color-lime)");
+    expect(colorOf("42")).toBe("var(--color-amber)");
+    expect(code?.textContent).toBe(`{\n  "name": "ad${SPELLED_RLO}min",\n  "n": 42\n}`);
+  });
+
+  // The marking adds elements, never text: what the contents read and what a
+  // copy takes is still escapeInvisibleInCode's output, for plain and JSON.
+  it.for(
+    [
+      `a${RLO}b`,
+      "one\r\ntwo\rthree\n\tfour",
+      `tag ${String.fromCodePoint(0xe0001)}${RLO} end`,
+      `family ${String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)} zwsp x${String.fromCodePoint(0x200b)}y`,
+      `typed ${SPELLED_RLO} and ${BS}n stay as typed`,
+      `{ "k${String.fromCodePoint(0xfeff)}": [1, "v${String.fromCodePoint(0x2066)}"] }`,
+    ].flatMap((text): [path: string, text: string][] => [
+      ["/proj/a.txt", text],
+      ["/proj/a.json", text],
+    ]),
+  )("reads %s, corpus case %#, as escapeInvisibleInCode's text", async ([path, text]) => {
+    const { code } = await renderPreview(path, { kind: "text", text });
+
+    expect(code?.textContent).toBe(escapeInvisibleInCode(text));
+  });
+
+  // A large file stays one text node plus one span per marked run: no element
+  // per line or per character.
+  it("adds one element per marked run to a 20,000-line file and nothing per line", async () => {
+    const text = Array.from({ length: 20_000 }, (_, i) =>
+      i % 5000 === 0 ? `line ${i} ${RLO}` : `line ${i}`,
+    ).join("\n");
+    const { gutter, code } = await renderPreview("/proj/big.log", { kind: "text", text });
+
+    expect(gutter?.childElementCount).toBe(0);
+    expect(code?.querySelectorAll("*")).toHaveLength(4);
+    expect(code?.querySelectorAll("[data-escape]")).toHaveLength(4);
   });
 
   it("escapes the read error, which can carry a path", async () => {

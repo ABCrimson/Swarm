@@ -4,10 +4,11 @@ import { useResizeObserver } from "@crimson_dev/use-resize-observer";
 import { useDeferredValue, useLayoutEffect, useRef, useState } from "react";
 import { LogFilter } from "#components/logs/LogFilter";
 import { Button } from "#components/ui/Button";
+import { CodeText, MAX_MARKED_RUNS } from "#components/ui/CodeText";
 import { EmptyState } from "#components/ui/EmptyState";
 import type { PillTone } from "#components/ui/Pill";
 import { Pill } from "#components/ui/Pill";
-import { escapeForDisplay } from "#lib/display-escape";
+import { type SpelledText, spellInvisibleInRow } from "#lib/display-escape";
 import type { LogEntry, LogLevel } from "#store/logs";
 import { LOG_LEVEL_LABEL, LOG_LEVELS, useLogStore } from "#store/logs";
 
@@ -31,14 +32,18 @@ function formatTimestamp(ts: number): string {
     .toString({ smallestUnit: "millisecond" });
 }
 
-/** Escaped once per entry: entries are immutable, and an entry trimmed from the log drops its copy. */
-const shownMessages = new WeakMap<LogEntry, string>();
+/** Spelled once per entry: entries are immutable, and an entry trimmed from the log drops its copy. */
+const shownMessages = new WeakMap<LogEntry, SpelledText>();
 
-/** The message as a row shows it (escaped), which the search matches and marks. */
-function shownMessage(entry: LogEntry): string {
+/**
+ * The message as a row shows it (`spellInvisibleInRow`: one line, every
+ * invisible character spelled, backslashes single), whose text the search
+ * matches and marks.
+ */
+function shownMessage(entry: LogEntry): SpelledText {
   let shown = shownMessages.get(entry);
   if (shown === undefined) {
-    shown = escapeForDisplay(entry.message);
+    shown = spellInvisibleInRow(entry.message);
     shownMessages.set(entry, shown);
   }
   return shown;
@@ -46,29 +51,58 @@ function shownMessage(entry: LogEntry): string {
 
 /**
  * A case-insensitive pattern for the forms a query matches the shown text in:
- * as typed, so a value copied from a row (a doubled backslash, an escape such
- * as backslash-n) finds it, and escaped, so the real characters (a single
- * backslash, a pasted control character) find it too. It matches the shown
- * text itself, and Unicode case-insensitive matching folds each code point to
+ * as typed, so a value copied from a row (a path with its single backslashes,
+ * an escape such as backslash-n) finds it, and spelled, so the real characters
+ * (a pasted control character) find it too. It matches the shown text
+ * itself, and Unicode case-insensitive matching folds each code point to
  * one, so a match's offsets are offsets into what the row shows even where a
  * lower-case form is longer (U+0130). `null` for an empty query.
  */
 function queryPattern(query: string): RegExp | null {
   if (query === "") return null;
-  const forms = [...new Set([query, escapeForDisplay(query)])];
+  const forms = [...new Set([query, spellInvisibleInRow(query).text])];
   return new RegExp(forms.map((form) => RegExp.escape(form)).join("|"), "iv");
 }
 
-/** Wraps the earliest match of `pattern` in the shown text in a `<mark>`. */
-function highlightText(shown: string, pattern: RegExp | null): React.ReactNode {
-  const match = pattern?.exec(shown);
-  if (!match) return shown;
+/** The code units `[start, end)` of `shown`, with the parts of its runs that fall inside them, measured from `start`. */
+function slice(shown: SpelledText, start: number, end: number): SpelledText {
+  return {
+    text: shown.text.slice(start, end),
+    runs: shown.runs
+      .filter((run) => run.start < end && run.end > start)
+      .map((run) => ({
+        start: Math.max(run.start, start) - start,
+        end: Math.min(run.end, end) - start,
+        codePoint: run.codePoint,
+      })),
+  };
+}
+
+/**
+ * The shown text with each spelled run marked (`CodeText`) and the earliest
+ * match of `pattern` wrapped in a `<mark>`. The text is cut at the match's
+ * bounds and at every run's, so a run the match cuts becomes marked pieces
+ * inside and outside the `<mark>`, each titled with the run's character.
+ * A row is one line, so its pieces share one budget: only the row's first
+ * `MAX_MARKED_RUNS` runs are marked, wherever the match falls (a run the
+ * match cuts is still one run, drawn as two or three marked pieces), and
+ * every later run stays spelled, unmarked.
+ */
+function highlightText(shown: SpelledText, pattern: RegExp | null): React.ReactNode {
+  const marked: SpelledText =
+    shown.runs.length > MAX_MARKED_RUNS
+      ? { text: shown.text, runs: shown.runs.slice(0, MAX_MARKED_RUNS) }
+      : shown;
+  const match = pattern?.exec(marked.text);
+  if (!match) return <CodeText text={marked} />;
   const end = match.index + match[0].length;
   return (
     <>
-      {shown.slice(0, match.index)}
-      <mark className="log-row__match">{shown.slice(match.index, end)}</mark>
-      {shown.slice(end)}
+      <CodeText text={slice(marked, 0, match.index)} />
+      <mark className="log-row__match">
+        <CodeText text={slice(marked, match.index, end)} />
+      </mark>
+      <CodeText text={slice(marked, end, marked.text.length)} />
     </>
   );
 }
@@ -110,7 +144,7 @@ export function LogViewer(): React.ReactElement {
     (entry) =>
       activeLevels.has(entry.level) &&
       (selectedSource === null || entry.source === selectedSource) &&
-      (pattern === null || pattern.test(shownMessage(entry))),
+      (pattern === null || pattern.test(shownMessage(entry).text)),
   );
   // The newest visible entry — at the retention cap the list length stops
   // changing while its tail still advances, so this (not the length) is
@@ -240,7 +274,7 @@ function LogRow({
         {LOG_LEVEL_LABEL[entry.level]}
       </Pill>
       <span className="log-row__source">{entry.source}</span>
-      <span className="log-row__message" title={message}>
+      <span className="log-row__message" title={message.text}>
         {highlightText(message, pattern)}
       </span>
     </div>

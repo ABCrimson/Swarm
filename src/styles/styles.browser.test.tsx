@@ -1,0 +1,484 @@
+// The app's own style rules in real Chromium and WebKit (vitest.config.ts,
+// project `browser`), through `#test/browser-styles`, which loads the
+// stylesheets src/main.tsx loads, compiled by the Tailwind Vite plugin. The
+// logs and graph sheets are component imports, so this suite imports the
+// modules that own them (`LogViewer`, `WorkerDetail`) for their side effect.
+// Each block probes computed styles on plain elements that carry the app's
+// classes, or on the shared Button and Pill, so the assertions hold the
+// stylesheets, not a feature component's markup. The WebKit scrollbar
+// fallback has no computed box, so its cases read a screenshot's pixels.
+
+import "#test/browser-styles";
+import "#components/logs/LogViewer";
+import "#components/graph/WorkerDetail";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { Button } from "#components/ui/Button";
+import { Pill, type PillTone } from "#components/ui/Pill";
+
+/** The calt-off value the `--font-mono--font-feature-settings` token holds, as both engines serialize it. */
+const CALT_OFF = '"calt" 0';
+
+let host: HTMLElement | undefined;
+let root: Root | undefined;
+
+afterEach(() => {
+  root?.unmount();
+  root = undefined;
+  host?.remove();
+  host = undefined;
+});
+
+/** The test's fixed-size host, appended to the body on first use and removed after the test. */
+function mountHost(): HTMLElement {
+  if (host) return host;
+  host = document.createElement("div");
+  host.style.cssText =
+    "position: fixed; inset-block-start: 0; inset-inline-start: 0; inline-size: 600px";
+  document.body.append(host);
+  return host;
+}
+
+/** Renders `ui` into the test's host. */
+function render(ui: React.ReactNode): HTMLElement {
+  const target = mountHost();
+  root = createRoot(target);
+  const mounted = root;
+  flushSync(() => mounted.render(ui));
+  return target;
+}
+
+/** The first family in a computed `font-family`, unquoted (Chromium quotes it, WebKit does not). */
+function firstFamily(el: Element): string | undefined {
+  return getComputedStyle(el).fontFamily.split(",")[0]?.trim().replaceAll('"', "");
+}
+
+/** The engine's computed serialization of a colour token, read through `color` on a scratch element. */
+function tokenColor(token: string): string {
+  const reference = document.createElement("span");
+  reference.style.color = `var(${token})`;
+  mountHost().append(reference);
+  const color = getComputedStyle(reference).color;
+  reference.remove();
+  return color;
+}
+
+/** Appends `tag` with `className` to the test's host and returns it. */
+function probe(tag: string, className = ""): HTMLElement {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = "a -> b != c <= d";
+  mountHost().append(el);
+  return el;
+}
+
+describe("mono ligatures (calt off)", () => {
+  it("turns calt off on a font-mono element", () => {
+    expect(getComputedStyle(probe("div", "font-mono")).fontFeatureSettings).toContain(CALT_OFF);
+  });
+
+  it("turns calt off on a bare pre through preflight", () => {
+    expect(getComputedStyle(probe("pre")).fontFeatureSettings).toContain(CALT_OFF);
+  });
+
+  it("turns calt off on a log row", () => {
+    expect(getComputedStyle(probe("div", "log-row")).fontFeatureSettings).toContain(CALT_OFF);
+  });
+
+  it("turns calt off on the graph's mono labels", () => {
+    expect(getComputedStyle(probe("span", "provenance-edge__count")).fontFeatureSettings).toContain(
+      CALT_OFF,
+    );
+    expect(
+      getComputedStyle(probe("div", "graph-context-menu__title")).fontFeatureSettings,
+    ).toContain(CALT_OFF);
+  });
+
+  it("turns calt off on the log filter's level buttons", () => {
+    expect(getComputedStyle(probe("button", "log-filter__level")).fontFeatureSettings).toContain(
+      CALT_OFF,
+    );
+  });
+
+  it("leaves the sans body text alone", () => {
+    expect(getComputedStyle(probe("p")).fontFeatureSettings).toBe("normal");
+  });
+});
+
+describe("button face", () => {
+  it("draws every Button variant and size in DM Sans inside a mono or display container", () => {
+    const variants = ["primary", "secondary", "ghost", "danger"] as const;
+    const sizes = ["sm", "md"] as const;
+    const target = render(
+      ["font-mono", "font-display"].map((face) => (
+        <div key={face} className={face}>
+          {variants.flatMap((variant) =>
+            sizes.map((size) => (
+              <Button key={`${variant}-${size}`} variant={variant} size={size}>
+                Show All
+              </Button>
+            )),
+          )}
+        </div>
+      )),
+    );
+    const buttons = target.querySelectorAll(".swarm-btn");
+    expect(buttons).toHaveLength(16);
+    for (const button of buttons) expect(firstFamily(button)).toBe("DM Sans Variable");
+  });
+});
+
+describe("interactive pill focus ring", () => {
+  async function focusedPill(tone: PillTone): Promise<Element> {
+    const target = render(
+      <Pill interactive tone={tone} size="sm">
+        Commit Only
+      </Pill>,
+    );
+    await userEvent.tab();
+    const pill = target.querySelector(".swarm-pill");
+    expect(pill).not.toBeNull();
+    expect(pill?.matches(":focus-visible")).toBe(true);
+    return pill ?? target;
+  }
+
+  it("draws the house plasma ring on a neutral pill", async () => {
+    const pill = await focusedPill("neutral");
+    expect(getComputedStyle(pill).outlineColor).toBe(tokenColor("--color-plasma"));
+    expect(getComputedStyle(pill).outlineColor).not.toBe(tokenColor("--color-fg-dim"));
+  });
+
+  it("keeps a toned pill's own ring", async () => {
+    expect(getComputedStyle(await focusedPill("danger")).outlineColor).toBe(
+      tokenColor("--color-rose"),
+    );
+  });
+
+  it("keeps the info tone's plasma ring", async () => {
+    expect(getComputedStyle(await focusedPill("info")).outlineColor).toBe(
+      tokenColor("--color-plasma"),
+    );
+  });
+
+  it("paints a focused pill above the caption that follows it", async () => {
+    // Under forced colours a caption's text backplate covered the lower half
+    // of the ring wherever the caption ran (ShipPreview's Will Run lines sit
+    // 2 px under their pill and the ring reaches 4 px below it).
+    const style = getComputedStyle(await focusedPill("neutral"));
+    expect(style.position).toBe("relative");
+    expect(style.zIndex).toBe("1");
+  });
+
+  it("leaves an unfocused pill in the normal flow's paint order", () => {
+    const pill = render(
+      <Pill interactive tone="neutral" size="sm">
+        Commit Only
+      </Pill>,
+    ).querySelector(".swarm-pill");
+    expect(pill && getComputedStyle(pill).zIndex).toBe("auto");
+  });
+});
+
+describe("approval argument fade", () => {
+  /** The fade's computed mask at the top: the last line (`1lh`, 18 px at 12px/1.5) fades out. */
+  const FADE = "calc(100% - 18px)";
+
+  /**
+   * An `.approval-args` scroller as the approval prompt draws it: 12px/1.5
+   * text, three lines tall, holding `lines` lines with a button on the first,
+   * so focusing the button leaves more below, as Show All partway down the
+   * real list does.
+   */
+  function scroller(lines: number): HTMLElement {
+    const el = document.createElement("div");
+    el.className = "approval-args";
+    el.tabIndex = 0;
+    el.style.cssText =
+      "block-size: 54px; overflow-y: auto; font-size: 12px; line-height: 1.5; inline-size: 300px";
+    for (let i = 1; i < lines; i++) {
+      const line = document.createElement("div");
+      line.textContent = `Line ${i}`;
+      el.append(line);
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Show All";
+    el.prepend(button);
+    mountHost().append(el);
+    return el;
+  }
+
+  const mask = (el: Element): string => getComputedStyle(el).maskImage;
+
+  /**
+   * Applies the stylesheets' unlayered `prefers-reduced-motion: reduce`
+   * blocks unconditionally, as an engine with that preference does: the
+   * browser project has no media emulation, so the rules are lifted out of the
+   * loaded sheets rather than restated here. Returns the rule count copied.
+   */
+  function forceReducedMotion(): number {
+    const style = document.createElement("style");
+    let copied = 0;
+    for (const sheet of document.styleSheets) {
+      for (const rule of sheet.cssRules) {
+        if (rule instanceof CSSMediaRule && rule.media.mediaText.includes("reduce")) {
+          for (const inner of rule.cssRules) {
+            style.append(`${inner.cssText}\n`);
+            copied++;
+          }
+        }
+      }
+    }
+    mountHost().append(style);
+    return copied;
+  }
+
+  it("fades the last line at the top and in the middle, and not at the end", async () => {
+    const el = scroller(10);
+    expect(el.scrollHeight).toBeGreaterThan(el.clientHeight);
+    await expect.poll(() => mask(el)).toContain(FADE);
+
+    el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+    await expect.poll(() => el.scrollTop).toBeGreaterThan(0);
+    await expect.poll(() => mask(el)).toContain(FADE);
+
+    el.scrollTop = el.scrollHeight;
+    await expect.poll(() => mask(el)).toBe("none");
+  });
+
+  it("keeps the fade until the last pixel of a long scroll range", async () => {
+    // About 3,600 px of range: half a percent of it is 18 px.
+    const el = scroller(200);
+    const max = el.scrollHeight - el.clientHeight;
+    expect(max).toBeGreaterThan(3000);
+    await expect.poll(() => mask(el)).toContain(FADE);
+
+    for (const short of [30, 10, 1]) {
+      el.scrollTop = max - short;
+      await expect.poll(() => Math.round(el.scrollTop)).toBe(max - short);
+      for (let frame = 0; frame < 2; frame++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      expect(mask(el)).toContain(FADE);
+    }
+
+    el.scrollTop = max;
+    await expect.poll(() => mask(el)).toBe("none");
+  });
+
+  it("draws no fade when the arguments fit", async () => {
+    const el = scroller(2);
+    expect(el.scrollHeight).toBe(el.clientHeight);
+    // Wait a frame so a scroll timeline would have resolved.
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(mask(el)).toBe("none");
+  });
+
+  it("drops the fade while the scroller or a control inside it has keyboard focus", async () => {
+    const el = scroller(10);
+    await expect.poll(() => mask(el)).toContain(FADE);
+
+    await userEvent.tab();
+    expect(el.matches(":focus-visible")).toBe(true);
+    await expect.poll(() => mask(el)).toBe("none");
+
+    await userEvent.tab();
+    expect(el.querySelector("button")?.matches(":focus-visible")).toBe(true);
+    // More lies below, so only the focus rule can drop the fade here.
+    expect(el.scrollTop + el.clientHeight).toBeLessThan(el.scrollHeight);
+    for (let frame = 0; frame < 3; frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    expect(mask(el)).toBe("none");
+  });
+
+  it("keeps the fade at the top under the reduced-motion rules", async () => {
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      expect(forceReducedMotion()).toBeGreaterThan(0);
+    }
+    const el = scroller(10);
+    // 0.01ms, serialized in seconds ("1e-05s" in Chromium, "0.00001s" in WebKit).
+    expect(Number.parseFloat(getComputedStyle(el).animationDuration)).toBe(0.00001);
+    await expect.poll(() => mask(el)).toContain(FADE);
+
+    el.scrollTop = el.scrollHeight;
+    await expect.poll(() => mask(el)).toBe("none");
+  });
+});
+
+describe("command palette list", () => {
+  it("draws only the app's bottom mask, not modern-cmdk's fading-edge blocks", () => {
+    const palette = probe("div", "swarm-cmdk");
+    palette.textContent = "";
+    const list = document.createElement("div");
+    list.setAttribute("data-command-list", "");
+    list.textContent = "Go To Workspace";
+    palette.append(list);
+    // The library's sticky 16 px blocks lightened the list above the mask
+    // (a band with a hard lower edge) and pushed the first heading down.
+    expect(getComputedStyle(list, "::before").content).toBe("none");
+    expect(getComputedStyle(list, "::after").content).toBe("none");
+    expect(getComputedStyle(list).maskImage).toContain("linear-gradient");
+  });
+});
+
+describe("house scrollbar", () => {
+  /** Every style rule in the loaded sheets, layer and media blocks included. */
+  function styleRules(): CSSStyleRule[] {
+    const found: CSSStyleRule[] = [];
+    const walk = (list: CSSRuleList) => {
+      for (const rule of list) {
+        if (rule instanceof CSSStyleRule) found.push(rule);
+        if (rule instanceof CSSGroupingRule) walk(rule.cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) walk(sheet.cssRules);
+    return found;
+  }
+
+  it("makes every element's scrollbar thin where scrollbar-color exists, and draws the 6 px fallback track where it does not", () => {
+    if (CSS.supports("scrollbar-color", "red transparent")) {
+      expect(getComputedStyle(probe("div")).scrollbarWidth).toBe("thin");
+      expect(getComputedStyle(probe("pre", "scroll-area")).scrollbarWidth).toBe("thin");
+      return;
+    }
+    // In WebKit a non-auto scrollbar-width switches ::-webkit-scrollbar off,
+    // so the fallback is proven by the track it reserves, not its rule text.
+    const el = document.createElement("div");
+    el.style.cssText = "inline-size: 200px; block-size: 100px; overflow: scroll";
+    const content = document.createElement("div");
+    content.style.cssText = "inline-size: 400px; block-size: 400px";
+    el.append(content);
+    mountHost().append(el);
+    expect(el.offsetWidth - el.clientWidth).toBe(6);
+  });
+
+  it("colours the thumb with the form-control boundary token where scrollbar-color exists", () => {
+    // Playwright's WebKit on Windows reports no scrollbar-color; the
+    // ::-webkit-scrollbar fallback below carries the thumb there.
+    if (!CSS.supports("scrollbar-color", "red transparent")) return;
+    const thumb = tokenColor("--color-border-control");
+    expect(getComputedStyle(document.documentElement).scrollbarColor.startsWith(thumb)).toBe(true);
+    // It inherits, so any element draws the same thumb.
+    expect(getComputedStyle(probe("div")).scrollbarColor.startsWith(thumb)).toBe(true);
+  });
+
+  it("keeps the WebKit fallback on every scroller with the same thumb", () => {
+    const thumbs = styleRules().filter((rule) => rule.selectorText === "::-webkit-scrollbar-thumb");
+    expect(thumbs).toHaveLength(1);
+    expect(thumbs[0]?.style.getPropertyValue("background")).toContain("--color-border-control");
+    const hovers = styleRules().filter(
+      (rule) => rule.selectorText === "::-webkit-scrollbar-thumb:hover",
+    );
+    expect(hovers).toHaveLength(1);
+    expect(hovers[0]?.style.getPropertyValue("background")).toContain("--color-fg-dim");
+    const bars = styleRules().filter((rule) => rule.selectorText === "::-webkit-scrollbar");
+    expect(bars).toHaveLength(1);
+    expect(bars[0]?.style.getPropertyValue("width")).toBe("6px");
+  });
+
+  /** A pixel of a screenshot as "r,g,b". */
+  type PixelAt = (x: number, y: number) => string;
+
+  /** A scroller's box, its content's size and its overflow, in CSS text. */
+  interface Scroller {
+    box: string;
+    content: string;
+    overflow: string;
+  }
+
+  /** A 300 x 200 scroller whose content overflows it 100 times both ways. */
+  const LONG_BOTH_WAYS: Scroller = {
+    box: "inline-size: 300px; block-size: 200px",
+    content: "inline-size: 30000px; block-size: 20000px",
+    overflow: "overflow: scroll",
+  };
+
+  /**
+   * `scroller` on the void ground, scrolled to its start or its end, read back
+   * from a screenshot at device scale 1, so the fallback bars are measured as
+   * WebKit paints them (no style API reports a scrollbar part's box).
+   */
+  async function fallbackBars(
+    edge: "start" | "end",
+    scroller: Scroller = LONG_BOTH_WAYS,
+  ): Promise<{ at: PixelAt; w: number; h: number }> {
+    const el = document.createElement("div");
+    el.style.cssText = `${scroller.box}; ${scroller.overflow}; background: var(--color-void)`;
+    const content = document.createElement("div");
+    content.style.cssText = scroller.content;
+    el.append(content);
+    mountHost().append(el);
+    el.scrollTop = edge === "start" ? 0 : el.scrollHeight;
+    el.scrollLeft = edge === "start" ? 0 : el.scrollWidth;
+    for (let frame = 0; frame < 2; frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    const image = new Image();
+    image.src = `data:image/png;base64,${await page.screenshot({ element: el, save: false })}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    expect(context).not.toBeNull();
+    context?.drawImage(image, 0, 0);
+    const data = context?.getImageData(0, 0, image.width, image.height).data;
+    const w = image.width;
+    const at: PixelAt = (x, y) => {
+      const i = (y * w + x) * 4;
+      return `${data?.[i]},${data?.[i + 1]},${data?.[i + 2]}`;
+    };
+    return { at, w, h: image.height };
+  }
+
+  /** The positions along a bar's centre line, short of the corner, that paint something other than the ground. */
+  function thumbRun(at: PixelAt, length: number, point: (i: number) => [number, number]): number[] {
+    const ground = at(10, 10);
+    const run: number[] = [];
+    for (let i = 0; i < length - 6; i++) {
+      const [x, y] = point(i);
+      if (at(x, y) !== ground) run.push(i);
+    }
+    return run;
+  }
+
+  it("floors the fallback thumb at 1rem at the end of long content", async () => {
+    // Chromium draws the standard thin bar and ignores the fallback.
+    if (CSS.supports("scrollbar-color", "red transparent")) return;
+    const { at, w, h } = await fallbackBars("end");
+    expect(thumbRun(at, h, (y) => [w - 3, y])).toHaveLength(16);
+    expect(thumbRun(at, w, (x) => [x, h - 3])).toHaveLength(16);
+  });
+
+  it("draws the floored fallback thumb in a scroller at the approval arguments' 26 px floor", async () => {
+    if (CSS.supports("scrollbar-color", "red transparent")) return;
+    // ToolApprovalPrompt's argument scroller bottoms out at one 18 px line
+    // plus 0.5rem: its track is 20 px between the 3 px margins, and WebKit
+    // draws no thumb at all when the floor is longer than the track.
+    const { at, w, h } = await fallbackBars("start", {
+      box: "inline-size: 300px; block-size: 26px",
+      content: "block-size: 60px",
+      overflow: "overflow-x: hidden; overflow-y: auto",
+    });
+    expect(h).toBe(26);
+    const run = thumbRun(at, h, (y) => [w - 3, y]);
+    expect(run[0]).toBe(3);
+    expect(run).toHaveLength(16);
+  });
+
+  it("stops the fallback thumb 3 px short of the box's edges", async () => {
+    if (CSS.supports("scrollbar-color", "red transparent")) return;
+    const { at, w, h } = await fallbackBars("start");
+    expect(thumbRun(at, h, (y) => [w - 3, y])[0]).toBe(3);
+    expect(thumbRun(at, w, (x) => [x, h - 3])[0]).toBe(3);
+  });
+
+  it("paints the corner between the two fallback bars in the scroller's ground", async () => {
+    if (CSS.supports("scrollbar-color", "red transparent")) return;
+    const { at, w, h } = await fallbackBars("start");
+    expect(at(w - 3, h - 3)).toBe(at(10, 10));
+  });
+});

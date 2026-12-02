@@ -8,27 +8,26 @@
  * box-shadow: forced-colors mode strips box-shadows, outlines survive.
  */
 @layer components {
-  /* The standard properties, through Tailwind's scrollbar utilities. */
-  .scroll-area {
-    @apply scrollbar-thin scrollbar-thumb-border-2 scrollbar-track-transparent;
+  /* `.scroll-area` is a hook, not a style: every scroller draws the house
+     scrollbar from tokens.css. WorkspacePanel forwards wheel events to it,
+     and tests find scrollers by it. */
+
+  /* ── Approval arguments ────────────────────────── */
+  /* The tool approval's argument scroller fades its last line while more
+     lies below (`approval-more` in animations.css), driven by its own
+     scroll position, until its end. A plain class, not Tailwind arbitrary
+     properties: the `animation` shorthand resets `animation-timeline`, so
+     the two stay in this order. No scroll timeline (an engine without
+     `animation-timeline`, or arguments that fit) draws no fade. Keyboard
+     focus on the scroller or a control in it drops the fade, so the focused
+     line is never dimmed. */
+  .approval-args {
+    animation: approval-more linear both;
+    animation-timeline: scroll(self);
   }
 
-  /* WebKit (WKWebView/WebKitGTK) fallback for every element that takes the
-     scrollbar utilities (.scroll-area and the command list below):
-     scrollbar-color needs WebKit 26.2 and the floor is 18.4, so these stay.
-     Chromium ignores them once the standard scrollbar-* properties are set. */
-  :is(.scroll-area, .swarm-cmdk [data-command-list])::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-
-  :is(.scroll-area, .swarm-cmdk [data-command-list])::-webkit-scrollbar-thumb {
-    background: var(--color-border-2);
-    border-radius: 3px;
-  }
-
-  :is(.scroll-area, .swarm-cmdk [data-command-list])::-webkit-scrollbar-thumb:hover {
-    background: var(--color-border-3);
+  .approval-args:is(:focus-visible, :has(:focus-visible)) {
+    animation: none;
   }
 
   /* ── Button ────────────────────────────────────── */
@@ -39,6 +38,7 @@
     gap: 8px;
     border: 1px solid transparent;
     border-radius: var(--radius-md);
+    font-family: var(--font-sans);
     font-weight: 500;
     white-space: nowrap;
     user-select: none;
@@ -233,9 +233,21 @@
     --pill-tone: var(--color-rose);
   }
 
-  /* Interactive-only states — pills that act (Kill, etc.) get real
-     button affordance; label-only pills stay static. */
+  /* The ring reaches 4 px below the pill, over a caption set closer than
+     that (ShipPreview's Will Run lines sit 2 px under theirs); a focused
+     pill paints above its later siblings, so a caption's forced-colours
+     text backplate cannot cover the ring. */
   .swarm-pill[data-interactive]:focus-visible {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Interactive-only states — pills that act (Kill, etc.) get real
+     button affordance; label-only pills stay static. A toned pill's focus
+     ring takes its tone; a neutral pill keeps the house plasma ring from
+     the base :focus-visible rule, as its own fg-dim would read as a
+     thicker border. */
+  .swarm-pill[data-interactive]:not([data-tone="neutral"]):focus-visible {
     outline-color: var(--pill-tone);
   }
 
@@ -322,7 +334,15 @@
     overflow-y: auto;
     padding: 8px 8px 24px;
     mask-image: linear-gradient(to bottom, oklch(0 0 0) calc(100% - 24px), transparent);
-    @apply scrollbar-thin scrollbar-thumb-border-2 scrollbar-track-transparent;
+  }
+
+  /* The mask above is the list's one fade. modern-cmdk's sticky fading-edge
+     blocks lightened the list (currentColor at 0.08) up to a hard edge just
+     above the mask, and the top one left 16 px of blank space over the first
+     group heading. */
+  .swarm-cmdk [data-command-list]::before,
+  .swarm-cmdk [data-command-list]::after {
+    content: none;
   }
 
   /* modern-cmdk's layered sheet uppercases group headings; its `command.*`

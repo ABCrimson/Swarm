@@ -1,8 +1,9 @@
 import { useAtomValue } from "jotai";
 import { useRef, useState } from "react";
 import { Button } from "#components/ui/Button";
+import { CodeText } from "#components/ui/CodeText";
 import { cancelChatTurn, clearChat, sendChatMessage } from "#lib/ai-chat";
-import { escapeForDisplay, escapeInvisibleInCode, settledStreamText } from "#lib/display-escape";
+import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { CLAUDE_MODELS } from "#lib/models";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
@@ -30,10 +31,12 @@ const CHAT_CONTAINER = "flex h-full flex-col overflow-hidden bg-surface-0";
  * overflow, so the focus ring is drawn inside the scroller
  * (`-outline-offset-2`). The top 12px fade out under the pane label, so a
  * message is never cut hard mid-line there; the mask drops while the
- * scroller or a row in it has keyboard focus, so no ring is faded.
+ * scroller or a row in it has keyboard focus, so no ring is faded. Its
+ * `flex-1` grows from a zero basis, so it is the first to give up height
+ * to the approval prompt; the message box (`shrink-0`) never does.
  */
 const SCROLLER =
-  "scroll-area scrollbar-thin scrollbar-thumb-border-2 scrollbar-track-transparent flex flex-1 flex-col-reverse overflow-y-auto -outline-offset-2 mask-t-from-[calc(100%-12px)] focus-visible:mask-none has-focus-visible:mask-none";
+  "scroll-area flex flex-1 flex-col-reverse overflow-y-auto -outline-offset-2 mask-t-from-[calc(100%-12px)] focus-visible:mask-none has-focus-visible:mask-none";
 
 const MESSAGES = "flex flex-col gap-3 p-4";
 
@@ -51,10 +54,19 @@ const MESSAGES = "flex flex-col gap-3 p-4";
 const MESSAGE_ROW = "[contain-intrinsic-size:auto_112px] [content-visibility:auto]";
 
 const INPUT_AREA =
-  "flex items-end gap-2 border-t border-border bg-[oklch(0.10_0.02_220/0.9)] px-4 py-3 backdrop-blur-[8px]";
+  "flex shrink-0 items-end gap-2 border-t border-border bg-[oklch(0.10_0.02_220/0.9)] px-4 py-3 backdrop-blur-[8px]";
 
+/**
+ * Grows with its draft (`field-sizing: content`) from one row to 160 px. The
+ * placeholder stays on one line, cut with an ellipsis: in a narrow pane with
+ * New Chat beside it, a wrapped placeholder grew Chromium's empty box to two
+ * rows until a turn started, and WebKit, which sizes the box without it, cut
+ * its second line through the glyphs under a scrollbar. Chromium draws the
+ * ellipsis only when the textarea's own `text-overflow` is set as well as the
+ * placeholder's; a draft wraps, so it is never cut by it.
+ */
 const TEXTAREA =
-  "swarm-input h-auto max-h-40 min-h-10.5 flex-1 resize-none bg-[oklch(0.12_0.03_220)] px-3.5 py-2.5 text-(length:--text-md) leading-normal text-[oklch(0.88_0.03_220)] [field-sizing:content]";
+  "swarm-input h-auto max-h-40 min-h-10.5 flex-1 resize-none bg-[oklch(0.12_0.03_220)] px-3.5 py-2.5 text-(length:--text-md) leading-normal text-[oklch(0.88_0.03_220)] [field-sizing:content] text-ellipsis placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap";
 
 const USER_BUBBLE =
   "max-w-[75%] self-end rounded-[12px_12px_4px_12px] border border-plasma/30 bg-plasma/15 px-3.5 py-2.5 text-(length:--text-md) leading-[1.6] wrap-anywhere whitespace-pre-wrap text-[oklch(0.88_0.03_220)]";
@@ -120,7 +132,9 @@ function Thinking({
       >
         Thinking
       </summary>
-      <div className={THINKING}>{escapeInvisibleInCode(text)}</div>
+      <div className={THINKING}>
+        <CodeText text={spellInvisibleInCode(text)} />
+      </div>
     </details>
   );
 }

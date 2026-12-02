@@ -11,6 +11,7 @@ import {
 } from "#lib/ship-causal";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import type { CausalTurn, ShipContext, ShipPreflight, StagingMode } from "#store/types";
+import { ShipLead } from "./ShipLead.tsx";
 
 interface ShipPreviewProps {
   readonly preflight: ShipPreflight;
@@ -46,20 +47,21 @@ const BRANCH_ROW_CLASS =
   "flex flex-wrap items-center gap-1.5 gap-y-1 font-mono text-[0.75rem] text-fg";
 const SEPARATOR_CLASS = "text-fg-dim";
 const FILE_LIST_CLASS =
-  "m-0 flex max-h-[180px] list-none flex-col gap-1 overflow-y-auto rounded-md border border-surface-2 bg-void px-2.5 py-2 font-mono text-[0.6875rem]";
+  "scroll-area m-0 flex max-h-[180px] list-none flex-col gap-1 overflow-y-auto rounded-md border border-surface-2 bg-void px-2.5 py-2 font-mono text-[0.6875rem]";
 
 /**
- * Layout for the two multi-line fields. Everything else (surface, border,
+ * Layout for the two multi-line fields, plus the `scroll-area` scroller
+ * hook (`src/styles/components.css`). Everything else (surface, border,
  * text color, the focus ring) comes from the house `.swarm-input` class,
  * so these fields get the same keyboard focus indicator as every other
  * input — no `outline` override.
  */
 const TEXTAREA_CLASS =
-  "h-auto min-h-[140px] resize-y px-3 py-2.5 font-mono text-[0.75rem] leading-normal";
+  "scroll-area h-auto min-h-[140px] resize-y px-3 py-2.5 font-mono text-[0.75rem] leading-normal";
 
 /** The summary field is prose, so it sets DM Sans; the commit message keeps mono (git wraps it at column width). */
 const PROSE_TEXTAREA_CLASS =
-  "h-auto min-h-[140px] resize-y px-3 py-2.5 font-body text-(length:--text-md) leading-normal";
+  "scroll-area h-auto min-h-[140px] resize-y px-3 py-2.5 font-body text-(length:--text-md) leading-normal";
 
 const TRAILER_NOTE_CLASS = "font-body text-(length:--text-sm) text-fg-dim";
 const BLOCKER_LIST_CLASS =
@@ -73,21 +75,6 @@ const ACTION_REASON_CLASS = "px-0.5 font-body text-[0.625rem] text-[oklch(0.60_0
 interface FileRow {
   readonly path: string;
   readonly reason: string | null;
-}
-
-/**
- * A Staging Mode pill's mark: a check when selected, a dim ring when not, so
- * both pills show a mark and centre their labels alike. Both glyphs share one
- * grid cell, the other one `invisible`, so the slot is the wider glyph's
- * width whichever is shown and a selection change resizes neither pill.
- */
-function StagingMark({ checked }: { readonly checked: boolean }): React.ReactElement {
-  return (
-    <span aria-hidden="true" className="inline-grid justify-items-center">
-      <span className={`[grid-area:1/1] ${checked ? "" : "invisible"}`}>✓</span>
-      <span className={`[grid-area:1/1] text-fg-dim ${checked ? "invisible" : ""}`}>○</span>
-    </span>
-  );
 }
 
 /** Deduplicated union of `staged`/`unstaged`/`untracked` paths, annotated with each file's skip reason (if any). */
@@ -113,7 +100,8 @@ function commandPlanFor(mode: StagingMode, includePush: boolean, includeCompare:
 // ── Causal Record (code-generated — see #lib/ship-causal) ────────────
 
 const CAUSAL_MUTED_CLASS = "font-body text-[0.75rem] text-fg-dim italic";
-const CAUSAL_TABLE_WRAP_CLASS = "max-h-[220px] overflow-y-auto rounded-md border border-surface-2";
+const CAUSAL_TABLE_WRAP_CLASS =
+  "scroll-area max-h-[220px] overflow-y-auto rounded-md border border-surface-2";
 const CAUSAL_TABLE_CLASS = "w-full border-collapse font-mono text-[0.6875rem]";
 const CAUSAL_HEAD_CELL_CLASS =
   "sticky top-0 border-surface-2 border-b bg-void px-2.5 py-1.5 text-left font-display text-(length:--text-md) font-semibold tracking-[-0.01em] text-fg-dim";
@@ -298,7 +286,7 @@ export function ShipPreview({
         <div className={BLOCKER_LIST_CLASS} role="alert">
           {preflight.blockers.map((blocker) => (
             <span key={blocker} className={BLOCKER_ITEM_CLASS}>
-              {escapeForDisplay(blocker)}
+              <ShipLead text={blocker} />
             </span>
           ))}
         </div>
@@ -392,9 +380,24 @@ export function ShipPreview({
                   checked={mode === "all"}
                   onChange={() => onModeChange("all")}
                 />
-                <span className="swarm-pill-label">
-                  <StagingMark checked={mode === "all"} /> All Changes
-                </span>
+                {/* The mark, in the pill's own colour: a check when selected, a ring when not, one 10 px box either way, so a selection change resizes neither pill. */}
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 10 10"
+                  className="size-2.5 shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  {mode === "all" ? (
+                    <path d="M1.75 5.25 4 7.5 8.25 2.75" />
+                  ) : (
+                    <circle cx="5" cy="5" r="3" />
+                  )}
+                </svg>
+                <span className="swarm-pill-label">All Changes</span>
               </label>
               <label
                 className={STAGING_OPTION_CLASS}
@@ -409,9 +412,23 @@ export function ShipPreview({
                   checked={mode === "staged"}
                   onChange={() => onModeChange("staged")}
                 />
-                <span className="swarm-pill-label">
-                  <StagingMark checked={mode === "staged"} /> Already Staged
-                </span>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 10 10"
+                  className="size-2.5 shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  {mode === "staged" ? (
+                    <path d="M1.75 5.25 4 7.5 8.25 2.75" />
+                  ) : (
+                    <circle cx="5" cy="5" r="3" />
+                  )}
+                </svg>
+                <span className="swarm-pill-label">Already Staged</span>
               </label>
             </div>
           </fieldset>

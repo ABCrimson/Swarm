@@ -218,10 +218,6 @@ predicate known_raw_oklch($color) {
     },
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]ToolCallDisplay\.tsx",
-      $color <: r"(?s)0\.12_0\.03_220/0\.5\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]ToolCallDisplay\.tsx",
       $color <: r"(?s)0\.18_0\.03_220\).*"
     },
     and {

@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
+import { CodeText } from "#components/ui/CodeText";
 import { Pill, type PillTone } from "#components/ui/Pill";
 import type { PermissionDecision } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
-import { escapeForDisplay, escapeInvisibleInCode, settledStreamText } from "#lib/display-escape";
+import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
@@ -93,9 +94,9 @@ function blockText(kind: string, content: unknown): string {
 
 const CONTAINER = "flex h-full flex-col overflow-hidden";
 
-/** `column-reverse` pins the scroll position to the newest row natively, and leaves it alone once the user scrolls up. The container clips overflow, so the focus ring is drawn inside the scroller (`-outline-offset-2`). The top 12px fade out under the pane label, so a row is never cut hard mid-line there; the mask drops while the scroller or a row in it has keyboard focus, so no ring is faded. */
+/** `column-reverse` pins the scroll position to the newest row natively, and leaves it alone once the user scrolls up. `scroll-area` marks it as a house scroller (`src/styles/components.css`). The container clips overflow, so the focus ring is drawn inside the scroller (`-outline-offset-2`). The top 12px fade out under the pane label, so a row is never cut hard mid-line there; the mask drops while the scroller or a row in it has keyboard focus, so no ring is faded. */
 const SCROLLER =
-  "flex flex-1 flex-col-reverse overflow-y-auto -outline-offset-2 mask-t-from-[calc(100%-12px)] focus-visible:mask-none has-focus-visible:mask-none";
+  "scroll-area flex flex-1 flex-col-reverse overflow-y-auto -outline-offset-2 mask-t-from-[calc(100%-12px)] focus-visible:mask-none has-focus-visible:mask-none";
 
 const TRANSCRIPT = "flex flex-col gap-2 p-3";
 
@@ -272,7 +273,7 @@ function TranscriptRow({
         return (
           <div className={`${THINKING_BLOCK} ${ROW}`}>
             <span className="sr-only">Assistant (thinking): </span>
-            {escapeInvisibleInCode(text)}
+            <CodeText text={spellInvisibleInCode(text)} />
           </div>
         );
       }
@@ -398,7 +399,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
             block.kind === "thinking" ? (
               <div key={key} className={THINKING_BLOCK} aria-busy="true">
                 <span className="sr-only">Assistant (thinking): </span>
-                {escapeInvisibleInCode(settledStreamText(block.text))}
+                <CodeText text={spellInvisibleInCode(settledStreamText(block.text))} />
               </div>
             ) : (
               <div key={key} className={STREAM_WRAP}>
