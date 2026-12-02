@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { CodeText } from "#components/ui/CodeText";
 import { Pill } from "#components/ui/Pill";
-import { escapeForDisplay, escapeInvisibleInCode } from "#lib/display-escape";
+import { escapeForDisplay, spellInvisibleInCode } from "#lib/display-escape";
 import { HighlightedJson } from "./HighlightedJson.tsx";
 
 // ── Types ───────────────────────────────────────────
@@ -157,7 +158,7 @@ function ResultViewer({ result }: { readonly result: string }): React.ReactEleme
         <pre
           className={`${JSON_BOX} m-0 max-h-30 overflow-hidden font-mono wrap-anywhere whitespace-pre-wrap`}
         >
-          {escapeInvisibleInCode(graphemePrefix(result, PREVIEW_CODE_POINTS))}…
+          <CodeText text={spellInvisibleInCode(graphemePrefix(result, PREVIEW_CODE_POINTS))} />…
         </pre>
         <button type="button" onClick={() => setCollapsed(false)} className={EXPAND_BUTTON}>
           Show Full Result
@@ -170,7 +171,7 @@ function ResultViewer({ result }: { readonly result: string }): React.ReactEleme
     <HighlightedJson data={parsed.value} className={JSON_BOX} />
   ) : (
     <pre className={`${JSON_BOX} m-0 font-mono wrap-anywhere whitespace-pre-wrap text-fg`}>
-      {escapeInvisibleInCode(result)}
+      <CodeText text={spellInvisibleInCode(result)} />
     </pre>
   );
 }
@@ -224,10 +225,11 @@ const CHEVRON =
  * results start collapsed). The browser owns the open state of the native
  * details element; the summary's accessible name carries the tool and its
  * status. The name goes through `escapeForDisplay`, the input, result and
- * collapsed preview through `escapeInvisibleInCode`, so no bidi, zero-width or
+ * collapsed preview through `spellInvisibleInCode`, so no bidi, zero-width or
  * other invisible character in the card reaches the screen raw (only the
  * joiners and selectors of an emoji or of an Arabic, Syriac or Indic word
- * do), as none does in the escaped approval row beside it.
+ * do), as none does in the escaped approval row beside it. Each spelled
+ * character in them is drawn as a marked escape (`#components/ui/CodeText`).
  */
 export function ToolCallDisplay({
   name,

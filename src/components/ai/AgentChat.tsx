@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
+import { CodeText } from "#components/ui/CodeText";
 import { Pill, type PillTone } from "#components/ui/Pill";
 import type { PermissionDecision } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
-import { escapeForDisplay, escapeInvisibleInCode, settledStreamText } from "#lib/display-escape";
+import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
@@ -272,7 +273,7 @@ function TranscriptRow({
         return (
           <div className={`${THINKING_BLOCK} ${ROW}`}>
             <span className="sr-only">Assistant (thinking): </span>
-            {escapeInvisibleInCode(text)}
+            <CodeText text={spellInvisibleInCode(text)} />
           </div>
         );
       }
@@ -398,7 +399,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
             block.kind === "thinking" ? (
               <div key={key} className={THINKING_BLOCK} aria-busy="true">
                 <span className="sr-only">Assistant (thinking): </span>
-                {escapeInvisibleInCode(settledStreamText(block.text))}
+                <CodeText text={spellInvisibleInCode(settledStreamText(block.text))} />
               </div>
             ) : (
               <div key={key} className={STREAM_WRAP}>

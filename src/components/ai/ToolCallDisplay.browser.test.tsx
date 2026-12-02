@@ -1,7 +1,8 @@
 // The tool call card in real Chromium and WebKit (vitest.config.ts, project
 // `browser`), with the app's stylesheets from `#test/browser-styles`: the
 // hover state of the summary reaches the card's border (`:has()` on the
-// details element), which jsdom cannot compute.
+// details element), and a marked escape in the input keeps the string's
+// computed colour on both sides of it, which jsdom cannot compute.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -71,5 +72,35 @@ describe("ToolCallDisplay in a real engine", () => {
     await expect
       .poll(() => getComputedStyle(summary).backgroundColor)
       .toBe(tokenColor("--color-surface-2"));
+  });
+
+  it("draws an input string lime on both sides of a marked escape, which is amber and dotted", () => {
+    const rlo = String.fromCodePoint(0x202e);
+    const { details } = card(
+      render(
+        <ToolCallDisplay
+          name="run_command"
+          input={{ command: `user${rlo} admin`, n: 42 }}
+          status="complete"
+        />,
+      ),
+    );
+    details.open = true;
+    const run = details.querySelector<HTMLElement>("[data-escape]");
+    const before = run?.previousElementSibling;
+    const after = run?.nextElementSibling;
+    if (!run || !before || !after) throw new Error("No marked escape between two pieces");
+    const lime = tokenColor("--color-lime");
+    const amber = tokenColor("--color-amber");
+
+    expect([before.textContent, getComputedStyle(before).color]).toEqual(['"user', lime]);
+    expect([after.textContent, getComputedStyle(after).color]).toEqual([' admin"', lime]);
+    expect(getComputedStyle(run).color).toBe(amber);
+    expect(getComputedStyle(run).textDecorationStyle).toBe("dotted");
+    const number = [...details.querySelectorAll("pre span")].find(
+      (span) => span.textContent === "42",
+    );
+    expect(number && getComputedStyle(number).color).toBe(amber);
+    expect(number && getComputedStyle(number).textDecorationLine).toBe("none");
   });
 });

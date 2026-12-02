@@ -1,6 +1,13 @@
-import { render, screen } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { AIMessageStream, parseContent } from "#components/ai/AIMessageStream";
+
+/** Invisible characters built from code points, so no line of this file holds one raw. */
+const RLO = String.fromCodePoint(0x202e);
+const ZWSP = String.fromCodePoint(0x200b);
+const BACKSLASH = String.fromCodePoint(0x5c);
+/** The six characters that spell U+202E. */
+const SPELLED_RLO = `${BACKSLASH}u202E`;
 
 describe("parseContent", () => {
   it("splits text, inline code and fenced blocks with any info string and CRLF", () => {
@@ -59,9 +66,54 @@ describe("AIMessageStream", () => {
   });
 
   it("treats # as a comment only in hash-comment languages", () => {
-    render(<AIMessageStream content={"```rust\n#[derive(Debug)]\n```"} isStreaming={false} />);
-    const hash = screen.getByText("#[");
-    expect(hash).not.toHaveClass("italic");
+    const { container } = render(
+      <AIMessageStream
+        content={"```rust\n#[derive(Debug)]\n```\n```sh\n# note\n```"}
+        isStreaming={false}
+      />,
+    );
+    const [rust, sh] = container.querySelectorAll("pre code");
+    expect(rust?.querySelector(".italic")).toBeNull();
+    expect(sh?.querySelector(".italic")).toHaveTextContent("# note");
+  });
+
+  it("marks a spelled character in a code line as a sibling of its tokens", () => {
+    const content = `\`\`\`ts\nconst n = 42${RLO};\nconst s = "x${RLO}y";\n\`\`\``;
+    const { container } = render(<AIMessageStream content={content} isStreaming={false} />);
+    const [numberLine, stringLine] = container.querySelectorAll("pre code > span");
+    const runs = [...container.querySelectorAll("pre code [data-escape]")];
+
+    expect(runs.map((span) => [span.textContent, span.getAttribute("title")])).toEqual([
+      [SPELLED_RLO, "Invisible Character U+202E"],
+      [SPELLED_RLO, "Invisible Character U+202E"],
+    ]);
+    // Never inside a token's span: each run is a child of its line.
+    expect(runs.map((span) => span.parentElement)).toEqual([numberLine, stringLine]);
+    // The number token keeps its own span and colour.
+    const [numberRun, stringRun] = runs;
+    expect(numberRun?.previousElementSibling).toHaveTextContent(/^42$/);
+    expect(numberRun?.previousElementSibling).toHaveClass("text-amber");
+    // The string stays lime on both sides of the run.
+    expect(stringRun?.previousElementSibling).toHaveTextContent(/^"x$/);
+    expect(stringRun?.previousElementSibling).toHaveClass("text-lime");
+    expect(stringRun?.nextElementSibling).toHaveTextContent(/^y"$/);
+    expect(stringRun?.nextElementSibling).toHaveClass("text-lime");
+    expect(container.querySelector("pre code")?.textContent).toBe(
+      `const n = 42${SPELLED_RLO};\nconst s = "x${SPELLED_RLO}y";\n`,
+    );
+  });
+
+  it("marks a spelled character in prose and in inline code", () => {
+    const { container } = render(
+      <AIMessageStream content={`Run ${RLO}it \`a${ZWSP}b\` now`} isStreaming={false} />,
+    );
+    const inline = container.querySelector("code");
+
+    expect(
+      [...container.querySelectorAll("[data-escape]")].map((span) => span.getAttribute("title")),
+    ).toEqual(["Invisible Character U+202E", "Invisible Character U+200B"]);
+    expect(inline?.querySelector("[data-escape]")).toHaveTextContent(`${BACKSLASH}u200B`);
+    expect(inline).toHaveTextContent(`a${BACKSLASH}u200Bb`);
   });
 
   it("spells invisible characters in prose, inline code, a code block and its language label", () => {

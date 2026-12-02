@@ -1,5 +1,6 @@
 import { useDeferredValue } from "react";
-import { escapeForDisplay, escapeInvisibleInCode, settledStreamText } from "#lib/display-escape";
+import { CodeText, type PaintToken, paintSpelled } from "#components/ui/CodeText";
+import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 
 interface AIMessageStreamProps {
   /** The raw (possibly still streaming) text content. */
@@ -115,11 +116,24 @@ const HASH_COMMENT_LANGUAGES = new Set([
   "conf",
 ]);
 
+/** The `TOKEN_CLASSES` entry for one code token, or `undefined` for a token drawn plain. */
+function tokenClass(token: string, hashComments: boolean): string | undefined {
+  if (token.startsWith("//") || (hashComments && token.startsWith("#"))) {
+    return TOKEN_CLASSES.comment;
+  }
+  if (/^(["`]|'.*'$)/.test(token) && token.length > 1) return TOKEN_CLASSES.string;
+  if (/^\d+\.?\d*$/.test(token)) return TOKEN_CLASSES.number;
+  if (CODE_KEYWORDS.has(token)) return TOKEN_CLASSES.keyword;
+  return undefined;
+}
+
 /**
- * One code line as highlighted spans. Rust lifetimes (`'a`) are matched
- * before single-quoted strings so they don't swallow the rest of the line.
+ * One code line cut into tokens, each with its `TOKEN_CLASSES` entry, for
+ * `paintSpelled`; joined, the tokens are exactly the line. Rust lifetimes
+ * (`'a`) are matched before single-quoted strings so they don't swallow the
+ * rest of the line.
  */
-function highlightCodeLine(line: string, language: string | undefined): React.ReactNode[] {
+function highlightCodeLine(line: string, language: string | undefined): PaintToken[] {
   const hashComments = language !== undefined && HASH_COMMENT_LANGUAGES.has(language);
   // An unterminated quote runs to the end of the line as one token, so no
   // match is retried from every quote; the trailing `.` alternative still
@@ -127,28 +141,13 @@ function highlightCodeLine(line: string, language: string | undefined): React.Re
   const tokenPattern = hashComments
     ? /(\/\/.*$|(?:^|(?<=\s))#.*$|"(?:[^"\\]|\\.)*"?|'[A-Za-z_]\w*\b(?!')|'(?:[^'\\]|\\.)*'?|`[^`]*`|\b\w+\b|\d+\.?\d*|[^\w\s"'`]+|\s+|.)/g
     : /(\/\/.*$|"(?:[^"\\]|\\.)*"?|'[A-Za-z_]\w*\b(?!')|'(?:[^'\\]|\\.)*'?|`[^`]*`|\b\w+\b|\d+\.?\d*|[^\w\s"'`]+|\s+|.)/g;
-  const tokens: React.ReactNode[] = [];
-  let index = 0;
-
-  for (const [token] of line.matchAll(tokenPattern)) {
-    const key = index++;
-    let tokenClass: string | undefined;
-    if (token.startsWith("//") || (hashComments && token.startsWith("#"))) {
-      tokenClass = TOKEN_CLASSES.comment;
-    } else if (/^(["`]|'.*'$)/.test(token) && token.length > 1) {
-      tokenClass = TOKEN_CLASSES.string;
-    } else if (/^\d+\.?\d*$/.test(token)) {
-      tokenClass = TOKEN_CLASSES.number;
-    } else if (CODE_KEYWORDS.has(token)) {
-      tokenClass = TOKEN_CLASSES.keyword;
-    }
-    tokens.push(
-      <span key={key} className={tokenClass}>
-        {token}
-      </span>,
-    );
-  }
-  return tokens;
+  return line
+    .matchAll(tokenPattern)
+    .map(([token]): PaintToken => {
+      const className = tokenClass(token, hashComments);
+      return className === undefined ? { value: token } : { value: token, className };
+    })
+    .toArray();
 }
 
 // ── Content Parser ──────────────────────────────────
@@ -225,12 +224,15 @@ function CodeBlock({ segment }: { readonly segment: ParsedSegment }): React.Reac
     >
       {segment.language && <span className={LANG_LABEL}>{escapeForDisplay(segment.language)}</span>}
       <code>
-        {lines.map((line) => (
-          <span key={line.key}>
-            {highlightCodeLine(escapeInvisibleInCode(line.text), segment.language)}
-            {"\n"}
-          </span>
-        ))}
+        {lines.map((line) => {
+          const spelled = spellInvisibleInCode(line.text);
+          return (
+            <span key={line.key}>
+              {paintSpelled(spelled, highlightCodeLine(spelled.text, segment.language))}
+              {"\n"}
+            </span>
+          );
+        })}
       </code>
     </pre>
   );
@@ -241,12 +243,15 @@ function CodeBlock({ segment }: { readonly segment: ParsedSegment }): React.Reac
 /**
  * Renders (streaming) AI text with lightweight markdown: fenced code
  * blocks with OKLCH keyword highlighting and inline code. Prose and code
- * go through `escapeInvisibleInCode` (a code line before it is tokenized)
+ * go through `spellInvisibleInCode` (a code line before it is tokenized)
  * and a code block's language label through `escapeForDisplay`, so no bidi
  * control, zero-width or other invisible character in a reply reaches the
  * screen raw, except the joiners, emoji variation selectors and tag
  * characters of an RGI emoji or an Arabic, Syriac or Indic word
- * (`keptInvisibles`). The escapers run on the whole text received so far,
+ * (`keptInvisibles`). Each spelled character in prose and code is drawn as a
+ * marked escape (`#components/ui/CodeText`); in a code line the mark sits
+ * beside the tokens' coloured pieces, never inside one, so a string or number
+ * keeps its colour around it. The escapers run on the whole text received so far,
  * never on one chunk; while it streams, a last grapheme cluster the next
  * chunk may complete waits for it (`settledStreamText`). While
  * streaming it shows a blinking cursor (a `motion-safe` class, so it
@@ -269,12 +274,14 @@ export function AIMessageStream({
           case "inline_code":
             return (
               <code key={`seg-${segment.start}`} className={INLINE_CODE_CLASS}>
-                {escapeInvisibleInCode(segment.content)}
+                <CodeText text={spellInvisibleInCode(segment.content)} />
               </code>
             );
           default:
             return (
-              <span key={`seg-${segment.start}`}>{escapeInvisibleInCode(segment.content)}</span>
+              <span key={`seg-${segment.start}`}>
+                <CodeText text={spellInvisibleInCode(segment.content)} />
+              </span>
             );
         }
       })}

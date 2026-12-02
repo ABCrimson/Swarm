@@ -109,10 +109,63 @@ describe("ToolCallDisplay", () => {
   "command": "rm -rf /tmp/x\u202E\u2066 #safe\u2069",
   "note": "a\u200Bb\uFEFF"
 }`);
-      const value = [...(input?.querySelectorAll("span") ?? [])].find(
-        (span) => span.textContent === String.raw`"a\u200Bb\uFEFF"`,
+      // Each spelled character is marked, and the string around it stays lime.
+      const marked = [...(input?.querySelectorAll("[data-escape]") ?? [])];
+      expect(marked.map((span) => span.getAttribute("title"))).toEqual(
+        [0x202e, 0x2066, 0x2069, 0x200b, 0xfeff].map(
+          (code) => `Invisible Character U+${code.toString(16).toUpperCase()}`,
+        ),
       );
-      expect(value?.style.getPropertyValue("--token-color")).toBe("var(--color-lime)");
+      const note = marked.slice(3);
+      expect(note.map((span) => span.previousElementSibling?.textContent)).toEqual(['"a', "b"]);
+      expect(note.at(-1)?.nextElementSibling?.textContent).toBe('"');
+      const pieces = [
+        ...note.map((span) => span.previousElementSibling),
+        note.at(-1)?.nextElementSibling,
+      ];
+      expect(
+        pieces.map((piece) =>
+          piece instanceof HTMLElement ? piece.style.getPropertyValue("--token-color") : undefined,
+        ),
+      ).toEqual(["var(--color-lime)", "var(--color-lime)", "var(--color-lime)"]);
+    });
+
+    it("marks a non-JSON result's spelled characters, and keeps a collapsed preview's ellipsis outside them", () => {
+      const rlo = String.fromCodePoint(0x202e);
+      const { container } = render(
+        <ToolCallDisplay
+          name="read_file"
+          input={{}}
+          result={`ok${rlo}done ${"x".repeat(600)}`}
+          status="complete"
+        />,
+      );
+      const [, preview] = blocks(container);
+
+      const marked = [...(preview?.querySelectorAll("[data-escape]") ?? [])];
+      expect(marked.map((span) => span.getAttribute("title"))).toEqual([
+        "Invisible Character U+202E",
+      ]);
+      expect(marked[0]?.parentElement).toBe(preview);
+      expect(preview?.lastChild?.nodeType).toBe(Node.TEXT_NODE);
+      expect(preview?.lastChild?.textContent).toBe("\u2026");
+    });
+
+    it("marks the spelled characters of a full non-JSON result", () => {
+      const { container } = render(
+        <ToolCallDisplay
+          name="read_file"
+          input={{}}
+          result={`ok${String.fromCodePoint(0x2066)}done`}
+          status="complete"
+        />,
+      );
+      const [, result] = blocks(container);
+
+      expect(result?.querySelector("[data-escape]")).toHaveAttribute(
+        "title",
+        "Invisible Character U+2066",
+      );
     });
 
     it("shows a non-JSON result's invisible characters as escapes", () => {

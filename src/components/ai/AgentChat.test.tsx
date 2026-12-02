@@ -672,6 +672,26 @@ describe("AgentChat — Trojan Source", () => {
     expect(log.textContent).not.toContain("\u202E");
   });
 
+  it("marks each spelled character of a streaming and a finished thinking block as an escape", () => {
+    render(<Harness />);
+    const thinking = `plan${String.fromCodePoint(0x202e)} ${String.fromCodePoint(0x2066)}C:${String.fromCodePoint(0x5c)}dev`;
+    const titles = (root: Element): (string | null)[] =>
+      [...root.querySelectorAll("[data-escape]")].map((span) => span.getAttribute("title"));
+
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "thinking", text: thinking });
+    const log = screen.getByRole("log");
+    const streaming = log.querySelector("[aria-busy='true']");
+    if (streaming === null) throw new Error("No streaming thinking block rendered");
+    expect(titles(streaming)).toEqual(["Invisible Character U+202E", "Invisible Character U+2066"]);
+
+    fire("agent_block", { turnId: "t1", blockIndex: 0, kind: "thinking", content: { thinking } });
+    expect(log.querySelector("[aria-busy='true']")).toBeNull();
+    expect(titles(log)).toEqual(["Invisible Character U+202E", "Invisible Character U+2066"]);
+    // A backslash in the thinking reads as typed, never doubled.
+    expect(log.textContent).toContain(`C:${String.fromCodePoint(0x5c)}dev`);
+    expect(log.textContent).not.toContain(`${String.fromCodePoint(0x5c).repeat(2)}dev`);
+  });
+
   it("holds back a streaming thinking block's emoji cut after its joiner, and shows it escaped once the block is final", () => {
     render(<Harness />);
 
