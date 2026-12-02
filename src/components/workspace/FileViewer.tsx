@@ -24,6 +24,10 @@ interface FileViewerProps {
  * included; the tokenizer is lossless, and the viewer still falls back to
  * plain text if its tokens ever failed to reproduce the text.
  *
+ * A notice takes the contents' place for a file that cannot be shown
+ * (`Notice`: an alert for a failed read, a status for a binary or
+ * too-large file).
+ *
  * The header (`escapeForDisplay`, `escapePathForDisplay` on its tooltip),
  * a read error (`escapeForDisplay`) and the contents
  * (`escapeInvisibleInCode`, before line counting and tokenizing) all go
@@ -87,6 +91,12 @@ function PreviewBody({
   }
 }
 
+/**
+ * What the viewer shows in place of the contents. It is a live region, as the
+ * file tree's notices are, so a screen reader is told the contents were
+ * replaced: an `alert` for a read that failed, a `status` for a file that is
+ * not shown (binary, too large).
+ */
 function Notice({
   children,
   tone = "info",
@@ -95,7 +105,12 @@ function Notice({
   readonly tone?: "info" | "error";
 }): React.ReactElement {
   return (
-    <p className={`p-4 text-md ${tone === "error" ? "text-rose" : "text-fg-muted"}`}>{children}</p>
+    <p
+      role={tone === "error" ? "alert" : "status"}
+      className={`p-4 text-md ${tone === "error" ? "text-rose" : "text-fg-muted"}`}
+    >
+      {children}
+    </p>
   );
 }
 
