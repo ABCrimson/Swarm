@@ -309,20 +309,23 @@ pub(super) async fn run_cli(
 
 /// The blocking body of [`run_cli`]: starts `command`, drains its output on
 /// two threads (a full pipe would stall the child) and polls the child until
-/// `limit`. At the deadline it kills the tree and reaps the child; the drain
-/// threads are not joined, since a descendant outside the tree may still
-/// hold the pipes. When the child exits first, it waits for both drains until
-/// the same deadline: a pipe still held then makes the probe `TimedOut` with
-/// nothing signalled, because the reaped child's ids may belong to another
-/// process.
+/// `limit`. A drain thread that cannot start kills the probe's tree, reaps
+/// the child and fails the probe as [`ProbeFailure::Spawn`]; a drain that
+/// did start ends once the kill closes its pipe. At the deadline it kills
+/// the tree and reaps the child; the drain threads are not joined, since a
+/// descendant outside the tree may still hold the pipes. When the child
+/// exits first, it waits for both drains until the same deadline: a pipe
+/// still held then makes the probe `TimedOut` with nothing signalled,
+/// because the reaped child's ids may belong to another process.
 fn probe_blocking(
     mut command: std::process::Command,
     limit: Duration,
 ) -> Result<std::process::Output, ProbeFailure> {
     fn drain<R: std::io::Read + Send + 'static>(
+        name: String,
         pipe: Option<R>,
-    ) -> std::thread::JoinHandle<Vec<u8>> {
-        std::thread::spawn(move || {
+    ) -> std::io::Result<std::thread::JoinHandle<Vec<u8>>> {
+        std::thread::Builder::new().name(name).spawn(move || {
             let mut bytes = Vec::new();
             if let Some(mut pipe) = pipe {
                 // A read error keeps what arrived before it.
@@ -332,8 +335,26 @@ fn probe_blocking(
         })
     }
     let mut child = command.spawn().map_err(ProbeFailure::Spawn)?;
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+    let pid = child.id();
+    let drains = drain(format!("probe-out-{pid}"), child.stdout.take()).and_then(|stdout| {
+        Ok((
+            stdout,
+            drain(format!("probe-err-{pid}"), child.stderr.take())?,
+        ))
+    });
+    let (stdout, stderr) = match drains {
+        Ok(drains) => drains,
+        Err(error) => {
+            crate::worker::tree_kill::kill(&mut child);
+            child
+                .wait()
+                .inspect_err(
+                    |error| tracing::warn!(%error, "codex adapter: reaping a probe failed"),
+                )
+                .ok();
+            return Err(ProbeFailure::Spawn(error));
+        }
+    };
     let deadline = Instant::now() + limit;
     loop {
         match child.try_wait() {
