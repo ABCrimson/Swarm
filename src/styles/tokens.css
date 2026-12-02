@@ -52,6 +52,8 @@
   /* Alias kept for inline `fontFamily: "var(--font-body)"` styles. */
   --font-body: var(--font-sans);
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  /* JetBrains Mono's code ligatures live in `calt`: off, so `->`, `!=` and `<=` show the characters the text holds, never a glyph that reads as `→`, `≠` or `≤`. Tailwind applies it with `font-mono` and to preflight's code, kbd, samp and pre. It inherits, so a non-mono child of a mono element carries it too. */
+  --font-mono--font-feature-settings: "calt" 0;
   --font-display: "Syne Variable", sans-serif;
 
   /* ── Type scale: size + line height per step ───── */
@@ -130,6 +132,11 @@
   :focus-visible {
     outline: 2px solid var(--color-plasma);
     outline-offset: 2px;
+  }
+
+  /* The metrics charts set `fontFamily: "var(--font-mono)"` inline (chart-theme.ts), where neither `font-mono` nor preflight reaches, so their wrapper carries the mono feature settings and the tick and tooltip text inherit them. */
+  .recharts-wrapper {
+    font-feature-settings: var(--font-mono--font-feature-settings);
   }
 }
 
