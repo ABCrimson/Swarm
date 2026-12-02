@@ -22,7 +22,7 @@
 | GPU frame latency | 2-8 ms | The adaptive particle count (min 2,000, max 10,000 = `PARTICLE_CAPACITY`) shrinks above 8 ms and grows below 2 ms, measured by `ParticleBackground` |
 | Cold start | < 1.5s | Lazy page loading, deferred WebGPU initialization, polyfills fetched only where the engine lacks them |
 | Memory (idle) | < 150 MB | Bounded log store (the Log Retention setting, 10k entries by default), bounded event and turn queues |
-| IPC latency | < 2ms | One shared command registry, JSON arguments, no per-command wrapper |
+| IPC latency | < 2ms | One shared command registry; each desktop command is a thin forwarder that passes the JSON arguments to `Registry::dispatch` and returns its value untouched |
 
 ---
 
