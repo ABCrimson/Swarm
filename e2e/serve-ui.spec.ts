@@ -123,16 +123,33 @@ test.describe("swarmd --serve-ui", () => {
   // A refused token (close code 4401) fails the event bus's subscription with
   // `DaemonAuthError`, and the app keeps its toast up. The startup commands
   // fail with it too, without a socket: the transport never retries a refused
-  // token, so the daemon sees exactly one `hello`.
-  test("a refused token tells the user to reopen the swarmd link", async ({ page }) => {
+  // token, so the daemon sees exactly one `hello`. Opening the fresh link in
+  // the same tab is a fragment navigation: the transport stores and scrubs
+  // the new token and reloads the refused page, which then connects.
+  test("a refused token tells the user to reopen the swarmd link, and the fresh link connects in the same tab", async ({
+    page,
+  }) => {
     const daemon = await installSwarmd(page, { token: TOKEN });
     const app = new SwarmApp(page);
     await page.goto("/#t=a-stale-token");
     await app.waitUntilReady();
 
-    await expect(page.getByText(/Rejected The Access Token/)).toBeVisible();
+    const refusal = page.getByText(
+      "The SWARM Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
+      { exact: true },
+    );
+    await expect(refusal).toBeVisible();
     expect(daemon.hellos).toEqual([{ frame: "hello", lastSeq: null, token: "a-stale-token" }]);
     expect(daemon.accepted).toEqual([]);
     expect(daemon.commands).toEqual([]);
+
+    await page.goto(`/#t=${TOKEN}`);
+    await expect
+      .poll(() => daemon.hellos.map((hello) => hello.token))
+      .toEqual(["a-stale-token", TOKEN]);
+    await expect.poll(() => daemon.accepted.length).toBe(1);
+    await app.waitUntilReady();
+    await expect(refusal).toBeHidden();
+    expect(new URL(page.url()).hash).toBe("");
   });
 });

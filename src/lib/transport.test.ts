@@ -226,6 +226,31 @@ describe("wsTransport", () => {
       await connectPromise;
     });
 
+    it("stores and scrubs a fresh #t= link opened in the same tab, and the next hello carries it", async () => {
+      window.sessionStorage.setItem("swarmd.token", "old-token");
+      window.location.hash = "#t=fresh-token";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+      expect(window.sessionStorage.getItem("swarmd.token")).toBe("fresh-token");
+      expect(window.location.hash).toBe("");
+
+      const connectPromise = transport.connect();
+      const socket = latestSocket();
+      socket.simulateOpen();
+      expect((socket.lastSentFrame() as { token: string }).token).toBe("fresh-token");
+      socket.simulateServerFrame({ frame: "ready", serverSeq: 0, version: 1, caps: {} });
+      await connectPromise;
+    });
+
+    it("ignores a fragment change that carries no token", () => {
+      window.sessionStorage.setItem("swarmd.token", "kept-token");
+      window.location.hash = "#settings";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+      expect(window.sessionStorage.getItem("swarmd.token")).toBe("kept-token");
+      expect(window.location.hash).toBe("#settings");
+    });
+
     it("keeps the token in memory for this tab when sessionStorage throws", async () => {
       vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
         throw new DOMException("QuotaExceededError");
