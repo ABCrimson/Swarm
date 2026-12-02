@@ -148,16 +148,17 @@ fn window_icon_is_the_full_size_png() {
     assert_eq!(first_png.map(String::as_str), Some("icons/icon.png"));
 }
 
-/// `build.removeUnusedCommands` is on, so `tauri build` compiles out every
-/// plugin and app command the capability does not grant: tauri-cli sets
-/// `REMOVE_UNUSED_COMMANDS` for the build scripts and `generate_handler!`,
+/// `build.removeUnusedCommands` is on, so a CLI build (`tauri build` and
+/// `tauri dev` alike) compiles out every plugin and app command the
+/// capability does not grant: tauri-cli sets `REMOVE_UNUSED_COMMANDS`
+/// whenever it loads the config, for the build scripts and `generate_handler!`,
 /// which then route only the granted ones (tauri-utils
 /// `acl::build::generate_allowed_commands`). Among them are every
 /// `plugin:store` command, the fs commands beyond read, read-dir, stat
 /// and write, and the four `NOT_WIRED` registry commands. The one runtime
 /// grant, `dialog_grants`, adds `fs:scope` entries and no command, so
-/// nothing it needs is dropped. `cargo test`, `cargo build` and
-/// `tauri dev` route everything.
+/// nothing it needs is dropped. `cargo test` and `cargo build` route
+/// everything.
 #[test]
 fn packaged_builds_drop_ungranted_commands() {
     assert!(config().build.remove_unused_commands);

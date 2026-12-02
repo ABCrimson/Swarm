@@ -86,7 +86,8 @@ left a cut-off file that opened empty. The shell writes a file atomically (temp 
 100 ms after its last change on a blocking thread, and at exit writes what is pending and closes the
 stores before the plugin's exit save runs. `store_set` refuses a key
 over 256 bytes and only a write that grows an entry or the file past its store's bound (settings and
-templates 32 MiB and 64 MiB, snapshots 256 MiB and 1 GiB), with a typed `{ kind, message }` error. `src/lib/lazy-store.ts` exports the three
-handles (`settingsStore`, `snapshotsStore`, `templatesStore`). `capabilities/default.json` is the only
-capability and `tauri.conf.json` inlines none (both pinned by tests), and a packaged build
-(`build.removeUnusedCommands`) does not contain the plugin's commands at all.
+templates 32 MiB and 64 MiB, snapshots 256 MiB and 1 GiB), with a typed `{ kind, message }` error.
+`src/lib/lazy-store.ts` exports the three handles (`settingsStore`, `snapshotsStore`, `templatesStore`). `capabilities/default.json` is the only
+capability and `tauri.conf.json` inlines none (both pinned by tests), and a build through the Tauri
+CLI (`tauri build` or `tauri dev`, with `build.removeUnusedCommands`) does not contain the plugin's
+commands at all.
