@@ -5,7 +5,8 @@
 // modules that own them (`LogViewer`, `WorkerDetail`) for their side effect.
 // Each block probes computed styles on plain elements that carry the app's
 // classes, or on the shared Button and Pill, so the assertions hold the
-// stylesheets, not a feature component's markup.
+// stylesheets, not a feature component's markup. The WebKit scrollbar
+// fallback has no computed box, so its cases read a screenshot's pixels.
 
 import "#test/browser-styles";
 import "#components/logs/LogViewer";
@@ -13,7 +14,7 @@ import "#components/graph/WorkerDetail";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { Button } from "#components/ui/Button";
 import { Pill, type PillTone } from "#components/ui/Pill";
 
@@ -342,5 +343,66 @@ describe("house scrollbar", () => {
     const bars = styleRules().filter((rule) => rule.selectorText === "::-webkit-scrollbar");
     expect(bars).toHaveLength(1);
     expect(bars[0]?.style.getPropertyValue("width")).toBe("6px");
+  });
+
+  /** A pixel of a screenshot as "r,g,b". */
+  type PixelAt = (x: number, y: number) => string;
+
+  /**
+   * A 300 x 200 scroller on the void ground whose content overflows it 100
+   * times both ways, scrolled to its start or its end, read back from a
+   * screenshot at device scale 1, so the fallback bars are measured as WebKit
+   * paints them (no style API reports a scrollbar part's box).
+   */
+  async function fallbackBars(
+    edge: "start" | "end",
+  ): Promise<{ at: PixelAt; w: number; h: number }> {
+    const el = document.createElement("div");
+    el.style.cssText =
+      "inline-size: 300px; block-size: 200px; overflow: scroll; background: var(--color-void)";
+    const content = document.createElement("div");
+    content.style.cssText = "inline-size: 30000px; block-size: 20000px";
+    el.append(content);
+    mountHost().append(el);
+    el.scrollTop = edge === "start" ? 0 : el.scrollHeight;
+    el.scrollLeft = edge === "start" ? 0 : el.scrollWidth;
+    for (let frame = 0; frame < 2; frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    const image = new Image();
+    image.src = `data:image/png;base64,${await page.screenshot({ element: el, save: false })}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    expect(context).not.toBeNull();
+    context?.drawImage(image, 0, 0);
+    const data = context?.getImageData(0, 0, image.width, image.height).data;
+    const w = image.width;
+    const at: PixelAt = (x, y) => {
+      const i = (y * w + x) * 4;
+      return `${data?.[i]},${data?.[i + 1]},${data?.[i + 2]}`;
+    };
+    return { at, w, h: image.height };
+  }
+
+  /** The positions along a bar's centre line, short of the corner, that paint something other than the ground. */
+  function thumbRun(at: PixelAt, length: number, point: (i: number) => [number, number]): number[] {
+    const ground = at(10, 10);
+    const run: number[] = [];
+    for (let i = 0; i < length - 6; i++) {
+      const [x, y] = point(i);
+      if (at(x, y) !== ground) run.push(i);
+    }
+    return run;
+  }
+
+  it("floors the fallback thumb at 1.5rem at the end of long content", async () => {
+    // Chromium draws the standard thin bar and ignores the fallback.
+    if (CSS.supports("scrollbar-color", "red transparent")) return;
+    const { at, w, h } = await fallbackBars("end");
+    expect(thumbRun(at, h, (y) => [w - 3, y])).toHaveLength(24);
+    expect(thumbRun(at, w, (x) => [x, h - 3])).toHaveLength(24);
   });
 });
