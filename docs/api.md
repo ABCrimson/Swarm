@@ -1096,7 +1096,7 @@ Standard and Write-Enabled Claude Code sessions receive the working directory's 
 
 **Returns:** `string` -- the UUID of the new worker. The session's `sessionKey`, resolved model and capabilities arrive in the `agent_session_started` event, not in this result.
 
-**Errors:** arguments that do not parse (a malformed `config`, a `provider` outside the snake_case provider ids, a non-string `trustTier`) reject with the plain string `Invalid Arguments: ...` before anything is spawned. Every later failure rejects with an object `{ workerId: string | null, message: string }`.
+**Errors:** arguments that do not parse (a malformed `config`, a `provider` outside the snake_case provider ids, a `trustTier` that is neither a string nor `null`) reject with the plain string `Invalid Arguments: ...` before anything is spawned. Every later failure rejects with an object `{ workerId: string | null, message: string }`.
 
 | `workerId` | `message` | Condition |
 |---|---|---|
