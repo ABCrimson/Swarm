@@ -74,8 +74,30 @@
 //!
 //! `rpcResult` frames carry no seq and ride a second, low-volume lane that
 //! the writer always serves first, so a PTY flood cannot delay RPC results
-//! (the command that would stop the flood among them). Close frames use that
-//! lane too. The writer coalesces whatever is already queued into one flush.
+//! (the command that would stop the flood among them). Close frames and
+//! pings use that lane too. The writer coalesces whatever is already queued
+//! into one flush.
+//!
+//! # Liveness
+//!
+//! An authenticated connection is sent a WebSocket `Ping` every
+//! [`Limits::ping_interval`], and is dropped, without a close frame, once
+//! [`Limits::liveness_timeout`] passes with no frame from the client (its
+//! `Pong` counts; browsers answer pings by themselves), or once one batch of
+//! frames to it takes longer than that to write. A client whose link cannot
+//! carry one batch of up to 64 frames within 40 s (for example a slow link
+//! in the middle of a long `lastSeq` replay) is dropped the same way and
+//! resumes from its `lastSeq` when it reconnects. Either way it gives its
+//! connection slot back, and RPC tasks waiting to queue a reply for it stop
+//! waiting. The write deadline is what catches a client whose TCP stack is
+//! up but that stopped reading (a suspended mobile browser, a zero receive
+//! window): zero-window probes keep such a socket open for ever, and the
+//! writer would otherwise wait in `feed` or `flush` with it. A peer that
+//! vanished without a FIN stops sending pongs, so the read deadline catches
+//! it before TCP retransmission gives up. Both are WebSocket control frames
+//! and socket deadlines; no application frame is involved. A connection
+//! still in its handshake is bounded by [`Limits::handshake_deadline`]
+//! instead.
 //!
 //! # RPC
 //!
@@ -108,6 +130,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade, close_code};
 use axum::extract::{ConnectInfo, State};
 use axum::http::HeaderMap;
@@ -118,6 +141,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use swarm_core::commands::orchestration::PAGE_LIMIT;
 #[cfg(doc)]
@@ -127,7 +151,7 @@ use swarm_core::protocol::{ClientFrame, PROTOCOL_VERSION, ServerFrame};
 pub(crate) use self::admission::PeerHandshakes;
 use self::admission::{Admission, bearer_token, refuse};
 use self::feed::{FeedEnd, feed};
-use self::writer::write_frames;
+use self::writer::{WriteError, write_frames};
 #[cfg(doc)]
 use crate::Limits;
 use crate::{AppState, ConnectionAddrs, exposure};
@@ -208,7 +232,7 @@ pub(crate) async fn upgrade(
 
 /// Why a connection's writer or feeder task ended.
 enum Ended {
-    Writer(Result<(), axum::Error>),
+    Writer(Result<(), WriteError<axum::Error>>),
     Feeder(FeedEnd),
 }
 
@@ -312,7 +336,10 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
     let _ = events_tx.try_send(ready);
 
     let mut tasks = JoinSet::new();
-    tasks.spawn(async move { Ended::Writer(write_frames(sink, events_rx, control_rx).await) });
+    let liveness = state.limits.liveness_timeout;
+    tasks.spawn(
+        async move { Ended::Writer(write_frames(sink, events_rx, control_rx, liveness).await) },
+    );
     tasks.spawn(async move {
         Ended::Feeder(
             feed(
@@ -328,6 +355,14 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
     });
 
     let rpc_slots = Arc::new(Semaphore::new(MAX_CONCURRENT_RPC_PER_CONNECTION));
+    // Liveness (see the module doc): `silence` fires at the latest
+    // `liveness` after the last frame heard; it is moved forward lazily, only
+    // when it fires, so a busy client costs no timer work per frame.
+    let interval = state.limits.ping_interval;
+    let mut ping = tokio::time::interval_at(Instant::now() + interval, interval);
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut last_heard = Instant::now();
+    let mut silence = std::pin::pin!(tokio::time::sleep_until(last_heard + liveness));
     let close_with = loop {
         tokio::select! {
             () = state.shutdown.cancelled() => {
@@ -342,7 +377,11 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
                     Some((close_code::AWAY, "Daemon Shutting Down."))
                 }
                 Ok(Ended::Feeder(FeedEnd::Disconnected) | Ended::Writer(Ok(()))) => None,
-                Ok(Ended::Writer(Err(error))) => {
+                Ok(Ended::Writer(Err(WriteError::Stalled(deadline)))) => {
+                    tracing::info!(%peer, ?deadline, "dropping the WebSocket: the client stopped reading");
+                    None
+                }
+                Ok(Ended::Writer(Err(WriteError::Sink(error)))) => {
                     tracing::debug!(%peer, %error, "WebSocket write failed");
                     None
                 }
@@ -351,17 +390,41 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
                     None
                 }
             },
-            message = stream.next() => match message {
-                Some(Ok(Message::Text(text))) => on_text(&state, &text, &control_tx, &rpc_slots),
-                Some(Ok(Message::Close(_))) | None => break None,
-                // Pings are answered by the protocol layer; binary frames
-                // are not part of the protocol.
-                Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Binary(_))) => {}
-                Some(Err(error)) => {
-                    tracing::debug!(%peer, %error, "WebSocket receive failed");
+            _ = ping.tick() => {
+                // A full control lane is still being written; the liveness
+                // deadline holds either way.
+                let _ = control_tx.try_send(Message::Ping(Bytes::new()));
+            }
+            () = silence.as_mut() => {
+                let deadline = last_heard + liveness;
+                if deadline > Instant::now() {
+                    silence.as_mut().reset(deadline);
+                } else {
+                    tracing::info!(
+                        %peer,
+                        ?liveness,
+                        "dropping the WebSocket: no frame from the client, not even a pong"
+                    );
                     break None;
                 }
-            },
+            }
+            message = stream.next() => {
+                last_heard = Instant::now();
+                match message {
+                    Some(Ok(Message::Text(text))) => {
+                        on_text(&state, &text, &control_tx, &rpc_slots);
+                    }
+                    Some(Ok(Message::Close(_))) | None => break None,
+                    // A pong only refreshes `last_heard`; pings are answered
+                    // by the protocol layer; binary frames are not part of
+                    // the protocol.
+                    Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Binary(_))) => {}
+                    Some(Err(error)) => {
+                        tracing::debug!(%peer, %error, "WebSocket receive failed");
+                        break None;
+                    }
+                }
+            }
         }
     };
 

@@ -1752,6 +1752,8 @@ There is no unauthenticated mode and no flag that enables one. Four checks run, 
 
 Close codes: `1008 Policy Violation` (no `hello` within 5 s, or a first message that is not a valid `hello`), `4401` (wrong token), `1013` (daemon full), `1011 Internal Error` (the replay could not read the log: the client reconnects and retries rather than believing it is caught up), `1001 Going Away` (the daemon is shutting down). Messages, and single frames, are capped at 2 MiB from the first byte, authenticated or not.
 
+An authenticated connection is sent a WebSocket ping every 20 s and is dropped without a close frame (the client sees `1006`) once 40 s pass with no frame from it, its pong included (browsers answer pings by themselves), or once one batch of frames to it takes longer than 40 s to write; reconnect with `lastSeq` as after any drop.
+
 The daemon prints its connect URL with the token ONLY in the fragment, and only to a terminal; under a service manager it logs the address and the command that prints the URL (`swarmd connect-url`):
 
 ```text

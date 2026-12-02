@@ -109,6 +109,19 @@ pub struct Limits {
     /// request is in flight, while a response is still being written, or
     /// after a WebSocket upgrade.
     pub header_read_timeout: Duration,
+    /// How often an authenticated WebSocket is sent a WebSocket `Ping`, so
+    /// a client that is still there answers with a `Pong` (browsers and
+    /// tungstenite do so by themselves) even while it has nothing to say.
+    /// Must be shorter than [`Self::liveness_timeout`].
+    pub ping_interval: Duration,
+    /// How long an authenticated WebSocket may hold its slot without sending
+    /// a frame (a `Pong` counts), and how long one batch of frames to it may
+    /// take to write. Past either, the connection is dropped without a close
+    /// frame, so a peer that vanished without a FIN, or that stopped reading
+    /// (a suspended mobile browser, a client advertising a zero TCP window),
+    /// gives its slot back, and RPC tasks waiting to queue a reply for it
+    /// stop waiting. See "Liveness" in the [`ws`] module doc.
+    pub liveness_timeout: Duration,
 }
 
 impl Default for Limits {
@@ -122,6 +135,8 @@ impl Default for Limits {
             drain_timeout: Duration::from_secs(5),
             max_open_connections: 512,
             header_read_timeout: Duration::from_secs(10),
+            ping_interval: Duration::from_secs(20),
+            liveness_timeout: Duration::from_secs(40),
         }
     }
 }

@@ -1,6 +1,8 @@
 //! The connection's writer task: drains the control and event lanes into
 //! the socket (see "Lanes and ordering" in the [`super`] module doc).
 
+use std::time::Duration;
+
 use axum::extract::ws::{Message, Utf8Bytes};
 use futures_util::{Sink, SinkExt};
 use tokio::sync::mpsc;
@@ -8,14 +10,35 @@ use tokio::sync::mpsc;
 /// Frames the writer coalesces into one flush.
 const WRITE_BATCH: usize = 64;
 
+/// Why [`write_frames`] stopped before writing a close frame.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum WriteError<E> {
+    /// The socket refused a frame or a flush.
+    #[error("{0}")]
+    Sink(E),
+    /// One batch was not written within the deadline: the peer stopped
+    /// reading, or its link is too slow to serve.
+    #[error("a batch of frames was not written within {0:?}")]
+    Stalled(Duration),
+}
+
 /// Drains both lanes into the socket, control first, coalescing whatever is
 /// already queued into one flush. Returns after writing a close frame, or
 /// once both lanes are closed and empty.
+///
+/// # Errors
+///
+/// [`WriteError::Stalled`] when one batch (its frames and their flush) is
+/// not written within `deadline`. The deadline covers the whole batch,
+/// because `feed` waits for the sink to be ready as well as `flush` does,
+/// and only runs while there is something to write: an idle connection
+/// waits on its lanes for ever.
 pub(super) async fn write_frames<S: Sink<Message> + Unpin>(
     mut sink: S,
     mut events: mpsc::Receiver<Utf8Bytes>,
     mut control: mpsc::Receiver<Message>,
-) -> Result<(), S::Error> {
+    deadline: Duration,
+) -> Result<(), WriteError<S::Error>> {
     loop {
         let first = tokio::select! {
             biased;
@@ -23,34 +46,80 @@ pub(super) async fn write_frames<S: Sink<Message> + Unpin>(
             Some(text) = events.recv() => Message::Text(text),
             else => return Ok(()),
         };
-        let mut closing = matches!(first, Message::Close(_));
-        sink.feed(first).await?;
-        let mut batched = 1;
-        while !closing && batched < WRITE_BATCH {
-            let next = match control.try_recv() {
-                Ok(message) => message,
-                Err(_) => match events.try_recv() {
-                    Ok(text) => Message::Text(text),
-                    Err(_) => break,
-                },
-            };
-            closing = matches!(next, Message::Close(_));
-            sink.feed(next).await?;
-            batched += 1;
-        }
-        sink.flush().await?;
+        let batch = write_batch(&mut sink, first, &mut events, &mut control);
+        let closing = tokio::time::timeout(deadline, batch)
+            .await
+            .map_err(|_| WriteError::Stalled(deadline))?
+            .map_err(WriteError::Sink)?;
         if closing {
             return Ok(());
         }
     }
 }
 
+/// Writes `first` and up to [`WRITE_BATCH`] frames already queued behind it
+/// (control first), then flushes. Returns whether a close frame was written.
+async fn write_batch<S: Sink<Message> + Unpin>(
+    sink: &mut S,
+    first: Message,
+    events: &mut mpsc::Receiver<Utf8Bytes>,
+    control: &mut mpsc::Receiver<Message>,
+) -> Result<bool, S::Error> {
+    let mut closing = matches!(first, Message::Close(_));
+    sink.feed(first).await?;
+    let mut batched = 1;
+    while !closing && batched < WRITE_BATCH {
+        let next = match control.try_recv() {
+            Ok(message) => message,
+            Err(_) => match events.try_recv() {
+                Ok(text) => Message::Text(text),
+                Err(_) => break,
+            },
+        };
+        closing = matches!(next, Message::Close(_));
+        sink.feed(next).await?;
+        batched += 1;
+    }
+    sink.flush().await?;
+    Ok(closing)
+}
+
 #[cfg(test)]
 mod tests {
     use axum::extract::ws::close_code;
 
+    use std::convert::Infallible;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
     use super::*;
     use crate::ws::{CONTROL_LANE_CAPACITY, EVENT_LANE_CAPACITY, close_message};
+
+    /// A deadline no test reaches unless the sink is wedged.
+    const DEADLINE: Duration = Duration::from_secs(10);
+
+    /// A socket whose peer stopped reading: it never takes another frame.
+    struct Wedged;
+
+    impl Sink<Message> for Wedged {
+        type Error = Infallible;
+
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+            Poll::Pending
+        }
+
+        fn start_send(self: Pin<&mut Self>, _: Message) -> Result<(), Infallible> {
+            unreachable!("poll_ready never reports ready")
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+            Poll::Pending
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+            Poll::Pending
+        }
+    }
 
     /// The text of every message a writer produced, in wire order.
     fn texts(written: &[Message]) -> Vec<&str> {
@@ -84,7 +153,7 @@ mod tests {
         drop((events_tx, control_tx));
 
         let mut written = Vec::new();
-        write_frames(&mut written, events_rx, control_rx)
+        write_frames(&mut written, events_rx, control_rx, DEADLINE)
             .await
             .unwrap();
         let written = texts(&written);
@@ -110,9 +179,32 @@ mod tests {
             .unwrap();
 
         let mut written = Vec::new();
-        write_frames(&mut written, events_rx, control_rx)
+        write_frames(&mut written, events_rx, control_rx, DEADLINE)
             .await
             .unwrap();
         assert_eq!(texts(&written), ["<close>"]);
+    }
+
+    /// A socket that stops taking frames ends the writer with `Stalled` once
+    /// the deadline passes, instead of holding the connection for ever. The
+    /// lanes stay open, so nothing else could end it.
+    #[tokio::test]
+    async fn test_writer_gives_up_on_a_socket_that_takes_no_frame() {
+        let deadline = Duration::from_millis(50);
+        let (events_tx, events_rx) = mpsc::channel(EVENT_LANE_CAPACITY);
+        let (_control_tx, control_rx) = mpsc::channel(CONTROL_LANE_CAPACITY);
+        events_tx.try_send(Utf8Bytes::from("event")).unwrap();
+
+        let ended = tokio::time::timeout(
+            DEADLINE,
+            write_frames(Wedged, events_rx, control_rx, deadline),
+        )
+        .await
+        .expect("the writer should give up on its own");
+        assert!(
+            matches!(ended, Err(WriteError::Stalled(stalled)) if stalled == deadline),
+            "{ended:?}"
+        );
+        drop(events_tx);
     }
 }
