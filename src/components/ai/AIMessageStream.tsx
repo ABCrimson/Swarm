@@ -1,6 +1,11 @@
 import { useDeferredValue } from "react";
-import { CodeText, type PaintToken, paintSpelled } from "#components/ui/CodeText";
-import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
+import { CodeText, MAX_MARKED_RUNS, type PaintToken, paintSpelled } from "#components/ui/CodeText";
+import {
+  escapeForDisplay,
+  type SpelledText,
+  settledStreamText,
+  spellInvisibleInCode,
+} from "#lib/display-escape";
 
 interface AIMessageStreamProps {
   /** The raw (possibly still streaming) text content. */
@@ -238,6 +243,38 @@ function CodeBlock({ segment }: { readonly segment: ParsedSegment }): React.Reac
   );
 }
 
+/** A segment ready to paint: a code block as parsed, or prose or inline code spelled, with how many of its runs it may still mark. */
+type SegmentPaint =
+  | { readonly type: "code_block"; readonly segment: ParsedSegment }
+  | {
+      readonly type: "text" | "inline_code";
+      readonly start: number;
+      readonly spelled: SpelledText;
+      readonly maxMarked: number;
+    };
+
+/**
+ * Spells every prose and inline-code segment and hands each what is left of
+ * one budget of `MAX_MARKED_RUNS` marks, in reading order. They all flow on
+ * the container's lines, so a reply alternating prose and inline code puts
+ * every mark on one line however few each segment holds. A code block takes
+ * nothing from it: its lines each paint with their own budget.
+ */
+function paintSegments(segments: readonly ParsedSegment[]): SegmentPaint[] {
+  let left = MAX_MARKED_RUNS;
+  const paints: SegmentPaint[] = [];
+  for (const segment of segments) {
+    if (segment.type === "code_block") {
+      paints.push({ type: "code_block", segment });
+      continue;
+    }
+    const spelled = spellInvisibleInCode(segment.content);
+    paints.push({ type: segment.type, start: segment.start, spelled, maxMarked: left });
+    left = Math.max(0, left - spelled.runs.length);
+  }
+  return paints;
+}
+
 // ── Component ───────────────────────────────────────
 
 /**
@@ -248,8 +285,10 @@ function CodeBlock({ segment }: { readonly segment: ParsedSegment }): React.Reac
  * control, zero-width or other invisible character in a reply reaches the
  * screen raw, except the joiners, emoji variation selectors and tag
  * characters of an RGI emoji or an Arabic, Syriac or Indic word
- * (`keptInvisibles`). Each spelled character in prose and code is drawn as a
- * marked escape (`#components/ui/CodeText`); in a code line the mark sits
+ * (`keptInvisibles`). Each spelled character is drawn as a marked escape
+ * (`#components/ui/CodeText`) up to `MAX_MARKED_RUNS`: the prose and inline
+ * code of one reply share one budget, and each code-block line has its own;
+ * any after that stay spelled, unmarked. In a code line the mark sits
  * beside the tokens' coloured pieces, never inside one, so a string or number
  * keeps its colour around it. The escapers run on the whole text received so far,
  * never on one chunk; while it streams, a last grapheme cluster the next
@@ -263,24 +302,26 @@ export function AIMessageStream({
   isStreaming,
 }: AIMessageStreamProps): React.ReactElement {
   const deferredContent = useDeferredValue(content);
-  const segments = parseContent(isStreaming ? settledStreamText(deferredContent) : deferredContent);
+  const segments = paintSegments(
+    parseContent(isStreaming ? settledStreamText(deferredContent) : deferredContent),
+  );
 
   return (
     <div className={CONTAINER} aria-busy={isStreaming || undefined}>
-      {segments.map((segment) => {
-        switch (segment.type) {
+      {segments.map((paint) => {
+        switch (paint.type) {
           case "code_block":
-            return <CodeBlock key={`seg-${segment.start}`} segment={segment} />;
+            return <CodeBlock key={`seg-${paint.segment.start}`} segment={paint.segment} />;
           case "inline_code":
             return (
-              <code key={`seg-${segment.start}`} className={INLINE_CODE_CLASS}>
-                <CodeText text={spellInvisibleInCode(segment.content)} />
+              <code key={`seg-${paint.start}`} className={INLINE_CODE_CLASS}>
+                <CodeText text={paint.spelled} maxMarked={paint.maxMarked} />
               </code>
             );
           default:
             return (
-              <span key={`seg-${segment.start}`}>
-                <CodeText text={spellInvisibleInCode(segment.content)} />
+              <span key={`seg-${paint.start}`}>
+                <CodeText text={paint.spelled} maxMarked={paint.maxMarked} />
               </span>
             );
         }

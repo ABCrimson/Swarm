@@ -1,6 +1,7 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { AIMessageStream, parseContent } from "#components/ai/AIMessageStream";
+import { MAX_MARKED_RUNS } from "#components/ui/CodeText";
 
 /** Invisible characters built from code points, so no line of this file holds one raw. */
 const RLO = String.fromCodePoint(0x202e);
@@ -8,6 +9,8 @@ const ZWSP = String.fromCodePoint(0x200b);
 const BACKSLASH = String.fromCodePoint(0x5c);
 /** The six characters that spell U+202E. */
 const SPELLED_RLO = `${BACKSLASH}u202E`;
+/** The six characters that spell U+200B. */
+const SPELLED_ZWSP = `${BACKSLASH}u200B`;
 
 describe("parseContent", () => {
   it("splits text, inline code and fenced blocks with any info string and CRLF", () => {
@@ -114,6 +117,22 @@ describe("AIMessageStream", () => {
     ).toEqual(["Invisible Character U+202E", "Invisible Character U+200B"]);
     expect(inline?.querySelector("[data-escape]")).toHaveTextContent(`${BACKSLASH}u200B`);
     expect(inline).toHaveTextContent(`a${BACKSLASH}u200Bb`);
+  });
+
+  it("marks at most MAX_MARKED_RUNS runs across all of a reply's prose and inline code, which share one line", () => {
+    // 1,001 pairs of prose and inline code, one spelled run in each segment.
+    const content = `${ZWSP}\`${ZWSP}\``.repeat(MAX_MARKED_RUNS + 1);
+    const { container } = render(<AIMessageStream content={content} isStreaming={false} />);
+    const inline = [...container.querySelectorAll("code")];
+
+    expect(container.querySelectorAll("[data-escape]")).toHaveLength(MAX_MARKED_RUNS);
+    expect(container.firstElementChild?.textContent).toBe(
+      `${SPELLED_ZWSP}${SPELLED_ZWSP}`.repeat(MAX_MARKED_RUNS + 1),
+    );
+    // The budget is spent in reading order: the 500th inline code holds the last mark.
+    expect(inline).toHaveLength(MAX_MARKED_RUNS + 1);
+    expect(inline[MAX_MARKED_RUNS / 2 - 1]?.querySelector("[data-escape]")).not.toBeNull();
+    expect(inline[MAX_MARKED_RUNS / 2]?.querySelector("[data-escape]")).toBeNull();
   });
 
   it("spells invisible characters in prose, inline code, a code block and its language label", () => {
