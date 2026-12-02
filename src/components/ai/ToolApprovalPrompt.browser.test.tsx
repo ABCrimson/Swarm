@@ -590,7 +590,7 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
 
     expect(enabledOnShow).toBe(false);
     expect(getPendingToolApprovals()).toHaveLength(1);
-    await expect.element(allowOnce).toBeEnabled({ timeout: 2000 });
+    await expect.element(allowOnce, { timeout: 2000 }).toBeEnabled();
   });
 
   it("scrolls Show All into its scroller when Tab reaches it", async () => {

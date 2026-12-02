@@ -63,7 +63,7 @@ beforeEach(() => {
   // Only the timers and frames: the observer's first entry is a microtask.
   // The clock also follows real time, so a test that never calls `arm()`
   // still arms.
-  vi.useFakeTimers({ toFake: TIMERS, shouldAdvanceTime: true });
+  vi.useFakeTimers({ toFake: [...TIMERS], shouldAdvanceTime: true });
 });
 
 afterEach(() => {
@@ -923,7 +923,7 @@ describe("ToolApprovalPrompt arming", () => {
   beforeEach(() => {
     // A clock that moves only when a test moves it.
     vi.useRealTimers();
-    vi.useFakeTimers({ toFake: TIMERS });
+    vi.useFakeTimers({ toFake: [...TIMERS] });
   });
 
   /** Shows the calls and lets React render the first one; the clock stays where it is. */
