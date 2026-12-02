@@ -256,9 +256,9 @@ fn stage_failure(output: &GitOutput) -> ShipError {
     ShipError::new(ShipErrorKind::Unknown, lead).with_output(output)
 }
 
-/// The refusal when denied `paths` are still in the index right before
-/// the commit: the paths are the output, one per line, capped at
-/// [`crate::redact::MAX_OUTPUT_BYTES`].
+/// The refusal when denied `paths` (never empty) are still in the index
+/// right before the commit: the paths are the output as written, one per
+/// line, capped at [`crate::redact::MAX_OUTPUT_BYTES`].
 fn still_staged(paths: &[&str]) -> ShipError {
     let lead = match paths.len() {
         1 => "1 Skipped File Is Still Staged, So Nothing Was Committed — Unstage The File Listed Below, Then Refresh Preflight.".to_owned(),
@@ -267,7 +267,7 @@ fn still_staged(paths: &[&str]) -> ShipError {
         ),
     };
     let listed = crate::redact::truncate(&paths.join("\n"), crate::redact::MAX_OUTPUT_BYTES);
-    ShipError::new(ShipErrorKind::Unknown, lead).with_output(output_text(&listed))
+    ShipError::new(ShipErrorKind::Unknown, lead).with_output(Some(listed))
 }
 
 /// Stages (per `request.mode`) and commits, with SWARM's trailers (see
@@ -684,6 +684,17 @@ mod tests {
             "1 Skipped File Is Still Staged, So Nothing Was Committed — Unstage The File Listed Below, Then Refresh Preflight."
         );
         assert_eq!(err.output.as_deref(), Some(".env"));
+    }
+
+    /// A path keeps the spaces it begins or ends with, even first or last
+    /// in the list: the user must unstage that exact path.
+    #[test]
+    fn test_still_staged_keeps_a_path_as_written() {
+        assert_eq!(still_staged(&[" .env "]).output.as_deref(), Some(" .env "));
+        assert_eq!(
+            still_staged(&[" .env", "id_rsa "]).output.as_deref(),
+            Some(" .env\nid_rsa ")
+        );
     }
 
     /// The still-staged paths are capped like git's own output.
