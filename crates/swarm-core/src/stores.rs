@@ -172,7 +172,7 @@ pub struct StoreError {
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum StoreErrorKind {
-    /// The key is longer than its store's bound; nothing was stored.
+    /// A new key is longer than its store's bound; nothing was stored.
     KeyTooLong,
     /// The entry would grow past its store's bound; nothing was stored.
     EntryTooLarge,
@@ -536,7 +536,8 @@ impl Stores {
 /// against `limits`, where `old` is the length of the entry it replaces
 /// and `length` the file's; returns the file's length after the write.
 /// Only growth is refused: an entry or a file already over its bound
-/// takes a write that does not make it larger.
+/// takes a write that does not make it larger, and only a new key is
+/// held to the key bound.
 fn admit(
     file: StoreFile,
     limits: &Limits,
@@ -546,7 +547,7 @@ fn admit(
     length: usize,
 ) -> Result<usize, StoreError> {
     let refuse = |kind, message| Err(StoreError { kind, message });
-    if key.len() > limits.key {
+    if old.is_none() && key.len() > limits.key {
         return refuse(
             StoreErrorKind::KeyTooLong,
             format!("A Store Key Is At Most {} Bytes.", limits.key),
@@ -1068,6 +1069,9 @@ mod tests {
                 "A Store Key Is At Most 4 Bytes.".to_owned()
             ))
         );
+        // A key already stored (an older install's) takes a write that
+        // does not grow its entry.
+        assert_eq!(admit("abcde", 9, Some(10), 30), Ok(29));
         assert_eq!(
             admit("k", 21, None, 2),
             Err((
@@ -1209,6 +1213,7 @@ mod tests {
                 .map_err(|error| error.kind()),
             Err(StoreErrorKind::EntryTooLarge)
         );
+        stores.set(settings, long_key.clone(), json!(0)).unwrap();
         assert!(stores.delete(settings, &long_key).unwrap());
         assert!(stores.delete(settings, "b").unwrap());
         stores.set(settings, "new".to_owned(), json!(1)).unwrap();

@@ -53,7 +53,7 @@ Two owners, no overlap:
   `store:` permission. The shell does each command's file work on a blocking thread, writes a file
   100 ms after its last change, at once on `store_save`, and at exit from the lifecycle cleanup hook
   for each file with an unsaved change, and tells the webview on `swarm://store-problem` about a file
-  set aside or a debounced save that failed. `store_set` refuses a key over 256 bytes and only a write
+  set aside or a debounced save that failed. `store_set` refuses a new key over 256 bytes and only a write
   that grows an entry or the file past its bound (settings and templates 32 MiB and 64 MiB, snapshots
   256 MiB and 1 GiB), counted exactly in bytes as written, with a typed `{ kind, message }` error; no
   snapshot is deleted to make room. `swarm-config.json` is never a store: no command reaches it.
