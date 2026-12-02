@@ -85,8 +85,8 @@ Principles that hold throughout:
 | Path | What it is |
 | --- | --- |
 | `crates/swarm-core/` | The Tauri-free domain library. No `tauri*` dependency (CI checks `cargo tree`). |
-| `crates/swarmd/` | The headless daemon: `auth`, `cli`, `ws`, `serve_ui`, and per-user service units in `service/`. |
-| `src-tauri/` | `swarm-desktop`, the Tauri shell: `lib.rs`, `startup.rs`, `lifecycle.rs`, `quit_guard.rs`, `attention.rs`, `dialog_grants.rs`, `build.rs` (ACL manifest), `commands/{mod,native,command_list}.rs`, `capabilities/default.json`, `tauri.conf.json`. |
+| `crates/swarmd/` | The headless daemon: `auth`, `cli`, `exposure` (the plaintext exposure gate), `ws`, `serve_ui`, `stall` (the HTTP write-stall watch), and per-user service units in `service/`. |
+| `src-tauri/` | `swarm-desktop`, the Tauri shell: `lib.rs`, `startup.rs`, `lifecycle.rs`, `quit_guard.rs`, `attention.rs`, `dialog_grants.rs`, `build.rs` (ACL manifest), `commands/{mod,native,command_list}.rs`, the test-only contract checks `capability_contract.rs`, `config_contract.rs` and `frontend_contract.rs`, `capabilities/default.json`, `tauri.conf.json`. |
 | `src/` | The frontend. `boot.ts` → `main.tsx` → `App.tsx`; `components/`, `hooks/`, `lib/`, `store/`, `pages/`, `workers/elk.worker.ts`, `styles/`, `test/`. |
 | `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts` drives the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
 | `biome-plugins/` | The raw-OKLCH GritQL plugins, their fixtures and `check-raw-oklch.ts` (`pnpm check:raw-oklch`). |
@@ -418,7 +418,7 @@ live `Arc<dyn AgentSession>` through the
 | | Claude Code ([ADR-0016](adr/0016-claude-code-control-protocol.md)) | Codex ([ADR-0017](adr/0017-codex-app-server-protocol.md)) |
 | --- | --- | --- |
 | Process | `claude -p --input-format stream-json --output-format stream-json`, one child per session | `codex app-server`, JSON-RPC 2.0 without the `jsonrpc` member, one child per session (the binary is found on absolute `PATH` entries only; on Windows the `codex.cmd` npm shim is resolved through `PATHEXT`) |
-| Verified against | `claude` 2.1.280 and 2.1.281 (the protocol, turn frames); 2.1.296 (the settings sources, deny lists and `disable*Mode` settings keys of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 2.1.318 (the settings sources and the `initialize`, `get_settings` and `get_binary_version` control requests); oldest accepted CLI 2.1.318 | codex-cli 0.168.0-alpha.1 (protocol; schema snapshots of 0.166.0 and 0.168.0-alpha.1 under `crates/swarm-core/tests/fixtures/codex/schema/`, method names tested against the newest; the private `CODEX_HOME` of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 0.163.0-alpha.5 (repo-config trust measured) |
+| Verified against | `claude` 2.1.280 and 2.1.281 (the protocol, turn frames); 2.1.296 (the settings sources, deny lists and `disable*Mode` settings keys of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 2.1.318 (the settings sources and the `initialize`, `get_settings` and `get_binary_version` control requests); oldest accepted CLI 2.1.318 | codex-cli 0.174.0-alpha.15 (protocol, `VERIFIED_CODEX_VERSION`; schema snapshots of 0.172.0 and 0.174.0-alpha.15 under `crates/swarm-core/tests/fixtures/codex/schema/`, method names tested against the newest); 0.168.0-alpha.1, 0.172.0 and 0.174.0-alpha.15 (the private `CODEX_HOME` of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 0.163.0-alpha.5 (repo-config trust measured) |
 | Handshake | `initialize` control request (30 s) opens every session | `initialize`, `initialized`, then `thread/start` or `thread/resume` (30 s) |
 | A turn | user line stamped with the turn id as `uuid`; the `result` line settles it | `turn/start` (acknowledged within 30 s); `turn/completed` settles it |
 | Permissions | `can_use_tool` over `--permission-prompt-tool stdio`; an unanswered ask is denied after 10 min | server requests `…/requestApproval`, answered by `respond_permission`; any other server request is answered `-32601` |
@@ -591,7 +591,7 @@ and [api.md](api.md#wire-protocol-swarmd)):
 
 - **Transport:** one authenticated WebSocket at `/ws` (default bind `127.0.0.1:8787`). Frames: `hello`
   (`lastSeq`, token), `ready`, bare `event` (a `DomainEvent`, no `frame` key), `replayEnd`, `rpc`,
-  `rpcResult`. `--serve-ui <dir>` serves a `pnpm build:web` bundle from disk with a strict CSP; it is not
+  `rpcResult`. `--serve-ui <dir>` serves a `pnpm build:web` bundle from disk, compressed (zstd or gzip), with a strict CSP; it is not
   embedded in the binary.
 - **Auth and exposure** ([ADR-0022](adr/0022-swarmd-authentication-and-exposure.md)): a 64-hex-character
   token in `<data dir>/daemon-token`; non-loopback `--bind` refused until an earlier loopback run minted
@@ -707,8 +707,8 @@ delays (0.25 s upward, 6 attempts) before skipping an unfillable gap. An empty p
 ephemeral by design. A swarmd replay (`swarm://replay` start to end, from `wsTransport`) is the
 exception: its gaps are ephemeral by design and are not backfilled, and `replayEnd.seq` becomes the
 cursor. `onEvent(type, handler)` delivers payloads already parsed against the type's schema
-in `src/lib/event-payloads.ts`; `onEvent("*", …)` receives every raw envelope; `waitFor(predicate, ms)`
-resolves on a receipt event.
+in `src/lib/event-payloads.ts`; `onEvent("*", …)` receives every raw envelope; `waitFor(type, predicate?, ms?)` (typed) or
+`waitFor(predicate, ms?)` (raw envelope) resolves on a receipt event.
 
 ### State
 

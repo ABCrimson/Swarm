@@ -98,8 +98,8 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
 
 - **One table.** `swarm_core::commands::Registry` maps each command name to an `async fn(Ctx, serde_json::Value) -> Result<Value, Value>` and a `RemotePolicy`. It holds **36** commands. Eight more, `check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands over the webview's store files (`swarm_core::commands::NATIVE_ONLY`), exist only as `#[tauri::command]` wrappers in `swarm-desktop` because they need the webview or the OS; they are not reachable through `swarmd`. That makes **44** commands on the desktop and 36 on the daemon.
 - **One macro on the desktop side.** `src-tauri/src/commands/mod.rs` declares a forwarder per command with the `commands!` macro. The name list lives once in `src-tauri/src/commands/command_list.rs`, which `commands!` and `build.rs` (the ACL manifest, see [Who Can Call What](#who-can-call-what)) both `include!`, so a command cannot exist without its permission. Contract tests compare that list with `Registry::keys()` and `NATIVE_ONLY`, so a command added on one side only fails CI.
-- **Arguments are one JSON object.** Both dispatchers normalize them first: omitted or `null` becomes `{}`, and anything other than an object (a positional array, a bare string) is rejected before any policy check or handler runs with `Invalid Arguments: Expected A JSON Object.` Field names are `camelCase`. A missing required field is reported as ``Invalid Arguments: missing field `name` ``.
-- **Errors are values, mostly strings.** A failed command rejects with the registry's error `Value`. Almost always that is a plain string, the `Display` text of `swarm_core::error::AppError` (for example ``Worker `<uuid>` Not Found``, ``Registry At Capacity (64)``, ``Session `<uuid>` Not Found``, `AI Queue Full (256 Capacity)`). Two families carry structure instead: the ship commands reject with a [`ShipError`](#ship-commands) object, and `agent_spawn` rejects with `{ workerId, message }`. An unknown command is the string ``Unknown Command: "<name>".``
+- **Arguments are one JSON object.** Both dispatchers normalize them first: omitted or `null` becomes `{}`, and anything other than an object (a positional array, a bare string) is rejected before any policy check or handler runs with `Invalid Arguments: Expected A JSON Object.` On the desktop an invoke whose body is raw bytes is refused before that as ``Invalid Arguments: "<command>" Takes A JSON Object, Not Raw Bytes.`` Field names are `camelCase`. A missing required field is reported as ``Invalid Arguments: missing field `name` ``.
+- **Errors are values, mostly strings.** A failed command rejects with the registry's error `Value`. Almost always that is a plain string, the `Display` text of `swarm_core::error::AppError` (for example ``Worker `<uuid>` Not Found``, ``Registry At Capacity (64)``, ``Session `<uuid>` Not Found``, `AI Queue Full (256 Capacity)`). Two families carry structure instead: the ship commands reject with a [`ShipError`](#ship-commands) object, and `agent_spawn` rejects with `{ workerId, message }` once its arguments parse. An unknown command is the string ``Unknown Command: "<name>".``
 - **Provenance arguments.** Commands that cause a side effect accept an optional `originWorker` (UUID of the causer) and `causeSeq` (the `seq` being reacted to). They are stamped onto the resulting event envelopes; the engine records them and never infers them. A malformed `originWorker` is rejected, never silently dropped.
 - **Nothing blocks the runtime.** Every handler that touches a PTY, git, the filesystem or SQLite runs it on Tokio's blocking pool.
 
@@ -189,7 +189,7 @@ Creates a new worker process with a PTY and registers it in the worker registry.
 
 | Field      | Type                     | Default            | Description                          |
 |------------|--------------------------|---------------------|--------------------------------------|
-| `name`     | `string`                 | `"Worker"`         | Human-readable display name          |
+| `name`     | `string`                 | required            | Human-readable display name. Omitting it fails with ``Invalid Arguments: missing field `name` `` |
 | `shell`    | `string`                 | `""`               | Shell program (path or name on `PATH`, no arguments). Empty selects the platform default: the user's login shell on Unix (`$SHELL`, else the passwd entry, else `/bin/sh`); `pwsh.exe` when on `PATH`, else `powershell.exe`, on Windows |
 | `cwd`      | `string`                 | `""`                | Initial working directory. Ignored when a worktree is actually created (see `isolation` below) -- the PTY's cwd becomes the new worktree path instead |
 | `env`      | `Record<string, string>` | `{}`                | Additional environment variables     |
@@ -210,6 +210,7 @@ Creates a new worker process with a PTY and registers it in the worker registry.
 | `IO Error: could not resolve the home directory` | `repoRoot` given with worktree isolation, no configured worktrees root, and no resolvable home directory (the default root is `~/.swarm/worktrees`) |
 | `PTY Spawn Failed: ...`         | Shell executable not found or PTY error  |
 | `Registry At Capacity (N)`      | `max_workers` workers (default 64) already exist. Checked before anything is created: no worktree, branch or shell is left behind |
+| ``Invalid UUID "<id>": ...``    | `originWorker` is not a valid UUID string. Nothing is created |
 
 **Example:**
 
@@ -264,7 +265,7 @@ Pauses a running worker by transitioning its state from `running` to `paused`. T
 
 | Error (string)                                   | Condition                       |
 |--------------------------------------------------|---------------------------------|
-| ``Invalid UUID "<id>": ...``                     | `id` is not a valid UUID string |
+| ``Invalid UUID "<id>": ...``                     | `id` or `originWorker` is not a valid UUID string |
 | ``Worker `<id>` Not Found``                      | No worker with the given ID     |
 | `IPC Error: cannot transition worker <id> from <state> to paused (expected running)` | The worker is not `running` (already paused, or its shell exited) |
 
@@ -298,7 +299,7 @@ Resumes a paused worker by transitioning its state back to `running`.
 
 | Error (string)                                   | Condition                       |
 |--------------------------------------------------|---------------------------------|
-| ``Invalid UUID "<id>": ...``                     | `id` is not a valid UUID string |
+| ``Invalid UUID "<id>": ...``                     | `id` or `originWorker` is not a valid UUID string |
 | ``Worker `<id>` Not Found``                      | No worker with the given ID     |
 | `IPC Error: cannot transition worker <id> from <state> to running (expected paused)` | The worker is not `paused` |
 
@@ -318,7 +319,7 @@ Terminates a worker process and removes it from the registry.
 
 Removes the worker, kills its shell (unless the shell already exited) and waits for it to exit to prevent zombie processes (and, on Windows, to release any OS handle the shell held on the worktree directory as its cwd), then releases the PTY, and emits a killed event. A worker whose shell exited on its own (state `"error"`) is killed the same way.
 
-Before killing, `try_wait` checks whether the shell already exited, so a reaped pid is never signalled. Otherwise `kill` is called, but its result is advisory: `portable-pty` 0.9.0's Windows `kill` always reports success and its Unix `kill` errors only when a signal cannot be delivered, so a failure is only logged and `try_wait` (polled for about 200 ms) decides whether the shell is gone; a shell still running then gets its terminal drained (a `pty-drain-<id8>` thread discards up to 1 MiB of unread output; macOS keeps a dying session leader until it is read); `wait` then reaps it either way. Only the shell is killed; a grandchild it started is not, because the PTY layer uses no job object or process group.
+Before killing, `try_wait` checks whether the shell already exited, so a reaped pid is never signalled. Otherwise `kill` is called, but its result is advisory: `portable-pty` 0.9.0's Windows `kill` always reports success and its Unix `kill` errors only when a signal cannot be delivered, so a failure is only logged and `try_wait` (polled for about 200 ms) decides whether the shell is gone; a shell still running then gets its terminal drained (a `pty-drain-<id8>` thread discards up to 1 MiB of unread output; macOS keeps a dying session leader until it is read); `wait` then reaps it either way. Only the shell is signalled. Its jobs normally go down with it (Unix: the terminal's session is hung up; Windows: closing the pseudoconsole, once the shell is reaped, closes every console client), but a process that detached from the terminal can survive, because the PTY layer uses no job object or process group.
 
 If the worker was isolated into a git worktree, also unlocks and `git worktree remove`s it -- **never** with `--force`. git's own refusal on a dirty/untracked worktree is treated as a successful preserve, not an error: SWARM never deletes uncommitted work.
 
@@ -338,7 +339,7 @@ If the worker was isolated into a git worktree, also unlocks and `git worktree r
 
 | Error (string)                                   | Condition                       |
 |--------------------------------------------------|---------------------------------|
-| ``Invalid UUID "<id>": ...``                     | `id` is not a valid UUID string |
+| ``Invalid UUID "<id>": ...``                     | `id` or `originWorker` is not a valid UUID string |
 | ``Worker `<id>` Not Found``                      | No worker with the given ID     |
 
 **Example:**
@@ -497,7 +498,7 @@ A still-locked worktree is not dirty, and a permission error can strike *after* 
 
 **The Preserve-On-Dirty Guarantee:** `git worktree remove` is invoked without `--force`, which is the entire mechanism -- git itself refuses to remove a worktree that has uncommitted changes or untracked files. SWARM never deletes a worktree's contents itself, and no code path anywhere in the git module can construct a `--force`/`-f` argument for `worktree remove` (enforced by a unit test on the argv builder, `git::worktree::tests::test_remove_args_never_contains_force`).
 
-**A surviving child process can produce `"failed"`.** The PTY layer (`portable-pty` 0.9) does not use a Windows job object or a Unix process group -- killing a worker's shell does not kill any grandchild it spawned (e.g. a long-running build). A grandchild that outlives the kill can hold the worktree directory open as its own cwd, which makes `git worktree remove` fail with a permission error. That is correctly reported as `disposition: "failed"` (never laundered into "preserved"), but the worktree is then stuck on disk until the surviving process exits, at which point a retry or manual cleanup is needed. Killing the whole process tree (a job object on Windows, a process group on Unix) is not implemented.
+**A surviving child process can produce `"failed"`.** A process that detached from the terminal survives the kill. The PTY layer (`portable-pty` 0.9) uses no Windows job object or Unix process group, so only the shell is signalled and its jobs normally end through the session hang-up or the pseudoconsole close. A process that outlives the kill can hold the worktree directory open as its own cwd, which makes `git worktree remove` fail with a permission error. That is correctly reported as `disposition: "failed"` (never laundered into "preserved"), but the worktree is then stuck on disk until the surviving process exits, at which point a retry or manual cleanup is needed. Killing the whole process tree (a job object on Windows, a process group on Unix) is not implemented.
 
 **Branch Cleanup:** after a `"removed"` disposition (never any other), the isolation branch's tip is compared against the commit it was created from. If unchanged (the agent made no commits), the branch is deleted with `git branch -d` -- **never** `-D` (enforced the same way as the no-`--force` guarantee: `git::worktree::tests::test_branch_delete_args_never_contains_capital_d`). If the tip diverged (the agent committed real work), the branch is left in place -- deleting it would be data loss with extra steps. Either outcome is logged (`tracing`, not a `SwarmEvent` -- this is bookkeeping, not history) and never fails the kill itself.
 
@@ -803,7 +804,7 @@ Read-only: the causal record for a worker's current ship range — the evidence 
 
 **`CausalCommit` object:** `{ sha: string, branch: string, seqFrom: number, seqTo: number }` — mirrors the commit's own `Swarm-Seq-Range` trailer.
 
-**Errors:** `ShipError` with kind `workerNotFound` when `workerId` is not a valid UUID. A well-formed id that names no live worker is not an error: the range falls back to that id's `worktree_created` row (or `0`), and the record is whatever the log holds for it, usually empty. An unreadable event log or a task panic rejects with a plain string (it is never papered over with an empty record).
+**Errors:** `ShipError` with kind `workerNotFound` when `workerId` is not a valid UUID or names no worker, or `noWorktree` when the worker was spawned without worktree isolation (the same two as `git_ship_preflight`). A worker that exists and has never shipped is not an error: its range starts at its `worktree_created` row (or `0`). An unreadable event log or a task panic rejects with a plain string (it is never papered over with an empty record).
 
 **Example:**
 
@@ -821,7 +822,7 @@ if (context.turns.length === 0) {
 
 ## Session Commands
 
-Sessions are named groups of workers. The set lives in memory and is saved to `<data-dir>/sessions.json` after every mutation (`session::persist`). Unlike the event log, this save is best effort: a failed write is logged and never turns an already-applied, already-emitted mutation into an error.
+Sessions are named groups of workers. The set lives in memory and is saved to `<data-dir>/sessions.json` after every mutation (`session::persist`). Unlike the event log, this save is best effort: a failed write (or a panicked save task) is logged and reported as an ephemeral error-level `system_log` event (target `swarm_core::session`, message starting "Sessions Could Not Be Saved — Changes Will Be Lost On Restart:"), and never turns an already-applied, already-emitted mutation into an error.
 
 ### `create_session`
 
@@ -847,6 +848,12 @@ Creates a new session with the given name and configuration.
 | `workerIds` | `string[]`      | UUIDs of workers in this session   |
 | `createdAt` | `number`        | Unix timestamp (seconds)           |
 | `config`    | `object`        | Arbitrary JSON configuration       |
+
+**Errors:**
+
+| Error (string)                 | Condition                                   |
+|--------------------------------|----------------------------------------------|
+| ``Invalid UUID "<id>": ...``    | `originWorker` is not a valid UUID string    |
 
 **Example:**
 
@@ -882,7 +889,7 @@ Deletes a session by ID.
 
 | Error (string)                 | Condition                        |
 |--------------------------------|----------------------------------|
-| ``Invalid UUID "<id>": ...``    | `id` is not a valid UUID string  |
+| ``Invalid UUID "<id>": ...``    | `id` or `originWorker` is not a valid UUID string |
 | ``Session `<id>` Not Found``   | No session with the given ID     |
 
 **Example:**
@@ -1011,7 +1018,7 @@ Two kinds of AI conversation exist side by side:
 - **Provider agents** (Claude Code and Codex): the backend spawns the provider's CLI (`claude -p --input-format stream-json`, `codex app-server`) next to a PTY worker, drives it over piped stdio and normalizes its protocol into the `agent_*` events. `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond` and `set_agent_concurrency` serve these. Adapters are chosen by provider id in one place (`with_adapter!` in `commands/agent.rs`); every command after `agent_spawn` reaches the live session through the `AgentSessionRegistry`, keyed by worker id.
 - **The webview chat** (`src/lib/anthropic.ts`): `@anthropic-ai/sdk` streams directly from the webview to the Anthropic API, and its machine-acting tools call the commands in this document. The backend only learns of a turn through `agent_turn_started`.
 
-Provider ids on the wire are `snake_case`: `claude_code` and `codex` have adapters; `opencode`, `gemini` and `webview_anthropic` are reserved names that parse but have none (`Provider Not Supported By The Backend: <name>.`); any other string fails argument parsing.
+Provider ids on the wire are `snake_case`: `claude_code` and `codex` have adapters; `open_code`, `gemini` and `webview_anthropic` are reserved names that parse but have none (`Provider Not Supported By The Backend: <name>.`); any other string fails argument parsing.
 
 ### `agent_turn_started`
 
@@ -1089,11 +1096,12 @@ Standard and Write-Enabled Claude Code sessions receive the working directory's 
 
 **Returns:** `string` -- the UUID of the new worker. The session's `sessionKey`, resolved model and capabilities arrive in the `agent_session_started` event, not in this result.
 
-**Errors:** on failure the rejection is an object `{ workerId: string | null, message: string }`.
+**Errors:** arguments that do not parse (a malformed `config`, a `provider` outside the snake_case provider ids, a `trustTier` that is neither a string nor `null`) reject with the plain string `Invalid Arguments: ...` before anything is spawned. Every later failure rejects with an object `{ workerId: string | null, message: string }`.
 
 | `workerId` | `message` | Condition |
 |---|---|---|
 | `null` | `Provider Not Supported By The Backend: <name>.` | `provider` is a reserved name with no adapter. Nothing was spawned |
+| `null` | ``Invalid UUID "<id>": ...`` | `originWorker` is not a valid UUID. Nothing was spawned |
 | `null` | the `spawn_worker` error text | The PTY worker spawn itself failed (registry full, worktree creation failed, ...) |
 | `null` | ``Worker `<id>` Not Found`` | The worker was killed before its session's attach, so no session started and no worker remains |
 | `null` | ``Worker `<id>` Is Closing`` | A [`kill_worker`](#kill_worker) began before or during the attach. A handshake still running is abandoned at once and its CLI killed, with no `agent_session_started`; a session whose handshake finished as the kill began is shut down (its `agent_session_started` followed by `agent_session_exited`) before the kill proceeds. No worker remains |
@@ -1148,7 +1156,7 @@ A stale, already-settled or already-cancelling `turnId` is a benign no-op.
 
 **Errors:** an invalid UUID, no attached agent session for `workerId`, or ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress (the kill's session shutdown settles the turn).
 
-**Emits:** exactly one `agent_turn_settled` for the turn (`status: "error"`), and `agent_session_exited` only if the session itself had to be torn down.
+**Emits:** nothing for a stale, settled or already-cancelling `turnId`. For an in-flight turn, that turn's one `agent_turn_settled` follows: `status: "error"` when the cancel stopped it, or the turn's own status (`"ok"`) when it finished before the interrupt landed. `agent_session_exited` follows only if the session itself had to be torn down.
 
 ---
 
@@ -1188,7 +1196,7 @@ Checks whether `provider`'s CLI is installed, new enough and signed in, without 
 { available: boolean; version?: string | null; detail?: string | null }
 ```
 
-An unusable provider is reported as `{ available: false, detail }`, never as an error; `detail` is human-readable (`Claude Code CLI Not Found On PATH: ...` (also when no absolute `PATH` entry holds the binary), `Claude Code 2.1.318 Or Newer Required`, `Claude Code CLI Not Signed In`, `Not Signed In — Run \`codex login\` In A Terminal`, `... Probe Timed Out`). The Claude Code probe runs in a fresh private directory it removes afterwards and loads no settings file. A usable provider reports the sign-in as it observed it (`Signed In (Max)`, `Using An API Key (...)`, Codex's own `login status` line, or `Sign-In State Unknown: ...` when Codex's status call does not answer).
+An unusable provider is reported as `{ available: false, detail }`, never as an error; `detail` is human-readable (`Claude Code CLI Not Found On PATH: ...` (also when no absolute `PATH` entry holds the binary), `Claude Code 2.1.318 Or Newer Required`, `Claude Code CLI Not Signed In`, `Not Signed In — Run \`codex login\` In A Terminal`, `... Probe Timed Out`). The Claude Code probe runs in a fresh private directory it removes afterwards and loads no settings file. A usable provider reports the sign-in as it observed it (Claude Code: `Signed In (<the CLI's own plan name>)`, `Signed In`, `Using An API Key (<source>)`, `Signed In With A Token (<source>)` or `Signed In Via <provider>`; Codex: its own `login status` line, or `Sign-In State Unknown: ...` when that status call cannot start, cannot be read or does not answer).
 
 **Errors:** a provider with no adapter rejects with `Provider Not Supported By The Backend: <name>.`; an unknown provider string fails argument parsing.
 
@@ -1201,7 +1209,7 @@ Answers a pending [`agent_permission_request`](#type-tags) by `requestId`. **Bot
 - **Claude Code**: the session starts the CLI with `--permission-prompt-tool stdio`, so anything the trust tier neither allows nor denies arrives as a `can_use_tool` control request that blocks the CLI until this command answers it. An ask nobody answers within 10 minutes is denied, as is one flagged as needing the user's own interaction (such as `AskUserQuestion`), which is reported as a denial at once.
 - **Codex**: the `item/commandExecution/requestApproval`, `item/fileChange/requestApproval` and `item/permissions/requestApproval` server requests are answered with a JSON-RPC response; every other server request gets `-32601`.
 
-Not every `agent_permission_request` is a question. One with `suggestedDecision: "deny"` **reports a decision the provider already made** (a deny-list hit, `dontAsk`, the redirection guard) and needs no answer; answering it is a no-op. Branch on `suggestedDecision`, and on `capabilities.interactivePermissions`, before offering Allow/Deny buttons.
+Not every `agent_permission_request` is a question. One with `suggestedDecision: "deny"` **reports a decision already made** (a deny-list hit, `dontAsk`, the redirection guard, or SWARM refusing an ask that needs the CLI's own dialog) and needs no answer; answering it is a no-op. Branch on `suggestedDecision`, and on `capabilities.interactivePermissions`, before offering Allow/Deny buttons.
 
 **Parameters:**
 
@@ -1213,7 +1221,7 @@ Not every `agent_permission_request` is a question. One with `suggestedDecision:
 
 **Returns:** `void`
 
-**Errors:** an invalid UUID, no attached agent session for `workerId`, or ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress. An unknown, already-answered, expired or report-only `requestId` is a benign no-op, so a double click or a late answer cannot fail.
+**Errors:** an invalid UUID; no attached agent session for `workerId`; ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress; or `IPC Error: ...` when the answer cannot be written to the provider's stdin (the write fails or times out, or stdin is already closed). The ask is consumed either way, so a retry of the same `requestId` is a no-op, as is an unknown, already-answered, expired or report-only `requestId`: a double click or a late answer cannot fail.
 
 **Example:**
 
@@ -1351,17 +1359,17 @@ Over the `swarmd` WebSocket both commands are **`SecretFiltered`**: a secret-sha
 
 **Returns:** the stored value (any JSON value), or `null` if the key is unset. A missing config file, or a malformed one (logged without its contents), also reads as `null`.
 
-**Errors:** `Config Error: Failed To Read <path>: ...` when the file exists but cannot be read (locked, permission denied). The message carries path and I/O context, never a value.
+**Errors:** `Config Error: Failed To Read <path>: ...` when the file exists but cannot be read (locked, permission denied). For `anthropic_api_key` (desktop only, since `swarmd` refuses the key) the errors come from its store instead: `Config Error: OS Keychain Could Not Read The Secret: ...`, `Config Error: OS Keychain Holds A Secret That Is Not UTF-8` or `Config Error: OS Keychain Holds A Secret It Cannot Decode`, or, with no keychain, `Config Error: Failed To Read <path>: ...` for `swarm-secrets.json`. A failed keychain read is answered with the same error for 30 s without asking the OS again (`FAILURE_TTL`); a successful write of the key ends that early. The message carries path and I/O context, never a value.
 
 ---
 
 ### `write_config`
 
-**Parameters:** `{ key: string, value: <any JSON value> }`
+**Parameters:** `{ key: string, value: <any JSON value> }`. For `anthropic_api_key` the value must be a string or `null` (`""` or `null` deletes it); anything else fails with `Config Error: anthropic_api_key Must Be A String Or Null`.
 
 **Returns:** `void`
 
-**Errors:** `Config Error: ...` when the existing file cannot be read (it is left untouched), a malformed file cannot be moved aside, or the new file cannot be written. The message carries path and I/O context, never a value.
+**Errors:** `Config Error: ...` when the existing file cannot be read (it is left untouched), a malformed file cannot be moved aside, or the new file cannot be written. For `anthropic_api_key`, also when its store refuses the write, or the move of a copy left in `swarm-config.json` or `swarm-secrets.json` fails: `Config Error: OS Keychain Could Not Write The Secret: ...`, `Config Error: OS Keychain Could Not Delete The Secret: ...`, or `Config Error: Failed To <action> <path>: ...` for either file. The message carries path and I/O context, never a value.
 
 ---
 
@@ -1623,7 +1631,7 @@ A stamped envelope additionally carries `originWorker`/`causeSeq`:
 | `session_worker_added` | `{ sessionId, workerId }` -- emitted by [`session_add_worker`](#session_add_worker) only when membership actually changed | Yes |
 | `session_worker_removed` | `{ sessionId, workerId }` -- emitted by [`session_remove_worker`](#session_remove_worker); persisted so a backfilling client reconstructs the same membership a live listener observed | Yes |
 | `system_metrics`      | `{ cpuPercent, memoryMb, memoryTotalMb, workerCount, timestamp }` -- every 500 ms | No (ephemeral) |
-| `system_log`          | `{ level, message, target, timestamp }` -- backend notices such as the git startup probe | No (ephemeral) |
+| `system_log`          | `{ level, message, target, timestamp }` -- backend notices such as the git startup probe or a failed `sessions.json` save | No (ephemeral) |
 | `bus_message`         | `{ messageId, fromWorker, toWorker, topic, payload }` -- `originWorker` on the envelope is stamped from `fromWorker` | Yes       |
 | `worktree_created`    | `{ workerId, sessionId, repoRoot, worktreePath, branch, baseCommit }` -- its own `seq` is the range start for "what changed" queries | Yes |
 | `worktree_removed`    | `{ workerId, worktreePath, branch, disposition, headCommit, reason }` -- `disposition` is `"removed"`, `"preserved_dirty"`, or `"failed"` | Yes |
@@ -1637,7 +1645,7 @@ A stamped envelope additionally carries `originWorker`/`causeSeq`:
 | `agent_block`         | `{ workerId, turnId, blockIndex, kind, content }` -- durable counterpart to `agent_turn_delta`; replay reconstructs full turns from these rows, only the typing animation is lost | Yes |
 | `agent_tool_call`     | `{ workerId, turnId, toolUseId, name, input }`                   | Yes |
 | `agent_tool_result`   | `{ workerId, turnId, toolUseId, isError, content }` -- `toolUseId` correlates with the originating `agent_tool_call` | Yes |
-| `agent_permission_request` | `{ workerId, turnId, requestId, tool, input, suggestedDecision?, denialSubclass?, message? }` -- two shapes. **Pending** (no `suggestedDecision`): the provider is blocked until [`agent_permission_respond`](#agent_permission_respond) answers `requestId`. **Report** (`suggestedDecision: "deny"`, Claude Code only): a denial the provider already made, with `denialSubclass` one of `"mode"` / `"ungranted_write"` / `"redirection_guard"` (absent when unclassified) and `message` the provider's text; nothing is left to answer | Yes |
+| `agent_permission_request` | `{ workerId, turnId, requestId, tool, input, suggestedDecision?, denialSubclass?, message? }` -- two shapes. **Pending** (no `suggestedDecision`): the provider is blocked until [`agent_permission_respond`](#agent_permission_respond) answers `requestId`; `message` is the provider's dialog text when it has one (Claude Code) and absent otherwise (Codex); `denialSubclass` is absent. **Report** (`suggestedDecision: "deny"`, Claude Code only): a denial already made, with `denialSubclass` one of `"mode"` / `"ungranted_write"` / `"redirection_guard"` (absent when unclassified) and `message` the provider's text, or `Not Supported By The SWARM Host` when SWARM refused an ask that needs the CLI's own dialog; nothing is left to answer | Yes |
 | `agent_turn_settled`  | `{ workerId, turnId, status, error, costUsd, usage, durationMs, numTurns }` -- terminal receipt, exactly once per turn, synthesized on ungraceful child exit too; `status` is `"ok"` or `"error"` | Yes |
 | `agent_session_exited` | `{ workerId, exitCode, signal }`                                | Yes |
 
@@ -1669,7 +1677,7 @@ Some request/response flows use a dedicated terminal event (a "receipt") instead
 - **`agent_turn_settled`** -- exactly once per provider-agent turn, on success AND on ungraceful child exit (a caller mid-turn when the provider process is killed still gets a terminal event, with `costUsd` and `usage` honestly `null` rather than fabricated). A turn that cannot start (no live session, rejected) gets a synthesized one too.
 - **`ship_settled`** -- emitted exactly once per `shipId`, after the last `ship_progress` row, on both success and failure. `src/hooks/useShip.ts` awaits it from whichever of `git_stage_commit`, `git_push` or `ship_compare_url` is the chosen action's final step (`finalStep: true`, or the compare call). Its recorder subscribes (`onEvent`) *before* the first call that might emit it and starts the `SHIP_SETTLED_TIMEOUT_MS` wait only after that call resolves: event delivery and the IPC response are two independent transport paths with no ordering guarantee between them, so the subscription must already be in place when the event fires. Like `ship_progress`, the receipt is persistent, so a client whose rpc reply was lost (`isOutcomeUnknown`) learns the outcome from the replay after it reconnects. The flow stays `running` while it waits: a receipt settles or fails it; if no receipt arrives within `rpcDeadlineMs` of the final step's command (plus `SHIP_SETTLED_TIMEOUT_MS` after a lost call's terminal `ship_progress` row, or the 30 s of silence after an ok reply), the flow returns to `idle` and the panel reloads the preview.
 
-The frontend's `waitFor(predicate, timeoutMs?)` (in `src/lib/event-bus.ts`) is the general primitive for receipts: it resolves the first envelope matching `predicate`, or rejects on timeout (default 5000 ms).
+The frontend's `waitFor` (in `src/lib/event-bus.ts`) is the general primitive for receipts: `waitFor(type, predicate?, timeoutMs?)` resolves the first event of that `type` whose payload passed its schema (typed), and `waitFor(predicate, timeoutMs?)` resolves the first envelope matching `predicate` (raw, unvalidated payload); both reject on timeout (default 5000 ms).
 
 ### `events_since`
 
@@ -1734,7 +1742,7 @@ onEvent("bus_message", (e) => {
 });
 
 // A receipt: await a specific ship_settled instead of polling
-const settled = await waitFor((e) => e.type === "ship_settled");
+const settled = await waitFor("ship_settled");
 ```
 
 Typed handlers receive the payload parsed by the schema for its event type (`EVENT_PAYLOAD_SCHEMAS` in `src/lib/event-payloads.ts`); an envelope whose payload does not match is logged and not delivered to typed handlers.
@@ -1832,5 +1840,5 @@ Implemented and tested in Rust, but with no frontend caller in the shipped app (
 |-------|--------|
 | [`bus_send`](#bus_send), [`bus_list_channels`](#bus_list_channels) | Fully routed (`bus_message` reaches every client), but no UI surface invokes either. |
 | [`get_session`](#get_session), [`agent_shutdown`](#agent_shutdown) | Registry commands with no frontend caller: the app lists sessions with `list_sessions`, and `kill_worker` shuts a session's agent down. |
-| Provider ids `opencode`, `gemini`, `webview_anthropic` | Reserved wire names with no Rust adapter: `agent_spawn` and `agent_probe` refuse them. The webview chat path (`webview_anthropic`) lives in TypeScript and cannot implement the session trait. |
+| Provider ids `open_code`, `gemini`, `webview_anthropic` | Reserved wire names with no Rust adapter: `agent_spawn` and `agent_probe` refuse them with `Provider Not Supported By The Backend: <id>.` The webview chat path (`webview_anthropic`) lives in TypeScript and cannot implement the session trait. |
 | `WorkerState` `idle`, `worker_input` `source: "automation"` | Wire values the backend accepts but nothing produces today. |

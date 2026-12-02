@@ -48,7 +48,7 @@ targets    = [
 The repo is one virtual Cargo workspace: run `cargo` from the repository root, not from `src-tauri`.
 
 > [!WARNING]
-> On a Windows host with Smart App Control in enforce mode, freshly compiled build scripts and test binaries are blocked (`os error 4551`). `cargo fmt` still works; run `clippy` and `test` in WSL. See [`AGENTS.md`](../AGENTS.md#ways-to-hurt-yourself).
+> On Windows, an Application Control policy can block freshly compiled build scripts and test binaries (`os error 4551`). Smart App Control in enforce mode is one source; a hash policy can block them while Smart App Control's enforce flag reads 0. `cargo fmt` still works; if you see 4551, run `cargo check`, `clippy`, `test` and `build` in WSL. A `PATH` longer than 8191 characters breaks native test fixtures and `pnpm` scripts in other ways. See [`AGENTS.md`](../AGENTS.md#ways-to-hurt-yourself).
 
 ### First-Time Setup
 
@@ -405,14 +405,14 @@ Frontend tests run via Vitest, in two projects of `vitest.config.ts`. `unit` (`p
 
 Tests are **colocated**: `X.test.ts(x)` sits next to the `X.ts(x)` it covers, and a suite that covers one facet of a larger module takes a dotted suffix (`src/lib/tools.file-io.test.ts`, `src/lib/tools.spawn-worker.test.ts`). Import the module under test through its `#` alias like any other code. Vitest collects `src/**/*.test.{ts,tsx}` only, so the Playwright `e2e/*.spec.ts` suites are never picked up.
 
-| Location                          | Files | Focus                                                          |
-|-----------------------------------|-------|-----------------------------------------------------------------|
-| `src/boot.test.ts`, `src/App.test.tsx` | 2 | The entry point (zod runs jitless before the app module loads) and the root component's event-bus failure toast (a refused token's stays up) |
-| `src/components/**/*.test.{ts,tsx}` | 57  | UI primitives, the graph and causality surfaces, layout, logs, metrics charts, sessions, and the agent/ship surfaces |
-| `src/hooks/*.test.tsx`            | 15    | `useWorker`, `useElkLayout`, `useTerminal`, `useWebGPU`, `useSettingsBridge`, `useShip`, and the event-stream hooks |
-| `src/lib/*.test.{ts,tsx}`         | 58    | `anthropic`, `context-menu`, `event-bus`, `export`, `keybindings`, `lineage`, `models`, `settings-sync`, `time`, the `tools*` suites, `transport` (the `wsTransport` client), `webgpu`, `worker-spawn`, ... |
-| `src/pages/*.test.tsx`            | 4     | The pages with their own control surface (`Sessions`, `Settings`, `Tools`, `Workers`) |
-| `src/store/*.test.ts`             | 12    | The Zustand stores and persisted settings |
+| Location | Focus |
+|----------|-------|
+| `src/boot.test.ts`, `src/App.test.tsx` | The entry point (zod runs jitless before the app module loads) and the root component's event-bus failure toast (a refused token's stays up) |
+| `src/components/**/*.test.{ts,tsx}` | UI primitives, the graph and causality surfaces, layout, logs, metrics charts, sessions, and the agent/ship surfaces |
+| `src/hooks/*.test.tsx` | `useWorker`, `useElkLayout`, `useTerminal`, `useWebGPU`, `useSettingsBridge`, `useShip`, and the event-stream hooks |
+| `src/lib/*.test.{ts,tsx}` | `anthropic`, `context-menu`, `event-bus`, `export`, `keybindings`, `lineage`, `models`, `settings-sync`, `time`, the `tools*` suites, `transport` (the `wsTransport` client), `webgpu`, `worker-spawn`, ... |
+| `src/pages/*.test.tsx` | The pages with their own control surface (`Sessions`, `Settings`, `Tools`, `Workers`) |
+| `src/store/*.test.ts` | The Zustand stores and persisted settings |
 
 Tauri IPC is mocked globally in `src/test/setup.ts`: `vi.mock` stubs `@tauri-apps/api/core` (`invoke`, `isTauri`) and `@tauri-apps/api/event` (`listen`), plus the `dialog`, `fs` and `opener` plugins, `#lib/lazy-store` (its three handles as empty stores; `src/lib/lazy-store.test.ts` tests the real module) and `sonner`, each with only the members production code imports (for `fs`: `readDir`, `readTextFile`, `stat`, `writeTextFile`); a test that needs another member mocks it itself. Individual tests override the default rejected/no-op behavior with `vi.mocked(invoke).mockResolvedValueOnce(...)` as needed. `src/test/dom-polyfills.ts` fills the jsdom gaps.
 

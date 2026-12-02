@@ -21,8 +21,8 @@
 | JS frame budget | < 5ms | React Compiler auto-memoization, `content-visibility` and windowed lists |
 | GPU frame latency | 2-8 ms | The adaptive particle count (min 2,000, max 10,000 = `PARTICLE_CAPACITY`) shrinks above 8 ms and grows below 2 ms, measured by `ParticleBackground` |
 | Cold start | < 1.5s | Lazy page loading, deferred WebGPU initialization, polyfills fetched only where the engine lacks them |
-| Memory (idle) | < 150 MB | Bounded log store (10k entries), bounded event and turn queues |
-| IPC latency | < 2ms | One shared command registry, JSON arguments, no per-command wrapper |
+| Memory (idle) | < 150 MB | Bounded log store (the Log Retention setting, 10k entries by default), bounded event and turn queues |
+| IPC latency | < 2ms | One shared command registry; on the desktop each of its commands is a thin forwarder that passes the JSON arguments to `Registry::dispatch` and returns its value untouched |
 
 ---
 
@@ -116,7 +116,7 @@ TMPDIR=/path/on/the/disk/under/test \
 
 ### Memory
 
-- **Log store:** Bounded at 10,000 entries (`MAX_ENTRIES` in `src/store/logs.ts`), oldest entries evicted on overflow
+- **Log store:** Capped at `maxEntries` (`src/store/logs.ts`), which follows the Log Retention setting (`logMaxEntries` in `src/store/ui.ts`: 10,000 by default, clamped to 100-100,000); the oldest entries are dropped on overflow
 - **Metrics loop:** 500ms interval, missed ticks delayed rather than caught up, one shared `sysinfo::System` reused across ticks for accurate CPU deltas
 - **Agent turn queue:** At most 256 turns wait for dispatch (`AGENT_TURN_QUEUE_CAPACITY`); `enqueue` beyond that fails with `QueueFull` instead of growing. Dispatch order is priority, then FIFO, and a follow-up for a busy worker waits without counting against the concurrency cap
 - **Worker output:** PTY output is read in 8 KiB chunks and emitted straight onto the ordered event stream; piped workers read 4 KiB chunks, frame them into lines on the reader thread and send the lines through a 4096-slot channel that applies backpressure
@@ -166,7 +166,7 @@ The count starts at the 10,000 capacity. The averaged latency is exposed via `gp
 
 ### Vite + Rolldown
 
-The frontend builds with Vite 8.4.1 using the Rolldown bundler. The React Compiler runs inside `@vitejs/plugin-react` (`react({ compiler: true })`) as the Oxc port, `oxc-transform-react`: its native binding, or its WASI binding where the native one cannot load (Windows Smart App Control). No Babel is involved:
+The frontend builds with Vite 8.4.1 using the Rolldown bundler. The React Compiler runs inside `@vitejs/plugin-react` (`react({ compiler: true })`) as the Oxc port, `oxc-transform-react`: its native binding, or its WASI binding where the native one cannot load (on Windows, an Application Control policy such as Smart App Control). No Babel is involved:
 
 ```ts
 build: {
@@ -175,7 +175,7 @@ build: {
   modulePreload: { polyfill: false },
   rolldownOptions: {
     output: {
-      codeSplitting: { groups: [ /* ... */ ] },  // manualChunks is gone in Vite 8/Rolldown
+      codeSplitting: { groups: [ /* ... */ ] },  // the vendor chunks
     },
   },
 }
@@ -187,7 +187,7 @@ Minification is Vite's default (Oxc). `pnpm build` writes `dist/` for the deskto
 
 ### Chunk Splitting (`codeSplitting`)
 
-`manualChunks` was removed in Vite 8/Rolldown; vendor code is split into dedicated chunks via `rolldownOptions.output.codeSplitting.groups` to maximize caching:
+Vendor code is split into dedicated chunks by `rolldownOptions.output.codeSplitting.groups` to maximize caching (Rolldown keeps `manualChunks` only as a deprecated, function-only alias that it ignores when `codeSplitting` is set):
 
 | Chunk | Contents |
 |-------|----------|
