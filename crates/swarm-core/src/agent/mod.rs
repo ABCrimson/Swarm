@@ -397,9 +397,12 @@ mod tests {
         assert_eq!(stderr_snippet(&tail), "Stderr: [Truncated]");
     }
 
-    /// A child that writes its stderr in two parts 50 ms apart: the
+    /// A child that writes its stderr in two parts 300 ms apart: the
     /// snippet taken once the first part is in the tail still waits for
-    /// the second, which here is the line that explains the failure.
+    /// the second, which here is the line that explains the failure, and
+    /// it waited for the end of stream, not merely for the second part.
+    /// The gap is wide enough that a test thread slowed by load still takes
+    /// the snippet while only the first part is in.
     #[tokio::test]
     async fn test_drained_stderr_snippet_waits_for_the_end_of_stderr() {
         let (program, args) = if cfg!(windows) {
@@ -410,7 +413,7 @@ mod tests {
                     "-NonInteractive".to_owned(),
                     "-Command".to_owned(),
                     "[Console]::Error.WriteLine('fatal: request failed'); \
-                     Start-Sleep -Milliseconds 50; \
+                     Start-Sleep -Milliseconds 300; \
                      [Console]::Error.WriteLine('caused by: token expired')"
                         .to_owned(),
                 ],
@@ -420,7 +423,7 @@ mod tests {
                 "/bin/sh",
                 vec![
                     "-c".to_owned(),
-                    "echo 'fatal: request failed' 1>&2; sleep 0.05; \
+                    "echo 'fatal: request failed' 1>&2; sleep 0.3; \
                      echo 'caused by: token expired' 1>&2"
                         .to_owned(),
                 ],
@@ -445,6 +448,12 @@ mod tests {
             snippet.starts_with("Stderr: fatal: request failed")
                 && snippet.ends_with("caused by: token expired"),
             "{snippet:?}"
+        );
+        // `timeout` polls the wait once before its deadline, so a reader
+        // that already ended passes a zero limit.
+        assert!(
+            tail.ended_within(Duration::ZERO).await,
+            "the snippet was taken before the stderr reader reached end of stream"
         );
         let mut child = handle.child;
         tokio::task::spawn_blocking(move || child.wait())
