@@ -3,9 +3,11 @@
 // writing a second copy. Two forms share one escaper: `escapeForDisplay` for
 // free text and `escapePathForDisplay` for a value the call site knows is a
 // path. `escapeInvisibleInCode` spells the same invisible characters the same
-// way in text shown as code, keeping its line structure and its backslashes.
-// All three keep raw the few invisible characters that are part of what real
-// text says (`keptInvisibles`) and spell out every other one.
+// way in text shown as code, keeping its line structure and its backslashes;
+// `spellInvisibleInCode` returns that text with the runs that are spellings,
+// and `spellInvisibleInRow` the one-line form a log row shows, so a view can
+// mark them. All of them keep raw the few invisible characters that are part
+// of what real text says (`keptInvisibles`) and spell out every other one.
 
 /** Control, format, line/paragraph separator and default-ignorable characters (bidi, zero-width, tag, variation selector) that must never reach the screen raw, except where `keptInvisibles` keeps one. */
 const INVISIBLE_CLASS = String.raw`[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]`;
@@ -15,8 +17,11 @@ const INVISIBLE = new RegExp(INVISIBLE_CLASS, "u");
 /** A backslash or an invisible character: what `escapeForDisplay` and `escapePathForDisplay` may change. */
 const NEEDS_ESCAPE = new RegExp(String.raw`\\|${INVISIBLE_CLASS}`, "u");
 
-/** What `escapeInvisibleInCode` replaces: a lone carriage return, or any invisible character except tab, newline and carriage return. */
+/** What `spellInvisibleInCode` replaces: a lone carriage return, or any invisible character except tab, newline and carriage return. */
 const INVISIBLE_IN_CODE = new RegExp(String.raw`\r(?!\n)|(?![\t\n\r])${INVISIBLE_CLASS}`, "gu");
+
+/** What `spellInvisibleInRow` replaces: every invisible character, newline, carriage return and tab included. */
+const INVISIBLE_IN_ROW = new RegExp(INVISIBLE_CLASS, "gu");
 
 /** What follows a backslash when it begins a `\uXXXX` or `\u{X…}` escape. */
 const UNICODE_ESCAPE_TAIL = /^u(?:\{|[0-9A-Fa-f]{4})/;
@@ -246,11 +251,61 @@ export function escapePathForDisplay(value: string): string {
  * Algorithm. It keeps the same joiners, emoji variation selectors and tag
  * characters raw as `escapeForDisplay` does. One native pass over the string
  * (a code-point regex replace); text with nothing to escape comes back
- * unchanged.
+ * unchanged. It is `spellInvisibleInCode(value).text`, for text that stays a
+ * string (an aria-label, a title, a toast).
  */
 export function escapeInvisibleInCode(value: string): string {
+  return spellInvisibleInCode(value).text;
+}
+
+/** One spelled character in a `SpelledText`: the code units `[start, end)` of `text` that spell `codePoint`. */
+export interface SpelledRun {
+  readonly start: number;
+  readonly end: number;
+  readonly codePoint: number;
+}
+
+/** Escaped text and, in order, the runs in it that spell an invisible character (`#components/ui/CodeText` marks them). */
+export interface SpelledText {
+  readonly text: string;
+  readonly runs: readonly SpelledRun[];
+}
+
+/** `value` with every `pattern` match that `keptInvisibles` does not keep spelled, and the runs those spellings fill. */
+function spellWith(value: string, pattern: RegExp): SpelledText {
   const kept = keptInvisibles(value);
-  return value.replace(INVISIBLE_IN_CODE, (char, offset: number) =>
-    kept.has(offset) ? char : (invisibleEscape(char) ?? char),
-  );
+  const runs: SpelledRun[] = [];
+  // How much longer the spelled text is than the input so far.
+  let grown = 0;
+  const text = value.replace(pattern, (char, offset: number) => {
+    const spelled = kept.has(offset) ? undefined : invisibleEscape(char);
+    if (spelled === undefined) return char;
+    const start = offset + grown;
+    runs.push({ start, end: start + spelled.length, codePoint: char.codePointAt(0) ?? 0 });
+    grown += spelled.length - char.length;
+    return spelled;
+  });
+  return { text, runs };
+}
+
+/**
+ * `escapeInvisibleInCode`'s text plus the `[start, end)` of every spelled run
+ * in it, for a code view that marks each run. A run is only ever a spelled
+ * character: a CRLF, the joiners, emoji variation selectors and tag
+ * characters `escapeInvisibleInCode` keeps raw, and a literal backslash-u
+ * written in the source are never runs.
+ */
+export function spellInvisibleInCode(value: string): SpelledText {
+  return spellWith(value, INVISIBLE_IN_CODE);
+}
+
+/**
+ * The log row form of `spellInvisibleInCode`: a row is one line, so newline,
+ * carriage return and tab are spelled `\n`, `\r`, `\t` and marked too (both
+ * halves of a CRLF). Backslashes are never doubled, so a run, not the text,
+ * tells a spelled character from the same characters typed. On text without
+ * a backslash the text equals `escapeForDisplay`'s.
+ */
+export function spellInvisibleInRow(value: string): SpelledText {
+  return spellWith(value, INVISIBLE_IN_ROW);
 }

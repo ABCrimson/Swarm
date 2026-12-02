@@ -423,7 +423,9 @@ function expectRunsSpellTheirCharacters({ text, runs }: SpelledText): void {
   let previousEnd = 0;
   for (const run of runs) {
     expect(run.start).toBeGreaterThanOrEqual(previousEnd);
-    expect(text.slice(run.start, run.end)).toBe(escapeForDisplay(String.fromCodePoint(run.codePoint)));
+    expect(text.slice(run.start, run.end)).toBe(
+      escapeForDisplay(String.fromCodePoint(run.codePoint)),
+    );
     previousEnd = run.end;
   }
 }
