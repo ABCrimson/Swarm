@@ -135,6 +135,47 @@ describe("AIMessageStream", () => {
     expect(inline[MAX_MARKED_RUNS / 2]?.querySelector("[data-escape]")).toBeNull();
   });
 
+  it("gives each code-block line its own MAX_MARKED_RUNS budget", () => {
+    const line = RLO.repeat(MAX_MARKED_RUNS + 1);
+    const { container } = render(
+      <AIMessageStream content={`\`\`\`\n${line}\n${line}\n\`\`\``} isStreaming={false} />,
+    );
+    const lines = [...container.querySelectorAll("pre code > span")];
+
+    expect(container.querySelectorAll("pre code [data-escape]")).toHaveLength(2 * MAX_MARKED_RUNS);
+    expect(lines.map((span) => span.querySelectorAll("[data-escape]").length)).toEqual([
+      MAX_MARKED_RUNS,
+      MAX_MARKED_RUNS,
+    ]);
+    const spelledLine = SPELLED_RLO.repeat(MAX_MARKED_RUNS + 1);
+    expect(container.querySelector("pre code")?.textContent).toBe(
+      `${spelledLine}\n${spelledLine}\n`,
+    );
+  });
+
+  it("draws a run past the cap that the code tokenizer split as its spelled text, unmarked", () => {
+    const { container } = render(
+      <AIMessageStream
+        content={`\`\`\`\n${RLO.repeat(MAX_MARKED_RUNS + 1)}\n\`\`\``}
+        isStreaming={false}
+      />,
+    );
+    const lineSpan = container.querySelector("pre code > span");
+    const nodes = [...(lineSpan?.childNodes ?? [])];
+    const lastMark = nodes.findLastIndex(
+      (node) => node instanceof HTMLElement && node.hasAttribute("data-escape"),
+    );
+    // After the last mark: the backslash and `u202E` as the tokenizer cut them, then the newline.
+    const after = nodes.slice(lastMark + 1);
+
+    expect(lastMark).toBe(MAX_MARKED_RUNS - 1);
+    expect(after.map((node) => [node.nodeType, node.textContent])).toEqual([
+      [Node.TEXT_NODE, BACKSLASH],
+      [Node.TEXT_NODE, "u202E"],
+      [Node.TEXT_NODE, "\n"],
+    ]);
+  });
+
   it("spells invisible characters in prose, inline code, a code block and its language label", () => {
     const content =
       'Run \u202Eit\u200B `rm\u2066 -rf` now\n```sh\u202E\nexport A="x\u202E\u2066y"\r\ndone\r\n```\nend \u2764\uFE0F';

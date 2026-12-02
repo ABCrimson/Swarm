@@ -79,6 +79,22 @@ describe("CodeText", () => {
     expect(container.textContent).toBe(`return "${SPELLED_RLO}";`);
   });
 
+  it("counts the runs of one paint across its lines, not per line", () => {
+    const spelled = spellInvisibleInCode(`${RLO}\n`.repeat(MAX_MARKED_RUNS + 1));
+    const { container } = render(
+      <pre>
+        <CodeText text={spelled} />
+      </pre>,
+    );
+
+    expect(escapes(container)).toHaveLength(MAX_MARKED_RUNS);
+    expect(container.firstElementChild?.textContent).toBe(
+      `${SPELLED_RLO}\n`.repeat(MAX_MARKED_RUNS + 1),
+    );
+    // The last line's run is spelled, unmarked.
+    expect(container.firstElementChild?.lastChild?.textContent).toBe(`\n${SPELLED_RLO}\n`);
+  });
+
   it("leaves a kept joiner raw and unmarked", () => {
     const family = char(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467);
     const { container } = render(
