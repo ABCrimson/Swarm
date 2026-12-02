@@ -24,9 +24,9 @@ interface FileViewerProps {
  * included; the tokenizer is lossless, and the viewer still falls back to
  * plain text if its tokens ever failed to reproduce the text.
  *
- * A notice takes the contents' place for a file that cannot be shown
- * (`Notice`: an alert for a failed read, a status for a binary or
- * too-large file).
+ * A notice takes the contents' place for a file that cannot be shown: an
+ * alert for a failed read, a status for a binary or too-large file
+ * (`NoticeRegion`).
  *
  * The header (`escapeForDisplay`, `escapePathForDisplay` on its tooltip),
  * a read error (`escapeForDisplay`) and the contents
@@ -47,6 +47,7 @@ interface FileViewerProps {
  */
 export function FileViewer({ selection, pending = false }: FileViewerProps): React.ReactElement {
   const preview = use(selection.preview);
+  const notice = noticeFor(preview);
 
   return (
     <div
@@ -60,56 +61,73 @@ export function FileViewer({ selection, pending = false }: FileViewerProps): Rea
       >
         {escapeForDisplay(basename(selection.path))}
       </p>
-      <PreviewBody path={selection.path} preview={preview} />
+      <NoticeRegion role="status" notice={notice} path={selection.path} />
+      <NoticeRegion role="alert" notice={notice} path={selection.path} />
+      {preview.kind === "text" && (
+        <TextView
+          name={basename(selection.path)}
+          text={preview.text}
+          highlight={isJsonPath(selection.path)}
+        />
+      )}
     </div>
   );
 }
 
-function PreviewBody({
-  path,
-  preview,
-}: {
-  readonly path: string;
-  readonly preview: FilePreview;
-}): React.ReactElement {
+/** What the viewer shows in place of a file's contents, and the live region that carries it. */
+interface Notice {
+  readonly role: "status" | "alert";
+  readonly text: string;
+}
+
+/** The notice for a file that cannot be shown: an `alert` for a read that failed, a `status` for a binary or too-large file; `null` for text. */
+function noticeFor(preview: FilePreview): Notice | null {
   switch (preview.kind) {
     case "error":
-      return (
-        <Notice tone="error">Could Not Read This File: {escapeForDisplay(preview.message)}</Notice>
-      );
+      return {
+        role: "alert",
+        text: `Could Not Read This File: ${escapeForDisplay(preview.message)}`,
+      };
     case "binary":
-      return <Notice>Binary File — Not Shown</Notice>;
+      return { role: "status", text: "Binary File — Not Shown" };
     case "too-large":
-      return (
-        <Notice>
-          File Too Large To Preview ({formatBytes(preview.bytes)}; The Limit Is{" "}
-          {formatBytes(MAX_PREVIEW_BYTES)})
-        </Notice>
-      );
+      return {
+        role: "status",
+        text: `File Too Large To Preview (${formatBytes(preview.bytes)}; The Limit Is ${formatBytes(MAX_PREVIEW_BYTES)})`,
+      };
     case "text":
-      return <TextView name={basename(path)} text={preview.text} highlight={isJsonPath(path)} />;
+      return null;
   }
 }
 
 /**
- * What the viewer shows in place of the contents, as a live region like the
- * file tree's notices: an `alert` for a read that failed, a `status` for a
- * file that is not shown (binary, too large).
+ * A live region, like the file tree's notices, that stays mounted while the
+ * viewer does: empty, with no height, while contents show, and holding the
+ * notice of its role otherwise. A screen reader tracks a region that already
+ * exists and may say nothing for one inserted with its text already in it,
+ * so a new selection replaces the notice node inside the region (keyed by the
+ * file's path) rather than the region, and that addition is a change even
+ * when a second binary or too-large file has the same text. The viewer, and
+ * so the region, mounts with the first file it shows; the workspace panel
+ * swaps every later selection in place.
  */
-function Notice({
-  children,
-  tone = "info",
+function NoticeRegion({
+  role,
+  notice,
+  path,
 }: {
-  readonly children: React.ReactNode;
-  readonly tone?: "info" | "error";
+  readonly role: Notice["role"];
+  readonly notice: Notice | null;
+  readonly path: string;
 }): React.ReactElement {
   return (
-    <p
-      role={tone === "error" ? "alert" : "status"}
-      className={`p-4 text-md ${tone === "error" ? "text-rose" : "text-fg-muted"}`}
-    >
-      {children}
-    </p>
+    <div role={role}>
+      {notice?.role === role && (
+        <p key={path} className={`p-4 text-md ${role === "alert" ? "text-rose" : "text-fg-muted"}`}>
+          {notice.text}
+        </p>
+      )}
+    </div>
   );
 }
 
