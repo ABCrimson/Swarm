@@ -3,14 +3,17 @@
 // cannot lay out is measured here, in each engine. The real panel and the
 // real useShip run against a mocked IPC: a preflight with a dozen files, so
 // the preview sits above the notice and pushes it below the panel's fold,
-// then a commit that fails with a typed ShipError.
+// then a commit that fails with a typed ShipError. One case stubs useShip to
+// change a shown failure's output in place.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { ShipPanel } from "#components/ship/ShipPanel";
+import { useShip } from "#hooks/useShip";
 import { ShipCommandError } from "#lib/tauri";
 import type { CommitOutcome, ShipContext, ShipError, ShipPreflight } from "#store/types";
 
@@ -29,6 +32,11 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
 
 // No daemon: no ship_progress rows and no receipt ever arrive.
 vi.mock(import("#lib/event-bus"), () => ({ onEvent: () => () => {} }));
+
+// The real hook throughout; one case stubs it to change the output in place.
+vi.mock(import("#hooks/useShip"), { spy: true });
+
+vi.mock(import("sonner"), { spy: true });
 
 const WORKER = "aaaaaaaa-1111-4222-8333-444444444444";
 
@@ -61,12 +69,24 @@ function hookFailed(output: string): ShipError {
   };
 }
 
+/** Forty lines of a hook's report: more than Git Output's 15rem shows. */
+const LONG_OUTPUT = Array.from(
+  { length: 40 },
+  (_, i) => `src/lib/ship-flow.ts:${i + 1}:7\tnoUnusedVariables`,
+).join("\n");
+
+/** One 2000-character line: it wraps past 15rem at 420 px and fits at 1200 px. */
+const WIDE_OUTPUT = "x".repeat(2000);
+
 let root: Root | undefined;
 let host: HTMLElement | undefined;
 let outside: HTMLButtonElement | undefined;
 
-/** The panel in a 420 x 520 box below a button outside it, the way the Ship tab sits in the workspace. */
-function mount(): void {
+/**
+ * The panel in a 420 x 520 box below a button outside it, the way the Ship
+ * tab sits in the workspace; `lineHeight`, when given, is the box's.
+ */
+function mount(lineHeight?: string): void {
   outside = document.createElement("button");
   outside.type = "button";
   outside.textContent = "Outside";
@@ -74,6 +94,7 @@ function mount(): void {
   host = document.createElement("div");
   host.style.width = "420px";
   host.style.height = "520px";
+  if (lineHeight !== undefined) host.style.lineHeight = lineHeight;
   document.body.append(host);
   root = createRoot(host);
   const mounted = root;
@@ -115,6 +136,20 @@ async function settle(): Promise<void> {
   }
 }
 
+/** Renders the panel again, so a stubbed useShip's new return value reaches the mounted notice. */
+function rerender(): void {
+  const mounted = root;
+  if (mounted === undefined) throw new Error("the panel is not mounted");
+  flushSync(() => {
+    mounted.render(<ShipPanel workerId={WORKER} />);
+  });
+}
+
+/** The mounted Git Output block's `tabindex` attribute (`null` when it is not a tab stop). */
+function gitOutputTabIndex(): string | null {
+  return page.getByRole("region", { name: "Git Output" }).element().getAttribute("tabindex");
+}
+
 /** Whether `notice` lies wholly inside the panel's box (half a pixel of rounding either way). */
 function insidePanel(notice: HTMLElement): boolean {
   const box = notice.getBoundingClientRect();
@@ -122,7 +157,9 @@ function insidePanel(notice: HTMLElement): boolean {
   return box.top >= frame.top - 0.5 && box.bottom <= frame.bottom + 0.5;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  // Git Output's geometry is JetBrains Mono's: 2ch is 13.2 px at 11 px.
+  await document.fonts.load('11px "JetBrains Mono Variable"', "Probe");
   ipc.preflight.mockResolvedValue(PREFLIGHT);
   ipc.context.mockImplementation(async (workerId) => ({
     workerId,
@@ -168,5 +205,150 @@ describe("ShipPanel failure notice (real browser)", () => {
     expect(insidePanel(notice)).toBe(true);
     expect(document.scrollingElement?.scrollTop).toBe(0);
     expect(host?.scrollTop).toBe(0);
+  });
+});
+
+describe("ShipPanel Git Output (real browser)", () => {
+  // S2a: the block is a tab stop only while it scrolls.
+  it("skips a short Git Output on Tab: the first Tab from the notice reaches Refresh Preflight", async () => {
+    const notice = await failCommit(hookFailed("pre-commit: lint failed"));
+    await expect.element(notice).toHaveFocus();
+    await settle();
+
+    await userEvent.keyboard("{Tab}");
+
+    await expect
+      .element(page.getByRole("button", { name: "Refresh Preflight", exact: true }))
+      .toHaveFocus();
+  });
+
+  it("stops on an overflowing Git Output, and drops the stop once the output fits", async () => {
+    const actual = await vi.importActual<typeof import("#hooks/useShip")>("#hooks/useShip");
+    let shown = hookFailed(LONG_OUTPUT);
+    using _ = vi.mocked(useShip).mockImplementation((workerId) => ({
+      ...actual.useShip(workerId),
+      state: "failed",
+      preflight: null,
+      error: shown,
+    }));
+    mount();
+    const notice = page.getByRole("alert");
+    const region = page.getByRole("region", { name: "Git Output" });
+    await expect.element(notice).toHaveFocus();
+    await expect.poll(gitOutputTabIndex).toBe("0");
+
+    await userEvent.keyboard("{Tab}");
+
+    await expect.element(region).toHaveFocus();
+
+    // The output shrinks in place: the same block, now short.
+    shown = hookFailed("pre-commit: lint failed");
+    rerender();
+    await expect.poll(gitOutputTabIndex).toBeNull();
+
+    // One long line wraps past 15rem in the 420 px panel, and fits at 1200 px.
+    shown = hookFailed(WIDE_OUTPUT);
+    rerender();
+    await expect.poll(gitOutputTabIndex).toBe("0");
+    if (host !== undefined) host.style.width = "1200px";
+    await expect.poll(gitOutputTabIndex).toBeNull();
+  });
+
+  // The block itself does not resize when text that already reaches its cap
+  // grows past it (Chromium's headless scrollbar takes no width), so only the
+  // observer on the `<pre>` sees the change. A 16.3 px line height on the host
+  // makes fourteen lines end just past the cap without overflowing it.
+  it("stops on Git Output when new text overflows a block already at its 15rem cap", async () => {
+    const actual = await vi.importActual<typeof import("#hooks/useShip")>("#hooks/useShip");
+    const lines = (count: number): ShipError =>
+      hookFailed(Array.from({ length: count }, (_, i) => `line ${i + 1}`).join("\n"));
+    let shown = lines(14);
+    using _ = vi.mocked(useShip).mockImplementation((workerId) => ({
+      ...actual.useShip(workerId),
+      state: "failed",
+      preflight: null,
+      error: shown,
+    }));
+    mount("16.3px");
+    const region = page.getByRole("region", { name: "Git Output" }).element();
+    await settle();
+    expect(region.getBoundingClientRect().height).toBe(240);
+    expect(region.scrollHeight).toBe(region.clientHeight);
+    expect(gitOutputTabIndex()).toBeNull();
+
+    shown = lines(15);
+    rerender();
+
+    await expect.poll(gitOutputTabIndex).toBe("0");
+    expect(region.getBoundingClientRect().height).toBe(240);
+  });
+
+  // S2b: the name swaps with the visible label; the hidden one is not part of it.
+  it("copies the output byte for byte and is named Copied after the click", async () => {
+    const rlo = String.fromCodePoint(0x202e);
+    const output = `C:\\Users\\dev\\acme\tline 1\r\n${rlo}txt.exe -> done`;
+    await failCommit(hookFailed(output));
+    // Stubbed: the headless engines on a developer's machine reach the shared
+    // OS clipboard, which a test must neither overwrite nor read back.
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const copy = page.getByRole("button", { name: "Copy Git Output", exact: true });
+    await expect.element(copy).toBeVisible();
+
+    await userEvent.click(copy);
+
+    await expect.element(page.getByRole("button", { name: "Copied", exact: true })).toBeVisible();
+    expect(page.getByRole("button", { name: "Copy Git Output", exact: true }).query()).toBeNull();
+    expect(write).toHaveBeenCalledExactlyOnceWith(output);
+  });
+
+  it("raises an error toast when the clipboard refuses the write", async () => {
+    await failCommit(hookFailed("pre-commit: lint failed"));
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(
+      new DOMException("Write permission denied.", "NotAllowedError"),
+    );
+
+    await userEvent.click(page.getByRole("button", { name: "Copy Git Output", exact: true }));
+
+    await expect
+      .poll(() => vi.mocked(toast.error).mock.calls)
+      .toEqual([["Could Not Copy The Git Output — Select It In The Notice And Copy It."]]);
+    await expect
+      .element(page.getByRole("button", { name: "Copy Git Output", exact: true }))
+      .toBeVisible();
+  });
+
+  // S2c: a long line wraps; its continuations step in 2ch (13.2 px at 11 px),
+  // measured from the line boxes (WebKit serializes the computed text-indent
+  // as "19.200001px", so the string is never compared), and the block never
+  // scrolls sideways.
+  it("wraps a 226-character line with a 2ch hanging indent and no sideways scroll", async () => {
+    const line =
+      "remote: error: GH006: Protected branch update failed for refs/heads/swarm/agent-7f3c2a91 — required status check ci / CI OK is expected; see https://github.com/acme/orchestrator/settings/branch_protection_rules/41 for details.";
+    expect(line).toHaveLength(226);
+    const notice = await failCommit(hookFailed(line));
+    const region = page.getByRole("region", { name: "Git Output" }).element();
+    const pre = notice.querySelector("pre");
+    if (pre === null) throw new Error("no Git Output text");
+    await settle();
+
+    expect(region.scrollWidth).toBe(region.clientWidth);
+    // Each line box's left edge: an engine may add a zero-width rect at a
+    // wrap, so those are skipped, the rest are grouped by line and each line
+    // takes its leftmost.
+    const range = document.createRange();
+    range.selectNodeContents(pre);
+    const starts = new Map<number, number>();
+    for (const rect of range.getClientRects()) {
+      if (rect.width === 0) continue;
+      const top = Math.round(rect.top);
+      starts.set(top, Math.min(starts.get(top) ?? rect.left, rect.left));
+    }
+    const lefts = [...starts.entries()].sort(([a], [b]) => a - b).map(([, left]) => left);
+    expect(lefts.length).toBeGreaterThan(1);
+    const left = pre.getBoundingClientRect().left;
+    expect(Math.abs((lefts[0] ?? Number.NaN) - left)).toBeLessThanOrEqual(0.5);
+    for (const continuation of lefts.slice(1)) {
+      expect(Math.abs(continuation - left - 13.2)).toBeLessThanOrEqual(0.5);
+    }
   });
 });
