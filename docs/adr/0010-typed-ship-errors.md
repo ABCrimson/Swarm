@@ -17,10 +17,12 @@ reject with `ShipError { kind, message, remedy, output }`, serialised as an obje
 closed list (`workerNotFound`, `noWorktree`, `primaryCheckout`, `invalidBranch`, `noRemote`,
 `nonGitHubHost`, `nothingToCommit`, `identityMissing`, `hookFailed`, `pushRejected`, `authExpired`,
 `timeout`, `unknown`); `ShipRemedy` is `fetchAndRebase`, `reAuthenticate` or `configureIdentity`.
-`message` is one Title Case sentence saying what happened and what to do, and never carries git's
-text; `output` carries git's or a hook's own text (redacted), the failed call's own error text, or the
-paths a refusal names, and is an explicit `null` when there is none (a row persisted without the key
-reads as `null`). A lower-level `AppError` bridges in through `From<AppError> for ShipError`, which
+`message` is a Title Case lead saying what happened and, when no remedy follows, what to do, in
+one sentence (two in `ship_compare_url`'s leads for an unreadable or non-GitHub `origin`, whose
+second says the push is unaffected), and never carries git's text; `output` carries git's or a
+hook's own text (redacted), the failed call's own error text, or the paths a refusal names, and is
+an explicit `null` when there is none (a row persisted without the key reads as `null`).
+A lower-level `AppError` bridges in through `From<AppError> for ShipError`, which
 classifies an `AppError::GitTimeout` as `timeout` and every other variant as `unknown` with the error's
 own text as `output`, so the divergence stays inside the ship module.
 

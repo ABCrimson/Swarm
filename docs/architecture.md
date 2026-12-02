@@ -358,8 +358,9 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
   runs from the worker's last shipped seq, or its `worktree_created` row, to the log's current maximum.
   `last_shipped_*` live in memory only.
 - **Errors** are `ShipError { kind, message, remedy, output }` objects ([ADR-0010](adr/0010-typed-ship-errors.md));
-  remedies are `fetchAndRebase`, `reAuthenticate`, `configureIdentity`. `message` is one Title Case
-  sentence that never quotes git; git's or a hook's own text (redacted), or the paths a refusal names,
+  remedies are `fetchAndRebase`, `reAuthenticate`, `configureIdentity`. `message` is a Title Case lead
+  (one sentence; two in `ship_compare_url`'s leads for an unreadable or non-GitHub `origin`) that
+  never quotes git; git's or a hook's own text (redacted), or the paths a refusal names,
   travels in `output`, an explicit `null` when there is none. A failed step's `ship_progress` detail is
   the lead.
 

@@ -16,8 +16,10 @@ use crate::error::AppError;
 pub struct ShipError {
     /// What failed.
     pub kind: ShipErrorKind,
-    /// One Title Case sentence: what happened and, when no remedy
-    /// follows, what to do. Never carries git's text.
+    /// The Title Case lead: what happened and, when no remedy follows,
+    /// what to do, in one sentence (two in the `ship_compare_url` leads
+    /// for an unreadable or non-GitHub `origin`, whose second says the
+    /// push is unaffected). Never carries git's text.
     pub message: String,
     /// The suggested next action, when there is one.
     pub remedy: Option<ShipRemedy>,
