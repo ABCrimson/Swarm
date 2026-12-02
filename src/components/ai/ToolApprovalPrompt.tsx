@@ -61,7 +61,13 @@ const ARMING_DELAY_MS = 500;
  * visible: the click that brings an unfocused window forward lands on
  * whatever is under the pointer, so browser permission prompts restart their
  * delay on focus too. Focus moving inside the page is not a window focus
- * event, and a document going hidden leaves the call as it is.
+ * event, and a document going hidden leaves the call as it is. It runs too
+ * when any `<dialog>` fires `cancel` or `close`: a call that arrives under a
+ * modal dialog arms behind its backdrop, and the press that dismisses the
+ * dialog (a backdrop click, Escape) would otherwise reach a button nobody
+ * could read. `cancel` comes before the second click of a double click on
+ * the backdrop; `close` is a queued task, so a press in the few milliseconds
+ * after a dialog's own button closes it is not covered.
  */
 function useArmed(): boolean {
   const [armed, setArmed] = useState(false);
@@ -87,9 +93,14 @@ function useArmed(): boolean {
     restart();
     window.addEventListener("focus", restart);
     document.addEventListener("visibilitychange", onVisibility);
+    // A dialog's cancel and close do not bubble, so they are captured.
+    document.addEventListener("cancel", restart, true);
+    document.addEventListener("close", restart, true);
     return () => {
       window.removeEventListener("focus", restart);
       document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("cancel", restart, true);
+      document.removeEventListener("close", restart, true);
       disarm();
     };
   }, []);
@@ -270,7 +281,7 @@ function ApprovalRow({
  * commands and file paths never are. Only the arguments scroll: the
  * heading, the reason line and the buttons never shrink. Every shown call
  * is unarmed for its first `ARMING_DELAY_MS` on screen, and again after the
- * window comes back (see `useArmed`): all three buttons are disabled, so a double click or a key repeat cannot
+ * window comes back or a dialog closes (see `useArmed`): all three buttons are disabled, so a double click or a key repeat cannot
  * answer the next call as it takes the previous one's place, and a pointer
  * press that began then answers nothing when it ends. Once armed, Allow
  * Once and Allow For Session stay off until each cut value has been

@@ -1108,6 +1108,31 @@ describe("ToolApprovalPrompt arming", () => {
     });
   }
 
+  for (const type of ["cancel", "close"] as const) {
+    it(`disarms an armed call when a dialog fires ${type}, which does not bubble, and arms it again two frames and 500 ms later`, async () => {
+      render(<ToolApprovalPrompt workerId={W} />);
+      const [result] = await show("/home/u/a.txt");
+      paint();
+      act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+      for (const name of BUTTONS) expect(screen.getByRole("button", { name })).toBeEnabled();
+      const dialog = document.createElement("dialog");
+      document.body.append(dialog);
+
+      act(() => dialog.dispatchEvent(new Event(type)));
+
+      tryEveryButton();
+      paint();
+      tryEveryButton();
+      act(() => vi.advanceTimersByTime(ARMING_DELAY_MS - 1));
+      tryEveryButton();
+      act(() => vi.advanceTimersByTime(1));
+      for (const name of BUTTONS) expect(screen.getByRole("button", { name })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+      expect(await result).toMatchObject({ success: false });
+      dialog.remove();
+    });
+  }
+
   it("keeps an armed call armed while the document is hidden", async () => {
     render(<ToolApprovalPrompt workerId={W} />);
     const [result] = await show("/home/u/a.txt");
@@ -1121,7 +1146,7 @@ describe("ToolApprovalPrompt arming", () => {
     expect(await result).toMatchObject({ success: false });
   });
 
-  it("stops listening for the window's return when the prompt unmounts", async () => {
+  it("stops listening for the window's return and a dialog's when the prompt unmounts", async () => {
     const { unmount } = render(<ToolApprovalPrompt workerId={W} />);
     const [result] = await show("/home/u/a.txt");
     paint();
@@ -1130,6 +1155,11 @@ describe("ToolApprovalPrompt arming", () => {
 
     window.dispatchEvent(new FocusEvent("focus"));
     setVisibility("visible");
+    const dialog = document.createElement("dialog");
+    document.body.append(dialog);
+    dialog.dispatchEvent(new Event("cancel"));
+    dialog.dispatchEvent(new Event("close"));
+    dialog.remove();
 
     expect(vi.getTimerCount()).toBe(0);
     resetToolApprovals();

@@ -615,6 +615,51 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     });
   }
 
+  for (const [label, dismissThenPress] of [
+    [
+      "a double click on the backdrop over Allow Once",
+      () => userEvent.dblClick(allowOnce, { force: true }),
+    ],
+    [
+      "Escape and then a click on Allow Once",
+      async () => {
+        await userEvent.keyboard("{Escape}");
+        await userEvent.click(allowOnce, { force: true });
+      },
+    ],
+  ] as const) {
+    it(`answers nothing from ${label} when the call armed under a modal dialog`, async () => {
+      mount(330);
+      // A modal dialog in the viewport's corner, away from the band: its backdrop covers the prompt.
+      const dialog = document.createElement("dialog");
+      dialog.setAttribute("closedby", "any");
+      dialog.style.cssText = "margin: 0; inset: auto 0 0 auto; inline-size: 40px; block-size: 40px";
+      document.body.append(dialog);
+      dialog.showModal();
+      try {
+        void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+        await prompt("read_file");
+        await expect.element(allowOnce).toBeEnabled();
+        let dismissedAt = Number.NaN;
+        dialog.addEventListener("cancel", () => {
+          dismissedAt = performance.now();
+        });
+
+        await dismissThenPress();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+
+        expect(dialog.open).toBe(false);
+        expect(getPendingToolApprovals()).toHaveLength(1);
+        await expect.element(allowOnce, { timeout: 2000 }).toBeEnabled();
+        expect(performance.now() - dismissedAt).toBeGreaterThanOrEqual(500);
+        await userEvent.click(allowOnce);
+        expect(getPendingToolApprovals()).toHaveLength(0);
+      } finally {
+        dialog.remove();
+      }
+    });
+  }
+
   it("scrolls Show All into its scroller when Tab reaches it", async () => {
     mount(240);
 

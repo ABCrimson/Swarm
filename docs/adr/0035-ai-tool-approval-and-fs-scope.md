@@ -37,9 +37,12 @@ have no backend side effect and are not gated. Answers are Allow Once, Allow For
   read. The delay counts from the frame after the one that first paints the call, starts again each
   time the call's page is shown after being hidden, the window regains focus or the document becomes
   visible (the click that brings a window forward lands on whatever is under the pointer, so browser
-  permission prompts restart their delay on focus too), and fails closed (a frame or timer that never
-  comes arms nothing); a pointer press that began before the call armed answers nothing when it is
-  released after.
+  permission prompts restart their delay on focus too), or any `<dialog>` fires `cancel` or `close` (a
+  call that arrives under a modal dialog arms behind its backdrop, and the press that dismisses the
+  dialog would otherwise reach a button nobody could read; a press in the few milliseconds between a
+  dialog's own button closing it and its queued `close` is not covered), and fails closed (a frame
+  or timer that never comes arms nothing); a pointer press that began before the call armed answers
+  nothing when it is released after.
 - Once the call is armed, Deny is live, and Allow Once and Allow For Session stay off until each cut
   value has been expanded with Show All and the end of the arguments, with no value cut, has been on
   screen. The arguments scroll in a capped box above the buttons, so without this hold Allow could
