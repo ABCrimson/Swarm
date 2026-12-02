@@ -64,6 +64,16 @@ use crate::stall::StallWatch;
 /// blocked for longer than [`Limits::header_read_timeout`].
 const WRITE_STALL_CHECK: Duration = Duration::from_secs(1);
 
+/// hyper's per-connection buffer cap: an incomplete request head that has
+/// reached it is answered `431` and its connection closed (hyper checks it
+/// between reads, so one read can carry a head past it and still be
+/// served). hyper's default is about 400 KiB (`8192 + 4096 * 100`), so 512
+/// connections each holding a partial head could pin some 200 MiB; at
+/// 64 KiB, far above any head a browser or the CLI sends, they pin about
+/// 32 MiB. It also caps hyper's write buffer, which only makes a large
+/// response wait for the socket sooner.
+const MAX_HTTP_BUFFER: usize = 64 * 1024;
+
 /// Connection and message limits. [`Limits::default`] is what the daemon
 /// runs with; tests shrink the timeouts.
 #[derive(Clone, Debug)]
@@ -442,7 +452,8 @@ pub async fn serve_router(
 ) {
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
-        .header_read_timeout(limits.header_read_timeout);
+        .header_read_timeout(limits.header_read_timeout)
+        .max_buf_size(MAX_HTTP_BUFFER);
     let slots = Arc::new(Semaphore::new(limits.max_open_connections));
     let connections = TaskTracker::new();
     let mut listener = DaemonListener(listener);

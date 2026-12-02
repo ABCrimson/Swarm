@@ -552,6 +552,50 @@ async fn test_served_peer_that_pipelines_and_never_reads_does_not_hold_its_slot(
     server.stop().await;
 }
 
+/// A request head far past the 64 KiB read buffer is refused (`431`, or a
+/// reset that discards it) and its connection closed at once, with keep-alive
+/// asked for and a minute-long header-read timeout, so with a cap of one the
+/// next client is served.
+#[tokio::test]
+async fn test_oversized_request_head_is_refused_and_frees_its_slot() {
+    let server = Server::start(Limits {
+        max_open_connections: 1,
+        header_read_timeout: Duration::from_mins(1),
+        ..Limits::default()
+    })
+    .await;
+    let mut oversized = TcpStream::connect(server.addr).await.unwrap();
+    let head = format!(
+        "GET /missing HTTP/1.1\r\nHost: {}\r\nX-Padding: {}\r\n\r\n",
+        server.addr,
+        // hyper checks the cap only while a head is incomplete, and one read
+        // can take up to the cap again, so this is past twice the cap and
+        // still under hyper's default of about 400 KiB.
+        "a".repeat(256 * 1024)
+    );
+    // The server may close before it has read all of it.
+    let _ = oversized.write_all(head.as_bytes()).await;
+    let (response, _) = until_closed(&mut oversized).await;
+    if !response.is_empty() {
+        assert_eq!(status(&response), 431);
+    }
+
+    let mut client = TcpStream::connect(server.addr).await.unwrap();
+    client
+        .write_all(
+            format!(
+                "GET /missing HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                server.addr
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let (response, _) = until_closed(&mut client).await;
+    assert_eq!(status(&response), 404);
+    server.stop().await;
+}
+
 /// A socket that pings before `hello` and never reads cannot pile up pongs
 /// or hold its handshake permit: past four control frames the handshake is
 /// closed as invalid, long before the (minute-long) handshake deadline, with
