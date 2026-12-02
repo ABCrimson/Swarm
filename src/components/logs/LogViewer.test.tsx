@@ -14,6 +14,13 @@ import { useLogStore } from "#store/logs";
 
 const VIEWPORT_PX = 280;
 
+/** A backslash, built from its code point. */
+const BS = String.fromCodePoint(0x5c);
+/** U+202E built from its code point, so no line of this file holds it raw. */
+const RLO = String.fromCodePoint(0x202e);
+/** The six characters that spell U+202E. */
+const SPELLED_RLO = `${BS}u202E`;
+
 class MockResizeObserver {
   observe(): void {}
   unobserve(): void {}
@@ -186,42 +193,100 @@ describe("LogViewer", () => {
     expect(mark.parentElement?.textContent).toBe(String.raw`git exited: fatal\u202E\nnope`);
   });
 
-  it("finds a message by its text as shown: a doubled backslash, or an escape typed as it reads", async () => {
+  // A row spells an invisible character and marks the run, so its backslashes
+  // need no doubling: a Windows path reads as it is written.
+  it("shows a message's backslashes single, in the text and the tooltip, with nothing marked", () => {
+    add(`open C:${BS}Users${BS}me${BS}repo`);
+    render(<LogViewer />);
+
+    const message = logRegion().querySelector(".log-row__message");
+    expect(message?.textContent).toBe(`open C:${BS}Users${BS}me${BS}repo`);
+    expect(message).toHaveAttribute("title", `open C:${BS}Users${BS}me${BS}repo`);
+    expect(message?.querySelectorAll("[data-escape]")).toHaveLength(0);
+  });
+
+  it("marks each spelled character in a row, titled with the character it stands for", () => {
+    add(`fatal${RLO}${String.fromCodePoint(0x0a)}nope`);
+    render(<LogViewer />);
+
+    const escapes = [...(logRegion().querySelectorAll(".log-row__message [data-escape]") ?? [])];
+    expect(escapes.map((span) => [span.textContent, span.getAttribute("title")])).toStrictEqual([
+      [SPELLED_RLO, "Invisible Character U+202E"],
+      [`${BS}n`, "Line Feed U+000A"],
+    ]);
+    expect(escapes[0]).toHaveClass("whitespace-nowrap");
+  });
+
+  it("finds a message by its text as shown: a single backslash, or an escape typed as it reads", async () => {
     const user = userEvent.setup();
-    add(String.raw`open C:\Users\me\repo`);
+    add(`open C:${BS}Users${BS}me${BS}repo`);
     add("fatal\nnope");
     add("worker spawned");
     render(<LogViewer />);
     const search = screen.getByRole("searchbox", { name: "Search Log Messages" });
 
-    await user.type(search, String.raw`C:\\Users`);
-    const path = await screen.findByText(String.raw`C:\\Users`);
+    await user.type(search, `C:${BS}Users`);
+    const path = await screen.findByText(`C:${BS}Users`);
     expect(path.tagName).toBe("MARK");
-    expect(path.parentElement?.textContent).toBe(String.raw`open C:\\Users\\me\\repo`);
+    expect(path.parentElement?.textContent).toBe(`open C:${BS}Users${BS}me${BS}repo`);
     expect(screen.queryByText(/nope/)).not.toBeInTheDocument();
 
     await user.clear(search);
-    await user.type(search, String.raw`l\nn`);
-    const newline = await screen.findByText(String.raw`l\nn`);
-    expect(newline.parentElement?.textContent).toBe(String.raw`fatal\nnope`);
+    await user.type(search, `l${BS}nn`);
+    const mark = logRegion().querySelector("mark");
+    expect(mark?.textContent).toBe(`l${BS}nn`);
+    expect(mark?.parentElement?.textContent).toBe(`fatal${BS}nnope`);
     expect(screen.queryByText(/open C:/)).not.toBeInTheDocument();
   });
 
   it("also finds a message by the real characters a query holds, and marks them as shown", async () => {
     const user = userEvent.setup();
-    add(String.raw`open C:\Users\me\repo`);
+    add(`fatal${RLO}x`);
     add("worker spawned");
     render(<LogViewer />);
 
-    await user.type(
-      screen.getByRole("searchbox", { name: "Search Log Messages" }),
-      String.raw`C:\Users`,
-    );
+    await user.click(screen.getByRole("searchbox", { name: "Search Log Messages" }));
+    await user.paste(RLO);
 
-    const mark = await screen.findByText(String.raw`C:\\Users`);
-    expect(mark.tagName).toBe("MARK");
+    const mark = logRegion().querySelector("mark");
+    expect(mark?.textContent).toBe(SPELLED_RLO);
+    expect(mark?.querySelector("[data-escape]")?.textContent).toBe(SPELLED_RLO);
     expect(screen.queryByText("worker spawned")).not.toBeInTheDocument();
   });
+
+  // The search cuts a row at the match's bounds and at every run's: each piece
+  // of a run stays marked, and the pieces inside the match sit in the <mark>.
+  it.for([
+    ["inside a run", "u202", ["u202"], [BS, "E"]],
+    ["across a run's start", `l${BS}u20`, [`${BS}u20`], ["2E"]],
+    ["across a run's end", "2Ex", ["2E"], [`${BS}u20`]],
+    ["touching a run", "fatal", [], [SPELLED_RLO]],
+  ] as const)(
+    "marks a search match %s with the run's pieces inside and outside it",
+    async ([, query, inside, outside]) => {
+      const user = userEvent.setup();
+      add(`fatal${RLO}x`);
+      render(<LogViewer />);
+
+      await user.type(screen.getByRole("searchbox", { name: "Search Log Messages" }), query);
+
+      const message = logRegion().querySelector(".log-row__message");
+      const mark = message?.querySelector("mark");
+      const pieces = (escapes: readonly Element[]) =>
+        escapes.map((span) => [span.textContent, span.getAttribute("title")]);
+      const titled = (texts: readonly string[]) =>
+        texts.map((text) => [text, "Invisible Character U+202E"]);
+
+      expect(message?.textContent).toBe(`fatal${SPELLED_RLO}x`);
+      expect(mark?.textContent).toBe(query);
+      expect(pieces([...(mark?.querySelectorAll("[data-escape]") ?? [])])).toStrictEqual(
+        titled(inside),
+      );
+      expect(
+        pieces([...(message?.children ?? [])].filter((child) => child.hasAttribute("data-escape"))),
+      ).toStrictEqual(titled(outside));
+    },
+  );
 
   it("distinguishes an empty log from an over-filtered one", async () => {
     const user = userEvent.setup();
