@@ -213,6 +213,15 @@ describe("WorkerDetail", () => {
     );
   });
 
+  it("spells out a progress line's lone carriage returns in the output preview", () => {
+    const worker = createWorker({ output: "10%\r20%\r30%" });
+    seedWorker(worker);
+    render(<WorkerDetail worker={worker} />);
+
+    const shown = screen.getByRole("region", { name: "Output" }).querySelector("pre")?.textContent;
+    expect(shown).toBe(String.raw`10%\r20%\r30%`);
+  });
+
   it("cuts the output preview on a code point before escaping it, so neither a surrogate pair nor an escape is split", () => {
     // 2000 code units from the end of these 2001 falls between the halves
     // of the emoji; the bidi control right after it must come out whole.
