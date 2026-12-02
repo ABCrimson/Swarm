@@ -701,7 +701,10 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
   });
 
   it("scrolls Deny into the band when Tab reaches it in a 185 px pane", async () => {
-    mount(185);
+    const pane = mount(185);
+    // A real press first: the frame starts without focus, and the first
+    // focus() in it fires a window focus event that restarts the arming.
+    await userEvent.click(pane, { position: { x: 5, y: 5 } });
 
     void executeTool(
       "write_file",
