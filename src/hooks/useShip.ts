@@ -28,6 +28,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useAtomValue } from "jotai";
 import { useEffect, useReducer, useRef } from "react";
 import { toast } from "sonner";
+import { escapeForDisplay } from "#lib/display-escape";
 import { onEvent } from "#lib/event-bus";
 import type { EventPayload } from "#lib/event-payloads";
 import { errorMessage } from "#lib/is-error";
@@ -385,7 +386,7 @@ async function refreshPreflight(
     dispatch({ type: "preflightRefreshed", preflight, mode });
   } catch (err) {
     if (!quiet && latestRefresh.get(workerId) === token)
-      toast.error(`Could Not Refresh The Preview: ${toShipError(err).message}`);
+      toast.error(`Could Not Refresh The Preview: ${escapeForDisplay(toShipError(err).message)}`);
   }
 }
 
@@ -506,7 +507,9 @@ async function runAction(
     try {
       await openUrl(prUrl);
     } catch (err) {
-      toast.warning(`Shipped, But Could Not Open The Compare Page: ${errorMessage(err)}`);
+      toast.warning(
+        `Shipped, But Could Not Open The Compare Page: ${escapeForDisplay(errorMessage(err))}`,
+      );
     }
   }
 }

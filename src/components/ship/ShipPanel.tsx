@@ -92,7 +92,7 @@ async function openComparePage(url: string): Promise<void> {
   try {
     await openUrl(url);
   } catch (err) {
-    toast.error(`Could Not Open The Compare Page: ${errorMessage(err)}`);
+    toast.error(`Could Not Open The Compare Page: ${escapeForDisplay(errorMessage(err))}`);
   }
 }
 

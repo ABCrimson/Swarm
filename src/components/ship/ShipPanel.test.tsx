@@ -321,4 +321,18 @@ describe("ShipPanel", () => {
       );
     });
   });
+
+  it("escapes the opener's error in the receipt's error toast", async () => {
+    const user = userEvent.setup();
+    const receipt = await renderShipped(user);
+    vi.mocked(openUrl).mockRejectedValueOnce(new Error("no\u202E\nbrowser"));
+
+    await user.click(within(receipt).getByRole("button", { name: "Open Compare Page" }));
+
+    await vi.waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        String.raw`Could Not Open The Compare Page: no\u202E\nbrowser`,
+      );
+    });
+  });
 });

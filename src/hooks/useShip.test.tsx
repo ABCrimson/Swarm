@@ -486,6 +486,23 @@ describe("useShip", () => {
     );
   });
 
+  it("escapes the opener's error in the warning toast", async () => {
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockResolvedValue(makeCommitOutcome());
+    mockGitPush.mockResolvedValue(makePushOutcome());
+    mockShipCompareUrl.mockImplementation(settlesWith(COMPARE_URL));
+    vi.mocked(openUrl).mockRejectedValueOnce(new Error("no\u202Ebrowser"));
+
+    const { result } = await renderPreviewing();
+    await act(async () => {
+      await result.current.commitPushAndOpenCompare();
+    });
+
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+      String.raw`Shipped, But Could Not Open The Compare Page: no\u202Ebrowser`,
+    );
+  });
+
   it("does not open the compare page in the browser build, where the opener has no bridge", async () => {
     mockIsTauri.mockReturnValue(false);
     mockGitShipPreflight.mockResolvedValue(makePreflight());
@@ -939,6 +956,27 @@ describe("useShip", () => {
     expect(toast.error).toHaveBeenCalledOnce();
     expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toMatch(/^Could Not Refresh The Preview:/);
     expect(result.current.preflight).toBe(before);
+  });
+
+  it("escapes the git stderr a failed refresh toasts", async () => {
+    mockGitShipPreflight.mockResolvedValueOnce(makePreflight()).mockRejectedValueOnce(
+      new ShipCommandError({
+        kind: "unknown",
+        message: "a\u202Eb\n",
+        remedy: null,
+      }),
+    );
+
+    const { result } = await renderPreviewing();
+    await act(async () => {
+      result.current.setMode("staged");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      String.raw`Could Not Refresh The Preview: a\u202Eb\n`,
+    );
   });
 
   it("keeps the action's error as the only message when the refetch after a failed action also fails", async () => {
