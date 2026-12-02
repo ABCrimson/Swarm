@@ -308,7 +308,8 @@ function checkCsp(html: string, file: string): void {
 
 /**
  * Markup the policy refuses without a trace: a `<style>` element, a `style=`
- * or `on*=` attribute, a `javascript:` URL, and any inline classic, module or
+ * or `on*=` attribute, a `javascript:` URL in href, src, action, formaction
+ * or xlink:href, and any inline classic, module or
  * import-map script (speculation rules and JSON data blocks excepted; style
  * falls back to default-src 'self'; script-src has no 'unsafe-inline'). A
  * Markdown link to a `javascript:` URL is refused in rewriteHref instead.
@@ -323,7 +324,7 @@ function checkInlineCsp(html: string, file: string): void {
     /<script\b(?![^>]*\b(?:src\s*=|type\s*=\s*["']?(?:speculationrules|application\/(?:ld\+)?json)\b))/i.exec(
       html,
     ) ??
-    /<[a-z][^>]*\shref\s*=\s*["']?\s*javascript:/i.exec(html);
+    /<[a-z][^>]*\s(?:href|src|action|formaction|xlink:href)\s*=\s*["']?\s*javascript:/i.exec(html);
   if (bad) throw new Error(`${file}: markup the Content-Security-Policy refuses: ${bad[0]}`);
 }
 
