@@ -190,8 +190,17 @@ describe("approval argument fade", () => {
    * text, three lines tall, holding `lines` lines with a button on the first,
    * so focusing the button leaves more below, as Show All partway down the
    * real list does.
+   *
+   * It resolves after one animation frame, as the prompt requests frames on
+   * mount (its arming waits two). The fade's animation starts pending, with
+   * no mask, and only a rendering update resolves its scroll timeline. WebKit
+   * on Linux (Playwright's WebKit 27.2 in ubuntu:26.10) does not always
+   * schedule that update itself: after the pill and keyboard-focus cases it
+   * kept a new scroller pending, its mask `none`, for 800 ms of timers, and
+   * the next frame resolved it. `getAnimations()` flushes style first, so the
+   * animation exists before that frame.
    */
-  function scroller(lines: number): HTMLElement {
+  async function scroller(lines: number): Promise<HTMLElement> {
     const el = document.createElement("div");
     el.className = "approval-args";
     el.tabIndex = 0;
@@ -207,6 +216,8 @@ describe("approval argument fade", () => {
     button.textContent = "Show All";
     el.prepend(button);
     mountHost().append(el);
+    el.getAnimations();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
     return el;
   }
 
@@ -236,7 +247,7 @@ describe("approval argument fade", () => {
   }
 
   it("fades the last line at the top and in the middle, and not at the end", async () => {
-    const el = scroller(10);
+    const el = await scroller(10);
     expect(el.scrollHeight).toBeGreaterThan(el.clientHeight);
     await expect.poll(() => mask(el)).toContain(FADE);
 
@@ -250,7 +261,7 @@ describe("approval argument fade", () => {
 
   it("keeps the fade until the last pixel of a long scroll range", async () => {
     // About 3,600 px of range: half a percent of it is 18 px.
-    const el = scroller(200);
+    const el = await scroller(200);
     const max = el.scrollHeight - el.clientHeight;
     expect(max).toBeGreaterThan(3000);
     await expect.poll(() => mask(el)).toContain(FADE);
@@ -269,15 +280,14 @@ describe("approval argument fade", () => {
   });
 
   it("draws no fade when the arguments fit", async () => {
-    const el = scroller(2);
+    const el = await scroller(2);
     expect(el.scrollHeight).toBe(el.clientHeight);
-    // Wait a frame so a scroll timeline would have resolved.
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    // `scroller` waited the frame in which a scroll timeline would resolve.
     expect(mask(el)).toBe("none");
   });
 
   it("drops the fade while the scroller or a control inside it has keyboard focus", async () => {
-    const el = scroller(10);
+    const el = await scroller(10);
     await expect.poll(() => mask(el)).toContain(FADE);
 
     await userEvent.tab();
@@ -298,7 +308,7 @@ describe("approval argument fade", () => {
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
       expect(forceReducedMotion()).toBeGreaterThan(0);
     }
-    const el = scroller(10);
+    const el = await scroller(10);
     // 0.01ms, serialized in seconds ("1e-05s" in Chromium, "0.00001s" in WebKit).
     expect(Number.parseFloat(getComputedStyle(el).animationDuration)).toBe(0.00001);
     await expect.poll(() => mask(el)).toContain(FADE);
