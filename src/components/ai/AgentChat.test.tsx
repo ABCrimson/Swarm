@@ -133,6 +133,26 @@ describe("AgentChat", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows a failed turn's provider error with its invisible characters escaped", () => {
+    render(<Harness />);
+
+    fire("agent_turn_settled", {
+      turnId: "t1",
+      status: "error",
+      error: "denied\u202E\u2066x\u2069\u200B\uFEFF",
+      durationMs: 5,
+    });
+
+    expect(
+      screen.getByText((_, el) =>
+        Boolean(
+          el?.matches("div.font-sans") &&
+            el.textContent === String.raw`Turn Failed: denied\u202E\u2066x\u2069\u200B\uFEFF, 5ms`,
+        ),
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("renders a tool call as a labeled collapsible block showing name, input, and result", async () => {
     const user = userEvent.setup();
     render(<Harness />);

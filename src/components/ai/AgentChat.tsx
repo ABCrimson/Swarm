@@ -301,7 +301,9 @@ function TranscriptRow({
       const { status, error, durationMs, numTurns, costUsd } = item.payload;
       return (
         <div className={`${status === "ok" ? SETTLED : SETTLED_ERROR} ${ROW}`}>
-          {status === "ok" ? "Turn Complete" : `Turn Failed${error ? `: ${error}` : ""}`}
+          {status === "ok"
+            ? "Turn Complete"
+            : `Turn Failed${error ? `: ${escapeForDisplay(error)}` : ""}`}
           {", "}
           <span className={SETTLED_NUMBER}>{formatDurationMs(durationMs)}</span>
           {numTurns != null && (

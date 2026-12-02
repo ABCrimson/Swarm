@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Pill } from "#components/ui/Pill";
 import { Spinner } from "#components/ui/Spinner";
 import { type UseShipReturn, useShip } from "#hooks/useShip";
+import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { isTauri } from "#lib/tauri";
 import type { ShipError, ShipErrorKind, ShipPreflight, ShipRemedy } from "#store/types";
@@ -95,7 +96,7 @@ async function openComparePage(url: string): Promise<void> {
   }
 }
 
-/** Focuses a flow step as it mounts, only when focus was lost (the ship button that started it just unmounted); a user who moved focus elsewhere keeps it. Module-level, so React calls it once per mount. */
+/** Focuses a flow step as it mounts, only when focus was lost (the step it replaces, holding focus, just unmounted); a user who moved focus elsewhere keeps it. Module-level, so React calls it once per mount. */
 function focusIfLost(el: HTMLElement | null): void {
   if (el != null && (document.activeElement == null || document.activeElement === document.body)) {
     el.focus();
@@ -200,7 +201,8 @@ function WorkerShipFlow({ workerId }: ShipPanelProps): React.ReactElement {
 
 /**
  * The failure notice: a Title Case heading for the error's `kind`, the
- * backend's own message, the concrete command behind its `remedy` (when
+ * backend's own message (escaped: it can carry git stderr and hook
+ * output), the concrete command behind its `remedy` (when
  * it has one), and a Refresh Preflight action — a failed action may
  * still have changed the worktree (a commit landed, then the push was
  * rejected), and the preview must show the real state before a retry.
@@ -216,9 +218,15 @@ function ShipErrorNotice({
 }): React.ReactElement {
   const remedy = error?.remedy != null ? remedyInstructions(error.remedy, preflight) : null;
   return (
-    <div className={ERROR_BOX_CLASS} role="alert" data-kind={error?.kind ?? "unknown"}>
+    <div
+      className={ERROR_BOX_CLASS}
+      role="alert"
+      ref={focusIfLost}
+      tabIndex={-1}
+      data-kind={error?.kind ?? "unknown"}
+    >
       <strong>{ERROR_TITLES[error?.kind ?? "unknown"]}</strong>
-      <span>{error?.message ?? "Ship Failed."}</span>
+      <span>{escapeForDisplay(error?.message ?? "Ship Failed.")}</span>
       {remedy != null && (
         <>
           <span>{remedy.hint}</span>
@@ -250,7 +258,7 @@ function ShipReceipt({ ship }: { readonly ship: UseShipReturn }): React.ReactEle
         {ship.result?.pushedRef != null && (
           <div className={RECEIPT_ROW_CLASS}>
             <span>Pushed</span>
-            <span>{ship.result.pushedRef}</span>
+            <span>{escapeForDisplay(ship.result.pushedRef)}</span>
           </div>
         )}
         {prUrl != null && (

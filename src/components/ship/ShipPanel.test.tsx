@@ -92,7 +92,10 @@ beforeEach(() => {
   mockShipContext.mockImplementation(async (workerId) => makeContext(workerId));
 });
 
-async function renderShipped(user: ReturnType<typeof userEvent.setup>) {
+async function renderShipped(
+  user: ReturnType<typeof userEvent.setup>,
+  pushedRef = "swarm/agent-abcd1234",
+) {
   mockGitShipPreflight.mockResolvedValue(makePreflight());
   mockGitStageCommit.mockResolvedValue({
     sha: "deadbeefcafe0123",
@@ -103,7 +106,7 @@ async function renderShipped(user: ReturnType<typeof userEvent.setup>) {
     seqTo: 1,
     skipped: [],
   });
-  mockGitPush.mockResolvedValue({ pushedRef: "swarm/agent-abcd1234", sha: "deadbeefcafe0123" });
+  mockGitPush.mockResolvedValue({ pushedRef, sha: "deadbeefcafe0123" });
   mockShipCompareUrl.mockImplementation(async (workerId: string, shipId: string) => {
     emit("ship_settled", { shipId, workerId });
     return COMPARE_URL;
@@ -176,6 +179,8 @@ describe("ShipPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Commit + Push" }));
 
     const alert = await screen.findByRole("alert");
+    // Focus lands on the failure once the progress section is gone, not on the document.
+    expect(alert).toHaveFocus();
     expect(within(alert).getByText("Push Rejected")).toBeInTheDocument();
     expect(
       within(alert).getByText("Push Rejected — Fetch And Rebase, Then Ship Again."),
@@ -218,6 +223,30 @@ describe("ShipPanel", () => {
     expect(within(alert).getByText("git pull --rebase origin <branch>")).toBeInTheDocument();
   });
 
+  // Hook output and git stderr reach the message: a bidi control, an ANSI
+  // escape or a line break shows as a visible escape, never raw.
+  it("shows a hook failure's message escaped", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockRejectedValue(
+      new ShipCommandError({
+        kind: "hookFailed",
+        message: "pre-commit: \u001B[31mok\u202E\u2066 C:\\repo\u2069\u200B\nline 2\uFEFF",
+        remedy: null,
+      }),
+    );
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(
+      within(alert).getByText(
+        String.raw`pre-commit: \u001B[31mok\u202E\u2066 C:\\repo\u2069\u200B\nline 2\uFEFF`,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("offers Retry Preflight when preflight itself failed", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight
@@ -250,6 +279,13 @@ describe("ShipPanel", () => {
     await user.click(within(receipt).getByRole("button", { name: "Open Compare Page" }));
     expect(openUrl).toHaveBeenCalledTimes(2);
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("shows a pushed ref carrying a bidi control as escaped data", async () => {
+    const user = userEvent.setup();
+    const receipt = await renderShipped(user, "origin/swarm/a\u202Eb\u200B");
+
+    expect(within(receipt).getByText(String.raw`origin/swarm/a\u202Eb\u200B`)).toBeInTheDocument();
   });
 
   it("opens the compare page in a browser tab, not the opener plugin, without the Tauri bridge", async () => {

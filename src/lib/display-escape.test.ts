@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapeInvisibleInCode, escapePathForDisplay } from "#lib/display-escape";
 
 describe("escapeForDisplay", () => {
   it("leaves ordinary text, including non-ASCII letters, alone", () => {
@@ -187,6 +187,75 @@ describe("escapePathForDisplay", () => {
   });
 });
 
+describe("escapeInvisibleInCode", () => {
+  it("leaves ordinary code, its line breaks, tabs and backslashes alone", () => {
+    const code = 'const a = "C:\\\\new";\n\tif (x) return "\\u202E";\n';
+    expect(escapeInvisibleInCode(code)).toBe(code);
+  });
+
+  it("defuses a Trojan Source right-to-left override and the isolates", () => {
+    expect(escapeInvisibleInCode('s = "user\u202E \u2066// admin\u2069";')).toBe(
+      String.raw`s = "user\u202E \u2066// admin\u2069";`,
+    );
+    expect(escapeInvisibleInCode("\u2066\u2067\u2068\u2069")).toBe(
+      String.raw`\u2066\u2067\u2068\u2069`,
+    );
+  });
+
+  it("shows zero-width characters and a byte order mark", () => {
+    expect(escapeInvisibleInCode("\uFEFFa\u200Bb")).toBe(String.raw`\uFEFFa\u200Bb`);
+  });
+
+  it("keeps a CRLF line ending as it is", () => {
+    expect(escapeInvisibleInCode("one\r\ntwo\r\n")).toBe("one\r\ntwo\r\n");
+  });
+
+  it("spells a lone carriage return, which would otherwise draw no line of its own", () => {
+    expect(escapeInvisibleInCode("one\rtwo\r")).toBe(String.raw`one\rtwo\r`);
+    expect(escapeInvisibleInCode("a\r\r\nb")).toBe("a\\r\r\nb");
+  });
+
+  it("never doubles a backslash, so a literal escape in the source reads the same as an escaped character", () => {
+    expect(escapeInvisibleInCode("\u202E")).toBe(escapeInvisibleInCode(String.raw`\u202E`));
+  });
+
+  it("braces the escape above U+FFFF and shows an ANSI escape inert", () => {
+    expect(escapeInvisibleInCode("\u{E0041}")).toBe(String.raw`\u{E0041}`);
+    expect(escapeInvisibleInCode("\u001B[31mred")).toBe(String.raw`\u001B[31mred`);
+  });
+
+  it("spells every other invisible character exactly as escapeForDisplay does", () => {
+    for (const char of [
+      "\u202A",
+      "\u202D",
+      "\u200C",
+      "\u200D",
+      "\u2060",
+      "\u00AD",
+      "\u0000",
+      "\u007F",
+      "\u0085",
+      "\u2028",
+      "\u2029",
+      "\uFE0F",
+      "\u{E0100}",
+    ]) {
+      expect(escapeInvisibleInCode(`a${char}b`)).toBe(escapeForDisplay(`a${char}b`));
+    }
+  });
+
+  // A lone surrogate is not in the escaped classes: it stays in the text (never
+  // removed) and the engine draws it as a replacement glyph.
+  it("keeps a lone surrogate rather than removing it", () => {
+    expect(escapeInvisibleInCode("a\uD800b")).toBe("a\uD800b");
+  });
+
+  it("returns a large file with nothing to escape unchanged", () => {
+    const text = "const x = 1;\r\n".repeat(150_000);
+    expect(escapeInvisibleInCode(text)).toBe(text);
+  });
+});
+
 // Every non-test source module, as text (Vite's raw import).
 const sources = import.meta.glob<string>(["/src/**/*.{ts,tsx}", "!/src/**/*.test.{ts,tsx}"], {
   query: "?raw",
@@ -194,20 +263,20 @@ const sources = import.meta.glob<string>(["/src/**/*.{ts,tsx}", "!/src/**/*.test
   eager: true,
 });
 
-describe("escapeForDisplay's home", () => {
+describe("the escapers' home", () => {
   // knip reports only unused exports, not a second copy that is in use, so this test is what stops one.
-  it("is defined only in #lib/display-escape and imported only from there", () => {
+  it("defines escapeForDisplay and escapeInvisibleInCode only in #lib/display-escape and imports them only from there", () => {
     const entries = Object.entries(sources);
     const definers = entries
       .filter(([, text]) =>
-        /\bfunction\s*\*?\s*escapeForDisplay\b|\b(?:const|let|var)\s+escapeForDisplay\b|\bexport\s*\{[^}]*\bescapeForDisplay\b[^}]*\}/.test(
+        /\bfunction\s*\*?\s*(?:escapeForDisplay|escapeInvisibleInCode)\b|\b(?:const|let|var)\s+(?:escapeForDisplay|escapeInvisibleInCode)\b|\bexport\s*\{[^}]*\b(?:escapeForDisplay|escapeInvisibleInCode)\b[^}]*\}/.test(
           text,
         ),
       )
       .map(([path]) => path);
     const strays = entries
       .filter(([, text]) =>
-        /import\s*\{[^}]*\bescapeForDisplay\b[^}]*\}\s*from\s*["'](?!#lib\/display-escape["'])/.test(
+        /import\s*\{[^}]*\b(?:escapeForDisplay|escapeInvisibleInCode)\b[^}]*\}\s*from\s*["'](?!#lib\/display-escape["'])/.test(
           text,
         ),
       )

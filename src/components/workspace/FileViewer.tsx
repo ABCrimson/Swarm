@@ -1,5 +1,5 @@
 import { type CSSProperties, use } from "react";
-import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapeInvisibleInCode, escapePathForDisplay } from "#lib/display-escape";
 import { basename, type FilePreview, formatBytes, MAX_PREVIEW_BYTES } from "#lib/file-preview";
 import { tokenizeJson } from "#lib/syntax-highlight";
 
@@ -20,10 +20,17 @@ interface FileViewerProps {
 
 /**
  * Read-only file viewer: a header with the file name, then the contents
- * with line numbers. JSON files are syntax-highlighted, but only when the
- * tokens reproduce the file exactly — JSONC comments, or anything else
- * the JSON tokenizer does not understand, fall back to plain text rather
- * than showing content that is not in the file.
+ * with line numbers. JSON and JSONC files are syntax-highlighted, comments
+ * included; the tokenizer is lossless, and the viewer still falls back to
+ * plain text if its tokens ever failed to reproduce the text.
+ *
+ * The header (`escapeForDisplay`, `escapePathForDisplay` on its tooltip),
+ * a read error (`escapeForDisplay`) and the contents
+ * (`escapeInvisibleInCode`, before line counting and tokenizing) all go
+ * through `#lib/display-escape`, so a bidi control, zero-width character or
+ * lone carriage return in a worker-written file shows as a visible escape
+ * instead of reordering or hiding the code. The escaped text is what is
+ * drawn, so it is also what a copy takes.
  *
  * Suspends on `selection.preview` via `use()`; render it inside a
  * `<Suspense>`. The header and body always come from the same
@@ -63,7 +70,9 @@ function PreviewBody({
 }): React.ReactElement {
   switch (preview.kind) {
     case "error":
-      return <Notice tone="error">Could Not Read This File: {preview.message}</Notice>;
+      return (
+        <Notice tone="error">Could Not Read This File: {escapeForDisplay(preview.message)}</Notice>
+      );
     case "binary":
       return <Notice>Binary File — Not Shown</Notice>;
     case "too-large":
@@ -103,10 +112,11 @@ function TextView({
   readonly text: string;
   readonly highlight: boolean;
 }): React.ReactElement {
-  const lineCount = text.split("\n").length;
+  const shown = escapeInvisibleInCode(text);
+  const lineCount = shown.split("\n").length;
   const gutter = Array.from({ length: lineCount }, (_, i) => i + 1).join("\n");
-  const tokens = highlight && text.length <= MAX_HIGHLIGHT_CHARS ? tokenizeJson(text) : null;
-  const faithful = tokens !== null && tokens.map((t) => t.value).join("") === text;
+  const tokens = highlight && shown.length <= MAX_HIGHLIGHT_CHARS ? tokenizeJson(shown) : null;
+  const faithful = tokens !== null && tokens.map((t) => t.value).join("") === shown;
 
   return (
     <section
@@ -138,7 +148,7 @@ function TextView({
                 </span>
               ),
             )
-          : text}
+          : shown}
       </pre>
     </section>
   );

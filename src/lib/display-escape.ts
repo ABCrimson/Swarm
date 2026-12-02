@@ -2,10 +2,16 @@
 // show (the SEC-4 escaping contract): escape such a string here rather than
 // writing a second copy. Two forms share one escaper: `escapeForDisplay` for
 // free text and `escapePathForDisplay` for a value the call site knows is a
-// path.
+// path. `escapeInvisibleInCode` spells the same invisible characters the same
+// way in text shown as code, keeping its line structure and its backslashes.
 
 /** Control, format, line/paragraph separator and default-ignorable characters (bidi, zero-width, tag, variation selector) that must never reach the screen raw. */
-const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+const INVISIBLE_CLASS = String.raw`[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]`;
+
+const INVISIBLE = new RegExp(INVISIBLE_CLASS, "u");
+
+/** What `escapeInvisibleInCode` replaces: a lone carriage return, or any invisible character except tab, newline and carriage return. */
+const INVISIBLE_IN_CODE = new RegExp(String.raw`\r(?!\n)|(?![\t\n\r])${INVISIBLE_CLASS}`, "gu");
 
 /** What follows a backslash when it begins a `\uXXXX` or `\u{X…}` escape. */
 const UNICODE_ESCAPE_TAIL = /^u(?:\{|[0-9A-Fa-f]{4})/;
@@ -82,4 +88,23 @@ export function escapeForDisplay(value: string): string {
  */
 export function escapePathForDisplay(value: string): string {
   return escapeWith(value, true);
+}
+
+/**
+ * The escaping for text shown as code (a file's contents, a tool's input or
+ * result), where line breaks and indentation are the content: newline and tab
+ * stay as they are, and so does a carriage return directly before a newline
+ * (a CRLF line ending). A lone carriage return becomes `\r`, and every other
+ * control, format, bidi, zero-width, tag, variation-selector, separator or
+ * default-ignorable character becomes `\uXXXX` (`\u{XXXXX}` above U+FFFF),
+ * spelled as `escapeForDisplay` spells it.
+ *
+ * Backslashes are not doubled, so the output is readable code but not
+ * lossless: a literal `\u202E` written in the source reads the same as an
+ * escaped U+202E. What it guarantees is that no character reorders or hides
+ * the text around it. One native pass over the string (a code-point regex
+ * replace); text with nothing to escape comes back unchanged.
+ */
+export function escapeInvisibleInCode(value: string): string {
+  return value.replace(INVISIBLE_IN_CODE, (char) => invisibleEscape(char) ?? char);
 }
