@@ -441,6 +441,29 @@ describe("event-bus", () => {
       await vi.waitFor(() => expect(seen).toStrictEqual([100, 103, 104, 105]));
       expect(invokeMock).toHaveBeenCalledExactlyOnceWith("events_since", { afterSeq: 100 });
     });
+
+    it("leaves backfilled rows newer than the newest live event to the live lane", async () => {
+      const { promise: rows, resolve: answer } = Promise.withResolvers<DomainEvent[]>();
+      invokeMock.mockReturnValueOnce(rows);
+      await connectEventBus();
+      const seen: number[] = [];
+      onEvent("*", (e) => seen.push(e.seq));
+      push(ev(100));
+
+      // 103 opens the gap and 104 (say terminal output) arrives during the
+      // backfill; 105 to 107 are still queued on the event lane behind the
+      // page, which the daemon sends first.
+      push(ev(103));
+      push(ev(104));
+      answer([ev(105), ev(110)]);
+      await vi.waitFor(() => expect(seen).toStrictEqual([100, 103, 104]));
+
+      push(ev(105));
+      push(ev(106));
+      push(ev(107));
+      expect(seen).toStrictEqual([100, 103, 104, 105, 106, 107]);
+      expect(invokeMock).toHaveBeenCalledExactlyOnceWith("events_since", { afterSeq: 100 });
+    });
   });
 
   describe("daemon replay", () => {

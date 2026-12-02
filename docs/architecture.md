@@ -680,7 +680,9 @@ periods) is abandoned and reconnects. A transport stopped by `DaemonAuthError` i
 
 `src/lib/event-bus.ts` subscribes to `swarm://events`, validates the envelope, dedupes by seq, and on a
 seq gap buffers live events and backfills from `events_since` (pages of 5000; a buffered event
-below a backfilled row is dispatched before it), retrying with doubling
+below a backfilled row is dispatched before it, and the rows past the newest buffered event are
+left to the live lane, where ephemeral frames queued behind them would otherwise arrive as already
+seen), retrying with doubling
 delays (0.25 s upward, 6 attempts) before skipping an unfillable gap. An empty page means the gap was
 ephemeral by design. A swarmd replay (`swarm://replay` start to end, from `wsTransport`) is the
 exception: its gaps are ephemeral by design and are not backfilled, and `replayEnd.seq` becomes the

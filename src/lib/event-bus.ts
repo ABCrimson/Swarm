@@ -225,12 +225,19 @@ async function backfill(afterSeq: number): Promise<void> {
   let outcome: "filled" | "ephemeral" | "failed" = "filled";
   try {
     let cursor = afterSeq;
-    for (;;) {
+    pages: for (;;) {
       const page = z.array(z.unknown()).parse(await invoke("events_since", { afterSeq: cursor }));
       if (page.length === 0) {
         outcome = "ephemeral";
         break;
       }
+      // A row past the newest live event can overtake ephemeral frames
+      // still queued behind it on the live lane (swarmd sends `rpcResult`
+      // frames first); dispatching it would make those frames arrive as
+      // already seen. Every persisted row reaches the live lane in order
+      // (a lag heals by replay, and a lost one opens a new gap), so such a
+      // row and the rest of the backfill are left to it.
+      const liveHigh = pending.reduce((high, e) => Math.max(high, e.seq), 0);
       for (const raw of page) {
         const parsed = DomainEventSchema.safeParse(raw);
         if (parsed.success) {
@@ -239,6 +246,7 @@ async function backfill(afterSeq: number): Promise<void> {
           // (dropped as seen) or ephemeral: it goes first, or this row's seq
           // would make the flush drop it as already seen.
           dispatchPendingBefore(parsed.data.seq);
+          if (parsed.data.seq > liveHigh) break pages;
           dispatch(parsed.data);
         } else console.error("event-bus: skipped an invalid backfill row", parsed.error.issues);
       }
