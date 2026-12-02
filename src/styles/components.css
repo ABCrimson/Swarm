@@ -202,8 +202,9 @@
     cursor: default;
   }
 
-  /* Interactive pills render as real <button> elements (Kill/Pause/Resume,
-     tool-list edit/delete, etc.) — a 28px control height regardless of
+  /* Interactive pills are real <button> elements (Kill/Pause/Resume,
+     tool-list edit/delete, etc.) or a <label> around a visually hidden
+     native radio (Staging Mode) — a 28px control height regardless of
      data-size gives WCAG 2.5.8 (Target Size Minimum) headroom on
      controls, including destructive ones like Kill. `min-height` clamps
      the sm/md `height` values up without touching static label-only

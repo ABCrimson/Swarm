@@ -105,6 +105,36 @@ describe("AIChat", () => {
     ).toBeInTheDocument();
   });
 
+  it("spells the invisible characters of thinking, a notice and the thread's error", () => {
+    useMessageHistoryStore.setState({
+      threads: new Map([
+        [
+          W,
+          {
+            ...EMPTY_THREAD,
+            messages: [
+              {
+                id: "77777777-8888-4999-8aaa-bbbbbbbbbbbc",
+                role: "assistant",
+                content: "",
+                thinking: "plan\u202E \u2066x\u2069",
+                notice: { tone: "error", text: "refusal: line\u202E\nnext" },
+                timestamp: "2026-11-04T09:30:00.000Z",
+              },
+            ],
+            error: "Failed\u202E\r\nagain",
+          },
+        ],
+      ]),
+    });
+    const { container } = render(<AIChat workerId={W} />);
+
+    expect(container).toHaveTextContent(String.raw`plan\u202E \u2066x\u2069`);
+    expect(container).toHaveTextContent(String.raw`refusal: line\u202E\nnext`);
+    expect(screen.getByRole("alert").textContent).toBe(String.raw`Failed\u202E\r\nagain`);
+    expect(container.textContent).not.toMatch(/[\u202E\u2066\u2069]/);
+  });
+
   it("offers no message box when the transport has no webview AI chat", () => {
     web.on = true;
     render(<AIChat workerId={W} />);
@@ -175,6 +205,33 @@ describe("AIChat", () => {
 
     expect(await screen.findByText("Cancelled")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("holds back a streamed emoji cut after its joiner, and shows it escaped once Stop ends the turn", async () => {
+    vi.mocked(streamMessage).mockImplementationOnce(async function* (_params, signal) {
+      yield { type: "thinking", content: "", thinking: "plan \u{1F468}\u200D" };
+      yield { type: "text", content: "Hi \u{1F468}\u200D" };
+      await new Promise<void>((_, rej) => {
+        signal?.addEventListener("abort", () => rej(signal.reason));
+      });
+      return reply("unreachable");
+    });
+    const { container } = render(<AIChat workerId={W} />);
+
+    await send("hi");
+    const live = await screen.findByText((_, el) =>
+      Boolean(el?.matches("[aria-busy='true']") && el.textContent?.includes("plan")),
+    );
+    expect(live.textContent).toBe("Assistant: Thinkingplan Hi ");
+    expect(live.textContent).not.toMatch(/\u{1F468}|\\u200D/u);
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Stop" }));
+    await vi.waitFor(() => expect(isChatTurnRunning(W)).toBe(false));
+
+    expect(await screen.findByText("Cancelled")).toBeInTheDocument();
+    expect(container).toHaveTextContent("plan \u{1F468}\\u200D");
+    expect(container).toHaveTextContent("Hi \u{1F468}\\u200D");
+    expect(container.textContent).not.toContain("\u200D");
   });
 
   it("announces a failed request as an alert", async () => {

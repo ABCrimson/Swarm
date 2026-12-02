@@ -48,6 +48,15 @@ describe("ErrorBoundary", () => {
     expect(retryButton()).toHaveTextContent(`Retry (${MAX_RETRIES} Remaining)`);
   });
 
+  it("shows and toasts the error's message escaped", () => {
+    failure.thrown = new Error("bad\u202E\nrender");
+    renderBoundary();
+
+    expect(screen.getByRole("alert")).toHaveTextContent(String.raw`bad\u202E\nrender`);
+    expect(screen.getByRole("alert").textContent).not.toContain("\u202E");
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(String.raw`bad\u202E\nrender`);
+  });
+
   it("toasts a plain Error with its own message", () => {
     renderBoundary();
 

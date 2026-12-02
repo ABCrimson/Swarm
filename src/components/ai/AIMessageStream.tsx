@@ -1,4 +1,5 @@
 import { useDeferredValue } from "react";
+import { escapeForDisplay, escapeInvisibleInCode, settledStreamText } from "#lib/display-escape";
 
 interface AIMessageStreamProps {
   /** The raw (possibly still streaming) text content. */
@@ -222,11 +223,11 @@ function CodeBlock({ segment }: { readonly segment: ParsedSegment }): React.Reac
       tabIndex={0}
       className={CODE_BLOCK}
     >
-      {segment.language && <span className={LANG_LABEL}>{segment.language}</span>}
+      {segment.language && <span className={LANG_LABEL}>{escapeForDisplay(segment.language)}</span>}
       <code>
         {lines.map((line) => (
           <span key={line.key}>
-            {highlightCodeLine(line.text, segment.language)}
+            {highlightCodeLine(escapeInvisibleInCode(line.text), segment.language)}
             {"\n"}
           </span>
         ))}
@@ -239,7 +240,15 @@ function CodeBlock({ segment }: { readonly segment: ParsedSegment }): React.Reac
 
 /**
  * Renders (streaming) AI text with lightweight markdown: fenced code
- * blocks with OKLCH keyword highlighting and inline code. While
+ * blocks with OKLCH keyword highlighting and inline code. Prose and code
+ * go through `escapeInvisibleInCode` (a code line before it is tokenized)
+ * and a code block's language label through `escapeForDisplay`, so no bidi
+ * control, zero-width or other invisible character in a reply reaches the
+ * screen raw, except the joiners, emoji variation selectors and tag
+ * characters of an RGI emoji or an Arabic, Syriac or Indic word
+ * (`keptInvisibles`). The escapers run on the whole text received so far,
+ * never on one chunk; while it streams, a last grapheme cluster the next
+ * chunk may complete waits for it (`settledStreamText`). While
  * streaming it shows a blinking cursor (a `motion-safe` class, so it
  * honours reduced motion) and is `aria-busy`; `useDeferredValue` keeps
  * input responsive while text arrives quickly.
@@ -249,7 +258,7 @@ export function AIMessageStream({
   isStreaming,
 }: AIMessageStreamProps): React.ReactElement {
   const deferredContent = useDeferredValue(content);
-  const segments = parseContent(deferredContent);
+  const segments = parseContent(isStreaming ? settledStreamText(deferredContent) : deferredContent);
 
   return (
     <div className={CONTAINER} aria-busy={isStreaming || undefined}>
@@ -260,11 +269,13 @@ export function AIMessageStream({
           case "inline_code":
             return (
               <code key={`seg-${segment.start}`} className={INLINE_CODE_CLASS}>
-                {segment.content}
+                {escapeInvisibleInCode(segment.content)}
               </code>
             );
           default:
-            return <span key={`seg-${segment.start}`}>{segment.content}</span>;
+            return (
+              <span key={`seg-${segment.start}`}>{escapeInvisibleInCode(segment.content)}</span>
+            );
         }
       })}
       {isStreaming && <span className={CURSOR} aria-hidden="true" />}

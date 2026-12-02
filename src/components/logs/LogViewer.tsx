@@ -8,6 +8,7 @@ import { Button } from "#components/ui/Button";
 import { EmptyState } from "#components/ui/EmptyState";
 import type { PillTone } from "#components/ui/Pill";
 import { Pill } from "#components/ui/Pill";
+import { escapeForDisplay } from "#lib/display-escape";
 import type { LogEntry, LogLevel } from "#store/logs";
 import { LOG_LEVEL_LABEL, LOG_LEVELS, useLogStore } from "#store/logs";
 
@@ -31,17 +32,44 @@ function formatTimestamp(ts: number): string {
     .toString({ smallestUnit: "millisecond" });
 }
 
-/** Wraps the first case-insensitive match of `query` in `text` in a `<mark>`. */
-function highlightText(text: string, query: string): React.ReactNode {
-  if (!query) return text;
-  const idx = text.toLowerCase().indexOf(query.toLowerCase());
-  if (idx === -1) return text;
+/** Escaped once per entry: entries are immutable, and an entry trimmed from the log drops its copy. */
+const shownMessages = new WeakMap<LogEntry, string>();
 
+/** The message as a row shows it (escaped), which the search matches and marks. */
+function shownMessage(entry: LogEntry): string {
+  let shown = shownMessages.get(entry);
+  if (shown === undefined) {
+    shown = escapeForDisplay(entry.message);
+    shownMessages.set(entry, shown);
+  }
+  return shown;
+}
+
+/**
+ * A case-insensitive pattern for the forms a query matches the shown text in:
+ * as typed, so a value copied from a row (a doubled backslash, an escape such
+ * as backslash-n) finds it, and escaped, so the real characters (a single
+ * backslash, a pasted control character) find it too. It matches the shown
+ * text itself, and Unicode case-insensitive matching folds each code point to
+ * one, so a match's offsets are offsets into what the row shows even where a
+ * lower-case form is longer (U+0130). `null` for an empty query.
+ */
+function queryPattern(query: string): RegExp | null {
+  if (query === "") return null;
+  const forms = [...new Set([query, escapeForDisplay(query)])];
+  return new RegExp(forms.map((form) => RegExp.escape(form)).join("|"), "iv");
+}
+
+/** Wraps the earliest match of `pattern` in the shown text in a `<mark>`. */
+function highlightText(shown: string, pattern: RegExp | null): React.ReactNode {
+  const match = pattern?.exec(shown);
+  if (!match) return shown;
+  const end = match.index + match[0].length;
   return (
     <>
-      {text.slice(0, idx)}
-      <mark className="log-row__match">{text.slice(idx, idx + query.length)}</mark>
-      {text.slice(idx + query.length)}
+      {shown.slice(0, match.index)}
+      <mark className="log-row__match">{shown.slice(match.index, end)}</mark>
+      {shown.slice(end)}
     </>
   );
 }
@@ -77,12 +105,13 @@ export function LogViewer(): React.ReactElement {
     box: "content-box",
   });
 
-  const queryLower = deferredQuery.toLowerCase();
+  // The search matches the text a row shows, so what is on screen is what is found and marked.
+  const pattern = queryPattern(deferredQuery);
   const filteredEntries = entries.filter(
     (entry) =>
       activeLevels.has(entry.level) &&
       (selectedSource === null || entry.source === selectedSource) &&
-      (queryLower === "" || entry.message.toLowerCase().includes(queryLower)),
+      (pattern === null || pattern.test(shownMessage(entry))),
   );
   // The newest visible entry — at the retention cap the list length stops
   // changing while its tail still advances, so this (not the length) is
@@ -166,7 +195,7 @@ export function LogViewer(): React.ReactElement {
             style={{ "--log-window-top": `${startIndex * LOG_ROW_HEIGHT}px` } as CSSProperties}
           >
             {visibleEntries.map((entry) => (
-              <LogRow key={entry.id} entry={entry} searchQuery={deferredQuery} />
+              <LogRow key={entry.id} entry={entry} pattern={pattern} />
             ))}
           </div>
         </div>
@@ -192,11 +221,12 @@ export function LogViewer(): React.ReactElement {
 
 function LogRow({
   entry,
-  searchQuery,
+  pattern,
 }: {
   readonly entry: LogEntry;
-  readonly searchQuery: string;
+  readonly pattern: RegExp | null;
 }): React.ReactElement {
+  const message = shownMessage(entry);
   return (
     <div className="log-row h-(--log-row-height)">
       <time
@@ -213,8 +243,8 @@ function LogRow({
         {LOG_LEVEL_LABEL[entry.level]}
       </Pill>
       <span className="log-row__source">{entry.source}</span>
-      <span className="log-row__message" title={entry.message}>
-        {highlightText(entry.message, searchQuery)}
+      <span className="log-row__message" title={message}>
+        {highlightText(message, pattern)}
       </span>
     </div>
   );

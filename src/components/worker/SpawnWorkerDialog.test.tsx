@@ -8,6 +8,7 @@ import { open as openFolderPicker } from "@tauri-apps/plugin-dialog";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProbeReport } from "#lib/agent-events";
 
@@ -444,6 +445,54 @@ describe("SpawnWorkerDialog", () => {
 
     await waitFor(() => expect(onSpawned).toHaveBeenCalledWith("w-survivor"));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("escapes a provider's probe report and a rejected probe in the Unavailable note", async () => {
+    vi.mocked(agentProbe).mockImplementation((provider) =>
+      provider === "claude_code"
+        ? Promise.resolve({ available: false, version: null, detail: "Not\u202E Signed In" })
+        : Promise.reject(new Error("ipc\u2066 down")),
+    );
+
+    await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
+    await waitForProbeSettled();
+
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Codex" })).toBeDisabled());
+    const notes = screen.getAllByText(/Unavailable —/).map((note) => note.textContent);
+    expect(notes).toContain(String.raw`Claude Code Unavailable — Not\u202E Signed In`);
+    expect(notes).toContain(String.raw`Codex Unavailable — Probe Failed: ipc\u2066 down`);
+  });
+
+  it("escapes the adapter's spawn failure in the alert and the toast", async () => {
+    vi.mocked(spawnWorker).mockRejectedValue(new Error("exit 1:\u202E\nfake"));
+    const user = userEvent.setup();
+    await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
+    await waitForProbeSettled();
+
+    await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
+
+    const expected = String.raw`Spawn Failed: exit 1:\u202E\nfake`;
+    expect((await screen.findByRole("alert")).textContent).toBe(expected);
+    expect(toast.error).toHaveBeenCalledWith(expected);
+  });
+
+  it("escapes the agent session's failure in the toast for a surviving PTY worker", async () => {
+    vi.mocked(agentProbe).mockResolvedValue(AVAILABLE);
+    vi.mocked(agentSpawn).mockRejectedValue(
+      new AgentSpawnCommandError("w-survivor", "Not\u202E Signed In"),
+    );
+    const user = userEvent.setup();
+    await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} onSpawned={vi.fn()} />);
+    await waitForProbeSettled();
+    await user.click(screen.getByRole("radio", { name: "Claude Code" }));
+
+    await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        String.raw`Worker Spawned Without An Agent Session: Not\u202E Signed In`,
+      ),
+    );
   });
 
   it("closes on a backdrop click, where `closedby` is missing", async () => {

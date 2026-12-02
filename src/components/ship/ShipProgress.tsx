@@ -1,5 +1,6 @@
 import { Spinner } from "#components/ui/Spinner";
 import type { ShipProgressRow } from "#hooks/useShip";
+import { escapeForDisplay } from "#lib/display-escape";
 
 interface ShipProgressProps {
   readonly rows: readonly ShipProgressRow[];
@@ -66,7 +67,9 @@ function StatusIcon({
  * chosen action actually runs (never pre-rendered as pending), since
  * this app doesn't fabricate progress for steps that might not
  * happen. The list is a polite live region, so each step's completion
- * or failure is announced as it lands.
+ * or failure is announced as it lands. A row's detail (git stderr, hook
+ * output, a commit sha, the pushed ref, the compare link) is escaped
+ * with `escapeForDisplay`, in the text and its tooltip.
  */
 export function ShipProgress({ rows }: ShipProgressProps): React.ReactElement {
   // Collapse to the latest row per step (a step transitions
@@ -86,8 +89,8 @@ export function ShipProgress({ rows }: ShipProgressProps): React.ReactElement {
               <span className="sr-only">{` — ${STATUS_LABELS[row.status]}`}</span>
             </span>
             {row.detail != null && (
-              <span className={DETAIL_CLASS} title={row.detail}>
-                {row.detail}
+              <span className={DETAIL_CLASS} title={escapeForDisplay(row.detail)}>
+                {escapeForDisplay(row.detail)}
               </span>
             )}
           </li>

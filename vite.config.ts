@@ -46,7 +46,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       __APP_VERSION__: JSON.stringify(pkg.version),
       // Selects `wsTransport` at build time for `pnpm build:web`
       // (`--mode web`); every other mode sets it to "tauri", so
-      // `#lib/transport`'s `selectTransport()` picks `tauriTransport`.
+      // `#lib/transport` constructs no `WsTransport` and `transport` is `tauriTransport`.
       __SWARM_TRANSPORT__: JSON.stringify(mode === "web" ? "ws" : "tauri"),
     },
 

@@ -163,13 +163,15 @@ describe("CommandPalette", () => {
   });
 
   it("keeps the worker when the backend kill fails", async () => {
-    vi.mocked(killWorker).mockRejectedValueOnce(new Error("no such worker"));
+    vi.mocked(killWorker).mockRejectedValueOnce(new Error("no such\u202E worker"));
     addWorker("w-2", "Keeper");
 
     await killFromPalette("Keeper");
 
     await vi.waitFor(() =>
-      expect(toast.error).toHaveBeenCalledExactlyOnceWith("Kill Failed: no such worker"),
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+        String.raw`Kill Failed: no such\u202E worker`,
+      ),
     );
     expect(killWorker).toHaveBeenCalledExactlyOnceWith("w-2");
     expect(useWorkerStore.getState().workers.has("w-2")).toBe(true);

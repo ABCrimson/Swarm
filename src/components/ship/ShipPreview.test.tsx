@@ -280,6 +280,13 @@ describe("ShipPreview — AI prose section", () => {
     ).toBeInTheDocument();
   });
 
+  it("escapes a bidi override in the reason a generation failed", () => {
+    renderPreview({ aiProseState: "failed", aiProseError: "x\u202Ey" });
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(String.raw`Still Works. x\u202Ey.`);
+    expect(alert.textContent).not.toContain("\u202E");
+  });
+
   it("surfaces a failure message without blocking the rest of the preview from rendering", () => {
     renderPreview({ aiProseState: "failed" });
     expect(
@@ -413,17 +420,45 @@ describe("ShipPreview — preview details and editing", () => {
     const user = userEvent.setup();
     const props = renderPreview({ preflight: makePreflight({ staged: ["src/main.rs"] }) });
 
-    expect(screen.getByRole("button", { name: "All Changes" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await user.click(screen.getByRole("button", { name: "Already Staged" }));
+    expect(screen.getByRole("radio", { name: "All Changes" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Already Staged" })).not.toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "Already Staged" }));
+    expect(props.onModeChange).toHaveBeenCalledExactlyOnceWith("staged");
+  });
+
+  // A hidden mark in the unchecked pill left its label off-centre; each pill
+  // shows a mark (✓ checked, ○ not), and both stack the two glyphs in one
+  // cell so the slot is the wider glyph's width whichever is shown.
+  it("shows a mark in both staging pills, a check in the selected one and a ring in the other", () => {
+    renderPreview({ preflight: makePreflight({ staged: ["src/main.rs"] }) });
+
+    const marks = (name: string) => {
+      const label = screen.getByRole("radio", { name }).closest("label");
+      const check = within(label ?? document.body).getByText("✓");
+      const ring = within(label ?? document.body).getByText("○");
+      return { check, ring };
+    };
+    const all = marks("All Changes");
+    const staged = marks("Already Staged");
+    expect(all.check).not.toHaveClass("invisible");
+    expect(all.ring).toHaveClass("invisible");
+    expect(staged.check).toHaveClass("invisible");
+    expect(staged.ring).not.toHaveClass("invisible");
+    expect(staged.ring).toHaveClass("text-fg-dim");
+  });
+
+  it("moves the staging mode with the arrow keys", async () => {
+    const user = userEvent.setup();
+    const props = renderPreview({ preflight: makePreflight({ staged: ["src/main.rs"] }) });
+
+    screen.getByRole("radio", { name: "All Changes" }).focus();
+    await user.keyboard("{ArrowRight}");
     expect(props.onModeChange).toHaveBeenCalledExactlyOnceWith("staged");
   });
 
   it("hides the staging-mode toggle when nothing is pre-staged", () => {
     renderPreview();
-    expect(screen.queryByRole("button", { name: "Already Staged" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Already Staged" })).not.toBeInTheDocument();
   });
 
   it("gives both text areas a visible label and reports edits", async () => {
@@ -460,8 +495,8 @@ describe("ShipPreview — agent-controlled names", () => {
   it("names the staging-mode group by its heading", () => {
     renderPreview({ preflight: makePreflight({ staged: ["src/main.rs"] }) });
     const group = screen.getByRole("group", { name: "Staging Mode" });
-    expect(within(group).getByRole("button", { name: /All Changes/ })).toBeInTheDocument();
-    expect(within(group).getByRole("button", { name: /Already Staged/ })).toBeInTheDocument();
+    expect(within(group).getByRole("radio", { name: /All Changes/ })).toBeInTheDocument();
+    expect(within(group).getByRole("radio", { name: /Already Staged/ })).toBeInTheDocument();
   });
 
   it("escapes control characters in a blocker", () => {

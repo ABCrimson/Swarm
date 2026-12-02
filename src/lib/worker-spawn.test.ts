@@ -162,7 +162,7 @@ describe("spawnWorkerFromSpec", () => {
 
   it("still returns the worker id when session_add_worker fails", async () => {
     spawnWorkerMock.mockResolvedValueOnce("worker-5");
-    sessionAddWorkerMock.mockRejectedValueOnce(new Error("boom"));
+    sessionAddWorkerMock.mockRejectedValueOnce(new Error("bo\u202Eom"));
     using _consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const workerId = await spawnWorkerFromSpec({ name: "Agent" }, "missing-session");
@@ -170,7 +170,7 @@ describe("spawnWorkerFromSpec", () => {
     expect(workerId).toBe("worker-5");
     expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
       'Worker "Agent" Spawned But Could Not Join The Session',
-      { description: "boom" },
+      { description: String.raw`bo\u202Eom` },
     );
   });
 

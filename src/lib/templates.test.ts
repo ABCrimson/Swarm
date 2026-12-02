@@ -331,18 +331,18 @@ describe("createTemplateFromSession", () => {
 });
 
 describe("applyTemplate — Trojan Source", () => {
-  it("records a failed worker's name with bidi controls escaped", async () => {
+  it("records a failed worker's name and error with bidi controls escaped", async () => {
     const template: SessionTemplate = {
       ...builtIn("Single Agent"),
       workerConfigs: [{ name: "a\u202Eb" }],
     };
     createSessionMock.mockResolvedValueOnce(mockSession(crypto.randomUUID(), template.name));
-    spawnWorkerMock.mockRejectedValueOnce(new Error("no"));
+    spawnWorkerMock.mockRejectedValueOnce(new Error("n\u2066o"));
     using _consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const { failures } = await applyTemplate(template);
 
-    expect(failures).toEqual([String.raw`a\u202Eb: no`]);
+    expect(failures).toEqual([String.raw`a\u202Eb: n\u2066o`]);
   });
 });
 

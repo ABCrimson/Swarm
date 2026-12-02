@@ -386,6 +386,9 @@ export async function listWorkers(): Promise<Worker[]> {
  * `automation` get a credential-redacted preview, or a withheld notice
  * when the input contains any control other than CR or LF; `terminal`
  * never gets one).
+ *
+ * Each call is its own rpc, unordered against any other; a terminal
+ * types through {@link openTerminalInput} instead, which orders them.
  */
 export async function workerInput(
   id: string,
@@ -400,6 +403,142 @@ export async function workerInput(
     originWorker: prov?.originWorker,
     causeSeq: prov?.causeSeq,
   });
+}
+
+/**
+ * The most UTF-16 code units one terminal `worker_input` carries. A
+ * paste longer than this goes out as several writes, in order, one at a
+ * time. JSON spells a code unit in at most 6 bytes (`\u001b`), so a
+ * chunk stays far below the daemon's 2 MiB frame cap (`maxFrameBytes`;
+ * a larger frame closes the socket), and one PTY write never holds a
+ * daemon rpc slot for a whole multi-megabyte paste.
+ */
+export const TERMINAL_INPUT_CHUNK = 65_536;
+
+/** Human keystrokes for one worker's PTY; see {@link openTerminalInput}. */
+export interface TerminalInput {
+  /**
+   * Queues `data` behind earlier input. Resolves once the write that
+   * carried its last code unit succeeded. Rejects with a write's error
+   * when that write carried any of `data` or went out ahead of it, and
+   * with an `AbortError` when this terminal closed before all of `data`
+   * went out; only a paste longer than {@link TERMINAL_INPUT_CHUNK} can
+   * have been partly sent then.
+   */
+  write(data: string): Promise<void>;
+  /** Discards this terminal's queued input; nothing more of it is sent. A write already in flight completes. */
+  close(): void;
+}
+
+interface QueuedInput {
+  readonly owner: TerminalInput;
+  /** Not yet sent; shrinks from the front when a large paste is chunked. */
+  data: string;
+  readonly reply: PromiseWithResolvers<void>;
+}
+
+/** One worker's terminal input: what waits, and whether a write is out. */
+interface InputLane {
+  readonly queue: QueuedInput[];
+  busy: boolean;
+}
+
+/** Lanes with a write in flight; a lane is removed when it drains. */
+const inputLanes = new Map<string, InputLane>();
+
+function closedTerminalError(): DOMException {
+  return new DOMException("The Terminal Is Closed.", "AbortError");
+}
+
+/**
+ * Takes the next write off the front of `queue`: everything queued, up
+ * to {@link TERMINAL_INPUT_CHUNK} code units, never splitting a
+ * surrogate pair. Returns the text and the entries it completes; an entry
+ * cut short keeps its remainder at the front.
+ */
+function takeChunk(queue: QueuedInput[]): { data: string; completed: QueuedInput[] } {
+  let data = "";
+  const completed: QueuedInput[] = [];
+  for (const entry of queue) {
+    const room = TERMINAL_INPUT_CHUNK - data.length;
+    if (entry.data.length <= room) {
+      data += entry.data;
+      completed.push(entry);
+      continue;
+    }
+    let cut = room;
+    const last = entry.data.charCodeAt(cut - 1);
+    if (cut > 0 && last >= 0xd800 && last <= 0xdbff) cut--;
+    data += entry.data.slice(0, cut);
+    entry.data = entry.data.slice(cut);
+    break;
+  }
+  queue.splice(0, completed.length);
+  return { data, completed };
+}
+
+/** Sends `lane`'s queue for worker `id`, one write at a time, until it is empty. */
+async function drainInputLane(id: string, lane: InputLane): Promise<void> {
+  lane.busy = true;
+  while (lane.queue.length > 0) {
+    const { data, completed } = takeChunk(lane.queue);
+    try {
+      await invoke<void>("worker_input", { id, data, source: "terminal" });
+    } catch (err) {
+      // Input typed after a lost keystroke must not reach the PTY without
+      // it, so the queue goes with it.
+      for (const entry of [...completed, ...lane.queue.splice(0)]) entry.reply.reject(err);
+      break;
+    }
+    for (const entry of completed) entry.reply.resolve();
+  }
+  lane.busy = false;
+  inputLanes.delete(id);
+}
+
+/**
+ * Opens a terminal's input path to worker `id`'s PTY: human keystrokes
+ * (`source: "terminal"`, no provenance, never persisted). Every rpc runs
+ * as its own task on the daemon, so two `worker_input` calls in flight
+ * together can reach the PTY in either order, and a burst can exceed the
+ * daemon's per-connection rpc cap (8), which refuses the excess. So each
+ * worker has one lane, shared by every terminal open on it: at most one
+ * `worker_input` in flight, and input typed meanwhile is appended to the
+ * next write (chunked at {@link TERMINAL_INPUT_CHUNK}). A keystroke with
+ * nothing in flight is sent at once, with no added delay; otherwise it
+ * waits for the write ahead of it, about one round trip. A failed write
+ * rejects its callers and everything queued behind it, and the lane
+ * starts afresh with the next input.
+ */
+export function openTerminalInput(id: string): TerminalInput {
+  let closed = false;
+  const input: TerminalInput = {
+    write(data) {
+      if (closed) return Promise.reject(closedTerminalError());
+      if (data === "") return Promise.resolve();
+      let lane = inputLanes.get(id);
+      if (lane === undefined) {
+        lane = { queue: [], busy: false };
+        inputLanes.set(id, lane);
+      }
+      const reply = Promise.withResolvers<void>();
+      lane.queue.push({ owner: input, data, reply });
+      if (!lane.busy) void drainInputLane(id, lane);
+      return reply.promise;
+    },
+    close() {
+      closed = true;
+      const lane = inputLanes.get(id);
+      if (lane === undefined) return;
+      for (let i = lane.queue.length - 1; i >= 0; i--) {
+        const entry = lane.queue[i];
+        if (entry?.owner !== input) continue;
+        lane.queue.splice(i, 1);
+        entry.reply.reject(closedTerminalError());
+      }
+    },
+  };
+  return input;
 }
 
 /**

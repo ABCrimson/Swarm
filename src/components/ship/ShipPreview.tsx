@@ -36,6 +36,9 @@ interface ShipPreviewProps {
 const SECTION_CLASS = "flex flex-col gap-1.5";
 const LABEL_CLASS =
   "font-display text-(length:--text-md) font-semibold tracking-[-0.01em] text-fg-dim";
+/** A Staging Mode radio drawn as an interactive `.swarm-pill`; the native input is visually hidden and the label shows its focus ring. */
+const STAGING_OPTION_CLASS =
+  "relative swarm-pill has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-plasma";
 const MONO_ROW_CLASS =
   "flex items-center gap-1.5 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[0.75rem] text-fg";
 /** The branch row wraps whole items; only the branch name, alone on a line too narrow for it, ellipsizes. */
@@ -70,6 +73,21 @@ const ACTION_REASON_CLASS = "px-0.5 font-body text-[0.625rem] text-[oklch(0.60_0
 interface FileRow {
   readonly path: string;
   readonly reason: string | null;
+}
+
+/**
+ * A Staging Mode pill's mark: a check when selected, a dim ring when not, so
+ * both pills show a mark and centre their labels alike. Both glyphs share one
+ * grid cell, the other one `invisible`, so the slot is the wider glyph's
+ * width whichever is shown and a selection change resizes neither pill.
+ */
+function StagingMark({ checked }: { readonly checked: boolean }): React.ReactElement {
+  return (
+    <span aria-hidden="true" className="inline-grid justify-items-center">
+      <span className={`[grid-area:1/1] ${checked ? "" : "invisible"}`}>✓</span>
+      <span className={`[grid-area:1/1] text-fg-dim ${checked ? "invisible" : ""}`}>○</span>
+    </span>
+  );
 }
 
 /** Deduplicated union of `staged`/`unstaged`/`untracked` paths, annotated with each file's skip reason (if any). */
@@ -358,30 +376,44 @@ export function ShipPreview({
 
       {preflight.staged.length > 0 && (
         <div className={SECTION_CLASS}>
-          <span id={stagingId} className={LABEL_CLASS}>
-            Staging Mode
-          </span>
-          <fieldset aria-labelledby={stagingId} className="m-0 flex min-w-0 gap-2 border-0 p-0">
-            <Pill
-              interactive
-              tone={mode === "all" ? "info" : "neutral"}
-              size="sm"
-              onClick={() => onModeChange("all")}
-              aria-pressed={mode === "all"}
-            >
-              {mode === "all" && <span aria-hidden="true">✓ </span>}
-              All Changes
-            </Pill>
-            <Pill
-              interactive
-              tone={mode === "staged" ? "info" : "neutral"}
-              size="sm"
-              onClick={() => onModeChange("staged")}
-              aria-pressed={mode === "staged"}
-            >
-              {mode === "staged" && <span aria-hidden="true">✓ </span>}
-              Already Staged
-            </Pill>
+          <fieldset className="m-0 min-w-0 border-0 p-0">
+            <legend className={`${LABEL_CLASS} mb-1.5 p-0`}>Staging Mode</legend>
+            <div className="flex gap-2">
+              <label
+                className={STAGING_OPTION_CLASS}
+                data-tone={mode === "all" ? "info" : "neutral"}
+                data-size="sm"
+                data-interactive
+              >
+                <input
+                  type="radio"
+                  name={stagingId}
+                  className="sr-only"
+                  checked={mode === "all"}
+                  onChange={() => onModeChange("all")}
+                />
+                <span className="swarm-pill-label">
+                  <StagingMark checked={mode === "all"} /> All Changes
+                </span>
+              </label>
+              <label
+                className={STAGING_OPTION_CLASS}
+                data-tone={mode === "staged" ? "info" : "neutral"}
+                data-size="sm"
+                data-interactive
+              >
+                <input
+                  type="radio"
+                  name={stagingId}
+                  className="sr-only"
+                  checked={mode === "staged"}
+                  onChange={() => onModeChange("staged")}
+                />
+                <span className="swarm-pill-label">
+                  <StagingMark checked={mode === "staged"} /> Already Staged
+                </span>
+              </label>
+            </div>
           </fieldset>
         </div>
       )}
@@ -453,7 +485,7 @@ export function ShipPreview({
           {aiProseState === "failed" && (
             <span role="alert" className={ACTION_REASON_CLASS}>
               Generation Failed — Shipping With The Causal Record Alone Still Works.
-              {aiProseError != null && ` ${aiProseError.replace(/\.+$/, "")}.`}
+              {aiProseError != null && ` ${escapeForDisplay(aiProseError.replace(/\.+$/, ""))}.`}
             </span>
           )}
         </div>

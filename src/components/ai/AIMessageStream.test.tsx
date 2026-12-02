@@ -56,6 +56,39 @@ describe("AIMessageStream", () => {
     expect(hash).not.toHaveClass("italic");
   });
 
+  it("spells invisible characters in prose, inline code, a code block and its language label", () => {
+    const content =
+      'Run \u202Eit\u200B `rm\u2066 -rf` now\n```sh\u202E\nexport A="x\u202E\u2066y"\r\ndone\r\n```\nend \u2764\uFE0F';
+    const { container } = render(<AIMessageStream content={content} isStreaming={false} />);
+    const shown = container.textContent ?? "";
+
+    expect(shown).toContain(String.raw`Run \u202Eit\u200B `);
+    expect(container.querySelector("code:not(pre code)")?.textContent).toBe(
+      String.raw`rm\u2066 -rf`,
+    );
+    expect(container.querySelector("pre span")?.textContent).toBe(String.raw`sh\u202E`);
+    expect(container.querySelector("pre code")?.textContent).toBe(
+      'export A="x\\u202E\\u2066y"\ndone\n',
+    );
+    expect(shown).toContain("end \u2764\uFE0F");
+    for (const raw of ["\u202E", "\u2066", "\u200B"]) expect(shown).not.toContain(raw);
+  });
+
+  it("holds back an emoji a chunk cut after its joiner until the stream completes it, instead of flashing an escape", () => {
+    const { container, rerender } = render(
+      <AIMessageStream content={"end \u{1F468}\u200D"} isStreaming />,
+    );
+    const shown = (): string => container.firstElementChild?.textContent ?? "";
+    expect(shown()).toBe("end ");
+
+    rerender(<AIMessageStream content={"end \u{1F468}\u200D\u{1F4BB}"} isStreaming />);
+    expect(shown()).toBe("end \u{1F468}\u200D\u{1F4BB}");
+
+    // A stream that ends on the joiner shows it escaped.
+    rerender(<AIMessageStream content={"end \u{1F468}\u200D"} isStreaming={false} />);
+    expect(shown()).toBe("end \u{1F468}\\u200D");
+  });
+
   it("marks a streaming block busy and shows the cursor", () => {
     const { container } = render(<AIMessageStream content="Hi" isStreaming />);
     expect(container.firstElementChild).toHaveAttribute("aria-busy", "true");

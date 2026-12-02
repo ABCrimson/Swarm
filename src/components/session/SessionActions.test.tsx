@@ -101,18 +101,20 @@ describe("SessionActions — new session", () => {
 
   it("shows a failure under the field and keeps what was typed", async () => {
     const user = userEvent.setup();
-    mockCreateAndActivate.mockRejectedValue(new Error("backend down"));
+    mockCreateAndActivate.mockRejectedValue(new Error("backend\u202E down"));
     const input = await openForm(user);
 
     await user.type(input, "Gamma{Enter}");
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Failed To Create Session: backend down",
+      String.raw`Failed To Create Session: backend\u202E down`,
     );
     const field = screen.getByRole("textbox", { name: "Session Name" });
     expect(field).toHaveValue("Gamma");
     expect(field).toHaveAttribute("aria-invalid", "true");
-    expect(field).toHaveAccessibleDescription("Failed To Create Session: backend down");
+    expect(field).toHaveAccessibleDescription(
+      String.raw`Failed To Create Session: backend\u202E down`,
+    );
   });
 
   it("refuses a whitespace-only name without calling the backend", async () => {
@@ -175,13 +177,15 @@ describe("SessionActions — import in the desktop app", () => {
 
   it("toasts a failed import", async () => {
     const user = userEvent.setup();
-    mockImport.mockRejectedValue(new Error("Invalid Session File Format"));
+    mockImport.mockRejectedValue(new Error("Invalid Session File Format\u202E"));
     render(<SessionActions />);
 
     await user.click(screen.getByRole("button", { name: "Import" }));
 
     await vi.waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith("Import Failed: Invalid Session File Format");
+      expect(toast.error).toHaveBeenCalledWith(
+        String.raw`Import Failed: Invalid Session File Format\u202E`,
+      );
     });
   });
 });

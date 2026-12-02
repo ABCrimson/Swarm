@@ -107,7 +107,7 @@ export async function spawnWorkerFromSpec(
       toast.warning(
         `Worker "${escapeForDisplay(processOptions.name)}" Spawned But Could Not Join The Session`,
         {
-          description: errorMessage(err),
+          description: escapeForDisplay(errorMessage(err)),
         },
       );
     }

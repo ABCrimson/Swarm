@@ -673,15 +673,20 @@ editable), and the spawn dialog's Webview Anthropic provider (the dialog starts 
 The Desktop App" when it cannot run. The table is in [daemon.md](daemon.md#what-the-browser-build-offers).
 
 `wsTransport` also wakes on `visibilitychange` (to visible), `pageshow` and `online`, because a sleeping
-page throttles or freezes its timers and the link can die unseen (the 30 s rpc watchdog runs only while
-an rpc is pending). A pending reconnect timer is cleared and the connect runs at once with the backoff
+page throttles or freezes its timers and the link can die unseen (the idle watchdog, 5 s widening to at most 30 s,
+and the 30 s rpc watchdog run on timers the sleeping page throttles). A pending reconnect timer is cleared and the connect runs at once with the backoff
 reset; an open socket that delivers no frame within `WAKE_PROBE_MS` (1500 ms, three `system_metrics`
 periods) is abandoned and reconnects. A transport stopped by `DaemonAuthError` ignores wakes.
 
 `src/lib/event-bus.ts` subscribes to `swarm://events`, validates the envelope, dedupes by seq, and on a
-seq gap buffers live events and backfills from `events_since` (pages of 5000), retrying with doubling
+seq gap buffers live events and backfills from `events_since` (pages of 5000; a buffered event
+below a backfilled row is dispatched before it, and the rows past the newest buffered event are
+left to the live lane: over swarmd the page arrives ahead of the event frames queued behind it,
+which would otherwise arrive as already seen), retrying with doubling
 delays (0.25 s upward, 6 attempts) before skipping an unfillable gap. An empty page means the gap was
-ephemeral by design. `onEvent(type, handler)` delivers payloads already parsed against the type's schema
+ephemeral by design. A swarmd replay (`swarm://replay` start to end, from `wsTransport`) is the
+exception: its gaps are ephemeral by design and are not backfilled, and `replayEnd.seq` becomes the
+cursor. `onEvent(type, handler)` delivers payloads already parsed against the type's schema
 in `src/lib/event-payloads.ts`; `onEvent("*", …)` receives every raw envelope; `waitFor(predicate, ms)`
 resolves on a receipt event.
 

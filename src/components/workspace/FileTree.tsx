@@ -211,7 +211,7 @@ function ListedTree({
   if (root.status === "error") {
     return (
       <p role="alert" className="p-4 text-md text-rose">
-        Could Not Read This Folder: {root.message}
+        Could Not Read This Folder: {escapeForDisplay(root.message)}
       </p>
     );
   }

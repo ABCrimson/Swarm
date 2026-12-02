@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Pill } from "#components/ui/Pill";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapeInvisibleInCode } from "#lib/display-escape";
 import { HighlightedJson } from "./HighlightedJson.tsx";
 
 // ── Types ───────────────────────────────────────────
@@ -120,6 +120,23 @@ function StatusIndicator({ status }: { readonly status: ToolStatus }): React.Rea
 /** Results longer than this start collapsed. */
 const COLLAPSE_THRESHOLD = 500;
 
+/** How many code points of a collapsed result its preview shows at most, in whole grapheme clusters. */
+const PREVIEW_CODE_POINTS = 200;
+
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The whole grapheme clusters at the start of `text` that together hold at most `count` code points, so the cut never splits an emoji or a letter from its marks. */
+function graphemePrefix(text: string, count: number): string {
+  let end = 0;
+  let taken = 0;
+  for (const { segment } of GRAPHEMES.segment(text)) {
+    taken += [...segment].length;
+    if (taken > count) break;
+    end += segment.length;
+  }
+  return text.slice(0, end);
+}
+
 function parseJson(
   text: string,
 ): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
@@ -140,7 +157,7 @@ function ResultViewer({ result }: { readonly result: string }): React.ReactEleme
         <pre
           className={`${JSON_BOX} m-0 max-h-30 overflow-hidden font-mono wrap-anywhere whitespace-pre-wrap`}
         >
-          {result.slice(0, 200)}…
+          {escapeInvisibleInCode(graphemePrefix(result, PREVIEW_CODE_POINTS))}…
         </pre>
         <button type="button" onClick={() => setCollapsed(false)} className={EXPAND_BUTTON}>
           Show Full Result
@@ -153,7 +170,7 @@ function ResultViewer({ result }: { readonly result: string }): React.ReactEleme
     <HighlightedJson data={parsed.value} className={JSON_BOX} />
   ) : (
     <pre className={`${JSON_BOX} m-0 font-mono wrap-anywhere whitespace-pre-wrap text-fg`}>
-      {result}
+      {escapeInvisibleInCode(result)}
     </pre>
   );
 }
@@ -186,9 +203,14 @@ const BODY =
 /**
  * Collapsible card for one tool call: a status indicator (reduced-motion
  * aware), the tool's name badge, and — expanded — its input and result
- * as highlighted JSON (long results start collapsed). The browser owns the
- * open state of the native details element; the summary's accessible name
- * carries the tool and its status.
+ * as highlighted JSON, or plain text for a result that is not JSON (long
+ * results start collapsed). The browser owns the open state of the native
+ * details element; the summary's accessible name carries the tool and its
+ * status. The name goes through `escapeForDisplay`, the input, result and
+ * collapsed preview through `escapeInvisibleInCode`, so no bidi, zero-width or
+ * other invisible character in the card reaches the screen raw (only the
+ * joiners and selectors of an emoji or of an Arabic, Syriac or Indic word
+ * do), as none does in the escaped approval row beside it.
  */
 export function ToolCallDisplay({
   name,

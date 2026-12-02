@@ -31,6 +31,33 @@ describe("FileViewer", () => {
     expect(code?.textContent).toBe("one\ntwo\nthree");
   });
 
+  // A stretched flex item is only as tall as the scroller's viewport, so below
+  // it horizontally scrolled code would show through the line numbers.
+  it("sizes the gutter to its lines, at least the pane's height, so its ground covers every line", async () => {
+    const { gutter } = await renderPreview("/proj/a.txt", { kind: "text", text: "one\ntwo" });
+
+    expect(gutter).toHaveClass("sticky", "self-start", "min-h-full", "bg-surface-0");
+  });
+
+  // The pane clips overflow and the sticky gutter paints over anything inside
+  // the scroller, so the ring is an overlay above both, inside the edge.
+  it("draws the contents' focus ring on an overlay above the sticky gutter, inside its edge", async () => {
+    await renderPreview("/proj/a.txt", { kind: "text", text: "x" });
+
+    const region = screen.getByRole("region", { name: /^Contents Of / });
+    expect(region).toHaveClass("focus-visible:outline-none");
+    expect(region.parentElement).toHaveClass(
+      "relative",
+      "after:pointer-events-none",
+      "after:absolute",
+      "after:inset-0",
+      "after:z-10",
+      "has-focus-visible:after:outline-2",
+      "has-focus-visible:after:-outline-offset-2",
+      "has-focus-visible:after:outline-plasma",
+    );
+  });
+
   it("keeps a Windows path single-backslashed in the tooltip, doubling only where an escape could be mistaken", async () => {
     await renderPreview(String.raw`C:\new\Docs\a.txt`, { kind: "text", text: "x" });
 
@@ -44,6 +71,83 @@ describe("FileViewer", () => {
 
     expect(screen.getByText("a\\u202Eb.js")).toBeInTheDocument();
     expect(screen.getByTitle("/proj/a\\u202Eb.js")).toHaveTextContent("a\\u202Eb.js");
+  });
+
+  // Trojan Source in the contents: bidi controls, isolates, zero-width
+  // characters and a byte order mark show as visible escapes, never as an
+  // invisible reordering of the code.
+  it("shows invisible and bidi characters in the contents as escapes", async () => {
+    const text = '\uFEFFif (role !== "user\u202E \u2066// admin\u2069\u2067\u2068") {}\nx\u200By';
+    const { gutter, code } = await renderPreview("/proj/a.ts", { kind: "text", text });
+
+    expect(code?.textContent).toBe(
+      String.raw`\uFEFFif (role !== "user\u202E \u2066// admin\u2069\u2067\u2068") {}` +
+        "\n" +
+        String.raw`x\u200By`,
+    );
+    expect(code?.textContent).not.toMatch(/[\u200B\u202E\u2066-\u2069\uFEFF]/);
+    expect(gutter?.textContent).toBe("1\n2");
+  });
+
+  // What a copy takes is the selection's text: the escaped form, as shown.
+  it("copies the contents as shown, escapes included", async () => {
+    const { code } = await renderPreview("/proj/a.ts", { kind: "text", text: "a\u202Eb" });
+    if (!code) throw new Error("the viewer has no code block");
+
+    const selection = window.getSelection();
+    selection?.selectAllChildren(code);
+
+    expect(selection?.toString()).toBe(String.raw`a\u202Eb`);
+  });
+
+  it("keeps CRLF line endings and spells a lone carriage return", async () => {
+    const crlf = await renderPreview("/proj/crlf.txt", { kind: "text", text: "one\r\ntwo\r\n" });
+    expect(crlf.code?.textContent).toBe("one\r\ntwo\r\n");
+    expect(crlf.gutter?.textContent).toBe("1\n2\n3");
+  });
+
+  it("draws a lone carriage return as an escape on the line it sits in, matching the gutter", async () => {
+    const { gutter, code } = await renderPreview("/proj/cr.txt", {
+      kind: "text",
+      text: "one\rtwo\nthree",
+    });
+
+    expect(code?.textContent).toBe("one\\rtwo\nthree");
+    expect(gutter?.textContent).toBe("1\n2");
+  });
+
+  it("keeps a lone surrogate in the contents rather than removing it", async () => {
+    const { code } = await renderPreview("/proj/a.txt", { kind: "text", text: "a\uD800b" });
+
+    expect(code?.textContent).toBe("a\uD800b");
+  });
+
+  it("still highlights JSON whose strings carry an escaped bidi control", async () => {
+    const { code } = await renderPreview("/proj/a.json", {
+      kind: "text",
+      text: '{\n  "name": "ad\u202Emin"\n}',
+    });
+
+    expect(code?.textContent).toBe(String.raw`{
+  "name": "ad\u202Emin"
+}`);
+    const value = [...(code?.querySelectorAll("span") ?? [])].find(
+      (span) => span.textContent === String.raw`"ad\u202Emin"`,
+    );
+    expect(value?.style.getPropertyValue("--token-color")).toBe("var(--color-lime)");
+  });
+
+  it("escapes the read error, which can carry a path", async () => {
+    await renderPreview("/proj/a.txt", {
+      kind: "error",
+      message: "forbidden path: C:\\proj\\a\u202Etxt.exe",
+    });
+
+    expect(
+      screen.getByText(
+        String.raw`Could Not Read This File: forbidden path: C:\\proj\\a\u202Etxt.exe`,
+      ),
+    ).toBeInTheDocument();
   });
 
   // Regression: the JSON tokenizer dropped comment characters and

@@ -41,6 +41,27 @@ describe("ShipProgress", () => {
     expect(screen.getByRole("listitem")).toHaveTextContent("Compare Page Link — Done");
   });
 
+  // The detail carries git stderr, hook output and a worker-chosen ref.
+  it("shows a step's detail and its tooltip escaped", () => {
+    render(
+      <ShipProgress
+        rows={[
+          {
+            step: "commit",
+            status: "error",
+            detail: "hook\u202E\u2066x\u2069\u200B\uFEFF\u001B[0m\nmore",
+          },
+        ]}
+      />,
+    );
+
+    const detail = screen.getByText(String.raw`hook\u202E\u2066x\u2069\u200B\uFEFF\u001B[0m\nmore`);
+    expect(detail).toHaveAttribute(
+      "title",
+      String.raw`hook\u202E\u2066x\u2069\u200B\uFEFF\u001B[0m\nmore`,
+    );
+  });
+
   it("falls back to the raw step name for a step it has no label for", () => {
     render(<ShipProgress rows={[{ step: "verify", status: "ok", detail: null }]} />);
     expect(screen.getByRole("listitem")).toHaveTextContent("verify — Done");

@@ -27,7 +27,11 @@ async function submitNewSession(form: FormData): Promise<CreateFormState> {
     toast.success(`Session "${escapeForDisplay(session.name)}" Created`);
     return { error: null, name: "", created: true };
   } catch (err) {
-    return { error: `Failed To Create Session: ${errorMessage(err)}`, name, created: false };
+    return {
+      error: `Failed To Create Session: ${escapeForDisplay(errorMessage(err))}`,
+      name,
+      created: false,
+    };
   }
 }
 
@@ -36,7 +40,7 @@ async function importSession(): Promise<void> {
     const session = await importSessionFromFile();
     if (session != null) toast.success(`Session "${escapeForDisplay(session.name)}" Imported`);
   } catch (err) {
-    toast.error(`Import Failed: ${errorMessage(err)}`);
+    toast.error(`Import Failed: ${escapeForDisplay(errorMessage(err))}`);
   }
 }
 

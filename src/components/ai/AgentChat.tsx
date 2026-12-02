@@ -4,7 +4,7 @@ import { Button } from "#components/ui/Button";
 import { Pill, type PillTone } from "#components/ui/Pill";
 import type { PermissionDecision } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapeInvisibleInCode, settledStreamText } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
@@ -191,7 +191,7 @@ function PermissionRow({
       }
     } catch (err) {
       if (setPermissionState(workerId, payload.requestId, "pending", "answering")) {
-        toast.error(`Permission Answer Failed: ${errorMessage(err)}`);
+        toast.error(`Permission Answer Failed: ${escapeForDisplay(errorMessage(err))}`);
       }
     }
   };
@@ -272,7 +272,7 @@ function TranscriptRow({
         return (
           <div className={`${THINKING_BLOCK} ${ROW}`}>
             <span className="sr-only">Assistant (thinking): </span>
-            {text}
+            {escapeInvisibleInCode(text)}
           </div>
         );
       }
@@ -301,7 +301,9 @@ function TranscriptRow({
       const { status, error, durationMs, numTurns, costUsd } = item.payload;
       return (
         <div className={`${status === "ok" ? SETTLED : SETTLED_ERROR} ${ROW}`}>
-          {status === "ok" ? "Turn Complete" : `Turn Failed${error ? `: ${error}` : ""}`}
+          {status === "ok"
+            ? "Turn Complete"
+            : `Turn Failed${error ? `: ${escapeForDisplay(error)}` : ""}`}
           {", "}
           <span className={SETTLED_NUMBER}>{formatDurationMs(durationMs)}</span>
           {numTurns != null && (
@@ -361,7 +363,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
       // Never admitted (e.g. the scheduler queue is full): no settle
       // will arrive for it, so the bubble fails here.
       useAgentSessionStore.getState().failUserTurn(workerId, bubbleId);
-      toast.error(`Send Turn Failed: ${errorMessage(err)}`);
+      toast.error(`Send Turn Failed: ${escapeForDisplay(errorMessage(err))}`);
     });
   };
 
@@ -371,7 +373,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
     const turnId = transcript.currentTurnId;
     if (!turnId) return;
     agentCancel(workerId, turnId).catch((err: unknown) => {
-      toast.error(`Cancel Failed: ${errorMessage(err)}`);
+      toast.error(`Cancel Failed: ${escapeForDisplay(errorMessage(err))}`);
     });
   };
 
@@ -396,7 +398,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
             block.kind === "thinking" ? (
               <div key={key} className={THINKING_BLOCK} aria-busy="true">
                 <span className="sr-only">Assistant (thinking): </span>
-                {block.text}
+                {escapeInvisibleInCode(settledStreamText(block.text))}
               </div>
             ) : (
               <div key={key} className={STREAM_WRAP}>

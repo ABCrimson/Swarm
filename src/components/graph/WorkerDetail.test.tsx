@@ -259,7 +259,7 @@ describe("WorkerDetail", () => {
   it("surfaces an opener rejection as a Title Case error toast", async () => {
     const user = userEvent.setup();
     tauri.openWorkerDirectory.mockRejectedValueOnce(
-      new Error("Refusing To Open The Worktree: It Is Not A Directory."),
+      new Error("Refusing To Open The Worktree: It Is Not A Directory.\u202E"),
     );
     const worker = createWorker({
       worktreePath: "/home/user/.swarm/worktrees/repo-abcd1234/w-33334444",
@@ -270,7 +270,7 @@ describe("WorkerDetail", () => {
     await user.click(screen.getByText("/home/user/.swarm/worktrees/repo-abcd1234/w-33334444"));
 
     expect(toast.error).toHaveBeenCalledWith(
-      "Could Not Open Worktree: Refusing To Open The Worktree: It Is Not A Directory.",
+      String.raw`Could Not Open Worktree: Refusing To Open The Worktree: It Is Not A Directory.\u202E`,
     );
   });
 

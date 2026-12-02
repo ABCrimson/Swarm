@@ -20,16 +20,19 @@ import type { DomainEventFrame } from "./tauri-ipc.ts";
  * from {@link SwarmdScript} over a fresh backend, with `events_since`
  * paging its own log (`limit` capped at `PAGE_LIMIT`, as the daemon caps
  * it) and any other command resolving `null`, always with `ok: true`.
- * There is no `system_metrics` heartbeat (the daemon sends one every
- * 500 ms): every rpc is answered at once, so the transport's link
- * watchdog, which relies on that heartbeat, never reaches a check with an
- * rpc pending, and {@link installSwarmd} keeps `online` from the page, the
- * one wake seen to reach an open, quiet socket in these specs, so the wake
- * probe, which relies on the heartbeat too, does not abandon it; a spec that
- * fires `pageshow` (a back/forward-cache restore) or turns the tab visible
- * still gets the probe, and with no heartbeat it loses the socket.
- * And `rpcResult` shares the event channel's order, where the daemon serves
- * it on a priority lane (`crates/swarmd/src/ws.rs`).
+ * The `system_metrics` heartbeat runs every 500 ms from the first
+ * accepted socket on, whether or not a socket is open, and takes the next
+ * seq without being logged, as the daemon's ephemeral events do
+ * (`is_persistent` in `orchestration/engine.rs`); it goes to every live
+ * socket, so the transport's watchdogs see a live link. The stand-in
+ * numbers published events too (see {@link FakeSwarmd.publish}), so a
+ * warm reconnect meets the daemon's post-replay gap whenever a heartbeat
+ * took a seq between the last replayed event and the new socket's
+ * `ready`: the first live event lies past `replayEnd.seq + 1` and the
+ * event bus asks `events_since` once, from `replayEnd.seq`. The daemon's
+ * metrics run from its start instead of from the first socket. And `rpcResult` shares the event channel's
+ * order, where the daemon serves it on a priority lane
+ * (`crates/swarmd/src/ws.rs`).
  */
 export interface SwarmdScript {
   /** The daemon token a `hello` must carry. */
@@ -84,6 +87,8 @@ const PROTOCOL_VERSION = 1;
 const CAPS = { maxFrameBytes: 2 * 1024 * 1024, maxConnections: 32, replayPageSize: 5000 };
 /** `CLOSE_UNAUTHORIZED` in `ws.rs`. */
 const CLOSE_UNAUTHORIZED = 4401;
+/** `METRICS_INTERVAL` in `crates/swarm-core/src/metrics.rs`: the daemon's heartbeat period. */
+const METRICS_INTERVAL_MS = 500;
 
 /** No workers, no sessions: what `list_*` returns on a daemon with an empty registry. */
 const FRESH_BACKEND: Readonly<Record<string, unknown>> = {
@@ -96,7 +101,7 @@ interface Connection {
   readonly route: WebSocketRoute;
   /** The `hello` the socket was accepted with. */
   readonly hello: HelloFrame;
-  /** Every frame sent to the page on this socket, in wire order. */
+  /** Every frame sent to the page on this socket but the heartbeat, in wire order. */
   readonly sent: Array<ServerFrame | DomainEventFrame>;
   /** The `seq`s of the events this socket's warm `hello` replayed. */
   readonly replayed: number[];
@@ -111,15 +116,32 @@ export type SwarmdConnection = Readonly<Pick<Connection, "hello" | "sent" | "rep
 export class FakeSwarmd {
   /** Every `hello` received, refused ones included, in arrival order. */
   readonly hellos: HelloFrame[] = [];
-  /** Every `rpc` command name received, in arrival order. */
-  readonly commands: string[] = [];
+  /** Every `rpc` received, as its command and arguments, in arrival order. */
+  readonly rpcs: Array<{ readonly cmd: string; readonly args: Readonly<Record<string, unknown>> }> =
+    [];
   private readonly connections: Connection[] = [];
   private readonly log: DomainEventFrame[];
+  /** The last seq issued, heartbeats included. */
+  private seq: number;
   private readonly script: SwarmdScript;
+  /** The `system_metrics` heartbeat, running from the first accepted socket until {@link stop}. */
+  private heartbeat: ReturnType<typeof setInterval> | null = null;
 
   constructor(script: SwarmdScript) {
     this.script = script;
     this.log = [...(script.log ?? [])];
+    this.seq = this.log.at(-1)?.seq ?? 0;
+  }
+
+  /** Every `rpc` command name received, in arrival order. */
+  get commands(): string[] {
+    return this.rpcs.map((rpc) => rpc.cmd);
+  }
+
+  /** Stops the heartbeat; {@link installSwarmd} calls it when the page closes. */
+  stop(): void {
+    if (this.heartbeat !== null) clearInterval(this.heartbeat);
+    this.heartbeat = null;
   }
 
   /** The accepted sockets, oldest first. */
@@ -127,18 +149,24 @@ export class FakeSwarmd {
     return this.connections;
   }
 
-  /** The head `seq` (`OrchestrationEngine::head_seq`). */
+  /** The head `seq`, heartbeats included (`OrchestrationEngine::head_seq`). */
   get headSeq(): number {
-    return this.log.at(-1)?.seq ?? 0;
+    return this.seq;
   }
 
-  /** Appends `events` to the log and sends them to every live socket, in order. */
-  publish(events: readonly DomainEventFrame[]): void {
-    for (const event of events) {
-      if (event.seq <= this.headSeq) throw new Error(`seq ${event.seq} is not past the head`);
-      this.log.push(event);
-      for (const conn of this.connections) if (conn.open) this.send(conn, event);
-    }
+  /**
+   * Gives each of `events` the next seq, as the engine does (the `seq` a
+   * spec's `EventLog` put on it is replaced, since heartbeats take seqs
+   * too), appends it to the log and sends it to every live socket, in
+   * order. Returns the seqs given.
+   */
+  publish(events: readonly DomainEventFrame[]): number[] {
+    return events.map((event) => {
+      const logged = { ...event, seq: ++this.seq };
+      this.log.push(logged);
+      for (const conn of this.connections) if (conn.open) this.send(conn, logged);
+      return logged.seq;
+    });
   }
 
   /**
@@ -171,12 +199,13 @@ export class FakeSwarmd {
         this.attach(conn);
       } else if (frame.frame === "rpc") {
         // A second `hello` on an established connection is ignored.
-        this.commands.push(frame.cmd);
+        const args = frame.args ?? {};
+        this.rpcs.push({ cmd: frame.cmd, args });
         this.send(conn, {
           frame: "rpcResult",
           id: frame.id,
           ok: true,
-          result: this.reply(frame.cmd, frame.args ?? {}),
+          result: this.reply(frame.cmd, args),
         });
       }
     });
@@ -202,6 +231,20 @@ export class FakeSwarmd {
     }
     this.send(conn, { frame: "replayEnd", seq: cursor });
     conn.open = true;
+    this.heartbeat ??= setInterval(() => this.beat(), METRICS_INTERVAL_MS);
+  }
+
+  /** One `system_metrics` event with the next seq, unlogged, to every live socket and kept out of `sent`. */
+  private beat(): void {
+    const now = Date.now();
+    const frame: DomainEventFrame = {
+      seq: ++this.seq,
+      ts: now,
+      type: "system_metrics",
+      payload: { cpuPercent: 0, memoryMb: 0, memoryTotalMb: 0, workerCount: 0, timestamp: now },
+    };
+    const message = JSON.stringify(frame);
+    for (const conn of this.connections) if (conn.open) conn.route.send(message);
   }
 
   private reply(cmd: string, args: Readonly<Record<string, unknown>>): unknown {
@@ -234,29 +277,19 @@ function isClientFrame(raw: unknown): raw is HelloFrame | RpcFrame {
  * Routes the page's `/ws` socket to a new {@link FakeSwarmd}; call before
  * `page.goto`.
  *
- * It also keeps `online` events from the page's listeners. `wsTransport`
- * answers a wake (`online`, `pageshow`, the tab turning visible) by
- * abandoning an open socket that delivers no frame within `WAKE_PROBE_MS`.
- * The daemon's 500 ms `system_metrics` heartbeat keeps a live socket past
- * that probe; this stand-in has none, so a wake replaces a healthy socket,
- * and a live event published before the reconnect is lost to a tab that has
- * seen no event yet (its `hello` is cold). WebKit fires `online` on the page after load at times:
- * measured on 2026-12-02 in WSL Ubuntu 26.10 with Playwright's WebKit 27.2
- * against the CI production bundle, about 1.5 s after `pageshow` in 1 of 20
- * runs of the reconnect test, and two of three runs of CI's e2e command had
- * one `web-webkit` failure of that shape (the reconnect test's second socket
- * opening before the drop; the cold-attach test's live worker never shown).
- * A dispatched `online` reproduces both on either engine, and Chromium fired
- * none in 20 runs. Without the event the transport keeps the socket, as a
- * wake does with a real daemon.
+ * Every wake event reaches the page. `wsTransport` answers a wake
+ * (`online`, `pageshow`, the tab turning visible) by abandoning an open
+ * socket that delivers no frame within `WAKE_PROBE_MS` (1.5 s), and the
+ * heartbeat, every 500 ms from the first `replayEnd` on, puts three frames
+ * inside that window, as the daemon's does; before `replayEnd` the
+ * handshake's own frames answer the probe. WebKit fires `online` on the
+ * page after load at times (measured on 2026-12-02 in WSL Ubuntu 26.10 with
+ * Playwright's WebKit 27.2, about 1.5 s after `pageshow` in 1 of 20 runs),
+ * and the transport keeps the socket through it.
  */
 export async function installSwarmd(page: Page, script: SwarmdScript): Promise<FakeSwarmd> {
-  await page.addInitScript(() => {
-    window.addEventListener("online", (event) => event.stopImmediatePropagation(), {
-      capture: true,
-    });
-  });
   const daemon = new FakeSwarmd(script);
+  page.on("close", () => daemon.stop());
   await page.routeWebSocket(/\/ws$/, (route) => daemon.accept(route));
   return daemon;
 }

@@ -341,7 +341,7 @@ export async function applyTemplate(template: SessionTemplate): Promise<{
         `applyTemplate: failed to spawn worker "${spec.name}" from template "${template.name}"`,
         err,
       );
-      failures.push(`${escapeForDisplay(spec.name)}: ${errorMessage(err)}`);
+      failures.push(`${escapeForDisplay(spec.name)}: ${escapeForDisplay(errorMessage(err))}`);
     }
   }
 

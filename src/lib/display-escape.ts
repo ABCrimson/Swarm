@@ -2,10 +2,21 @@
 // show (the SEC-4 escaping contract): escape such a string here rather than
 // writing a second copy. Two forms share one escaper: `escapeForDisplay` for
 // free text and `escapePathForDisplay` for a value the call site knows is a
-// path.
+// path. `escapeInvisibleInCode` spells the same invisible characters the same
+// way in text shown as code, keeping its line structure and its backslashes.
+// All three keep raw the few invisible characters that are part of what real
+// text says (`keptInvisibles`) and spell out every other one.
 
-/** Control, format, line/paragraph separator and default-ignorable characters (bidi, zero-width, tag, variation selector) that must never reach the screen raw. */
-const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+/** Control, format, line/paragraph separator and default-ignorable characters (bidi, zero-width, tag, variation selector) that must never reach the screen raw, except where `keptInvisibles` keeps one. */
+const INVISIBLE_CLASS = String.raw`[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]`;
+
+const INVISIBLE = new RegExp(INVISIBLE_CLASS, "u");
+
+/** A backslash or an invisible character: what `escapeForDisplay` and `escapePathForDisplay` may change. */
+const NEEDS_ESCAPE = new RegExp(String.raw`\\|${INVISIBLE_CLASS}`, "u");
+
+/** What `escapeInvisibleInCode` replaces: a lone carriage return, or any invisible character except tab, newline and carriage return. */
+const INVISIBLE_IN_CODE = new RegExp(String.raw`\r(?!\n)|(?![\t\n\r])${INVISIBLE_CLASS}`, "gu");
 
 /** What follows a backslash when it begins a `\uXXXX` or `\u{X…}` escape. */
 const UNICODE_ESCAPE_TAIL = /^u(?:\{|[0-9A-Fa-f]{4})/;
@@ -35,13 +46,145 @@ function startsEscape(chars: readonly string[], next: number): boolean {
   return char === "u" && UNICODE_ESCAPE_TAIL.test(chars.slice(next, next + 5).join(""));
 }
 
+/** The invisible characters that can be part of real text: the two joiners, the emoji variation selector and the tag characters. */
+const KEEPABLE = /\u200C|\u200D|\uFE0F|[\u{E0020}-\u{E007F}]/gu;
+
+/** A grapheme cluster that is wholly one RGI emoji (a ZWJ sequence, a keycap, a tag flag, an emoji presentation sequence). */
+const RGI_EMOJI = /^\p{RGI_Emoji}$/v;
+
+/** The scripts that write ZWNJ and ZWJ inside words (Persian and Urdu ZWNJ, Indic conjunct and half-form ZWJ). */
+const JOINING_SCRIPTS = [
+  "Arabic",
+  "Syriac",
+  "Devanagari",
+  "Bengali",
+  "Gurmukhi",
+  "Gujarati",
+  "Oriya",
+  "Tamil",
+  "Telugu",
+  "Kannada",
+  "Malayalam",
+  "Sinhala",
+] as const;
+
+/** How many code units before a joiner `joinsOneWord` reads: a letter and up to `MAX_MARKS` marks, each at most two code units. */
+const JOIN_LOOKBEHIND = 32;
+
+/** The most combining marks on the letter before a joiner that `joinsOneWord` reads past. */
+const MAX_MARKS = 8;
+
+/**
+ * A joiner inside a word of one joining script, tested on the text up to and
+ * including the code point after the joiner: one alternative per script S,
+ * each a letter of S, up to `MAX_MARKS` marks of S on it, the joiner, and a
+ * letter or mark of S. "Of S" means Script_Extensions holds S. That covers a
+ * character's own Script and also the scripts a shared mark serves, so an
+ * Arabic harakat (Script=Inherited) counts for Arabic, but only on a letter of
+ * that script: a harakat after a Latin letter or a Devanagari udatta after a
+ * digit does not make the joiner after it part of a word. Digits, punctuation
+ * and format characters such as the Arabic Letter Mark never match. One
+ * alternation keeps a joiner to one regex test.
+ */
+const JOINED_WORD = new RegExp(
+  `(?:${JOINING_SCRIPTS.map(
+    (script) =>
+      String.raw`[\p{L}&&\p{scx=${script}}][\p{M}&&\p{scx=${script}}]{0,${MAX_MARKS}}[\u200C\u200D][[\p{L}\p{M}]&&\p{scx=${script}}]`,
+  ).join("|")})$`,
+  "v",
+);
+
+/** Whether the joiner at code unit `at` sits inside a word of one joining script: after a letter of it and up to `MAX_MARKS` marks on that letter, before a letter or mark of the same script. */
+function joinsOneWord(value: string, at: number): boolean {
+  const upToNext =
+    value.slice(Math.max(0, at - JOIN_LOOKBEHIND), at + 1) + codePointFrom(value, at + 1);
+  return JOINED_WORD.test(upToNext);
+}
+
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** How many code units at the end of streamed text `settledStreamText` looks at: longer than any RGI emoji sequence. */
+const STREAM_TAIL = 64;
+
+/**
+ * Streamed text without its last grapheme cluster when that cluster holds a
+ * joiner, emoji variation selector or tag character that `keptInvisibles`
+ * would not keep yet: the next chunk may complete it into an emoji or a word
+ * whose invisibles stay raw, and escaping it now would flash an escape the
+ * next chunk takes back. A complete emoji at the end is not held, and of a
+ * cluster longer than `STREAM_TAIL` (no real text has one) only its last
+ * `STREAM_TAIL` code units are. A view escapes this prefix while the stream
+ * runs and the whole text once it ends, so nothing is ever shown raw.
+ */
+export function settledStreamText(text: string): string {
+  const cut = Math.max(0, text.length - STREAM_TAIL);
+  // Start on a code point, never between the halves of a surrogate pair.
+  const low = text.charCodeAt(cut);
+  const tailStart = cut > 0 && low >= 0xdc00 && low <= 0xdfff ? cut - 1 : cut;
+  const tail = text.slice(tailStart);
+  let last: Intl.SegmentData | undefined;
+  for (const segment of GRAPHEMES.segment(tail)) last = segment;
+  if (last === undefined) return text;
+  const kept = keptInvisibles(tail);
+  for (const { index } of last.segment.matchAll(KEEPABLE)) {
+    if (!kept.has(last.index + index)) return text.slice(0, tailStart + last.index);
+  }
+  return text;
+}
+
+/** The code point that starts at code unit `start`, or `""` at the end. */
+function codePointFrom(value: string, start: number): string {
+  const code = value.codePointAt(start);
+  return code === undefined ? "" : String.fromCodePoint(code);
+}
+
+/**
+ * The code-unit offsets of the invisible characters that are part of what the
+ * text says, which every escaper keeps raw: (1) a zero-width joiner, emoji
+ * variation selector (U+FE0F) or tag character inside a grapheme cluster that
+ * is wholly one RGI emoji (a ZWJ family, a keycap, a subdivision flag, a heart with U+FE0F);
+ * (2) a ZWNJ or ZWJ after a letter of one script among Arabic, Syriac and
+ * the Indic scripts and up to `MAX_MARKS` marks on that letter, and before a letter or mark
+ * of the same script (`joinsOneWord`; a mark shared through
+ * Script_Extensions, such as an Arabic harakat, counts for each script it
+ * extends to, but only on a letter of that script). Nothing else: a bidi control is never
+ * kept, and since a control ends a grapheme cluster, no emoji cluster
+ * contains one. Text with no joiner, variation selector or tag character
+ * costs one regex scan.
+ */
+function keptInvisibles(value: string): ReadonlySet<number> {
+  const kept = new Set<number>();
+  const candidates = [...value.matchAll(KEEPABLE)];
+  if (candidates.length === 0) return kept;
+  const segments = GRAPHEMES.segment(value);
+  let cluster: Intl.SegmentData | undefined;
+  let clusterIsEmoji = false;
+  for (const { 0: char, index: at } of candidates) {
+    if ((char === "\u200C" || char === "\u200D") && joinsOneWord(value, at)) {
+      kept.add(at);
+      continue;
+    }
+    if (cluster === undefined || at >= cluster.index + cluster.segment.length) {
+      cluster = segments.containing(at);
+      clusterIsEmoji = cluster !== undefined && RGI_EMOJI.test(cluster.segment);
+    }
+    if (clusterIsEmoji) kept.add(at);
+  }
+  return kept;
+}
+
 function escapeWith(value: string, pathAware: boolean): string {
-  // biome-ignore lint/nursery/noMisusedSpread: the escaper works per code point on purpose; a grapheme split would hide a zero-width joiner, variation selector or tag character inside a cluster from the per-character escape.
+  // Most text holds neither: one native scan, and the walk below would return it unchanged.
+  if (!NEEDS_ESCAPE.test(value)) return value;
+  const kept = keptInvisibles(value);
+  // biome-ignore lint/nursery/noMisusedSpread: the escaper works per code point on purpose; a grapheme split would hide a zero-width joiner, variation selector or tag character inside a cluster from the per-character escape, so `keptInvisibles` picks the clusters to keep instead.
   const chars = [...value];
   let out = "";
+  let offset = 0;
   for (const [index, char] of chars.entries()) {
     if (char === "\\") out += !pathAware || startsEscape(chars, index + 1) ? "\\\\" : "\\";
-    else out += invisibleEscape(char) ?? char;
+    else out += kept.has(offset) ? char : (invisibleEscape(char) ?? char);
+    offset += char.length;
   }
   return out;
 }
@@ -51,7 +194,9 @@ function escapeWith(value: string, pathAware: boolean): string {
  * is never escaped again: a backslash becomes `\\`; newline, carriage
  * return and tab become `\n`, `\r`, `\t`; every other control,
  * format, line/paragraph separator or default-ignorable character becomes a visible
- * `\uXXXX` (`\u{XXXXX}` above U+FFFF).
+ * `\uXXXX` (`\u{XXXXX}` above U+FFFF), except the joiners, emoji variation
+ * selectors and tag characters that are part of an RGI emoji or of an Arabic,
+ * Syriac or Indic word (`keptInvisibles`), which stay raw.
  * Because backslashes are doubled, every escape in the output is
  * unambiguous: a real newline (`\n`) never looks like the two characters
  * backslash and n (`\\n`).
@@ -82,4 +227,30 @@ export function escapeForDisplay(value: string): string {
  */
 export function escapePathForDisplay(value: string): string {
   return escapeWith(value, true);
+}
+
+/**
+ * The escaping for text shown as code (a file's contents, a tool's input or
+ * result), where line breaks and indentation are the content: newline and tab
+ * stay as they are, and so does a carriage return directly before a newline
+ * (a CRLF line ending). A lone carriage return becomes `\r`, and every other
+ * control, format, bidi, zero-width, tag, variation-selector, separator or
+ * default-ignorable character becomes `\uXXXX` (`\u{XXXXX}` above U+FFFF),
+ * spelled as `escapeForDisplay` spells it.
+ *
+ * Backslashes are not doubled, so the output is readable code but not
+ * lossless: a literal `\u202E` written in the source reads the same as an
+ * escaped U+202E. What it guarantees is that no bidi control, zero-width or
+ * other invisible character reorders or hides the text around it; letters of
+ * a right-to-left script still lay out by the Unicode Bidirectional
+ * Algorithm. It keeps the same joiners, emoji variation selectors and tag
+ * characters raw as `escapeForDisplay` does. One native pass over the string
+ * (a code-point regex replace); text with nothing to escape comes back
+ * unchanged.
+ */
+export function escapeInvisibleInCode(value: string): string {
+  const kept = keptInvisibles(value);
+  return value.replace(INVISIBLE_IN_CODE, (char, offset: number) =>
+    kept.has(offset) ? char : (invisibleEscape(char) ?? char),
+  );
 }

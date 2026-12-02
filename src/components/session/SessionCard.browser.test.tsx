@@ -5,9 +5,10 @@
 // already covers the generic popover contract; this one proves the menu's
 // own: first-item focus on open, the roving keys, Tab closing it, Escape
 // returning focus to the trigger, and the right-click path through
-// `showPopover({ source })` (open where a right-button press does not
-// light-dismiss an open popover; where it does, a separate case pins the
-// defect named in the note on that case).
+// `showPopover({ source })`, which opens the menu only once the right button
+// is released (`openContextMenu` in `#lib/context-menu`), so the press cannot
+// light-dismiss it, and that focuses the first item again when the menu is
+// already open.
 //
 // No layout assertions: the anchored placement is Tailwind utilities, and the
 // browser project loads no CSS plugins, so they would be inert here.
@@ -94,15 +95,6 @@ const CONTEXTMENU_ON_PRESS = server.browser === "webkit" || server.platform !== 
  */
 const RIGHT_PRESS_LIGHT_DISMISSES = server.browser === "webkit";
 
-/**
- * Where the card's right-click menu flashes and closes (the open defect):
- * `contextmenu` arrives on the press, the card opens the menu from it, and
- * the same press then light-dismisses the menu. WebKit takes this branch;
- * Chromium does not (it keeps the menu open whether it opened on the press,
- * on Linux, or on the release, on Windows).
- */
-const RIGHT_CLICK_MENU_FLASHES = CONTEXTMENU_ON_PRESS && RIGHT_PRESS_LIGHT_DISMISSES;
-
 const trigger = () => page.getByRole("button", { name: 'Actions For Session "Test Session"' });
 /** The menu, open or not: a closed popover is outside the accessibility tree. */
 const menu = () =>
@@ -188,8 +180,9 @@ describe("SessionCard actions menu (real browser)", () => {
     expect(buttonsAtContextMenu).toEqual([CONTEXTMENU_ON_PRESS ? 2 : 0]);
   });
 
-  // A scratch popover, no product component: the light-dismiss rule the
-  // right-click cases below depend on, as this engine applies it.
+  // A scratch popover, no product component: the light-dismiss rule that
+  // makes the card wait for the release before it opens the menu, as this
+  // engine applies it.
   it(`${RIGHT_PRESS_LIGHT_DISMISSES ? "light-dismisses an open popover on the press" : "keeps an open popover open through the press and release"} of a right-click outside it here`, async () => {
     const popover = document.createElement("div");
     popover.popover = "auto";
@@ -226,64 +219,82 @@ describe("SessionCard actions menu (real browser)", () => {
     expect(popover.matches(":popover-open")).toBe(!RIGHT_PRESS_LIGHT_DISMISSES);
   });
 
-  // Product defect (open), measured on 2026-12-02: in WebKit on Windows and
-  // Linux (the engine of WKWebView and WebKitGTK), contextmenu arrives on
-  // the press, `onContextMenu` calls showPopover(), and the same press then
-  // light-dismisses the menu before the button is released, so it flashes
-  // and closes. Chromium on Windows and Linux keeps it open, so there this
-  // is a plain passing case; macOS is unmeasured. GraphContextMenu opens
-  // its menu in a task after `pointerup` (`openOnRelease`); SessionCard does
-  // not. Drop `fails`, and the signature case after this one, once it does.
-  (RIGHT_CLICK_MENU_FLASHES ? it.fails : it)(
-    "opens the same menu on a right-click on the card, focusing its first item",
-    async () => {
-      mount();
+  // Every engine: the menu opens after the right button's release (where
+  // `contextmenu` arrives on the press, the card waits for the release;
+  // where it arrives on the release, the card opens at once) and nothing
+  // closes it. `beforetoggle` fires synchronously on each change, so an open
+  // and a close in the same press would both show here; queued `toggle`
+  // events coalesce and would hide them.
+  it("opens the same menu on a right-click on the card, after the release, focusing its first item", async () => {
+    mount();
+    const sequence: string[] = [];
+    const listening = new AbortController();
+    onTestFinished(() => listening.abort());
+    const { signal } = listening;
+    menu()
+      .element()
+      .addEventListener(
+        "beforetoggle",
+        (event) => {
+          if (event instanceof ToggleEvent) sequence.push(event.newState);
+        },
+        { signal },
+      );
+    document.addEventListener("pointerup", () => sequence.push("pointerup"), {
+      capture: true,
+      signal,
+    });
 
-      await userEvent.click(page.getByRole("button", { name: /^Test Session/ }), {
-        button: "right",
-      });
+    await userEvent.click(page.getByRole("button", { name: /^Test Session/ }), {
+      button: "right",
+    });
 
-      // A short wait: where the defect closes the menu, the default one only
-      // delays the expected failure.
-      await expect.element(menu(), { timeout: 1000 }).toBeVisible();
-      await expect.element(item("Export As JSON")).toHaveFocus();
-    },
-  );
+    await expect.element(menu()).toBeVisible();
+    await expect.element(item("Export As JSON")).toHaveFocus();
+    expect(sequence).toEqual(["pointerup", "open"]);
+  });
 
-  // `it.fails` above passes on any failure, so where it applies it cannot
-  // tell the defect from a right-click that never reaches showPopover().
-  // This pins the defect's own signature: the menu opens, then closes before
-  // `pointerup`. It fails if the handler is lost, and when the defect is
-  // fixed. `beforetoggle` fires synchronously on each change; queued
-  // `toggle` events coalesce, so an open and a close before the task runs
-  // would arrive as one.
-  it.runIf(RIGHT_CLICK_MENU_FLASHES)(
-    "opens the menu on the press of a right-click on the card and light-dismisses it in the same press (the open defect)",
-    async () => {
-      mount();
-      const sequence: string[] = [];
-      const listening = new AbortController();
-      onTestFinished(() => listening.abort());
-      const { signal } = listening;
-      menu()
-        .element()
-        .addEventListener(
-          "beforetoggle",
-          (event) => {
-            if (event instanceof ToggleEvent) sequence.push(event.newState);
-          },
-          { signal },
-        );
-      document.addEventListener("pointerup", () => sequence.push("pointerup"), {
-        capture: true,
-        signal,
-      });
+  // A second right-click on the card while the menu is open: in Chromium the
+  // press leaves it open and moves focus to the card, and `showPopover()` on
+  // an open popover fires no `toggle`, so the card focuses the first item
+  // itself. In WebKit the press closes the menu and the release reopens it.
+  it("focuses the first item again on a second right-click on the card with the menu open", async () => {
+    mount();
+    const card = page.getByRole("button", { name: /^Test Session/ });
+    await userEvent.click(card, { button: "right" });
+    await expect.element(item("Export As JSON")).toHaveFocus();
+    await userEvent.keyboard("{End}");
+    await expect.element(item("Delete Session")).toHaveFocus();
 
-      await userEvent.click(page.getByRole("button", { name: /^Test Session/ }), {
-        button: "right",
-      });
+    await userEvent.click(card, { button: "right" });
 
-      await expect.poll(() => sequence).toEqual(["open", "closed", "pointerup"]);
-    },
-  );
+    await expect.element(menu()).toBeVisible();
+    await expect.element(item("Export As JSON")).toHaveFocus();
+  });
+
+  // The keyboard's `contextmenu` carries no held button, so the card opens the
+  // menu at once. Only Chromium raises `contextmenu` for these keys under
+  // Playwright (measured on 2026-12-02: WebKit on Windows and Linux fires the
+  // key events and no `contextmenu`); the jsdom suite pins the no-button
+  // path for every engine.
+  for (const [name, keys] of [
+    ["the menu key", "{ContextMenu}"],
+    ["Shift+F10", "{Shift>}{F10}{/Shift}"],
+  ] as const) {
+    it.runIf(server.browser === "chromium")(
+      `opens the same menu on ${name} on the card, focusing its first item`,
+      async () => {
+        mount();
+        page
+          .getByRole("button", { name: /^Test Session/ })
+          .element()
+          .focus();
+
+        await userEvent.keyboard(keys);
+
+        await expect.element(menu()).toBeVisible();
+        await expect.element(item("Export As JSON")).toHaveFocus();
+      },
+    );
+  }
 });

@@ -97,10 +97,21 @@ describe("FileTree", () => {
     vi.mocked(readDir).mockRejectedValue("forbidden path: D:\\code");
     await renderTree("D:\\code");
 
+    // The error is free text that embeds a path: escaped in the strict form.
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could Not Read This Folder: forbidden path: D:\\code",
+      String.raw`Could Not Read This Folder: forbidden path: D:\\code`,
     );
     expect(screen.queryByText("Empty Directory")).not.toBeInTheDocument();
+  });
+
+  it("shows a root listing failure whose path carries a bidi control as escaped data", async () => {
+    vi.mocked(readDir).mockRejectedValue("forbidden path: /p/a\u202E\u2066b\u2069\u200B\uFEFF");
+    await renderTree("/p");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      String.raw`Could Not Read This Folder: forbidden path: /p/a\u202E\u2066b\u2069\u200B\uFEFF`,
+    );
   });
 
   it("shows a loading status until the root listing answers, then the tree", async () => {

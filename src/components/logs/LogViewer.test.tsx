@@ -158,6 +158,71 @@ describe("LogViewer", () => {
     expect(mark.tagName).toBe("MARK");
   });
 
+  it("marks the match itself after a character whose lower case is longer (U+0130)", async () => {
+    const user = userEvent.setup();
+    add("İİİ error here");
+    render(<LogViewer />);
+
+    await user.type(screen.getByRole("searchbox", { name: "Search Log Messages" }), "ERROR");
+
+    const mark = logRegion().querySelector("mark");
+    expect(mark?.textContent).toBe("error");
+    expect(mark?.parentElement?.textContent).toBe("İİİ error here");
+  });
+
+  it("shows a message's invisible characters escaped, in the text and the tooltip, and highlights within the escaped text", async () => {
+    const user = userEvent.setup();
+    add("git exited: fatal\u202E\nnope");
+    render(<LogViewer />);
+
+    const message = logRegion().querySelector(".log-row__message");
+    expect(message?.textContent).toBe(String.raw`git exited: fatal\u202E\nnope`);
+    expect(message).toHaveAttribute("title", String.raw`git exited: fatal\u202E\nnope`);
+
+    await user.type(screen.getByRole("searchbox", { name: "Search Log Messages" }), "fatal");
+
+    const mark = await screen.findByText("fatal");
+    expect(mark.tagName).toBe("MARK");
+    expect(mark.parentElement?.textContent).toBe(String.raw`git exited: fatal\u202E\nnope`);
+  });
+
+  it("finds a message by its text as shown: a doubled backslash, or an escape typed as it reads", async () => {
+    const user = userEvent.setup();
+    add(String.raw`open C:\Users\me\repo`);
+    add("fatal\nnope");
+    add("worker spawned");
+    render(<LogViewer />);
+    const search = screen.getByRole("searchbox", { name: "Search Log Messages" });
+
+    await user.type(search, String.raw`C:\\Users`);
+    const path = await screen.findByText(String.raw`C:\\Users`);
+    expect(path.tagName).toBe("MARK");
+    expect(path.parentElement?.textContent).toBe(String.raw`open C:\\Users\\me\\repo`);
+    expect(screen.queryByText(/nope/)).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, String.raw`l\nn`);
+    const newline = await screen.findByText(String.raw`l\nn`);
+    expect(newline.parentElement?.textContent).toBe(String.raw`fatal\nnope`);
+    expect(screen.queryByText(/open C:/)).not.toBeInTheDocument();
+  });
+
+  it("also finds a message by the real characters a query holds, and marks them as shown", async () => {
+    const user = userEvent.setup();
+    add(String.raw`open C:\Users\me\repo`);
+    add("worker spawned");
+    render(<LogViewer />);
+
+    await user.type(
+      screen.getByRole("searchbox", { name: "Search Log Messages" }),
+      String.raw`C:\Users`,
+    );
+
+    const mark = await screen.findByText(String.raw`C:\\Users`);
+    expect(mark.tagName).toBe("MARK");
+    expect(screen.queryByText("worker spawned")).not.toBeInTheDocument();
+  });
+
   it("distinguishes an empty log from an over-filtered one", async () => {
     const user = userEvent.setup();
     const { unmount } = render(<LogViewer />);

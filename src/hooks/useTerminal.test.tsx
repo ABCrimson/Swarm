@@ -1,8 +1,9 @@
 import { render } from "@testing-library/react";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkerTerminal } from "#components/worker/WorkerTerminal";
 import type { DomainEvent } from "#lib/event-bus";
-import { resizeWorker, workerInput } from "#lib/tauri";
+import { openTerminalInput, resizeWorker } from "#lib/tauri";
 import type { Worker } from "#store/types";
 import { useWorkerStore } from "#store/workers";
 
@@ -56,10 +57,34 @@ vi.mock("@xterm/addon-webgl", () => ({
   },
 }));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
+/** The input lanes the terminals opened, newest last. */
+const inputs = vi.hoisted(
+  () =>
+    [] as {
+      readonly workerId: string;
+      readonly write: ReturnType<typeof vi.fn>;
+      readonly close: ReturnType<typeof vi.fn>;
+    }[],
+);
 vi.mock(import("#lib/tauri"), () => ({
-  workerInput: vi.fn().mockResolvedValue(undefined),
+  openTerminalInput: vi.fn((workerId: string) => {
+    const input = {
+      workerId,
+      write: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn(),
+    };
+    inputs.push(input);
+    return input;
+  }),
   resizeWorker: vi.fn().mockResolvedValue(undefined),
 }));
+
+/** The input lane of the newest terminal. */
+function lastInput(): (typeof inputs)[number] {
+  const input = inputs.at(-1);
+  if (input === undefined) throw new Error("the terminal opened no input lane");
+  return input;
+}
 vi.mock(import("#lib/event-bus"), () => ({
   onEvent: (type: string, handler: (e: DomainEvent) => void) => {
     const set = bus.handlers.get(type) ?? new Set();
@@ -93,6 +118,7 @@ function addWorker(id: string, output: string, state: Worker["state"] = "running
 
 beforeEach(() => {
   terminals.length = 0;
+  inputs.length = 0;
   bus.handlers.clear();
   useWorkerStore.setState({ workers: new Map() });
   // jsdom has no ResizeObserver; the fit-on-resize path is not under test.
@@ -164,13 +190,15 @@ describe("useTerminal (via WorkerTerminal)", () => {
     expect(terminals[0]?.write.mock.calls).toEqual([["mine"]]);
   });
 
-  it("sends keystrokes to the worker as terminal input", () => {
+  it("sends each keystroke chunk through the worker's ordered input lane", () => {
     addWorker("w1", "");
     render(<WorkerTerminal workerId="w1" />);
 
-    terminals[0]?.typed("ls\r");
+    terminals[0]?.typed("l");
+    terminals[0]?.typed("s\r");
 
-    expect(workerInput).toHaveBeenCalledWith("w1", "ls\r", "terminal");
+    expect(openTerminalInput).toHaveBeenCalledExactlyOnceWith("w1");
+    expect(lastInput().write.mock.calls).toEqual([["l"], ["s\r"]]);
   });
 
   it("sends nothing once the worker is in the error state", () => {
@@ -179,7 +207,7 @@ describe("useTerminal (via WorkerTerminal)", () => {
 
     terminals[0]?.typed("ls\r");
 
-    expect(workerInput).not.toHaveBeenCalled();
+    expect(lastInput().write).not.toHaveBeenCalled();
   });
 
   it("stops sending when the worker errors while the terminal is open", () => {
@@ -190,23 +218,77 @@ describe("useTerminal (via WorkerTerminal)", () => {
 
     terminals[0]?.typed("b");
 
-    expect(vi.mocked(workerInput).mock.calls).toEqual([["w1", "a", "terminal"]]);
+    expect(lastInput().write.mock.calls).toEqual([["a"]]);
   });
 
-  // A refused write is caught and logged once, never left as an
-  // unhandled rejection per keystroke.
-  it("catches refused input and logs it once", async () => {
+  // One failed write rejects every keystroke queued behind it with the same
+  // error, so the user sees one toast per failure, not one per keystroke,
+  // and never an unhandled rejection.
+  it("toasts once that input was not sent when a write fails, with the escaped error", async () => {
     addWorker("w1", "");
-    const refused = new Error("Worker Is Not Running");
-    vi.mocked(workerInput).mockRejectedValue(refused);
-    using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("Worker\u202E Is Not Running");
     render(<WorkerTerminal workerId="w1" />);
+    lastInput().write.mockRejectedValue(refused);
 
     terminals[0]?.typed("a");
     terminals[0]?.typed("b");
+    terminals[0]?.typed("c");
 
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
-    expect(warn).toHaveBeenCalledWith("[terminal] worker w1 refused input:", refused);
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("Terminal Input Not Sent", {
+      id: "terminal-input-w1",
+      description: String.raw`Worker\u202E Is Not Running`,
+    });
+  });
+
+  // A later failure toasts again, replacing the earlier toast (same id)
+  // rather than stacking a second one.
+  it("toasts again for a later failed write, in place of the earlier toast", async () => {
+    addWorker("w1", "");
+    render(<WorkerTerminal workerId="w1" />);
+    const input = lastInput();
+    input.write.mockRejectedValueOnce(new Error("first"));
+    terminals[0]?.typed("a");
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+
+    input.write.mockRejectedValueOnce(new Error("second"));
+    terminals[0]?.typed("b");
+
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(toast.error).mock.calls.map(([, options]) => options)).toEqual([
+      { id: "terminal-input-w1", description: "first" },
+      { id: "terminal-input-w1", description: "second" },
+    ]);
+  });
+
+  it("closes its input lane on unmount and toasts nothing for the input it discards", async () => {
+    addWorker("w1", "");
+    const { unmount } = render(<WorkerTerminal workerId="w1" />);
+    const input = lastInput();
+    const discarded = Promise.withResolvers<void>();
+    input.write.mockReturnValue(discarded.promise);
+    terminals[0]?.typed("queued");
+
+    unmount();
+    discarded.reject(new DOMException("The Terminal Is Closed.", "AbortError"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(input.close).toHaveBeenCalledOnce();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("opens a new input lane when it switches to another worker", () => {
+    addWorker("w1", "");
+    addWorker("w2", "");
+    const { rerender } = render(<WorkerTerminal workerId="w1" />);
+    const first = lastInput();
+
+    rerender(<WorkerTerminal workerId="w2" />);
+
+    expect(first.close).toHaveBeenCalledOnce();
+    expect(lastInput().workerId).toBe("w2");
   });
 
   it("keeps the worker's PTY the size of the terminal", () => {

@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Pill } from "#components/ui/Pill";
 import { Spinner } from "#components/ui/Spinner";
 import { type UseShipReturn, useShip } from "#hooks/useShip";
+import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { isTauri } from "#lib/tauri";
 import type { ShipError, ShipErrorKind, ShipPreflight, ShipRemedy } from "#store/types";
@@ -23,6 +24,12 @@ const ERROR_BOX_CLASS =
   "flex flex-col items-start gap-1.5 rounded-md border border-[oklch(0.68_0.20_25/0.3)] bg-[oklch(0.68_0.20_25/0.10)] px-3 py-2.5 font-body text-[0.8125rem] text-[oklch(0.80_0.15_25)]";
 const REMEDY_COMMAND_CLASS =
   "block select-all whitespace-pre-wrap rounded-[6px] bg-void px-2 py-1.5 font-mono text-[0.6875rem] text-fg";
+/** The box around the message's output (`splitShipMessage`): the remedy command's ground, scrolling on its own past 15rem and its widest line with the file viewer's thin `scroll-area` scrollbars, whose monospace `<pre>` keeps columns lined up. */
+const OUTPUT_CLASS =
+  "scroll-area max-h-60 self-stretch overflow-auto rounded-[6px] bg-void px-2 py-1.5 -outline-offset-2";
+/** The output's text: monospace with JetBrains Mono's ligatures off, so git's `->` or `!=` shows as the characters git printed, not one glyph. */
+const OUTPUT_TEXT_CLASS =
+  "whitespace-pre font-mono text-[0.6875rem] text-fg [font-variant-ligatures:none]";
 
 /** A Title Case heading per failure kind, so the notice says *what* failed before the backend's own sentence says why. */
 const ERROR_TITLES = {
@@ -91,11 +98,11 @@ async function openComparePage(url: string): Promise<void> {
   try {
     await openUrl(url);
   } catch (err) {
-    toast.error(`Could Not Open The Compare Page: ${errorMessage(err)}`);
+    toast.error(`Could Not Open The Compare Page: ${escapeForDisplay(errorMessage(err))}`);
   }
 }
 
-/** Focuses a flow step as it mounts, only when focus was lost (the ship button that started it just unmounted); a user who moved focus elsewhere keeps it. Module-level, so React calls it once per mount. */
+/** Focuses a flow step as it mounts, only when focus was lost (the step it replaces, holding focus, just unmounted); a user who moved focus elsewhere keeps it. Module-level, so React calls it once per mount. */
 function focusIfLost(el: HTMLElement | null): void {
   if (el != null && (document.activeElement == null || document.activeElement === document.body)) {
     el.focus();
@@ -199,8 +206,36 @@ function WorkerShipFlow({ workerId }: ShipPanelProps): React.ReactElement {
 }
 
 /**
+ * A backend message split for the notice, each line escaped on its own: the
+ * lead is the first line up to its first `": "` and the output is the rest of
+ * it, the following lines included. Where the backend appends git's stderr or
+ * a hook's output (a rejected commit or push), the message reads
+ * `<sentence>: <output>` and the output is that text; for any other message
+ * with a `": "` it is the rest of SWARM's own sentence (a timeout reads
+ * ``Git Error: `git push` Timed Out After 600s``, so its lead is `Git Error:`).
+ * A first line without `": "` is the whole lead and the following lines the
+ * output; a single line without one is all lead, and output that is only
+ * whitespace is none. A CRLF ending is one line break.
+ */
+function splitShipMessage(message: string): {
+  readonly lead: string;
+  readonly output: string | null;
+} {
+  const [first = "", ...rest] = message.split(/\r?\n/).map((line) => escapeForDisplay(line));
+  const colon = first.indexOf(": ");
+  const lead = colon === -1 ? first : first.slice(0, colon + 1);
+  const output = (colon === -1 ? rest : [first.slice(colon + 2), ...rest]).join("\n");
+  return { lead, output: output.trim() === "" ? null : output };
+}
+
+/**
  * The failure notice: a Title Case heading for the error's `kind`, the
- * backend's own message, the concrete command behind its `remedy` (when
+ * message's lead in body type, the rest of it (`splitShipMessage`: git's
+ * stderr or the hook's output for a rejected commit or push, the rest of
+ * SWARM's own sentence otherwise) as a code block that keeps its columns and
+ * line breaks and scrolls on its own past 15rem and its widest line, so a
+ * hook that prints thousands of lines leaves the action below in reach, the
+ * concrete command behind its `remedy` (when
  * it has one), and a Refresh Preflight action — a failed action may
  * still have changed the worktree (a commit landed, then the push was
  * rejected), and the preview must show the real state before a retry.
@@ -215,10 +250,27 @@ function ShipErrorNotice({
   readonly onRefresh: () => void;
 }): React.ReactElement {
   const remedy = error?.remedy != null ? remedyInstructions(error.remedy, preflight) : null;
+  const message = splitShipMessage(error?.message ?? "Ship Failed.");
   return (
-    <div className={ERROR_BOX_CLASS} role="alert" data-kind={error?.kind ?? "unknown"}>
+    <div
+      className={ERROR_BOX_CLASS}
+      role="alert"
+      ref={focusIfLost}
+      tabIndex={-1}
+      data-kind={error?.kind ?? "unknown"}
+    >
       <strong>{ERROR_TITLES[error?.kind ?? "unknown"]}</strong>
-      <span>{error?.message ?? "Ship Failed."}</span>
+      <span className="wrap-anywhere">{message.lead}</span>
+      {message.output !== null && (
+        <section
+          aria-label="Git Output"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: the output scrolls on its own past its height bound and its widest line, and a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1).
+          tabIndex={0}
+          className={OUTPUT_CLASS}
+        >
+          <pre className={OUTPUT_TEXT_CLASS}>{message.output}</pre>
+        </section>
+      )}
       {remedy != null && (
         <>
           <span>{remedy.hint}</span>
@@ -250,7 +302,7 @@ function ShipReceipt({ ship }: { readonly ship: UseShipReturn }): React.ReactEle
         {ship.result?.pushedRef != null && (
           <div className={RECEIPT_ROW_CLASS}>
             <span>Pushed</span>
-            <span>{ship.result.pushedRef}</span>
+            <span>{escapeForDisplay(ship.result.pushedRef)}</span>
           </div>
         )}
         {prUrl != null && (

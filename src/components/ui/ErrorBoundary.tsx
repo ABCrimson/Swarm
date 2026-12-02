@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Component } from "react";
 import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
+import { escapeForDisplay } from "#lib/display-escape";
 import { isError } from "#lib/is-error";
 
 /** Retries allowed before the fallback offers only a full reload. */
@@ -19,7 +20,7 @@ export const STABLE_RESET_MS = 10_000;
 function toastError(error: unknown): void {
   toast.error(
     isError(error)
-      ? error.message || "An Unexpected Error Occurred."
+      ? escapeForDisplay(error.message) || "An Unexpected Error Occurred."
       : "An Unexpected Error Occurred.",
   );
 }
@@ -116,7 +117,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         className="flex min-h-50 flex-col items-center justify-center gap-4 rounded-lg border border-rose/50 bg-surface-0 p-8"
       >
         <p className="font-semibold text-base text-rose">Something Went Wrong</p>
-        <p className="max-w-100 text-center text-fg-muted text-md">{error.message}</p>
+        <p className="max-w-100 text-center text-fg-muted text-md">
+          {escapeForDisplay(error.message)}
+        </p>
         {remaining > 0 ? (
           <Button variant="secondary" size="sm" onClick={this.handleRetry} loading={retrying}>
             Retry ({remaining} Remaining)

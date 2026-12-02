@@ -185,14 +185,14 @@ describe("GraphControls — workflow files", () => {
 
     it("reports a failing file dialog as a toast instead of an unhandled rejection", async () => {
       const user = userEvent.setup();
-      vi.mocked(open).mockRejectedValueOnce(new Error("dialog unavailable"));
+      vi.mocked(open).mockRejectedValueOnce(new Error("dialog\u202E unavailable"));
       renderControls();
 
       await user.click(screen.getByRole("button", { name: "Import Workflow" }));
 
       await waitFor(() =>
         expect(toast.error).toHaveBeenCalledWith("Import Failed", {
-          description: "dialog unavailable",
+          description: String.raw`dialog\u202E unavailable`,
         }),
       );
     });

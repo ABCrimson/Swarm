@@ -41,7 +41,11 @@ export interface Transport {
    * {@link isOutcomeUnknown}. Tauri IPC has no deadline.
    */
   invoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T>;
-  /** Subscribes to a backend event channel. Never rejects for a transport that reconnects on its own. */
+  /**
+   * Subscribes to a backend event channel. Rejects only for a failure no
+   * reconnect can fix: over the daemon, a refused token
+   * ({@link DaemonAuthError}).
+   */
   listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn>;
   /** Idempotent. Establishes (or confirms) connectivity; a no-op for `tauriTransport`. */
   connect(): Promise<void>;
@@ -63,7 +67,7 @@ export const tauriTransport: Transport = {
     return tauriInvoke<T>(cmd, args);
   },
   async listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
-    if (!isTauri()) return noopUnlisten;
+    if (!isTauri() || event === REPLAY_CHANNEL) return noopUnlisten;
     return tauriListen<T>(event, (e) => handler(e.payload));
   },
   async connect(): Promise<void> {
@@ -88,8 +92,21 @@ export const tauriTransport: Transport = {
 // from every control frame by the absence of a `"frame"` key.
 
 const TOKEN_STORAGE_KEY = "swarmd.token";
-/** The one event channel; `#lib/event-bus` listens on it and `wsTransport.listen` serves only it. */
+/** The one event channel; `#lib/event-bus` listens on it. */
 export const EVENT_CHANNEL = "swarm://events";
+/**
+ * Brackets the daemon's replay for each socket, for `#lib/event-bus`:
+ * `{ phase: "start" }` when `ready` arrives (the replay for this `hello`
+ * follows on {@link EVENT_CHANNEL}), `{ phase: "end", seq }` on
+ * `replayEnd` (live events follow `seq`). Only `wsTransport` serves it;
+ * Tauri IPC has no reconnect and no replay.
+ */
+export const REPLAY_CHANNEL = "swarm://replay";
+
+/** What {@link REPLAY_CHANNEL} delivers. */
+export type ReplayMarker =
+  | { readonly phase: "start" }
+  | { readonly phase: "end"; readonly seq: number };
 const BASE_RECONNECT_DELAY_MS = 500;
 const MAX_RECONNECT_DELAY_MS = 15_000;
 const JITTER_FRACTION = 0.3;
@@ -102,9 +119,38 @@ const JITTER_FRACTION = 0.3;
  */
 export const WAKE_PROBE_MS = 1500;
 /**
+ * The idle watchdog's starting period. The watchdog runs while a ready
+ * socket has an event listener, and a check that finds no frame since
+ * the previous one abandons the socket. The daemon sends every session
+ * a `system_metrics` event every 500 ms (see {@link WAKE_PROBE_MS}), so
+ * 5 s is ten missed heartbeats and a dead link is noticed 5 to 10 s
+ * after its last frame.
+ *
+ * Silence does not prove a dead link. A browser delivers a WebSocket
+ * message only once all of it has arrived and reports nothing while one
+ * is in transit, and the heartbeats queue behind it on the same stream,
+ * so a live link carrying one message that takes longer than the period
+ * to arrive (an uncapped tool result over a slow tunnel: about 600 KB at
+ * 1 Mbit/s) looks the same. So does a page frozen just after a check,
+ * if its timer runs before the queued messages on resume. Each false
+ * trip costs one reconnect, whose `hello` replays from `lastSeq`, and
+ * doubles the next socket's period, up to {@link DEFAULT_RPC_DEADLINE_MS}
+ * (5, 10, 20, 30 s). A widened socket keeps its period until the first
+ * check after its `replayEnd` that sees a frame, at most one period after
+ * the replay that re-carries the slow message; a link that dies before
+ * then is noticed within two widened periods (up to 60 s). From then on
+ * it watches at 5 s, so a dead link found later is still noticed 5 to
+ * 10 s after its last frame, and the socket after it starts at 10 s.
+ * Only a persisted event is re-carried: an `rpcResult` or ephemeral
+ * event a trip cut off is lost, and its retry runs at the window in
+ * force then. A message that takes longer than 30 s to arrive trips
+ * every socket, as it trips the rpc watchdog.
+ */
+export const IDLE_SILENCE_MS = 5_000;
+/**
  * Bound on the `hello` → `ready` handshake, the deadline of every `rpc`
  * that runs no budgeted git call (see {@link rpcDeadlineMs}), and the
- * period of the link watchdog (see `WsTransport`). A hung daemon, a
+ * period of the rpc watchdog (see `WsTransport`). A hung daemon, a
  * lost response or a proxy that holds the upgrade open rejects the
  * caller instead of leaving it pending forever.
  */
@@ -266,10 +312,15 @@ export function isOutcomeUnknown(err: unknown): err is RpcTimeoutError | RpcConn
 }
 
 /**
- * Thrown when `swarmd` refuses the access token (close code 4401).
- * Automatic reconnects stop: retrying the same token cannot succeed. The
- * next `invoke`/`connect` tries once more, e.g. after the page is
- * reopened with a fresh `#t=` link.
+ * Thrown when `swarmd` refuses the access token (close code 4401), by
+ * the handshake that was refused and by every later `connect`, `invoke`
+ * and `listen` while the token is the one refused: those fail at
+ * once, opening no socket, and nothing reconnects, because the same token
+ * cannot succeed. Opening a fresh `#t=` link in the same tab reloads the
+ * page with the fragment in its URL, and the reloaded page stores the new
+ * token (see the `hashchange` listener in {@link WsTransport}'s
+ * constructor). Nothing was sent, so the failure is definite
+ * ({@link isOutcomeUnknown} is false).
  */
 export class DaemonAuthError extends Error {
   constructor() {
@@ -287,9 +338,11 @@ let inMemoryToken: string | null = null;
  * lingers in browser history, a shared screenshot, or a
  * `Referer`-leaking outbound request.
  *
- * Called once at module init (bottom of this file), before any network
+ * Called at module init (bottom of this file), before any network
  * I/O: a lazy first-connect read would leave the token in the visible
- * URL for the whole first connect attempt. The fragment
+ * URL for the whole first connect attempt. `WsTransport` calls it again
+ * when a `#t=` fragment arrives by `hashchange` in a tab whose token was
+ * not refused (a refused tab reloads and lands here). The fragment
  * is scrubbed even when it cannot be decoded, and a malformed one never
  * throws: this runs at import time, where an exception would stop the
  * app from booting. Exported so tests can re-run it after changing
@@ -343,10 +396,16 @@ interface PendingRpc {
 interface Connection {
   readonly ws: WebSocket;
   readonly pending: Map<string, PendingRpc>;
-  /** Frames received so far; an RPC timeout with no change since its send means the link is dead. */
+  /** Frames received so far; an RPC timeout or a watchdog check with no change since its start means the link is dead. */
   framesReceived: number;
-  /** The link watchdog's interval while any rpc is pending; see {@link WsTransport.armWatchdog}. */
+  /** `ready` arrived: the handshake succeeded and an `rpc` may be sent. Until then `connect()` waits for the handshake. */
+  ready: boolean;
+  /** `replayEnd` arrived: every persisted event the `hello` asked for has been delivered, so a slow replayed message is behind this socket. */
+  replayEnded: boolean;
+  /** The rpc watchdog's interval while any rpc is pending; see {@link WsTransport.armWatchdog}. */
   watchdog: ReturnType<typeof setInterval> | null;
+  /** The idle watchdog's interval while the socket is ready and has a listener; see {@link WsTransport.syncIdleWatchdog}. */
+  idleWatchdog: ReturnType<typeof setInterval> | null;
   /** Rejects this socket's pending handshake, if any, so an abandoned connect clears `connectPromise`. */
   failHandshake: () => void;
 }
@@ -379,32 +438,43 @@ function isControlFrame(raw: unknown): raw is ServerControlFrame {
  * that `swarmd --serve-ui` serves (`__SWARM_TRANSPORT__ === "ws"`).
  *
  * One shared socket for the whole tab: `rpc` calls and the live
- * `swarm://events` subscription share it (PTY input is a command per
- * keystroke; an HTTP request per keystroke would flood the connection
- * count and lose cross-request ordering). Reconnects with capped,
+ * `swarm://events` subscription share it. Sharing it orders nothing
+ * between rpcs: the daemon runs each as its own task (at most 8 at once
+ * per connection, refusing the excess), so a caller that needs order
+ * keeps one call in flight, as terminal input does (`openTerminalInput`
+ * in `#lib/tauri`). Reconnects with capped,
  * jittered exponential backoff; every reconnect's `hello` carries the
  * event bus's `lastSeq`, so the daemon replays only what this tab
- * missed. Exported (besides the {@link wsTransport} singleton) so tests
- * can construct isolated instances against a fake `WebSocket`.
+ * missed. The link is up once the daemon's `ready` arrives, not when the
+ * socket opens: `connect()` and every `invoke` wait for it, so no `rpc`
+ * goes out on a socket the daemon may still refuse. Exported (besides
+ * the {@link wsTransport} singleton) so tests can construct isolated
+ * instances against a fake `WebSocket`.
  */
 export class WsTransport implements Transport {
   private connection: Connection | null = null;
   private connectPromise: Promise<void> | null = null;
   private readonly listeners = new Set<(payload: unknown) => void>();
+  private readonly replayListeners = new Set<(marker: ReplayMarker) => void>();
   private reconnectAttempt = 0;
+  /** The period the next socket's idle watchdog runs with; see {@link IDLE_SILENCE_MS}. */
+  private idleSilenceMs = IDLE_SILENCE_MS;
   /** Correlates `rpc` with `rpcResult`; unique for the life of the tab (an opaque string to the daemon). */
   private lastRpcId = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
-  /** Set when swarmd refuses the token: no wake revives the loop; an explicit `connect()` clears it. */
-  private stopped = false;
+  /**
+   * The token swarmd refused, boxed because `null` (no token) can be
+   * refused too. While `readToken()` still returns it, `connect()` fails
+   * with {@link DaemonAuthError} without opening a socket and wakes are
+   * ignored.
+   */
+  private refused: { readonly token: string | null } | null = null;
   private wakeProbe: ReturnType<typeof setTimeout> | null = null;
   /** Aborted by `dispose`; removes the wake listeners. */
   private readonly lifetime = new AbortController();
 
   constructor() {
-    // The module-level singleton also exists under Node-environment suites.
-    if (typeof document === "undefined") return;
     const { signal } = this.lifetime;
     const wake = (): void => this.wake();
     document.addEventListener(
@@ -416,6 +486,25 @@ export class WsTransport implements Transport {
     );
     window.addEventListener("pageshow", wake, { signal });
     window.addEventListener("online", wake, { signal });
+    // A `#t=` link opened in a tab that already shows the app is a
+    // fragment navigation, with no reload. A refused tab has lost its event
+    // subscription and startup data, so it restarts with the fragment still
+    // in its URL: the new document's module init stores and scrubs it, which
+    // also works where `sessionStorage` throws and an in-memory token would
+    // die with this document. A healthy tab stores and scrubs the token now
+    // and uses it on its next reconnect.
+    window.addEventListener(
+      "hashchange",
+      () => {
+        if (!window.location.hash.startsWith("#t=")) return;
+        if (this.refused !== null) {
+          window.location.reload();
+          return;
+        }
+        initTokenFromLocationHash();
+      },
+      { signal },
+    );
   }
 
   readonly capabilities: TransportCapabilities = {
@@ -432,8 +521,15 @@ export class WsTransport implements Transport {
     return `${proto}//${window.location.host}/ws`;
   }
 
+  /**
+   * Resolves once the daemon's `ready` has arrived on the current socket.
+   * A socket that is OPEN but still in its handshake is not connected: the
+   * caller waits for that handshake and gets its outcome.
+   */
   async connect(): Promise<void> {
-    if (this.connection?.ws.readyState === WebSocket.OPEN) return;
+    const conn = this.connection;
+    if (conn?.ready && conn.ws.readyState === WebSocket.OPEN) return;
+    if (this.refused !== null && this.refused.token === readToken()) throw new DaemonAuthError();
     this.connectPromise ??= this.openOnce().finally(() => {
       this.connectPromise = null;
     });
@@ -442,8 +538,10 @@ export class WsTransport implements Transport {
 
   private openOnce(): Promise<void> {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
-    this.stopped = false;
+    this.refused = null;
     let settled = false;
+    /** The token this socket's `hello` carried; remembered if swarmd refuses it. */
+    let helloToken: string | null = null;
     const settle = (outcome: () => void): void => {
       if (settled) return;
       settled = true;
@@ -468,7 +566,10 @@ export class WsTransport implements Transport {
       ws,
       pending: new Map(),
       framesReceived: 0,
+      ready: false,
+      replayEnded: false,
       watchdog: null,
+      idleWatchdog: null,
       failHandshake: () =>
         settle(() => reject(new Error("WebSocket Closed Before The Handshake Completed."))),
     };
@@ -481,11 +582,12 @@ export class WsTransport implements Transport {
 
     ws.addEventListener("open", () => {
       const lastSeq = getLastSeq();
+      helloToken = readToken();
       ws.send(
         JSON.stringify({
           frame: "hello",
           lastSeq: lastSeq > 0 ? lastSeq : null,
-          token: readToken(),
+          token: helloToken,
         }),
       );
     });
@@ -502,8 +604,18 @@ export class WsTransport implements Transport {
 
       if (isControlFrame(raw)) {
         if (raw.frame === "ready") {
+          conn.ready = true;
           this.reconnectAttempt = 0;
+          // Before anything else: the replay's events follow this frame.
+          this.emitReplay({ phase: "start" });
           settle(resolve);
+          this.syncIdleWatchdog(conn);
+        } else if (raw.frame === "replayEnd") {
+          // The replay's events were delivered as they arrived, in order,
+          // on the same lane (see the protocol doc); this marks the switch
+          // to live events.
+          conn.replayEnded = true;
+          this.emitReplay({ phase: "end", seq: raw.seq });
         } else if (raw.frame === "rpcResult") {
           const pending = conn.pending.get(raw.id);
           if (pending) {
@@ -512,9 +624,6 @@ export class WsTransport implements Transport {
             else pending.reject(raw.error);
           }
         }
-        // `replayEnd` needs no bookkeeping here — the `event` frames
-        // it concludes were already delivered to listeners as they
-        // arrived, in order, on the SAME lane (see the protocol doc).
         return;
       }
 
@@ -523,12 +632,14 @@ export class WsTransport implements Transport {
     });
 
     ws.addEventListener("close", (ev) => {
-      this.clearWatchdog(conn);
+      this.clearWatchdogs(conn);
       for (const pending of conn.pending.values()) {
         pending.reject(new RpcConnectionLostError(pending.cmd));
       }
       conn.pending.clear();
       const unauthorized = !settled && ev.code === UNAUTHORIZED_CLOSE_CODE;
+      // Before `settle`, so a caller woken by the rejection already finds the token refused.
+      if (unauthorized) this.refused = { token: helloToken };
       settle(() =>
         reject(
           unauthorized
@@ -536,7 +647,6 @@ export class WsTransport implements Transport {
             : new Error("WebSocket Closed Before The Handshake Completed."),
         ),
       );
-      if (unauthorized) this.stopped = true;
       if (this.connection !== conn) return;
       this.connection = null;
       if (!this.disposed && !unauthorized) this.armReconnect();
@@ -549,16 +659,27 @@ export class WsTransport implements Transport {
     return promise;
   }
 
-  private clearWatchdog(conn: Connection): void {
+  private clearRpcWatchdog(conn: Connection): void {
     if (conn.watchdog === null) return;
     clearInterval(conn.watchdog);
     conn.watchdog = null;
   }
 
+  private clearIdleWatchdog(conn: Connection): void {
+    if (conn.idleWatchdog === null) return;
+    clearInterval(conn.idleWatchdog);
+    conn.idleWatchdog = null;
+  }
+
+  private clearWatchdogs(conn: Connection): void {
+    this.clearRpcWatchdog(conn);
+    this.clearIdleWatchdog(conn);
+  }
+
   /** Closes `conn` and, without waiting for its `close` event (a half-open socket's closing handshake can stall until the browser gives up on TCP), rejects its pending calls and handshake and starts the reconnect. Idempotent with the `close` listener. */
   private abandon(conn: Connection): void {
     conn.ws.close();
-    this.clearWatchdog(conn);
+    this.clearWatchdogs(conn);
     for (const pending of conn.pending.values())
       pending.reject(new RpcConnectionLostError(pending.cmd));
     conn.pending.clear();
@@ -568,36 +689,94 @@ export class WsTransport implements Transport {
     if (!this.disposed) this.armReconnect();
   }
 
-  /** Forgets a settled rpc; the watchdog stops with the last one. */
+  /** Forgets a settled rpc; the rpc watchdog stops with the last one (the idle watchdog does not). */
   private releasePending(conn: Connection, id: string): void {
     conn.pending.delete(id);
-    if (conn.pending.size === 0) this.clearWatchdog(conn);
+    if (conn.pending.size === 0) this.clearRpcWatchdog(conn);
   }
 
   /**
-   * While any rpc is pending, checks every {@link DEFAULT_RPC_DEADLINE_MS}
-   * that the socket delivered at least one frame since the previous
-   * check, and abandons it when none did (see `abandon`). That rejects
-   * the pending calls with {@link RpcConnectionLostError} and starts the
-   * reconnect at once, without waiting for the `close` event a half-open
-   * socket may never deliver in time. The reconnect's `hello` replays the log from `lastSeq`, so the ship flow can
-   * learn the outcome of a call it lost. Sound because the daemon sends
-   * an ephemeral `system_metrics` event every 500 ms
-   * (`METRICS_INTERVAL`, `crates/swarm-core/src/metrics.rs`): thirty
-   * seconds without any frame means the link is dead, not that a command
-   * is slow. That keeps dead-link detection at one period even for a
-   * ship call whose deadline is minutes long.
+   * An interval that checks every `periodMs` that `conn` delivered at
+   * least one frame since the previous check, and abandons it when none
+   * did (see `abandon`). That rejects the pending calls with
+   * {@link RpcConnectionLostError} and starts the reconnect at once,
+   * without waiting for the `close` event a half-open socket may never
+   * deliver in time; the reconnect's `hello` replays the log from
+   * `lastSeq`, so the ship flow can learn the outcome of a call it lost.
+   * It rests on the daemon's ephemeral `system_metrics` event every
+   * 500 ms (`METRICS_INTERVAL`, `crates/swarm-core/src/metrics.rs`): a
+   * period without any frame means the link is dead or one message is
+   * taking longer than the period to arrive (see {@link IDLE_SILENCE_MS}),
+   * never that a command is slow. `onCheck` hears each check's verdict
+   * before a silent one abandons the socket.
    */
-  private armWatchdog(conn: Connection): void {
-    if (conn.watchdog !== null) return;
+  private watchFrames(
+    conn: Connection,
+    periodMs: number,
+    onCheck?: (sawFrames: boolean) => void,
+  ): ReturnType<typeof setInterval> {
     let framesAtLastCheck = conn.framesReceived;
-    conn.watchdog = setInterval(() => {
-      if (conn.framesReceived === framesAtLastCheck) {
+    return setInterval(() => {
+      const sawFrames = conn.framesReceived !== framesAtLastCheck;
+      onCheck?.(sawFrames);
+      if (!sawFrames) {
         this.abandon(conn);
         return;
       }
       framesAtLastCheck = conn.framesReceived;
-    }, DEFAULT_RPC_DEADLINE_MS);
+    }, periodMs);
+  }
+
+  /**
+   * The rpc watchdog: while any rpc is pending, {@link watchFrames} with
+   * a {@link DEFAULT_RPC_DEADLINE_MS} period. It keeps dead-link
+   * detection at one period even for a ship call whose deadline is
+   * minutes long, on a socket that has no listener for the idle watchdog.
+   */
+  private armWatchdog(conn: Connection): void {
+    if (conn.watchdog !== null) return;
+    conn.watchdog = this.watchFrames(conn, DEFAULT_RPC_DEADLINE_MS);
+  }
+
+  /**
+   * The idle watchdog: while `conn` is ready and at least one
+   * `swarm://events` listener exists, {@link watchFrames}, whether or
+   * not an rpc is pending. It catches a link that dies while the page
+   * shows live state with no command in flight (a dropped tunnel, a NAT
+   * timeout, a suspended daemon host), which the browser may not report
+   * as `close` for minutes. Its period is the transport's window when
+   * the socket arms it: a trip doubles the window for the next socket (at
+   * most {@link DEFAULT_RPC_DEADLINE_MS}) and a check that sees a frame
+   * sets it back to {@link IDLE_SILENCE_MS}, so a persisted event that
+   * takes under 30 s to arrive gets through, re-carried by the replay,
+   * after at most three reconnects; an `rpcResult` or ephemeral event a
+   * trip cut off is lost, and its retry runs at the window in force then.
+   * A widened socket re-arms at {@link IDLE_SILENCE_MS} at the first
+   * check that sees a frame after its `replayEnd`, at most one period
+   * after the replay that re-carries the slow message; a link that dies
+   * before then is noticed within two widened periods (up to 60 s).
+   * Called on `ready` and whenever a listener comes or goes; stopped
+   * with the socket (`close`, `abandon`, `dispose`).
+   */
+  private syncIdleWatchdog(conn: Connection | null): void {
+    if (conn === null) return;
+    if (!conn.ready || this.listeners.size === 0) {
+      this.clearIdleWatchdog(conn);
+      return;
+    }
+    if (conn.idleWatchdog !== null) return;
+    const periodMs = this.idleSilenceMs;
+    conn.idleWatchdog = this.watchFrames(conn, periodMs, (sawFrames) => {
+      if (!sawFrames) {
+        this.idleSilenceMs = Math.min(periodMs * 2, DEFAULT_RPC_DEADLINE_MS);
+        return;
+      }
+      this.idleSilenceMs = IDLE_SILENCE_MS;
+      if (periodMs > IDLE_SILENCE_MS && conn.replayEnded) {
+        this.clearIdleWatchdog(conn);
+        this.syncIdleWatchdog(conn);
+      }
+    });
   }
 
   /**
@@ -610,7 +789,7 @@ export class WsTransport implements Transport {
    * ignores the wake.
    */
   private wake(): void {
-    if (this.disposed || this.stopped) return;
+    if (this.disposed || this.refused !== null) return;
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -646,7 +825,7 @@ export class WsTransport implements Transport {
   async invoke<T = unknown>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
     await this.connect();
     const conn = this.connection;
-    if (conn?.ws.readyState !== WebSocket.OPEN) {
+    if (conn === null || !conn.ready || conn.ws.readyState !== WebSocket.OPEN) {
       throw new Error("Not Connected To The SWARM Daemon.");
     }
     const id = `r${++this.lastRpcId}`;
@@ -678,21 +857,46 @@ export class WsTransport implements Transport {
     return promise;
   }
 
+  private emitReplay(marker: ReplayMarker): void {
+    for (const listener of this.replayListeners) listener(marker);
+  }
+
   /**
    * Subscribes to `swarm://events` at once, whether or not the socket is
-   * up yet: a failed first handshake only delays delivery until the
-   * reconnect loop gets through. Any other channel is a no-op.
+   * up yet, and resolves when the first connect settles. A failed
+   * handshake only delays delivery until the reconnect loop gets
+   * through; a refused token rejects with {@link DaemonAuthError} and
+   * removes the listener, since no reconnect follows.
+   * {@link REPLAY_CHANNEL} subscribes at once and connects nothing: it
+   * only reports the replays the event subscription's sockets carry. Any
+   * other channel is a no-op.
    */
   async listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+    if (event === REPLAY_CHANNEL) {
+      const listener = (marker: ReplayMarker): void => handler(marker as T);
+      this.replayListeners.add(listener);
+      return () => {
+        this.replayListeners.delete(listener);
+      };
+    }
     if (event !== EVENT_CHANNEL) return noopUnlisten;
     const listener = (payload: unknown): void => handler(payload as T);
     this.listeners.add(listener);
-    this.connect().catch(() => {
-      // Reported by `invoke`; a non-auth failure is retried by the reconnect loop.
-    });
-    return () => {
+    this.syncIdleWatchdog(this.connection);
+    const unlisten = (): void => {
       this.listeners.delete(listener);
+      this.syncIdleWatchdog(this.connection);
     };
+    try {
+      await this.connect();
+    } catch (err) {
+      if (err instanceof DaemonAuthError) {
+        unlisten();
+        throw err;
+      }
+      // Any other failure is retried by the reconnect loop.
+    }
+    return unlisten;
   }
 
   /** Test-only: tears down the socket and stops reconnecting. */
@@ -703,10 +907,11 @@ export class WsTransport implements Transport {
     if (this.wakeProbe !== null) clearTimeout(this.wakeProbe);
     const conn = this.connection;
     this.connection = null;
-    if (conn) this.clearWatchdog(conn);
+    if (conn) this.clearWatchdogs(conn);
     conn?.pending.clear();
     conn?.ws.close();
     this.listeners.clear();
+    this.replayListeners.clear();
   }
 }
 
@@ -714,22 +919,21 @@ export class WsTransport implements Transport {
 // for why this must not wait for the first connect attempt.
 initTokenFromLocationHash();
 
-export const wsTransport: Transport = new WsTransport();
-
 // ── Selection ────────────────────────────────────────────────────────
 
 /**
- * `wsTransport` only in the `pnpm build:web` build (`vite --mode web`
- * defines `__SWARM_TRANSPORT__` as `"ws"`); `tauriTransport` for every
- * other build and under Vitest, which does not define it. Never
+ * The tab's one `WsTransport`, constructed only in the `pnpm build:web`
+ * build (`vite --mode web` defines `__SWARM_TRANSPORT__` as `"ws"`), so
+ * no other build installs its wake and `hashchange` listeners; `null` in
+ * every other build and under Vitest, which does not define it. Never
  * auto-detected at runtime, so a `pnpm dev` browser preview never
  * attempts a doomed `ws://localhost:1420/ws` connection against the
  * Vite dev server itself.
  */
-function selectTransport(): Transport {
-  return typeof __SWARM_TRANSPORT__ !== "undefined" && __SWARM_TRANSPORT__ === "ws"
-    ? wsTransport
-    : tauriTransport;
-}
+export const wsTransport: Transport | null =
+  typeof __SWARM_TRANSPORT__ !== "undefined" && __SWARM_TRANSPORT__ === "ws"
+    ? new WsTransport()
+    : null;
 
-export const transport: Transport = selectTransport();
+/** {@link wsTransport} in the `pnpm build:web` build, `tauriTransport` in every other. */
+export const transport: Transport = wsTransport ?? tauriTransport;

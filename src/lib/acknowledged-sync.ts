@@ -3,6 +3,7 @@
 // (agent concurrency, worker registry): see `createAcknowledgedSync`.
 
 import { toast } from "sonner";
+import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 
 /**
@@ -226,7 +227,7 @@ export function createAcknowledgedSync(options: AcknowledgedSyncOptions) {
       (err: unknown) => {
         if (settle()) {
           console.error(`${logPrefix} failed`, err);
-          if (!timedOut) fail(requested, errorMessage(err));
+          if (!timedOut) fail(requested, escapeForDisplay(errorMessage(err)));
         }
         release();
       },

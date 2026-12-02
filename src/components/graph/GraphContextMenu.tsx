@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { useEffect, useId, useRef } from "react";
 import { useWorker } from "#hooks/useWorker";
+import { openContextMenu } from "#lib/context-menu";
 import { escapeForDisplay } from "#lib/display-escape";
 
 interface GraphContextMenuProps {
@@ -9,10 +10,13 @@ interface GraphContextMenuProps {
   readonly y: number;
   readonly workerId: string;
   /**
-   * The contextmenu event arrived while a button was still pressed
-   * (macOS and Linux fire it on press, Windows on release). The menu then
-   * opens once the button is released — opened earlier, the release
-   * itself would light-dismiss it.
+   * The contextmenu event arrived while a button was still pressed (measured
+   * on 2026-12-02 under Playwright on Windows and Linux: WebKit, and
+   * Chromium on Linux, fire it on the press; Chromium on Windows on the
+   * release; macOS is unmeasured). The menu then opens once the button is
+   * released: the WebKit measured light-dismisses an open popover during a
+   * right-button press, so a menu opened from the press would close within
+   * it (`openContextMenu` in `#lib/context-menu` has the measurements).
    */
   readonly openOnRelease?: boolean;
   /** Opens the worker's detail panel. */
@@ -98,12 +102,6 @@ export function GraphContextMenu({
   onClose,
 }: GraphContextMenuProps): React.ReactElement {
   const popoverRef = useRef<HTMLDivElement>(null);
-  /**
-   * The pending open of an `openOnRelease` menu. A ref, not an effect-local
-   * `let`: the React Compiler skips a component whose effect reassigns a
-   * captured variable from a callback that runs after render.
-   */
-  const openTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const titleId = useId();
   const { worker, pause, resume, kill } = useWorker(workerId);
   const state = worker?.state;
@@ -111,19 +109,12 @@ export function GraphContextMenu({
   useEffect(() => {
     const popover = popoverRef.current;
     if (!popover) return undefined;
-    const open = (): void => {
+    const cancelOpen = openContextMenu(openOnRelease, () => {
       popover.showPopover();
       popover.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    };
-    // After the release's own light-dismiss pass has run.
-    const openAfterRelease = (): void => {
-      openTimerRef.current = setTimeout(open);
-    };
-    if (openOnRelease) window.addEventListener("pointerup", openAfterRelease, { once: true });
-    else open();
+    });
     return () => {
-      window.removeEventListener("pointerup", openAfterRelease);
-      clearTimeout(openTimerRef.current);
+      cancelOpen();
       if (popover.matches(":popover-open")) popover.hidePopover();
     };
   }, [openOnRelease]);

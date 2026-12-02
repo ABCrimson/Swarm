@@ -1,5 +1,6 @@
-import { type CSSProperties, useId, useRef } from "react";
+import { type CSSProperties, useEffect, useId, useRef } from "react";
 import { Pill } from "#components/ui/Pill";
+import { openContextMenu } from "#lib/context-menu";
 import { escapeForDisplay } from "#lib/display-escape";
 import { pluralizeWorkers } from "#lib/format";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
@@ -49,8 +50,11 @@ const CARD_MOTION_CLASS =
  * One session in the list: a full-width button that makes it the active
  * session (marked with `aria-current`), plus an actions button that opens
  * the session's menu — Export As JSON, Save As Template, Delete Session.
- * Right-clicking the card opens the same menu, so the pointer shortcut
- * and the keyboard path reach exactly the same actions.
+ * Right-clicking the card opens the same menu, as do the menu key and
+ * Shift+F10 where the engine raises `contextmenu` for them (Chromium does;
+ * Playwright's WebKit on Windows and Linux does not), so the pointer
+ * shortcut and the keyboard path through the actions button reach exactly
+ * the same actions.
  */
 export function SessionCard({
   session,
@@ -64,6 +68,12 @@ export function SessionCard({
   const anchorName = `--session-menu${menuId.replaceAll(/[^\w-]/g, "")}`;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  /** Cancels the right-click open still waiting for its release, if any. */
+  const cancelPendingOpen = useRef<() => void>(() => {});
+
+  // A card unmounted while a right-click waits for its release drops the
+  // window listeners that would open its menu.
+  useEffect(() => () => cancelPendingOpen.current(), []);
 
   // `useWorkerEvents`'s `worker_killed` handler prunes `session.workerIds`
   // through `session_remove_worker`, but that round-trip is async and
@@ -91,8 +101,23 @@ export function SessionCard({
         onClick={() => onActivate(session.id)}
         onContextMenu={(e) => {
           e.preventDefault();
-          const source = triggerRef.current;
-          menuRef.current?.showPopover(source ? { source } : {});
+          // A right-click's press would light-dismiss a menu opened from it
+          // in WebKit, so with a button held this opens on the release. A
+          // newer right-click replaces an open still pending.
+          cancelPendingOpen.current();
+          cancelPendingOpen.current = openContextMenu(e.buttons !== 0, () => {
+            const menu = menuRef.current;
+            if (menu === null) return;
+            // Opening an open popover fires no `toggle`, so a right-click
+            // with the menu already open (Chromium keeps it open through the
+            // press, which focuses the card) moves focus back in here.
+            if (menu.matches(":popover-open")) {
+              menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+              return;
+            }
+            const source = triggerRef.current;
+            menu.showPopover(source ? { source } : {});
+          });
         }}
         aria-current={isActive || undefined}
         className={`block w-full cursor-pointer rounded-lg border p-4 pr-12 text-left backdrop-blur-[12px] backdrop-saturate-150 ${CARD_MOTION_CLASS} ${

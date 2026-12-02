@@ -6,7 +6,7 @@ import {
   isEventType,
 } from "#lib/event-payloads";
 import { invoke, listen } from "#lib/tauri";
-import { EVENT_CHANNEL } from "#lib/transport";
+import { EVENT_CHANNEL, REPLAY_CHANNEL } from "#lib/transport";
 
 export type { EventType } from "#lib/event-payloads";
 
@@ -54,6 +54,11 @@ const BACKFILL_RETRY_BASE_MS = 250;
 const MAX_BACKFILL_ATTEMPTS = 6;
 /** Just enough of a backfill row to page past it. */
 const PageCursorSchema = z.object({ seq: z.int().nonnegative() });
+/** A `ReplayMarker` from `#lib/transport`'s {@link REPLAY_CHANNEL}. */
+const ReplayMarkerSchema = z.discriminatedUnion("phase", [
+  z.object({ phase: z.literal("start") }),
+  z.object({ phase: z.literal("end"), seq: z.int().nonnegative() }),
+]);
 
 type Handler = (e: DomainEvent) => void;
 
@@ -65,10 +70,19 @@ let backfilling = false;
 let pending: DomainEvent[] = [];
 let failedBackfills = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Between a daemon socket's `ready` and its `replayEnd`: the events
+ * arriving are the daemon's replay of every persisted event after the
+ * `hello`'s `lastSeq`. That replay is authoritative, and its seq gaps are
+ * ephemeral events by design (they consume seqs and are never
+ * persisted), so no gap in it is backfilled.
+ */
+let replaying = false;
 
 /**
  * The highest seq dispatched so far: the cursor `dispatch()` dedups
- * against, including after an ephemeral-gap skip-ahead. `wsTransport`
+ * against, including after an ephemeral-gap skip-ahead or the end of a
+ * daemon replay (whose seq can pass the last event). `wsTransport`
  * (`#lib/transport`) sends it as `hello{lastSeq}` on every reconnect, so
  * the daemon replays exactly what this tab has not processed.
  *
@@ -134,9 +148,16 @@ function dispatch(e: DomainEvent): void {
 /**
  * Gap check, then dispatch or buffer: the one decision point for every
  * event, live or flushed after a backfill, so a gap found mid-flush is
- * handled exactly like a live one.
+ * handled exactly like a live one. During a daemon replay
+ * ({@link replaying}) there is no gap check: each event is dispatched,
+ * after any buffered event older than it.
  */
 function handleIncoming(e: DomainEvent): void {
+  if (replaying) {
+    dispatchPendingBefore(e.seq);
+    dispatch(e);
+    return;
+  }
   if (backfilling || retryTimer !== null) {
     pending.push(e);
     return;
@@ -147,6 +168,38 @@ function handleIncoming(e: DomainEvent): void {
     return;
   }
   dispatch(e);
+}
+
+/** Dispatches, in seq order, the buffered events older than `seq` (all of them for `Infinity`). */
+function dispatchPendingBefore(seq: number): void {
+  if (pending.length === 0) return;
+  pending.sort((a, b) => a.seq - b.seq);
+  const firstLater = pending.findIndex((e) => e.seq >= seq);
+  for (const e of pending.splice(0, firstLater === -1 ? pending.length : firstLater)) dispatch(e);
+}
+
+/**
+ * A daemon replay starts or ends (see {@link replaying}). At the start, a
+ * backfill retry still waiting is dropped: the reconnect's `hello`
+ * carried the same `lastSeq`, so the replay brings what it would have
+ * fetched. Events buffered before the outage are merged into the replay
+ * by seq. At the end, `lastSeq` moves to the end's seq (the last replayed
+ * seq, or the daemon's head for a cold attach): live events follow it,
+ * and a gap among them is backfilled as usual.
+ */
+function handleReplayMarker(marker: z.output<typeof ReplayMarkerSchema>): void {
+  if (marker.phase === "start") {
+    replaying = true;
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      failedBackfills = 0;
+    }
+    return;
+  }
+  replaying = false;
+  dispatchPendingBefore(Number.POSITIVE_INFINITY);
+  lastSeq = Math.max(lastSeq, marker.seq);
 }
 
 /**
@@ -178,12 +231,38 @@ async function backfill(afterSeq: number): Promise<void> {
         outcome = "ephemeral";
         break;
       }
+      // Over swarmd the page arrives ahead of the event frames queued
+      // behind it on the live lane (the writer sends `rpcResult` frames
+      // first), so dispatching a row past the newest live event would make
+      // the ephemeral frames below it arrive as already seen. Every persisted row reaches the live lane in order
+      // (a lag heals by replay, and a lost one opens a new gap), so such a
+      // row and the rest of the backfill are left to it.
+      // Sorted once per page and walked with `next`: `dispatch` never
+      // buffers, so nothing joins `pending` until the next await.
+      pending.sort((a, b) => a.seq - b.seq);
+      const liveHigh = pending.at(-1)?.seq ?? 0;
+      let next = 0;
+      let overtaken = false;
       for (const raw of page) {
         const parsed = DomainEventSchema.safeParse(raw);
-        if (parsed.success) dispatch(parsed.data);
-        else console.error("event-bus: skipped an invalid backfill row", parsed.error.issues);
+        if (!parsed.success) {
+          console.error("event-bus: skipped an invalid backfill row", parsed.error.issues);
+          continue;
+        }
+        const row = parsed.data;
+        // The page holds every persisted event after the cursor, in order,
+        // so a buffered live event below this row is either an earlier row
+        // (dropped as seen) or ephemeral: it goes first, or this row's seq
+        // would make the flush drop it as already seen.
+        for (let e = pending[next]; e && e.seq < row.seq; e = pending[++next]) dispatch(e);
+        if (row.seq > liveHigh) {
+          overtaken = true;
+          break;
+        }
+        dispatch(row);
       }
-      if (page.length < PAGE_LIMIT) break;
+      pending.splice(0, next);
+      if (overtaken || page.length < PAGE_LIMIT) break;
       // The next page starts after this page's last row, valid or not.
       const last = PageCursorSchema.safeParse(page.at(-1));
       if (!last.success || last.data.seq <= cursor) break;
@@ -226,21 +305,42 @@ async function backfill(afterSeq: number): Promise<void> {
 
 /**
  * Connects the single ordered event stream; call once at app bootstrap.
- * A gap in `seq` triggers a backfill of persisted events through
- * `events_since` while later events wait, in order. Ephemeral events
- * (worker output, metrics, logs) are never persisted and are accepted as
- * lost across a gap. A failed backfill is retried with exponential
- * backoff and given up after {@link MAX_BACKFILL_ATTEMPTS} attempts.
+ * A gap in `seq` on the live stream triggers a backfill of persisted
+ * events through `events_since` while later events wait, in order.
+ * Ephemeral events (worker output, metrics, logs) are never persisted
+ * and are accepted as lost across a gap. A failed backfill is retried
+ * with exponential backoff and given up after
+ * {@link MAX_BACKFILL_ATTEMPTS} attempts. Over the daemon, the replay
+ * each reconnect's `hello` asks for ({@link REPLAY_CHANNEL}) is trusted
+ * as is: its gaps are never backfilled. Subscribes to that channel
+ * first, so the first socket's replay start is not missed.
  */
 export async function connectEventBus(): Promise<() => void> {
-  return listen<unknown>(EVENT_CHANNEL, (raw) => {
-    const parsed = DomainEventSchema.safeParse(raw);
+  const offReplay = await listen<unknown>(REPLAY_CHANNEL, (raw) => {
+    const parsed = ReplayMarkerSchema.safeParse(raw);
     if (!parsed.success) {
-      console.error("event-bus: invalid envelope", parsed.error.issues);
+      console.error("event-bus: invalid replay marker", parsed.error.issues);
       return;
     }
-    handleIncoming(parsed.data);
+    handleReplayMarker(parsed.data);
   });
+  try {
+    const offEvents = await listen<unknown>(EVENT_CHANNEL, (raw) => {
+      const parsed = DomainEventSchema.safeParse(raw);
+      if (!parsed.success) {
+        console.error("event-bus: invalid envelope", parsed.error.issues);
+        return;
+      }
+      handleIncoming(parsed.data);
+    });
+    return () => {
+      offEvents();
+      offReplay();
+    };
+  } catch (err) {
+    offReplay();
+    throw err;
+  }
 }
 
 /**
@@ -285,12 +385,13 @@ export function waitFor(
   return promise;
 }
 
-/** Test-only: clears subscriptions, seq tracking and any pending backfill retry. */
+/** Test-only: clears subscriptions, seq tracking, the replay window and any pending backfill retry. */
 export function resetEventBus(): void {
   handlers.clear();
   wildcard.clear();
   lastSeq = 0;
   backfilling = false;
+  replaying = false;
   pending = [];
   failedBackfills = 0;
   if (retryTimer !== null) clearTimeout(retryTimer);

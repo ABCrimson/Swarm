@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { escapeInvisibleInCode } from "#lib/display-escape";
 import { type HighlightToken, tokenizeJson } from "#lib/syntax-highlight";
 
 /** Pairs each token with its character offset in the source — a stable, data-derived React key. */
@@ -18,6 +19,14 @@ const BASE = "m-0 font-mono wrap-anywhere whitespace-pre-wrap";
  * Pretty-printed JSON with OKLCH syntax colors (`#lib/syntax-highlight`). Each
  * token's color is computed per token, so it travels as `--token-color` for the
  * `text-(--token-color)` class to read. `className` adds utilities to the `<pre>`.
+ *
+ * The data is model- or tool-controlled, and `JSON.stringify` leaves bidi,
+ * zero-width and separator characters raw, so each token's text goes through
+ * `escapeInvisibleInCode` after tokenizing: the escape lands inside the string
+ * token it belongs to (for a BMP character it is also a valid JSON escape, since
+ * `JSON.stringify` already doubled the string's own backslashes; above U+FFFF it
+ * is spelled `\u{X}`, which JSON does not accept), and the text stays a React
+ * text node.
  */
 export function HighlightedJson({
   data,
@@ -35,7 +44,7 @@ export function HighlightedJson({
           className="text-(--token-color)"
           style={{ "--token-color": token.color } as CSSProperties}
         >
-          {token.value}
+          {escapeInvisibleInCode(token.value)}
         </span>
       ))}
     </pre>

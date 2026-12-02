@@ -5,6 +5,7 @@ import { Button } from "#components/ui/Button";
 import { EmptyState } from "#components/ui/EmptyState";
 import { Reveal } from "#components/ui/Reveal";
 import { Spinner } from "#components/ui/Spinner";
+import { escapeForDisplay } from "#lib/display-escape";
 import { loadFilePreview } from "#lib/file-preview";
 import { errorMessage } from "#lib/is-error";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
@@ -60,7 +61,7 @@ export function WorkspacePanel(): React.ReactElement {
         recursive: true,
       });
     } catch (err) {
-      toast.error(`Could Not Open The Folder Picker: ${errorMessage(err)}`);
+      toast.error(`Could Not Open The Folder Picker: ${escapeForDisplay(errorMessage(err))}`);
       return;
     }
     if (selected) {

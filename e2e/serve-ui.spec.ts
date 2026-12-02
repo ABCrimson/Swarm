@@ -78,57 +78,79 @@ test.describe("swarmd --serve-ui", () => {
     const row = (n: number): string => `Replay Row ${n} Of 7.`;
     daemon.publish(events.agentWorker());
     const log = await openWorkerChat(app, AGENT_WORKER_NAME);
-    daemon.publish([1, 2, 3].map((n) => events.text(AGENT_WORKER, "turn-1", n, row(n))));
+    const shown = daemon.publish(
+      [1, 2, 3].map((n) => events.text(AGENT_WORKER, "turn-1", n, row(n))),
+    );
     await expect(log.getByText(row(3), { exact: true })).toBeAttached();
-    const lastSeen = daemon.headSeq;
 
     // The daemon goes away; the next three rows land in its log while no socket is open.
     await daemon.drop(1001, "Daemon Shutting Down.");
-    daemon.publish([4, 5, 6].map((n) => events.text(AGENT_WORKER, "turn-1", n, row(n))));
+    const missed = daemon.publish(
+      [4, 5, 6].map((n) => events.text(AGENT_WORKER, "turn-1", n, row(n))),
+    );
 
     await expect.poll(() => daemon.accepted.length).toBe(2);
     const [, warm] = daemon.accepted;
-    expect(daemon.hellos.at(-1)).toEqual({ frame: "hello", lastSeq: lastSeen, token: TOKEN });
-    expect(warm?.replayed).toEqual([lastSeen + 1, lastSeen + 2, lastSeen + 3]);
+    // The last seq the page saw: row 3, or a heartbeat after it that arrived before the drop.
+    const lastSeq = warm?.hello.lastSeq;
+    expect(lastSeq).toBeGreaterThanOrEqual(shown.at(-1) ?? Number.NaN);
+    expect(lastSeq).toBeLessThan(missed[0] ?? Number.NaN);
+    expect(warm?.replayed).toEqual(missed);
 
     daemon.publish([events.text(AGENT_WORKER, "turn-1", 7, row(7))]);
     for (const n of [1, 2, 3, 4, 5, 6, 7]) {
       await expect(log.getByText(row(n), { exact: true })).toHaveCount(1);
     }
-    // No backfill was needed: the replay left no gap for the event bus to fill.
-    expect(daemon.commands).not.toContain("events_since");
+    // A heartbeat that took a seq after row 6 and before this socket's
+    // `ready` leaves the first live event past `replayEnd.seq + 1`: the
+    // event bus buffers the live events (row 7 included) and asks
+    // `events_since` once from `replayEnd.seq`, which holds nothing it has
+    // not seen. Without such a heartbeat the live lane has no gap and
+    // nothing is asked.
+    const frames = warm?.sent.flatMap((f) => ("frame" in f ? [f] : [])) ?? [];
+    const ready = frames.find((f) => f.frame === "ready");
+    const replayEnd = frames.find((f) => f.frame === "replayEnd");
+    if (ready?.frame !== "ready" || replayEnd?.frame !== "replayEnd") {
+      throw new Error("the warm socket sent no ready or replayEnd");
+    }
+    expect(replayEnd.seq).toBe(missed.at(-1));
+    const backfills = daemon.rpcs.filter((rpc) => rpc.cmd === "events_since");
+    expect(backfills.map((rpc) => rpc.args)).toEqual(
+      ready.serverSeq > replayEnd.seq ? [{ afterSeq: replayEnd.seq }] : [],
+    );
   });
 
-  // Product defect: a refused token (close code 4401) rejects every command
-  // with `DaemonAuthError`, whose message tells the user to reopen the link
-  // swarmd printed, but nothing renders it: the hooks that call those commands
-  // only log it to the console, so the user sees an empty dashboard that looks
-  // like an idle daemon. That the transport then stops reconnecting is
-  // covered by `src/lib/transport.test.ts`.
-  test.fail("a refused token tells the user to reopen the swarmd link", async ({ page }) => {
-    await installSwarmd(page, { token: TOKEN });
-    const app = new SwarmApp(page);
-    await page.goto("/#t=a-stale-token");
-    await app.waitUntilReady();
-    await expect(page.getByText(/Rejected The Access Token/)).toBeVisible();
-  });
-
-  // `test.fail` above passes on any failure, so it cannot tell the defect
-  // from a bundle that never sends `hello` or a daemon that accepts the
-  // token. This pins the defect's own signature: the stale token reaches
-  // `hello`, the daemon refuses it before `ready`, and nothing says so. It
-  // fails if the token stops reaching the daemon, and when the defect is fixed.
-  test("a refused token reaches hello, is refused, and is not shown (the open defect)", async ({
+  // A refused token (close code 4401) fails the event bus's subscription with
+  // `DaemonAuthError`, and the app keeps its toast up. The startup commands
+  // fail with it too, without a socket: the transport never retries a refused
+  // token, so the daemon sees exactly one `hello`. Opening the fresh link in
+  // the same tab is a fragment navigation: the transport reloads the refused
+  // page with the fragment in its URL, and the reloaded page stores and
+  // scrubs the new token and connects.
+  test("a refused token tells the user to reopen the swarmd link, and the fresh link connects in the same tab", async ({
     page,
   }) => {
     const daemon = await installSwarmd(page, { token: TOKEN });
     const app = new SwarmApp(page);
     await page.goto("/#t=a-stale-token");
     await app.waitUntilReady();
-    await expect
-      .poll(() => daemon.hellos)
-      .toEqual([{ frame: "hello", lastSeq: null, token: "a-stale-token" }]);
+
+    const refusal = page.getByText(
+      "The SWARM Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
+      { exact: true },
+    );
+    await expect(refusal).toBeVisible();
+    expect(daemon.hellos).toEqual([{ frame: "hello", lastSeq: null, token: "a-stale-token" }]);
     expect(daemon.accepted).toEqual([]);
-    await expect(page.getByText(/Rejected The Access Token/)).toHaveCount(0);
+    expect(daemon.commands).toEqual([]);
+
+    await page.goto(`/#t=${TOKEN}`);
+    await expect
+      .poll(() => daemon.hellos.map((hello) => hello.token))
+      .toEqual(["a-stale-token", TOKEN]);
+    await expect.poll(() => daemon.accepted.length).toBe(1);
+    await app.waitUntilReady();
+    await expect(refusal).toBeHidden();
+    expect(new URL(page.url()).hash).toBe("");
   });
 });

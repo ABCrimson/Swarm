@@ -6,6 +6,7 @@
 
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentChat } from "#components/ai/AgentChat";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
@@ -129,6 +130,26 @@ describe("AgentChat", () => {
     expect(
       screen.getByText((_, el) =>
         Boolean(el?.matches("div.font-sans") && el.textContent === "Turn Failed: Cancelled, 5ms"),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a failed turn's provider error with its invisible characters escaped", () => {
+    render(<Harness />);
+
+    fire("agent_turn_settled", {
+      turnId: "t1",
+      status: "error",
+      error: "denied\u202E\u2066x\u2069\u200B\uFEFF",
+      durationMs: 5,
+    });
+
+    expect(
+      screen.getByText((_, el) =>
+        Boolean(
+          el?.matches("div.font-sans") &&
+            el.textContent === String.raw`Turn Failed: denied\u202E\u2066x\u2069\u200B\uFEFF, 5ms`,
+        ),
       ),
     ).toBeInTheDocument();
   });
@@ -561,6 +582,32 @@ describe("AgentChat", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
   });
 
+  it("escapes the backend's error in the Send and permission-answer toasts", async () => {
+    vi.mocked(agentSendTurn).mockRejectedValueOnce(new Error("queue\u202E full"));
+    vi.mocked(agentPermissionRespond).mockRejectedValueOnce(new Error("stdin\u2066 closed"));
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+
+    await submit("hello");
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(String.raw`Send Turn Failed: queue\u202E full`),
+    );
+
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "r",
+      tool: "fileChange",
+      input: {},
+    });
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        String.raw`Permission Answer Failed: stdin\u2066 closed`,
+      ),
+    );
+  });
+
   it("keeps the transcript when the chat unmounts (tab switch)", () => {
     render(<Events />);
     const chat = render(<AgentChat workerId={WORKER_ID} />);
@@ -592,6 +639,80 @@ describe("AgentChat — Trojan Source", () => {
     const request = screen.getByRole("group", { name: String.raw`Permission Request: Ba\u202Esh` });
     expect(request).toHaveTextContent(String.raw`Ba\u202Esh`);
     expect(request.textContent).not.toContain("\u202E");
+  });
+
+  it("spells the invisible characters of a streaming and a finished thinking block", () => {
+    render(<Harness />);
+
+    fire("agent_turn_delta", {
+      turnId: "t1",
+      blockIndex: 0,
+      kind: "thinking",
+      text: "plan\u202E \u2066step\u2069\u200B",
+    });
+    const streaming = screen.getByText((_, el) =>
+      Boolean(el?.matches("[aria-busy='true']") && el.textContent?.includes("plan")),
+    );
+    expect(streaming).toHaveTextContent(String.raw`plan\u202E \u2066step\u2069\u200B`);
+    expect(streaming.textContent).not.toContain("\u202E");
+
+    fire("agent_block", {
+      turnId: "t1",
+      blockIndex: 0,
+      kind: "thinking",
+      content: { thinking: "plan\u202E \u2066step\u2069\u200B" },
+    });
+    const log = screen.getByRole("log");
+    expect(log.querySelector("[aria-busy='true']")).toBeNull();
+    expect(log).toHaveTextContent(
+      String.raw`Assistant (thinking): plan\u202E \u2066step\u2069\u200B`,
+    );
+    expect(log.textContent).not.toContain("\u202E");
+  });
+
+  it("holds back a streaming thinking block's emoji cut after its joiner, and shows it escaped once the block is final", () => {
+    render(<Harness />);
+
+    fire("agent_turn_delta", {
+      turnId: "t1",
+      blockIndex: 0,
+      kind: "thinking",
+      text: "plan \u{1F468}\u200D",
+    });
+    const streaming = screen.getByText((_, el) =>
+      Boolean(el?.matches("[aria-busy='true']") && el.textContent?.includes("plan")),
+    );
+    expect(streaming.textContent).toBe("Assistant (thinking): plan ");
+
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "thinking", text: "\u{1F4BB}" });
+    expect(streaming.textContent).toBe("Assistant (thinking): plan \u{1F468}\u200D\u{1F4BB}");
+
+    fire("agent_block", {
+      turnId: "t1",
+      blockIndex: 0,
+      kind: "thinking",
+      content: { thinking: "plan \u{1F468}\u200D" },
+    });
+    const log = screen.getByRole("log");
+    expect(log.querySelector("[aria-busy='true']")).toBeNull();
+    expect(log).toHaveTextContent("Assistant (thinking): plan \u{1F468}\\u200D");
+    expect(log.textContent).not.toContain("\u200D");
+  });
+
+  it("spells the invisible characters of the assistant's prose and code", () => {
+    render(<Harness />);
+
+    fire("agent_block", {
+      turnId: "t1",
+      blockIndex: 0,
+      kind: "text",
+      content: { text: "Run `a\u202Eb`\n```sh\nrm\u2066 x\n```" },
+    });
+
+    const log = screen.getByRole("log");
+    expect(log).toHaveTextContent(String.raw`a\u202Eb`);
+    expect(log).toHaveTextContent(String.raw`rm\u2066 x`);
+    expect(log.textContent).not.toMatch(/[\u202E\u2066]/);
   });
 
   it("shows a tool call's name with a bidi override as escaped data", () => {

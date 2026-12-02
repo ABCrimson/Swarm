@@ -92,7 +92,10 @@ beforeEach(() => {
   mockShipContext.mockImplementation(async (workerId) => makeContext(workerId));
 });
 
-async function renderShipped(user: ReturnType<typeof userEvent.setup>) {
+async function renderShipped(
+  user: ReturnType<typeof userEvent.setup>,
+  pushedRef = "swarm/agent-abcd1234",
+) {
   mockGitShipPreflight.mockResolvedValue(makePreflight());
   mockGitStageCommit.mockResolvedValue({
     sha: "deadbeefcafe0123",
@@ -103,7 +106,7 @@ async function renderShipped(user: ReturnType<typeof userEvent.setup>) {
     seqTo: 1,
     skipped: [],
   });
-  mockGitPush.mockResolvedValue({ pushedRef: "swarm/agent-abcd1234", sha: "deadbeefcafe0123" });
+  mockGitPush.mockResolvedValue({ pushedRef, sha: "deadbeefcafe0123" });
   mockShipCompareUrl.mockImplementation(async (workerId: string, shipId: string) => {
     emit("ship_settled", { shipId, workerId });
     return COMPARE_URL;
@@ -176,6 +179,8 @@ describe("ShipPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Commit + Push" }));
 
     const alert = await screen.findByRole("alert");
+    // Focus lands on the failure once the progress section is gone, not on the document.
+    expect(alert).toHaveFocus();
     expect(within(alert).getByText("Push Rejected")).toBeInTheDocument();
     expect(
       within(alert).getByText("Push Rejected — Fetch And Rebase, Then Ship Again."),
@@ -218,6 +223,101 @@ describe("ShipPanel", () => {
     expect(within(alert).getByText("git pull --rebase origin <branch>")).toBeInTheDocument();
   });
 
+  // Hook output and git stderr reach the message: a bidi control or an ANSI
+  // escape shows as a visible escape, never raw, and each line of the output
+  // keeps its own line, in monospace so its columns line up.
+  it("shows the backend's sentence in body type and the hook output escaped, line by line, as a code block", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockRejectedValue(
+      new ShipCommandError({
+        kind: "hookFailed",
+        message:
+          "Commit Was Rejected: pre-commit: \u001B[31mok\u202E\u2066 C:\\repo\u2069\u200B\nline 2\uFEFF",
+        remedy: null,
+      }),
+    );
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Commit Was Rejected:")).toHaveClass("wrap-anywhere");
+    const output = within(alert).getByRole("region", { name: "Git Output" });
+    expect(output.textContent).toBe(
+      `${String.raw`pre-commit: \u001B[31mok\u202E\u2066 C:\\repo\u2069\u200B`}\n${String.raw`line 2\uFEFF`}`,
+    );
+    // Ligatures off: git's text, not JetBrains Mono's arrow glyphs.
+    expect(output.querySelector("pre")).toHaveClass(
+      "font-mono",
+      "whitespace-pre",
+      "[font-variant-ligatures:none]",
+    );
+    // The file viewer's thin dark scrollbars, not WebView2's default ones.
+    expect(output).toHaveClass("overflow-auto", "scroll-area");
+  });
+
+  it("shows a message with no output in body type alone", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockRejectedValue(
+      new ShipCommandError({
+        kind: "nothingToCommit",
+        message: "Nothing To Commit — The Working Tree Matches HEAD.",
+        remedy: null,
+      }),
+    );
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(
+      within(alert).getByText("Nothing To Commit — The Working Tree Matches HEAD."),
+    ).toBeInTheDocument();
+    expect(within(alert).queryByRole("region", { name: "Git Output" })).not.toBeInTheDocument();
+  });
+
+  // A hook that prints thousands of short lines must not push the heading and
+  // Refresh Preflight thousands of rows apart: the output scrolls on its own.
+  it("bounds a long output's height and lets the keyboard scroll it", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockRejectedValue(
+      new ShipCommandError({
+        kind: "hookFailed",
+        message: `Commit Was Rejected: ${"x\n".repeat(4096)}`,
+        remedy: null,
+      }),
+    );
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+
+    const alert = await screen.findByRole("alert");
+    const output = within(alert).getByRole("region", { name: "Git Output" });
+    expect(output).toHaveClass("max-h-60", "overflow-auto", "-outline-offset-2");
+    expect(output).toHaveAttribute("tabindex", "0");
+  });
+
+  it("keeps a CRLF line ending of git's stderr as one line break", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockRejectedValue(
+      new ShipCommandError({ kind: "hookFailed", message: "one\r\ntwo\rthree", remedy: null }),
+    );
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+
+    const alert = await screen.findByRole("alert");
+    // No `: ` in the first line: all of it is the lead, the rest is output.
+    expect(within(alert).getByText("one")).toBeInTheDocument();
+    expect(within(alert).getByRole("region", { name: "Git Output" }).textContent).toBe(
+      String.raw`two\rthree`,
+    );
+  });
+
   it("offers Retry Preflight when preflight itself failed", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight
@@ -252,6 +352,13 @@ describe("ShipPanel", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it("shows a pushed ref carrying a bidi control as escaped data", async () => {
+    const user = userEvent.setup();
+    const receipt = await renderShipped(user, "origin/swarm/a\u202Eb\u200B");
+
+    expect(within(receipt).getByText(String.raw`origin/swarm/a\u202Eb\u200B`)).toBeInTheDocument();
+  });
+
   it("opens the compare page in a browser tab, not the opener plugin, without the Tauri bridge", async () => {
     vi.unstubAllGlobals();
     using open = vi.spyOn(window, "open").mockReturnValue(null);
@@ -282,6 +389,20 @@ describe("ShipPanel", () => {
     await vi.waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith(
         "Could Not Open The Compare Page: no default browser configured",
+      );
+    });
+  });
+
+  it("escapes the opener's error in the receipt's error toast", async () => {
+    const user = userEvent.setup();
+    const receipt = await renderShipped(user);
+    vi.mocked(openUrl).mockRejectedValueOnce(new Error("no\u202E\nbrowser"));
+
+    await user.click(within(receipt).getByRole("button", { name: "Open Compare Page" }));
+
+    await vi.waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        String.raw`Could Not Open The Compare Page: no\u202E\nbrowser`,
       );
     });
   });

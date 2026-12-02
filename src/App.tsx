@@ -15,10 +15,12 @@ import { useSessionEvents } from "#hooks/useSessionEvents";
 import { useSettingsBridge } from "#hooks/useSettingsBridge";
 import { useSystemLogEvents } from "#hooks/useSystemLogEvents";
 import { useWorkerEvents } from "#hooks/useWorkerEvents";
+import { escapeForDisplay } from "#lib/display-escape";
 import { connectEventBus } from "#lib/event-bus";
 import { onIdle } from "#lib/idle";
 import { errorMessage } from "#lib/is-error";
 import { validateStoreData } from "#lib/store-integrity";
+import { DaemonAuthError } from "#lib/transport";
 
 /** Runs the auto-snapshot loop; mounted only once startup has gone idle. */
 function DeferredAutoSnapshot(): null {
@@ -51,7 +53,11 @@ export function App(): React.ReactElement {
       .catch((err: unknown) => {
         if (cancelled) return;
         console.error("[App] Event bus connection failed:", err);
-        toast.error("Live Updates Unavailable", { description: errorMessage(err) });
+        // A refused daemon token is final (the transport never retries it), so its toast stays up.
+        toast.error("Live Updates Unavailable", {
+          description: escapeForDisplay(errorMessage(err)),
+          ...(err instanceof DaemonAuthError && { duration: Number.POSITIVE_INFINITY }),
+        });
       });
     return () => {
       cancelled = true;
