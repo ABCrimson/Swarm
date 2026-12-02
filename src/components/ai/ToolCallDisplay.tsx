@@ -167,12 +167,17 @@ const COLLAPSE_THRESHOLD = 500;
 const PREVIEW_CODE_POINTS = 200;
 
 /**
- * The preview shows at most six lines and is cut between two of them: `6lh`
- * is six of the pre's 19.2 px lines, so the clip never runs through a line's
- * descenders or the underline of a marked escape on it, and the pre's bottom
- * padding stays empty below it.
+ * The preview shows at most six lines and is cut between two of them: the
+ * engine's own clamp (`-webkit-line-clamp: 6`) ends the box after the sixth of
+ * the pre's 19.2 px lines, so the clip never runs through a line's descenders
+ * or the dotted underline of a marked escape on it, and the pre's bottom
+ * padding stays empty below it. When the 200 code points run past line six,
+ * the typed ellipsis falls on a hidden line and the clamp draws its own at the
+ * end of line six, in Chromium and WebKit alike, so the preview never ends on
+ * a whole line that reads as the complete output; a preview of six lines or
+ * fewer shows the typed one.
  */
-const PREVIEW_CLIP = "block max-h-[6lh] overflow-hidden";
+const PREVIEW_CLIP = "line-clamp-6";
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 

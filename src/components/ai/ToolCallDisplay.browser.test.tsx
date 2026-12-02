@@ -7,16 +7,22 @@
 // of them, which WebKit's layout of one long line depends on, and a pre with
 // a line longer than 1,000 characters computes `contain: inline-size`, so no
 // container measures that line's intrinsic width, while a shorter one does not,
-// and a collapsed result's preview is clipped between two lines, not through one.
+// and a collapsed result's preview is clipped between two lines, not through one,
+// its sixth line ending in the engine's ellipsis when more follows and a mark
+// on that line painting exactly as one on the first (read from a screenshot),
+// while a preview of six lines or fewer shows its typed ellipsis once.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { ToolCallDisplay } from "#components/ai/ToolCallDisplay";
 import { MAX_MARKED_RUNS } from "#components/ui/CodeText";
 import { spellInvisibleInCode } from "#lib/display-escape";
+
+/** Built from its code point, so no line of this file holds an invisible character raw. */
+const RLO = String.fromCodePoint(0x202e);
 
 let host: HTMLElement | undefined;
 let root: Root | undefined;
@@ -57,6 +63,119 @@ function card(container: HTMLElement): { details: HTMLDetailsElement; summary: H
   const summary = details?.querySelector("summary");
   if (!details || !summary) throw new Error("No tool call card rendered");
   return { details, summary };
+}
+
+/** A collapsed `run_command` result's preview pre, its card open in the 400 px host, once the fonts are in, the opening transitions (the content's 200 ms fade among them) have finished and two frames have painted it. */
+async function collapsedPreview(result: string): Promise<HTMLElement> {
+  const { details } = card(
+    render(
+      <ToolCallDisplay
+        name="run_command"
+        input={{ command: "cargo test" }}
+        status="complete"
+        result={result}
+      />,
+    ),
+  );
+  details.open = true;
+  await document.fonts.ready;
+  for (let frame = 0; frame < 2; frame++) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+  await Promise.all(
+    details.getAnimations({ subtree: true }).map((animation) => animation.finished),
+  );
+  for (let frame = 0; frame < 2; frame++) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+  const pre = [...details.querySelectorAll("pre")][1];
+  if (!pre) throw new Error("No collapsed preview rendered");
+  return pre;
+}
+
+/** The preview's clip: the bottom of the box inside the pre that hides its overflow. */
+function previewClip(pre: HTMLElement): number {
+  const clip = pre.firstElementChild;
+  if (!clip) throw new Error("The preview has no clip box");
+  return clip.getBoundingClientRect().bottom;
+}
+
+/** The rect of the typed ellipsis that ends the preview's text. */
+function typedEllipsis(pre: HTMLElement): DOMRect {
+  const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+  let last: Text | undefined;
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if (node instanceof Text) last = node;
+  }
+  if (!last?.data.endsWith("…")) throw new Error("The preview does not end in a typed ellipsis");
+  const range = document.createRange();
+  range.setStart(last, last.length - 1);
+  range.setEnd(last, last.length);
+  return range.getBoundingClientRect();
+}
+
+/** A pre read back from a screenshot at device scale 1, as ink: a pixel further than antialiasing from the ground at its top left corner. */
+interface Ink {
+  readonly at: (x: number, y: number) => boolean;
+  /** The pixels of row `y` from `from` to `to` (exclusive), as `#` for ink and `.` for ground. */
+  readonly row: (y: number, from: number, to: number) => string;
+  readonly width: number;
+}
+
+async function inkOf(pre: HTMLElement): Promise<Ink> {
+  const image = new Image();
+  image.src = `data:image/png;base64,${await page.screenshot({ element: pre, save: false })}`;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("No 2D context");
+  context.drawImage(image, 0, 0);
+  const data = context.getImageData(0, 0, image.width, image.height).data;
+  const channel = (x: number, y: number, c: number): number =>
+    data[(y * image.width + x) * 4 + c] ?? 0;
+  const at = (x: number, y: number): boolean =>
+    Math.abs(channel(x, y, 0) - channel(1, 1, 0)) +
+      Math.abs(channel(x, y, 1) - channel(1, 1, 1)) +
+      Math.abs(channel(x, y, 2) - channel(1, 1, 2)) >
+    150;
+  const row = (y: number, from: number, to: number): string =>
+    Array.from({ length: to - from }, (_, i) => (at(from + i, y) ? "#" : ".")).join("");
+  return { at, row, width: image.width };
+}
+
+/** The 12 px JetBrains Mono advance, 0.6 em, rounded down to whole pixels. */
+const CELL = 7;
+
+/**
+ * Whether the glyph cell whose ink ends at column `right` in the line box
+ * from `top` to `bottom` holds an ellipsis: ink in at most three rows, all in
+ * the lower half of the line, spread over at least four columns. A letter
+ * has ink above that half, and a full stop is one dot wide.
+ */
+function isEllipsis(ink: Ink, top: number, bottom: number, right: number): boolean {
+  const rows: number[] = [];
+  const columns: number[] = [];
+  for (let y = top; y < bottom; y++) {
+    for (let x = right - CELL + 1; x <= right; x++) {
+      if (!ink.at(x, y)) continue;
+      rows.push(y);
+      columns.push(x);
+    }
+  }
+  if (rows.length === 0) return false;
+  const rowSpan = Math.max(...rows) - Math.min(...rows) + 1;
+  const columnSpan = Math.max(...columns) - Math.min(...columns) + 1;
+  return rowSpan <= 3 && Math.min(...rows) > (top + bottom) / 2 && columnSpan >= 4;
+}
+
+/** The rightmost column with ink in the line box from `top` to `bottom`. */
+function lastInk(ink: Ink, top: number, bottom: number): number {
+  for (let x = ink.width - 1; x >= 0; x--) {
+    for (let y = top; y < bottom; y++) if (ink.at(x, y)) return x;
+  }
+  throw new Error("The line has no ink");
 }
 
 describe("ToolCallDisplay in a real engine", () => {
@@ -183,6 +302,55 @@ describe("ToolCallDisplay in a real engine", () => {
 
     expect(cut).toEqual([]);
     expect(whole).toHaveLength(6);
+  });
+
+  it("ends the sixth line of a preview that runs past it in the engine's ellipsis, and draws a mark on that line whole", async () => {
+    const result = Array.from(
+      { length: 40 },
+      (_, i) => `${RLO}line ${String(i).padStart(2, "0")} abcdef ghij`,
+    ).join("\n");
+    const pre = await collapsedPreview(result);
+    const box = pre.getBoundingClientRect();
+    const clip = previewClip(pre);
+    const marks = [...pre.querySelectorAll<HTMLElement>("[data-escape]")];
+    const first = marks[0]?.getBoundingClientRect();
+    const sixth = marks[5]?.getBoundingClientRect();
+    if (!first || !sixth) throw new Error("The preview does not mark six lines");
+    // Five 19.2 px lines: the sixth starts 96 px under the first (95.94 in layout units), so its pixels sit on the same rows.
+    expect(sixth.top - first.top).toBeCloseTo(96, 0);
+    expect(sixth.bottom).toBeLessThanOrEqual(clip + 0.5);
+    // The typed ellipsis falls on a hidden line; what ends line six is drawn by the engine.
+    expect(typedEllipsis(pre).top).toBeGreaterThanOrEqual(clip - 0.5);
+
+    const ink = await inkOf(pre);
+    const top = Math.round(sixth.top - box.top);
+    const bottom = Math.floor(clip - box.top);
+    expect(isEllipsis(ink, top, bottom, lastInk(ink, top, bottom))).toBe(true);
+    // The mark on line six, its dotted underline included, paints exactly as the one on line one.
+    const from = Math.ceil(first.left - box.left) + 1;
+    const to = Math.floor(first.right - box.left) - 1;
+    const firstTop = Math.round(first.top - box.top);
+    const markRows = (lineTop: number): string[] =>
+      Array.from({ length: bottom - top }, (_, i) => ink.row(lineTop + i, from, to));
+    expect(markRows(top)).toStrictEqual(markRows(firstTop));
+    expect(markRows(top).some((line) => line.includes("#"))).toBe(true);
+  });
+
+  it("shows the typed ellipsis of a preview of six lines or fewer, once", async () => {
+    const result = `${"w".repeat(30)}\n${"v".repeat(30)}\n${RLO}tail\n`.padEnd(600, "q");
+    const pre = await collapsedPreview(result);
+    const box = pre.getBoundingClientRect();
+    const typed = typedEllipsis(pre);
+    expect(typed.bottom).toBeLessThanOrEqual(previewClip(pre) + 0.5);
+    expect(pre.textContent?.split("…")).toHaveLength(2);
+
+    const ink = await inkOf(pre);
+    const top = Math.round(typed.top - box.top);
+    const bottom = Math.floor(typed.bottom - box.top);
+    const right = lastInk(ink, top, bottom);
+    expect(right).toBeLessThanOrEqual(Math.ceil(typed.right - box.left));
+    expect(isEllipsis(ink, top, bottom, right)).toBe(true);
+    expect(isEllipsis(ink, top, bottom, right - CELL)).toBe(false);
   });
 
   it.each([
