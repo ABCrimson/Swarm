@@ -124,6 +124,18 @@ fn test_service_units_wait_for_a_graceful_shutdown() {
     position(&unit, &format!("\nTimeoutStopSec={STOP_WINDOW_SECS}\n"));
 }
 
+/// SIGTERM must reach swarmd alone, so it stops its workers itself (provider
+/// session, shell, then worktree: ADR-0040); the default `control-group`
+/// would signal every worker at the same instant. `OOMPolicy=continue` keeps
+/// one OOM-killed worker process from stopping the daemon and every other
+/// worker.
+#[test]
+fn test_systemd_unit_signals_swarmd_alone_and_survives_a_worker_oom_kill() {
+    let unit = read_script("swarmd.service");
+    position(&unit, "\nKillMode=mixed\n");
+    position(&unit, "\nOOMPolicy=continue\n");
+}
+
 // ── Linux and macOS (executed) ──────────────────────────────────────────
 
 #[cfg(target_os = "linux")]
