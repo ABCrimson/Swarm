@@ -841,7 +841,13 @@ export async function gitShipPreflight(
  * `crypto.randomUUID()` per ship attempt) correlates the
  * `ship_progress`/`ship_settled` events with the caller's progress UI.
  * `finalStep` is `true` only for "Commit Only": it makes a success also
- * emit the terminal `ship_settled` receipt (a failure always does).
+ * emit the terminal `ship_settled` receipt. A failure emits the receipt
+ * whatever `finalStep` is, except `nothingToCommit`, which emits only a
+ * `ship_progress` error row and leaves the attempt open, so the caller can
+ * still {@link gitPush} commits that already exist (`ShipPreflight.ahead >
+ * 0`) under the same `shipId`. A call whose arguments or `shipId` the backend
+ * cannot parse, which rejects before it reports a step, or whose backend
+ * task panics settles nothing either.
  */
 export async function gitStageCommit(
   workerId: string,
@@ -895,7 +901,8 @@ export async function gitPush(
  * ref of the worker's latest recorded push (its `PushRecord`), never
  * values from the caller. Always the final step of "Commit
  * + Push + Open Compare Page": emits the terminal `ship_settled` receipt
- * on success and failure.
+ * on success and failure (not for arguments or a `shipId` it cannot parse,
+ * which reject before it reports a step, or a panicked backend task).
  */
 export async function shipCompareUrl(
   workerId: string,
