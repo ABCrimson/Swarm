@@ -151,6 +151,75 @@ describe("WorkerStore", () => {
       expect(output.length).toBe(OUTPUT_BUFFER_CHARS);
     });
 
+    /** The output kept after appending `text` to an empty buffer in one chunk. */
+    function keptAfter(text: string): string | undefined {
+      const worker = createWorker();
+      const { addWorker, appendOutput } = useWorkerStore.getState();
+      addWorker(worker);
+      appendOutput(worker.id, text);
+      return useWorkerStore.getState().workers.get(worker.id)?.output;
+    }
+
+    /**
+     * 100 `x`, then `head`, then `y` up to the length at which the plain cut
+     * (10,000 code units from the end) falls `offset` code units into `head`.
+     */
+    function cutInto(head: string, offset: number): string {
+      return `${"x".repeat(100)}${head}${"y".repeat(OUTPUT_BUFFER_CHARS + offset - head.length)}`;
+    }
+
+    /** What `cutInto` puts after `head`. */
+    function fillAfter(head: string, offset: number): string {
+      return "y".repeat(OUTPUT_BUFFER_CHARS + offset - head.length);
+    }
+
+    it("starts the kept output past a CSI the cut falls inside", () => {
+      // The cut falls between the `3` and the `1`.
+      const head = "\u001b[31m";
+
+      expect(keptAfter(cutInto(head, 3))).toBe(fillAfter(head, 3));
+    });
+
+    it("starts the kept output past an OSC 8 link opener the cut falls inside", () => {
+      // The cut falls inside the URL; the link text and the closing OSC 8 are kept.
+      const head = "\u001b]8;;https://example.com/a\u001b\\docs\u001b]8;;\u001b\\";
+
+      expect(keptAfter(cutInto(head, 10))).toBe(`docs\u001b]8;;\u001b\\${fillAfter(head, 10)}`);
+    });
+
+    it("never starts the kept output on the second half of a surrogate pair", () => {
+      // The cut falls between the halves of the emoji.
+      const head = String.fromCodePoint(0x1f600);
+
+      expect(keptAfter(cutInto(head, 1))).toBe(fillAfter(head, 1));
+    });
+
+    it("starts the kept output on the line after the cut when one begins shortly after it", () => {
+      // The cut falls inside the CSI; without the line break the kept output would start at `red`.
+      const head = "\u001b[31mred\n";
+
+      expect(keptAfter(cutInto(head, 3))).toBe(fillAfter(head, 3));
+    });
+
+    it("ignores a line break further past the cut than it looks, and still steps past the sequence", () => {
+      const line = `${"y".repeat(5_000)}\n`;
+      const head = `\u001b[31m${line}`;
+
+      expect(keptAfter(cutInto(head, 3))).toBe(`${line}${fillAfter(head, 3)}`);
+    });
+
+    it("keeps the cut where it is when the sequences before it are complete", () => {
+      // The cut falls 6 code units into the `z`s after a complete SGR reset.
+      const head = `\u001b[0m${"z".repeat(20)}`;
+
+      expect(keptAfter(cutInto(head, 10))).toBe(`${"z".repeat(14)}${fillAfter(head, 10)}`);
+    });
+
+    it("keeps nothing of a sequence that runs from before the cut to the end of the output", () => {
+      // An OSC 52 clipboard write longer than the buffer, still arriving.
+      expect(keptAfter(`ok\u001b]52;c;${"A".repeat(OUTPUT_BUFFER_CHARS)}`)).toBe("");
+    });
+
     it("does nothing for a non-existent worker", () => {
       useWorkerStore.getState().appendOutput("non-existent", "data");
 

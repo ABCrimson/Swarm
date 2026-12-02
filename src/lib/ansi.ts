@@ -1,6 +1,7 @@
 // ── Terminal Escape Stripping ───────────────────────
 // Plain-text views of PTY output (the worker detail preview) render the
-// raw buffer; xterm.js interprets these sequences in the terminal view.
+// raw buffer; xterm.js interprets these sequences in the terminal view. The
+// worker store's output buffer drops its head where no sequence is split.
 
 // The pattern follows ECMA-48 and the VT500 transition table xterm.js parses
 // with (`VT500_TRANSITION_TABLE` in @xterm/xterm's
@@ -71,6 +72,29 @@ const NOT_EXECUTED = new RegExp(`[^${EXECUTED}]+`, "g");
  * own gap and body and a whole scan is linear.
  */
 const ESCAPE_SEQUENCE = new RegExp([OSC, CONTROL_STRING, CSI, NF, SHORT_ESCAPE].join("|"), "g");
+
+/** The same sequences, matched only at `lastIndex`. */
+const ESCAPE_SEQUENCE_AT = new RegExp(ESCAPE_SEQUENCE.source, "y");
+
+/**
+ * Where text cut at `index` can start so that it does not start inside an
+ * escape sequence: the end of the sequence `index` falls inside, or `index`
+ * itself. That sequence is the one the last ESC or C1 control before `index`
+ * opens, since xterm.js leaves any earlier sequence at that byte; it is looked
+ * for at most `lookBehind` code units back, so a longer sequence that opened
+ * further back is not seen. A sequence the text ends inside runs to the end
+ * of the text.
+ */
+export function escapeSequenceEnd(text: string, index: number, lookBehind: number): number {
+  for (let at = index - 1; at >= Math.max(0, index - lookBehind); at -= 1) {
+    const code = text.charCodeAt(at);
+    if (code === 0x1b || (code >= 0x80 && code <= 0x9f)) {
+      ESCAPE_SEQUENCE_AT.lastIndex = at;
+      return ESCAPE_SEQUENCE_AT.test(text) ? Math.max(index, ESCAPE_SEQUENCE_AT.lastIndex) : index;
+    }
+  }
+  return index;
+}
 
 /**
  * Removes terminal escape sequences and normalises CRLF line endings.

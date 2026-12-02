@@ -56,8 +56,9 @@ interface UseTerminalOptions {
 /**
  * Mounts an xterm.js terminal for a worker's PTY into `containerRef`.
  *
- * - Output: on mount the worker store's buffered history (its last 10,000
- *   characters) is written first, then every `worker_output` chunk for
+ * - Output: on mount the worker store's buffered history (at most its last
+ *   10,000 code units, cut so a dropped escape sequence leaves no tail:
+ *   `keepOutputTail` in `#store/workers`) is written first, then every `worker_output` chunk for
  *   this worker is written straight from the ordered event bus. The live
  *   path never diffs the store's capped string (`OUTPUT_BUFFER_CHARS` in
  *   `#store/workers`): once it is full, old and new strings have equal

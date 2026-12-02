@@ -2,13 +2,55 @@ import { enableMapSet } from "immer";
 import { create } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
 import { immer } from "zustand/middleware/immer";
+import { escapeSequenceEnd } from "#lib/ansi";
 import type { Worker, WorkerState } from "#store/types";
 
 // Required for immer producers that mutate native Map instances (below).
 enableMapSet();
 
-/** Characters of PTY output kept per worker; older output is dropped first. */
+/** The most code units of PTY output kept per worker; older output is dropped first. */
 export const OUTPUT_BUFFER_CHARS = 10_000;
+
+/**
+ * How far past the cut a line break moves it, so the kept output starts on a
+ * line: a tenth of the buffer at most is given up for that. Shell, compiler
+ * and log lines, colour codes included, are shorter; a full-screen program
+ * redrawing with cursor moves can write thousands of code units without a
+ * line break, and there the cut stays put instead of dropping more history.
+ */
+const LINE_START_LOOKAHEAD = 1_000;
+
+/**
+ * How far before the cut an escape sequence it would split is looked for:
+ * every CSI and charset designation, and an OSC 8 link or a window title of
+ * up to about 4,000 code units. The scan stops at the first ESC or C1 control
+ * it meets, so on coloured output it reads a few code units.
+ */
+const SEQUENCE_LOOKBEHIND = 4_096;
+
+/**
+ * The last {@link OUTPUT_BUFFER_CHARS} code units of `output` or fewer, cut so
+ * they start on a line when one starts within {@link LINE_START_LOOKAHEAD}
+ * code units of the plain cut, never inside an escape sequence that began
+ * before the cut (`escapeSequenceEnd`), and never on the second half of a
+ * surrogate pair, so neither the terminal replay nor the detail preview
+ * begins with the tail of a sequence whose ESC was dropped, such as `31m` or
+ * half an OSC 8 link.
+ */
+function keepOutputTail(output: string): string {
+  const cut = output.length - OUTPUT_BUFFER_CHARS;
+  if (cut <= 0) return output;
+  const lineBreak = output.indexOf("\n", cut);
+  let start = escapeSequenceEnd(
+    output,
+    lineBreak !== -1 && lineBreak < cut + LINE_START_LOOKAHEAD ? lineBreak + 1 : cut,
+    SEQUENCE_LOOKBEHIND,
+  );
+  const first = output.charCodeAt(start);
+  const previous = output.charCodeAt(start - 1);
+  if (first >= 0xdc00 && first <= 0xdfff && previous >= 0xd800 && previous <= 0xdbff) start += 1;
+  return output.slice(start);
+}
 
 /** Reactive state slice for the worker registry. */
 interface WorkerStoreState {
@@ -43,8 +85,8 @@ interface WorkerStoreActions {
  * Zustand store for SWARM worker processes.
  *
  * Uses immer for immutable updates and `subscribeWithSelector` for
- * fine-grained subscriptions. Output is ring-buffered to
- * {@link OUTPUT_BUFFER_CHARS} characters per worker. Selection lives in
+ * fine-grained subscriptions. Output is ring-buffered to at most
+ * {@link OUTPUT_BUFFER_CHARS} code units per worker (`keepOutputTail`). Selection lives in
  * `selectedWorkerIdAtom` (`#store/ui`), not here.
  */
 export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
@@ -82,7 +124,7 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
       appendOutput(id, data) {
         set((s) => {
           const w = s.workers.get(id);
-          if (w) w.output = ((w.output ?? "") + data).slice(-OUTPUT_BUFFER_CHARS);
+          if (w) w.output = keepOutputTail((w.output ?? "") + data);
         });
       },
 
