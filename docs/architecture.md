@@ -268,7 +268,7 @@ against a checkout being removed:
 
 1. It marks the worker closing in the `AgentSessionRegistry`. From then on a new session attach
    (`agent_spawn`), a new turn (`agent_send_turn`) and every session lookup for the worker (turn
-   dispatch, `agent_cancel`, `agent_permission_respond`) fail with ``Worker `<id>` is closing``
+   dispatch, `agent_cancel`, `agent_permission_respond`) fail with ``Worker `<id>` Is Closing``
    (`AppError::WorkerClosing`). An attach still in its handshake is abandoned at once: its spawn future is dropped, which kills the
    CLI it started, and it emits no `agent_session_started`. The kill then waits for the attach
    permits that remain (each attach holds one from before its handshake until it registers its
@@ -293,7 +293,7 @@ against a checkout being removed:
 3. It removes the worker from the registry, kills and reaps the shell, **then** releases the writer
    and master (on Windows dropping the master closes the pseudoconsole under the shell), then removes
    the worktree and emits `worktree_removed` and `worker_killed`. Only the shell is signalled.
-4. It clears the closing mark; later calls for the worker get ``Worker `<id>` not found``.
+4. It clears the closing mark; later calls for the worker get ``Worker `<id>` Not Found``.
 
 When `kill_worker` returns, no provider session of the worker is registered, still handshaking or
 still shutting down. A

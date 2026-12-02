@@ -51,7 +51,7 @@ describe("syncPtySize", () => {
   });
 
   it("swallows a failed resize (the worker may already be gone)", async () => {
-    vi.mocked(resizeWorker).mockRejectedValue(new Error("Worker `x` not found"));
+    vi.mocked(resizeWorker).mockRejectedValue(new Error("Worker `x` Not Found"));
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
     try {

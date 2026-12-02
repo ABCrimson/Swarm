@@ -390,7 +390,7 @@ mod tests {
         let err = RuntimeStartError::EventLog(AppError::EventLog("disk full".to_owned()));
         assert_eq!(
             err.to_string(),
-            "Failed To Open The Event Log: event log: disk full"
+            "Failed To Open The Event Log: Event Log: disk full"
         );
         assert!(err.source().is_some());
     }

@@ -98,7 +98,7 @@ Application code never calls `invoke` or `listen` directly: `src/lib/transport.t
 - **One table.** `swarm_core::commands::Registry` maps each command name to an `async fn(Ctx, serde_json::Value) -> Result<Value, Value>` and a `RemotePolicy`. It holds **36** commands. Three more, `check_for_updates`, `open_worker_directory` and `send_notification` (`swarm_core::commands::NATIVE_ONLY`), exist only as `#[tauri::command]` wrappers in `swarm-desktop` because they need the webview or the OS; they are not reachable through `swarmd`. That makes **39** commands on the desktop and 36 on the daemon.
 - **One macro on the desktop side.** `src-tauri/src/commands/mod.rs` declares a forwarder per command with the `commands!` macro. The name list lives once in `src-tauri/src/commands/command_list.rs`, which `commands!` and `build.rs` (the ACL manifest, see [Who Can Call What](#who-can-call-what)) both `include!`, so a command cannot exist without its permission. Contract tests compare that list with `Registry::keys()` and `NATIVE_ONLY`, so a command added on one side only fails CI.
 - **Arguments are one JSON object.** Both dispatchers normalize them first: omitted or `null` becomes `{}`, and anything other than an object (a positional array, a bare string) is rejected before any policy check or handler runs with `Invalid Arguments: Expected A JSON Object.` Field names are `camelCase`. A missing required field is reported as ``Invalid Arguments: missing field `name` ``.
-- **Errors are values, mostly strings.** A failed command rejects with the registry's error `Value`. Almost always that is a plain string, the `Display` text of `swarm_core::error::AppError` (for example ``Worker `<uuid>` not found``, ``Registry at capacity (64)``, ``Session `<uuid>` not found``, `AI queue full (256 capacity)`). Two families carry structure instead: the ship commands reject with a [`ShipError`](#ship-commands) object, and `agent_spawn` rejects with `{ workerId, message }`. An unknown command is the string ``Unknown Command: "<name>".``
+- **Errors are values, mostly strings.** A failed command rejects with the registry's error `Value`. Almost always that is a plain string, the `Display` text of `swarm_core::error::AppError` (for example ``Worker `<uuid>` Not Found``, ``Registry At Capacity (64)``, ``Session `<uuid>` Not Found``, `AI Queue Full (256 Capacity)`). Two families carry structure instead: the ship commands reject with a [`ShipError`](#ship-commands) object, and `agent_spawn` rejects with `{ workerId, message }`. An unknown command is the string ``Unknown Command: "<name>".``
 - **Provenance arguments.** Commands that cause a side effect accept an optional `originWorker` (UUID of the causer) and `causeSeq` (the `seq` being reacted to). They are stamped onto the resulting event envelopes; the engine records them and never infers them. A malformed `originWorker` is rejected, never silently dropped.
 - **Nothing blocks the runtime.** Every handler that touches a PTY, git, the filesystem or SQLite runs it on Tokio's blocking pool.
 
@@ -200,10 +200,10 @@ Creates a new worker process with a PTY and registers it in the worker registry.
 
 | Error (string)                  | Condition                                |
 |---------------------------------|------------------------------------------|
-| `Git error: ...`                | `repoRoot` given and repo discovery, `HEAD` resolution, or `git worktree add`/`lock` failed, or `git` is missing or older than the supported floor |
-| `IO error: could not resolve the home directory` | `repoRoot` given with worktree isolation, no configured worktrees root, and no resolvable home directory (the default root is `~/.swarm/worktrees`) |
-| `PTY spawn failed: ...`         | Shell executable not found or PTY error  |
-| `Registry at capacity (N)`      | `max_workers` workers (default 64) already exist. Checked before anything is created: no worktree, branch or shell is left behind |
+| `Git Error: ...`                | `repoRoot` given and repo discovery, `HEAD` resolution, or `git worktree add`/`lock` failed, or `git` is missing or older than the supported floor |
+| `IO Error: could not resolve the home directory` | `repoRoot` given with worktree isolation, no configured worktrees root, and no resolvable home directory (the default root is `~/.swarm/worktrees`) |
+| `PTY Spawn Failed: ...`         | Shell executable not found or PTY error  |
+| `Registry At Capacity (N)`      | `max_workers` workers (default 64) already exist. Checked before anything is created: no worktree, branch or shell is left behind |
 
 **Example:**
 
@@ -259,8 +259,8 @@ Pauses a running worker by transitioning its state from `running` to `paused`. T
 | Error (string)                                   | Condition                       |
 |--------------------------------------------------|---------------------------------|
 | ``Invalid UUID "<id>": ...``                     | `id` is not a valid UUID string |
-| ``Worker `<id>` not found``                      | No worker with the given ID     |
-| `IPC error: cannot transition worker <id> from <state> to paused (expected running)` | The worker is not `running` (already paused, or its shell exited) |
+| ``Worker `<id>` Not Found``                      | No worker with the given ID     |
+| `IPC Error: cannot transition worker <id> from <state> to paused (expected running)` | The worker is not `running` (already paused, or its shell exited) |
 
 **Example:**
 
@@ -293,8 +293,8 @@ Resumes a paused worker by transitioning its state back to `running`.
 | Error (string)                                   | Condition                       |
 |--------------------------------------------------|---------------------------------|
 | ``Invalid UUID "<id>": ...``                     | `id` is not a valid UUID string |
-| ``Worker `<id>` not found``                      | No worker with the given ID     |
-| `IPC error: cannot transition worker <id> from <state> to running (expected paused)` | The worker is not `paused` |
+| ``Worker `<id>` Not Found``                      | No worker with the given ID     |
+| `IPC Error: cannot transition worker <id> from <state> to running (expected paused)` | The worker is not `paused` |
 
 **Example:**
 
@@ -316,7 +316,7 @@ Before killing, `try_wait` checks whether the shell already exited, so a reaped 
 
 If the worker was isolated into a git worktree, also unlocks and `git worktree remove`s it -- **never** with `--force`. git's own refusal on a dirty/untracked worktree is treated as a successful preserve, not an error: SWARM never deletes uncommitted work.
 
-**Agent sessions come first:** before the worker is touched, it is marked closing in the `AgentSessionRegistry` -- from then on a new attach ([`agent_spawn`](#agent_spawn)), [`agent_send_turn`](#agent_send_turn), [`agent_cancel`](#agent_cancel) and [`agent_permission_respond`](#agent_permission_respond) for it fail with ``Worker `<id>` is closing`` -- and an attach still in its handshake is abandoned at once: the adapter's `spawn` future is dropped, which kills the CLI it started (Codex: its process tree; Claude Code: the CLI), no `agent_session_started` is emitted for it, and that `agent_spawn` rejects with ``Worker `<id>` is closing``. The kill never waits out the adapter's 30 s handshake; it waits only for an attach whose handshake finished as the closing began, which shuts its own session down (bounded by the adapter's teardown). Then any attached session, including one an attach registered just before the closing, is removed and shut down, so the provider and its process tree are stopped and the provider is reaped. That shutdown is best-effort: a failure is logged, not propagated, so an agent-session teardown hiccup never blocks the PTY worker's own kill. The kill then waits for any other shutdown of the worker's session still in progress (an overlapping `kill_worker`'s, or [`agent_shutdown`](#agent_shutdown)'s), and then, up to 10 s, until every Claude Code or Codex child started for the worker has been reaped, an abandoned attach's included, since that CLI runs in the worktree (a reap that outlives the bound is logged and the kill goes on). Only then are the shell and worktree torn down as above, and the closing mark is cleared (later calls get ``Worker `<id>` not found``). Once the worker is gone, its private Codex home (`<data dir>/codex-home/<id>`, with its `auth.json` copy and Codex threads) is deleted once every Codex child started in it has been reaped (waiting up to 10 s, then keeping the home), best-effort (a failure is logged); a kill that fails with the worker still registered keeps it. When the command resolves, no agent session of the worker is registered, still handshaking or still shutting down, and no CLI started for it is left unreaped (unless a reap outlived the 10 s bound) ([ADR-0040](adr/0040-kill-stops-the-session-first.md)).
+**Agent sessions come first:** before the worker is touched, it is marked closing in the `AgentSessionRegistry` -- from then on a new attach ([`agent_spawn`](#agent_spawn)), [`agent_send_turn`](#agent_send_turn), [`agent_cancel`](#agent_cancel) and [`agent_permission_respond`](#agent_permission_respond) for it fail with ``Worker `<id>` Is Closing`` -- and an attach still in its handshake is abandoned at once: the adapter's `spawn` future is dropped, which kills the CLI it started (Codex: its process tree; Claude Code: the CLI), no `agent_session_started` is emitted for it, and that `agent_spawn` rejects with ``Worker `<id>` Is Closing``. The kill never waits out the adapter's 30 s handshake; it waits only for an attach whose handshake finished as the closing began, which shuts its own session down (bounded by the adapter's teardown). Then any attached session, including one an attach registered just before the closing, is removed and shut down, so the provider and its process tree are stopped and the provider is reaped. That shutdown is best-effort: a failure is logged, not propagated, so an agent-session teardown hiccup never blocks the PTY worker's own kill. The kill then waits for any other shutdown of the worker's session still in progress (an overlapping `kill_worker`'s, or [`agent_shutdown`](#agent_shutdown)'s), and then, up to 10 s, until every Claude Code or Codex child started for the worker has been reaped, an abandoned attach's included, since that CLI runs in the worktree (a reap that outlives the bound is logged and the kill goes on). Only then are the shell and worktree torn down as above, and the closing mark is cleared (later calls get ``Worker `<id>` Not Found``). Once the worker is gone, its private Codex home (`<data dir>/codex-home/<id>`, with its `auth.json` copy and Codex threads) is deleted once every Codex child started in it has been reaped (waiting up to 10 s, then keeping the home), best-effort (a failure is logged); a kill that fails with the worker still registered keeps it. When the command resolves, no agent session of the worker is registered, still handshaking or still shutting down, and no CLI started for it is left unreaped (unless a reap outlived the 10 s bound) ([ADR-0040](adr/0040-kill-stops-the-session-first.md)).
 
 **Parameters:**
 
@@ -333,7 +333,7 @@ If the worker was isolated into a git worktree, also unlocks and `git worktree r
 | Error (string)                                   | Condition                       |
 |--------------------------------------------------|---------------------------------|
 | ``Invalid UUID "<id>": ...``                     | `id` is not a valid UUID string |
-| ``Worker `<id>` not found``                      | No worker with the given ID     |
+| ``Worker `<id>` Not Found``                      | No worker with the given ID     |
 
 **Example:**
 
@@ -399,8 +399,8 @@ Sends input text to a worker's PTY stdin, then emits a stamped `worker_input` ev
 | Error (string)                  | Condition                          |
 |---------------------------------|------------------------------------|
 | ``Invalid UUID "<id>": ...``    | `id` or `originWorker` is not a valid UUID string |
-| ``Worker `<id>` not found``     | No worker with the given ID        |
-| `IPC error: ...`                | The worker's shell has exited (state `"error"`: `worker <id> has exited and accepts no input`), the worker has no PTY writer, or the write failed |
+| ``Worker `<id>` Not Found``     | No worker with the given ID        |
+| `IPC Error: ...`                | The worker's shell has exited (state `"error"`: `worker <id> has exited and accepts no input`), the worker has no PTY writer, or the write failed |
 | `Invalid Arguments: ...`        | `source` is not one of the three values |
 
 **Example:**
@@ -442,8 +442,8 @@ Resizes a worker's terminal. The shell sees the new size at once (`SIGWINCH` on 
 | Error (string)                  | Condition                                             |
 |---------------------------------|-------------------------------------------------------|
 | ``Invalid UUID "<id>": ...``    | `id` is not a valid UUID string                       |
-| ``Worker `<id>` not found``     | No worker with the given ID                           |
-| `IPC error: ...`                | `rows` or `cols` is 0, the worker has no PTY, or the OS refused the resize |
+| ``Worker `<id>` Not Found``     | No worker with the given ID                           |
+| `IPC Error: ...`                | `rows` or `cols` is 0, the worker has no PTY, or the OS refused the resize |
 | `Invalid Arguments: ...`        | `rows` or `cols` does not fit in 16 bits              |
 
 **Example:**
@@ -466,7 +466,7 @@ Sets how many workers may exist at once. The value is validated, persisted to `s
 
 **Returns:** `number` -- the cap in force once this call has applied (read back from the registry under the lock).
 
-**Errors:** ``Max Workers Must Be Between 1 And 256, Got <n>.`` for an out-of-range value (nothing is persisted), or `Config error: ...` when the config file cannot be written.
+**Errors:** ``Max Workers Must Be Between 1 And 256, Got <n>.`` for an out-of-range value (nothing is persisted), or `Config Error: ...` when the config file cannot be written.
 
 ---
 
@@ -521,7 +521,7 @@ Validates that a directory is inside a git repository -- used by the Workers pag
 
 | Error (string)  | Condition                                    |
 |-----------------|-----------------------------------------------|
-| `Git error: ...` | `path` is not absolute (``Git error: repository path must be absolute: "<path>"``), is not inside a git repository, `git` could not be spawned, or the operation timed out (``Git error: `git <subcommand>` timed out after <n>s``) |
+| `Git Error: ...` | `path` is not absolute (``Git Error: repository path must be absolute: "<path>"``), is not inside a git repository, `git` could not be spawned, or the operation timed out (``Git Error: `git <subcommand>` Timed Out After <n>s``) |
 
 **Example:**
 
@@ -876,7 +876,7 @@ Deletes a session by ID.
 | Error (string)                 | Condition                        |
 |--------------------------------|----------------------------------|
 | ``Invalid UUID "<id>": ...``    | `id` is not a valid UUID string  |
-| ``Session `<id>` not found``   | No session with the given ID     |
+| ``Session `<id>` Not Found``   | No session with the given ID     |
 
 **Example:**
 
@@ -923,7 +923,7 @@ Gets a single session by ID.
 | Error (string)                 | Condition                        |
 |--------------------------------|----------------------------------|
 | ``Invalid UUID "<id>": ...``    | `id` is not a valid UUID string  |
-| ``Session `<id>` not found``   | No session with the given ID     |
+| ``Session `<id>` Not Found``   | No session with the given ID     |
 
 **Example:**
 
@@ -955,7 +955,7 @@ Registers a worker against a session's `workerIds` list.
 | Error (string)                 | Condition                                |
 |--------------------------------|-------------------------------------------|
 | ``Invalid UUID "<id>": ...``    | `sessionId`, `workerId` or `originWorker` is not a valid UUID |
-| ``Session `<id>` not found``   | No session with the given ID exists       |
+| ``Session `<id>` Not Found``   | No session with the given ID exists       |
 
 **Example:**
 
@@ -1088,8 +1088,8 @@ Standard and Write-Enabled Claude Code sessions receive the working directory's 
 |---|---|---|
 | `null` | `Provider Not Supported By The Backend: <name>.` | `provider` is a reserved name with no adapter. Nothing was spawned |
 | `null` | the `spawn_worker` error text | The PTY worker spawn itself failed (registry full, worktree creation failed, ...) |
-| `null` | ``Worker `<id>` not found`` | The worker was killed before its session's attach, so no session started and no worker remains |
-| `null` | ``Worker `<id>` is closing`` | A [`kill_worker`](#kill_worker) began before or during the attach. A handshake still running is abandoned at once and its CLI killed, with no `agent_session_started`; a session whose handshake finished as the kill began is shut down (its `agent_session_started` followed by `agent_session_exited`) before the kill proceeds. No worker remains |
+| `null` | ``Worker `<id>` Not Found`` | The worker was killed before its session's attach, so no session started and no worker remains |
+| `null` | ``Worker `<id>` Is Closing`` | A [`kill_worker`](#kill_worker) began before or during the attach. A handshake still running is abandoned at once and its CLI killed, with no `agent_session_started`; a session whose handshake finished as the kill began is shut down (its `agent_session_started` followed by `agent_session_exited`) before the kill proceeds. No worker remains |
 | the new worker's id | the adapter's own error, verbatim | The session failed to attach (binary missing, `Agent Session Needs An Absolute, Existing Working Directory (Got "...")`, handshake timeout, an unknown `trustTier`, Codex refusing a policy more permissive than requested, ...). **The PTY worker still exists and is usable as a plain terminal**; it is not rolled back |
 
 **Emits:** `worker_spawned` (and `worktree_created` if isolated) from the underlying spawn, then `agent_session_started` once the adapter's `spawn()` resolves (never for a handshake a kill abandoned). `payload.capabilities` tells the frontend what the session can honestly do (see [`agent_permission_respond`](#agent_permission_respond) and [`agent_cancel`](#agent_cancel)).
@@ -1114,8 +1114,8 @@ Enqueues one turn for `workerId`'s attached session through the `AgentScheduler`
 | Error (string)                  | Condition |
 |---------------------------------|-----------|
 | ``Invalid UUID "<id>": ...``    | `workerId` is not a valid UUID string |
-| `AI queue full (256 capacity)`  | The scheduler's bounded admission queue (`AGENT_TURN_QUEUE_CAPACITY`) is full |
-| ``Worker `<id>` is closing``    | A [`kill_worker`](#kill_worker) for this worker is in progress; nothing is queued |
+| `AI Queue Full (256 Capacity)`  | The scheduler's bounded admission queue (`AGENT_TURN_QUEUE_CAPACITY`) is full |
+| ``Worker `<id>` Is Closing``    | A [`kill_worker`](#kill_worker) for this worker is in progress; nothing is queued |
 
 A worker with no attached session is **not** an error here: the turn is admitted, and when it runs it settles at once with a synthesized `agent_turn_settled` (`status: "error"`, `error: "No Live Session For This Worker: ..."`) -- which is also how a turn queued before a kill settles, since by dispatch its worker is closing or its session is gone; a session that rejects the turn settles the same way with `Turn Rejected: ...`. The scheduler runs at most one turn per worker at a time, so a second turn for a busy worker waits in the queue instead of reaching the session.
 
@@ -1139,7 +1139,7 @@ A stale, already-settled or already-cancelling `turnId` is a benign no-op.
 
 **Returns:** `void`
 
-**Errors:** an invalid UUID, no attached agent session for `workerId`, or ``Worker `<id>` is closing`` while a [`kill_worker`](#kill_worker) for it is in progress (the kill's session shutdown settles the turn).
+**Errors:** an invalid UUID, no attached agent session for `workerId`, or ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress (the kill's session shutdown settles the turn).
 
 **Emits:** exactly one `agent_turn_settled` for the turn (`status: "error"`), and `agent_session_exited` only if the session itself had to be torn down.
 
@@ -1206,7 +1206,7 @@ Not every `agent_permission_request` is a question. One with `suggestedDecision:
 
 **Returns:** `void`
 
-**Errors:** an invalid UUID, no attached agent session for `workerId`, or ``Worker `<id>` is closing`` while a [`kill_worker`](#kill_worker) for it is in progress. An unknown, already-answered, expired or report-only `requestId` is a benign no-op, so a double click or a late answer cannot fail.
+**Errors:** an invalid UUID, no attached agent session for `workerId`, or ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress. An unknown, already-answered, expired or report-only `requestId` is a benign no-op, so a double click or a late answer cannot fail.
 
 **Example:**
 
@@ -1232,7 +1232,7 @@ Sets how many agent turns may execute at the same time. Validated, persisted to 
 
 **Returns:** `number` -- the cap in force once this call has applied (read back from the scheduler under the lock).
 
-**Errors:** ``Agent Concurrency Must Be Between 1 And 16, Got <n>.`` (nothing is persisted), or `Config error: ...`.
+**Errors:** ``Agent Concurrency Must Be Between 1 And 16, Got <n>.`` (nothing is persisted), or `Config Error: ...`.
 
 ---
 
@@ -1344,7 +1344,7 @@ Over the `swarmd` WebSocket both commands are **`SecretFiltered`**: a secret-sha
 
 **Returns:** the stored value (any JSON value), or `null` if the key is unset. A missing config file, or a malformed one (logged without its contents), also reads as `null`.
 
-**Errors:** `Config error: Failed To Read <path>: ...` when the file exists but cannot be read (locked, permission denied). The message carries path and I/O context, never a value.
+**Errors:** `Config Error: Failed To Read <path>: ...` when the file exists but cannot be read (locked, permission denied). The message carries path and I/O context, never a value.
 
 ---
 
@@ -1354,7 +1354,7 @@ Over the `swarmd` WebSocket both commands are **`SecretFiltered`**: a secret-sha
 
 **Returns:** `void`
 
-**Errors:** `Config error: ...` when the existing file cannot be read (it is left untouched), a malformed file cannot be moved aside, or the new file cannot be written. The message carries path and I/O context, never a value.
+**Errors:** `Config Error: ...` when the existing file cannot be read (it is left untouched), a malformed file cannot be moved aside, or the new file cannot be written. The message carries path and I/O context, never a value.
 
 ---
 

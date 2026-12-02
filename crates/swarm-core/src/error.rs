@@ -42,16 +42,16 @@ use serde::Serialize;
 /// use swarm_core::error::AppError;
 ///
 /// let err = AppError::WorkerNotFound { id: "abc-123".to_string() };
-/// assert_eq!(err.to_string(), "Worker `abc-123` not found");
+/// assert_eq!(err.to_string(), "Worker `abc-123` Not Found");
 ///
 /// // Serializes as a plain string on the wire:
 /// let json = serde_json::to_string(&err).unwrap();
-/// assert_eq!(json, r#""Worker `abc-123` not found""#);
+/// assert_eq!(json, r#""Worker `abc-123` Not Found""#);
 /// ```
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
     /// The requested worker ID does not exist in the registry.
-    #[error("Worker `{id}` not found")]
+    #[error("Worker `{id}` Not Found")]
     WorkerNotFound {
         /// The UUID string of the missing worker.
         id: String,
@@ -62,62 +62,62 @@ pub enum AppError {
     /// variant rather than [`AppError::WorkerNotFound`] because the
     /// worker still exists until the kill finishes — a caller can tell
     /// "being killed" from "never existed" without sniffing message text.
-    #[error("Worker `{id}` is closing")]
+    #[error("Worker `{id}` Is Closing")]
     WorkerClosing {
         /// The UUID string of the closing worker.
         id: String,
     },
 
     /// A PTY process failed to spawn.
-    #[error("PTY spawn failed: {0}")]
+    #[error("PTY Spawn Failed: {0}")]
     PtySpawn(String),
 
     /// A child-process I/O operation failed (write, flush, or parse).
-    #[error("IPC error: {0}")]
+    #[error("IPC Error: {0}")]
     Ipc(String),
 
     /// A provider-agent operation failed: the provider CLI could not be
     /// started, or it rejected a session or turn request.
-    #[error("AI error: {0}")]
+    #[error("AI Error: {0}")]
     Ai(String),
 
     /// An underlying I/O operation failed.
-    #[error("IO error: {0}")]
+    #[error("IO Error: {0}")]
     Io(#[from] std::io::Error),
 
     /// Access to a resource was denied.
-    #[error("Permission denied: {0}")]
+    #[error("Permission Denied: {0}")]
     PermissionDenied(String),
 
     /// The worker registry has reached its maximum capacity.
-    #[error("Registry at capacity ({max})")]
+    #[error("Registry At Capacity ({max})")]
     RegistryFull {
         /// The configured maximum number of workers.
         max: usize,
     },
 
     /// JSON serialization or deserialization failed.
-    #[error("Serialization error: {0}")]
+    #[error("Serialization Error: {0}")]
     Serialization(#[from] serde_json::Error),
 
     /// The requested session ID does not exist in the manager.
-    #[error("Session `{id}` not found")]
+    #[error("Session `{id}` Not Found")]
     SessionNotFound {
         /// The UUID string of the missing session.
         id: String,
     },
 
     /// A Tokio channel (mpsc or broadcast) was closed unexpectedly.
-    #[error("Channel closed: {0}")]
+    #[error("Channel Closed: {0}")]
     ChannelClosed(String),
 
     /// An event-log operation failed: a SQLite error, or the
     /// orchestration engine's writer thread is shut down or gone.
-    #[error("event log: {0}")]
+    #[error("Event Log: {0}")]
     EventLog(String),
 
     /// The agent-turn scheduler's bounded queue is full (backpressure).
-    #[error("AI queue full ({capacity} capacity)")]
+    #[error("AI Queue Full ({capacity} Capacity)")]
     QueueFull {
         /// The configured capacity of the bounded channel.
         capacity: usize,
@@ -127,14 +127,14 @@ pub enum AppError {
     ///
     /// Never carries secret values (e.g. API keys) in its message —
     /// only path/IO context, so it is safe to log and display.
-    #[error("Config error: {0}")]
+    #[error("Config Error: {0}")]
     Config(String),
 
     /// A `git` CLI invocation (worktree/repo discovery) failed, or the
     /// installed `git` binary is missing/too old. A wall-clock timeout
     /// is [`AppError::GitTimeout`] instead. Carries only command/stderr
     /// context — never repo file contents — so it is safe to log.
-    #[error("Git error: {0}")]
+    #[error("Git Error: {0}")]
     Git(String),
 
     /// A `git` invocation exceeded its wall-clock budget and was
@@ -142,7 +142,7 @@ pub enum AppError {
     /// callers classify timeouts by variant, never by sniffing message
     /// text. `command` is the git subcommand only (e.g. `"commit"`),
     /// never the full argv, which can carry a commit message.
-    #[error("Git error: `git {command}` timed out after {}s", timeout.as_secs())]
+    #[error("Git Error: `git {command}` Timed Out After {}s", timeout.as_secs())]
     GitTimeout {
         /// The git subcommand that timed out.
         command: String,
@@ -156,7 +156,7 @@ pub enum AppError {
     /// expected outcome: a session never queues a second turn
     /// internally — turn-level queueing is
     /// [`crate::agent::scheduler::AgentScheduler`]'s job.
-    #[error("agent session busy: a turn is already in flight")]
+    #[error("Agent Session Busy: A Turn Is Already In Flight")]
     AgentSessionBusy,
 
     /// A piped provider process's NDJSON framer buffered a single line
@@ -164,7 +164,7 @@ pub enum AppError {
     /// terminating `\n` — a provider bug (or a non-NDJSON stream) that
     /// must fail loudly rather than grow the buffer unboundedly or
     /// silently truncate the line.
-    #[error("NDJSON line exceeded {max} bytes without a terminator (buffered {bytes})")]
+    #[error("NDJSON Line Exceeded {max} Bytes Without A Terminator (Buffered {bytes})")]
     LineTooLong {
         /// Bytes buffered when the cap was hit.
         bytes: usize,
@@ -182,9 +182,9 @@ impl From<rusqlite::Error> for AppError {
     }
 }
 
-/// Serializes [`AppError`] as its `Display` string — the wire shape
-/// every IPC and WS error carries today, which the frontend displays
-/// (and classifies) directly.
+/// Serializes [`AppError`] as its Title Case `Display` string, the wire shape
+/// every IPC and WS error carries. The frontend shows it as written and
+/// never matches on its text.
 impl Serialize for AppError {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
@@ -202,13 +202,13 @@ mod tests {
         let err = AppError::WorkerNotFound {
             id: "abc-123".to_string(),
         };
-        assert_eq!(err.to_string(), "Worker `abc-123` not found");
+        assert_eq!(err.to_string(), "Worker `abc-123` Not Found");
     }
 
     #[test]
     fn test_pty_spawn_display() {
         let err = AppError::PtySpawn("no such file".to_string());
-        assert_eq!(err.to_string(), "PTY spawn failed: no such file");
+        assert_eq!(err.to_string(), "PTY Spawn Failed: no such file");
     }
 
     #[test]
@@ -216,35 +216,35 @@ mod tests {
         let err = AppError::WorkerClosing {
             id: "abc".to_string(),
         };
-        assert_eq!(err.to_string(), "Worker `abc` is closing");
+        assert_eq!(err.to_string(), "Worker `abc` Is Closing");
         assert_eq!(
             serde_json::to_string(&err).expect("serialize"),
-            r#""Worker `abc` is closing""#
+            r#""Worker `abc` Is Closing""#
         );
     }
 
     #[test]
     fn test_ipc_display() {
         let err = AppError::Ipc("timeout".to_string());
-        assert_eq!(err.to_string(), "IPC error: timeout");
+        assert_eq!(err.to_string(), "IPC Error: timeout");
     }
 
     #[test]
     fn test_ai_display() {
         let err = AppError::Ai("rate limited".to_string());
-        assert_eq!(err.to_string(), "AI error: rate limited");
+        assert_eq!(err.to_string(), "AI Error: rate limited");
     }
 
     #[test]
     fn test_permission_denied_display() {
         let err = AppError::PermissionDenied("read /etc/shadow".to_string());
-        assert_eq!(err.to_string(), "Permission denied: read /etc/shadow");
+        assert_eq!(err.to_string(), "Permission Denied: read /etc/shadow");
     }
 
     #[test]
     fn test_registry_full_display() {
         let err = AppError::RegistryFull { max: 64 };
-        assert_eq!(err.to_string(), "Registry at capacity (64)");
+        assert_eq!(err.to_string(), "Registry At Capacity (64)");
     }
 
     #[test]
@@ -252,22 +252,22 @@ mod tests {
         let err = AppError::SessionNotFound {
             id: "sess-456".to_string(),
         };
-        assert_eq!(err.to_string(), "Session `sess-456` not found");
+        assert_eq!(err.to_string(), "Session `sess-456` Not Found");
     }
 
     #[test]
     fn test_channel_closed_display() {
         let err = AppError::ChannelClosed("queue dropped".to_string());
-        assert_eq!(err.to_string(), "Channel closed: queue dropped");
+        assert_eq!(err.to_string(), "Channel Closed: queue dropped");
     }
 
     #[test]
     fn test_queue_full_display_and_serialize() {
         let err = AppError::QueueFull { capacity: 256 };
-        assert_eq!(err.to_string(), "AI queue full (256 capacity)");
+        assert_eq!(err.to_string(), "AI Queue Full (256 Capacity)");
         assert_eq!(
             serde_json::to_string(&err).expect("serialize"),
-            r#""AI queue full (256 capacity)""#
+            r#""AI Queue Full (256 Capacity)""#
         );
     }
 
@@ -276,7 +276,7 @@ mod tests {
         let err = AppError::Git("worktree add refused: index.lock exists".to_string());
         assert_eq!(
             err.to_string(),
-            "Git error: worktree add refused: index.lock exists"
+            "Git Error: worktree add refused: index.lock exists"
         );
     }
 
@@ -288,7 +288,7 @@ mod tests {
         };
         assert_eq!(
             err.to_string(),
-            "Git error: `git commit` timed out after 900s"
+            "Git Error: `git commit` Timed Out After 900s"
         );
     }
 
@@ -297,7 +297,7 @@ mod tests {
         let err = AppError::Config("failed to resolve app data dir".to_string());
         assert_eq!(
             err.to_string(),
-            "Config error: failed to resolve app data dir"
+            "Config Error: failed to resolve app data dir"
         );
     }
 
@@ -305,7 +305,7 @@ mod tests {
     fn test_rusqlite_error_maps_to_event_log() {
         let err = AppError::from(rusqlite::Error::InvalidQuery);
         assert_matches!(&err, AppError::EventLog(msg) if !msg.is_empty());
-        assert!(err.to_string().starts_with("event log: "));
+        assert!(err.to_string().starts_with("Event Log: "));
     }
 
     #[test]
@@ -314,6 +314,6 @@ mod tests {
             id: "xyz".to_string(),
         };
         let json = serde_json::to_string(&err).expect("serialize");
-        assert_eq!(json, r#""Worker `xyz` not found""#);
+        assert_eq!(json, r#""Worker `xyz` Not Found""#);
     }
 }

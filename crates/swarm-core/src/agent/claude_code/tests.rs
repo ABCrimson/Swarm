@@ -1059,7 +1059,7 @@ async fn a_framer_error_settles_the_turn_and_tears_the_session_down() {
     assert!(
         settled[0]["error"]
             .as_str()
-            .is_some_and(|error| error.contains("NDJSON line exceeded")),
+            .is_some_and(|error| error.contains("NDJSON Line Exceeded")),
         "the framer error is the cause: {:?}",
         settled[0]["error"]
     );

@@ -2244,7 +2244,7 @@ async fn a_framer_error_before_the_ack_names_its_cause() {
     assert_matches!(
         &error,
         AppError::Ipc(m)
-            if m.starts_with("codex session closed before acknowledging the turn (NDJSON line exceeded ")
+            if m.starts_with("codex session closed before acknowledging the turn (NDJSON Line Exceeded ")
     );
 }
 
@@ -2276,7 +2276,7 @@ async fn a_framer_error_mid_turn_settles_with_its_cause() {
     assert_eq!(settled[0].turn_id, turn);
     assert!(
         settled[0].error.as_deref().is_some_and(|e| e.starts_with(
-            format!("{PROCESS_EXITED_WITHOUT_RECEIPT} (NDJSON line exceeded ").as_str()
+            format!("{PROCESS_EXITED_WITHOUT_RECEIPT} (NDJSON Line Exceeded ").as_str()
         )),
         "{settled:#?}"
     );

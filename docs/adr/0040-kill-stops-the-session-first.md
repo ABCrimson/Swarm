@@ -34,7 +34,7 @@ in that window was accepted.
   so a second kill, or a kill racing `agent_shutdown`, never touches the worker while the first
   shutdown is still running.
 - **Closing is a typed refusal.** While closing, `begin_attach`, `AttachPermit::insert`, `get` and
-  `ensure_open` fail with `AppError::WorkerClosing` (``Worker `<id>` is closing``), so a new attach,
+  `ensure_open` fail with `AppError::WorkerClosing` (``Worker `<id>` Is Closing``), so a new attach,
   `agent_send_turn` admission, turn dispatch, `agent_cancel` and `agent_permission_respond` are
   refused. An attach whose registration is refused shuts its own session down while still holding
   its permit, so its `agent_session_exited` precedes `worker_killed`.
@@ -99,7 +99,7 @@ The closing mark cancels the handshake instead of waiting for it. The fence's cl
 `tokio::sync::watch` channel, and an attach runs `adapter.spawn` through
 `AttachPermit::unless_closing`, a biased `tokio::select!` of the spawn future against the count leaving
 zero. When `begin_close` raises the count, the attach drops the unfinished spawn future, which kills the
-CLI it started, and rejects with ``Worker `<id>` is closing``. No `agent_session_started` is emitted
+CLI it started, and rejects with ``Worker `<id>` Is Closing``. No `agent_session_started` is emitted
 for it, so the event log, and with it replay and `seq`, has nothing to undo. A worker already closing is
 refused before the spawn future is polled. A spawn that finishes in the same poll in which it sees the
 closing wins the race: its session comes back, `AttachPermit::insert` refuses it, and the attach shuts it
