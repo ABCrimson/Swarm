@@ -25,6 +25,10 @@ function push(e: unknown): void {
   listeners.get("swarm://events")?.(e);
 }
 
+function marker(m: unknown): void {
+  listeners.get("swarm://replay")?.(m);
+}
+
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 /** A `worker_spawned` envelope whose payload matches the Rust `WorkerSpawnedPayload`. */
@@ -418,6 +422,131 @@ describe("event-bus", () => {
       expect(invokeMock).toHaveBeenCalledTimes(2);
       expect(invokeMock).toHaveBeenNthCalledWith(1, "events_since", { afterSeq: 1 });
       expect(invokeMock).toHaveBeenNthCalledWith(2, "events_since", { afterSeq: 3 });
+    });
+  });
+
+  describe("daemon replay", () => {
+    /** One reconnect's `ready` → replay → `replayEnd`, as `wsTransport` reports it. */
+    const replay = (events: readonly DomainEvent[], endSeq: number): void => {
+      marker({ phase: "start" });
+      for (const e of events) push(e);
+      marker({ phase: "end", seq: endSeq });
+    };
+
+    it("delivers a warm reconnect's gappy replay once, in seq order, with no events_since", async () => {
+      await connectEventBus();
+      const seen: number[] = [];
+      onEvent("worker_spawned", (e) => seen.push(e.seq));
+      push(ev(1));
+      push(ev(2));
+
+      // Seqs 3-6, 8 and 10-11 went to ephemeral events during the outage.
+      replay([ev(7), ev(9), ev(12)], 12);
+      push(ev(12)); // the live lane never repeats a replayed row, but dedup holds if it did
+      push(ev(13));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(seen).toStrictEqual([1, 2, 7, 9, 12, 13]);
+      expect(invokeMock).not.toHaveBeenCalled();
+      expect(getLastSeq()).toBe(13);
+    });
+
+    it("takes the replay end's seq as the cursor when the replay sent nothing past it", async () => {
+      await connectEventBus();
+      push(ev(1));
+
+      replay([], 1);
+      expect(getLastSeq()).toBe(1);
+
+      // A cold attach (`hello{lastSeq: null}`) ends at the daemon's head.
+      resetEventBus();
+      await connectEventBus();
+      replay([], 40);
+      expect(getLastSeq()).toBe(40);
+    });
+
+    it("a cold attach still backfills a gap on the live lane after it", async () => {
+      invokeMock.mockResolvedValueOnce([ev(41), ev(42)]);
+      await connectEventBus();
+      const seen: number[] = [];
+      onEvent("worker_spawned", (e) => seen.push(e.seq));
+
+      replay([], 40);
+      push(ev(43));
+
+      await vi.waitFor(() => expect(seen).toStrictEqual([41, 42, 43]));
+      expect(invokeMock).toHaveBeenCalledExactlyOnceWith("events_since", { afterSeq: 40 });
+    });
+
+    it("after a warm replay, a gap on the live lane still backfills from the replay's end", async () => {
+      invokeMock.mockResolvedValueOnce([ev(14)]);
+      await connectEventBus();
+      const seen: number[] = [];
+      onEvent("worker_spawned", (e) => seen.push(e.seq));
+      push(ev(1));
+
+      replay([ev(5), ev(12)], 12);
+      push(ev(15));
+
+      await vi.waitFor(() => expect(seen).toStrictEqual([1, 5, 12, 14, 15]));
+      expect(invokeMock).toHaveBeenCalledExactlyOnceWith("events_since", { afterSeq: 12 });
+    });
+
+    it("folds events buffered behind a failed backfill into the replay, in order, and drops the retry", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      invokeMock.mockRejectedValueOnce(new Error("WebSocket Connection Closed."));
+      await connectEventBus();
+      const seen: number[] = [];
+      onEvent("worker_spawned", (e) => seen.push(e.seq));
+      push(ev(1));
+      push(ev(4)); // gap: the backfill dies with the socket
+      push(ev(6)); // buffered behind it
+      await vi.advanceTimersByTimeAsync(0);
+      expect(invokeMock).toHaveBeenCalledOnce();
+
+      // The reconnect's hello carried lastSeq 1: the daemon replays 3 and 6
+      // (4 was ephemeral and is not in the log), then 9.
+      replay([ev(3), ev(6), ev(9)], 9);
+      push(ev(10));
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(seen).toStrictEqual([1, 3, 4, 6, 9, 10]);
+      expect(invokeMock).toHaveBeenCalledOnce();
+    });
+
+    it("a replay cut short by another reconnect resumes with the next one", async () => {
+      await connectEventBus();
+      const seen: number[] = [];
+      onEvent("worker_spawned", (e) => seen.push(e.seq));
+      push(ev(1));
+
+      marker({ phase: "start" });
+      push(ev(4)); // the socket dies before replayEnd
+      replay([ev(6), ev(8)], 8);
+      push(ev(9));
+
+      expect(seen).toStrictEqual([1, 4, 6, 8, 9]);
+      expect(invokeMock).not.toHaveBeenCalled();
+    });
+
+    it("ignores a malformed replay marker", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      await connectEventBus();
+      push(ev(1));
+
+      marker({ phase: "end", seq: "9" });
+
+      expect(getLastSeq()).toBe(1);
+      expect(error).toHaveBeenCalledWith("event-bus: invalid replay marker", expect.any(Array));
+    });
+
+    it("stops listening to both channels when disconnected", async () => {
+      const disconnect = await connectEventBus();
+
+      disconnect();
+
+      expect(listeners.size).toBe(0);
     });
   });
 });

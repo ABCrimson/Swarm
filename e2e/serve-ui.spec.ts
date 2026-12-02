@@ -99,36 +99,19 @@ test.describe("swarmd --serve-ui", () => {
     expect(daemon.commands).not.toContain("events_since");
   });
 
-  // Product defect: a refused token (close code 4401) rejects every command
-  // with `DaemonAuthError`, whose message tells the user to reopen the link
-  // swarmd printed, but nothing renders it: the hooks that call those commands
-  // only log it to the console, so the user sees an empty dashboard that looks
-  // like an idle daemon. That the transport then stops reconnecting is
-  // covered by `src/lib/transport.test.ts`.
-  test.fail("a refused token tells the user to reopen the swarmd link", async ({ page }) => {
-    await installSwarmd(page, { token: TOKEN });
-    const app = new SwarmApp(page);
-    await page.goto("/#t=a-stale-token");
-    await app.waitUntilReady();
-    await expect(page.getByText(/Rejected The Access Token/)).toBeVisible();
-  });
-
-  // `test.fail` above passes on any failure, so it cannot tell the defect
-  // from a bundle that never sends `hello` or a daemon that accepts the
-  // token. This pins the defect's own signature: the stale token reaches
-  // `hello`, the daemon refuses it before `ready`, and nothing says so. It
-  // fails if the token stops reaching the daemon, and when the defect is fixed.
-  test("a refused token reaches hello, is refused, and is not shown (the open defect)", async ({
-    page,
-  }) => {
+  // A refused token (close code 4401) fails the event bus's subscription with
+  // `DaemonAuthError`, and the app keeps its toast up. The startup commands
+  // fail with it too, without a socket: the transport never retries a refused
+  // token, so the daemon sees exactly one `hello`.
+  test("a refused token tells the user to reopen the swarmd link", async ({ page }) => {
     const daemon = await installSwarmd(page, { token: TOKEN });
     const app = new SwarmApp(page);
     await page.goto("/#t=a-stale-token");
     await app.waitUntilReady();
-    await expect
-      .poll(() => daemon.hellos)
-      .toEqual([{ frame: "hello", lastSeq: null, token: "a-stale-token" }]);
+
+    await expect(page.getByText(/Rejected The Access Token/)).toBeVisible();
+    expect(daemon.hellos).toEqual([{ frame: "hello", lastSeq: null, token: "a-stale-token" }]);
     expect(daemon.accepted).toEqual([]);
-    await expect(page.getByText(/Rejected The Access Token/)).toHaveCount(0);
+    expect(daemon.commands).toEqual([]);
   });
 });
