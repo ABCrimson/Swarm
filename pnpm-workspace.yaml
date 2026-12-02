@@ -28,7 +28,7 @@ minimumReleaseAgeExclude:
   - "@anthropic-ai/sdk@1.16.0"
   - "knip@6.50.0"
   - "globster@1.0.0"
-  - "jotai@3.1.0"
+  - "node@28.0.0-nightly20261202ccf9d2d2f9"
   - "react@19.3.0-canary-f732f2ad-20261201"
   - "react-dom@19.3.0-canary-f732f2ad-20261201"
   - "react-is@19.3.0-canary-f732f2ad-20261201"
