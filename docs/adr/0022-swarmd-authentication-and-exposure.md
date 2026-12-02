@@ -52,6 +52,15 @@ reach the port.
   share, because over `ssh -L` or behind a local reverse proxy every client arrives from loopback. A
   valid Bearer header takes the connection slot at upgrade. Messages and frames are capped at 2 MiB
   from the first byte.
+- **Bounded sockets before and after authentication.** `swarmd` runs its own accept loop over hyper's
+  HTTP/1 builder: at most 512 HTTP connections at once, taken from a semaphore before `accept`, and a
+  10 s header-read timeout that closes a socket (or idle keep-alive connection) that sends no request
+  head, whatever the exposure gate would decide. A refused request is answered with
+  `Connection: close`. An authenticated WebSocket is pinged every 20 s and dropped once 40 s pass with
+  no frame from it, or once one batch of frames to it takes 40 s to write.
+- **One throttle for pre-authentication refusal logs.** The first refusal a peer can trigger before it
+  authenticates is logged, then at most one line per second for every kind together, each counting the
+  refusals it left out (`suppressed`), so a refused flood cannot grow the log without bound.
 - **The token appears in the connect URL only in the fragment** (`http://host:port/#t=...`), which is
   never sent to the server or logged by a proxy, and is printed only on a terminal; `swarmd
   connect-url` prints it on demand.
