@@ -224,6 +224,17 @@ describe("SessionCard", () => {
     expect(menu.matches(":popover-open")).toBe(true);
     expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus();
   });
+
+  it("opens nothing on a later release once the held right-click's gesture was cancelled", async () => {
+    renderCard();
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^Test Session/ }), { buttons: 2 });
+    fireEvent.pointerCancel(window);
+    fireEvent.pointerUp(window);
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+
+    expect(screen.getByRole("menu", { hidden: true }).matches(":popover-open")).toBe(false);
+  });
 });
 
 describe("SessionCard — Trojan Source", () => {

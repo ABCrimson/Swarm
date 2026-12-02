@@ -1,4 +1,4 @@
-import { type CSSProperties, useId, useRef } from "react";
+import { type CSSProperties, useEffect, useId, useRef } from "react";
 import { Pill } from "#components/ui/Pill";
 import { openContextMenu } from "#lib/context-menu";
 import { escapeForDisplay } from "#lib/display-escape";
@@ -68,6 +68,12 @@ export function SessionCard({
   const anchorName = `--session-menu${menuId.replaceAll(/[^\w-]/g, "")}`;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  /** Cancels the right-click open still waiting for its release, if any. */
+  const cancelPendingOpen = useRef<() => void>(() => {});
+
+  // A card unmounted while a right-click waits for its release drops the
+  // window listeners that would open its menu.
+  useEffect(() => () => cancelPendingOpen.current(), []);
 
   // `useWorkerEvents`'s `worker_killed` handler prunes `session.workerIds`
   // through `session_remove_worker`, but that round-trip is async and
@@ -96,9 +102,10 @@ export function SessionCard({
         onContextMenu={(e) => {
           e.preventDefault();
           // A right-click's press would light-dismiss a menu opened from it
-          // in WebKit, so with a button held this opens on the release. The
-          // refs are read when it opens: a card unmounted by then opens nothing.
-          openContextMenu(e.buttons !== 0, () => {
+          // in WebKit, so with a button held this opens on the release. A
+          // newer right-click replaces an open still pending.
+          cancelPendingOpen.current();
+          cancelPendingOpen.current = openContextMenu(e.buttons !== 0, () => {
             const source = triggerRef.current;
             menuRef.current?.showPopover(source ? { source } : {});
           });

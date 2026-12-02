@@ -16,6 +16,12 @@
  * unmeasured), so with a button held the menu opens in a task queued by the
  * next `pointerup` on the window, outside that event's dispatch.
  *
+ * A gesture that ends with no `pointerup` the page sees cancels the pending
+ * open: a `pointercancel` on the window (a touch pan the engine took over)
+ * or the window's `blur` (a release outside it). Otherwise the next,
+ * unrelated release would open the menu. A caller that unmounts first calls
+ * the returned function.
+ *
  * With no button held (the menu key, Shift+F10, or a release-time
  * `contextmenu`), it opens at once.
  */
@@ -24,13 +30,22 @@ export function openContextMenu(buttonHeld: boolean, open: () => void): () => vo
     open();
     return () => {};
   }
+  const gesture = new AbortController();
+  const { signal } = gesture;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const openAfterRelease = (): void => {
-    timer = setTimeout(open);
-  };
-  window.addEventListener("pointerup", openAfterRelease, { once: true });
-  return () => {
-    window.removeEventListener("pointerup", openAfterRelease);
+  const cancel = (): void => {
+    gesture.abort();
     clearTimeout(timer);
   };
+  window.addEventListener(
+    "pointerup",
+    () => {
+      gesture.abort();
+      timer = setTimeout(open);
+    },
+    { signal },
+  );
+  window.addEventListener("pointercancel", cancel, { signal });
+  window.addEventListener("blur", cancel, { signal });
+  return cancel;
 }
