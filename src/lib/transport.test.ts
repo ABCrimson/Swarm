@@ -244,6 +244,24 @@ describe("wsTransport", () => {
       await connectPromise;
     });
 
+    it("reloads a refused tab with the fresh #t= fragment still in its URL, for the new document to store and scrub", async () => {
+      window.sessionStorage.setItem("swarmd.token", "old-token");
+      const refusal = expect(transport.connect()).rejects.toBeInstanceOf(DaemonAuthError);
+      latestSocket().simulateOpen();
+      latestSocket().simulateAbruptClose(4401);
+      await refusal;
+
+      // jsdom implements no navigation, so its reload leaves this document
+      // as it was; the reload itself is proven by the refused-token spec in
+      // e2e/serve-ui.spec.ts.
+      window.location.hash = "#t=fresh-token";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+      expect(window.location.hash).toBe("#t=fresh-token");
+      expect(window.sessionStorage.getItem("swarmd.token")).toBe("old-token");
+      window.location.hash = "";
+    });
+
     it("ignores a fragment change that carries no token", () => {
       window.sessionStorage.setItem("swarmd.token", "kept-token");
       window.location.hash = "#settings";

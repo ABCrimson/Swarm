@@ -312,9 +312,10 @@ export function isOutcomeUnknown(err: unknown): err is RpcTimeoutError | RpcConn
  * the handshake that was refused and by every later `connect`, `invoke`
  * and `listen` while the token is the one refused: those fail at
  * once, opening no socket, and nothing reconnects, because the same token
- * cannot succeed. Opening a fresh `#t=` link in the same tab stores the
- * new token and reloads the page (see the `hashchange` listener in
- * {@link WsTransport}'s constructor). Nothing was sent, so the failure is definite
+ * cannot succeed. Opening a fresh `#t=` link in the same tab reloads the
+ * page with the fragment in its URL, and the reloaded page stores the new
+ * token (see the `hashchange` listener in {@link WsTransport}'s
+ * constructor). Nothing was sent, so the failure is definite
  * ({@link isOutcomeUnknown} is false).
  */
 export class DaemonAuthError extends Error {
@@ -336,7 +337,8 @@ let inMemoryToken: string | null = null;
  * Called at module init (bottom of this file), before any network
  * I/O: a lazy first-connect read would leave the token in the visible
  * URL for the whole first connect attempt. `WsTransport` calls it again
- * when a `#t=` fragment arrives by `hashchange`. The fragment
+ * when a `#t=` fragment arrives by `hashchange` in a tab whose token was
+ * not refused (a refused tab reloads and lands here). The fragment
  * is scrubbed even when it cannot be decoded, and a malformed one never
  * throws: this runs at import time, where an exception would stop the
  * app from booting. Exported so tests can re-run it after changing
@@ -481,16 +483,21 @@ export class WsTransport implements Transport {
     window.addEventListener("pageshow", wake, { signal });
     window.addEventListener("online", wake, { signal });
     // A `#t=` link opened in a tab that already shows the app is a
-    // fragment navigation, with no reload: store and scrub its token now.
-    // A refused tab has lost its event subscription and startup data, so
-    // it restarts with the new token; a healthy one uses it on its next
-    // reconnect.
+    // fragment navigation, with no reload. A refused tab has lost its event
+    // subscription and startup data, so it restarts with the fragment still
+    // in its URL: the new document's module init stores and scrubs it, which
+    // also works where `sessionStorage` throws and an in-memory token would
+    // die with this document. A healthy tab stores and scrubs the token now
+    // and uses it on its next reconnect.
     window.addEventListener(
       "hashchange",
       () => {
         if (!window.location.hash.startsWith("#t=")) return;
+        if (this.refused !== null) {
+          window.location.reload();
+          return;
+        }
         initTokenFromLocationHash();
-        if (this.refused !== null) window.location.reload();
       },
       { signal },
     );

@@ -124,8 +124,9 @@ test.describe("swarmd --serve-ui", () => {
   // `DaemonAuthError`, and the app keeps its toast up. The startup commands
   // fail with it too, without a socket: the transport never retries a refused
   // token, so the daemon sees exactly one `hello`. Opening the fresh link in
-  // the same tab is a fragment navigation: the transport stores and scrubs
-  // the new token and reloads the refused page, which then connects.
+  // the same tab is a fragment navigation: the transport reloads the refused
+  // page with the fragment in its URL, and the reloaded page stores and
+  // scrubs the new token and connects.
   test("a refused token tells the user to reopen the swarmd link, and the fresh link connects in the same tab", async ({
     page,
   }) => {
