@@ -119,38 +119,42 @@ function TextView({
   const faithful = tokens !== null && tokens.map((t) => t.value).join("") === shown;
 
   return (
-    <section
-      aria-label={`Contents Of ${escapeForDisplay(name)}`}
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1).
-      tabIndex={0}
-      // The pane clips overflow, so the focus ring is drawn inside the section.
-      className="scroll-area flex flex-1 overflow-auto py-3 -outline-offset-2 font-mono text-md leading-relaxed"
-    >
-      <pre
-        aria-hidden="true"
-        className="sticky left-0 shrink-0 select-none bg-surface-0 pr-4 pl-4 text-right text-fg-dim min-w-(--gutter-width)"
-        style={{ "--gutter-width": `${String(lineCount).length + 2}ch` } as CSSProperties}
+    // The pane clips overflow and the sticky gutter paints over anything drawn
+    // inside the scroller, so the section's focus ring is this non-scrolling
+    // wrapper's overlay, above the gutter and inside the edge.
+    <div className="relative flex min-h-0 flex-1 after:pointer-events-none after:absolute after:inset-0 after:z-10 has-focus-visible:after:outline-2 has-focus-visible:after:-outline-offset-2 has-focus-visible:after:outline-plasma">
+      <section
+        aria-label={`Contents Of ${escapeForDisplay(name)}`}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1).
+        tabIndex={0}
+        className="scroll-area flex flex-1 overflow-auto py-3 font-mono text-md leading-relaxed focus-visible:outline-none"
       >
-        {gutter}
-      </pre>
-      <pre className="pr-4 text-fg">
-        {faithful
-          ? tokens.map((token, i) =>
-              token.type === "whitespace" ? (
-                token.value
-              ) : (
-                <span
-                  // biome-ignore lint/suspicious/noArrayIndexKey: tokens are positional and never reorder
-                  key={i}
-                  className="text-(--token-color)"
-                  style={{ "--token-color": token.color } as CSSProperties}
-                >
-                  {token.value}
-                </span>
-              ),
-            )
-          : shown}
-      </pre>
-    </section>
+        <pre
+          aria-hidden="true"
+          className="sticky left-0 shrink-0 select-none bg-surface-0 pr-4 pl-4 text-right text-fg-dim min-w-(--gutter-width)"
+          style={{ "--gutter-width": `${String(lineCount).length + 2}ch` } as CSSProperties}
+        >
+          {gutter}
+        </pre>
+        <pre className="pr-4 text-fg">
+          {faithful
+            ? tokens.map((token, i) =>
+                token.type === "whitespace" ? (
+                  token.value
+                ) : (
+                  <span
+                    // biome-ignore lint/suspicious/noArrayIndexKey: tokens are positional and never reorder
+                    key={i}
+                    className="text-(--token-color)"
+                    style={{ "--token-color": token.color } as CSSProperties}
+                  >
+                    {token.value}
+                  </span>
+                ),
+              )
+            : shown}
+        </pre>
+      </section>
+    </div>
   );
 }

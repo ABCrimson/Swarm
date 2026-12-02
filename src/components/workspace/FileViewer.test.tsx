@@ -31,10 +31,23 @@ describe("FileViewer", () => {
     expect(code?.textContent).toBe("one\ntwo\nthree");
   });
 
-  it("draws the contents' focus ring inside its edge, which the clipping pane would cut", async () => {
+  // The pane clips overflow and the sticky gutter paints over anything inside
+  // the scroller, so the ring is an overlay above both, inside the edge.
+  it("draws the contents' focus ring on an overlay above the sticky gutter, inside its edge", async () => {
     await renderPreview("/proj/a.txt", { kind: "text", text: "x" });
 
-    expect(screen.getByRole("region", { name: /^Contents Of / })).toHaveClass("-outline-offset-2");
+    const region = screen.getByRole("region", { name: /^Contents Of / });
+    expect(region).toHaveClass("focus-visible:outline-none");
+    expect(region.parentElement).toHaveClass(
+      "relative",
+      "after:pointer-events-none",
+      "after:absolute",
+      "after:inset-0",
+      "after:z-10",
+      "has-focus-visible:after:outline-2",
+      "has-focus-visible:after:-outline-offset-2",
+      "has-focus-visible:after:outline-plasma",
+    );
   });
 
   it("keeps a Windows path single-backslashed in the tooltip, doubling only where an escape could be mistaken", async () => {
