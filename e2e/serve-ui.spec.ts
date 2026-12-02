@@ -78,25 +78,46 @@ test.describe("swarmd --serve-ui", () => {
     const row = (n: number): string => `Replay Row ${n} Of 7.`;
     daemon.publish(events.agentWorker());
     const log = await openWorkerChat(app, AGENT_WORKER_NAME);
-    daemon.publish([1, 2, 3].map((n) => events.text(AGENT_WORKER, "turn-1", n, row(n))));
+    const shown = daemon.publish(
+      [1, 2, 3].map((n) => events.text(AGENT_WORKER, "turn-1", n, row(n))),
+    );
     await expect(log.getByText(row(3), { exact: true })).toBeAttached();
-    const lastSeen = daemon.headSeq;
 
     // The daemon goes away; the next three rows land in its log while no socket is open.
     await daemon.drop(1001, "Daemon Shutting Down.");
-    daemon.publish([4, 5, 6].map((n) => events.text(AGENT_WORKER, "turn-1", n, row(n))));
+    const missed = daemon.publish(
+      [4, 5, 6].map((n) => events.text(AGENT_WORKER, "turn-1", n, row(n))),
+    );
 
     await expect.poll(() => daemon.accepted.length).toBe(2);
     const [, warm] = daemon.accepted;
-    expect(daemon.hellos.at(-1)).toEqual({ frame: "hello", lastSeq: lastSeen, token: TOKEN });
-    expect(warm?.replayed).toEqual([lastSeen + 1, lastSeen + 2, lastSeen + 3]);
+    // The last seq the page saw: row 3, or a heartbeat after it that arrived before the drop.
+    const lastSeq = warm?.hello.lastSeq;
+    expect(lastSeq).toBeGreaterThanOrEqual(shown.at(-1) ?? Number.NaN);
+    expect(lastSeq).toBeLessThan(missed[0] ?? Number.NaN);
+    expect(warm?.replayed).toEqual(missed);
 
     daemon.publish([events.text(AGENT_WORKER, "turn-1", 7, row(7))]);
     for (const n of [1, 2, 3, 4, 5, 6, 7]) {
       await expect(log.getByText(row(n), { exact: true })).toHaveCount(1);
     }
-    // No backfill was needed: the replay left no gap for the event bus to fill.
-    expect(daemon.commands).not.toContain("events_since");
+    // A heartbeat that took a seq after row 6 and before this socket's
+    // `ready` leaves the first live event past `replayEnd.seq + 1`: the
+    // event bus buffers the live events (row 7 included) and asks
+    // `events_since` once from `replayEnd.seq`, which holds nothing it has
+    // not seen. Without such a heartbeat the live lane has no gap and
+    // nothing is asked.
+    const frames = warm?.sent.flatMap((f) => ("frame" in f ? [f] : [])) ?? [];
+    const ready = frames.find((f) => f.frame === "ready");
+    const replayEnd = frames.find((f) => f.frame === "replayEnd");
+    if (ready?.frame !== "ready" || replayEnd?.frame !== "replayEnd") {
+      throw new Error("the warm socket sent no ready or replayEnd");
+    }
+    expect(replayEnd.seq).toBe(missed.at(-1));
+    const backfills = daemon.rpcs.filter((rpc) => rpc.cmd === "events_since");
+    expect(backfills.map((rpc) => rpc.args)).toEqual(
+      ready.serverSeq > replayEnd.seq ? [{ afterSeq: replayEnd.seq }] : [],
+    );
   });
 
   // A refused token (close code 4401) fails the event bus's subscription with

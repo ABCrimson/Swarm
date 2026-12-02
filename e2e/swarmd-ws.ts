@@ -20,15 +20,19 @@ import type { DomainEventFrame } from "./tauri-ipc.ts";
  * from {@link SwarmdScript} over a fresh backend, with `events_since`
  * paging its own log (`limit` capped at `PAGE_LIMIT`, as the daemon caps
  * it) and any other command resolving `null`, always with `ok: true`.
- * The `system_metrics` heartbeat goes to every live socket every 500 ms,
- * as the daemon's does, so the transport's watchdogs see a live link; it
- * carries `seq` 0 where the daemon's takes the next seq, because the
- * specs number the log themselves. No real event has seq 0, so the event
- * bus drops it as already seen and it moves nothing but the watchdogs,
- * except during a backfill, which buffers it with the live events where
- * it sorts first and keeps the bus from skipping an ephemeral gap: no
- * spec here drives a backfill. And `rpcResult` shares the event channel's order, where the
- * daemon serves it on a priority lane (`crates/swarmd/src/ws.rs`).
+ * The `system_metrics` heartbeat runs every 500 ms from the first
+ * accepted socket on, whether or not a socket is open, and takes the next
+ * seq without being logged, as the daemon's ephemeral events do
+ * (`is_persistent` in `orchestration/engine.rs`); it goes to every live
+ * socket, so the transport's watchdogs see a live link. The stand-in
+ * numbers published events too (see {@link FakeSwarmd.publish}), so a
+ * warm reconnect meets the daemon's post-replay gap whenever a heartbeat
+ * took a seq between the last replayed event and the new socket's
+ * `ready`: the first live event lies past `replayEnd.seq + 1` and the
+ * event bus asks `events_since` once, from `replayEnd.seq`. The daemon's
+ * metrics run from its start instead of from the first socket. And `rpcResult` shares the event channel's
+ * order, where the daemon serves it on a priority lane
+ * (`crates/swarmd/src/ws.rs`).
  */
 export interface SwarmdScript {
   /** The daemon token a `hello` must carry. */
@@ -112,10 +116,13 @@ export type SwarmdConnection = Readonly<Pick<Connection, "hello" | "sent" | "rep
 export class FakeSwarmd {
   /** Every `hello` received, refused ones included, in arrival order. */
   readonly hellos: HelloFrame[] = [];
-  /** Every `rpc` command name received, in arrival order. */
-  readonly commands: string[] = [];
+  /** Every `rpc` received, as its command and arguments, in arrival order. */
+  readonly rpcs: Array<{ readonly cmd: string; readonly args: Readonly<Record<string, unknown>> }> =
+    [];
   private readonly connections: Connection[] = [];
   private readonly log: DomainEventFrame[];
+  /** The last seq issued, heartbeats included. */
+  private seq: number;
   private readonly script: SwarmdScript;
   /** The `system_metrics` heartbeat, running from the first accepted socket until {@link stop}. */
   private heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -123,6 +130,12 @@ export class FakeSwarmd {
   constructor(script: SwarmdScript) {
     this.script = script;
     this.log = [...(script.log ?? [])];
+    this.seq = this.log.at(-1)?.seq ?? 0;
+  }
+
+  /** Every `rpc` command name received, in arrival order. */
+  get commands(): string[] {
+    return this.rpcs.map((rpc) => rpc.cmd);
   }
 
   /** Stops the heartbeat; {@link installSwarmd} calls it when the page closes. */
@@ -136,18 +149,24 @@ export class FakeSwarmd {
     return this.connections;
   }
 
-  /** The head `seq` (`OrchestrationEngine::head_seq`). */
+  /** The head `seq`, heartbeats included (`OrchestrationEngine::head_seq`). */
   get headSeq(): number {
-    return this.log.at(-1)?.seq ?? 0;
+    return this.seq;
   }
 
-  /** Appends `events` to the log and sends them to every live socket, in order. */
-  publish(events: readonly DomainEventFrame[]): void {
-    for (const event of events) {
-      if (event.seq <= this.headSeq) throw new Error(`seq ${event.seq} is not past the head`);
-      this.log.push(event);
-      for (const conn of this.connections) if (conn.open) this.send(conn, event);
-    }
+  /**
+   * Gives each of `events` the next seq, as the engine does (the `seq` a
+   * spec's `EventLog` put on it is replaced, since heartbeats take seqs
+   * too), appends it to the log and sends it to every live socket, in
+   * order. Returns the seqs given.
+   */
+  publish(events: readonly DomainEventFrame[]): number[] {
+    return events.map((event) => {
+      const logged = { ...event, seq: ++this.seq };
+      this.log.push(logged);
+      for (const conn of this.connections) if (conn.open) this.send(conn, logged);
+      return logged.seq;
+    });
   }
 
   /**
@@ -180,12 +199,13 @@ export class FakeSwarmd {
         this.attach(conn);
       } else if (frame.frame === "rpc") {
         // A second `hello` on an established connection is ignored.
-        this.commands.push(frame.cmd);
+        const args = frame.args ?? {};
+        this.rpcs.push({ cmd: frame.cmd, args });
         this.send(conn, {
           frame: "rpcResult",
           id: frame.id,
           ok: true,
-          result: this.reply(frame.cmd, frame.args ?? {}),
+          result: this.reply(frame.cmd, args),
         });
       }
     });
@@ -214,11 +234,11 @@ export class FakeSwarmd {
     this.heartbeat ??= setInterval(() => this.beat(), METRICS_INTERVAL_MS);
   }
 
-  /** One `system_metrics` event to every live socket, with `seq` 0 (see the class doc), kept out of `sent`. */
+  /** One `system_metrics` event with the next seq, unlogged, to every live socket and kept out of `sent`. */
   private beat(): void {
     const now = Date.now();
     const frame: DomainEventFrame = {
-      seq: 0,
+      seq: ++this.seq,
       ts: now,
       type: "system_metrics",
       payload: { cpuPercent: 0, memoryMb: 0, memoryTotalMb: 0, workerCount: 0, timestamp: now },
