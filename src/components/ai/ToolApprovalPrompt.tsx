@@ -67,7 +67,9 @@ const ARMING_DELAY_MS = 500;
  * dialog (a backdrop click, Escape) would otherwise reach a button nobody
  * could read. `cancel` comes before the second click of a double click on
  * the backdrop; `close` is a queued task, so a press in the few milliseconds
- * after a dialog's own button closes it is not covered.
+ * after a dialog's own button closes it is not covered. A button that has
+ * focus when a restart disables it loses focus to the page, and it does not
+ * come back on arming; Tab continues from the button's place.
  */
 function useArmed(): boolean {
   const [armed, setArmed] = useState(false);

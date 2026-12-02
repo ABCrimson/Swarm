@@ -615,6 +615,26 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     });
   }
 
+  it("drops focus from Deny to the page when the window's return disarms it, so Enter answers nothing and Tab continues from Deny's place", async () => {
+    mount(330);
+    void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+    await prompt("read_file");
+    await expect.element(deny).toBeEnabled();
+    deny.element().focus();
+    expect(document.activeElement).toBe(deny.element());
+
+    window.dispatchEvent(new FocusEvent("focus"));
+    await expect.element(deny).toBeDisabled();
+    await expect.poll(() => document.activeElement).toBe(document.body);
+    await expect.element(deny, { timeout: 2000 }).toBeEnabled();
+    expect(document.activeElement).toBe(document.body);
+    await userEvent.keyboard("{Enter}");
+    expect(getPendingToolApprovals()).toHaveLength(1);
+
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement).toBe(page.getByRole("textbox").element());
+  });
+
   for (const [label, dismissThenPress] of [
     [
       "a double click on the backdrop over Allow Once",
