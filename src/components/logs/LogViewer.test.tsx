@@ -174,6 +174,43 @@ describe("LogViewer", () => {
     expect(mark.parentElement?.textContent).toBe(String.raw`git exited: fatal\u202E\nnope`);
   });
 
+  it("finds a message by its text as shown: a doubled backslash, or an escape typed as it reads", async () => {
+    const user = userEvent.setup();
+    add(String.raw`open C:\Users\me\repo`);
+    add("fatal\nnope");
+    add("worker spawned");
+    render(<LogViewer />);
+    const search = screen.getByRole("searchbox", { name: "Search Log Messages" });
+
+    await user.type(search, String.raw`C:\\Users`);
+    const path = await screen.findByText(String.raw`C:\\Users`);
+    expect(path.tagName).toBe("MARK");
+    expect(path.parentElement?.textContent).toBe(String.raw`open C:\\Users\\me\\repo`);
+    expect(screen.queryByText(/nope/)).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, String.raw`l\nn`);
+    const newline = await screen.findByText(String.raw`l\nn`);
+    expect(newline.parentElement?.textContent).toBe(String.raw`fatal\nnope`);
+    expect(screen.queryByText(/open C:/)).not.toBeInTheDocument();
+  });
+
+  it("also finds a message by the real characters a query holds, and marks them as shown", async () => {
+    const user = userEvent.setup();
+    add(String.raw`open C:\Users\me\repo`);
+    add("worker spawned");
+    render(<LogViewer />);
+
+    await user.type(
+      screen.getByRole("searchbox", { name: "Search Log Messages" }),
+      String.raw`C:\Users`,
+    );
+
+    const mark = await screen.findByText(String.raw`C:\\Users`);
+    expect(mark.tagName).toBe("MARK");
+    expect(screen.queryByText("worker spawned")).not.toBeInTheDocument();
+  });
+
   it("distinguishes an empty log from an over-filtered one", async () => {
     const user = userEvent.setup();
     const { unmount } = render(<LogViewer />);
