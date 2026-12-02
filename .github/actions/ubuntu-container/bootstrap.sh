@@ -6,8 +6,9 @@
 #
 # Env:   PACKAGES     space-separated extra apt packages (default none)
 #        INSTALL_GH   "true" installs gh from GitHub's apt repository
-# Needs: bash, apt-get, dpkg, GNU coreutils; GITHUB_ENV, GITHUB_WORKSPACE and
-#        GITHUB_ACTION_PATH set by the runner.
+# Needs: bash, apt-get, dpkg, coreutils (GNU, or the uutils that Ubuntu 26.10
+#        ships); GITHUB_ENV, GITHUB_WORKSPACE and GITHUB_ACTION_PATH set by the
+#        runner.
 set -euo pipefail
 
 if ((EUID != 0)); then
