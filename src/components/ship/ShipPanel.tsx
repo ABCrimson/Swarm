@@ -22,7 +22,7 @@ const MESSAGE_CLASS = "text-center font-body text-[0.8125rem] text-fg-dim";
 const RECEIPT_CLASS = "flex flex-col gap-2 p-4 font-mono text-[0.75rem]";
 const RECEIPT_ROW_CLASS = "flex justify-between gap-2 text-[oklch(0.80_0.03_220)]";
 const ERROR_BOX_CLASS =
-  "flex flex-col items-start gap-1.5 rounded-md border border-[oklch(0.68_0.20_25/0.3)] bg-[oklch(0.68_0.20_25/0.10)] px-3 py-2.5 font-body text-[0.8125rem] text-[oklch(0.80_0.15_25)]";
+  "flex scroll-mb-4 flex-col items-start gap-1.5 rounded-md border border-[oklch(0.68_0.20_25/0.3)] bg-[oklch(0.68_0.20_25/0.10)] px-3 py-2.5 font-body text-[0.8125rem] text-[oklch(0.80_0.15_25)]";
 /** The notice's action pills draw in the `--color-fg` tone: the neutral fg-dim tone fell below 4.5:1 on the rose notice and read as disabled. */
 const NOTICE_ACTION_CLASS = "[--pill-tone:var(--color-fg)]";
 /** How long Copy Git Output reads "Copied" after a copy. */
@@ -121,6 +121,14 @@ function focusIfLost(el: HTMLElement | null): void {
   if (el != null && (document.activeElement == null || document.activeElement === document.body)) {
     el.focus();
   }
+}
+
+/** Scrolls the failure notice into view; takes focus only when focus was lost, so a user who moved it elsewhere keeps it. */
+function revealNotice(el: HTMLElement | null): void {
+  if (el == null) return;
+  el.scrollIntoView({ block: "nearest" });
+  if (document.activeElement == null || document.activeElement === document.body)
+    el.focus({ preventScroll: true });
 }
 
 /**
@@ -326,7 +334,7 @@ function ShipErrorNotice({
       <div
         className={ERROR_BOX_CLASS}
         role="alert"
-        ref={focusIfLost}
+        ref={revealNotice}
         tabIndex={-1}
         data-kind={kind}
       >

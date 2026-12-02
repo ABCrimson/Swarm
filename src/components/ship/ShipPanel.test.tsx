@@ -604,6 +604,35 @@ describe("ShipPanel", () => {
     );
   });
 
+  // S6: the notice scrolls into view whatever holds focus, and takes focus
+  // only when focus was lost (the browser suite measures where it lands).
+  it("scrolls a failure into view without taking focus from a control outside the panel", async () => {
+    const user = userEvent.setup();
+    const commit = Promise.withResolvers<never>();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockReturnValue(commit.promise);
+    using scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+
+    render(
+      <>
+        <button type="button">Outside</button>
+        <ShipPanel workerId={WORKER_A} />
+      </>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+    const outside = screen.getByRole("button", { name: "Outside" });
+    outside.focus();
+    await act(async () => {
+      commit.reject(new ShipCommandError(HOOK_FAILED));
+    });
+
+    const alert = await screen.findByRole("alert");
+    expect(outside).toHaveFocus();
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
+    expect(scroll.mock.contexts[0]).toBe(alert);
+    expect(alert).toHaveClass("scroll-mb-4");
+  });
+
   // S3: both notice pills draw in the --color-fg tone instead of fg-dim.
   it("puts Refresh Preflight and Copy Git Output side by side in the --color-fg tone", async () => {
     mockGitShipPreflight.mockRejectedValue(new ShipCommandError(HOOK_FAILED));
