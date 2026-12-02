@@ -777,25 +777,32 @@ mod tests {
     /// A handshake that finishes in the same poll in which it sees the
     /// closing begin wins the race: its session comes back, the
     /// registration refuses it as closing (its caller shuts it down), and
-    /// the kill proceeds once the permit drops.
+    /// the kill proceeds once the permit drops. The handshake waits on its
+    /// own subscription to the closing mark, so the mark wakes it and
+    /// `unless_closing` in one poll; a `begin_close` that never marks the
+    /// worker leaves the runtime idle, and the paused clock runs out the
+    /// bound.
     #[tokio::test(start_paused = true)]
     async fn test_a_handshake_finishing_as_the_closing_begins_hands_its_session_back() {
         let registry = AgentSessionRegistry::new();
         let worker_id = Uuid::new_v4();
         let permit = registry.begin_attach(worker_id).unwrap();
+        let mut closing = permit.closing.clone();
 
-        let (session, close) = permit
-            .unless_closing(async {
-                let close = tokio::spawn({
-                    let registry = registry.clone();
-                    async move { registry.begin_close(worker_id).await }
-                });
-                while !registry.is_closing(&worker_id) {
-                    tokio::task::yield_now().await;
-                }
-                (Arc::new(StubSession::new("late")), close)
-            })
+        let handshake = permit.unless_closing(async {
+            let close = tokio::spawn({
+                let registry = registry.clone();
+                async move { registry.begin_close(worker_id).await }
+            });
+            closing
+                .wait_for(|kills| *kills > 0)
+                .await
+                .expect("the permit keeps the fence");
+            (Arc::new(StubSession::new("late")), close)
+        });
+        let (session, close) = tokio::time::timeout(Duration::from_secs(5), handshake)
             .await
+            .expect("begin_close marks the worker closing")
             .expect("the finished handshake wins over the closing");
 
         assert_matches!(permit.insert(session), Err(AppError::WorkerClosing { .. }));
