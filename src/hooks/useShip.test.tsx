@@ -1009,16 +1009,56 @@ describe("useShip", () => {
     expect(result.current.preflight).toBe(before);
   });
 
-  it("toasts a failed refresh's lead with git's output as the description", async () => {
-    mockGitShipPreflight.mockResolvedValueOnce(makePreflight()).mockRejectedValueOnce(
-      new ShipCommandError({
-        kind: "unknown",
-        message:
-          "A Git Command Failed Before Ship Finished — Refresh Preflight To See What Landed, Then Ship Again.",
-        remedy: null,
-        output: "fatal: unable to read tree 4b825dc6",
-      }),
-    );
+  // A toast cannot scroll or be copied from, and newlines escape to a literal
+  // \n: it shows git's first non-blank line, cut at 200 characters, with an
+  // ellipsis when anything was left out, and stays up 10 s instead of 4.
+  it.each([
+    ["one line", "fatal: unable to read tree 4b825dc6", "fatal: unable to read tree 4b825dc6"],
+    [
+      "several lines after blank ones",
+      "\n   \r\nerror: src/a.ts: lint failed\nerror: src/b.ts: lint failed\n",
+      "error: src/a.ts: lint failed…",
+    ],
+    ["one long line", `remote: ${"x".repeat(300)}`, `remote: ${"x".repeat(192)}…`],
+    // Cut by code point, so no surrogate half is left, and escaped after the cut.
+    [
+      "a long line of astral characters and an RLO",
+      `${String.fromCodePoint(0x202e)}${String.fromCodePoint(0x1f600).repeat(250)}`,
+      `\\u202E${String.fromCodePoint(0x1f600).repeat(199)}…`,
+    ],
+  ])(
+    "toasts a failed refresh's lead with the first line of git's output (%s) for 10 s",
+    async (_name, output, description) => {
+      mockGitShipPreflight.mockResolvedValueOnce(makePreflight()).mockRejectedValueOnce(
+        new ShipCommandError({
+          kind: "unknown",
+          message:
+            "A Git Command Failed Before Ship Finished — Refresh Preflight To See What Landed, Then Ship Again.",
+          remedy: null,
+          output,
+        }),
+      );
+
+      const { result } = await renderPreviewing();
+      await act(async () => {
+        result.current.setMode("staged");
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+        "Could Not Refresh The Preview: A Git Command Failed Before Ship Finished — Refresh Preflight To See What Landed, Then Ship Again.",
+        { description, duration: 10_000 },
+      );
+    },
+  );
+
+  it("toasts a failed refresh whose output is all blank without a description", async () => {
+    mockGitShipPreflight
+      .mockResolvedValueOnce(makePreflight())
+      .mockRejectedValueOnce(
+        new ShipCommandError({ kind: "unknown", message: "L.", remedy: null, output: " \n\t\n" }),
+      );
 
     const { result } = await renderPreviewing();
     await act(async () => {
@@ -1028,8 +1068,8 @@ describe("useShip", () => {
     });
 
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-      "Could Not Refresh The Preview: A Git Command Failed Before Ship Finished — Refresh Preflight To See What Landed, Then Ship Again.",
-      { description: "fatal: unable to read tree 4b825dc6" },
+      "Could Not Refresh The Preview: L.",
+      undefined,
     );
   });
 

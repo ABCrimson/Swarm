@@ -366,6 +366,32 @@ async function loadPreflight(
   await fetchContext(workerId, dispatch);
 }
 
+/** How many characters (code points) of git's first output line a failed refresh's toast shows. */
+const TOAST_OUTPUT_CHARS = 200;
+
+/** How long a failed refresh's toast stays up when it shows a line of git's output: long enough to read it, where sonner's default is 4 s. */
+const TOAST_OUTPUT_MS = 10_000;
+
+/**
+ * The toast's view of git's output: the first non-blank line, cut at
+ * {@link TOAST_OUTPUT_CHARS} code points (so no surrogate half is left) and
+ * escaped, with an ellipsis when anything was left out; `null` when every
+ * line is blank. A toast cannot scroll and nothing copies from it, and
+ * `escapeForDisplay` would show every newline as a literal `\n`, so it
+ * carries one line, not the report.
+ */
+function toastOutput(output: string): string | null {
+  const lines = output.split(/\r?\n/);
+  const at = lines.findIndex((line) => line.trim() !== "");
+  const line = lines[at];
+  if (line === undefined) return null;
+  const chars = [...line];
+  const cut = chars.length > TOAST_OUTPUT_CHARS;
+  const rest = lines.slice(at + 1).some((later) => later.trim() !== "");
+  const shown = escapeForDisplay(cut ? chars.slice(0, TOAST_OUTPUT_CHARS).join("") : line);
+  return cut || rest ? `${shown}…` : shown;
+}
+
 /**
  * Refetches preflight without leaving the current state — a failure
  * keeps the previous preview rather than clobbering the UI over a
@@ -389,13 +415,14 @@ async function refreshPreflight(
     if (quiet || latestRefresh.get(workerId) !== token) return;
     // A typed failure toasts its lead without the backticks (a toast draws no
     // code; `plainLead` cuts runs as the notice does, so a branch name holding
-    // a backtick stays whole) and git's output as the description; any other
-    // failure toasts its own text.
+    // a backtick stays whole) and the first line of git's output as the
+    // description, for 10 s; any other failure toasts its own text.
     const failure = err instanceof ShipCommandError ? err.shipError : null;
     const reason = failure == null ? errorMessage(err) : plainLead(failure.message);
+    const description = failure?.output == null ? null : toastOutput(failure.output);
     toast.error(
       `Could Not Refresh The Preview: ${escapeForDisplay(reason)}`,
-      failure?.output == null ? undefined : { description: escapeForDisplay(failure.output) },
+      description == null ? undefined : { description, duration: TOAST_OUTPUT_MS },
     );
   }
 }
