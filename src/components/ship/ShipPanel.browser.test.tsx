@@ -318,9 +318,9 @@ describe("ShipPanel Git Output (real browser)", () => {
   });
 
   // S2c: a long line wraps; its continuations step in 2ch (13.2 px at 11 px),
-  // measured from the line boxes (WebKit serializes the computed text-indent
-  // as "19.200001px", so the string is never compared), and the block never
-  // scrolls sideways.
+  // measured from the drawn line boxes, because the drawn step is what the
+  // direction specifies (the computed text-indent string is never compared),
+  // and the block never scrolls sideways.
   it("wraps a 226-character line with a 2ch hanging indent and no sideways scroll", async () => {
     const line =
       "remote: error: GH006: Protected branch update failed for refs/heads/swarm/agent-7f3c2a91 — required status check ci / CI OK is expected; see https://github.com/acme/orchestrator/settings/branch_protection_rules/41 for details.";
