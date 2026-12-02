@@ -4,8 +4,16 @@
 // evaluates before it exists (`#lib/polyfills`). If either step fails, the
 // catch shows the error and a reload button in #root, then rethrows so the
 // engine still reports it.
+//
+// zod runs `new Function("")` as a probe while it builds the first object
+// schema, and a CSP without `unsafe-eval` (both shipped policies) reports the
+// swallowed throw as a violation. `jitless` skips the probe and the eval-based
+// fast path, so it is set here, before `main.tsx` loads any schema.
+import * as z from "zod";
 import { errorMessage } from "#lib/is-error";
 import { ensureTemporal } from "#lib/polyfills";
+
+z.config({ jitless: true });
 
 try {
   await ensureTemporal();
