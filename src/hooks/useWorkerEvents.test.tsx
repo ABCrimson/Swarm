@@ -3,7 +3,7 @@
 
 import { configure, renderHook, waitFor } from "@testing-library/react";
 import { getDefaultStore } from "jotai";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkerEvents } from "#hooks/useWorkerEvents";
 import { connectEventBus, resetEventBus } from "#lib/event-bus";
 import { useSessionStore } from "#store/sessions";
@@ -11,24 +11,25 @@ import type { Worker } from "#store/types";
 import { selectedWorkerIdAtom } from "#store/ui";
 import { useWorkerAgentStore } from "#store/worker-agents";
 import { useWorkerStore } from "#store/workers";
+import type { LooseHandler } from "#test/mock-types";
 
 // Like the app (main.tsx): effects run twice on mount.
 configure({ reactStrictMode: true });
 
-const listeners = new Map<string, (payload: unknown) => void>();
+const listeners = new Map<string, LooseHandler<unknown>>();
 const mockListWorkers = vi.fn<() => Promise<Worker[]>>();
 const mockSessionRemoveWorker = vi.fn();
 const mockCancelChatTurn = vi.fn();
 
-vi.mock("#lib/ai-chat", () => ({
+vi.mock(import("#lib/ai-chat"), () => ({
   cancelChatTurn: (...args: unknown[]) => mockCancelChatTurn(...args),
 }));
 
-vi.mock("#lib/tauri", () => ({
-  listen: async (event: string, handler: (payload: unknown) => void) => {
+vi.mock(import("#lib/tauri"), () => ({
+  listen: vi.fn(async (event: string, handler: LooseHandler<unknown>) => {
     listeners.set(event, handler);
     return () => listeners.delete(event);
-  },
+  }),
   invoke: vi.fn(),
   listWorkers: () => mockListWorkers(),
   sessionRemoveWorker: (...args: unknown[]) => mockSessionRemoveWorker(...args),
@@ -74,10 +75,6 @@ describe("useWorkerEvents", () => {
     mockListWorkers.mockReset().mockResolvedValue([]);
     mockSessionRemoveWorker.mockReset().mockResolvedValue(undefined);
     await connectEventBus();
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
   });
 
   describe("startup hydration", () => {

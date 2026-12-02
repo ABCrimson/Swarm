@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    "tsBuildInfoFile": "node_modules/.cache/tsc/worker.tsbuildinfo",
     "lib": ["esnext", "webworker"]
   },
   "include": ["src/workers", "src/vite-env.d.ts"],

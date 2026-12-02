@@ -228,7 +228,6 @@ describe("runCustomTool (sandboxed)", () => {
   beforeEach(stubSandbox);
 
   afterEach(() => {
-    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -268,10 +267,6 @@ describe("custom tools in the shared registry pipeline", () => {
   beforeEach(() => {
     stubSandbox();
     useCustomToolsStore.setState({ customTools: [] });
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   it("getAllAnthropicTools appends persisted custom tools after built-ins", () => {

@@ -64,11 +64,32 @@ export default defineConfig({
           // default glob would also collect the Playwright e2e/*.spec.ts suites.
           include: ["src/**/*.test.{ts,tsx}"],
           exclude: ["src/**/*.browser.test.tsx"],
+          // Before every test Vitest restores spied originals (restoreMocks),
+          // global stubs (unstubGlobals) and env stubs (unstubEnvs), and
+          // clears call history (clearMocks, default true).
+          restoreMocks: true,
+          unstubGlobals: true,
+          unstubEnvs: true,
           css: false,
         },
       },
       {
         extends: true,
+        // Vitest hands Vite's dependency optimizer every `*.browser.test.tsx`
+        // as a scan entry, so a scan pre-bundles everything the suites import
+        // before the first test runs. Vite keys the cached result
+        // (node_modules/.vite/vitest/<sha1 of "browser">/deps) on the lockfile
+        // and the config, not on those entries, so a cache written before a
+        // suite gained an import is reused without a scan: the import is
+        // found mid-run, Vite re-bundles and reloads the page, and the
+        // reloaded suites fail on React hooks ("Cannot read properties of
+        // null (reading 'useRef')"). `force` (marked experimental in Vite
+        // 8.4.1's types) rescans and re-bundles on every run instead; re-check
+        // it when Vite is bumped. If a run still prints "Vite unexpectedly
+        // reloaded a test", the scanner missed an import (one it cannot
+        // follow statically); neither Vitest nor Vite has a switch that fails
+        // the run on that reload, so read the warning.
+        optimizeDeps: { force: true },
         test: {
           name: "browser",
           include: ["src/**/*.browser.test.tsx"],
@@ -78,10 +99,9 @@ export default defineConfig({
             enabled: true,
             headless: true,
             provider: playwright(),
-            instances: [
-              { browser: "chromium", viewport: { width: 1280, height: 800 } },
-              { browser: "webkit", viewport: { width: 1280, height: 800 } },
-            ],
+            // Every instance inherits this; an instance may override it.
+            viewport: { width: 1280, height: 800 },
+            instances: [{ browser: "chromium" }, { browser: "webkit" }],
           },
         },
       },

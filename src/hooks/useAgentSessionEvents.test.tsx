@@ -7,16 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import type { Capabilities } from "#lib/agent-events";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import type { LooseHandler } from "#test/mock-types";
 
-type Handler = (e: { payload: unknown }) => void;
+type Handler = LooseHandler<{ payload: unknown }>;
 
 const registered = new Map<string, Handler>();
 
-vi.mock("#lib/event-bus", () => ({
-  onEvent: (type: string, handler: Handler) => {
+vi.mock(import("#lib/event-bus"), () => ({
+  onEvent: vi.fn((type: string, handler: Handler) => {
     registered.set(type, handler);
     return () => registered.delete(type);
-  },
+  }),
 }));
 
 function resetStore(): void {

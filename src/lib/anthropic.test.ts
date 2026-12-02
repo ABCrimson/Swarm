@@ -5,7 +5,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import type { BetaMessageStreamParams } from "@anthropic-ai/sdk/resources/beta/messages/messages";
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { ChatResponse, StreamDelta, StreamParams } from "#lib/anthropic";
 import {
   AiRefusalError,
@@ -156,10 +156,6 @@ describe("streamMessage", () => {
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
     useAiStore.setState(useAiStore.getInitialState(), true);
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   describe("authentication", () => {

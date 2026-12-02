@@ -31,6 +31,7 @@
  */
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { stderr } from "node:process";
 import { styleText } from "node:util";
 import { __napiBindingTarget, transformSync } from "oxc-transform-react";
 import type { Plugin, Rolldown } from "vite";
@@ -84,9 +85,9 @@ if (!("output" in result) && !Array.isArray(result)) {
 }
 const outputs: Rolldown.RolldownOutput[] = Array.isArray(result) ? result : [result];
 const { NAPI_RS_FORCE_WASI } = process.env;
+const failures: string[] = [];
 if (NAPI_RS_FORCE_WASI === "true" && __napiBindingTarget !== "wasm32-wasip1") {
-  console.error("check:compiler: WASI forced but the native binding ran");
-  process.exit(1);
+  failures.push("WASI forced but the native binding ran");
 }
 
 /** Rendered code of every emitted source module, keyed by repo-relative path. */
@@ -104,7 +105,6 @@ for (const output of outputs) {
 
 const isCompiled = (code: string): boolean => CACHE_CALL.test(code) || code.includes(SENTINEL);
 
-const failures: string[] = [];
 for (const path of REQUIRED) {
   const code = emitted.get(path);
   if (code == null) {
@@ -153,7 +153,9 @@ if (uncompiled.length > 0) console.log(`  without a memo cache: ${uncompiled.joi
 for (const [path, reason] of Object.entries(SKIPPED)) console.log(`  skipped: ${path} — ${reason}`);
 
 if (failures.length > 0) {
-  console.error(styleText("red", `check:compiler FAILED (${failures.length}):`));
+  console.error(
+    styleText("red", `check:compiler FAILED (${failures.length}):`, { stream: stderr }),
+  );
   for (const failure of failures) console.error(`  - ${failure}`);
   process.exitCode = 1;
 } else {

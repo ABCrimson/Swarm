@@ -12,8 +12,9 @@ import { useMetrics } from "#hooks/useMetrics";
 import { TOKEN_RATE_WINDOW_MS } from "#lib/metrics-aggregation";
 import { useAiStore } from "#store/ai";
 import { useSystemStore } from "#store/system";
+import type { LooseHandler } from "#test/mock-types";
 
-type Handler = (e: { ts: number; payload: unknown }) => void;
+type Handler = LooseHandler<{ ts: number; payload: unknown }>;
 
 const { handlers, onEventSpy } = vi.hoisted(() => {
   const handlers = new Map<string, Set<Handler>>();
@@ -26,7 +27,7 @@ const { handlers, onEventSpy } = vi.hoisted(() => {
   return { handlers, onEventSpy };
 });
 
-vi.mock("#lib/event-bus", () => ({ onEvent: onEventSpy }));
+vi.mock(import("#lib/event-bus"), () => ({ onEvent: onEventSpy }));
 
 function emit(ts: number, payload: unknown): void {
   for (const handler of handlers.get("system_metrics") ?? []) handler({ ts, payload });
@@ -42,7 +43,6 @@ const PAYLOAD = {
 describe("useMetrics", () => {
   beforeEach(() => {
     handlers.clear();
-    onEventSpy.mockClear();
     useSystemStore.setState(useSystemStore.getInitialState(), true);
     useAiStore.setState(useAiStore.getInitialState(), true);
   });

@@ -7,7 +7,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getDefaultStore } from "jotai";
 import { toast } from "sonner";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { ModelSelector } from "#components/ai/ModelSelector";
 import { selectedModelAtom } from "#store/ui";
 import { useWorkerAgentStore } from "#store/worker-agents";
@@ -33,8 +33,6 @@ async function openWithKeyboard() {
 beforeEach(() => {
   store.set(selectedModelAtom, "sonnet");
   useWorkerAgentStore.setState({ metadata: new Map() });
-  vi.mocked(toast.warning).mockClear();
-  vi.mocked(toast.success).mockClear();
 });
 
 describe("ModelSelector", () => {

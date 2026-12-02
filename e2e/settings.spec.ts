@@ -126,7 +126,7 @@ test.describe("Settings accessibility", () => {
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Tab");
     await expect(selected).toBeFocused();
-    const card = page.locator("label[data-model-id]:has(input:focus-visible)");
+    const card = page.locator("label", { has: selected });
     await expect(card).toHaveCSS("outline-style", "solid");
 
     const streamLimit = page.getByLabel("AI Concurrent Stream Limit");
@@ -148,7 +148,9 @@ test.describe("Settings accessibility", () => {
     await page.keyboard.press("Tab");
     await expect(selected).toBeFocused();
     await page.keyboard.press("ArrowRight");
-    const card = page.locator("label[data-model-id]:has(input:focus-visible)");
+    const next = page.getByRole("radio", { name: "Claude Haiku 5.5" });
+    await expect(next).toBeFocused();
+    const card = page.locator("label", { has: next });
     await expect(card).toHaveCSS("outline-style", "solid");
   });
 

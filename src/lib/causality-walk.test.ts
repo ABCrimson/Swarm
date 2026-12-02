@@ -8,6 +8,7 @@ import type { DomainEvent } from "#lib/event-bus";
 const { invoke } = vi.hoisted(() => ({
   invoke: vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
 }));
+// `as never`: the real `invoke` is generic (`Promise<T>`); a non-generic fake cannot satisfy it.
 vi.mock(import("#lib/tauri"), () => ({ invoke }) as never);
 
 function ev(

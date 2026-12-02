@@ -5,26 +5,27 @@ import { connectEventBus, resetEventBus } from "#lib/event-bus";
 import { clearSnapshots, createSnapshot } from "#lib/snapshots";
 import { useSessionStore } from "#store/sessions";
 import { DEFAULT_APP_SETTINGS } from "#store/ui";
+import type { LooseHandler } from "#test/mock-types";
 
 // Like the app (main.tsx): effects run twice on mount.
 configure({ reactStrictMode: true });
 
-const listeners = new Map<string, (payload: unknown) => void>();
+const listeners = new Map<string, LooseHandler<unknown>>();
 
 /** `true` makes the active transport report no capabilities (the `build:web` page). */
 const web = vi.hoisted(() => ({ on: false }));
 
-vi.mock("#lib/tauri", () => ({
-  listen: async (event: string, handler: (payload: unknown) => void) => {
+vi.mock(import("#lib/tauri"), () => ({
+  listen: vi.fn(async (event: string, handler: LooseHandler<unknown>) => {
     listeners.set(event, handler);
     return () => listeners.delete(event);
-  },
+  }),
   invoke: vi.fn(),
   isTauri: () => Boolean(Reflect.get(globalThis, "isTauri")),
   hasCapability: () => !web.on,
 }));
 
-vi.mock("#lib/snapshots", () => ({
+vi.mock(import("#lib/snapshots"), () => ({
   createSnapshot: vi.fn(),
   clearSnapshots: vi.fn(),
 }));
@@ -62,7 +63,6 @@ describe("useAutoSnapshot", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllGlobals();
   });
 
   it.each([

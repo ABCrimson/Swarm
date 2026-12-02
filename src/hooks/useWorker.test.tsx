@@ -10,7 +10,7 @@ import { useWorkerStore } from "#store/workers";
 // Like the app (main.tsx): effects run twice on mount.
 configure({ reactStrictMode: true });
 
-vi.mock("#lib/tauri", () => ({
+vi.mock(import("#lib/tauri"), () => ({
   pauseWorker: vi.fn(),
   resumeWorker: vi.fn(),
   killWorker: vi.fn(),
@@ -39,7 +39,6 @@ describe("useWorker", () => {
     vi.mocked(pauseWorker).mockReset();
     vi.mocked(resumeWorker).mockReset();
     vi.mocked(killWorker).mockReset();
-    vi.mocked(toast.error).mockClear();
     consoleError = vi.spyOn(console, "error");
   });
 

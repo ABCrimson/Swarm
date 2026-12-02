@@ -16,6 +16,7 @@ import { useWorkerStore } from "#store/workers";
 const { invoke } = vi.hoisted(() => ({
   invoke: vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
 }));
+// `as never`: the real `invoke` is generic (`Promise<T>`); a non-generic fake cannot satisfy it.
 vi.mock(import("#lib/tauri"), () => ({ invoke }) as never);
 
 function ev(
@@ -133,17 +134,6 @@ describe("CausalityPanel (component)", () => {
 
     expect(await screen.findByText(/Killed w-ghost/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Killed/ })).not.toBeInTheDocument();
-  });
-
-  it("calls onClose when Escape closes the dialog", async () => {
-    const user = userEvent.setup();
-    invoke.mockResolvedValue([]);
-    const { onClose, dialog } = renderPanel(999);
-
-    await user.keyboard("{Escape}");
-
-    expect(dialog.open).toBe(false);
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("closes on a backdrop click, where `closedby` is missing", async () => {

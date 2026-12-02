@@ -10,7 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { getDefaultStore } from "jotai";
 import { Profiler, useLayoutEffect } from "react";
 import { toast } from "sonner";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "#components/command/CommandPalette";
 import { killWorker } from "#lib/tauri";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
@@ -18,10 +18,10 @@ import { frecencyAtom } from "#store/frecency";
 import { commandPaletteOpenAtom, currentPageAtom, graphViewAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
-vi.mock("#lib/worker-spawn", () => ({ spawnWorkerFromSpec: vi.fn() }));
+vi.mock(import("#lib/worker-spawn"), () => ({ spawnWorkerFromSpec: vi.fn() }));
 /** `true` makes the active transport report no capabilities (the `build:web` page). */
 const web = vi.hoisted(() => ({ on: false }));
-vi.mock("#lib/tauri", async (importOriginal) => ({
+vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   ...(await importOriginal<typeof import("#lib/tauri")>()),
   killWorker: vi.fn(),
   hasCapability: () => !web.on,
@@ -38,12 +38,6 @@ beforeEach(() => {
   useWorkerStore.setState(useWorkerStore.getInitialState(), true);
   vi.mocked(spawnWorkerFromSpec).mockReset().mockResolvedValue("new-id");
   vi.mocked(killWorker).mockReset().mockResolvedValue(undefined);
-  vi.mocked(toast.warning).mockClear();
-  vi.mocked(toast.error).mockClear();
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 function palette() {

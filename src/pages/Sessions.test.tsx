@@ -82,7 +82,6 @@ beforeEach(() => {
   web.on = false;
   vi.stubGlobal("isTauri", true);
   resetStores();
-  vi.clearAllMocks();
   mockSaveUserTemplate.mockReset().mockResolvedValue(undefined);
   mockSaveToFile.mockReset().mockResolvedValue(null);
   mockApplyTemplate.mockReset();
@@ -91,7 +90,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetStores();
-  vi.unstubAllGlobals();
 });
 
 describe("Sessions — local stores need the local-stores capability", () => {

@@ -1,5 +1,5 @@
 import { toast } from "sonner";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   resetParticlesUnavailableWarning,
   warnParticlesUnavailable,
@@ -16,7 +16,6 @@ function particleLogs(): string[] {
 
 describe("warnParticlesUnavailable", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
     resetParticlesUnavailableWarning();
     useLogStore.getState().clear();
   });

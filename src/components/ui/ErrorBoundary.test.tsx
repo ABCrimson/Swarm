@@ -26,12 +26,9 @@ describe("ErrorBoundary", () => {
     failure.thrown = new Error("Test Render Error");
     // React reports caught render errors through console.error.
     vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(toast.error).mockClear();
-    vi.mocked(toast.info).mockClear();
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -112,7 +109,6 @@ describe("ErrorBoundary", () => {
     expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Reload Application" }));
     expect(reload).toHaveBeenCalledOnce();
-    vi.unstubAllGlobals();
   });
 
   // The budget refills once the children stay up, so the app-lifetime root

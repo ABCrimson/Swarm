@@ -157,7 +157,6 @@ async function renderPreviewing() {
 
 beforeEach(() => {
   handlers.clear();
-  vi.clearAllMocks();
   mockShipContext.mockResolvedValue(makeContext());
   mockIsTauri.mockReturnValue(true);
 });
@@ -165,7 +164,6 @@ beforeEach(() => {
 afterEach(() => {
   handlers.clear();
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 describe("shipReducer", () => {

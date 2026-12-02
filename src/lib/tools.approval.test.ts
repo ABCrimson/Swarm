@@ -57,9 +57,6 @@ function firstPendingId(): string {
 
 beforeEach(() => {
   invokeMock.mockReset().mockResolvedValue("file text");
-  vi.mocked(killWorker).mockClear();
-  vi.mocked(workerInput).mockClear();
-  vi.mocked(spawnWorkerFromSpec).mockClear();
 });
 
 afterEach(() => {

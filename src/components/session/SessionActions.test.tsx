@@ -33,7 +33,6 @@ function makeSession(name: string): Session {
 
 beforeEach(() => {
   web.on = false;
-  vi.clearAllMocks();
   mockCreateAndActivate.mockReset().mockImplementation(async (name) => makeSession(name));
   mockImport.mockReset();
 });

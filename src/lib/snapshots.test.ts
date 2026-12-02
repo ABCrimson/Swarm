@@ -13,6 +13,7 @@ const snapshotsStore = vi.hoisted(() => ({
   delete: vi.fn(async (key: string) => disk.delete(key)),
 }));
 
+// String form: the fake is a partial LazyStore, which the typed overload rejects.
 vi.mock("#lib/lazy-store", () => ({ snapshotsStore }));
 
 import { clearSnapshots, createSnapshot, MAX_SNAPSHOTS_PER_SESSION } from "#lib/snapshots";
@@ -36,7 +37,6 @@ const stored = (sessionId: string) => disk.get(`swarm:snapshots:${sessionId}`) a
 describe("#lib/snapshots", () => {
   beforeEach(() => {
     disk.clear();
-    vi.clearAllMocks();
     useSessionStore.setState({ sessions: new Map(), activeSessionId: null });
     useWorkerStore.setState({ workers: new Map() });
   });

@@ -1,5 +1,7 @@
 {
   "compilerOptions": {
+    "incremental": true,
+    "tsBuildInfoFile": "node_modules/.cache/tsc/app.tsbuildinfo",
     "module": "esnext",
     "target": "esnext",
     "lib": ["esnext", "DOM"],

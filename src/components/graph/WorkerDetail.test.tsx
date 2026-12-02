@@ -27,7 +27,7 @@ const tauri = vi.hoisted(() => ({
   openWorkerDirectory: vi.fn(async (_workerId: string) => {}),
   isTauri: vi.fn(() => true),
 }));
-vi.mock(import("#lib/tauri"), () => tauri as never);
+vi.mock(import("#lib/tauri"), () => tauri);
 const {
   pauseWorker: mockPauseWorker,
   resumeWorker: mockResumeWorker,
@@ -64,7 +64,6 @@ describe("WorkerDetail", () => {
   beforeEach(resetStore);
   afterEach(() => {
     resetStore();
-    vi.clearAllMocks();
   });
 
   it('renders Kill as a real, interactive button with data-tone="danger"', () => {
@@ -330,8 +329,6 @@ describe("WorkerDetail", () => {
       };
     }
 
-    afterEach(() => vi.restoreAllMocks());
-
     it("returns focus to the worker's graph node when the graph is showing", async () => {
       const user = userEvent.setup();
       const worker = createWorker();
@@ -366,7 +363,6 @@ describe("WorkerDetail", () => {
 describe("WorkerDetail — Trojan Source", () => {
   afterEach(() => {
     resetStore();
-    vi.clearAllMocks();
   });
 
   it("shows the name, branch and worktree path with bidi overrides as escaped data", () => {
@@ -443,7 +439,6 @@ describe("WorkerDetail — Related Workers", () => {
   });
   afterEach(() => {
     resetStore();
-    vi.clearAllMocks();
   });
 
   it("shows no list for a worker with no measured relations", () => {

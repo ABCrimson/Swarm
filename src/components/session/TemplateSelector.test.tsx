@@ -36,7 +36,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
 });
 
 /** Renders with the user-template read resolving to `result`, inside act() so the suspended section can reveal. */

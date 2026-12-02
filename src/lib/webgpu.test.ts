@@ -80,7 +80,6 @@ describe("initWebGPU", () => {
 
   afterEach(() => {
     setNavigatorGpu(undefined);
-    vi.restoreAllMocks();
   });
 
   it("returns 'WebGPU Is Not Exposed By This WebView' and warns when unsupported", async () => {

@@ -1,6 +1,8 @@
 // WorkerAIPanel: the Inject Instruction dialog (a native modal <dialog>:
-// showModal, Escape and a backdrop click close it, the instruction reaches the chat engine
-// exactly once) and, on a transport without `localAiChat` (the build:web
+// showModal, the backdrop handler's press-and-release rule, the instruction
+// reaches the chat engine exactly once; Escape and real backdrop presses are
+// proved in Chromium and WebKit by #components/ui/dialog.browser.test.tsx)
+// and, on a transport without `localAiChat` (the build:web
 // page), the desktop-only notice in place of the webview chat's model
 // selector, Inject Instruction and Queue buttons and instruction input.
 
@@ -11,8 +13,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkerAIPanel } from "#components/ai/WorkerAIPanel";
 import { injectInstruction } from "#lib/ai-chat";
 
-vi.mock("#components/worker/WorkerTerminal", () => ({ WorkerTerminal: () => null }));
-vi.mock("#components/layout/SplitPane", () => ({
+vi.mock(import("#components/worker/WorkerTerminal"), () => ({ WorkerTerminal: () => <></> }));
+vi.mock(import("#components/layout/SplitPane"), () => ({
   SplitPane: ({ primary, secondary }: { primary: React.ReactNode; secondary: React.ReactNode }) => (
     <>
       {primary}
@@ -33,7 +35,6 @@ vi.mock(import("#lib/ai-chat"), async (importOriginal) => ({
 
 beforeEach(() => {
   web.on = false;
-  vi.mocked(injectInstruction).mockClear();
 });
 
 describe("WorkerAIPanel inject dialog", () => {
@@ -61,17 +62,6 @@ describe("WorkerAIPanel inject dialog", () => {
 
     expect(box).toHaveClass("[field-sizing:content]", "min-h-20", "max-h-60", "h-auto");
     expect(box.style.minHeight).toBe("");
-  });
-
-  it("closes on Escape without injecting", async () => {
-    const user = userEvent.setup();
-    render(<WorkerAIPanel workerId="w1" />);
-
-    await user.click(screen.getByRole("button", { name: "Inject Instruction" }));
-    await user.keyboard("{Escape}");
-
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(injectInstruction).not.toHaveBeenCalled();
   });
 
   it("closes on a backdrop click, where `closedby` is missing", async () => {

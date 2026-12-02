@@ -8,7 +8,7 @@ import {
 import { invoke, listen } from "#lib/tauri";
 import { EVENT_CHANNEL } from "#lib/transport";
 
-export type { EventPayload, EventType } from "#lib/event-payloads";
+export type { EventType } from "#lib/event-payloads";
 
 /**
  * The ordered envelope of every backend event (Rust `DomainEvent`).

@@ -52,7 +52,6 @@ function resetStore(): void {
 
 beforeEach(() => {
   resetStore();
-  vi.clearAllMocks();
   mockCreateSession.mockImplementation(async (name) => makeSession({ name }));
   mockDeleteSession.mockResolvedValue(undefined);
 });
@@ -161,9 +160,6 @@ describe("deleteSessionAfterConfirm", () => {
   beforeEach(() => {
     vi.stubGlobal("isTauri", true);
   });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
 
   it("does nothing when the user declines", async () => {
     vi.mocked(ask).mockResolvedValue(false);
@@ -208,7 +204,7 @@ describe("deleteSessionAfterConfirm", () => {
     });
 
     it("confirms with window.confirm and deletes when accepted", async () => {
-      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      using confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
       const session = makeSession();
       useSessionStore.getState().addSession(session);
 
@@ -220,7 +216,7 @@ describe("deleteSessionAfterConfirm", () => {
     });
 
     it("keeps the session when window.confirm is declined", async () => {
-      vi.spyOn(window, "confirm").mockReturnValue(false);
+      using _confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
       const session = makeSession();
       useSessionStore.getState().addSession(session);
 

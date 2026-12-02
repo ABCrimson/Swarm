@@ -10,6 +10,13 @@ afterEach(cleanup);
 // jsdom has no Tauri bridge; every module the source imports is stubbed
 // here with the members the source actually uses. A test that needs a
 // different behavior re-mocks the module (or the #lib wrapper) itself.
+//
+// Isolation between tests is the unit project's config (vitest.config.ts):
+// call history is cleared, spies and global/env stubs are restored before
+// every test. The `vi.fn().mockResolvedValue(...)` defaults below are not
+// spies, so those restores leave them in place. An override a test sets on
+// one of them (mockResolvedValue, mockImplementation) stays for later tests
+// in the file, because mockReset is off: reseed it in that file's beforeEach.
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn().mockRejectedValue(new Error("invoke not mocked")),

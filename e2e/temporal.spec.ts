@@ -12,7 +12,6 @@ const isNative = (): boolean => Temporal.Now.instant.toString().includes("[nativ
 test.describe("Temporal polyfill", () => {
   test("loads where Temporal is missing, and the app's Temporal paths run on it", async ({
     page,
-    pageErrors,
   }) => {
     await page.addInitScript(() => {
       Reflect.deleteProperty(globalThis, "Temporal");
@@ -32,8 +31,7 @@ test.describe("Temporal polyfill", () => {
     // The chart axes and log timestamps format through Temporal.
     await app.goTo("Metrics");
     await app.goTo("Logs");
-
-    expect(pageErrors).toEqual([]);
+    // The automatic `pageErrors` fixture fails the test at teardown on any uncaught error.
   });
 
   test("leaves a native Temporal in place", async ({ page }) => {

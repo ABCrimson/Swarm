@@ -1,9 +1,10 @@
 import { act, render, screen } from "@testing-library/react";
 import { type Atom, createStore, Provider, useAtomValue } from "jotai";
 import { createElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("#lib/tauri", () => ({ isTauri: () => true }));
+vi.mock(import("#lib/tauri"), () => ({ isTauri: () => true }));
+// String form: the fake is a partial LazyStore, which the typed overload rejects.
 vi.mock("#lib/lazy-store", () => ({
   settingsStore: { entries: vi.fn(async () => []), set: vi.fn(async () => {}) },
 }));
@@ -157,10 +158,6 @@ describe("reducedMotionAtom", () => {
     vi.resetModules();
     return (await import("#store/ui")).reducedMotionAtom;
   }
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
 
   it("starts from the OS setting at module load", async () => {
     stubReducedMotion(true);

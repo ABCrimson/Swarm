@@ -12,7 +12,7 @@ import {
 import type { WebGPUContext, WebGPUInitResult } from "#lib/webgpu";
 import { initWebGPU } from "#lib/webgpu";
 
-vi.mock("#lib/webgpu", () => ({
+vi.mock(import("#lib/webgpu"), () => ({
   isWebGPUSupported: () => true,
   initWebGPU: vi.fn(),
 }));
@@ -69,7 +69,6 @@ describe("useWebGPU", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllGlobals();
     vi.mocked(initWebGPU).mockReset();
   });
 
@@ -228,7 +227,6 @@ describe("useWebGPU backing store", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllGlobals();
     vi.mocked(initWebGPU).mockReset();
   });
 

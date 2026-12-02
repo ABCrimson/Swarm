@@ -67,7 +67,6 @@ const flush = async () => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   vi.spyOn(console, "error").mockImplementation(() => {});
-  vi.clearAllMocks();
 });
 afterEach(() => vi.useRealTimers());
 

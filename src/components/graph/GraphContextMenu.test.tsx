@@ -40,7 +40,6 @@ describe("GraphContextMenu", () => {
   });
   afterEach(() => {
     act(() => useWorkerStore.getState().removeWorker("w-a"));
-    vi.clearAllMocks();
   });
 
   it("stays open under StrictMode's effect replay", async () => {

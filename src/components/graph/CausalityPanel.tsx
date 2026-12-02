@@ -187,7 +187,7 @@ export function CausalityPanel({ startSeq, onClose }: CausalityPanelProps): Reac
           isOutside(event.currentTarget, event.clientX, event.clientY);
       }}
       onClick={(event) => {
-        // Only engines without `closedby` (WebKit today) take this path. A
+        // Only engines without `closedby` (older WKWebView and WebKitGTK) take this path. A
         // backdrop click is pressed and released on the dialog itself at a
         // point outside its border box.
         const pressed = backdropPressRef.current;

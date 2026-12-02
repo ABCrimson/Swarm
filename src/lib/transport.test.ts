@@ -92,9 +92,12 @@ class FakeWebSocket {
   }
 }
 
-vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+// Re-stubbed before every test: `unstubGlobals` restores the real WebSocket first.
+beforeEach(() => {
+  vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+});
 
-vi.mock("#lib/event-bus", () => ({
+vi.mock(import("#lib/event-bus"), () => ({
   getLastSeq: () => mockLastSeq,
 }));
 let mockLastSeq = 0;
@@ -158,7 +161,6 @@ describe("wsTransport", () => {
   afterEach(() => {
     transport.dispose();
     vi.useRealTimers();
-    vi.restoreAllMocks();
   });
 
   describe("token handling", () => {

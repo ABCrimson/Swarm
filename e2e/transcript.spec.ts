@@ -1,6 +1,6 @@
 import { routeAnthropic } from "./anthropic-stream.ts";
 import { expect, SwarmApp, test } from "./fixtures.ts";
-import { emitEvents, installTauriIpc } from "./tauri-ipc.ts";
+import { emitEvents, installTauriIpc, ipcCalls } from "./tauri-ipc.ts";
 import {
   AGENT_WORKER,
   AGENT_WORKER_NAME,
@@ -40,6 +40,30 @@ test.describe("Transcript fixture", () => {
     const approval = log.getByRole("group", { name: "Permission Request: Bash" });
     await expect(approval).toBeVisible();
     await expect(approval.getByRole("button", { name: "Allow" })).toBeEnabled();
+  });
+
+  test("denying a pending approval sends the deny decision and leaves no half-applied state", async ({
+    page,
+  }) => {
+    await installTauriIpc(page);
+    const app = new SwarmApp(page);
+    await app.open();
+    const events = new EventLog();
+    await emitEvents(page, events.agentWorker());
+    const log = await openWorkerChat(app, AGENT_WORKER_NAME);
+    const request = events.pendingApproval(AGENT_WORKER, "turn-ask");
+    const { requestId } = request.payload;
+    await emitEvents(page, [request]);
+
+    const approval = log.getByRole("group", { name: "Permission Request: Bash" });
+    await approval.getByRole("button", { name: "Deny" }).click();
+
+    await expect(approval.getByText("Denied", { exact: true })).toBeVisible();
+    await expect(approval.getByText("Allowed", { exact: true })).toHaveCount(0);
+    await expect(approval.getByRole("button", { name: "Allow" })).toHaveCount(0);
+    await expect
+      .poll(() => ipcCalls(page, "agent_permission_respond"))
+      .toEqual([{ workerId: AGENT_WORKER, requestId, decision: "deny" }]);
   });
 
   test("a webview worker's chat shows a streamed conversation and a pending approval", async ({

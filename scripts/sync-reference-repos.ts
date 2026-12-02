@@ -124,18 +124,16 @@ if (unknown.length > 0) {
   console.error(
     `unknown reference repo: ${unknown.join(", ")} (have: ${sources.map((s) => s.name).join(", ")})`,
   );
-  process.exit(1);
-}
-
-const selected = sources.filter((source) => wanted.length === 0 || wanted.includes(source.name));
-await mkdir(reposDir, { recursive: true });
-const results = await Promise.allSettled(selected.map(sync));
-let failed = false;
-for (const [i, result] of results.entries()) {
-  if (result.status === "fulfilled") console.log(result.value);
-  else {
-    failed = true;
-    console.error(`${selected[i]?.name}: FAILED — ${String(result.reason)}`);
+  process.exitCode = 1;
+} else {
+  const selected = sources.filter((source) => wanted.length === 0 || wanted.includes(source.name));
+  await mkdir(reposDir, { recursive: true });
+  const results = await Promise.allSettled(selected.map(sync));
+  for (const [i, result] of results.entries()) {
+    if (result.status === "fulfilled") console.log(result.value);
+    else {
+      process.exitCode = 1;
+      console.error(`${selected[i]?.name}: FAILED — ${String(result.reason)}`);
+    }
   }
 }
-if (failed) process.exitCode = 1;
