@@ -1028,6 +1028,45 @@ describe("wsTransport", () => {
       expect(socket3.readyState).toBe(FakeWebSocket.CLOSED);
     });
 
+    it("watches a widened socket at IDLE_SILENCE_MS again once its replay has ended and a check sees a frame", async () => {
+      await slowLink(8_000);
+      const socket2 = latestSocket();
+      socket2.simulateServerFrame = () => {};
+      await vi.advanceTimersByTimeAsync(IDLE_SILENCE_MS * 2);
+      expect(socket2.readyState).toBe(FakeWebSocket.CLOSED);
+    });
+
+    it("gives the socket after a dead link IDLE_SILENCE_MS * 2, not a window that keeps doubling", async () => {
+      await slowLink(8_000);
+      // Three dead links in a row, each after a healthy stretch.
+      for (let link = 0; link < 3; link++) {
+        const socket = latestSocket();
+        socket.simulateServerFrame = () => {};
+        await vi.advanceTimersByTimeAsync(IDLE_SILENCE_MS * 2);
+        expect(socket.readyState).toBe(FakeWebSocket.CLOSED);
+        await vi.advanceTimersByTimeAsync(500);
+        const next = openAndReady(1);
+        next.simulateServerFrame({ frame: "replayEnd", seq: 1 });
+        for (let beat = 0; beat < 120; beat++) {
+          await vi.advanceTimersByTimeAsync(500);
+          next.simulateServerFrame(event(0));
+        }
+        expect(next.readyState).toBe(FakeWebSocket.OPEN);
+      }
+      const last = latestSocket();
+      last.simulateServerFrame = () => {};
+      await vi.advanceTimersByTimeAsync(IDLE_SILENCE_MS * 2);
+      expect(last.readyState).toBe(FakeWebSocket.CLOSED);
+
+      // The trip doubled the 5 s window once: the next socket watches 10 s.
+      await vi.advanceTimersByTimeAsync(500);
+      const after = openAndReady(1);
+      await vi.advanceTimersByTimeAsync(IDLE_SILENCE_MS * 2 - 1);
+      expect(after.readyState).toBe(FakeWebSocket.OPEN);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(after.readyState).toBe(FakeWebSocket.CLOSED);
+    });
+
     it("does not run before ready, without a listener, or after the last listener leaves", async () => {
       vi.useFakeTimers();
       void transport.connect();

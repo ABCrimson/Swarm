@@ -135,9 +135,12 @@ export const WAKE_PROBE_MS = 1500;
  * if its timer runs before the queued messages on resume. Each false
  * trip costs one reconnect, whose `hello` replays from `lastSeq`, and
  * doubles the next socket's period, up to {@link DEFAULT_RPC_DEADLINE_MS}
- * (5, 10, 20, 30 s); the first check that sees a frame sets it back to
- * 5 s for the socket after. A message that takes longer than 30 s to
- * arrive trips every socket, as it trips the rpc watchdog.
+ * (5, 10, 20, 30 s). A widened socket keeps its period until its replay,
+ * which carries the slow message again, has ended and a check sees a
+ * frame; from then on it watches at 5 s, so a dead link found later is
+ * still noticed 5 to 10 s after its last frame, and the socket after it
+ * starts at 10 s. A message that takes longer than 30 s to arrive trips
+ * every socket, as it trips the rpc watchdog.
  */
 export const IDLE_SILENCE_MS = 5_000;
 /**
@@ -389,6 +392,8 @@ interface Connection {
   framesReceived: number;
   /** `ready` arrived: the handshake succeeded and an `rpc` may be sent. Until then `connect()` waits for the handshake. */
   ready: boolean;
+  /** `replayEnd` arrived: every persisted event the `hello` asked for has been delivered, so a slow replayed message is behind this socket. */
+  replayEnded: boolean;
   /** The rpc watchdog's interval while any rpc is pending; see {@link WsTransport.armWatchdog}. */
   watchdog: ReturnType<typeof setInterval> | null;
   /** The idle watchdog's interval while the socket is ready and has a listener; see {@link WsTransport.syncIdleWatchdog}. */
@@ -537,6 +542,7 @@ export class WsTransport implements Transport {
       pending: new Map(),
       framesReceived: 0,
       ready: false,
+      replayEnded: false,
       watchdog: null,
       idleWatchdog: null,
       failHandshake: () =>
@@ -583,6 +589,7 @@ export class WsTransport implements Transport {
           // The replay's events were delivered as they arrived, in order,
           // on the same lane (see the protocol doc); this marks the switch
           // to live events.
+          conn.replayEnded = true;
           this.emitReplay({ phase: "end", seq: raw.seq });
         } else if (raw.frame === "rpcResult") {
           const pending = conn.pending.get(raw.id);
@@ -716,7 +723,10 @@ export class WsTransport implements Transport {
    * the socket arms it: a trip doubles the window for the next socket (at
    * most {@link DEFAULT_RPC_DEADLINE_MS}) and a check that sees a frame
    * sets it back to {@link IDLE_SILENCE_MS}, so a message that takes
-   * under 30 s to arrive gets through after at most three reconnects.
+   * under 30 s to arrive gets through after at most three reconnects. A
+   * widened socket re-arms at {@link IDLE_SILENCE_MS} at the first check
+   * that sees a frame after its `replayEnd`, so a window a trip widened
+   * lasts only through the replay that re-carries the slow message.
    * Called on `ready` and whenever a listener comes or goes; stopped
    * with the socket (`close`, `abandon`, `dispose`).
    */
@@ -729,9 +739,15 @@ export class WsTransport implements Transport {
     if (conn.idleWatchdog !== null) return;
     const periodMs = this.idleSilenceMs;
     conn.idleWatchdog = this.watchFrames(conn, periodMs, (sawFrames) => {
-      this.idleSilenceMs = sawFrames
-        ? IDLE_SILENCE_MS
-        : Math.min(periodMs * 2, DEFAULT_RPC_DEADLINE_MS);
+      if (!sawFrames) {
+        this.idleSilenceMs = Math.min(periodMs * 2, DEFAULT_RPC_DEADLINE_MS);
+        return;
+      }
+      this.idleSilenceMs = IDLE_SILENCE_MS;
+      if (periodMs > IDLE_SILENCE_MS && conn.replayEnded) {
+        this.clearIdleWatchdog(conn);
+        this.syncIdleWatchdog(conn);
+      }
     });
   }
 
