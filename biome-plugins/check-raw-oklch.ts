@@ -13,7 +13,7 @@
  *   its file, so the list only shrinks as literals become tokens.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -26,10 +26,34 @@ const EXPECTED: Record<string, number> = { "raw-oklch.tsx": 4, "raw-oklch.css": 
 
 const failures: string[] = [];
 
-const scratch = mkdtempSync(join(tmpdir(), "swarm-raw-oklch-"));
-try {
+interface RdjsonReport {
+  diagnostics: { code: { value: string }; location: { path: string } }[];
+}
+const isRdjsonReport = (value: unknown): value is RdjsonReport =>
+  typeof value === "object" &&
+  value !== null &&
+  "diagnostics" in value &&
+  Array.isArray(value.diagnostics) &&
+  value.diagnostics.every(
+    (d: unknown) =>
+      typeof d === "object" &&
+      d !== null &&
+      "code" in d &&
+      typeof d.code === "object" &&
+      d.code !== null &&
+      "value" in d.code &&
+      typeof d.code.value === "string" &&
+      "location" in d &&
+      typeof d.location === "object" &&
+      d.location !== null &&
+      "path" in d.location &&
+      typeof d.location.path === "string",
+  );
+
+{
+  using scratch = mkdtempDisposableSync(join(tmpdir(), "swarm-raw-oklch-"));
   writeFileSync(
-    join(scratch, "biome.json"),
+    join(scratch.path, "biome.json"),
     JSON.stringify({
       root: true,
       plugins: plugins.map((path) => path.replaceAll("\\", "/")),
@@ -37,19 +61,26 @@ try {
       css: { parser: { tailwindDirectives: true } },
     }),
   );
-  cpSync(join(import.meta.dirname, "fixtures"), scratch, { recursive: true });
+  cpSync(join(import.meta.dirname, "fixtures"), scratch.path, { recursive: true });
   const biome = join(root, "node_modules", "@biomejs", "biome", "bin", "biome");
-  const run = spawnSync(process.execPath, [biome, "lint", "--reporter=json", "."], {
-    cwd: scratch,
+  // Biome marks only the json and json-pretty reporters experimental (they may change in patch releases); rdjson carries code.value and a relative location.path.
+  const run = spawnSync(process.execPath, [biome, "lint", "--reporter=rdjson", "."], {
+    cwd: scratch.path,
     encoding: "utf8",
   });
-  const report = JSON.parse(run.stdout) as {
-    diagnostics: { category: string; location: { path: string } }[];
-  };
+  if (run.error !== undefined || run.stdout.trim() === "") {
+    throw new Error(
+      `biome produced no rdjson report (status ${run.status}): ${run.error?.message ?? run.stderr}`,
+    );
+  }
+  const report: unknown = JSON.parse(run.stdout);
+  if (!isRdjsonReport(report)) {
+    throw new Error("biome --reporter=rdjson: expected { diagnostics: [{ code, location.path }] }");
+  }
   const found = new Map<string, number>();
-  for (const { category, location } of report.diagnostics) {
+  for (const { code, location } of report.diagnostics) {
     const file = location.path.replaceAll("\\", "/");
-    if (category !== "plugin") failures.push(`${file}: unexpected ${category} diagnostic`);
+    if (code.value !== "plugin") failures.push(`${file}: unexpected ${code.value} diagnostic`);
     else found.set(file, (found.get(file) ?? 0) + 1);
   }
   for (const [file, count] of Object.entries(EXPECTED)) {
@@ -57,8 +88,6 @@ try {
     if (got !== count)
       failures.push(`${file}: expected ${count} raw literals, the gate found ${got}`);
   }
-} finally {
-  rmSync(scratch, { recursive: true, force: true });
 }
 
 // An exception, as Biome formats it:
@@ -101,6 +130,3 @@ if (failures.length > 0) {
     `raw-OKLCH gate: the fixtures fail as marked; all ${exceptions} known exceptions are still present`,
   );
 }
-console.log(
-  `raw-OKLCH gate: the fixtures fail as marked; all ${exceptions} known exceptions are still present`,
-);
