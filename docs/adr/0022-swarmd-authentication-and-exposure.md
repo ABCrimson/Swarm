@@ -63,9 +63,11 @@ reach the port.
   least every 10 s and reads the answers keeps its HTTP slot. An authenticated WebSocket is pinged
   every 20 s and dropped once 60 s pass with no frame from it (the ping interval plus the 40 s a ping
   may wait behind the batch being written), or once one batch of frames to it takes 40 s to write.
-- **One throttle for pre-authentication refusal logs.** The first refusal a peer can trigger before it
-  authenticates is logged, then at most one line per second for every kind together, each counting the
-  refusals it left out (`suppressed`), so a refused flood cannot grow the log without bound.
+- **A throttle per kind for pre-authentication refusal logs.** The exposure gate's refusals, the
+  `Host`/`Origin` allow-list's, the upgrade's `503`s and the handshake's closes are each logged once,
+  then at most one line per second per kind, each counting the refusals of its kind it left out
+  (`suppressed`), so a refused flood adds at most one line a second and cannot hide a different kind
+  of refusal.
 - **The token appears in the connect URL only in the fragment** (`http://host:port/#t=...`), which is
   never sent to the server or logged by a proxy, and is printed only on a terminal; `swarmd
   connect-url` prints it on demand.

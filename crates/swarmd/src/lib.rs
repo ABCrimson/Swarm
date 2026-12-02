@@ -57,7 +57,7 @@ use swarm_core::protocol::ServerCaps;
 use swarm_core::runtime::Runtime;
 
 use crate::auth::{DaemonToken, HostPolicy, Rejection};
-use crate::exposure::{ExposurePolicy, RefusalLog};
+use crate::exposure::{ExposurePolicy, Refusals};
 use crate::stall::StallWatch;
 
 /// How often a served HTTP connection checks whether its writes have been
@@ -207,8 +207,8 @@ pub struct Shared {
     /// for them after shutdown starts.
     pub(crate) tasks: TaskTracker,
     /// Throttles the warning lines for refusals a peer can trigger before it
-    /// authenticates.
-    pub(crate) refusals: RefusalLog,
+    /// authenticates, one limiter per kind.
+    pub(crate) refusals: Refusals,
 }
 
 impl Deref for AppState {
@@ -240,7 +240,7 @@ impl AppState {
             limits,
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
-            refusals: RefusalLog::default(),
+            refusals: Refusals::default(),
         }))
     }
 
@@ -324,7 +324,7 @@ async fn guard_host(State(state): State<AppState>, request: Request, next: Next)
         .extensions()
         .get::<ConnectInfo<ConnectionAddrs>>()
         .map(|ConnectInfo(addrs)| *addrs);
-    if let Some(refused) = exposure::refusal(state.exposure, addrs, &state.refusals) {
+    if let Some(refused) = exposure::refusal(state.exposure, addrs, &state.refusals.exposure) {
         return closing(refused);
     }
     let headers = request.headers();
@@ -359,7 +359,7 @@ async fn guard_host(State(state): State<AppState>, request: Request, next: Next)
             .check(addrs.and_then(|addrs| addrs.local), host, origin)
     };
     if let Err(rejection) = checked {
-        if let Some(suppressed) = state.refusals.next_line() {
+        if let Some(suppressed) = state.refusals.host_origin.next_line() {
             tracing::warn!(
                 peer = ?addrs.map(|addrs| addrs.remote),
                 host,

@@ -31,8 +31,9 @@
 //! This is not a firewall: it decides what `swarmd` serves, not what can
 //! reach the port.
 //!
-//! `RefusalLog` throttles the warning lines for this gate's refusals and
-//! for every other refusal a peer can trigger before it authenticates.
+//! [`Refusals`] throttles the warning lines for this gate's refusals and
+//! for every other refusal a peer can trigger before it authenticates, one
+//! [`RefusalLog`] per kind.
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -220,16 +221,32 @@ pub(crate) fn refusal(
 /// The least time between two refusal warning lines.
 const REFUSAL_LOG_INTERVAL: Duration = Duration::from_secs(1);
 
-/// One limiter for every warning line a peer can trigger before it
-/// authenticates: this gate's refusals, the `Host`/`Origin` allow-list's,
-/// the `/ws` upgrade's 503s, and a handshake closed for a missing or
-/// invalid `hello` or a wrong token. The log is never rotated while the
-/// daemon runs, so a peer repeating a refused request must not be able to
-/// grow it without bound. The first refusal is always logged; after that at
-/// most one line per [`REFUSAL_LOG_INTERVAL`] is, for all kinds together,
-/// and each logged line carries `suppressed`: how many refusals went
-/// unlogged since the previous line. A flood therefore stays visible, with
-/// its size; the count for its tail is reported on the next refusal line.
+/// The warning-line limiters for the refusals a peer can trigger before it
+/// authenticates, one per kind, so a flood of one kind (say, `Host`
+/// mismatches from a local process) cannot hide the first refusal of
+/// another (a LAN host's wrong token) inside its `suppressed` count. With
+/// four kinds the log grows by at most four lines per
+/// [`REFUSAL_LOG_INTERVAL`].
+#[derive(Debug, Default)]
+pub(crate) struct Refusals {
+    /// This gate's 403s, in the request layer and in the `/ws` upgrade.
+    pub(crate) exposure: RefusalLog,
+    /// The `Host`/`Origin` allow-list's 403s.
+    pub(crate) host_origin: RefusalLog,
+    /// The `/ws` upgrade's 503s.
+    pub(crate) upgrade: RefusalLog,
+    /// A handshake closed for a missing or invalid `hello` or a wrong token.
+    pub(crate) handshake: RefusalLog,
+}
+
+/// The limiter for one kind of refusal in [`Refusals`]. The log is never
+/// rotated while the daemon runs, so a peer repeating a refused request must
+/// not be able to grow it faster than one line per [`REFUSAL_LOG_INTERVAL`]
+/// for each kind. The first refusal is always logged; after that at most one
+/// line per interval is, and each logged line carries `suppressed`: how many
+/// refusals of that kind went unlogged since its previous line. A flood
+/// therefore stays visible, with its size; the count for its tail is
+/// reported on the next refusal line of its kind.
 #[derive(Debug, Default)]
 pub(crate) struct RefusalLog {
     /// When the last line was logged (`None` before the first) and how many
@@ -426,6 +443,21 @@ mod tests {
             Some(0),
             "the count is reported once"
         );
+    }
+
+    /// Each refusal kind has its own throttle, so a flood of one kind does
+    /// not swallow the first refusal of another.
+    #[test]
+    fn test_each_refusal_kind_is_throttled_on_its_own() {
+        let refusals = Refusals::default();
+        let now = Instant::now();
+        assert_eq!(refusals.host_origin.next_line_at(now), Some(0));
+        for _ in 0..100 {
+            assert_eq!(refusals.host_origin.next_line_at(now), None);
+        }
+        for log in [&refusals.exposure, &refusals.upgrade, &refusals.handshake] {
+            assert_eq!(log.next_line_at(now), Some(0));
+        }
     }
 
     #[test]
