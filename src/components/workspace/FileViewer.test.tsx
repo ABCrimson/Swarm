@@ -184,7 +184,7 @@ describe("FileViewer", () => {
       `family ${String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)} zwsp x${String.fromCodePoint(0x200b)}y`,
       `typed ${SPELLED_RLO} and ${BS}n stay as typed`,
       `{ "k${String.fromCodePoint(0xfeff)}": [1, "v${String.fromCodePoint(0x2066)}"] }`,
-    ].flatMap((text) => [
+    ].flatMap((text): [path: string, text: string][] => [
       ["/proj/a.txt", text],
       ["/proj/a.json", text],
     ]),
