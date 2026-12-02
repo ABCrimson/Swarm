@@ -282,11 +282,10 @@ impl Process {
 
 /// [`reap_blocking`] off the async threads, for the spawn-error path in
 /// [`Process::start`] and the handshake/probe paths through
-/// [`Process::finish`], which kill only the child since no tool call has
-/// run yet. The lease is released once the child has been reaped, even if
-/// this future is dropped first. A reap whose task panics is logged with
-/// the child's pid (a session's handshake logs it with the worker id) and
-/// yields no status.
+/// [`Process::finish`]. The lease is released once the child has been
+/// reaped, even if this future is dropped first. A reap whose task panics
+/// is logged with the child's pid (a session's handshake logs it with the
+/// worker id) and yields no status.
 pub(super) async fn reap(leased: LeasedChild) -> Option<ExitStatus> {
     let pid = leased.child.id();
     tokio::task::spawn_blocking(move || reap_blocking(leased))
@@ -296,15 +295,17 @@ pub(super) async fn reap(leased: LeasedChild) -> Option<ExitStatus> {
         .flatten()
 }
 
-/// Kills `child` itself, not its tree, waits for it, and only then
-/// releases its lease. Blocking: call it on the blocking pool. The session
-/// teardown calls it in the task that stopped the tree
-/// ([`crate::worker::proc::stop_tree`]), or tried to.
+/// Kills `child`'s process tree if the child still runs
+/// ([`crate::worker::tree_kill::kill`]), waits for the child, and only then
+/// releases its lease. The session teardown calls it in the task that
+/// stopped the tree ([`crate::worker::proc::stop_tree`]), or tried to: after
+/// a stop that panicked, a Bash tool call's processes under the CLI are
+/// killed here. The tree kill polls the child first and signals nothing
+/// once it has exited, so a reaped pid is never signalled. Blocking (on
+/// Windows it waits for `taskkill`): call it on the blocking pool.
 pub(super) fn reap_blocking(leased: LeasedChild) -> Option<ExitStatus> {
     let LeasedChild { mut child, lease } = leased;
-    // Killing a process that already exited is not an error worth
-    // reporting: the end state is the same.
-    child.kill().ok();
+    crate::worker::tree_kill::kill(&mut child);
     let status = child.wait().ok();
     drop(lease);
     #[cfg(test)]

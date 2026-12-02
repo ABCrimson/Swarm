@@ -1152,6 +1152,32 @@ async fn a_teardown_whose_stop_panics_still_reaps_exits_and_releases_the_lease()
     assert_eq!(adapter.child_leases().held(worker_id), 0);
 }
 
+/// The reap after a stop that panicked kills the CLI's whole tree: the
+/// sleeping process a Bash tool call leaves (the scenario's grandchild)
+/// does not outlive the CLI, which here ignores stdin EOF like a hung one.
+#[tokio::test]
+async fn a_teardown_whose_stop_panics_ends_the_clis_grandchild() {
+    let harness = Harness::new();
+    let adapter = harness.adapter("grandchild_mid_turn.mjs");
+    let spec = harness.spec();
+    let worker_id = spec.worker_id;
+    let session = adapter.spawn(spec).await.expect("spawn");
+    send(session.as_ref(), "run a long command").await;
+    harness.recorder.wait_for("agent_turn_delta", 1).await;
+    let (cli, grandchild) = grandchild_pids(&harness);
+    assert!(crate::test_support::is_running(grandchild));
+    *super::teardown::PANIC_STOP_FOR.lock() = Some(worker_id);
+
+    let exit = session.shutdown().await.expect("shutdown");
+
+    assert!(
+        exit.exit_code.is_some() || exit.signal.is_some(),
+        "the CLI was not reaped: {exit:?}"
+    );
+    crate::test_support::assert_gone(cli, "the CLI").await;
+    crate::test_support::assert_gone(grandchild, "the CLI's grandchild").await;
+}
+
 /// A reap whose task panics is logged with the child's pid (a session's
 /// handshake logs it with the worker id), and yields no status.
 #[tokio::test]

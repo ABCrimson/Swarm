@@ -18,7 +18,8 @@
  *
  * Every message the client writes is appended to the `--record` file as
  * one JSON line, so a test can assert the exact wire traffic. The first
- * entry, `{"fake":"started",...}`, records the child's environment: the
+ * entry, `{"fake":"started",...}`, records the fake's pid and its parent's
+ * (the shim's, when one starts it) and the child's environment: the
  * current-directory exe lookup switch, `CODEX_HOME` and the sorted entries
  * of that directory at startup. The fake also records `{"fake":"stdin-eof"}`
  * when stdin closes.
@@ -152,6 +153,7 @@ const waiters = [];
 record({
   fake: "started",
   pid: process.pid,
+  ppid: process.ppid,
   noCwdExeLookup: process.env.NoDefaultCurrentDirectoryInExePath ?? null,
   codexHome: process.env.CODEX_HOME ?? null,
   codexHomeEntries:

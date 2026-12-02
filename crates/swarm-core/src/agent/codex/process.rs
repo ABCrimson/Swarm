@@ -251,19 +251,21 @@ fn kill_unrun((mut piped, lease): (PipedHandle, ChildLease)) {
     drop(lease);
 }
 
-/// Collects `child`'s exit status, killing the child itself first if it
-/// still runs (only the child: its tree goes through
-/// [`crate::worker::proc::stop_tree`] first). Blocking — run it on the
-/// blocking pool.
+/// Collects `child`'s exit status, first killing its process tree
+/// ([`crate::worker::tree_kill::kill`]) if the child still runs: after a
+/// [`crate::worker::proc::stop_tree`] that panicked, or one whose tree
+/// kill could not run, an app-server behind npm's `codex.cmd` shim would
+/// otherwise outlive the shim. The tree kill polls the child again and
+/// signals nothing once it has exited, so a reaped pid is never signalled.
+/// Blocking (on Windows it waits for `taskkill`) — run it on the blocking
+/// pool.
 pub(super) fn reap(mut child: std::process::Child) -> Option<std::process::ExitStatus> {
     match child.try_wait() {
         Ok(Some(status)) => return Some(status),
         Ok(None) => {}
         Err(error) => tracing::warn!(%error, "codex adapter: polling the child's exit failed"),
     }
-    if let Err(error) = child.kill() {
-        tracing::debug!(%error, "codex adapter: kill failed (the child may have just exited)");
-    }
+    crate::worker::tree_kill::kill(&mut child);
     child
         .wait()
         .inspect_err(|error| tracing::warn!(%error, "codex adapter: reaping the child failed"))

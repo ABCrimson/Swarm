@@ -54,9 +54,9 @@ pub(super) async fn teardown(shared: &Arc<Shared>, stop: Stop) -> ExitSummary {
 /// grace to exit, a busy one is killed before its stdin closes; then
 /// [`reap_blocking`]), synthesizes Condition B's settlement for a turn
 /// that never got its receipt, emits `agent_session_exited`, and
-/// publishes the exit summary. A stop that panics is logged and the child
-/// is still killed and reaped; a reap whose task panics is logged and the
-/// teardown goes on with no exit status.
+/// publishes the exit summary. A stop that panics is logged and the child's
+/// tree is still killed and the child reaped; a reap whose task panics is
+/// logged and the teardown goes on with no exit status.
 async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
     let (in_flight, child) = {
         let mut inner = shared.state.lock();
@@ -81,7 +81,7 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
             // Stop and reap share one blocking task, which the blocking
             // pool's shutdown waits for once it runs, and the lease goes
             // last. A stop that panics is caught, and the reap then kills
-            // the child itself; otherwise it only collects the status.
+            // the process tree itself; otherwise it only collects the status.
             let closing = Arc::clone(&shared);
             #[cfg(test)]
             let worker_id = shared.worker_id;

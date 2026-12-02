@@ -1184,6 +1184,36 @@ async fn a_teardown_whose_stop_panics_still_reaps_exits_closes_and_releases_the_
     assert_eq!(homes.children.held(h.worker_id), 0);
 }
 
+/// The reap after a stop that panicked kills the child's whole tree: a
+/// hung app-server behind its npm shim (here its fixture twin) does not
+/// outlive the shim, which is the child the adapter holds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_teardown_whose_stop_panics_ends_the_app_server_beneath_its_npm_shim() {
+    let h = Harness::through_npm_shim("hung_after_handshake.script", test_timeouts());
+    let session = h.spawn().await;
+    let node = recorded_pid(&h).await;
+    let shim = u32::try_from(
+        h.record()[0]["ppid"]
+            .as_u64()
+            .expect("the fake records its ppid"),
+    )
+    .expect("a pid fits u32");
+    assert!(
+        crate::test_support::is_running(node),
+        "the app-server runs beneath its shim"
+    );
+    *super::teardown::PANIC_STOP_FOR.lock() = Some(h.worker_id);
+
+    let exit = session.shutdown().await.expect("shutdown");
+
+    assert!(
+        exit.exit_code.is_some() || exit.signal.is_some(),
+        "the shim was not reaped: {exit:?}"
+    );
+    crate::test_support::assert_gone(shim, "the shim whose stop panicked").await;
+    crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unknown_trust_tier_never_starts_a_process() {
     let h = Harness::new("handshake.script");

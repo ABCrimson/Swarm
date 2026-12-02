@@ -115,7 +115,8 @@ async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
 /// ([`stop_tree`], then [`reap`]), and — only for a session whose start
 /// was announced — synthesizes the running turn's settlement (Condition B)
 /// and emits `agent_session_exited`. A stop that panics is logged
-/// ([`step_output`]) and the child is still killed and reaped; a reap
+/// ([`step_output`]) and the child's tree is still killed and the child
+/// reaped; a reap
 /// whose task panics is logged and the teardown goes on with no exit
 /// status.
 async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
@@ -147,8 +148,8 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
             // Stop and reap share one blocking task, which the blocking
             // pool's shutdown waits for once it runs, and the lease goes
             // last. A stop that panics is caught, and `reap` then kills the
-            // child itself; otherwise it only collects the status (or kills
-            // the child if the tree kill could not run).
+            // process tree itself; otherwise it only collects the status (or
+            // kills the tree if the stop's tree kill left the child running).
             #[cfg(test)]
             let worker_id = shared.worker_id;
             let joined = tokio::task::spawn_blocking(move || {
