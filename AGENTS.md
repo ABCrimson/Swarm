@@ -109,9 +109,12 @@ silently or misleadingly; know them before you debug anything else.
 - **Vite owns port 1420 (`strictPort`), and local Playwright reuses whatever
   answers there.** `playwright.config.ts` sets `reuseExistingServer` outside
   CI, so a dev server left running from another worktree is silently tested
-  instead of your code. Give a parallel worktree its own port (a throwaway
-  Playwright config with its own `webServer`), or stop the stray server. CI
-  never reuses: it builds and serves `vite preview` on 4173.
+  instead of your code. The `web` projects' local server on 4174 is reused
+  the same way. Give a parallel worktree its own ports (a throwaway
+  Playwright config with its own `webServer` entries that also sets each
+  project's `use.baseURL`, which overrides the top-level one), or stop the
+  stray server. CI never reuses: it builds and serves `vite preview` on 4173
+  (desktop) and 4174 (`--mode web`).
 - **`wsl.exe` re-parses its arguments.** Paths, `$VARS`, quotes and
   parentheses from the Windows side get mangled or expanded twice. From Git
   Bash set `MSYS_NO_PATHCONV=1` and pass `/mnt/c/...` paths, and put the real
@@ -221,7 +224,7 @@ Frontend (all must pass):
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm typecheck          # tsconfig.json, tsconfig.worker.json, tsconfig.node.json, tsconfig.e2e.json, tsconfig.browser.json
+pnpm typecheck          # tsc -b: tsconfig.json, tsconfig.worker.json, tsconfig.node.json, tsconfig.e2e.json, tsconfig.browser.json
 pnpm exec biome ci .
 pnpm test:coverage      # Vitest unit project (jsdom) plus the coverage floor in vitest.config.ts
 pnpm test:browser       # Vitest browser project: *.browser.test.tsx in Chromium and WebKit
@@ -229,7 +232,7 @@ pnpm build              # also: pnpm build:web
 pnpm check:compiler     # also: NAPI_RS_FORCE_WASI=true pnpm check:compiler
 pnpm check:raw-oklch    # the raw-OKLCH Biome plugins still fail their fixtures; no stale exception
 pnpm exec knip --treat-config-hints-as-errors   # dead code / unused deps (knip.jsonc)
-pnpm test:e2e --shuffle # Playwright (chromium; webkit and firefox are opt-in projects)
+pnpm test:e2e --shuffle # Playwright (chromium and web; webkit, web-webkit and firefox are opt-in projects)
 pnpm build:site         # docs site
 ```
 
