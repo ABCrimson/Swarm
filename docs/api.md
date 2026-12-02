@@ -651,12 +651,12 @@ Emits `ship_progress` for the `"staging"` then `"commit"` step, `commit_created`
 | Error kind          | Condition                                                                   |
 |----------------------|------------------------------------------------------------------------------|
 | `workerNotFound` / `noWorktree` | `workerId` is malformed or names no worker, or the worker was spawned without worktree isolation |
-| `primaryCheckout`    | The pre-mutation guard fired: the worker's path is the repository's primary checkout, not a linked worktree |
+| `primaryCheckout`    | The pre-mutation guard fired: the worker's path is the repository's primary checkout, is not the top of a linked worktree, or could not be verified as one (`output` is git's redacted reason); a guard query that runs out of its budget is `timeout` instead |
 | `invalidBranch`      | `HEAD` is detached, so the commit would land on no branch (resolved live, as `git_push` does); refused before anything is staged |
 | `nothingToCommit`    | The index is empty after the deny list and staging (every candidate file was skipped, or there are no changes), or `git commit` itself reports nothing to commit -- **not automatically terminal**, see above |
 | `identityMissing`    | `git commit` failed because `user.name`/`user.email` aren't set (remedy `configureIdentity`) |
 | `hookFailed`         | Any other failed `git commit`: a `pre-commit` or `commit-msg` hook (hooks always run, since `--no-verify` is never constructible) or a signing failure. `output` is git's redacted stderr, else its sanitized stdout |
-| `timeout`            | A git invocation exceeded its budget (`MUTATE_TIMEOUT`, 600 s) |
+| `timeout`            | A git invocation exceeded its budget (`MUTATE_TIMEOUT`, 600 s, for `add`, `restore --staged` and `commit`; `SCAN_TIMEOUT`, 60 s, or `READ_TIMEOUT`, 15 s, for the scans and reads, the guard's included) |
 | `unknown`            | `shipId` is not a UUID, unresolved merge conflicts, a failed unstage of denied paths or `git add` (`output` is git's stderr), a denied path still staged right before the commit (`output` lists the paths, one per line), or any other failure |
 
 **Example:**
@@ -700,7 +700,7 @@ Emits `ship_progress` for the `"push"` step, and -- when `finalStep` is `true` (
 | Error kind       | Condition                                                              | Remedy            |
 |-------------------|--------------------------------------------------------------------------|--------------------|
 | `workerNotFound` / `noWorktree` | `workerId` is malformed or names no worker, or the worker was spawned without worktree isolation | -- |
-| `primaryCheckout` | The pre-mutation guard fired                                              | --                 |
+| `primaryCheckout` | The pre-mutation guard fired: the worker's path is the repository's primary checkout, is not the top of a linked worktree, or could not be verified as one (`output` is git's redacted reason); a guard query that runs out of its budget is `timeout` instead | --                 |
 | `invalidBranch`   | Detached `HEAD`, a protected branch (`main`, `master`, `develop`, `release/*`) or the base branch -- resolved live | -- |
 | `noRemote`        | No `origin` remote configured                                             | --                 |
 | `pushRejected`    | Non-fast-forward rejection -- `origin` has commits the local branch doesn't, with git's stderr as `output` -- or, before git runs, `origin` has more than one push URL or its push URL no longer matches `expectedRemote` | `fetchAndRebase` for a non-fast-forward (`git pull --rebase`, re-preview, ship again -- **never** an automatic force-push); `null` for several push URLs and when origin changed |
