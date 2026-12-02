@@ -160,6 +160,11 @@
     background: var(--color-fg-dim);
   }
 
+  /* The thumb stops short of the box's ends, clear of a rounded corner and of the 2 px inset focus ring's curve there. */
+  ::-webkit-scrollbar-track {
+    margin: 3px;
+  }
+
   /* Without a floor WebKit shrinks the thumb with the content: 3 px at the end of a 1,010-line file, a stray dash too small to grab. */
   ::-webkit-scrollbar-thumb:vertical {
     min-height: 1.5rem;

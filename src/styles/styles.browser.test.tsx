@@ -423,4 +423,11 @@ describe("house scrollbar", () => {
     expect(thumbRun(at, h, (y) => [w - 3, y])).toHaveLength(24);
     expect(thumbRun(at, w, (x) => [x, h - 3])).toHaveLength(24);
   });
+
+  it("stops the fallback thumb 3 px short of the box's edges", async () => {
+    if (CSS.supports("scrollbar-color", "red transparent")) return;
+    const { at, w, h } = await fallbackBars("start");
+    expect(thumbRun(at, h, (y) => [w - 3, y])[0]).toBe(3);
+    expect(thumbRun(at, w, (x) => [x, h - 3])[0]).toBe(3);
+  });
 });
