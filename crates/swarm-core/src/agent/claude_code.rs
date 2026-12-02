@@ -530,6 +530,7 @@ impl ClaudeCodeAdapter {
             resolve_program(&binary, path.as_deref(), cfg!(windows))
         })
         .await
+        .inspect_err(|error| tracing::error!(%error, "claude adapter: the PATH scan task failed"))
         .ok()
         .flatten();
         self.resolved.write().clone_from(&found);

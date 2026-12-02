@@ -83,8 +83,9 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
                 // the tree kill could not run.
                 Ok(leased) => reap(leased).await,
                 Err(error) => {
-                    // The closure never ran, so stdin is still open: an
-                    // idle CLI still gets its EOF.
+                    // The closure may have panicked before it closed stdin,
+                    // or never ran (runtime shutdown): close it here, so an
+                    // idle CLI still gets its EOF. Closing again is a no-op.
                     shared.stdin.close();
                     tracing::error!(worker_id = %shared.worker_id, %error, "claude adapter: the stop task failed");
                     None

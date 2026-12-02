@@ -4,6 +4,9 @@ use std::mem::DropGuard;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::task::JoinError;
+use uuid::Uuid;
+
 use super::process::reap;
 use super::state::{Shared, TurnSlot};
 
@@ -100,10 +103,12 @@ async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
 /// every pending request's reply channel (their callers resolve as
 /// closed) and forgets pending approvals. It then closes stdin, gives the
 /// child `grace` to exit, kills its process tree if it still runs, and
-/// reaps it, all on the blocking pool ([`stop_tree`]), releases the
-/// child's [`crate::agent::child_leases::ChildLease`], and — only for a session whose start
-/// was announced — synthesizes the running turn's settlement (Condition
-/// B) and emits `agent_session_exited`.
+/// reaps it, all on the blocking pool ([`stop_tree`], then [`reap`]),
+/// releases the child's [`crate::agent::child_leases::ChildLease`], and —
+/// only for a session whose start was announced — synthesizes the running
+/// turn's settlement (Condition B) and emits `agent_session_exited`. A stop
+/// or reap whose task panics is logged ([`step_output`]) and the teardown
+/// goes on with no exit status.
 async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
     let (running, child, home_lease, writer, announced) = {
         let mut inner = shared.state.lock();
@@ -125,27 +130,41 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
 
     let status = match child {
         Some(mut child) => {
-            tokio::task::spawn_blocking(move || {
-                // The app-server ends its session at stdin EOF. Through
-                // npm's `codex.cmd` the child is `cmd.exe`, so only the tree
-                // kill reaches the `node` and `codex` beneath it. Closing the
-                // writer's queue ends its thread, which drops stdin; `reap`
-                // then only collects the status (or kills the child itself
-                // if the tree kill could not run).
+            // The app-server ends its session at stdin EOF. Through npm's
+            // `codex.cmd` the child is `cmd.exe`, so only the tree kill
+            // reaches the `node` and `codex` beneath it. Closing the writer's
+            // queue ends its thread, which drops stdin.
+            let stopped = tokio::task::spawn_blocking(move || {
                 stop_tree(
                     &mut child,
                     || drop(writer),
                     ExitSequence::CloseStdinThenWait,
                     grace,
                 );
-                let status = reap(child);
-                // Reaped: the child holds nothing in its home any more.
-                drop(home_lease);
-                status
+                child
             })
-            .await
-            .ok()
-            .flatten()
+            .await;
+            match step_output(shared.worker_id, "stop the process tree", stopped) {
+                // `reap` only collects the status, or kills the child itself
+                // if the tree kill could not run.
+                Some(child) => {
+                    let reaped = tokio::task::spawn_blocking(move || {
+                        let status = reap(child);
+                        // Reaped: the child holds nothing in its home any more.
+                        drop(home_lease);
+                        status
+                    })
+                    .await;
+                    step_output(shared.worker_id, "reap the child", reaped).flatten()
+                }
+                // The stop panicked, or never ran because the runtime is
+                // shutting down: the child was dropped with its task,
+                // unreaped.
+                None => {
+                    drop(home_lease);
+                    None
+                }
+            }
         }
         None => {
             drop(writer);
@@ -194,4 +213,65 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
         settled.closed = true;
     });
     exit
+}
+
+/// The output of teardown `step`'s blocking task, or `None` after logging
+/// why there is none: the step panicked, or the runtime shut down before
+/// it ran. Either way the teardown goes on.
+fn step_output<T>(worker_id: Uuid, step: &'static str, joined: Result<T, JoinError>) -> Option<T> {
+    joined
+        .inspect_err(|error| {
+            tracing::error!(%worker_id, step, %error, "codex adapter: a teardown step failed");
+        })
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use tracing::Level;
+    use tracing_subscriber::fmt::format::FmtSpan;
+    use uuid::Uuid;
+
+    use super::step_output;
+    use crate::test_support::capture_logs;
+
+    #[tokio::test]
+    async fn test_a_panicked_teardown_step_is_logged_with_its_name_and_yields_nothing() {
+        let capture = capture_logs(Level::ERROR, FmtSpan::NONE);
+        let worker_id = Uuid::new_v4();
+        let joined = tokio::task::spawn_blocking(|| -> u8 { panic!("the stop blew up") }).await;
+
+        assert_eq!(
+            step_output(worker_id, "stop the process tree", joined),
+            None
+        );
+
+        let text = capture.text();
+        assert!(text.contains("ERROR"), "logged below ERROR: {text}");
+        assert!(text.contains("a teardown step failed"), "{text}");
+        assert!(
+            text.contains("stop the process tree"),
+            "step not named: {text}"
+        );
+        assert!(
+            text.contains("the stop blew up"),
+            "panic message missing: {text}"
+        );
+        assert!(
+            text.contains(&worker_id.to_string()),
+            "worker id missing: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_a_finished_teardown_step_passes_its_output_through_unlogged() {
+        let capture = capture_logs(Level::ERROR, FmtSpan::NONE);
+        let joined = tokio::task::spawn_blocking(|| 7_u8).await;
+
+        assert_eq!(
+            step_output(Uuid::new_v4(), "reap the child", joined),
+            Some(7)
+        );
+        assert_eq!(capture.text(), "");
+    }
 }
