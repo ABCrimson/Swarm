@@ -182,7 +182,11 @@ export const AgentPermissionRequestPayloadSchema = z.object({
   input: z.unknown(),
   suggestedDecision: PermissionDecisionSchema.nullish(),
   denialSubclass: z.string().nullish(),
-  /** The provider's own human-readable text (the denial message, or the command awaiting approval). */
+  /**
+   * Human-readable text: the provider's denial message (SWARM's own
+   * `Not Supported By The SWARM Host` when SWARM refused the ask), or the
+   * dialog text of a pending request.
+   */
   message: z.string().nullish(),
 });
 export type AgentPermissionRequestPayload = z.infer<typeof AgentPermissionRequestPayloadSchema>;
