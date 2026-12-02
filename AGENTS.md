@@ -156,7 +156,9 @@ silently or misleadingly; know them before you debug anything else.
   falsely as root, and a test that waits for a killed orphan to vanish needs
   the init to reap it. The hosted image's tools (`jq`, `shellcheck`, `gh`,
   Node's `libatomic`, OpenSSL 3) are absent unless the job's bootstrap
-  (`.github/actions/ubuntu-container`) installs them.
+  (`.github/actions/ubuntu-container`) installs them, and 26.10's coreutils
+  are uutils, so GNU-only flags or behaviour can differ (the release leg
+  switches to GNU coreutils for linuxdeploy).
 - **Never kill processes by name pattern, and never write to a live install.**
   Other worktrees and the user's running app share this machine; stop only the
   PIDs you started. Tests use temp data directories, never the app data

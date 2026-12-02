@@ -85,9 +85,10 @@ jobs:
       - name: Docs site
         run: pnpm build:site
 
-  # Dead files, unused dependencies and (as warnings until the polish phase
-  # promotes them) unused exports; knip.jsonc gives a reason for every entry
-  # and ignore. Needs no build, only the installed dependencies.
+  # Dead files, unused dependencies, unused exports and unused types (all
+  # errors; knip.jsonc gives a reason for every entry and ignore, and
+  # --treat-config-hints-as-errors fails a stale one). Needs no build, only the
+  # installed dependencies.
   knip:
     name: Knip
     runs-on: ubuntu-26.04

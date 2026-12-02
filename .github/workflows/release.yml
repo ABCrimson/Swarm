@@ -65,9 +65,10 @@ jobs:
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
           # The deb, the AppImage, the updater bundles and swarmd are built in
-          # ubuntu:26.10. Their glibc floors (one per artifact class) are
-          # measured from the built files by the glibc step below, and a
-          # distribution must meet them to run the artifacts. GitHub-hosted
+          # ubuntu:26.10. Floors: swarmd and the desktop binary glibc 2.34; the
+          # AppImage 2.44, set by the 26.10 libraries it bundles, so it needs
+          # Ubuntu 26.10 or newer (the glibc step below measures all three
+          # from the built files and fails on any difference). GitHub-hosted
           # runner images stop at Ubuntu 26.04, so `platform` stays that VM and
           # `container` brings the userland. Pinned by digest (the multi-arch
           # index of ubuntu:26.10 as of 2026-11-23); the other Linux jobs alias
@@ -172,8 +173,7 @@ jobs:
         env:
           SWARMD_GLIBC_FLOOR: "2.34"
           DESKTOP_GLIBC_FLOOR: "2.34"
-          # Unset: reported, not checked, until rehearsal 2 measures it.
-          APPIMAGE_GLIBC_FLOOR: ""
+          APPIMAGE_GLIBC_FLOOR: "2.44"
         run: bash .github/scripts/glibc-floor.sh
 
       - name: Stage swarmd

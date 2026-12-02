@@ -322,7 +322,7 @@ docs(api): document the ship_context causal record
      cargo tree --locked -p "$crate" -e normal --prefix none --format "{p}" | grep -E "^tauri"
    done
 
-   # Workflow files (ci.yml `workflows` job: actionlint, the manifest-verifier test, the install-retry test (stand-in commands; needs util-linux's setsid and perl, takes about 45 s), then zizmor); only needed when you touch .github/
+   # Workflow files (ci.yml `workflows` job: actionlint, the manifest-verifier test, the install-retry test (stand-in commands; needs util-linux's setsid and perl), then zizmor); only needed when you touch .github/
    actionlint
    bash .github/scripts/verify-updater-manifest.test.sh
    bash .github/scripts/install-with-retry.test.sh
