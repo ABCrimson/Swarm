@@ -308,6 +308,22 @@ describe("approval argument fade", () => {
   });
 });
 
+describe("command palette list", () => {
+  it("draws only the app's bottom mask, not modern-cmdk's fading-edge blocks", () => {
+    const palette = probe("div", "swarm-cmdk");
+    palette.textContent = "";
+    const list = document.createElement("div");
+    list.setAttribute("data-command-list", "");
+    list.textContent = "Go To Workspace";
+    palette.append(list);
+    // The library's sticky 16 px blocks lightened the list above the mask
+    // (a band with a hard lower edge) and pushed the first heading down.
+    expect(getComputedStyle(list, "::before").content).toBe("none");
+    expect(getComputedStyle(list, "::after").content).toBe("none");
+    expect(getComputedStyle(list).maskImage).toContain("linear-gradient");
+  });
+});
+
 describe("house scrollbar", () => {
   /** Every style rule in the loaded sheets, layer and media blocks included. */
   function styleRules(): CSSStyleRule[] {

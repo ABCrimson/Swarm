@@ -336,6 +336,15 @@
     mask-image: linear-gradient(to bottom, oklch(0 0 0) calc(100% - 24px), transparent);
   }
 
+  /* The mask above is the list's one fade. modern-cmdk's sticky fading-edge
+     blocks lightened the list (currentColor at 0.08) up to a hard edge just
+     above the mask, and the top one left 16 px of blank space over the first
+     group heading. */
+  .swarm-cmdk [data-command-list]::before,
+  .swarm-cmdk [data-command-list]::after {
+    content: none;
+  }
+
   /* modern-cmdk's layered sheet uppercases group headings; its `command.*`
      layers are declared before Tailwind's (main.tsx imports it first), so
      this `components`-layer rule wins and the heading stays mixed case. */
