@@ -64,10 +64,10 @@ reach the port.
   every 20 s and dropped once 60 s pass with no frame from it (the ping interval plus the 40 s a ping
   may wait behind the batch being written), or once one batch of frames to it takes 40 s to write.
 - **A throttle per kind for pre-authentication refusal logs.** The exposure gate's refusals, the
-  `Host`/`Origin` allow-list's, the upgrade's `503`s and the handshake's closes are each logged once,
-  then at most one line per second per kind, each counting the refusals of its kind it left out
-  (`suppressed`), so a refused flood adds at most one line a second and cannot hide a different kind
-  of refusal.
+  `Host`/`Origin` allow-list's, the upgrade's `503`s, the handshake's closes for a bad `hello` or at
+  its deadline, and its closes for a wrong or missing token are each logged once, then at most one
+  line per second per kind, each counting the refusals of its kind it left out (`suppressed`), so a
+  refused flood adds at most one line a second and cannot hide a different kind of refusal.
 - **The token appears in the connect URL only in the fragment** (`http://host:port/#t=...`), which is
   never sent to the server or logged by a proxy, and is printed only on a terminal; `swarmd
   connect-url` prints it on demand.

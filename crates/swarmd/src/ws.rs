@@ -325,7 +325,7 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
             .as_deref()
             .is_some_and(|token| state.token.matches(token));
     if !authenticated {
-        if let Some(suppressed) = state.refusals.handshake.next_line() {
+        if let Some(suppressed) = state.refusals.token.next_line() {
             tracing::warn!(%peer, suppressed, "WebSocket closed: invalid or missing token");
         }
         close_now(&mut sink, CLOSE_UNAUTHORIZED, "Unauthorized.").await;

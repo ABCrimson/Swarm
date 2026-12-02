@@ -224,9 +224,10 @@ const REFUSAL_LOG_INTERVAL: Duration = Duration::from_secs(1);
 /// The warning-line limiters for the refusals a peer can trigger before it
 /// authenticates, one per kind, so a flood of one kind (say, `Host`
 /// mismatches from a local process) cannot hide the first refusal of
-/// another (a LAN host's wrong token) inside its `suppressed` count. With
-/// four kinds the log grows by at most four lines per
-/// [`REFUSAL_LOG_INTERVAL`].
+/// another (a LAN host's wrong token) inside its `suppressed` count; a
+/// wrong token has a kind of its own, so not even a local loop of bad
+/// `hello`s, which needs no token, can hide one. With five kinds the log
+/// grows by at most five lines per [`REFUSAL_LOG_INTERVAL`].
 #[derive(Debug, Default)]
 pub(crate) struct Refusals {
     /// This gate's 403s, in the request layer and in the `/ws` upgrade.
@@ -235,8 +236,11 @@ pub(crate) struct Refusals {
     pub(crate) host_origin: RefusalLog,
     /// The `/ws` upgrade's 503s.
     pub(crate) upgrade: RefusalLog,
-    /// A handshake closed for a missing or invalid `hello` or a wrong token.
+    /// A handshake closed for a missing or invalid `hello` or at the
+    /// handshake deadline.
     pub(crate) handshake: RefusalLog,
+    /// A handshake closed for a missing or wrong token.
+    pub(crate) token: RefusalLog,
 }
 
 /// The limiter for one kind of refusal in [`Refusals`]. The log is never
@@ -455,7 +459,12 @@ mod tests {
         for _ in 0..100 {
             assert_eq!(refusals.host_origin.next_line_at(now), None);
         }
-        for log in [&refusals.exposure, &refusals.upgrade, &refusals.handshake] {
+        for log in [
+            &refusals.exposure,
+            &refusals.upgrade,
+            &refusals.handshake,
+            &refusals.token,
+        ] {
             assert_eq!(log.next_line_at(now), Some(0));
         }
     }
