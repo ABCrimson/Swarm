@@ -159,16 +159,16 @@ function TextView({
         aria-label={`Contents Of ${escapeForDisplay(name)}`}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1).
         tabIndex={0}
-        className="scroll-area flex flex-1 overflow-auto py-3 font-mono text-md leading-relaxed focus-visible:outline-none"
+        className="scroll-area flex flex-1 overflow-auto font-mono text-md leading-relaxed focus-visible:outline-none"
       >
         <pre
           aria-hidden="true"
-          className="sticky left-0 min-h-full shrink-0 self-start select-none bg-surface-0 pr-4 pl-4 text-right text-fg-dim min-w-(--gutter-width)"
+          className="sticky left-0 min-h-full shrink-0 self-start select-none border-r border-border bg-surface-0 py-3 pr-3 pl-4 text-right text-fg-dim min-w-(--gutter-width)"
           style={{ "--gutter-width": `${String(lineCount).length + 2}ch` }}
         >
           {gutter}
         </pre>
-        <pre className="pr-4 text-fg">
+        <pre className="py-3 pr-4 pl-3 text-fg">
           {faithful
             ? tokens.map((token, i) =>
                 token.type === "whitespace" ? (
