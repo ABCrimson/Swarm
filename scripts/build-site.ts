@@ -327,14 +327,73 @@ function metaDescription(text: string): string {
   return `${sentence.slice(0, sentence.lastIndexOf(" ", 199))}…`;
 }
 
-const compareVersions = (a: string, b: string): number => {
-  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+/** A SemVer 2.0.0 version: x.y.z, an optional `-pre.release` and optional `+build` metadata. */
+const SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
+
+/**
+ * Orders two versions by SemVer 2.0.0 precedence, returning -1, 0 or 1: x, y
+ * and z numerically; then a pre-release (`x.y.z-rc.1`) before its plain
+ * x.y.z; then the pre-release identifiers left to right, a numeric one
+ * numerically and before any alphanumeric one, alphanumeric ones in ASCII
+ * order, and a shorter run of equal identifiers first. Build metadata is
+ * ignored. Fails on a string that is not a version.
+ */
+function compareVersions(a: string, b: string): number {
+  const parse = (version: string): [number[], string[]] => {
+    const match = SEMVER.exec(version);
+    if (!match) throw new Error(`not a SemVer 2.0.0 version: ${JSON.stringify(version)}`);
+    const [, x = "", y = "", z = "", pre] = match;
+    return [[Number(x), Number(y), Number(z)], pre === undefined ? [] : pre.split(".")];
+  };
+  const [aCore, aPre] = parse(a);
+  const [bCore, bPre] = parse(b);
   for (let i = 0; i < 3; i++) {
-    const d = (x?.[i] ?? 0) - (y?.[i] ?? 0);
+    const d = (aCore[i] ?? 0) - (bCore[i] ?? 0);
     if (d !== 0) return Math.sign(d);
   }
-  return 0;
-};
+  // Without a pre-release a version ranks above any of its pre-releases.
+  if (aPre.length === 0 || bPre.length === 0) return Math.sign(bPre.length - aPre.length);
+  for (let i = 0; i < Math.min(aPre.length, bPre.length); i++) {
+    const p = aPre[i] ?? "";
+    const q = bPre[i] ?? "";
+    if (p === q) continue;
+    const pNumeric = /^\d+$/.test(p);
+    const qNumeric = /^\d+$/.test(q);
+    if (pNumeric && qNumeric) return Math.sign(Number(p) - Number(q));
+    if (pNumeric !== qNumeric) return pNumeric ? -1 : 1;
+    return p < q ? -1 : 1;
+  }
+  return Math.sign(aPre.length - bPre.length);
+}
+
+// Self-check, on every build: each version ranks strictly below every later
+// one (the SemVer 2.0.0 §11 example plus a release line), and build metadata
+// changes nothing.
+const VERSION_ORDER = [
+  "0.9.0",
+  "0.10.0",
+  "1.0.0-alpha",
+  "1.0.0-alpha.1",
+  "1.0.0-alpha.beta",
+  "1.0.0-beta",
+  "1.0.0-beta.2",
+  "1.0.0-beta.11",
+  "1.0.0-rc.1",
+  "1.0.0",
+  "1.0.1-rc.1",
+  "1.0.1",
+];
+for (const [i, lower] of VERSION_ORDER.entries()) {
+  for (const higher of VERSION_ORDER.slice(i + 1)) {
+    if (compareVersions(lower, higher) !== -1 || compareVersions(higher, lower) !== 1) {
+      throw new Error(`compareVersions: ${lower} must rank below ${higher}`);
+    }
+  }
+  if (compareVersions(lower, `${lower}+build.7`) !== 0) {
+    throw new Error(`compareVersions: ${lower} and ${lower}+build.7 must rank equal`);
+  }
+}
 
 interface Heading {
   depth: 2 | 3;
@@ -638,8 +697,11 @@ function latestRelease(index: string, file: string): string {
         `${file}: proposed version ${nextVersion} is not newer than the release ${version}`,
       );
     }
-    // Any release heading counts, with or without a leading v or a date.
-    const released = [...changelog.matchAll(/^## \[?v?(\d+\.\d+\.\d+)\b/gm)].map((m) => m[1]);
+    // Any release heading counts, with or without a leading v or a date; a
+    // pre-release heading (`## [0.16.0-rc.1]`) does not release its x.y.z.
+    const released = [...changelog.matchAll(/^## \[?v?(\d+\.\d+\.\d+)(?![-+.\w])/gm)].map(
+      (m) => m[1],
+    );
     if (released.includes(nextVersion)) {
       throw new Error(
         `${file}: the hero says ${nextVersion} is unreleased work, but CHANGELOG.md already releases it`,
