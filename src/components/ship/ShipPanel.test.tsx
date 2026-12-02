@@ -225,14 +225,15 @@ describe("ShipPanel", () => {
 
   // Hook output and git stderr reach the message: a bidi control or an ANSI
   // escape shows as a visible escape, never raw, and each line of the output
-  // keeps its own line.
-  it("shows a hook failure's message escaped, line by line", async () => {
+  // keeps its own line, in monospace so its columns line up.
+  it("shows the backend's sentence in body type and the hook output escaped, line by line, as a code block", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight.mockResolvedValue(makePreflight());
     mockGitStageCommit.mockRejectedValue(
       new ShipCommandError({
         kind: "hookFailed",
-        message: "pre-commit: \u001B[31mok\u202E\u2066 C:\\repo\u2069\u200B\nline 2\uFEFF",
+        message:
+          "Commit Was Rejected: pre-commit: \u001B[31mok\u202E\u2066 C:\\repo\u2069\u200B\nline 2\uFEFF",
         remedy: null,
       }),
     );
@@ -241,16 +242,39 @@ describe("ShipPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Commit Only" }));
 
     const alert = await screen.findByRole("alert");
-    const message = within(alert).getByText(/^pre-commit:/);
-    expect(message.textContent).toBe(
+    expect(within(alert).getByText("Commit Was Rejected:")).toHaveClass("wrap-anywhere");
+    const output = within(alert).getByRole("region", { name: "Git Output" });
+    expect(output.textContent).toBe(
       `${String.raw`pre-commit: \u001B[31mok\u202E\u2066 C:\\repo\u2069\u200B`}\n${String.raw`line 2\uFEFF`}`,
     );
-    expect(message).toHaveClass("whitespace-pre-wrap");
+    expect(output.querySelector("pre")).toHaveClass("font-mono", "whitespace-pre");
+    expect(output).toHaveClass("overflow-auto");
+  });
+
+  it("shows a message with no output in body type alone", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockRejectedValue(
+      new ShipCommandError({
+        kind: "nothingToCommit",
+        message: "Nothing To Commit — The Working Tree Matches HEAD.",
+        remedy: null,
+      }),
+    );
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(
+      within(alert).getByText("Nothing To Commit — The Working Tree Matches HEAD."),
+    ).toBeInTheDocument();
+    expect(within(alert).queryByRole("region", { name: "Git Output" })).not.toBeInTheDocument();
   });
 
   // A hook that prints thousands of short lines must not push the heading and
-  // Refresh Preflight thousands of rows apart: the message scrolls on its own.
-  it("bounds a long message's height and lets the keyboard scroll it", async () => {
+  // Refresh Preflight thousands of rows apart: the output scrolls on its own.
+  it("bounds a long output's height and lets the keyboard scroll it", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight.mockResolvedValue(makePreflight());
     mockGitStageCommit.mockRejectedValue(
@@ -265,9 +289,9 @@ describe("ShipPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Commit Only" }));
 
     const alert = await screen.findByRole("alert");
-    const message = within(alert).getByRole("region", { name: "Error Message" });
-    expect(message).toHaveClass("max-h-60", "overflow-y-auto", "-outline-offset-2");
-    expect(message).toHaveAttribute("tabindex", "0");
+    const output = within(alert).getByRole("region", { name: "Git Output" });
+    expect(output).toHaveClass("max-h-60", "overflow-auto", "-outline-offset-2");
+    expect(output).toHaveAttribute("tabindex", "0");
   });
 
   it("keeps a CRLF line ending of git's stderr as one line break", async () => {
@@ -281,7 +305,11 @@ describe("ShipPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Commit Only" }));
 
     const alert = await screen.findByRole("alert");
-    expect(within(alert).getByText(/^one/).textContent).toBe(`one\n${String.raw`two\rthree`}`);
+    // No `: ` in the first line: all of it is the lead, the rest is output.
+    expect(within(alert).getByText("one")).toBeInTheDocument();
+    expect(within(alert).getByRole("region", { name: "Git Output" }).textContent).toBe(
+      String.raw`two\rthree`,
+    );
   });
 
   it("offers Retry Preflight when preflight itself failed", async () => {
