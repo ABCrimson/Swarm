@@ -528,6 +528,8 @@ impl WorkerRegistry {
         // cannot take the shard's write lock until the record has landed,
         // and clears it afterwards.
         let worker = self.workers.get(id).ok_or_else(|| not_found(id))?;
+        #[cfg(test)]
+        tests::before_push_insert();
         self.pushes.insert(*id, record);
         drop(worker);
         Ok(())
@@ -553,6 +555,9 @@ fn not_found(id: &WorkerId) -> AppError {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::cell::Cell;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     use super::*;
 
@@ -809,38 +814,63 @@ mod tests {
         assert_eq!(reg.push_record(&id), None);
     }
 
-    #[test]
-    fn test_record_push_racing_remove_worker_leaves_no_record() {
-        let reg = WorkerRegistry::new();
-        for _ in 0..1000 {
-            let id = reg.register(make_handle("racer")).unwrap();
-            let barrier = std::sync::Barrier::new(2);
-            std::thread::scope(|scope| {
-                scope.spawn(|| {
-                    barrier.wait();
-                    // Either outcome is fine: pushed before the kill, or
-                    // not found after it.
-                    let _ = reg.record_push(
-                        &id,
-                        PushRecord {
-                            sha: "s".to_owned(),
-                            remote: "origin".to_owned(),
-                            remote_ref: "refs/heads/x".to_owned(),
-                            pushed_ref: "origin/x".to_owned(),
-                        },
-                    );
-                });
-                scope.spawn(|| {
-                    barrier.wait();
-                    reg.remove_worker(&id).unwrap();
-                });
-            });
-            assert_eq!(
-                reg.push_record(&id),
-                None,
-                "a killed worker kept its push record"
-            );
+    thread_local! {
+        /// Run once by the next [`WorkerRegistry::record_push`] on this
+        /// thread, after it found the worker and before it inserts.
+        static BEFORE_PUSH_INSERT: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    }
+
+    /// `record_push`'s test-only seam between its check and its insert.
+    pub(super) fn before_push_insert() {
+        if let Some(hook) = BEFORE_PUSH_INSERT.take() {
+            hook();
         }
+    }
+
+    /// A kill that starts after `record_push` found the worker, and before
+    /// the record lands, waits for the insert and clears it: the check and
+    /// the insert act as one step against `remove_worker`. The seam starts
+    /// the kill at exactly that point. A kill that finishes inside it (the
+    /// check no longer fences the insert, or `remove_worker` clears the
+    /// record before it removes the worker) leaves the record behind.
+    #[test]
+    fn test_a_kill_between_record_pushs_check_and_insert_leaves_no_record() {
+        let reg = WorkerRegistry::new();
+        let id = reg.register(make_handle("racer")).unwrap();
+        let (start_tx, start_rx) = mpsc::channel::<()>();
+        let (killed_tx, killed_rx) = mpsc::channel::<()>();
+        let kill = std::thread::spawn({
+            let reg = reg.clone();
+            move || {
+                start_rx.recv().expect("the seam starts the kill");
+                reg.remove_worker(&id).expect("the worker is registered");
+                let _ = killed_tx.send(());
+            }
+        });
+        BEFORE_PUSH_INSERT.set(Some(Box::new(move || {
+            start_tx.send(()).expect("the kill thread waits");
+            // A fenced kill cannot finish until the insert has landed, so
+            // this wait runs out; an unfenced one finishes well inside it.
+            let _ = killed_rx.recv_timeout(Duration::from_millis(500));
+        })));
+
+        reg.record_push(
+            &id,
+            PushRecord {
+                sha: "s".to_owned(),
+                remote: "origin".to_owned(),
+                remote_ref: "refs/heads/x".to_owned(),
+                pushed_ref: "origin/x".to_owned(),
+            },
+        )
+        .expect("the worker was there when the push was recorded");
+        kill.join().expect("the kill thread ends");
+
+        assert_eq!(
+            reg.push_record(&id),
+            None,
+            "a killed worker kept its push record"
+        );
         assert!(reg.pushes.is_empty());
     }
 
