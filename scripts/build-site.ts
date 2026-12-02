@@ -7,8 +7,9 @@
 // published URLs (./architecture.html, ./api.html, ...) stay stable. Each page
 // gets a contents list built from its h2/h3 headings, a permalink per h2/h3,
 // previous/next links in the nav's order and an edit link.
-// site/index.html is copied with the latest release filled in (package.json's
-// version, dated from its CHANGELOG.md heading), alongside the shared assets.
+// site/index.html is copied with the latest release (package.json's version,
+// dated from its CHANGELOG.md heading) and the head metadata of metaTags
+// filled in, alongside the shared assets.
 // dist-site/404.html is the template shell, listed in no nav and without the
 // footer that holds the pager and the edit link, marked noindex, with every
 // local href and src rewritten to root-absolute
@@ -87,7 +88,8 @@ const META = "<!-- META -->";
  * and Open Graph URLs, the social card, the tint of the browser chrome (the
  * `--bg` branches in site.css) and the iOS icon. `url` is null for the 404
  * page, which names no canonical address of its own. Both values arrive
- * escaped. site/index.html carries the same tags as literals.
+ * escaped. site/index.html gets the same tags through its own META
+ * placeholder, from its `<meta name="description">`.
  */
 function metaTags(title: string, description: string, url: string | null): string {
   return [
@@ -922,10 +924,22 @@ if (indexBroken.length > 0) {
 checkDocCards(index, titles, "site/index.html");
 const changelog = read(join(root, "CHANGELOG.md"));
 checkReleaseClaims(index, changelog, "site/index.html");
-const indexHtml = fillOnce(
+const indexDescription = index.match(/<meta name="description" content="([^"]*)">/)?.[1];
+if (indexDescription === undefined) {
+  throw new Error('site/index.html: no <meta name="description">');
+}
+// The description is already escaped, as metaTags expects; og:title is the
+// bare site name, without the " · SWARM Orchestrator" a docs page appends.
+let indexHtml = fillOnce(
   index,
   LATEST_RELEASE,
   latestRelease(index, changelog, "site/index.html"),
+  "site/index.html",
+);
+indexHtml = fillOnce(
+  indexHtml,
+  META,
+  metaTags("SWARM Orchestrator", indexDescription, SITE_URL),
   "site/index.html",
 );
 checkCsp(indexHtml, "site/index.html");
