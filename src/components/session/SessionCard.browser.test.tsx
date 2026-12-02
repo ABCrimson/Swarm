@@ -5,9 +5,9 @@
 // already covers the generic popover contract; this one proves the menu's
 // own: first-item focus on open, the roving keys, Tab closing it, Escape
 // returning focus to the trigger, and the right-click path through
-// `showPopover({ source })` (open only where contextmenu fires on the
-// release; where it fires on the press, a separate case pins the defect
-// named in the note on that case).
+// `showPopover({ source })` (open where a right-button press does not
+// light-dismiss an open popover; where it does, a separate case pins the
+// defect named in the note on that case).
 //
 // No layout assertions: the anchored placement is Tailwind utilities, and the
 // browser project loads no CSS plugins, so they would be inert here.
@@ -77,10 +77,31 @@ afterEach(() => {
 
 /**
  * Whether this engine fires `contextmenu` on the press of a right-click
- * (WebKit on every platform, every engine off Windows) rather than on its
- * release (Chromium on Windows). The first right-click case pins it.
+ * rather than on its release. Measured on 2026-12-02 under Playwright: on
+ * the press in WebKit on Windows and Linux and in Chromium on Linux, on the
+ * release in Chromium on Windows. macOS is unmeasured; the predicate assumes
+ * the press there. The first right-click case pins it.
  */
 const CONTEXTMENU_ON_PRESS = server.browser === "webkit" || server.platform !== "win32";
+
+/**
+ * Whether a right-button press outside an open `popover="auto"`
+ * light-dismisses it. Measured on 2026-12-02 under Playwright: WebKit on
+ * Windows and Linux closes it during the press, after `contextmenu` and
+ * before `pointerup`; Chromium on Windows and Linux closes it on neither the
+ * press nor the release of a right or middle button, only on a primary
+ * click. macOS is unmeasured. The second right-click case pins it.
+ */
+const RIGHT_PRESS_LIGHT_DISMISSES = server.browser === "webkit";
+
+/**
+ * Where the card's right-click menu flashes and closes (the open defect):
+ * `contextmenu` arrives on the press, the card opens the menu from it, and
+ * the same press then light-dismisses the menu. WebKit takes this branch;
+ * Chromium does not (it keeps the menu open whether it opened on the press,
+ * on Linux, or on the release, on Windows).
+ */
+const RIGHT_CLICK_MENU_FLASHES = CONTEXTMENU_ON_PRESS && RIGHT_PRESS_LIGHT_DISMISSES;
 
 const trigger = () => page.getByRole("button", { name: 'Actions For Session "Test Session"' });
 /** The menu, open or not: a closed popover is outside the accessibility tree. */
@@ -167,14 +188,53 @@ describe("SessionCard actions menu (real browser)", () => {
     expect(buttonsAtContextMenu).toEqual([CONTEXTMENU_ON_PRESS ? 2 : 0]);
   });
 
-  // Product defect (open): where contextmenu arrives on the press (WebKit,
-  // and Chromium off Windows: WKWebView, WebKitGTK, the Linux CI runner),
-  // `onContextMenu` calls showPopover() with the button still down, and the
-  // release outside the menu then light-dismisses it, so the menu flashes
-  // and closes. GraphContextMenu defers its open past that release
-  // (`openOnRelease`); SessionCard does not. Drop `fails`, and the signature
-  // case after this one, once it does.
-  (CONTEXTMENU_ON_PRESS ? it.fails : it)(
+  // A scratch popover, no product component: the light-dismiss rule the
+  // right-click cases below depend on, as this engine applies it.
+  it(`${RIGHT_PRESS_LIGHT_DISMISSES ? "light-dismisses an open popover on the press" : "keeps an open popover open through the press and release"} of a right-click outside it here`, async () => {
+    const popover = document.createElement("div");
+    popover.popover = "auto";
+    popover.textContent = "Scratch Popover";
+    const outside = document.createElement("div");
+    outside.textContent = "Outside";
+    outside.style.cssText = "position: fixed; left: 0; top: 0; inline-size: 40px; block-size: 40px";
+    document.body.append(popover, outside);
+    onTestFinished(() => {
+      popover.remove();
+      outside.remove();
+    });
+    popover.showPopover();
+    const sequence: string[] = [];
+    const listening = new AbortController();
+    onTestFinished(() => listening.abort());
+    const { signal } = listening;
+    popover.addEventListener(
+      "beforetoggle",
+      (event) => {
+        if (event instanceof ToggleEvent) sequence.push(event.newState);
+      },
+      { signal },
+    );
+    document.addEventListener("pointerup", () => sequence.push("pointerup"), {
+      capture: true,
+      signal,
+    });
+    outside.addEventListener("contextmenu", (event) => event.preventDefault(), { signal });
+
+    await userEvent.click(page.getByText("Outside"), { button: "right" });
+
+    expect(sequence).toEqual(RIGHT_PRESS_LIGHT_DISMISSES ? ["closed", "pointerup"] : ["pointerup"]);
+    expect(popover.matches(":popover-open")).toBe(!RIGHT_PRESS_LIGHT_DISMISSES);
+  });
+
+  // Product defect (open), measured on 2026-12-02: in WebKit on Windows and
+  // Linux (the engine of WKWebView and WebKitGTK), contextmenu arrives on
+  // the press, `onContextMenu` calls showPopover(), and the same press then
+  // light-dismisses the menu before the button is released, so it flashes
+  // and closes. Chromium on Windows and Linux keeps it open, so there this
+  // is a plain passing case; macOS is unmeasured. GraphContextMenu opens
+  // its menu in a task after `pointerup` (`openOnRelease`); SessionCard does
+  // not. Drop `fails`, and the signature case after this one, once it does.
+  (RIGHT_CLICK_MENU_FLASHES ? it.fails : it)(
     "opens the same menu on a right-click on the card, focusing its first item",
     async () => {
       mount();
@@ -192,27 +252,38 @@ describe("SessionCard actions menu (real browser)", () => {
 
   // `it.fails` above passes on any failure, so where it applies it cannot
   // tell the defect from a right-click that never reaches showPopover().
-  // This pins the defect's own signature: the menu opens, then the release
-  // closes it. It fails if the handler is lost, and when the defect is fixed.
-  // `beforetoggle` fires synchronously on each change; queued `toggle`
-  // events coalesce, so an open and a close before the task runs would
-  // arrive as one.
-  it.runIf(CONTEXTMENU_ON_PRESS)(
-    "opens the menu on the press of a right-click on the card and closes it on the release (the open defect)",
+  // This pins the defect's own signature: the menu opens, then closes before
+  // `pointerup`. It fails if the handler is lost, and when the defect is
+  // fixed. `beforetoggle` fires synchronously on each change; queued
+  // `toggle` events coalesce, so an open and a close before the task runs
+  // would arrive as one.
+  it.runIf(RIGHT_CLICK_MENU_FLASHES)(
+    "opens the menu on the press of a right-click on the card and light-dismisses it in the same press (the open defect)",
     async () => {
       mount();
-      const states: string[] = [];
+      const sequence: string[] = [];
+      const listening = new AbortController();
+      onTestFinished(() => listening.abort());
+      const { signal } = listening;
       menu()
         .element()
-        .addEventListener("beforetoggle", (event) => {
-          if (event instanceof ToggleEvent) states.push(event.newState);
-        });
+        .addEventListener(
+          "beforetoggle",
+          (event) => {
+            if (event instanceof ToggleEvent) sequence.push(event.newState);
+          },
+          { signal },
+        );
+      document.addEventListener("pointerup", () => sequence.push("pointerup"), {
+        capture: true,
+        signal,
+      });
 
       await userEvent.click(page.getByRole("button", { name: /^Test Session/ }), {
         button: "right",
       });
 
-      await expect.poll(() => states).toEqual(["open", "closed"]);
+      await expect.poll(() => sequence).toEqual(["open", "closed", "pointerup"]);
     },
   );
 });
