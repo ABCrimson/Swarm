@@ -63,6 +63,8 @@ describe("stripAnsi", () => {
     ],
     ["an OSC cut short by the next escape", "\u001b]0;title\u001b[1mbold", "bold"],
     ["an OSC cancelled by CAN", "a\u001b]0;title\u0018b", "ab"],
+    ["an OSC cut short by an 8-bit CSI", "\u001b]0;title\u009b31mred", "red"],
+    ["a DEL inside a CSI", "\u001b[3\u007f1mx", "x"],
     ["8-bit CSI, OSC, DCS and ST", "\u009b1mbold\u009d0;title\u009c \u0090q\u009cend", "bold end"],
     ["a stray ESC before a complete sequence", "\u001b\u001b[31mx", "x"],
     [
@@ -88,10 +90,13 @@ describe("stripAnsi", () => {
 
   it("strips a 1 MB unterminated sequence in linear time", () => {
     const body = "a".repeat(1_000_000);
+    const start = performance.now();
     expect(stripAnsi(`x\u001b]0;${body}`)).toBe("x");
     expect(stripAnsi(`x\u001bP${body}`)).toBe("x");
     expect(stripAnsi(`x\u001b[${"1;".repeat(500_000)}`)).toBe("x");
     expect(stripAnsi(`x${"\u001b]".repeat(500_000)}`)).toBe("x");
     expect(stripAnsi(`${"\u001b[1".repeat(300_000)}\u001b[mx`)).toBe("x");
+    // A linear scan takes milliseconds; a quadratic one takes minutes.
+    expect(performance.now() - start).toBeLessThan(500);
   });
 });
