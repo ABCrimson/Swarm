@@ -98,11 +98,10 @@ impl DaemonToken {
         &self.0
     }
 
-    /// Constant-time equality: never short-circuits on the first mismatched
-    /// byte. The length check up front leaks nothing useful, because the
-    /// token length is fixed and public.
+    /// Constant-time equality (`subtle`): only a length mismatch returns early,
+    /// and the token's length is fixed and public.
     pub fn matches(&self, candidate: &str) -> bool {
-        self.0.len() == candidate.len() && bool::from(self.0.as_bytes().ct_eq(candidate.as_bytes()))
+        self.0.as_bytes().ct_eq(candidate.as_bytes()).into()
     }
 
     /// Reads the token at `<data_dir>/daemon-token` without ever creating
