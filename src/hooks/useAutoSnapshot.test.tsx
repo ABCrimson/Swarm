@@ -1,4 +1,5 @@
 import { configure, renderHook } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAutoSnapshot } from "#hooks/useAutoSnapshot";
 import { connectEventBus, resetEventBus } from "#lib/event-bus";
@@ -105,6 +106,20 @@ describe("useAutoSnapshot", () => {
     );
     vi.advanceTimersByTime(INTERVAL_MS);
     expect(createSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports a failed snapshot in one toast that later failures replace", async () => {
+    const message = 'Saving "k" Would Make swarm-snapshots.json Larger Than 64 MiB.';
+    vi.mocked(createSnapshot).mockRejectedValue(message);
+    useSessionStore.setState({ activeSessionId: SESSION });
+    renderHook(() => useAutoSnapshot());
+
+    await vi.advanceTimersByTimeAsync(INTERVAL_MS * 2);
+
+    expect(toast.error).toHaveBeenCalledTimes(2);
+    expect(toast.error).toHaveBeenLastCalledWith(`Auto-Snapshot Failed: ${message}`, {
+      id: "auto-snapshot-failed",
+    });
   });
 
   it("does nothing without an active session", () => {

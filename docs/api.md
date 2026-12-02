@@ -1567,6 +1567,8 @@ await invoke("send_notification", {
 
 **Errors (string):** `store_set` refuses a key over 256 bytes (`A Store Key Is At Most 256 Bytes.`), a value over 32 MiB of JSON (``The Value Of "<key>" Is Larger Than 32 MiB.``) and a write that would make the file, as written, larger than 64 MiB (``Saving "<key>" Would Make <file> Larger Than 64 MiB.``), and stores nothing then. Every command reports the plugin's message when the file cannot be opened, and `store_save` when it cannot be written. A file that does not parse opens empty.
 
+The 64 MiB bound covers every session's snapshots together (up to 50 per session, kept until the session is deleted). When `store_set` refuses a session's list as too large, `createSnapshot` (`src/lib/snapshots.ts`) retries once with that session's newest 10; when that is refused too, the snapshot is not saved, an automatic one shows an `Auto-Snapshot Failed` toast, and new snapshots stay refused until deleting sessions (and with them their snapshots) brings the file under the bound.
+
 **Example:**
 
 ```typescript
