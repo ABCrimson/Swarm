@@ -204,7 +204,7 @@ describe("deleteSessionAfterConfirm", () => {
     });
 
     it("confirms with window.confirm and deletes when accepted", async () => {
-      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      using confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
       const session = makeSession();
       useSessionStore.getState().addSession(session);
 
@@ -216,7 +216,7 @@ describe("deleteSessionAfterConfirm", () => {
     });
 
     it("keeps the session when window.confirm is declined", async () => {
-      vi.spyOn(window, "confirm").mockReturnValue(false);
+      using _confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
       const session = makeSession();
       useSessionStore.getState().addSession(session);
 
