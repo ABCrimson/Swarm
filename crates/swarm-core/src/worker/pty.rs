@@ -380,16 +380,12 @@ pub fn drain_output(master: &dyn MasterPty, worker_id: Uuid) {
     }
 }
 
-/// `EIO`, the same value on every Unix this crate targets.
-#[cfg(unix)]
-const EIO: i32 = 5;
-
 /// Whether a PTY read error is the ordinary end of the stream rather
 /// than a failure: `EIO` once the slave side is gone (Unix), or a broken
 /// pipe once the pseudoconsole closes (Windows).
 fn is_hangup(e: &io::Error) -> bool {
     #[cfg(unix)]
-    if e.raw_os_error() == Some(EIO) {
+    if e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) {
         return true;
     }
     e.kind() == io::ErrorKind::BrokenPipe
@@ -518,7 +514,9 @@ mod tests {
     fn test_hangup_errors_are_recognized() {
         assert!(is_hangup(&io::Error::from(io::ErrorKind::BrokenPipe)));
         #[cfg(unix)]
-        assert!(is_hangup(&io::Error::from_raw_os_error(EIO)));
+        assert!(is_hangup(&io::Error::from_raw_os_error(
+            rustix::io::Errno::IO.raw_os_error()
+        )));
         assert!(!is_hangup(&io::Error::from(
             io::ErrorKind::PermissionDenied
         )));

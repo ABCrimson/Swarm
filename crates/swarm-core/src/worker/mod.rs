@@ -13,8 +13,9 @@
 //! - [`proc`] — piped-stdio children with NDJSON framing, for
 //!   JSON-protocol provider CLIs (a PTY would corrupt the framing; see
 //!   the module doc), and their stop ([`proc::PipedHandle::stop`])
-//! - `tree_kill` — ending a child and every process it started, std
-//!   only
+//! - `tree_kill` — ending a child and every process it started: a
+//!   process-group signal through `rustix` on Unix (std's group-signal
+//!   APIs are unstable), `taskkill /T /F` on Windows
 
 use uuid::Uuid;
 
