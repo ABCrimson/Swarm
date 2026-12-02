@@ -294,25 +294,22 @@ describe("LogViewer", () => {
   it.for([
     ["a match between the runs", "needle"],
     ["a match on the first run", `${BS}u0001`],
-  ] as const)(
-    "marks at most MAX_MARKED_RUNS runs in a row cut by %s",
-    async ([, query]) => {
-      const user = userEvent.setup();
-      const SOH = String.fromCodePoint(0x01);
-      add(`${SOH.repeat(3000)}needle${SOH.repeat(3000)}`);
-      render(<LogViewer />);
-      const message = logRegion().querySelector(".log-row__message");
-      expect(message?.querySelectorAll("[data-escape]")).toHaveLength(MAX_MARKED_RUNS);
+  ] as const)("marks at most MAX_MARKED_RUNS runs in a row cut by %s", async ([, query]) => {
+    const user = userEvent.setup();
+    const SOH = String.fromCodePoint(0x01);
+    add(`${SOH.repeat(3000)}needle${SOH.repeat(3000)}`);
+    render(<LogViewer />);
+    const message = logRegion().querySelector(".log-row__message");
+    expect(message?.querySelectorAll("[data-escape]")).toHaveLength(MAX_MARKED_RUNS);
 
-      await user.type(screen.getByRole("searchbox", { name: "Search Log Messages" }), query);
+    await user.type(screen.getByRole("searchbox", { name: "Search Log Messages" }), query);
 
-      expect(message?.querySelector("mark")).not.toBeNull();
-      expect(message?.querySelectorAll("[data-escape]")).toHaveLength(MAX_MARKED_RUNS);
-      expect(message?.textContent).toBe(
-        `${`${BS}u0001`.repeat(3000)}needle${`${BS}u0001`.repeat(3000)}`,
-      );
-    },
-  );
+    expect(message?.querySelector("mark")).not.toBeNull();
+    expect(message?.querySelectorAll("[data-escape]")).toHaveLength(MAX_MARKED_RUNS);
+    expect(message?.textContent).toBe(
+      `${`${BS}u0001`.repeat(3000)}needle${`${BS}u0001`.repeat(3000)}`,
+    );
+  });
 
   it("distinguishes an empty log from an over-filtered one", async () => {
     const user = userEvent.setup();
