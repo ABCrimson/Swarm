@@ -147,7 +147,8 @@ pub(crate) fn strip_ansi(text: &str) -> Cow<'_, str> {
 /// The tail of a child's stderr as one line for a failure message:
 /// `Stderr: <text>`, `Stderr: [Control Sequences Only]` when everything it
 /// wrote but whitespace was inside escape sequences, or `No Stderr Output`
-/// when it wrote nothing but whitespace.
+/// when it wrote nothing but whitespace (a tail cut at either end reads
+/// `Stderr: [Truncated]` instead of either).
 /// Shared by both provider adapters, which keep the same bounded byte
 /// tail of their CLI's stderr.
 ///
