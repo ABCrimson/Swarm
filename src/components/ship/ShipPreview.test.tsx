@@ -413,17 +413,24 @@ describe("ShipPreview — preview details and editing", () => {
     const user = userEvent.setup();
     const props = renderPreview({ preflight: makePreflight({ staged: ["src/main.rs"] }) });
 
-    expect(screen.getByRole("button", { name: "All Changes" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await user.click(screen.getByRole("button", { name: "Already Staged" }));
+    expect(screen.getByRole("radio", { name: "All Changes" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Already Staged" })).not.toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "Already Staged" }));
+    expect(props.onModeChange).toHaveBeenCalledExactlyOnceWith("staged");
+  });
+
+  it("moves the staging mode with the arrow keys", async () => {
+    const user = userEvent.setup();
+    const props = renderPreview({ preflight: makePreflight({ staged: ["src/main.rs"] }) });
+
+    screen.getByRole("radio", { name: "All Changes" }).focus();
+    await user.keyboard("{ArrowRight}");
     expect(props.onModeChange).toHaveBeenCalledExactlyOnceWith("staged");
   });
 
   it("hides the staging-mode toggle when nothing is pre-staged", () => {
     renderPreview();
-    expect(screen.queryByRole("button", { name: "Already Staged" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Already Staged" })).not.toBeInTheDocument();
   });
 
   it("gives both text areas a visible label and reports edits", async () => {
@@ -460,8 +467,8 @@ describe("ShipPreview — agent-controlled names", () => {
   it("names the staging-mode group by its heading", () => {
     renderPreview({ preflight: makePreflight({ staged: ["src/main.rs"] }) });
     const group = screen.getByRole("group", { name: "Staging Mode" });
-    expect(within(group).getByRole("button", { name: /All Changes/ })).toBeInTheDocument();
-    expect(within(group).getByRole("button", { name: /Already Staged/ })).toBeInTheDocument();
+    expect(within(group).getByRole("radio", { name: /All Changes/ })).toBeInTheDocument();
+    expect(within(group).getByRole("radio", { name: /Already Staged/ })).toBeInTheDocument();
   });
 
   it("escapes control characters in a blocker", () => {
