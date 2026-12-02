@@ -14,14 +14,21 @@ import { ApprovalArgList, ApprovalBlockedReason, useApprovalReview } from "./App
  * nothing but its fixed rows, and scrolls itself only below that.
  */
 const PROMPT_LIST =
-  "scroll-area m-0 flex min-h-0 min-w-0 flex-col overflow-y-auto border-0 border-t border-[oklch(0.45_0.12_75)] bg-[oklch(0.14_0.04_75/0.6)] px-4 py-2.5";
+  "scroll-area m-0 flex min-h-0 min-w-0 flex-col overflow-y-auto border-0 border-t border-[oklch(0.45_0.12_75)] bg-[oklch(0.14_0.04_75/0.6)] px-4 pt-2.5";
 
 const ROW = "m-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0";
 
 const HEADING =
   "flex shrink-0 items-baseline gap-2 text-[13px] leading-normal text-[oklch(0.88_0.03_220)]";
 
-const ACTIONS = "mt-1.5 flex shrink-0 flex-wrap gap-2";
+/**
+ * The band's 10 px under the buttons is the actions row's own padding, not
+ * the band's: when the band scrolls, the row (`ROW`) has shrunk and the
+ * actions overflow it, so only padding inside that overflow can be scrolled
+ * to. The buttons' scroll margin makes Tab scroll that far, so a focused
+ * button keeps its ring, which lies outside its box, in view.
+ */
+const ACTIONS = "mt-1.5 flex shrink-0 flex-wrap gap-2 pb-2.5 *:scroll-mb-2.5";
 
 const COUNTER =
   "ml-auto shrink-0 font-sans text-(length:--text-sm) whitespace-nowrap text-fg-dim tabular-nums";

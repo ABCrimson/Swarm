@@ -102,14 +102,15 @@ async function prompt(tool: string) {
   await document.fonts.ready;
   await expect.element(deny, { timeout: 2000 }).toBeEnabled();
   const bandEl = band.element();
-  const actions = deny.element().parentElement;
+  // The last button of the actions row, so the lowest when the row wraps.
+  const last = deny.element().parentElement?.lastElementChild;
   const form = host?.querySelector("form");
-  if (!(bandEl instanceof HTMLElement) || actions === null || form == null || host === undefined) {
+  if (!(bandEl instanceof HTMLElement) || last == null || form == null || host === undefined) {
     throw new Error("The prompt rendered without its band, actions row or form");
   }
   const args = argsOf(tool).element();
   if (!(args instanceof HTMLElement)) throw new Error("The argument scroller is not an element");
-  return { band: bandEl, actions, form, args, pane: host };
+  return { band: bandEl, last, form, args, pane: host };
 }
 
 /** Whether `inner`'s border box lies inside `outer`'s (half a pixel of rounding allowed). */
@@ -148,7 +149,7 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
         PROV,
       );
       const write = await prompt("write_file");
-      expect(write.actions.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      expect(write.last.getBoundingClientRect().bottom).toBeLessThanOrEqual(
         write.band.getBoundingClientRect().bottom - 10 + 0.5,
       );
       expect(inside(write.form, write.pane)).toBe(true);
@@ -157,7 +158,7 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       await userEvent.click(deny);
       void executeTool("run_command", { workerId: W, command: HEREDOC }, PROV);
       const heredoc = await prompt("run_command");
-      expect(heredoc.actions.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      expect(heredoc.last.getBoundingClientRect().bottom).toBeLessThanOrEqual(
         heredoc.band.getBoundingClientRect().bottom - 10 + 0.5,
       );
       expect(inside(heredoc.form, heredoc.pane)).toBe(true);
@@ -716,5 +717,13 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     const denyEl = deny.element();
     expect(document.activeElement).toBe(denyEl);
     await expect.poll(() => inside(denyEl, bandEl)).toBe(true);
+    // The focus ring lies outside the button's box, so the band scrolls on to
+    // keep the 10 px under the buttons in view below Deny, and the ring in it.
+    const style = getComputedStyle(denyEl);
+    const ring = Number.parseFloat(style.outlineOffset) + Number.parseFloat(style.outlineWidth);
+    expect(ring).toBeLessThan(10);
+    await expect
+      .poll(() => bandEl.getBoundingClientRect().bottom - denyEl.getBoundingClientRect().bottom)
+      .toBeGreaterThanOrEqual(9.5);
   });
 });
