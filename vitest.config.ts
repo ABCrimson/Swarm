@@ -75,6 +75,20 @@ export default defineConfig({
       },
       {
         extends: true,
+        // Vitest hands Vite's dependency optimizer every `*.browser.test.tsx`
+        // as a scan entry, so a scan pre-bundles everything the suites import
+        // before the first test runs. Vite keys the cached result
+        // (node_modules/.vite/vitest/<sha1 of "browser">/deps) on the lockfile
+        // and the config, not on those entries, so a cache written before a
+        // suite gained an import is reused without a scan: the import is
+        // found mid-run, Vite re-bundles and reloads the page, and the
+        // reloaded suites fail on React hooks ("Cannot read properties of
+        // null (reading 'useRef')"). `force` rescans and re-bundles on every
+        // run instead. If a run still prints "Vite unexpectedly reloaded a
+        // test", the scanner missed an import (one it cannot follow
+        // statically); neither Vitest nor Vite has a switch that fails the
+        // run on that reload, so read the warning.
+        optimizeDeps: { force: true },
         test: {
           name: "browser",
           include: ["src/**/*.browser.test.tsx"],
