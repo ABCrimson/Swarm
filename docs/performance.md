@@ -21,7 +21,7 @@
 | JS frame budget | < 5ms | React Compiler auto-memoization, `content-visibility` and windowed lists |
 | GPU frame latency | 2-8 ms | The adaptive particle count (min 2,000, max 10,000 = `PARTICLE_CAPACITY`) shrinks above 8 ms and grows below 2 ms, measured by `ParticleBackground` |
 | Cold start | < 1.5s | Lazy page loading, deferred WebGPU initialization, polyfills fetched only where the engine lacks them |
-| Memory (idle) | < 150 MB | Bounded log store (10k entries), bounded event and turn queues |
+| Memory (idle) | < 150 MB | Bounded log store (the Log Retention setting, 10k entries by default), bounded event and turn queues |
 | IPC latency | < 2ms | One shared command registry, JSON arguments, no per-command wrapper |
 
 ---
@@ -116,7 +116,7 @@ TMPDIR=/path/on/the/disk/under/test \
 
 ### Memory
 
-- **Log store:** Bounded at 10,000 entries (`MAX_ENTRIES` in `src/store/logs.ts`), oldest entries evicted on overflow
+- **Log store:** Capped at `maxEntries` (`src/store/logs.ts`), which follows the Log Retention setting (`logMaxEntries` in `src/store/ui.ts`: 10,000 by default, clamped to 100-100,000); the oldest entries are dropped on overflow
 - **Metrics loop:** 500ms interval, missed ticks delayed rather than caught up, one shared `sysinfo::System` reused across ticks for accurate CPU deltas
 - **Agent turn queue:** At most 256 turns wait for dispatch (`AGENT_TURN_QUEUE_CAPACITY`); `enqueue` beyond that fails with `QueueFull` instead of growing. Dispatch order is priority, then FIFO, and a follow-up for a busy worker waits without counting against the concurrency cap
 - **Worker output:** PTY output is read in 8 KiB chunks and emitted straight onto the ordered event stream; piped workers read 4 KiB chunks, frame them into lines on the reader thread and send the lines through a 4096-slot channel that applies backpressure
