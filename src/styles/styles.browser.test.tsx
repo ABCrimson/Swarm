@@ -261,3 +261,42 @@ describe("approval argument fade", () => {
     await expect.poll(() => mask(el)).toBe("none");
   });
 });
+
+describe("house scrollbar", () => {
+  /** Every style rule in the loaded sheets, layer and media blocks included. */
+  function styleRules(): CSSStyleRule[] {
+    const found: CSSStyleRule[] = [];
+    const walk = (list: CSSRuleList) => {
+      for (const rule of list) {
+        if (rule instanceof CSSStyleRule) found.push(rule);
+        if (rule instanceof CSSGroupingRule) walk(rule.cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) walk(sheet.cssRules);
+    return found;
+  }
+
+  it("makes every element's scrollbar thin", () => {
+    expect(getComputedStyle(probe("div")).scrollbarWidth).toBe("thin");
+    expect(getComputedStyle(probe("pre", "scroll-area")).scrollbarWidth).toBe("thin");
+  });
+
+  it("colours the thumb with the form-control boundary token where scrollbar-color exists", () => {
+    // Playwright's WebKit on Windows reports no scrollbar-color; the
+    // ::-webkit-scrollbar fallback below carries the thumb there.
+    if (!CSS.supports("scrollbar-color", "red transparent")) return;
+    const thumb = tokenColor("--color-border-control");
+    expect(getComputedStyle(document.documentElement).scrollbarColor.startsWith(thumb)).toBe(true);
+    // It inherits, so any element draws the same thumb.
+    expect(getComputedStyle(probe("div")).scrollbarColor.startsWith(thumb)).toBe(true);
+  });
+
+  it("keeps the WebKit fallback on every scroller with the same thumb", () => {
+    const thumbs = styleRules().filter((rule) => rule.selectorText === "::-webkit-scrollbar-thumb");
+    expect(thumbs).toHaveLength(1);
+    expect(thumbs[0]?.style.getPropertyValue("background")).toContain("--color-border-control");
+    const bars = styleRules().filter((rule) => rule.selectorText === "::-webkit-scrollbar");
+    expect(bars).toHaveLength(1);
+    expect(bars[0]?.style.getPropertyValue("width")).toBe("6px");
+  });
+});
