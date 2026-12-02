@@ -3,11 +3,12 @@
 // 900 px column. The assistant bubble shrinks to fit its content, so an
 // opened tool call card is as wide as its longest line up to the bubble's
 // 85 % cap, which jsdom cannot lay out. A message row is `content-visibility:
-// auto`, so its size is read once the engine has found it on screen. In a
-// 480 px column the empty message box stays one row high beside New Chat and
-// Send, its placeholder cut on one line with an ellipsis. A marked escape in
-// thinking text is drawn in the mono face at the thinking's size, and the
-// line holding it is as tall as one without.
+// auto`, so its card is opened, as a user opens it, only once the engine has
+// found the row on screen and rendered it. In a 480 px column the empty
+// message box stays one row high beside New Chat and Send, its placeholder
+// cut on one line with an ellipsis. A marked escape in thinking text is drawn
+// in the mono face at the thinking's size, and the line holding it is as tall
+// as one without.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -40,8 +41,20 @@ afterEach(() => {
   useMessageHistoryStore.setState({ threads: new Map() });
 });
 
-/** Renders the real AIChat in a fixed 900 by 700 px column, its thread one assistant reply holding one `run_command` call that returned `result`, and returns that call's card, opened. */
-function openedCard(result: string): HTMLDetailsElement {
+/**
+ * Renders the real AIChat in a fixed 900 by 700 px column, its thread one
+ * assistant reply holding one `run_command` call that returned `result`, and
+ * returns that call's card, opened once its row is rendered. Chromium renders
+ * an on-screen `content-visibility: auto` row at its first layout; WebKit
+ * skips it until its next rendering update, and a layout forced before then
+ * lays the card out in the row's 112 px intrinsic size, a bubble 120 px wide,
+ * which no frame ever paints: the first update's ResizeObserver already sees
+ * the bubble at its cap. With a 50,000-character result that forced layout
+ * took 0.33 to 0.43 s in WebKit on Linux at 4 CPUs and 1.8 s at a quarter of
+ * one, and in PR 96's End-to-End job it outlasted the poll's 1 s, so the
+ * poll's one read was the 120 px bubble.
+ */
+async function openedCard(result: string): Promise<HTMLDetailsElement> {
   useMessageHistoryStore.setState({
     threads: new Map([
       [
@@ -72,6 +85,7 @@ function openedCard(result: string): HTMLDetailsElement {
   flushSync(() => mounted.render(<AIChat workerId={W} />));
   const details = host.querySelector("details");
   if (!details) throw new Error("No tool call card rendered");
+  await expect.poll(() => details.checkVisibility({ contentVisibilityAuto: true })).toBe(true);
   details.open = true;
   return details;
 }
@@ -179,7 +193,7 @@ describe("AIChat in a real engine", () => {
   );
 
   it("opens a tool call card as wide as its result's 66-character line", async () => {
-    const details = openedCard(
+    const details = await openedCard(
       "error: the quick brown fox jumps over the lazy dog, again and again",
     );
     const pres = [...details.querySelectorAll("pre")];
@@ -191,7 +205,7 @@ describe("AIChat in a real engine", () => {
   });
 
   it("opens a tool call card holding a line too long to measure at the bubble's cap", async () => {
-    const details = openedCard(`a${String.fromCodePoint(0)}`.repeat(50_000));
+    const details = await openedCard(`a${String.fromCodePoint(0)}`.repeat(50_000));
     const expand = [...details.querySelectorAll("button")].find(
       (button) => button.textContent === "Show Full Result",
     );
