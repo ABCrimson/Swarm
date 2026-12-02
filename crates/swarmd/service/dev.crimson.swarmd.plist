@@ -59,6 +59,15 @@
          policy, and Background would throttle every agent turn and build. -->
     <key>ProcessType</key>
     <string>Adaptive</string>
+    <!-- launchd's default soft descriptor limit is 256, below the 560 client
+         sockets swarmd's defaults allow (Limits::max_open_connections plus
+         the WebSocket pools) before worker pipes, git and the event log
+         take theirs. 4096 matches what those defaults need with room. -->
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
     <!-- No Umask: workers would inherit it and create repository files
          private to you. The log directory itself is mode 0700. -->
     <key>StandardOutPath</key>

@@ -1,6 +1,6 @@
 //! The `swarmd` library: everything the `swarmd` binary (`src/main.rs`)
-//! wires together, exposed as a library so `tests/integration.rs` runs a
-//! real server against real WebSocket clients.
+//! wires together, exposed as a library so the suites under `tests/` run a
+//! real server against real WebSocket and TCP clients.
 //!
 //! - [`auth`]: the daemon token and the `Host`/`Origin` allow-list.
 //! - [`cli`]: command-line parsing and the default data directory.
@@ -11,7 +11,11 @@
 //! - [`serve_ui`]: the optional `--serve-ui` static bundle.
 //!
 //! [`serve`] runs the HTTP server on a bound listener until the
-//! [`AppState::shutdown_token`] is cancelled, then waits (bounded by
+//! [`AppState::shutdown_token`] is cancelled. It serves at most
+//! [`Limits::max_open_connections`] HTTP connections at once and closes any
+//! that sends no request head within [`Limits::header_read_timeout`],
+//! whether or not the exposure gate would serve its peer. After shutdown it
+//! waits (bounded by
 //! [`Limits::drain_timeout`]) for every WebSocket connection to send its
 //! `1001 Going Away` close and for in-flight RPCs to finish.
 
@@ -29,13 +33,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::serve::{IncomingStream, Listener};
+use axum::serve::Listener;
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::{Service as _, service_fn};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::service::TowerToHyperService;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
@@ -71,6 +79,36 @@ pub struct Limits {
     /// How long [`serve`] waits, after shutdown starts, for HTTP requests,
     /// WebSocket connections and in-flight RPCs to finish.
     pub drain_timeout: Duration,
+    /// TCP connections served over HTTP at once: sockets that have not sent
+    /// a request head yet, idle keep-alive connections, requests in flight
+    /// and WebSocket upgrades not yet handed off. Counted from accept, so it
+    /// bounds peers the exposure gate would refuse too; while it is full the
+    /// accept loop waits for a slot and new clients queue in the kernel's
+    /// listen backlog. Every peer address shares the one pool; nothing
+    /// bounds one address's share. [`Self::header_read_timeout`] frees a
+    /// slot held by a silent socket, and a request the exposure gate or the
+    /// `Host`/`Origin` allow-list refuses is answered once with
+    /// `Connection: close`, so its connection ends after that 403. A served
+    /// peer keeps its slot for as long as it sends a request head within
+    /// each timeout, or stops reading a response: hyper has no write
+    /// timeout. An upgraded WebSocket leaves this count once hyper
+    /// hands its socket off; those are bounded by [`Self::max_connections`]
+    /// plus [`Self::max_pending_handshakes`] instead. It must exceed that
+    /// sum, so upgrades in flight and static-asset requests always fit, and
+    /// together with it stay well under Linux's default soft `RLIMIT_NOFILE`
+    /// of 1024 (512 + 32 + 16 = 560 client sockets at the defaults), which
+    /// leaves descriptors for worker pipes, git subprocesses, the event log
+    /// and replay readers. macOS's default soft limit is 256, so the launchd
+    /// agent (`service/dev.crimson.swarmd.plist`) raises it to 4096.
+    pub max_open_connections: usize,
+    /// How long a connection may take to send a complete request head. The
+    /// clock starts whenever hyper waits for a head: on a new socket and on
+    /// an idle keep-alive connection, so each is closed (with no response)
+    /// once this passes. It bounds the whole head, not the gaps between its
+    /// bytes, and stops once the head is complete. It never runs while a
+    /// request is in flight, while a response is still being written, or
+    /// after a WebSocket upgrade.
+    pub header_read_timeout: Duration,
 }
 
 impl Default for Limits {
@@ -82,6 +120,8 @@ impl Default for Limits {
             max_message_bytes: 2 * 1024 * 1024,
             handshake_deadline: Duration::from_secs(5),
             drain_timeout: Duration::from_secs(5),
+            max_open_connections: 512,
+            header_read_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -214,12 +254,6 @@ impl Listener for DaemonListener {
     }
 }
 
-impl Connected<IncomingStream<'_, DaemonListener>> for ConnectionAddrs {
-    fn connect_info(stream: IncomingStream<'_, DaemonListener>) -> Self {
-        *stream.remote_addr()
-    }
-}
-
 /// Builds the router: `/ws`, plus the static bundle at `/` when
 /// `serve_ui_dir` is given. Every route sits behind the exposure gate and
 /// the `Host`/`Origin` allow-list.
@@ -235,14 +269,15 @@ pub fn router(state: AppState, serve_ui_dir: Option<&Path>) -> Router {
 
 /// Rejects, with 403, any request whose connection crosses a network the
 /// [`ExposurePolicy`] does not serve, then any whose `Host` or `Origin` does
-/// not name this daemon (see [`HostPolicy`]).
+/// not name this daemon (see [`HostPolicy`]). Each refusal carries
+/// `Connection: close` (see [`closing`]).
 async fn guard_host(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let addrs = request
         .extensions()
         .get::<ConnectInfo<ConnectionAddrs>>()
         .map(|ConnectInfo(addrs)| *addrs);
     if let Some(refused) = exposure::refusal(state.exposure, addrs) {
-        return refused;
+        return closing(refused);
     }
     let headers = request.headers();
     // A `Host` or `Origin` that is present but not visible ASCII is malformed, not missing.
@@ -284,42 +319,45 @@ async fn guard_host(State(state): State<AppState>, request: Request, next: Next)
             %rejection,
             "request rejected by the Host/Origin allow-list"
         );
-        return (StatusCode::FORBIDDEN, rejection.to_string()).into_response();
+        return closing((StatusCode::FORBIDDEN, rejection.to_string()).into_response());
     }
     next.run(request).await
 }
 
+/// `response` with `Connection: close`, so hyper turns keep-alive off and
+/// ends the connection once it is written. A refused peer then holds its
+/// connection slot for one small response, not for as long as it keeps
+/// pipelining requests whose answers it never reads (hyper reads no new
+/// head while a response waits to be flushed, so no timer would run).
+fn closing(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CONNECTION, HeaderValue::from_static("close"));
+    response
+}
+
 /// Serves `state` on `listener` until [`AppState::shutdown_token`] is
 /// cancelled, then drains: waits up to [`Limits::drain_timeout`] for HTTP
-/// requests, and again for WebSocket connections and in-flight RPCs.
+/// connections (see [`serve_router`]), and again for WebSocket connections
+/// and in-flight RPCs.
 ///
 /// # Errors
 ///
-/// An I/O error from the server itself.
+/// None in practice: accept errors are logged and retried (backing off for
+/// a second when descriptors run out), and a failed connection ends only
+/// that connection. The `io::Result` is the signature `main` matches on.
 pub async fn serve(
     listener: TcpListener,
     state: AppState,
     serve_ui_dir: Option<&Path>,
 ) -> io::Result<()> {
-    let app = router(state.clone(), serve_ui_dir)
-        .into_make_service_with_connect_info::<ConnectionAddrs>();
-    let shutdown = state.shutdown_token();
-    let server = std::pin::pin!(
-        axum::serve(DaemonListener(listener), app)
-            .with_graceful_shutdown(shutdown.clone().cancelled_owned())
-            .into_future()
-    );
+    let app = router(state.clone(), serve_ui_dir);
     let limits = &state.limits;
-    tokio::select! {
-        result = server => result?,
-        () = async {
-            shutdown.cancelled().await;
-            tokio::time::sleep(limits.drain_timeout).await;
-        } => tracing::warn!("HTTP requests still open after the drain timeout; stopping anyway"),
-    }
+    serve_router(listener, app, limits, &state.shutdown).await;
 
-    // Upgraded WebSockets are not tracked by axum's graceful shutdown; each
-    // one saw the same token and is sending its close frame.
+    // An upgraded WebSocket left the HTTP connection count when hyper handed
+    // its socket off; each one saw the same token and is sending its close
+    // frame.
     state.tasks.close();
     if tokio::time::timeout(limits.drain_timeout, state.tasks.wait())
         .await
@@ -331,6 +369,88 @@ pub async fn serve(
         );
     }
     Ok(())
+}
+
+/// Serves `app` over HTTP/1.1 on `listener` until `shutdown` is cancelled,
+/// then waits up to [`Limits::drain_timeout`] for the open HTTP connections
+/// to finish. [`serve`] runs it with [`router`].
+///
+/// Each accepted connection is served by hyper's own HTTP/1 connection
+/// builder ([`http1::Builder`]) with a [`TokioTimer`], so
+/// [`Limits::header_read_timeout`] closes a socket that sends no complete
+/// request head, and with upgrades, so `/ws` can take its socket over. At
+/// most [`Limits::max_open_connections`] are served at once: the loop takes
+/// a slot before it accepts, so while every slot is held it waits instead of
+/// accepting and dropping. Every request carries its connection's
+/// [`ConnectionAddrs`] as [`ConnectInfo`].
+///
+/// On shutdown the listener closes at once, so new connections are refused;
+/// an idle keep-alive connection, or one that has sent nothing yet, closes;
+/// a request in flight finishes and then its connection closes. A connection
+/// still open when the drain timeout passes (a partial request head, until
+/// its header-read timeout) is left to end on its own.
+pub async fn serve_router(
+    listener: TcpListener,
+    app: Router,
+    limits: &Limits,
+    shutdown: &CancellationToken,
+) {
+    let mut http = http1::Builder::new();
+    http.timer(TokioTimer::new())
+        .header_read_timeout(limits.header_read_timeout);
+    let slots = Arc::new(Semaphore::new(limits.max_open_connections));
+    let connections = TaskTracker::new();
+    let mut listener = DaemonListener(listener);
+    loop {
+        let slot = tokio::select! {
+            biased;
+            () = shutdown.cancelled() => break,
+            slot = Arc::clone(&slots).acquire_owned() => slot,
+        };
+        // `slots` is never closed, so this never breaks.
+        let Ok(slot) = slot else { break };
+        let (tcp, addrs) = tokio::select! {
+            biased;
+            () = shutdown.cancelled() => break,
+            accepted = listener.accept() => accepted,
+        };
+        let routed = TowerToHyperService::new(app.clone());
+        let service = service_fn(move |mut request: axum::http::Request<Incoming>| {
+            request.extensions_mut().insert(ConnectInfo(addrs));
+            routed.call(request)
+        });
+        let connection = http
+            .serve_connection(TokioIo::new(tcp), service)
+            .with_upgrades();
+        let shutdown = shutdown.clone();
+        connections.spawn(async move {
+            // Held until the connection ends or hyper hands an upgraded
+            // socket off, whichever comes first.
+            let _slot = slot;
+            let mut connection = std::pin::pin!(connection);
+            let served = tokio::select! {
+                served = connection.as_mut() => served,
+                () = shutdown.cancelled() => {
+                    connection.as_mut().graceful_shutdown();
+                    connection.await
+                }
+            };
+            if let Err(error) = served {
+                tracing::debug!(peer = %addrs.remote, %error, "HTTP connection ended with an error");
+            }
+        });
+    }
+    drop(listener);
+    connections.close();
+    if tokio::time::timeout(limits.drain_timeout, connections.wait())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            remaining = connections.len(),
+            "HTTP connections still open after the drain timeout; stopping anyway"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -393,13 +513,11 @@ mod tests {
         );
         let app = Router::new()
             .route("/ws", get(ws::upgrade))
-            .with_state(state.clone())
-            .into_make_service_with_connect_info::<ConnectionAddrs>();
-        let server = tokio::spawn(
-            axum::serve(DaemonListener(listener), app)
-                .with_graceful_shutdown(state.shutdown_token().cancelled_owned())
-                .into_future(),
-        );
+            .with_state(state.clone());
+        let server = tokio::spawn({
+            let state = state.clone();
+            async move { serve_router(listener, app, &state.limits, &state.shutdown).await }
+        });
 
         match tokio_tungstenite::connect_async(format!("ws://{addr}/ws")).await {
             Err(tungstenite::Error::Http(response)) => {
@@ -414,7 +532,7 @@ mod tests {
         assert_eq!(state.handshakes.available_permits(), pool);
 
         state.shutdown_token().cancel();
-        server.await.unwrap().unwrap();
+        server.await.unwrap();
         runtime.metrics_cancel.cancel();
     }
 }
