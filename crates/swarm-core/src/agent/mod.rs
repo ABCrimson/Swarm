@@ -204,7 +204,9 @@ fn stderr_snippet_text(text: &str) -> String {
 /// `SHORT_ESCAPE`, in their ESC forms), matched in linear time as every
 /// `regex` is. The C0 controls between an ESC and its opener and inside an
 /// nF escape, which the frontend keeps in place, are deleted with the
-/// sequence. An ESC before `[` or `]` that [`ANSI_ESCAPE`] did not take
+/// sequence. An nF escape cut short by a character from U+00A0 up loses
+/// its intermediates here, where the frontend removes the ESC alone and
+/// shows them. An ESC before `[` or `]` that [`ANSI_ESCAPE`] did not take
 /// goes alone.
 static LEFTOVER_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
     // The C0 controls xterm.js runs inside a sequence: all but CAN, SUB and ESC.
