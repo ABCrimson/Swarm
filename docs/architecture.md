@@ -110,7 +110,7 @@ at the repository root; run cargo from there. The frontend uses Node subpath imp
 | `commands` | The command `Registry`, `RemotePolicy`, and one handler module per area. |
 | `events`, `orchestration` | The `SwarmEvent` enum and `EventSink`; the single-writer `OrchestrationEngine` and its SQLite `EventLog`. |
 | `worker` | `handle` (config, state), `lifecycle` (spawn, pause, resume, resize, input, kill), `pty`, `proc` (piped children and the NDJSON framer), `tree_kill` (process-tree termination), `registry`. |
-| `agent` | `adapter` (trait pair, capabilities), `claude_code`, `codex`, `scheduler`, `registry`. |
+| `agent` | `adapter` (trait pair, capabilities), `claude_code`, `codex`, `child_leases` (unreaped provider children a kill waits on), `scheduler`, `registry`. |
 | `git` | `cli` (runner, probe), `repo`, `worktree`, `remote`, `ship/*`, `causal`. |
 | `session` | `manager` (in memory), `persist` (`sessions.json`). |
 | `bus` | `channel` (topic registry), `router` (a send becomes an event). |
