@@ -11,6 +11,11 @@ on:
 
 permissions: {}
 
+# A container job's default shell is sh; every run step here is bash.
+defaults:
+  run:
+    shell: bash
+
 # One run per PR (a new push cancels the stale one) and one per pushed ref.
 # `event_name` keeps a release's nested CI run (event `push` on a tag, or
 # `workflow_dispatch`) out of the main-branch queue, so a main push can
@@ -23,10 +28,20 @@ jobs:
   frontend:
     name: Frontend
     runs-on: ubuntu-26.04
+    # Every Linux job runs in Ubuntu 26.10, the newest release: GitHub's hosted
+    # images stop at 26.04, so `runs-on` stays the 26.04 VM and the job runs in
+    # this image (the multi-arch index digest of ubuntu:26.10). The anchor is
+    # the one place the digest is written; the later jobs alias it. `--init`
+    # makes PID 1 an init that reaps orphans, as on a VM.
+    container: &ubuntu
+      image: ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
+      options: --init
     timeout-minutes: 20
     permissions:
       contents: read
     steps:
+      - uses: $/.github/actions/ubuntu-container
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -70,16 +85,20 @@ jobs:
       - name: Docs site
         run: pnpm build:site
 
-  # Dead files, unused dependencies and (as warnings until the polish phase
-  # promotes them) unused exports; knip.jsonc gives a reason for every entry
-  # and ignore. Needs no build, only the installed dependencies.
+  # Dead files, unused dependencies, unused exports and unused types (all
+  # errors; knip.jsonc gives a reason for every entry and ignore, and
+  # --treat-config-hints-as-errors fails a stale one). Needs no build, only the
+  # installed dependencies.
   knip:
     name: Knip
     runs-on: ubuntu-26.04
+    container: *ubuntu
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
+      - uses: $/.github/actions/ubuntu-container
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -95,10 +114,18 @@ jobs:
   e2e:
     name: End-to-End (Playwright)
     runs-on: ubuntu-26.04
+    container: *ubuntu
     timeout-minutes: 20
     permissions:
       contents: read
     steps:
+      # libssl3t64: Playwright's WebKit build links OpenSSL 3 (libcrypto.so.3),
+      # but Ubuntu 26.10's default libssl is 4.x; 26.10 still ships the OpenSSL 3
+      # runtime as libssl3t64.
+      - uses: $/.github/actions/ubuntu-container
+        with:
+          packages: libssl3t64
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -113,17 +140,30 @@ jobs:
       # be dead weight. WebKit is the Vitest browser project's second engine
       # (the stand-in for WKWebView and WebKitGTK).
       #
-      # The apt download can stall on a mirror, so the install runs as up to
-      # three attempts of 240 s each (it takes about 25 s when healthy), with
-      # a 15 s KILL grace. Playwright reaches apt through `sudo -- sh -c
-      # "apt-get update&& apt-get install ..."`; sudo relays a TERM to that
-      # sh alone, and a root apt-get can outlive it and hold the dpkg lock. The
-      # script therefore kills the attempt's whole process group through sudo
-      # and runs `dpkg --configure -a` before the next attempt; apt keeps what
-      # it already downloaded. 3 x (240 + 15) s plus the pauses fit the step's
-      # 14 minutes, and the step plus the rest of the job fit the job's 20.
+      # The apt download can stall on a mirror, so the install runs under
+      # install-with-retry.sh: up to three attempts, an attempt that prints
+      # nothing for 120 s is ended (apt prints a line per package and the
+      # slowest healthy gaps measured were 35 s), and DEADLINE bounds all
+      # attempts and cleanup to 780 s, 60 s inside the step's 14 minutes. The
+      # script tracks descendants by parent links, not by process group:
+      # `pnpm exec` starts its child (node, then sudo, sh and apt-get) in a new
+      # group, so a kill of the group `timeout` leads reaches only timeout and
+      # pnpm (one run left apt-get holding the dpkg lock, and every retry died
+      # on it). Before a retry it waits for the apt and dpkg locks and runs
+      # `dpkg --configure -a`; apt keeps what it already downloaded. In this
+      # root container Playwright runs `sh -c "apt-get update && apt-get
+      # install ..."` itself, without sudo, and reads the apt retry and timeout
+      # settings the bootstrap action writes to /etc/apt/apt.conf.d.
+      # Playwright 1.66 maps Ubuntu 26.10 to its ubuntu26.04 builds and
+      # dependency list (it prints "BEWARE: your OS is not officially supported
+      # by Playwright; installing dependencies for ubuntu26.04-x64 as a
+      # fallback."); every package of that list resolves on 26.10. The list
+      # lacks the OpenSSL 3 runtime, which 26.04's base image has, hence
+      # libssl3t64 in the bootstrap step.
       - name: Install Playwright browsers
         timeout-minutes: 14
+        env:
+          DEADLINE: 780
         run: >-
           bash .github/scripts/install-with-retry.sh
           pnpm exec playwright install --with-deps --only-shell chromium webkit
@@ -156,23 +196,31 @@ jobs:
         # GitHub's schedule, not ours. Every cfg(windows) / cfg(target_os =
         # "macos") path is linted and tested before it reaches a release.
         os: [ubuntu-26.04, windows-2025, macos-26]
+        # Only the Linux leg runs in the container; the others get none.
+        include:
+          - os: ubuntu-26.04
+            container: *ubuntu
     runs-on: ${{ matrix.os }}
+    # The Linux leg runs as root: no Rust test asserts an OS permission denial.
+    # The Linux leg's value is the `*ubuntu` mapping; the other legs have none.
+    container: ${{ matrix.container }}
     timeout-minutes: 60
     permissions:
       contents: read
     steps:
+      # WebKitGTK and its GTK/libsoup/JavaScriptCore stack are the only
+      # system libraries the workspace links on Linux (rustls: no OpenSSL;
+      # no tray, so no appindicator). The bare container also lacks a C
+      # toolchain and pkg-config (build-essential, pkgconf) and `ps`/`kill`
+      # (procps), which the swarm-core and swarmd tests call.
+      - uses: $/.github/actions/ubuntu-container
+        if: runner.os == 'Linux'
+        with:
+          packages: build-essential pkgconf procps libwebkit2gtk-4.1-dev
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # WebKitGTK and its GTK/libsoup/JavaScriptCore stack are the only
-      # system libraries the workspace links on Linux (rustls: no OpenSSL;
-      # no tray, so no appindicator).
-      - name: Install Linux system libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
 
       # The agent-adapter tests drive fake CLIs written as Node scripts.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -207,10 +255,13 @@ jobs:
   rust-policy:
     name: Rust Policy
     runs-on: ubuntu-26.04
+    container: *ubuntu
     timeout-minutes: 15
     permissions:
       contents: read
     steps:
+      - uses: $/.github/actions/ubuntu-container
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -243,27 +294,61 @@ jobs:
   cargo-deny:
     name: cargo-deny
     runs-on: ubuntu-26.04
+    container: *ubuntu
     timeout-minutes: 15
     permissions:
       contents: read
     steps:
+      - uses: $/.github/actions/ubuntu-container
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # Advisories, licenses, bans and sources, per the root deny.toml.
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      # cargo-deny reads `cargo metadata`, which needs the toolchain pinned in
+      # rust-toolchain.toml.
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
-          command: check
-          command-arguments: --hide-inclusion-graph
+          cache: false
+
+      # The release binary instead of EmbarkStudios/cargo-deny-action: that is
+      # a Docker action that runs in its own Alpine image, not in this Ubuntu
+      # 26.10 container. Dependabot cannot see this pin; bump the version and
+      # the sha256 of the musl tarball (the release's .sha256 asset) by hand.
+      - name: Install cargo-deny
+        env:
+          CARGO_DENY_VERSION: 0.22.2
+          CARGO_DENY_SHA256: 9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
+        run: |
+          set -euo pipefail
+          asset="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSL --retry 3 -o cargo-deny.tar.gz "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/${asset}.tar.gz"
+          echo "${CARGO_DENY_SHA256}  cargo-deny.tar.gz" | sha256sum -c -
+          tar -xzf cargo-deny.tar.gz "${asset}/cargo-deny"
+          install -m 0755 "${asset}/cargo-deny" "${RUNNER_TEMP}/cargo-deny"
+          rm -r cargo-deny.tar.gz "${asset}"
+
+      # Advisories, licenses, bans and sources, per the root deny.toml.
+      - name: cargo deny check
+        run: >-
+          "$RUNNER_TEMP/cargo-deny" --log-level warn --manifest-path ./Cargo.toml
+          --all-features check --hide-inclusion-graph
 
   workflows:
     name: Workflow Lint
     runs-on: ubuntu-26.04
+    container: *ubuntu
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
+      # shellcheck: actionlint lints `run:` scripts with it only when it is on
+      # PATH. unzip: the zizmor action's script needs curl and unzip. jq: the
+      # updater-manifest verifier's test.
+      - uses: $/.github/actions/ubuntu-container
+        with:
+          packages: shellcheck unzip jq
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -292,8 +377,10 @@ jobs:
       - name: Test the updater-manifest verifier
         run: bash .github/scripts/verify-updater-manifest.test.sh
 
-      # The e2e job's install step trusts this script to end a stalled attempt
-      # and clear what it left behind; stand-in commands and a stub sudo prove it.
+      # The e2e job's browser install and the container bootstrap trust this
+      # script to end a stalled attempt, including processes in another
+      # session, and to clear the locks it left behind; stand-in commands and
+      # stub sudo and dpkg commands prove it.
       - name: Test the install retry
         run: bash .github/scripts/install-with-retry.test.sh
 
@@ -312,7 +399,9 @@ jobs:
     name: CI OK
     if: ${{ always() }}
     needs: [frontend, knip, e2e, rust, rust-policy, cargo-deny, workflows]
-    # A shell loop needs no full VM.
+    # A shell loop over the `needs` results needs no full VM. No container:
+    # ubuntu-slim is itself an unprivileged container with no Docker daemon, so
+    # it cannot start a job container.
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions: {}

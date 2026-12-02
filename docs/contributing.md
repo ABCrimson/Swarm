@@ -67,7 +67,7 @@ cargo check --workspace
 pnpm tauri:dev
 ```
 
-On Linux, Tauri's WebKitGTK system libraries must be installed first; `.github/workflows/ci.yml` lists the exact packages.
+On Linux, Tauri's WebKitGTK system libraries must be installed first; the `packages:` input of the Rust job's `.github/actions/ubuntu-container` step in `.github/workflows/ci.yml` lists the exact packages (the job runs in an `ubuntu:26.10` container).
 
 A bundled build lets one instance run: a second launch focuses the first and exits. `pnpm tauri:dev` leaves that plugin out (it keys on the bundle identifier the installed app shares), so beside a running installed app it still starts and shows the data-directory lock dialog instead of silently focusing the installed app ([ADR-0025](adr/0025-single-instance-lock.md)).
 
@@ -322,7 +322,7 @@ docs(api): document the ship_context causal record
      cargo tree --locked -p "$crate" -e normal --prefix none --format "{p}" | grep -E "^tauri"
    done
 
-   # Workflow files (ci.yml `workflows` job: actionlint, the manifest-verifier test, the install-retry test, then zizmor); only needed when you touch .github/
+   # Workflow files (ci.yml `workflows` job: actionlint, the manifest-verifier test, the install-retry test (stand-in commands; needs util-linux's setsid and perl), then zizmor); only needed when you touch .github/
    actionlint
    bash .github/scripts/verify-updater-manifest.test.sh
    bash .github/scripts/install-with-retry.test.sh

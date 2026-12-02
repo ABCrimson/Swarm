@@ -151,6 +151,14 @@ silently or misleadingly; know them before you debug anything else.
 - **`swarm-core` and `swarmd` must stay Tauri-free.** A `tauri` crate in their
   `cargo tree` is a CI failure. Put shared behavior in `swarm-core`, shell
   behavior in `src-tauri`.
+- **CI's Linux jobs are root in an `ubuntu:26.10` container with `--init`, not
+  on the hosted VM.** A test that expects an OS permission denial passes
+  falsely as root, and a test that waits for a killed orphan to vanish needs
+  the init to reap it. The hosted image's tools (`jq`, `shellcheck`, `gh`,
+  Node's `libatomic`, OpenSSL 3) are absent unless the job's bootstrap
+  (`.github/actions/ubuntu-container`) installs them, and 26.10's coreutils
+  are uutils, so GNU-only flags or behaviour can differ (the release leg
+  switches to GNU coreutils for linuxdeploy).
 - **Never kill processes by name pattern, and never write to a live install.**
   Other worktrees and the user's running app share this machine; stop only the
   PIDs you started. Tests use temp data directories, never the app data
@@ -241,7 +249,7 @@ Workflows (the `workflows` job of `ci.yml`; run it when you touch `.github/`):
 ```bash
 actionlint              # the version pinned in ci.yml
 bash .github/scripts/verify-updater-manifest.test.sh   # needs jq; the release verifier's URL allowlist
-bash .github/scripts/install-with-retry.test.sh        # the e2e job's bounded install retry, against stand-in commands
+bash .github/scripts/install-with-retry.test.sh        # the bounded install retry (e2e browser install, container bootstrap), against stand-in commands
 zizmor .github          # the version pinned in ci.yml; set GH_TOKEN so the online audits (pinned SHA vs its # vX.Y.Z comment, known-vulnerable actions) run as they do in CI
 ```
 

@@ -10,8 +10,19 @@ self-hosted-runner:
 # - The self-repository `uses: $/...` syntax (GitHub changelog 2026-07-30),
 #   GitHub's recommended way to reference an action or reusable workflow in
 #   the same repository: it resolves to this repository at the exact commit
-#   that is running, with no checkout required.
+#   that is running, with no checkout required. actionlint reports a `$/`
+#   reusable workflow call and a `$/` action step (the ubuntu-container
+#   bootstrap) as two different format errors
+#   (https://github.com/rhysd/actionlint/issues/780).
 paths:
   .github/workflows/**/*.yml:
     ignore:
+      - 'specifying action "\$/\.github/actions/[\w.-]+" in invalid format because ref is missing'
       - 'reusable workflow call "\$/\.github/workflows/[\w.-]+\.yml" at "uses" is not following the format'
+      # - A whole-value `${{ matrix.container }}` hands the matrix's
+      #   {image, options} mapping to `container:` unchanged (the release's
+      #   Linux leg and ci.yml's Rust Linux leg use it, so the image digest
+      #   and `--init` are written once). actionlint types the object as an
+      #   interpolation error; the CI run and the release rehearsal prove
+      #   GitHub accepts it.
+      - 'object, array, and null values should not be evaluated in template with \$\{\{ \}\} but evaluating the value of type \{image: string; options: string\}'

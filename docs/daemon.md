@@ -40,7 +40,9 @@ It uses the **same data directory as the desktop app** (`dev.crimson.swarm-orche
 | Windows (x86_64) | `swarmd-x86_64-pc-windows-msvc.exe` |
 | macOS, Apple Silicon | `swarmd-aarch64-apple-darwin` |
 | macOS, Intel | `swarmd-x86_64-apple-darwin` |
-| Linux (x86_64, glibc) | `swarmd-x86_64-unknown-linux-gnu` |
+| Linux (x86_64, glibc 2.34 or newer) | `swarmd-x86_64-unknown-linux-gnu` |
+
+The Linux binary references glibc 2.34 at most (the release measures this on every build and fails on a difference), so it runs on Debian 12 and 13 and on Ubuntu 22.04 and later.
 
 Verify the checksum (`sha256sum -c swarmd-<target>.sha256`) and mark it executable (`chmod +x` on Unix). Each binary also carries a Sigstore build-provenance attestation; `gh attestation verify swarmd-<target> --repo ABCrimson/Swarm` checks it.
 

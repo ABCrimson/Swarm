@@ -18,6 +18,11 @@ on:
 
 permissions: {}
 
+# A container job's default shell is sh; every run step here is bash.
+defaults:
+  run:
+    shell: bash
+
 # One deploy at a time. A newer push waits for the in-flight deploy instead
 # of cancelling it mid-publish (GitHub's starter-workflow default).
 concurrency:
@@ -26,11 +31,21 @@ concurrency:
 
 jobs:
   build:
+    # Ubuntu 26.10 userland: GitHub-hosted runner images stop at Ubuntu
+    # 26.04, so `runs-on` stays the 26.04 VM and `container:` brings the newer
+    # userland. Pinned by digest (the multi-arch index of ubuntu:26.10 as of
+    # 2026-11-23); the deploy job aliases this anchor. `--init` makes docker's
+    # init PID 1, so orphans are reaped, as on a VM.
     runs-on: ubuntu-26.04
+    container: &ubuntu
+      image: ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
+      options: --init
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
+      - uses: $/.github/actions/ubuntu-container
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -62,6 +77,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-26.04
+    container: *ubuntu
     timeout-minutes: 10
     permissions:
       pages: write
@@ -70,6 +86,8 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # No bootstrap: configure-pages and deploy-pages are JavaScript actions,
+      # and the runner supplies their node.
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
       - id: deployment
