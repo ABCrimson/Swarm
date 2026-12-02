@@ -1215,6 +1215,26 @@ fn test_staged_mode_preflight_and_commit_cover_the_index_alone() {
     );
 }
 
+/// A file named `HEAD` at the worktree root must not turn the preview's
+/// `git diff HEAD` into an ambiguous revision-or-path (exit 128), which
+/// would zero the diff stat for a real change.
+#[test]
+fn test_preview_diff_stat_counts_changes_beside_a_file_named_head() {
+    let (_repo, worktree, registry, id) = fixture("preview-head-file", "swarm/head-file-abcd1234");
+    write_file(&worktree, "HEAD", "not a revision\n");
+    write_file(&worktree, "README.md", "hello\nchanged\n");
+
+    let result = preflight(&registry, id, StagingMode::All).unwrap();
+    assert_eq!(
+        result.diff_stat,
+        DiffStat {
+            files_changed: 2,
+            insertions: 2,
+            deletions: 0
+        }
+    );
+}
+
 /// A commit needs a branch to land on: on a detached `HEAD` it is
 /// refused as `InvalidBranch` (as preflight blocks and push refuses),
 /// and nothing is committed.
