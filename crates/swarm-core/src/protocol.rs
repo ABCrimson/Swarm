@@ -120,12 +120,11 @@ pub enum ServerFrame {
         #[serde(skip_serializing_if = "Option::is_none")]
         result: Option<serde_json::Value>,
         /// The error, when not `ok`: the registry's error value, which is
-        /// a string for most commands, a `ShipError` object
-        /// (`{ kind, message, remedy }`) for the ship commands and
-        /// `{ workerId, message }` for `agent_spawn` once its arguments
-        /// parse. A call the daemon refuses before dispatch (a malformed
-        /// `rpc` frame, too many in flight on the connection) gets a
-        /// string.
+        /// a `ShipError` object (`{ kind, message, remedy }`) for the ship
+        /// commands and `{ workerId, message }` for `agent_spawn`, each
+        /// once its arguments parse; a string otherwise. A call the daemon
+        /// refuses before dispatch (a malformed `rpc` frame, too many in
+        /// flight on the connection) gets a string.
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<serde_json::Value>,
     },
