@@ -475,13 +475,17 @@ pub(super) async fn open_thread(
     Ok(opened)
 }
 
-#[cfg(test)]
+/// The probe tests drive `/bin/sh`; the tree-kill test also reads `/proc`,
+/// so it runs on Linux only.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// A scratch directory under the OS temp dir, removed on drop.
+    #[cfg(target_os = "linux")]
     struct Scratch(std::path::PathBuf);
 
+    #[cfg(target_os = "linux")]
     impl Scratch {
         fn new() -> Self {
             let dir = std::env::temp_dir().join(format!("swarm-probe-{}", Uuid::new_v4()));
@@ -490,6 +494,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     impl Drop for Scratch {
         fn drop(&mut self) {
             std::fs::remove_dir_all(&self.0).ok();
@@ -497,7 +502,7 @@ mod tests {
     }
 
     /// Whether `/proc/<pid>` names a live process (a zombie counts as gone).
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     fn is_alive(pid: &str) -> bool {
         std::fs::read_to_string(format!("/proc/{pid}/stat"))
             .map(|stat| {
@@ -508,7 +513,7 @@ mod tests {
             .unwrap_or(false)
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_timed_out_probe_kills_its_whole_tree() {
         let scratch = Scratch::new();
@@ -532,7 +537,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_descendant_holding_the_pipes_cannot_outlast_the_limit() {
         // The shell exits at once; its background `sleep` keeps stdout open.
@@ -548,7 +552,6 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_probe_that_exits_returns_its_output() {
         let outcome = run_cli("/bin/sh", &[], &["-c", "echo hi"], Duration::from_secs(10)).await;
