@@ -488,6 +488,23 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     expect(armedAt - firstFrame).toBeGreaterThanOrEqual(500);
   });
 
+  it("answers nothing from a slow press that began before the call was armed and ends after", async () => {
+    mount(330);
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+    await expect.element(allowOnce).toBeInTheDocument();
+    await expect.element(allowOnce).toBeDisabled();
+    // Down at once, up 700 ms later: the click lands after the call has armed.
+    await userEvent.click(allowOnce, { force: true, delay: 700 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(getPendingToolApprovals()).toHaveLength(1);
+    // A press that begins once the call is armed answers it.
+    await expect.element(allowOnce).toBeEnabled();
+    await userEvent.click(allowOnce);
+    expect(getPendingToolApprovals()).toHaveLength(0);
+  });
+
   it("answers nothing from a click in the commit that shows a hidden page again", async () => {
     mount(330);
     const mounted = root;

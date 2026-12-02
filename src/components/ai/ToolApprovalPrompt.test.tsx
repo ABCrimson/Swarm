@@ -1024,6 +1024,30 @@ describe("ToolApprovalPrompt arming", () => {
     expect(await result).toMatchObject({ success: false });
   });
 
+  it("drops a pointer click whose press began before the call was armed, and takes the next press or a key", async () => {
+    render(<ToolApprovalPrompt workerId={W} />);
+    const [first, second] = await show("/home/u/a.txt", "/home/u/b.txt");
+
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Allow Once" }));
+    paint();
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+    const allow = screen.getByRole("button", { name: "Allow Once" });
+    expect(allow).toBeEnabled();
+    fireEvent.click(allow, { detail: 1 });
+    expect(getPendingToolApprovals()).toHaveLength(2);
+
+    // A key press (detail 0) is not that press.
+    fireEvent.click(allow, { detail: 0 });
+    expect(await first).toMatchObject({ success: true });
+
+    paint();
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+    const deny = screen.getByRole("button", { name: "Deny" });
+    fireEvent.pointerDown(deny);
+    fireEvent.click(deny, { detail: 1 });
+    expect(await second).toMatchObject({ success: false });
+  });
+
   it("counts the delay from the frames, so a call whose frames never come never arms", async () => {
     // Frames by hand, a clock of its own: time passes with no frame, as in a hidden document.
     vi.useRealTimers();

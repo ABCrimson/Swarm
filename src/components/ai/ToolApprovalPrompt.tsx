@@ -163,7 +163,14 @@ function ApprovalRow({
   // Where focus is decides, not the button: a mouse click focuses the button
   // in Chromium but leaves focus on <body> in WebKit. Focus outside the row
   // (the message box, another panel) stays where it is.
-  const answer = (choice: ApprovalChoice): void => {
+  // Whether the pointer press under way began while the call was unarmed.
+  // The engines dispatch pointerdown to a disabled button, but the click at
+  // pointerup goes to the button as it is then, so a slow press aimed at what
+  // was there before the call appeared would answer it once armed.
+  const pressedUnarmed = useRef(false);
+  const answer = (choice: ApprovalChoice, event: React.MouseEvent): void => {
+    // A pointer click (detail > 0) whose press began unarmed answers nothing; a key press is detail 0.
+    if (event.detail > 0 && pressedUnarmed.current) return;
     const active = document.activeElement;
     const handOff =
       active === null || active === document.body || row.current?.contains(active) === true;
@@ -171,7 +178,14 @@ function ApprovalRow({
     if (handOff) onHandOff();
   };
   return (
-    <fieldset ref={row} aria-label={`Approve ${request.tool}`} className={ROW}>
+    <fieldset
+      ref={row}
+      aria-label={`Approve ${request.tool}`}
+      className={ROW}
+      onPointerDownCapture={() => {
+        pressedUnarmed.current = !armed;
+      }}
+    >
       <div ref={heading} tabIndex={review.args.length > 0 ? undefined : -1} className={HEADING}>
         <strong className="min-w-0 wrap-anywhere">{request.tool}</strong>
         {waiting > 0 && (
@@ -202,7 +216,7 @@ function ApprovalRow({
           variant="primary"
           disabled={!armed || held}
           aria-describedby={explained ? review.reasonId : undefined}
-          onClick={() => answer("once")}
+          onClick={(event) => answer("once", event)}
         >
           Allow Once
         </Button>
@@ -212,12 +226,17 @@ function ApprovalRow({
             variant="secondary"
             disabled={!armed || held}
             aria-describedby={explained ? review.reasonId : undefined}
-            onClick={() => answer("session")}
+            onClick={(event) => answer("session", event)}
           >
             Allow For Session
           </Button>
         )}
-        <Button size="sm" variant="danger" disabled={!armed} onClick={() => answer("deny")}>
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={!armed}
+          onClick={(event) => answer("deny", event)}
+        >
           Deny
         </Button>
       </div>
