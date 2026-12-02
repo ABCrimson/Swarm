@@ -235,8 +235,11 @@
   }
 
   /* Interactive-only states — pills that act (Kill, etc.) get real
-     button affordance; label-only pills stay static. */
-  .swarm-pill[data-interactive]:focus-visible {
+     button affordance; label-only pills stay static. A toned pill's focus
+     ring takes its tone; a neutral pill keeps the house plasma ring from
+     the base :focus-visible rule, as its own fg-dim would read as a
+     thicker border. */
+  .swarm-pill[data-interactive]:not([data-tone="neutral"]):focus-visible {
     outline-color: var(--pill-tone);
   }
 

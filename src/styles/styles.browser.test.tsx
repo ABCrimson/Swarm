@@ -13,7 +13,9 @@ import "#components/graph/WorkerDetail";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
 import { Button } from "#components/ui/Button";
+import { Pill, type PillTone } from "#components/ui/Pill";
 
 /** The calt-off value the `--font-mono--font-feature-settings` token holds, as both engines serialize it. */
 const CALT_OFF = '"calt" 0';
@@ -50,6 +52,16 @@ function render(ui: React.ReactElement): HTMLElement {
 /** The first family in a computed `font-family`, unquoted (Chromium quotes it, WebKit does not). */
 function firstFamily(el: Element): string | undefined {
   return getComputedStyle(el).fontFamily.split(",")[0]?.trim().replaceAll('"', "");
+}
+
+/** The engine's computed serialization of a colour token, read through `color` on a scratch element. */
+function tokenColor(token: string): string {
+  const reference = document.createElement("span");
+  reference.style.color = `var(${token})`;
+  mountHost().append(reference);
+  const color = getComputedStyle(reference).color;
+  reference.remove();
+  return color;
 }
 
 /** Appends `tag` with `className` to the test's host and returns it. */
@@ -116,5 +128,38 @@ describe("button face", () => {
     const buttons = target.querySelectorAll(".swarm-btn");
     expect(buttons).toHaveLength(16);
     for (const button of buttons) expect(firstFamily(button)).toBe("DM Sans Variable");
+  });
+});
+
+describe("interactive pill focus ring", () => {
+  async function focusedPill(tone: PillTone): Promise<Element> {
+    const target = render(
+      <Pill interactive tone={tone} size="sm">
+        Commit Only
+      </Pill>,
+    );
+    await userEvent.tab();
+    const pill = target.querySelector(".swarm-pill");
+    expect(pill).not.toBeNull();
+    expect(pill?.matches(":focus-visible")).toBe(true);
+    return pill ?? target;
+  }
+
+  it("draws the house plasma ring on a neutral pill", async () => {
+    const pill = await focusedPill("neutral");
+    expect(getComputedStyle(pill).outlineColor).toBe(tokenColor("--color-plasma"));
+    expect(getComputedStyle(pill).outlineColor).not.toBe(tokenColor("--color-fg-dim"));
+  });
+
+  it("keeps a toned pill's own ring", async () => {
+    expect(getComputedStyle(await focusedPill("danger")).outlineColor).toBe(
+      tokenColor("--color-rose"),
+    );
+  });
+
+  it("keeps the info tone's plasma ring", async () => {
+    expect(getComputedStyle(await focusedPill("info")).outlineColor).toBe(
+      tokenColor("--color-plasma"),
+    );
   });
 });
