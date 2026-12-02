@@ -9,7 +9,11 @@ import { expect, test } from "./fixtures.ts";
 const MAIN_MODULE = /\/(src\/main\.tsx|assets\/main-[\w-]+\.js)(\?|$)/;
 
 // src/boot.ts rethrows the import failure from its top-level await after it
-// shows the message, so the page reports one uncaught error by design.
+// shows the message, so the page reports one uncaught error by design. Its
+// text is the engine's: Chromium reports "Failed to fetch dynamically imported
+// module: <url>", WebKit "Importing a module script failed." (both read from
+// `pageerror` on 2026-12-02, Playwright 1.66 on Ubuntu 26.10, production
+// bundle).
 test.use({ allowedPageErrors: [/dynamically imported module|Importing a module script failed/] });
 
 test("a failed app module load shows the start-failure message", async ({ page }) => {

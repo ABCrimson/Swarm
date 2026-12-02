@@ -23,8 +23,10 @@ import type { DomainEventFrame } from "./tauri-ipc.ts";
  * There is no `system_metrics` heartbeat (the daemon sends one every
  * 500 ms): every rpc is answered at once, so the transport's link
  * watchdog, which relies on that heartbeat, never reaches a check with an
- * rpc pending. And `rpcResult` shares the event channel's order, where
- * the daemon serves it on a priority lane (`crates/swarmd/src/ws.rs`).
+ * rpc pending, and {@link installSwarmd} keeps `online` from the page, so
+ * the wake probe, which relies on it too, never abandons a quiet socket.
+ * And `rpcResult` shares the event channel's order, where the daemon serves
+ * it on a priority lane (`crates/swarmd/src/ws.rs`).
  */
 export interface SwarmdScript {
   /** The daemon token a `hello` must carry. */
@@ -225,8 +227,32 @@ function isClientFrame(raw: unknown): raw is HelloFrame | RpcFrame {
   );
 }
 
-/** Routes the page's `/ws` socket to a new {@link FakeSwarmd}; call before `page.goto`. */
+/**
+ * Routes the page's `/ws` socket to a new {@link FakeSwarmd}; call before
+ * `page.goto`.
+ *
+ * It also keeps `online` events from the page's listeners. `wsTransport`
+ * answers a wake (`online`, `pageshow`, the tab turning visible) by
+ * abandoning an open socket that delivers no frame within `WAKE_PROBE_MS`.
+ * The daemon's 500 ms `system_metrics` heartbeat keeps a live socket past
+ * that probe; this stand-in has none, so a wake replaces a healthy socket,
+ * and a live event published before the reconnect is lost to a tab that has
+ * seen no event yet (its `hello` is cold). WebKit fires `online` on the page after load at times:
+ * measured on 2026-12-02 in WSL Ubuntu 26.10 with Playwright's WebKit 27.2
+ * against the CI production bundle, about 1.5 s after `pageshow` in 1 of 20
+ * runs of the reconnect test, and two of three runs of CI's e2e command had
+ * one `web-webkit` failure of that shape (the reconnect test's second socket
+ * opening before the drop; the cold-attach test's live worker never shown).
+ * A dispatched `online` reproduces both on either engine, and Chromium fired
+ * none in 20 runs. Without the event the transport keeps the socket, as a
+ * wake does with a real daemon.
+ */
 export async function installSwarmd(page: Page, script: SwarmdScript): Promise<FakeSwarmd> {
+  await page.addInitScript(() => {
+    window.addEventListener("online", (event) => event.stopImmediatePropagation(), {
+      capture: true,
+    });
+  });
   const daemon = new FakeSwarmd(script);
   await page.routeWebSocket(/\/ws$/, (route) => daemon.accept(route));
   return daemon;

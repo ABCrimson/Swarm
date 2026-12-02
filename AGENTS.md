@@ -232,7 +232,7 @@ pnpm build              # also: pnpm build:web
 pnpm check:compiler     # also: NAPI_RS_FORCE_WASI=true pnpm check:compiler
 pnpm check:raw-oklch    # the raw-OKLCH Biome plugins still fail their fixtures; no stale exception
 pnpm exec knip --treat-config-hints-as-errors   # dead code / unused deps (knip.jsonc)
-pnpm test:e2e --shuffle # Playwright (chromium and web; webkit, web-webkit and firefox are opt-in projects)
+pnpm test:e2e --shuffle --project=chromium --project=web --project=webkit --project=web-webkit   # Playwright in Chromium and WebKit; firefox is opt-in
 pnpm build:site         # docs site
 ```
 
