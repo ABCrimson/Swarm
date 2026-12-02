@@ -153,9 +153,9 @@ fn window_icon_is_the_full_size_png() {
 /// capability does not grant: tauri-cli sets `REMOVE_UNUSED_COMMANDS`
 /// whenever it loads the config, for the build scripts and `generate_handler!`,
 /// which then route only the granted ones (tauri-utils
-/// `acl::build::generate_allowed_commands`). Among them are every
-/// `plugin:store` command, the fs commands beyond read, read-dir, stat
-/// and write, and the four `NOT_WIRED` registry commands. The one runtime
+/// `acl::build::generate_allowed_commands`). Among them are the fs
+/// commands beyond read, read-dir, stat and write, and the four
+/// `NOT_WIRED` registry commands. The one runtime
 /// grant, `dialog_grants`, adds `fs:scope` entries and no command, so
 /// nothing it needs is dropped. `cargo test` and `cargo build` route
 /// everything.

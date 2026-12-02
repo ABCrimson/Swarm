@@ -472,22 +472,26 @@ The data directory is Tauri's app data directory for the bundle identifier
 | `codex-home/<worker id>/` | Rust | Each Codex worker's private `CODEX_HOME` (Swarm `config.toml` with Codex's built-in apps, remote-plugin, computer-use, browser (four features) and skill MCP-install features off, a copy of `auth.json`, Codex state); kept for `thread/resume` while the worker exists; `kill_worker` deletes it once the worker is gone (`CodexAdapter::remove_worker_home`; a kill that fails with the worker still registered keeps it) ([ADR-0038](adr/0038-agent-provider-trust-model.md)). |
 | `daemon.lock`, `daemon.lock.json` | Rust | The single-instance lock and who holds it. |
 | `daemon-token` | `swarmd` | The bearer token (`0600`, or a current-user DACL on Windows). |
-| `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json` | webview, through the shell's `store_*` commands (`tauri-plugin-store` files) | Preferences, session snapshots, templates. |
+| `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json` | webview, through the shell's `store_*` commands (swarm-core `stores`) | Preferences, session snapshots, templates. |
 
 All JSON state files go through `state_file`: a malformed file is moved aside to
 `<name>.corrupt-<unix ms>`, an unreadable one is left alone, and writes are atomic and durable
-([ADR-0026](adr/0026-rust-owns-config-and-sessions.md)). The three webview files are
-tauri-plugin-store files (one pretty-printed JSON object), which the shell writes itself, atomically,
-100 ms after the last change and at exit when a change is pending. The webview names one of them
-(`settings`, `snapshots`, `templates`), never a path: the plugin's own `load` resolves any path it is given, so the capability grants none of its commands. A
+([ADR-0026](adr/0026-rust-owns-config-and-sessions.md)). The three webview files are each one
+pretty-printed JSON object (the format tauri-plugin-store wrote, so older installs' files load
+unchanged), kept by swarm-core's `stores` module: one in-memory map per file, read on first use. The
+desktop shell writes a file 100 ms after its last change, on a blocking thread, at once on
+`store_save`, and at exit for each file with an unsaved change; a crash inside the 100 ms window loses
+the changes since the last save. The webview names one of them (`settings`, `snapshots`,
+`templates`), never a path, and the app registers no store plugin. A
 `store_set` refuses a key over 256 bytes and a write that would grow an entry or the file past its
 store's bound (settings and templates: 32 MiB per entry, 64 MiB per file; snapshots: 256 MiB per
 session, 1 GiB per file), with a typed `StoreError` whose message says what to delete. Only growth is
 refused, so a file already over keeps its reads, deletes and same-size replacements. The bounds keep
 the file parseable at launch; they are no defence against a compromised page, which holds `write_file`.
-A file that does not parse on its first open is moved aside to `<name>.corrupt-<unix ms>` before the
-store opens empty, a file that cannot be read is not opened at all, and that or a failed debounced
-write reaches the user as one toast through the shell's `swarm://store-problem` event.
+A file that is not a JSON object on its first read is moved aside to `<name>.corrupt-<unix ms>` before
+the store opens empty, a file that cannot be read is left as it is and read again by the next command,
+and a file set aside or a failed debounced write reaches the user as one toast through the shell's
+`swarm://store-problem` event.
 A refused snapshot is not saved, and no snapshot is deleted to make room: an automatic one shows a
 toast, and new snapshots stay refused until sessions, and with them their snapshots, are deleted.
 
@@ -516,7 +520,7 @@ shells return the registry's value untouched, so desktop and daemon report ident
 
 - `lib.rs` installs the process's one Tokio runtime (threads named `swarm-tokio`) as Tauri's async runtime
   and builds `tauri::Builder::default().runtime(Wry::default())` with the plugins `fs`, `dialog`,
-  `opener` (link-click handling off), `store`, `updater`, `notification`, `window-state` and the app's own `swarm-lifecycle`. Release builds log JSON at
+  `opener` (link-click handling off), `updater`, `notification`, `window-state` and the app's own `swarm-lifecycle`. Release builds log JSON at
   `info` to `swarm-desktop.log` in the app log directory (rotated past 8 MiB); `RUST_LOG` overrides.
 - In bundled builds only (`!tauri::is_dev()`), `single-instance` is the first plugin: a second launch hands over
   to the running instance, which shows, unminimizes and focuses `main` (`focus_main`), and exits 0. Dev
@@ -528,10 +532,11 @@ shells return the registry's value untouched, so desktop and daemon report ident
   before the app runs. The capability grants none of its commands; `config_contract.rs` pins the flags.
 - `startup.rs` runs in `setup`: resolve the data directory, `Runtime::start` with an `emit` closure that
   forwards each envelope to the webview on `swarm://events` from the writer thread (a slow webview backs
-  up the writer instead of losing events), manage `Ctx`, `Registry` and the runtime, then show the main
+  up the writer instead of losing events), manage `Ctx`, `Registry`, the webview's store files
+  (`WebviewStores`, once the runtime holds the data directory's lock) and the runtime, then show the main
   window (created hidden). A start failure is shown in a non-blocking dialog and the app exits.
-- `commands/command_list.rs` is the one list of app command names (registry, then native). `commands/mod.rs` expands it through `commands!` into one forwarder per registry command (arguments in, registry JSON out, untouched); `build.rs` hands the same names to `tauri_build::AppManifest::commands`, which generates `allow-<command>`/`deny-<command>` for each. `commands/native.rs` holds `check_for_updates`, `open_worker_directory` and `send_notification`.
-- `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), runs `Runtime::shutdown` once (2.5 s for agent sessions, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
+- `commands/command_list.rs` is the one list of app command names (registry, then native). `commands/mod.rs` expands it through `commands!` into one forwarder per registry command (arguments in, registry JSON out, untouched); `build.rs` hands the same names to `tauri_build::AppManifest::commands`, which generates `allow-<command>`/`deny-<command>` for each. `commands/native.rs` holds `check_for_updates`, `open_worker_directory` and `send_notification`, and `commands/native/store.rs` the five `store_*` commands with their per-file debounced save.
+- `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
   (`RunEvent::ExitRequested` with no code) and, on macOS, Cmd+Q / the app menu's Quit are held and a native
   dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"; `registry.count()` counts idle
