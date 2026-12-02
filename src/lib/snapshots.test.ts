@@ -97,8 +97,11 @@ describe("#lib/snapshots", () => {
     useSessionStore.getState().addSession(s);
     const ids: string[] = [];
     for (let i = 0; i < 20; i++) ids.push((await createSnapshot(s)).id);
-    // Worded as the shell words a size refusal: no wording makes the write lossy.
-    const refusal = `Saving "swarm:snapshots:${s.id}" Would Make swarm-snapshots.json Larger Than 64 MiB.`;
+    // A size refusal, as #lib/lazy-store rethrows it: no refusal makes the write lossy.
+    const refusal = Object.assign(
+      new Error("swarm-snapshots.json Would Grow Past 1 GiB, So The Snapshot Was Not Saved."),
+      { kind: "fileTooLarge" },
+    );
     snapshotsStore.set.mockClear().mockRejectedValueOnce(refusal);
 
     await expect(createSnapshot(s)).rejects.toBe(refusal);

@@ -14,8 +14,9 @@ import { appSettingsAtom } from "#store/ui";
  * at least one minute, see `appSettingsAtom`), and deletes a session's
  * snapshots when the session is deleted (`session_deleted`), so
  * `swarm-snapshots.json` does not keep them forever. A failed snapshot
- * (the file full at its 64 MiB bound, say) shows one error toast, which
- * the next failure replaces rather than stacks. Both are no-ops
+ * (the file at its 1 GiB bound, say, whose message says to delete
+ * sessions) shows one error toast, which the next failure replaces rather
+ * than stacks. Both are no-ops
  * unless the transport offers local stores and the Tauri bridge is
  * present: snapshots are local store files, read and written without a
  * user action, so a plain-browser preview of the desktop build must not

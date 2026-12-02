@@ -1,3 +1,4 @@
+import * as z from "zod";
 import { invoke, isTauri } from "#lib/tauri";
 
 // The webview's three store files, one handle per file. Each method is
@@ -23,13 +24,49 @@ import { invoke, isTauri } from "#lib/tauri";
 /** A store file, by the name the `store_*` commands take. */
 export type StoreName = "settings" | "snapshots" | "templates";
 
-/** Runs one `store_*` command on the Tauri transport; rejects outside the desktop shell. */
-async function storeCommand<T>(command: string, args: Record<string, unknown>): Promise<T> {
-  if (!isTauri()) throw new Error("Local Stores Need The Desktop App");
-  return invoke<T>(command, args);
+/** The shell's `StoreError` (`store.rs`): `{ kind, message }`. */
+const StoreErrorSchema = z.object({
+  kind: z.enum(["keyTooLong", "entryTooLarge", "fileTooLarge", "io"]),
+  message: z.string(),
+});
+
+/** Why a store command failed: a bound it would grow past, or `io`. */
+export type StoreErrorKind = z.infer<typeof StoreErrorSchema>["kind"];
+
+/**
+ * A `store_*` command's failure. Branch on `kind`, never on the wording;
+ * `message` is the shell's Title Case sentence, which says what happened
+ * and, for a size refusal, what to delete.
+ */
+export class StoreError extends Error {
+  readonly kind: StoreErrorKind;
+
+  constructor(kind: StoreErrorKind, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "StoreError";
+    this.kind = kind;
+  }
 }
 
-/** One store file's key-value API. Values are JSON; the shell bounds the key, the value and the file. */
+/**
+ * Runs one `store_*` command on the Tauri transport; rejects outside the
+ * desktop shell, and with a {@link StoreError} when the shell refuses.
+ */
+async function storeCommand<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  if (!isTauri()) throw new Error("Local Stores Need The Desktop App");
+  try {
+    return await invoke<T>(command, args);
+  } catch (err) {
+    const refusal = StoreErrorSchema.safeParse(err);
+    if (!refusal.success) throw err;
+    throw new StoreError(refusal.data.kind, refusal.data.message, { cause: err });
+  }
+}
+
+/**
+ * One store file's key-value API. Values are JSON; the shell bounds the
+ * key, each entry and the file, and refuses only growth past a bound.
+ */
 export class NativeStore {
   readonly #name: StoreName;
 

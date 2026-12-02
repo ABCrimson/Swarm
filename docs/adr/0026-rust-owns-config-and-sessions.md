@@ -83,7 +83,8 @@ the plugin's `StoreBuilder` under its fixed name, so the files, their location a
 the ones the plugin's `LazyStore` wrote, and stored data loads unchanged. The plugin's auto-save is off,
 because it writes the whole file inside a Tokio task; the shell writes a file 100 ms after its last
 change on a blocking thread, and the plugin saves every open store on exit. `store_set` refuses a key
-over 256 bytes, a value over 32 MiB and a file over 64 MiB. `src/lib/lazy-store.ts` exports the three
+over 256 bytes and only a write that grows an entry or the file past its store's bound (settings and
+templates 32 MiB and 64 MiB, snapshots 256 MiB and 1 GiB), with a typed `{ kind, message }` error. `src/lib/lazy-store.ts` exports the three
 handles (`settingsStore`, `snapshotsStore`, `templatesStore`). `capabilities/default.json` is the only
 capability and `tauri.conf.json` inlines none (both pinned by tests), and a packaged build
 (`build.removeUnusedCommands`) does not contain the plugin's commands at all.

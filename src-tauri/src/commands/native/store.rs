@@ -18,14 +18,18 @@
 //! a path (in its managed state, reached through the app handle), so every
 //! command shares one in-memory store per file. Each store is opened with
 //! the plugin's auto-save off, because the plugin would write the file
-//! inside a Tokio task, blocking a worker thread for up to 64 MiB of
-//! serializing and writing. The shell debounces instead
+//! inside a Tokio task, blocking a worker thread for as long as serializing
+//! and writing the whole file takes (up to 1 GiB of snapshots). The shell debounces instead
 //! ([`schedule_save`]): a change is written [`SAVE_DEBOUNCE`] after the
 //! file's last change, on a blocking thread. The plugin still saves every
 //! loaded store when the app exits.
 //!
-//! A write is bounded ([`LIMITS`]): an unbounded `store_set` would let the
-//! webview fill the disk through IPC.
+//! Each file and each of its entries is bounded ([`StoreFile::limits`]),
+//! and only growth past a bound is refused. The bounds keep each file small
+//! enough for the next launch to read and parse whole, and stop a runaway
+//! caller before it gets there; they are no defence against a compromised
+//! page, which holds the fs plugin's `write_file`. A refusal reaches the
+//! webview as a [`StoreError`] with a typed `kind`.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -33,8 +37,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::Deserialize;
-use serde::ser::{Serialize, SerializeMap, Serializer};
+use serde::ser::{SerializeMap, Serializer};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::AppHandle;
 use tauri_plugin_store::{Store, StoreBuilder, resolve_store_path};
@@ -74,31 +78,120 @@ impl StoreFile {
             Self::Templates => "swarm-templates.json",
         }
     }
+
+    /// How large the file and each of its entries may grow.
+    const fn limits(self) -> &'static Limits {
+        match self {
+            Self::Settings | Self::Templates => &SMALL_FILE_LIMITS,
+            Self::Snapshots => &SNAPSHOT_LIMITS,
+        }
+    }
+
+    /// What one entry of the file is, for the user.
+    const fn entry_noun(self) -> &'static str {
+        match self {
+            Self::Settings => "The Setting",
+            Self::Snapshots => "The Snapshot",
+            Self::Templates => "The Template",
+        }
+    }
+
+    /// What the user can do when the file is at its bound.
+    const fn remedy(self) -> &'static str {
+        match self {
+            Self::Settings => "Remove Custom Tools You No Longer Use.",
+            Self::Snapshots => "Delete Sessions You No Longer Need; Their Snapshots Go With Them.",
+            Self::Templates => "Delete Templates You No Longer Use.",
+        }
+    }
 }
 
-/// How much one `store_set` may write, in bytes of JSON.
+/// How large a store may grow, in bytes of the file as written (the
+/// plugin's pretty-printed JSON). [`admit`] refuses only growth past a
+/// bound: a write that leaves an entry and the file no larger than before
+/// passes even when they are already over.
 struct Limits {
+    /// A key's length.
     key: usize,
-    value: usize,
+    /// One entry: its key and value as the file holds them ([`entry_len`]).
+    entry: usize,
+    /// The whole file.
     file: usize,
 }
 
-/// The write bounds. The longest key written today is
-/// `swarm:snapshots:<uuid>` (52 bytes). The largest value is one session's
-/// snapshot list: up to 50 snapshots, each copying the session's workers
-/// with up to 10,000 characters of terminal output apiece, which JSON
-/// escaping can double; 32 MiB holds that for a session of a dozen or more
-/// busy workers. Every write re-serializes the whole file (and the next
-/// launch reads it whole), so the file stops at 64 MiB.
-const LIMITS: Limits = Limits {
-    key: 256,
-    value: 32 << 20,
+/// The longest key the webview writes is `swarm:snapshots:<uuid>` (52
+/// bytes).
+const KEY_LIMIT: usize = 256;
+
+/// `swarm-settings.json` and `swarm-templates.json` hold UI preferences,
+/// custom tools and session templates: a few KiB of settings and
+/// user-typed text. 32 MiB per entry and 64 MiB per file are far above
+/// that and still quick to parse at every launch.
+const SMALL_FILE_LIMITS: Limits = Limits {
+    key: KEY_LIMIT,
+    entry: 32 << 20,
     file: 64 << 20,
 };
 
-/// Serializes the size checks and the write of every `store_set`, so two
-/// concurrent writes cannot both pass the file bound.
-static WRITES: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+/// `swarm-snapshots.json` holds one entry per session: its up to 50
+/// snapshots, each copying the session's workers with up to 10,000 UTF-16
+/// units of terminal output apiece, which JSON can grow up to sixfold (a
+/// control character escapes to six bytes). Measured at that output cap
+/// (serde_json 1.0.154), one session's 50 snapshots take 1.00 MiB with one
+/// worker of coloured terminal output, 4.40 MiB with five and 17.14 MiB
+/// with twenty; output made only of control characters takes 57.84 MiB
+/// with twenty. An entry may take 256 MiB, over four times that worst
+/// case. Nothing bounds the number of sessions, and their snapshots stay
+/// until the session is deleted, so the file may take 1 GiB: about 230
+/// sessions of five such workers.
+const SNAPSHOT_LIMITS: Limits = Limits {
+    key: KEY_LIMIT,
+    entry: 256 << 20,
+    file: 1 << 30,
+};
+
+/// A `store_*` failure, sent to the webview as `{ "kind": "fileTooLarge",
+/// "message": "…" }` like swarm-core's `ShipError`: the page branches on
+/// `kind`, never on the wording, and shows `message`, a Title Case
+/// sentence that says what happened and, for a refusal, what to do.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct StoreError {
+    kind: StoreErrorKind,
+    message: String,
+}
+
+/// Why a `store_*` command failed.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum StoreErrorKind {
+    /// The key is longer than its store's bound; nothing was stored.
+    KeyTooLong,
+    /// The entry would grow past its store's bound; nothing was stored.
+    EntryTooLarge,
+    /// The file would grow past its store's bound; nothing was stored.
+    FileTooLarge,
+    /// The file could not be opened or written, or the command's task
+    /// failed.
+    Io,
+}
+
+impl StoreError {
+    /// A [`StoreErrorKind::Io`] failure of `what`, logged.
+    fn io(what: &str, error: impl std::fmt::Display) -> Self {
+        tracing::warn!(%error, "{what} failed");
+        Self {
+            kind: StoreErrorKind::Io,
+            message: error.to_string(),
+        }
+    }
+}
+
+/// The length of each store file as written, by its resolved path, from
+/// its first `store_set` on. Holding the lock serializes every write's size
+/// check and change, so two concurrent writes cannot both pass the file
+/// bound.
+static WRITES: parking_lot::Mutex<BTreeMap<PathBuf, usize>> =
+    parking_lot::Mutex::new(BTreeMap::new());
 
 /// How long after a file's last change it is written: the plugin's own
 /// auto-save default.
@@ -114,14 +207,14 @@ static CHANGES: parking_lot::Mutex<BTreeMap<PathBuf, u64>> =
 ///
 /// # Errors
 ///
-/// A message when the file cannot be opened.
+/// [`StoreErrorKind::Io`] when the file cannot be opened.
 #[tauri::command]
 #[tracing::instrument(level = "debug", skip_all, fields(file = store.file_name()))]
 pub async fn store_get<R: tauri::Runtime>(
     app: AppHandle<R>,
     store: StoreFile,
     key: String,
-) -> Result<Option<Value>, String> {
+) -> Result<Option<Value>, StoreError> {
     blocking(move || Ok(open(&app, store)?.0.get(key))).await
 }
 
@@ -130,9 +223,10 @@ pub async fn store_get<R: tauri::Runtime>(
 ///
 /// # Errors
 ///
-/// A message when the key, the value or the file after the write would
-/// exceed [`LIMITS`] (nothing is stored then), or the file cannot be
-/// opened.
+/// [`StoreErrorKind::KeyTooLong`], [`StoreErrorKind::EntryTooLarge`] or
+/// [`StoreErrorKind::FileTooLarge`] when the write would grow past the
+/// store's [`Limits`] (nothing is stored then), [`StoreErrorKind::Io`]
+/// when the file cannot be opened.
 #[tauri::command]
 #[tracing::instrument(level = "debug", skip_all, fields(file = store.file_name()))]
 pub async fn store_set<R: tauri::Runtime>(
@@ -140,12 +234,23 @@ pub async fn store_set<R: tauri::Runtime>(
     store: StoreFile,
     key: String,
     value: Value,
-) -> Result<(), String> {
+) -> Result<(), StoreError> {
     blocking(move || {
         let (file, path) = open(&app, store)?;
         {
-            let _writes = WRITES.lock();
-            admit(store, &key, &value, &LIMITS, || file.entries())?;
+            let mut lengths = WRITES.lock();
+            let length = lengths
+                .entry(path.clone())
+                .or_insert_with(|| file_len(&file.entries()));
+            let old = file.get(&key).map(|old| entry_len(&key, &old));
+            *length = admit(
+                store,
+                store.limits(),
+                &key,
+                entry_len(&key, &value),
+                old,
+                *length,
+            )?;
             file.set(key, value);
         }
         schedule_save(file, path);
@@ -159,17 +264,31 @@ pub async fn store_set<R: tauri::Runtime>(
 ///
 /// # Errors
 ///
-/// A message when the file cannot be opened.
+/// [`StoreErrorKind::Io`] when the file cannot be opened.
 #[tauri::command]
 #[tracing::instrument(level = "debug", skip_all, fields(file = store.file_name()))]
 pub async fn store_delete<R: tauri::Runtime>(
     app: AppHandle<R>,
     store: StoreFile,
     key: String,
-) -> Result<bool, String> {
+) -> Result<bool, StoreError> {
     blocking(move || {
         let (file, path) = open(&app, store)?;
-        let deleted = file.delete(key);
+        let deleted = {
+            let mut lengths = WRITES.lock();
+            // Measured only once a `store_set` has counted the file.
+            let old = lengths
+                .contains_key(&path)
+                .then(|| file.get(&key).map(|old| entry_len(&key, &old)))
+                .flatten();
+            let deleted = file.delete(&key);
+            if let Some(old) = old
+                && let Some(length) = lengths.get_mut(&path)
+            {
+                *length -= old;
+            }
+            deleted
+        };
         if deleted {
             schedule_save(file, path);
         }
@@ -182,13 +301,13 @@ pub async fn store_delete<R: tauri::Runtime>(
 ///
 /// # Errors
 ///
-/// A message when the file cannot be opened.
+/// [`StoreErrorKind::Io`] when the file cannot be opened.
 #[tauri::command]
 #[tracing::instrument(level = "debug", skip_all, fields(file = store.file_name()))]
 pub async fn store_entries<R: tauri::Runtime>(
     app: AppHandle<R>,
     store: StoreFile,
-) -> Result<Vec<(String, Value)>, String> {
+) -> Result<Vec<(String, Value)>, StoreError> {
     blocking(move || Ok(open(&app, store)?.0.entries())).await
 }
 
@@ -197,21 +316,19 @@ pub async fn store_entries<R: tauri::Runtime>(
 ///
 /// # Errors
 ///
-/// A message when the file cannot be opened or written (disk full, an
-/// unwritable app data directory).
+/// [`StoreErrorKind::Io`] when the file cannot be opened or written (disk
+/// full, an unwritable app data directory).
 #[tauri::command]
 #[tracing::instrument(level = "debug", skip_all, fields(file = store.file_name()))]
 pub async fn store_save<R: tauri::Runtime>(
     app: AppHandle<R>,
     store: StoreFile,
-) -> Result<(), String> {
+) -> Result<(), StoreError> {
     blocking(move || {
         let (file, path) = open(&app, store)?;
         next_change(&path);
-        file.save().map_err(|error| {
-            tracing::warn!(%error, "saving a store failed");
-            error.to_string()
-        })
+        file.save()
+            .map_err(|error| StoreError::io("saving a store", error))
     })
     .await
 }
@@ -219,11 +336,11 @@ pub async fn store_save<R: tauri::Runtime>(
 /// Runs `op` off the async worker threads: the first open of a file reads
 /// it, and `store_save` writes it.
 async fn blocking<T: Send + 'static>(
-    op: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
+    op: impl FnOnce() -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, StoreError> {
     tauri::async_runtime::spawn_blocking(op)
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| StoreError::io("a store task", error))?
 }
 
 /// The plugin's store for `file`, loaded from disk on first use, with its
@@ -232,15 +349,12 @@ async fn blocking<T: Send + 'static>(
 fn open<R: tauri::Runtime>(
     app: &AppHandle<R>,
     file: StoreFile,
-) -> Result<(Arc<Store<R>>, PathBuf), String> {
+) -> Result<(Arc<Store<R>>, PathBuf), StoreError> {
     let opened = resolve_store_path(app, file.file_name()).and_then(|path| {
         let store = StoreBuilder::new(app, &path).disable_auto_save().build()?;
         Ok((store, path))
     });
-    opened.map_err(|error| {
-        tracing::warn!(%error, "opening a store failed");
-        error.to_string()
-    })
+    opened.map_err(|error| StoreError::io("opening a store", error))
 }
 
 /// Numbers a change or save of the file at `path`, superseding every save
@@ -271,66 +385,93 @@ fn schedule_save<R: tauri::Runtime>(store: Arc<Store<R>>, path: PathBuf) {
     });
 }
 
-/// Checks a write of `value` under `key` against `limits`; `entries` is
-/// the file's current content, read only once the key and value pass.
+/// Checks a write to `file` of an entry `new` bytes long under `key`
+/// against `limits`, where `old` is the length of the entry it replaces
+/// and `length` the file's; returns the file's length after the write.
+/// Only growth is refused: an entry or a file already over its bound
+/// takes a write that does not make it larger.
 fn admit(
     file: StoreFile,
-    key: &str,
-    value: &Value,
     limits: &Limits,
-    entries: impl FnOnce() -> Vec<(String, Value)>,
-) -> Result<(), String> {
+    key: &str,
+    new: usize,
+    old: Option<usize>,
+    length: usize,
+) -> Result<usize, StoreError> {
+    let refuse = |kind, message| Err(StoreError { kind, message });
     if key.len() > limits.key {
-        return Err(format!("A Store Key Is At Most {} Bytes.", limits.key));
+        return refuse(
+            StoreErrorKind::KeyTooLong,
+            format!("A Store Key Is At Most {} Bytes.", limits.key),
+        );
     }
-    if json_len(|writer| serde_json::to_writer(writer, value)) > limits.value {
-        return Err(format!(
-            "The Value Of \"{key}\" Is Larger Than {}.",
-            size(limits.value)
-        ));
+    let old = old.unwrap_or(0);
+    let grows = new > old;
+    if grows && new > limits.entry {
+        return refuse(
+            StoreErrorKind::EntryTooLarge,
+            format!(
+                "{} Would Take More Than {} Of {}, So It Was Not Saved.",
+                file.entry_noun(),
+                size(limits.entry),
+                file.file_name()
+            ),
+        );
     }
-    let entries = entries();
-    let after = After {
-        entries: &entries,
-        key,
-        value,
-    };
-    // The file as the plugin's default serializer writes it.
-    if json_len(|writer| serde_json::to_writer_pretty(writer, &after)) > limits.file {
-        return Err(format!(
-            "Saving \"{key}\" Would Make {} Larger Than {}.",
-            file.file_name(),
-            size(limits.file)
-        ));
+    let after = length - old + new;
+    if grows && after > limits.file {
+        return refuse(
+            StoreErrorKind::FileTooLarge,
+            format!(
+                "{} Would Grow Past {}, So {} Was Not Saved. {}",
+                file.file_name(),
+                size(limits.file),
+                file.entry_noun(),
+                file.remedy()
+            ),
+        );
     }
-    Ok(())
+    Ok(after)
 }
 
-/// `bytes` in MiB, or in bytes below one MiB.
+/// `bytes` in GiB or MiB when it is a whole number of them, else in bytes.
 fn size(bytes: usize) -> String {
-    if bytes >= 1 << 20 {
+    if bytes >= 1 << 30 && bytes.is_multiple_of(1 << 30) {
+        format!("{} GiB", bytes >> 30)
+    } else if bytes >= 1 << 20 && bytes.is_multiple_of(1 << 20) {
         format!("{} MiB", bytes >> 20)
     } else {
         format!("{bytes} Bytes")
     }
 }
 
-/// The store's content once `key` holds `value`. Its JSON is as long as
-/// the file the plugin would write: a map's serialized length does not
-/// depend on its key order.
-struct After<'a> {
-    entries: &'a [(String, Value)],
+/// The bytes the entry `key: value` takes in the file as written: its
+/// pretty-printed line and the two bytes that part it from the next (a
+/// comma and a newline). The plugin writes `{`, each line after a newline
+/// (and a comma from the second on), then a newline and `}`, so a file is
+/// 2 bytes plus the sum over its entries (`{}` for none), and a one-entry
+/// map is its line plus 4.
+fn entry_len(key: &str, value: &Value) -> usize {
+    json_len(|writer| serde_json::to_writer_pretty(writer, &Entry { key, value })) - 2
+}
+
+/// The length of the file holding `entries`, as the plugin writes it.
+fn file_len(entries: &[(String, Value)]) -> usize {
+    2 + entries
+        .iter()
+        .map(|(key, value)| entry_len(key, value))
+        .sum::<usize>()
+}
+
+/// A map of the one entry `key: value`.
+struct Entry<'a> {
     key: &'a str,
     value: &'a Value,
 }
 
-impl Serialize for After<'_> {
+impl Serialize for Entry<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let kept = self.entries.iter().filter(|(key, _)| key != self.key);
-        let mut map = serializer.serialize_map(None)?;
-        for (key, value) in kept {
-            map.serialize_entry(key, value)?;
-        }
+        let mut map = serializer.serialize_map(Some(1))?;
         map.serialize_entry(self.key, self.value)?;
         map.end()
     }
@@ -646,17 +787,64 @@ mod tests {
         }
     }
 
-    /// A key over the bound is refused over IPC and nothing is stored.
+    /// A file already over its bounds (an install from before them, or
+    /// keys written by an older build) keeps working: every entry reads,
+    /// a replacement that does not grow its entry or the file is stored,
+    /// and a delete removes an entry whose key or size is over.
+    #[test]
+    fn a_file_over_its_bounds_keeps_reads_deletes_and_non_growing_writes() {
+        let harness = Harness::new("over-bound");
+        let path = harness.path(StoreFile::Settings);
+        // Two entries over the 32 MiB entry bound make a file over 64 MiB.
+        let big = |fill: &str| fill.repeat(33 << 20);
+        let long_key = "k".repeat(300);
+        let existing = json!({ "a": big("a"), "b": big("b"), long_key.as_str(): 1 });
+        std::fs::write(&path, serde_json::to_vec_pretty(&existing).unwrap()).unwrap();
+
+        let entries = harness
+            .invoke("store_entries", json!({ "store": "settings" }))
+            .unwrap();
+        assert_eq!(entries.as_array().map(Vec::len), Some(3));
+        // The same length: neither the entry nor the file grows.
+        assert_eq!(
+            harness.invoke(
+                "store_set",
+                json!({ "store": "settings", "key": "a", "value": big("c") })
+            ),
+            Ok(Value::Null)
+        );
+        assert_eq!(
+            harness.invoke(
+                "store_delete",
+                json!({ "store": "settings", "key": long_key })
+            ),
+            Ok(json!(true))
+        );
+        assert_eq!(
+            harness.invoke("store_delete", json!({ "store": "settings", "key": "b" })),
+            Ok(json!(true))
+        );
+        harness
+            .invoke("store_save", json!({ "store": "settings" }))
+            .unwrap();
+        assert_eq!(
+            read_file(&path),
+            HashMap::from([("a".to_owned(), json!(big("c")))])
+        );
+    }
+
+    /// A key over the bound is refused over IPC with its typed kind, and
+    /// nothing is stored.
     #[test]
     fn an_oversized_key_is_refused() {
         let harness = Harness::new("long-key");
-        let key = "k".repeat(LIMITS.key + 1);
+        let key = "k".repeat(KEY_LIMIT + 1);
         assert_eq!(
             harness.invoke(
                 "store_set",
                 json!({ "store": "snapshots", "key": key, "value": 1 })
             ),
-            Err(json!("A Store Key Is At Most 256 Bytes."))
+            Err(json!({ "kind": "keyTooLong", "message": "A Store Key Is At Most 256 Bytes." }))
         );
         assert_eq!(
             harness.invoke("store_entries", json!({ "store": "snapshots" })),
@@ -665,86 +853,160 @@ mod tests {
         assert!(!harness.path(StoreFile::Snapshots).exists());
     }
 
-    /// The key, the value and the whole file are bounded, the file as the
-    /// plugin would write it after the change.
+    /// The key, each entry and the whole file are bounded, the file as the
+    /// plugin would write it after the change, and only growth past a
+    /// bound is refused.
     #[test]
-    fn writes_are_bounded() {
+    fn writes_are_bounded_and_only_growth_is_refused() {
         let limits = Limits {
             key: 4,
-            value: 10,
+            entry: 20,
             file: 40,
         };
-        let none = Vec::new;
-        assert!(
-            admit(
-                StoreFile::Settings,
-                "abcd",
-                &json!("12345678"),
-                &limits,
-                none
-            )
-            .is_ok()
+        let admit = |key: &str, new, old, length| {
+            admit(StoreFile::Snapshots, &limits, key, new, old, length)
+                .map_err(|error| (error.kind, error.message))
+        };
+        assert_eq!(admit("abcd", 20, None, 2), Ok(22));
+        assert_eq!(
+            admit("abcde", 1, None, 2),
+            Err((
+                StoreErrorKind::KeyTooLong,
+                "A Store Key Is At Most 4 Bytes.".to_owned()
+            ))
         );
         assert_eq!(
-            admit(StoreFile::Settings, "abcde", &json!(1), &limits, none),
-            Err("A Store Key Is At Most 4 Bytes.".to_owned())
+            admit("k", 21, None, 2),
+            Err((
+                StoreErrorKind::EntryTooLarge,
+                "The Snapshot Would Take More Than 20 Bytes Of swarm-snapshots.json, So It Was \
+                 Not Saved."
+                    .to_owned()
+            ))
         );
-        // `"123456789"` is 11 bytes of JSON.
+        // A replacement counts the new entry in place of the old one.
+        assert_eq!(admit("a", 12, Some(10), 30), Ok(32));
         assert_eq!(
-            admit(StoreFile::Settings, "k", &json!("123456789"), &limits, none),
-            Err("The Value Of \"k\" Is Larger Than 10 Bytes.".to_owned())
+            admit("b", 3, None, 38),
+            Err((
+                StoreErrorKind::FileTooLarge,
+                "swarm-snapshots.json Would Grow Past 40 Bytes, So The Snapshot Was Not Saved. \
+                 Delete Sessions You No Longer Need; Their Snapshots Go With Them."
+                    .to_owned()
+            ))
         );
-
-        let entries = || vec![("a".to_owned(), json!("1234567890123"))];
-        // {\n  "a": "1234567890123",\n  "b": 1\n} is 35 bytes.
-        assert!(admit(StoreFile::Snapshots, "b", &json!(1), &limits, entries).is_ok());
-        // Replacing `a` counts its new value, not both.
-        assert!(
-            admit(
-                StoreFile::Snapshots,
-                "a",
-                &json!("12345678"),
-                &limits,
-                entries
-            )
-            .is_ok()
+        // Already over: an entry or a file that does not grow passes.
+        assert_eq!(admit("a", 30, Some(30), 90), Ok(90));
+        assert_eq!(admit("a", 25, Some(30), 90), Ok(85));
+        assert_eq!(
+            admit("a", 10, Some(9), 90).map_err(|e| e.0),
+            Err(StoreErrorKind::FileTooLarge)
         );
         assert_eq!(
-            admit(StoreFile::Snapshots, "b", &json!(123_456), &limits, entries),
-            Err("Saving \"b\" Would Make swarm-snapshots.json Larger Than 40 Bytes.".to_owned())
+            admit("a", 31, Some(30), 40).map_err(|e| e.0),
+            Err(StoreErrorKind::EntryTooLarge)
         );
     }
 
-    /// The measured length is the length of the bytes the plugin's default
-    /// serializer writes.
+    /// The running length is the length of the bytes the plugin's default
+    /// serializer writes, for no entry, one, and several.
     #[test]
-    fn the_file_bound_measures_the_written_file() {
-        let entries = vec![
+    fn the_file_length_measures_the_written_file() {
+        let entries = [
             (
                 "x".to_owned(),
-                json!({ "nested": [1, 2, { "deep": "é\u{1b}" }] }),
+                json!({ "nested": [1, 2, { "deep": "é\u{1b}" }], "empty": {}, "list": [] }),
             ),
             ("y".to_owned(), json!(null)),
+            ("\u{2500}\"key".to_owned(), json!("\u{1b}[31m\u{2500}")),
+            ("n".to_owned(), json!([[], [{}], 1.5])),
         ];
-        let value = json!([true, "z"]);
-        let after = After {
-            entries: &entries,
-            key: "z",
-            value: &value,
+        for count in 0..=entries.len() {
+            let some = &entries[..count];
+            let written: HashMap<String, Value> = some.iter().cloned().collect();
+            assert_eq!(
+                file_len(some),
+                serde_json::to_vec_pretty(&written).unwrap().len(),
+                "{count} entries"
+            );
+        }
+    }
+
+    /// Over IPC the kept length follows every set, replacement and delete,
+    /// and equals the file the next save writes.
+    #[test]
+    fn the_kept_length_follows_sets_and_deletes() {
+        let harness = Harness::new("length");
+        let path = harness.path(StoreFile::Templates);
+        std::fs::write(&path, br#"{"old": [1, 2, 3], "gone": "x"}"#).unwrap();
+        let set = |key: &str, value: Value| {
+            harness
+                .invoke(
+                    "store_set",
+                    json!({ "store": "templates", "key": key, "value": value }),
+                )
+                .unwrap();
         };
-        let mut written: HashMap<String, Value> = entries.iter().cloned().collect();
-        written.insert("z".to_owned(), value.clone());
+        set("a", json!({ "b": [1, "\u{1b}"] }));
+        set("old", json!("shorter"));
+        set("c", json!(null));
+        harness
+            .invoke(
+                "store_delete",
+                json!({ "store": "templates", "key": "gone" }),
+            )
+            .unwrap();
+        harness
+            .invoke("store_save", json!({ "store": "templates" }))
+            .unwrap();
+        let kept = WRITES.lock().get(&path).copied();
+        assert_eq!(kept, Some(std::fs::read(&path).unwrap().len()));
+    }
+
+    /// A refusal over IPC carries its kind, and the message says what to
+    /// do; nothing is stored.
+    #[test]
+    fn a_full_file_refuses_growth_with_a_typed_error() {
+        let harness = Harness::new("full");
+        // Only the kept length is consulted, so a pretend-full file needs
+        // no gigabyte on disk.
+        let path = harness.path(StoreFile::Snapshots);
+        harness
+            .invoke("store_entries", json!({ "store": "snapshots" }))
+            .unwrap();
+        WRITES.lock().insert(path, SNAPSHOT_LIMITS.file);
+        let error = harness
+            .invoke(
+                "store_set",
+                json!({ "store": "snapshots", "key": "swarm:snapshots:s", "value": [1] }),
+            )
+            .unwrap_err();
+        assert_eq!(error["kind"], json!("fileTooLarge"));
         assert_eq!(
-            json_len(|writer| serde_json::to_writer_pretty(writer, &after)),
-            serde_json::to_vec_pretty(&written).unwrap().len()
+            error["message"],
+            json!(
+                "swarm-snapshots.json Would Grow Past 1 GiB, So The Snapshot Was Not Saved. \
+                 Delete Sessions You No Longer Need; Their Snapshots Go With Them."
+            )
+        );
+        assert_eq!(
+            harness.invoke("store_entries", json!({ "store": "snapshots" })),
+            Ok(json!([]))
         );
     }
 
     #[test]
-    fn the_limits_are_256_bytes_32_mib_and_64_mib() {
+    fn the_bounds_per_store() {
+        let bounds = |file: StoreFile| {
+            let limits = file.limits();
+            (limits.key, size(limits.entry), size(limits.file))
+        };
+        let small = (256, "32 MiB".to_owned(), "64 MiB".to_owned());
+        assert_eq!(bounds(StoreFile::Settings), small);
+        assert_eq!(bounds(StoreFile::Templates), small);
         assert_eq!(
-            (LIMITS.key, size(LIMITS.value), size(LIMITS.file)),
-            (256, "32 MiB".to_owned(), "64 MiB".to_owned())
+            bounds(StoreFile::Snapshots),
+            (256, "256 MiB".to_owned(), "1 GiB".to_owned())
         );
     }
 }

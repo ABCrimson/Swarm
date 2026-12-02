@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // The setup file stubs this module with empty stores; this suite tests
 // the real seam over the `invoke` stub, which `#lib/tauri`'s Tauri
 // transport forwards to.
-const { NativeStore, settingsStore, snapshotsStore, templatesStore } =
+const { NativeStore, StoreError, settingsStore, snapshotsStore, templatesStore } =
   await vi.importActual<typeof import("#lib/lazy-store")>("#lib/lazy-store");
 
 // Every source module, as text (Vite's raw import).
@@ -57,10 +57,26 @@ describe("#lib/lazy-store in the desktop shell", () => {
     ]);
   });
 
-  it("rejects with the shell's error, such as a write over the size bound", async () => {
-    ipc.mockRejectedValueOnce("A Store Key Is At Most 256 Bytes.");
-    await expect(settingsStore.set("k".repeat(257), 1)).rejects.toBe(
-      "A Store Key Is At Most 256 Bytes.",
+  it("rejects with a typed StoreError when the shell refuses", async () => {
+    const refusal = {
+      kind: "fileTooLarge",
+      message: "swarm-snapshots.json Would Grow Past 1 GiB, So The Snapshot Was Not Saved.",
+    };
+    ipc.mockRejectedValueOnce(refusal);
+
+    const error = await snapshotsStore.set("swarm:snapshots:s", []).catch((err: unknown) => err);
+
+    expect(error).toBeInstanceOf(StoreError);
+    expect(error).toMatchObject({ kind: "fileTooLarge", message: refusal.message, cause: refusal });
+  });
+
+  it("passes any other rejection through unchanged", async () => {
+    const transport = new Error("IPC Closed");
+    ipc.mockRejectedValueOnce(transport);
+    await expect(settingsStore.get("k")).rejects.toBe(transport);
+    ipc.mockRejectedValueOnce("invalid args `store` for command `store_get`");
+    await expect(settingsStore.get("k")).rejects.toBe(
+      "invalid args `store` for command `store_get`",
     );
   });
 });

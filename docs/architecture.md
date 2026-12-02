@@ -480,9 +480,13 @@ All JSON state files go through `state_file`: a malformed file is moved aside to
 tauri-plugin-store files (one pretty-printed JSON object, written 100 ms after the last change and on
 exit), but the webview names one of them (`settings`, `snapshots`, `templates`), never a path: the
 plugin's own `load` resolves any path it is given, so the capability grants none of its commands. A
-`store_set` is refused past a 256-byte key, a 32 MiB value or a 64 MiB file. A refused snapshot is not
-saved, and no snapshot is deleted to make room: an automatic one shows a toast, and new snapshots stay
-refused until sessions, and with them their snapshots, are deleted.
+`store_set` refuses a key over 256 bytes and a write that would grow an entry or the file past its
+store's bound (settings and templates: 32 MiB per entry, 64 MiB per file; snapshots: 256 MiB per
+session, 1 GiB per file), with a typed `StoreError` whose message says what to delete. Only growth is
+refused, so a file already over keeps its reads, deletes and same-size replacements. The bounds keep
+the file parseable at launch; they are no defence against a compromised page, which holds `write_file`.
+A refused snapshot is not saved, and no snapshot is deleted to make room: an automatic one shows a
+toast, and new snapshots stay refused until sessions, and with them their snapshots, are deleted.
 
 ### Metrics
 

@@ -109,8 +109,9 @@ describe("useAutoSnapshot", () => {
   });
 
   it("reports a failed snapshot in one toast that later failures replace", async () => {
-    const message = 'Saving "k" Would Make swarm-snapshots.json Larger Than 64 MiB.';
-    vi.mocked(createSnapshot).mockRejectedValue(message);
+    const message =
+      "swarm-snapshots.json Would Grow Past 1 GiB, So The Snapshot Was Not Saved. Delete Sessions You No Longer Need; Their Snapshots Go With Them.";
+    vi.mocked(createSnapshot).mockRejectedValue(new Error(message));
     useSessionStore.setState({ activeSessionId: SESSION });
     renderHook(() => useAutoSnapshot());
 
