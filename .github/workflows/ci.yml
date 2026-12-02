@@ -168,8 +168,9 @@ jobs:
           bash .github/scripts/install-with-retry.sh
           pnpm exec playwright install --with-deps --only-shell chromium webkit
 
-      # With CI set, playwright.config.ts builds the production bundle and
-      # serves it with `vite preview` (not the dev server).
+      # With CI set, playwright.config.ts builds both production bundles (the
+      # desktop one, and the `--mode web` one `swarmd --serve-ui` serves) and
+      # serves them with `vite preview` on 4173 and 4174, not the dev servers.
       # --shuffle randomizes spec order each run: the suite must not depend on it.
       - name: Playwright
         run: pnpm test:e2e --shuffle
