@@ -234,6 +234,15 @@ describe("WorkerDetail", () => {
     expect(pre?.textContent).not.toContain(`${String.fromCodePoint(0x5c)}u001b`);
   });
 
+  it("shows no Output region for output that holds only terminal sequences", () => {
+    const esc = String.fromCodePoint(0x1b);
+    const worker = createWorker({ output: `${esc}[31m${esc}[0m` });
+    seedWorker(worker);
+    render(<WorkerDetail worker={worker} />);
+
+    expect(screen.queryByRole("region", { name: "Output" })).toBeNull();
+  });
+
   it("spells out a progress line's lone carriage returns in the output preview", () => {
     const worker = createWorker({ output: "10%\r20%\r30%" });
     seedWorker(worker);
