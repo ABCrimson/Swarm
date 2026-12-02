@@ -6,8 +6,10 @@
 ## Context
 
 The frontend builds for `esnext` with no syntax downleveling and calls recent platform APIs without
-guards: iterator helpers, `Error.isError`, `RegExp.escape`. WebView2 on Windows is evergreen
-Chromium, WebKitGTK follows the Linux distribution, and WKWebView on macOS is the system WebKit,
+guards: iterator helpers, `Error.isError`, `RegExp.escape`. WebView2 on Windows is Chromium
+(136 or newer carries all three; `bundle.windows.minimumWebview2Version` makes the installer try to
+update WebView2 to it, but the NSIS installer skips the update when the registry has no EdgeUpdate
+path and continues after a failed one, so the floor is not guaranteed on Windows), WebKitGTK follows the Linux distribution, and WKWebView on macOS is the system WebKit,
 updated with the OS or a standalone Safari update. Safari 18.4 is the first WebKit with all three.
 [ADR-0031](0031-temporal-polyfill-boot-entry.md) covers the one gap that is polyfilled, `Temporal`.
 

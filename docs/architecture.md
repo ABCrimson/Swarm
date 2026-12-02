@@ -612,9 +612,11 @@ The canvas, xterm, WebGPU, SVG-attribute and syntax-highlight consumers (`useTer
 they need concrete colours, and `tokens.css` itself is too.
 
 The bundle targets `esnext` and calls recent APIs (iterator helpers, `Error.isError`, `RegExp.escape`)
-unguarded, so the webview must be WebKit 18.4 class or newer: WebView2 (Chromium) on Windows, WKWebView
-on macOS, WebKitGTK on Linux ([ADR-0037](adr/0037-webkit-floor-and-macos-15-4.md)). macOS 15.4 is the
-minimum system version (`bundle.macOS.minimumSystemVersion`); `Temporal` is the one API WebKit lacks and
+unguarded, so the webview must be WebKit 18.4 or Chromium 136 class or newer: WebView2 (Chromium) on
+Windows, WKWebView on macOS, WebKitGTK on Linux ([ADR-0037](adr/0037-webkit-floor-and-macos-15-4.md)).
+macOS 15.4 is the minimum system version (`bundle.macOS.minimumSystemVersion`); on Windows
+`bundle.windows.minimumWebview2Version` makes the installer try to update an older WebView2, which it
+can skip, so that floor is not guaranteed; `Temporal` is the one API WebKit lacks and
 is polyfilled at boot.
 
 ### Boot
