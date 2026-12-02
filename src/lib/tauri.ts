@@ -845,9 +845,10 @@ export async function gitShipPreflight(
  * whatever `finalStep` is, except `nothingToCommit`, which emits only a
  * `ship_progress` error row and leaves the attempt open, so the caller can
  * still {@link gitPush} commits that already exist (`ShipPreflight.ahead >
- * 0`) under the same `shipId`. A call whose arguments or `shipId` the backend
- * cannot parse, which rejects before it reports a step, or whose backend
- * task panics settles nothing either.
+ * 0`) under the same `shipId`. A call whose arguments do not deserialize or
+ * whose `shipId` is not a UUID, which rejects before it reports a step, or
+ * whose backend task panics settles nothing either; a malformed `workerId`
+ * with a valid `shipId` still settles, under the nil worker id.
  */
 export async function gitStageCommit(
   workerId: string,
@@ -901,8 +902,10 @@ export async function gitPush(
  * ref of the worker's latest recorded push (its `PushRecord`), never
  * values from the caller. Always the final step of "Commit
  * + Push + Open Compare Page": emits the terminal `ship_settled` receipt
- * on success and failure (not for arguments or a `shipId` it cannot parse,
- * which reject before it reports a step, or a panicked backend task).
+ * on success and failure (not for arguments that do not deserialize or a
+ * `shipId` that is not a UUID, which reject before it reports a step, or a
+ * panicked backend task; a malformed `workerId` with a valid `shipId` still
+ * settles, under the nil worker id).
  */
 export async function shipCompareUrl(
   workerId: string,
