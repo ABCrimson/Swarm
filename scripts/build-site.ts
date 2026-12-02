@@ -16,16 +16,24 @@
 // for a miss at any depth.
 //
 // The build fails rather than publish a page that drifted: a placeholder that
-// is missing or repeated, a nav that does not list every page, a heading link
-// to an anchor that does not exist, unrendered emphasis, a landing-page doc
-// card whose title is not its page's H1, a CHANGELOG.md with no [Unreleased]
-// section, a "proposed next version" that is repeated, not newer than the
-// release or already released, a missing asset, an element, url(), image-set() or
-// @import that would load from an absolute or protocol-relative URL (see
-// checkNoExternalResources, a best-effort drift scan; the page's
-// Content-Security-Policy is what blocks a cross-origin load), a page whose
-// Content-Security-Policy tag is missing, repeated or after the first link, or
-// site script that opens a connection (see checkNoExternalScript).
+// is missing or repeated, a nav that does not list every page, a landing-page
+// nav that differs from the template's, a link from a doc to a heading anchor
+// or from the landing page to an anchor that does not exist, a relative doc
+// link or a `blob/main/` link to a file that does not exist in the repo, a doc
+// link to a `javascript:` URL, a heading that takes an id the page shell owns,
+// a LEGACY_IDS entry whose heading is gone, unrendered emphasis, a
+// landing-page doc card whose title is not its page's H1, a version in the
+// landing page's claims section that CHANGELOG.md does not release on that date,
+// a CHANGELOG.md with no [Unreleased] section, a "proposed next version" that
+// is repeated, not newer than the release or already released, a missing
+// asset, an element, url(), image-set() or @import that would load from an
+// absolute or protocol-relative URL (see checkNoExternalResources, a
+// best-effort drift scan; the page's Content-Security-Policy is what blocks a
+// cross-origin load), a page whose Content-Security-Policy tag is missing,
+// repeated, not right after the charset or preceded by anything but the
+// doctype, <html>, <head> and the charset, hand-written markup the policy
+// refuses (see checkInlineCsp), or site script that opens a connection (see
+// checkNoExternalScript).
 //
 // Run with `pnpm build:site` (Node runs this erasable TypeScript natively).
 
@@ -113,6 +121,23 @@ const CODE_LANGUAGES = new Map([
   ["yml", "YAML"],
 ]);
 
+/**
+ * Ids the hand-maintained site (replaced by this build in 3041e34) gave to
+ * headings that still exist, keyed by page and then by the heading's GitHub
+ * slug. Each is emitted as a hidden alias so an old deep link such as
+ * `performance.html#react-19-compiler` still lands on its heading.
+ */
+const LEGACY_IDS: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
+  [
+    "contributing",
+    new Map([
+      ["typescript--react", "typescript-react"],
+      ["why-zustand--jotai", "why-zustand-jotai"],
+    ]),
+  ],
+  ["performance", new Map([["react-19--compiler", "react-19-compiler"]])],
+]);
+
 const read = (path: string): string => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 
 const escapeHtml = (text: string): string =>
@@ -123,6 +148,25 @@ const escapeHtml = (text: string): string =>
     .replaceAll('"', "&quot;");
 
 const stripTags = (html: string): string => html.replace(/<[^>]*>/g, "");
+
+/** Percent-decodes a URL component, or returns undefined when it is malformed. */
+function tryDecode(text: string): string | undefined {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The repo path a link's path names: its query dropped and its percent-escapes
+ * decoded (left as written when they are malformed), so `SECURITY%2Emd` and
+ * `SECURITY.md?plain=1` both name SECURITY.md.
+ */
+function onDiskPath(path: string): string {
+  const bare = path.split("?", 1)[0] ?? "";
+  return tryDecode(bare) ?? bare;
+}
 
 const ALERT_LABELS = {
   note: "Note",
@@ -177,18 +221,6 @@ function createSlugger(): (text: string) => string {
 }
 
 /**
- * The id the hand-maintained site assigned to h2/h3 in the browser. Kept as a
- * hidden alias wherever it differs from the GitHub slug, so old deep links
- * (`architecture.html#react-19-compiler`) still land on their heading.
- */
-const legacySlug = (text: string): string =>
-  text
-    .trim()
-    .toLowerCase()
-    .replace(/[^\w]+/g, "-")
-    .replace(/^-|-$/g, "");
-
-/**
  * Fails if `*` / `**` emphasis markers survive as literal text outside code,
  * so any parse slip that leaves emphasis unrendered is a build error.
  * Intentionally literal asterisks belong in a code span.
@@ -218,9 +250,9 @@ function fillOnce(html: string, placeholder: string, value: string, file: string
 const NAV = /<nav class="nav"[\s\S]*?<\/nav>/;
 
 /**
- * Fails unless the page's `<nav class="nav">` links every docs page, and
- * nothing else local. Returns the pages in nav order, which is also the
- * previous/next reading order.
+ * Fails unless the page's `<nav class="nav">` links every docs page once, and
+ * no other `./*.html` but the index. Returns the pages in nav order, which is
+ * also the previous/next reading order.
  */
 function checkNav(html: string, pages: readonly string[], file: string): string[] {
   const nav = html.match(NAV)?.[0] ?? "";
@@ -247,17 +279,50 @@ function markCurrent(html: string, name: string, file: string): string {
 
 /**
  * The policy tag every page carries right after the charset: the browser, not
- * the scans below, refuses any load from another origin.
+ * the scans below, refuses any load from another origin. A meta policy governs
+ * only what the parser meets after it, so nothing may come before it but the
+ * doctype, `<html>`, `<head>` and the charset. A tag written above `<head>`
+ * still loads first: the parser opens an implicit head for it.
  */
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'inline-speculation-rules'; base-uri 'none'; form-action 'none'; object-src 'none'">`;
+const HEAD_START = `<head>\n<meta charset="utf-8">\n${CSP}\n`;
 
-/** Fails unless the page has the policy exactly once, before its first link. */
+/**
+ * Fails unless the page has the policy exactly once, right after the charset
+ * that opens its head, with nothing but the doctype and `<html>` before it.
+ */
 function checkCsp(html: string, file: string): void {
-  if (html.split(CSP).length !== 2 || html.indexOf(CSP) > html.indexOf("<link")) {
+  const at = html.indexOf(HEAD_START);
+  if (
+    html.split(CSP).length !== 2 ||
+    at === -1 ||
+    !/^<!doctype html>\s*<html\b[^>]*>\s*$/i.test(html.slice(0, at))
+  ) {
     throw new Error(
-      `${file}: the Content-Security-Policy tag must appear once, before the first <link>`,
+      `${file}: the Content-Security-Policy tag must appear once, on the line right after <head> and <meta charset="utf-8">`,
     );
   }
+}
+
+/**
+ * Markup the policy refuses without a trace: a `<style>` element, a `style=`
+ * or `on*=` attribute, a `javascript:` URL, and any inline classic, module or
+ * import-map script (speculation rules and JSON data blocks excepted; style
+ * falls back to default-src 'self'; script-src has no 'unsafe-inline'). A
+ * Markdown link to a `javascript:` URL is refused in rewriteHref instead.
+ * Run only over markup a person wrote: the hand-written
+ * shells and the raw HTML in docs, never rendered prose, where a heading such
+ * as "The onload= Handler" ends up inside an attribute value.
+ */
+function checkInlineCsp(html: string, file: string): void {
+  const bad =
+    /<style\b/i.exec(html) ??
+    /<[a-z][^>]*\s(?:style|on[a-z]+)\s*=/i.exec(html) ??
+    /<script\b(?![^>]*\b(?:src\s*=|type\s*=\s*["']?(?:speculationrules|application\/(?:ld\+)?json)\b))/i.exec(
+      html,
+    ) ??
+    /<[a-z][^>]*\shref\s*=\s*["']?\s*javascript:/i.exec(html);
+  if (bad) throw new Error(`${file}: markup the Content-Security-Policy refuses: ${bad[0]}`);
 }
 
 /** An absolute URL with any scheme (`https://`, `ftp://`) or a protocol-relative one (`//`). */
@@ -413,7 +478,18 @@ interface RenderedPage {
   anchors: Array<[string, string]>;
 }
 
-function renderPage(name: string, pages: readonly string[]): RenderedPage {
+/**
+ * Renders docs/<name>.md. `shellIds` are the ids site/_template.html already
+ * uses (`content`, `copy-status`); a heading or legacy alias that takes one
+ * fails the build, since two elements would then share an id and whichever
+ * comes first wins it (main#content for #content, but the heading itself for
+ * #copy-status, which sits in the footer).
+ */
+function renderPage(
+  name: string,
+  pages: readonly string[],
+  shellIds: ReadonlySet<string>,
+): RenderedPage {
   const file = `docs/${name}.md`;
   const source = read(join(docsDir, `${name}.md`));
   /** Top-level blockquotes that are GitHub alerts, and their kind. */
@@ -421,12 +497,15 @@ function renderPage(name: string, pages: readonly string[]): RenderedPage {
 
   const slug = createSlugger();
   const ids = new Set<string>();
-  /** GitHub slug -> legacy browser-generated id, for h2/h3 where they differ. */
-  const legacyIds = new Map<string, string>();
   const anchors: Array<[string, string]> = [];
   const headings: Heading[] = [];
 
   const rewriteHref = (href: string): string => {
+    if (/^\s*javascript:/i.test(href)) {
+      throw new Error(
+        `${file}: link target ${href} is a javascript: URL, which the Content-Security-Policy refuses`,
+      );
+    }
     if (/^[a-z][a-z\d+.-]*:|^\/\//i.test(href)) return href;
     const hash = href.indexOf("#");
     const path = hash === -1 ? href : href.slice(0, hash);
@@ -441,6 +520,13 @@ function renderPage(name: string, pages: readonly string[]): RenderedPage {
       if (fragment) anchors.push([page, fragment.slice(1)]);
       return `./${page}.html${fragment}`;
     }
+    // GitHub resolves the blob URL against the repo root; a target outside the
+    // repo, or missing at this head, would publish a 404. The file on disk is
+    // the path without its query, percent-decoded; the href keeps both.
+    const onDisk = posix.normalize(onDiskPath(target));
+    if (onDisk.startsWith("..") || !existsSync(join(root, onDisk))) {
+      throw new Error(`${file}: link target ${href} does not exist in the repo`);
+    }
     return `${BLOB}${target}${fragment}`;
   };
 
@@ -450,11 +536,14 @@ function renderPage(name: string, pages: readonly string[]): RenderedPage {
       heading({ tokens, depth }) {
         const text = this.parser.parseInline(tokens, this.parser.textRenderer);
         const id = slug(text);
+        if (shellIds.has(id)) {
+          throw new Error(
+            `${file}: heading "${text}" takes the id #${id}, which the page shell owns`,
+          );
+        }
         ids.add(id);
         const inner = this.parser.parseInline(tokens);
         if (depth !== 2 && depth !== 3) return `<h${depth} id="${id}">${inner}</h${depth}>\n`;
-        const legacy = legacySlug(text);
-        if (legacy !== "" && legacy !== id) legacyIds.set(id, legacy);
         // A link inside a heading would nest in the contents list's own link.
         headings.push({ depth, id, html: inner.replace(/<\/?a\b[^>]*>/g, "") });
         // The permalink sits beside the heading, not inside it, so the
@@ -504,6 +593,12 @@ function renderPage(name: string, pages: readonly string[]): RenderedPage {
   });
 
   const tokens = marked.lexer(source);
+  // Raw HTML (block and inline both lex as "html") is the only markup a doc
+  // author writes by hand; prose and code are escaped. The callback is
+  // synchronous, so the array walkTokens returns holds nothing to await.
+  void marked.walkTokens(tokens, (token) => {
+    if (token.type === "html") checkInlineCsp(token.raw, file);
+  });
   // Alerts are found among top-level blockquotes only: GitHub renders none
   // inside a list or another quote.
   for (const token of tokens) {
@@ -567,14 +662,22 @@ function renderPage(name: string, pages: readonly string[]): RenderedPage {
   const description = metaDescription(dekText);
   if (description === "") throw new Error(`${file}: no paragraph to describe the page with`);
 
-  // Legacy aliases go in only once every real id is known, so an alias can
-  // never shadow a heading that appears later on the page. Tables scroll
-  // inside themselves, so each is a keyboard stop, named after the nearest
-  // heading above it.
-  const aliased = new Set<string>();
+  // Rendering the body fills `ids`. Legacy aliases go in only once every real
+  // id is known, so an alias can never shadow a heading that appears later on
+  // the page. Tables scroll inside themselves, so each is a keyboard stop,
+  // named after the nearest heading above it.
+  const parsed = marked.parser(tokens);
+  const legacyIds = LEGACY_IDS.get(name) ?? new Map<string, string>();
+  for (const [heading, legacy] of legacyIds) {
+    if (!ids.has(heading)) {
+      throw new Error(`${file}: LEGACY_IDS names #${heading}, which no heading has`);
+    }
+    if (ids.has(legacy) || shellIds.has(legacy)) {
+      throw new Error(`${file}: LEGACY_IDS alias #${legacy} is already an id on the page`);
+    }
+  }
   let section = "";
-  const body = marked
-    .parser(tokens)
+  const body = parsed
     .replace(/<h[23] id="[^"]+">([\s\S]*?)<\/h[23]>|<table>/g, (match, heading?: string) => {
       if (heading !== undefined) {
         section = stripTags(heading);
@@ -586,9 +689,9 @@ function renderPage(name: string, pages: readonly string[]): RenderedPage {
     .replaceAll("</table>", "</table></div>")
     .replace(/<h[23] id="([^"]+)">/g, (open, id: string) => {
       const legacy = legacyIds.get(id);
-      if (legacy === undefined || ids.has(legacy) || aliased.has(legacy)) return open;
-      aliased.add(legacy);
-      return `${open}<span id="${legacy}" class="legacy-anchor"></span>`;
+      return legacy === undefined
+        ? open
+        : `${open}<span id="${legacy}" class="legacy-anchor"></span>`;
     });
   const hero =
     `<header class="doc-hero">\n  <h1>${titleHtml}</h1>\n` +
@@ -669,8 +772,7 @@ function checkDocCards(index: string, titles: Map<string, string>, file: string)
  * next version: it is optional, more than one is an error, and a present one
  * must be newer than the release and not yet a CHANGELOG release.
  */
-function latestRelease(index: string, file: string): string {
-  const changelog = read(join(root, "CHANGELOG.md"));
+function latestRelease(index: string, changelog: string, file: string): string {
   const { version } = pkg;
   const dated = new RegExp(`^## \\[${RegExp.escape(version)}\\] - (\\d{4}-\\d{2}-\\d{2})$`, "m");
   const date = changelog.match(dated)?.[1];
@@ -712,6 +814,49 @@ function latestRelease(index: string, file: string): string {
   return `<a href="${REPO}/releases/tag/${tag}">${tag}</a>, published <time datetime="${date}">${date}</time>`;
 }
 
+/**
+ * Fails unless every `vX.Y.Z` in the landing page's claims section (its claim
+ * tags and the sentence that explains them) is a dated CHANGELOG.md release,
+ * and every `vX.Y.Z (YYYY-MM-DD)` there carries that release's date. A version
+ * elsewhere on the page, such as a dependency's, is not a SWARM release claim.
+ */
+function checkReleaseClaims(index: string, changelog: string, file: string): void {
+  const claimsHtml = index.match(/<section class="section claims"[\s\S]*?<\/section>/)?.[0];
+  if (claimsHtml === undefined) throw new Error(`${file}: no <section class="section claims">`);
+  const dates = new Map(
+    [...changelog.matchAll(/^## \[([^\]]+)\] - (\d{4}-\d{2}-\d{2})$/gm)].map(
+      ([, version = "", date = ""]) => [version, date],
+    ),
+  );
+  const claims = claimsHtml.matchAll(
+    /\bv(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?: \((\d{4}-\d{2}-\d{2})\))?/g,
+  );
+  const problems = [...claims].flatMap(([claim, version = "", date]) => {
+    const released = dates.get(version);
+    if (released === undefined) return [`${claim}: no "## [${version}] - YYYY-MM-DD" release`];
+    if (date !== undefined && date !== released) return [`${claim}: released ${released}`];
+    return [];
+  });
+  if (problems.length > 0) {
+    throw new Error(`${file}: versions out of sync with CHANGELOG.md:\n  ${problems.join("\n  ")}`);
+  }
+}
+
+/**
+ * Fails unless every `blob/main/` link in a hand-written page names a file in
+ * the repo, its query dropped and its percent-escapes decoded.
+ */
+function checkBlobLinks(html: string, file: string): void {
+  const missing = [...html.matchAll(new RegExp(`href="${RegExp.escape(BLOB)}([^"#?]+)`, "g"))]
+    .map(([, target = ""]) => posix.normalize(onDiskPath(target)))
+    .filter((target) => target.startsWith("..") || !existsSync(join(root, target)));
+  if (missing.length > 0) {
+    throw new Error(
+      `${file}: blob/main/ link to a file that does not exist: ${missing.join(", ")}`,
+    );
+  }
+}
+
 const pages = readdirSync(docsDir, { withFileTypes: true })
   .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
   .map((entry) => basename(entry.name, ".md"))
@@ -732,11 +877,22 @@ for (const [file, html] of [
   ["site/index.html", index],
 ] as const) {
   for (const script of inlineScripts(html)) checkNoExternalScript(script, file);
+  checkInlineCsp(html, file);
+  checkBlobLinks(html, file);
 }
 const order = checkNav(template, pages, "site/_template.html");
 checkNav(index, pages, "site/index.html");
+// The landing page repeats the template's nav by hand; order, labels and any
+// other link must match, so every page shows one navigation.
+if (index.match(NAV)?.[0] !== template.match(NAV)?.[0]) {
+  throw new Error(
+    `site/index.html: its <nav class="nav"> differs from site/_template.html's; the two must be identical`,
+  );
+}
 
-const rendered = new Map(pages.map((page) => [page, renderPage(page, pages)]));
+/** Ids the page shell already uses; no heading may take one. */
+const shellIds = new Set(template.matchAll(/\sid="([^"]+)"/g).map(([, id = ""]) => id));
+const rendered = new Map(pages.map((page) => [page, renderPage(page, pages, shellIds)]));
 const titles = new Map([...rendered].map(([page, { title }]) => [page, title]));
 
 // Every heading anchor a page links to must exist on the target page.
@@ -748,12 +904,28 @@ const broken = [...rendered].flatMap(([page, { anchors }]) =>
 if (broken.length > 0) {
   throw new Error(`Broken heading anchors:\n${broken.join("\n")}`);
 }
+// The same for the landing page's deep links: into the docs, and to its own
+// ids (`#today`, `./index.html#today`). A fragment that does not decode is
+// broken too.
+const indexIds = new Set(index.matchAll(/\sid="([^"]+)"/g).map(([, id = ""]) => id));
+const indexBroken = [...index.matchAll(/href="(?:\.\/([\w-]+)\.html)?#([^"]+)"/g)]
+  .filter(([, page = "index", id = ""]) => {
+    const decoded = tryDecode(id);
+    if (decoded === undefined) return true;
+    return !(page === "index" ? indexIds : rendered.get(page)?.ids)?.has(decoded);
+  })
+  .map(([, page = "index", id]) => `  site/index.html -> ${page}.html#${id}`);
+if (indexBroken.length > 0) {
+  throw new Error(`Broken landing-page anchors:\n${indexBroken.join("\n")}`);
+}
 
 checkDocCards(index, titles, "site/index.html");
+const changelog = read(join(root, "CHANGELOG.md"));
+checkReleaseClaims(index, changelog, "site/index.html");
 const indexHtml = fillOnce(
   index,
   LATEST_RELEASE,
-  latestRelease(index, "site/index.html"),
+  latestRelease(index, changelog, "site/index.html"),
   "site/index.html",
 );
 checkCsp(indexHtml, "site/index.html");
