@@ -99,7 +99,7 @@ test.describe("Transcript fixture", () => {
       if (reducedMotion === "reduce") {
         expect(samples[0]).toBe(1);
       } else {
-        // Frames before React commits the open state read 0; the fade then climbs through (0, 1).
+        // The opened body starts from its @starting-style opacity 0; the fade then climbs through (0, 1).
         expect(
           samples.some((opacity) => opacity > 0 && opacity < 1),
           `opacity per frame: ${samples}`,
