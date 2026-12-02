@@ -204,6 +204,45 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     expect(new Set(heights).size).toBe(1);
   });
 
+  it("never shows the scroll sentence when Show All grows the arguments to a size that still fits", async () => {
+    const pane = mount(560);
+    void executeTool(
+      "write_file",
+      { path: "/home/u/.swarm/x.txt", content: "x".repeat(560) },
+      PROV,
+    );
+    const { args } = await prompt("write_file");
+    let sentenceSeen = false;
+    const visibleSentence = (): boolean =>
+      [...pane.querySelectorAll("p")].some(
+        (p) => p.textContent === SCROLL_REASON && p.getAttribute("aria-hidden") !== "true",
+      );
+    const watcher = new MutationObserver(() => {
+      if (visibleSentence()) sentenceSeen = true;
+    });
+    watcher.observe(pane, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+    });
+    let sampling = true;
+    const sample = (): void => {
+      if (visibleSentence()) sentenceSeen = true;
+      if (sampling) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+
+    await userEvent.click(page.getByRole("button", { name: "Show All" }));
+    await expect.element(allowOnce).toBeEnabled();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    sampling = false;
+    watcher.disconnect();
+
+    expect(sentenceSeen).toBe(false);
+    expect(overflows(args)).toBe(false);
+  });
+
   it("ends the scroller in a one-pixel sentinel over the list's last pixel row", async () => {
     mount(330);
 

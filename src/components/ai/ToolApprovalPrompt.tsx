@@ -81,19 +81,23 @@ function useArmed(): boolean {
  * followed by Show Less never releases the hold, and only the expanded
  * value's end does. The hold starts on and stays on until an observer says
  * otherwise, so an engine without IntersectionObserver keeps Allow off, with
- * its reason shown, and Deny still answers once armed. `known` is false only while the
- * call's first observation is on its way: the hold applies, but its sentence
- * waits, so a call that fits never flashes it for a frame.
+ * its reason shown, and Deny still answers once armed. `known` is false
+ * from mount, and again from each Show All growth, until the first
+ * observation of that content arrives: the hold applies meanwhile, but its
+ * sentence waits, so arguments that fit, at mount or once grown, never flash
+ * it for a frame. While a value is cut again no observation comes, so
+ * `known` is true and the sentence naming that value shows at once.
  */
 function useEndSeen(grown: number, whole: boolean) {
   const end = useRef<HTMLDivElement>(null);
   const [seenAt, setSeenAt] = useState<number | null>(null);
-  const [observed, setObserved] = useState(false);
+  // The `grown` count of the last observation, so a growth waits for its own.
+  const [observedAt, setObservedAt] = useState<number | null>(null);
   useEffect(() => {
     const target = end.current;
     if (!whole || target === null || typeof IntersectionObserver !== "function") return;
     const observer = new IntersectionObserver((entries) => {
-      setObserved(true);
+      setObservedAt(grown);
       if (entries.every((entry) => !entry.isIntersecting)) return;
       setSeenAt(grown);
       observer.disconnect();
@@ -103,7 +107,7 @@ function useEndSeen(grown: number, whole: boolean) {
   }, [grown, whole]);
   return {
     seen: seenAt === grown,
-    known: observed || grown > 0 || typeof IntersectionObserver !== "function",
+    known: !whole || observedAt === grown || typeof IntersectionObserver !== "function",
     end,
   };
 }
@@ -127,7 +131,7 @@ function ApprovalRow({
   const { seen, known, end } = useEndSeen(review.expansions, review.collapsed.length === 0);
   const scrollHeld = review.args.length > 0 && !seen;
   const held = review.blocked || scrollHeld;
-  // The reason line, and the buttons' description pointing at it, wait for the first observation.
+  // The reason line, and the buttons' description pointing at it, wait for the current content's first observation.
   const explained = review.blocked || (scrollHeld && known);
   // Once shown, the reason line's box stays for the row's life: mounting it
   // lifts the arguments, and dropping it on release would move an end just
