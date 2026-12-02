@@ -4,7 +4,7 @@ import { useResizeObserver } from "@crimson_dev/use-resize-observer";
 import { useDeferredValue, useLayoutEffect, useRef, useState } from "react";
 import { LogFilter } from "#components/logs/LogFilter";
 import { Button } from "#components/ui/Button";
-import { CodeText } from "#components/ui/CodeText";
+import { CodeText, MAX_MARKED_RUNS } from "#components/ui/CodeText";
 import { EmptyState } from "#components/ui/EmptyState";
 import type { PillTone } from "#components/ui/Pill";
 import { Pill } from "#components/ui/Pill";
@@ -83,18 +83,26 @@ function slice(shown: SpelledText, start: number, end: number): SpelledText {
  * match of `pattern` wrapped in a `<mark>`. The text is cut at the match's
  * bounds and at every run's, so a run the match cuts becomes marked pieces
  * inside and outside the `<mark>`, each titled with the run's character.
+ * A row is one line, so its pieces share one budget: only the row's first
+ * `MAX_MARKED_RUNS` runs are marked, wherever the match falls (a run the
+ * match cuts is still one run, drawn as two or three marked pieces), and
+ * every later run stays spelled, unmarked.
  */
 function highlightText(shown: SpelledText, pattern: RegExp | null): React.ReactNode {
-  const match = pattern?.exec(shown.text);
-  if (!match) return <CodeText text={shown} />;
+  const marked: SpelledText =
+    shown.runs.length > MAX_MARKED_RUNS
+      ? { text: shown.text, runs: shown.runs.slice(0, MAX_MARKED_RUNS) }
+      : shown;
+  const match = pattern?.exec(marked.text);
+  if (!match) return <CodeText text={marked} />;
   const end = match.index + match[0].length;
   return (
     <>
-      <CodeText text={slice(shown, 0, match.index)} />
+      <CodeText text={slice(marked, 0, match.index)} />
       <mark className="log-row__match">
-        <CodeText text={slice(shown, match.index, end)} />
+        <CodeText text={slice(marked, match.index, end)} />
       </mark>
-      <CodeText text={slice(shown, end, shown.text.length)} />
+      <CodeText text={slice(marked, end, marked.text.length)} />
     </>
   );
 }

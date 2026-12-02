@@ -9,6 +9,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOG_OVERSCAN, LOG_ROW_HEIGHT, LogViewer } from "#components/logs/LogViewer";
+import { MAX_MARKED_RUNS } from "#components/ui/CodeText";
 import type { LogLevel } from "#store/logs";
 import { useLogStore } from "#store/logs";
 
@@ -285,6 +286,31 @@ describe("LogViewer", () => {
       expect(
         pieces([...(message?.children ?? [])].filter((child) => child.hasAttribute("data-escape"))),
       ).toStrictEqual(titled(outside));
+    },
+  );
+
+  // A row is one line: the pieces a search cuts it into share one budget of
+  // MAX_MARKED_RUNS, the first runs of the row, instead of each marking its own.
+  it.for([
+    ["a match between the runs", "needle"],
+    ["a match on the first run", `${BS}u0001`],
+  ] as const)(
+    "marks at most MAX_MARKED_RUNS runs in a row cut by %s",
+    async ([, query]) => {
+      const user = userEvent.setup();
+      const SOH = String.fromCodePoint(0x01);
+      add(`${SOH.repeat(3000)}needle${SOH.repeat(3000)}`);
+      render(<LogViewer />);
+      const message = logRegion().querySelector(".log-row__message");
+      expect(message?.querySelectorAll("[data-escape]")).toHaveLength(MAX_MARKED_RUNS);
+
+      await user.type(screen.getByRole("searchbox", { name: "Search Log Messages" }), query);
+
+      expect(message?.querySelector("mark")).not.toBeNull();
+      expect(message?.querySelectorAll("[data-escape]")).toHaveLength(MAX_MARKED_RUNS);
+      expect(message?.textContent).toBe(
+        `${`${BS}u0001`.repeat(3000)}needle${`${BS}u0001`.repeat(3000)}`,
+      );
     },
   );
 
