@@ -4,8 +4,9 @@
 // direction measured. jsdom has no layout, so the geometry lives here: the
 // form, the heading, the reason line and the buttons never shrink; only the
 // arguments scroll; a control reached with Tab is scrolled into view. So does
-// the scroll hold on Allow: a real IntersectionObserver rooted at the
-// argument scroller, released when the scroller's end comes on screen.
+// the scroll hold on Allow: a real IntersectionObserver against the
+// viewport, released when the argument scroller's end comes on screen
+// through every clip (scroller, band, pane, viewport).
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -173,14 +174,39 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     });
   }
 
-  it("ends the scroller in a zero-height sentinel", async () => {
+  it("ends the scroller in a one-pixel sentinel over the list's last pixel row", async () => {
     mount(330);
 
     void executeTool("run_command", { workerId: W, command: HEREDOC }, PROV);
     const { args } = await prompt("run_command");
 
     const sentinel = args.lastElementChild;
-    expect(sentinel?.getBoundingClientRect().height).toBe(0);
+    const list = args.querySelector("dl");
+    if (sentinel === null || list === null) throw new Error("The scroller has no list or sentinel");
+    expect(sentinel.getBoundingClientRect().height).toBe(1);
+    // It overlaps the list's last row instead of adding to the scroll range.
+    expect(sentinel.getBoundingClientRect().bottom).toBeCloseTo(
+      list.getBoundingClientRect().bottom,
+      1,
+    );
+  });
+
+  it("holds a one-row call in a 90 px pane until the row's end is inside the band", async () => {
+    mount(90);
+
+    void executeTool("read_file", { path: "/home/u/.ssh/id_ed25519" }, PROV);
+    const { band: bandEl, args } = await prompt("read_file");
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(inside(args, bandEl)).toBe(false);
+    await expect.element(allowOnce).toBeDisabled();
+    await expect.element(allowOnce).toHaveAccessibleDescription(SCROLL_REASON);
+
+    // Scroll the band until the arguments' last pixel row is inside it.
+    bandEl.scrollTop +=
+      args.getBoundingClientRect().bottom - bandEl.getBoundingClientRect().bottom + 1;
+
+    await expect.element(allowOnce).toBeEnabled();
   });
 
   it("holds the heredoc at 330 px until End in the focused scroller reaches its end; Deny is live throughout", async () => {
@@ -232,7 +258,8 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     expect(overflows(args)).toBe(true);
     await expect.element(allowOnce).toBeDisabled();
 
-    resize(1400);
+    // Still inside the 800 px viewport, so the whole block is on screen.
+    resize(760);
 
     await expect.poll(() => overflows(args)).toBe(false);
     await expect.element(allowOnce).toBeEnabled();

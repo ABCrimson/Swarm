@@ -219,7 +219,7 @@ describe("ToolApprovalPrompt", () => {
     expect((await result).success).toBe(true);
   });
 
-  it("watches a sentinel that is the scroller's last, empty child, with the scroller as the root", async () => {
+  it("watches a sentinel that is the scroller's last, empty child, against the viewport", async () => {
     installIntersectionObserver({ intersecting: false });
     render(<ToolApprovalPrompt workerId={W} />);
 
@@ -227,7 +227,8 @@ describe("ToolApprovalPrompt", () => {
     const group = await screen.findByRole("group", { name: "read_file Arguments" });
     await vi.waitFor(() => expect(observations()).toHaveLength(1));
     const [watch] = observations();
-    expect(watch?.root).toBe(group);
+    // No root: the scroller, the band, the pane and the window all clip what counts as seen.
+    expect(watch?.root).toBeNull();
     expect(watch?.target).toBe(group.lastElementChild);
     expect(watch?.target.childNodes).toHaveLength(0);
     // Reached once, the observer is done.

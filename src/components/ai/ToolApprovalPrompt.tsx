@@ -38,11 +38,17 @@ const ARGS_SCROLLER =
 
 /**
  * The scroll hold on Allow: whether the end of the argument scroller has
- * been on screen since the content last grew. A zero-height sentinel is the
- * scroller's last child, watched by an IntersectionObserver whose root is the
- * scroller, so arguments that fit release at the first observation and long
- * ones when scrolled to their end (no scroll listener, no layout read).
- * Scrolling back up keeps the release; each Show All expansion (`grown`)
+ * been on screen since the content last grew. A one-pixel sentinel is the
+ * scroller's last child, laid over the list's last pixel row, and an
+ * IntersectionObserver with no root watches it against the viewport, so
+ * every clip counts: the scroller's, the band's, the pane's and the
+ * window's. Arguments that fit on screen release at the first observation,
+ * long ones when scrolled to their end, and a block the band or the pane
+ * cuts off stays held until its end is scrolled into view (no scroll
+ * listener, no layout read). A sentinel of zero height would sit on the
+ * scroller's clip edge, half a pixel below it where the scroller's height is
+ * fractional, and never intersect; one pixel over the content does, and adds
+ * nothing to the scroll range. Scrolling back up keeps the release; each Show All expansion (`grown`)
  * holds again until the new end is reached, with a new observer, because one
  * reports only changes after its first entry. No observer runs while a
  * shortened value is shown cut (`whole` is false): the end of a cut list is
@@ -53,31 +59,20 @@ const ARGS_SCROLLER =
  * answers.
  */
 function useEndSeen(grown: number, whole: boolean) {
-  const scroller = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const [seenAt, setSeenAt] = useState<number | null>(null);
   useEffect(() => {
-    const root = scroller.current;
     const target = end.current;
-    if (!whole || root === null || target === null || typeof IntersectionObserver !== "function") {
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.every((entry) => !entry.isIntersecting)) return;
-        setSeenAt(grown);
-        observer.disconnect();
-      },
-      // The scroller's height can be fractional while scroll offsets are whole
-      // pixels, so at the end the sentinel can sit half a pixel below the
-      // root's edge (measured in Chromium and WebKit at a 160.5 px scroller):
-      // one pixel of bottom margin counts that as reached.
-      { root, rootMargin: "0px 0px 1px" },
-    );
+    if (!whole || target === null || typeof IntersectionObserver !== "function") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.every((entry) => !entry.isIntersecting)) return;
+      setSeenAt(grown);
+      observer.disconnect();
+    });
     observer.observe(target);
     return () => observer.disconnect();
   }, [grown, whole]);
-  return { seen: seenAt === grown, scroller, end };
+  return { seen: seenAt === grown, end };
 }
 
 function ApprovalRow({
@@ -91,7 +86,7 @@ function ApprovalRow({
   readonly onResolved?: (() => void) | undefined;
 }): React.ReactElement {
   const review = useApprovalReview(request.tool, request.input);
-  const { seen, scroller, end } = useEndSeen(review.expansions, review.collapsed.length === 0);
+  const { seen, end } = useEndSeen(review.expansions, review.collapsed.length === 0);
   const scrollHeld = review.args.length > 0 && !seen;
   const held = review.blocked || scrollHeld;
   // Answering removes this row, so a focused button would drop focus to <body>; hand it back to the chat.
@@ -113,7 +108,6 @@ function ApprovalRow({
       {review.args.length > 0 && (
         // biome-ignore lint/a11y/useSemanticElements: the arguments are data (a description list), not form controls; the row and the prompt around them are the fieldsets.
         <div
-          ref={scroller}
           role="group"
           aria-label={`${request.tool} Arguments`}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1); WebKit (WKWebView, WebKitGTK) does not focus scroll containers natively.
@@ -121,8 +115,8 @@ function ApprovalRow({
           className={ARGS_SCROLLER}
         >
           <ApprovalArgList review={review} />
-          {/* The scroll hold's sentinel: empty, so it has no height and adds nothing to the scroll range. */}
-          <div ref={end} />
+          {/* The scroll hold's sentinel: one pixel over the list's last pixel row, so it adds nothing to the scroll range. */}
+          <div ref={end} className="pointer-events-none -mt-px h-px" />
         </div>
       )}
       <ApprovalBlockedReason review={review} scrollHeld={scrollHeld} />
