@@ -334,6 +334,19 @@ describe("sequences every escaper keeps raw", () => {
       expect(escaper("\u0628\u0651\u200D\u0628")).toBe("\u0628\u0651\u200D\u0628");
   });
 
+  it("still escapes a joiner after a shared mark that sits on no letter of the next letter's script", () => {
+    for (const escaper of escapers) {
+      // Latin x, Arabic fatha (Script_Extensions Arabic and Syriac), ZWJ, beh.
+      expect(escaper("rm -rf x\u064E\u200D\u0628")).toBe("rm -rf x\u064E\\u200D\u0628");
+      // A digit, the Devanagari udatta (Script_Extensions includes Bengali), ZWJ, Bengali ka.
+      expect(escaper("1\u0951\u200D\u0995")).toBe("1\u0951\\u200D\u0995");
+      // Devanagari ka with the udatta, ZWJ, Bengali ka: the mark serves both, the letters do not.
+      expect(escaper("\u0915\u0951\u200D\u0995")).toBe("\u0915\u0951\\u200D\u0995");
+      // A joiner that ends an Arabic word, with nothing after it.
+      expect(escaper("\u06A9\u062A\u0627\u0628\u200C")).toBe("\u06A9\u062A\u0627\u0628\\u200C");
+    }
+  });
+
   it("leaves streamed text whose last cluster holds no joiner, selector or tag it would escape as it is", () => {
     for (const text of [
       "",

@@ -65,23 +65,37 @@ const JOINING_SCRIPTS = [
   "Sinhala",
 ] as const;
 
+/** How many code units before a joiner `joinsOneWord` reads: a letter and up to `MAX_MARKS` marks, each at most two code units. */
+const JOIN_LOOKBEHIND = 32;
+
+/** The most combining marks on the letter before a joiner that `joinsOneWord` reads past. */
+const MAX_MARKS = 8;
+
 /**
- * Two word characters of one joining script: one alternative per script,
- * each two letters or marks whose Script_Extensions holds that script.
- * Script_Extensions contains a character's own Script, and also lists the
- * scripts a shared mark serves, so an Arabic harakat (Script=Inherited)
- * counts for Arabic. Digits, punctuation and format characters such as the
- * Arabic Letter Mark never match. One alternation keeps a joiner to one
- * regex test.
+ * A joiner inside a word of one joining script, tested on the text up to and
+ * including the code point after the joiner: one alternative per script S,
+ * each a letter of S, up to `MAX_MARKS` marks of S on it, the joiner, and a
+ * letter or mark of S. "Of S" means Script_Extensions holds S. That covers a
+ * character's own Script and also the scripts a shared mark serves, so an
+ * Arabic harakat (Script=Inherited) counts for Arabic, but only on a letter of
+ * that script: a harakat after a Latin letter or a Devanagari udatta after a
+ * digit does not make the joiner after it part of a word. Digits, punctuation
+ * and format characters such as the Arabic Letter Mark never match. One
+ * alternation keeps a joiner to one regex test.
  */
-const JOINED_PAIR = new RegExp(
-  `^(?:${JOINING_SCRIPTS.map((script) => String.raw`[[\p{L}\p{M}]&&\p{scx=${script}}]{2}`).join("|")})$`,
+const JOINED_WORD = new RegExp(
+  `(?:${JOINING_SCRIPTS.map(
+    (script) =>
+      String.raw`[\p{L}&&\p{scx=${script}}][\p{M}&&\p{scx=${script}}]{0,${MAX_MARKS}}[\u200C\u200D][[\p{L}\p{M}]&&\p{scx=${script}}]`,
+  ).join("|")})$`,
   "v",
 );
 
-/** Whether `before` and `after` are word characters of one joining script, as the two sides of a joiner inside a word are. */
-function joinsOneWord(before: string, after: string): boolean {
-  return JOINED_PAIR.test(before + after);
+/** Whether the joiner at code unit `at` sits inside a word of one joining script: after a letter of it and any marks on that letter, before a letter or mark of the same script. */
+function joinsOneWord(value: string, at: number): boolean {
+  const upToNext =
+    value.slice(Math.max(0, at - JOIN_LOOKBEHIND), at + 1) + codePointFrom(value, at + 1);
+  return JOINED_WORD.test(upToNext);
 }
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -115,14 +129,6 @@ export function settledStreamText(text: string): string {
   return text;
 }
 
-/** The code point that ends just before code unit `end`, or `""` at the start. */
-function codePointBefore(value: string, end: number): string {
-  const low = value.charCodeAt(end - 1);
-  const high = value.charCodeAt(end - 2);
-  const pair = low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff;
-  return value.slice(Math.max(0, end - (pair ? 2 : 1)), end);
-}
-
 /** The code point that starts at code unit `start`, or `""` at the end. */
 function codePointFrom(value: string, start: number): string {
   const code = value.codePointAt(start);
@@ -134,10 +140,11 @@ function codePointFrom(value: string, start: number): string {
  * text says, which every escaper keeps raw: (1) a zero-width joiner, emoji
  * variation selector (U+FE0F) or tag character inside a grapheme cluster that
  * is wholly one RGI emoji (a ZWJ family, a keycap, a subdivision flag, a heart with U+FE0F);
- * (2) a ZWNJ or ZWJ whose neighbours on both sides are letters or marks of
- * one script among Arabic, Syriac and the Indic scripts (`joinsOneWord`; a
- * mark shared through Script_Extensions, such as an Arabic harakat, counts
- * for each script it extends to). Nothing else: a bidi control is never
+ * (2) a ZWNJ or ZWJ after a letter of one script among Arabic, Syriac and
+ * the Indic scripts and any marks on that letter, and before a letter or mark
+ * of the same script (`joinsOneWord`; a mark shared through
+ * Script_Extensions, such as an Arabic harakat, counts for each script it
+ * extends to, but only on a letter of that script). Nothing else: a bidi control is never
  * kept, and since a control ends a grapheme cluster, no emoji cluster
  * contains one. Text with no joiner, variation selector or tag character
  * costs one regex scan.
@@ -150,10 +157,7 @@ function keptInvisibles(value: string): ReadonlySet<number> {
   let cluster: Intl.SegmentData | undefined;
   let clusterIsEmoji = false;
   for (const { 0: char, index: at } of candidates) {
-    if (
-      (char === "\u200C" || char === "\u200D") &&
-      joinsOneWord(codePointBefore(value, at), codePointFrom(value, at + 1))
-    ) {
+    if ((char === "\u200C" || char === "\u200D") && joinsOneWord(value, at)) {
       kept.add(at);
       continue;
     }
