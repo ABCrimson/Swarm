@@ -41,7 +41,7 @@ function mountHost(): HTMLElement {
 }
 
 /** Renders `ui` into the test's host. */
-function render(ui: React.ReactElement): HTMLElement {
+function render(ui: React.ReactNode): HTMLElement {
   const target = mountHost();
   root = createRoot(target);
   const mounted = root;
@@ -111,19 +111,17 @@ describe("button face", () => {
     const variants = ["primary", "secondary", "ghost", "danger"] as const;
     const sizes = ["sm", "md"] as const;
     const target = render(
-      <>
-        {["font-mono", "font-display"].map((face) => (
-          <div key={face} className={face}>
-            {variants.flatMap((variant) =>
-              sizes.map((size) => (
-                <Button key={`${variant}-${size}`} variant={variant} size={size}>
-                  Show All
-                </Button>
-              )),
-            )}
-          </div>
-        ))}
-      </>,
+      ["font-mono", "font-display"].map((face) => (
+        <div key={face} className={face}>
+          {variants.flatMap((variant) =>
+            sizes.map((size) => (
+              <Button key={`${variant}-${size}`} variant={variant} size={size}>
+                Show All
+              </Button>
+            )),
+          )}
+        </div>
+      )),
     );
     const buttons = target.querySelectorAll(".swarm-btn");
     expect(buttons).toHaveLength(16);
@@ -161,5 +159,105 @@ describe("interactive pill focus ring", () => {
     expect(getComputedStyle(await focusedPill("info")).outlineColor).toBe(
       tokenColor("--color-plasma"),
     );
+  });
+});
+
+describe("approval argument fade", () => {
+  /** The fade's computed mask at the top: the last line (`1lh`, 18 px at 12px/1.5) fades out. */
+  const FADE = "calc(100% - 18px)";
+
+  /**
+   * An `.approval-args` scroller as the approval prompt draws it: 12px/1.5
+   * text, three lines tall, holding `lines` lines and a button on the last.
+   */
+  function scroller(lines: number): HTMLElement {
+    const el = document.createElement("div");
+    el.className = "approval-args";
+    el.tabIndex = 0;
+    el.style.cssText =
+      "block-size: 54px; overflow-y: auto; font-size: 12px; line-height: 1.5; inline-size: 300px";
+    for (let i = 1; i < lines; i++) {
+      const line = document.createElement("div");
+      line.textContent = `Line ${i}`;
+      el.append(line);
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Show All";
+    el.append(button);
+    mountHost().append(el);
+    return el;
+  }
+
+  const mask = (el: Element): string => getComputedStyle(el).maskImage;
+
+  /**
+   * Applies the stylesheets' unlayered `prefers-reduced-motion: reduce`
+   * blocks unconditionally, as an engine with that preference does: the
+   * browser project has no media emulation, so the rules are lifted out of the
+   * loaded sheets rather than restated here. Returns the rule count copied.
+   */
+  function forceReducedMotion(): number {
+    const style = document.createElement("style");
+    let copied = 0;
+    for (const sheet of document.styleSheets) {
+      for (const rule of sheet.cssRules) {
+        if (rule instanceof CSSMediaRule && rule.media.mediaText.includes("reduce")) {
+          for (const inner of rule.cssRules) {
+            style.append(`${inner.cssText}\n`);
+            copied++;
+          }
+        }
+      }
+    }
+    mountHost().append(style);
+    return copied;
+  }
+
+  it("fades the last line at the top and in the middle, and not at the end", async () => {
+    const el = scroller(10);
+    expect(el.scrollHeight).toBeGreaterThan(el.clientHeight);
+    await expect.poll(() => mask(el)).toContain(FADE);
+
+    el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+    await expect.poll(() => el.scrollTop).toBeGreaterThan(0);
+    await expect.poll(() => mask(el)).toContain(FADE);
+
+    el.scrollTop = el.scrollHeight;
+    await expect.poll(() => mask(el)).toBe("none");
+  });
+
+  it("draws no fade when the arguments fit", async () => {
+    const el = scroller(2);
+    expect(el.scrollHeight).toBe(el.clientHeight);
+    // Wait a frame so a scroll timeline would have resolved.
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(mask(el)).toBe("none");
+  });
+
+  it("drops the fade while the scroller or a control inside it has keyboard focus", async () => {
+    const el = scroller(10);
+    await expect.poll(() => mask(el)).toContain(FADE);
+
+    await userEvent.tab();
+    expect(el.matches(":focus-visible")).toBe(true);
+    await expect.poll(() => mask(el)).toBe("none");
+
+    await userEvent.tab();
+    expect(el.querySelector("button")?.matches(":focus-visible")).toBe(true);
+    await expect.poll(() => mask(el)).toBe("none");
+  });
+
+  it("keeps the fade at the top under the reduced-motion rules", async () => {
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      expect(forceReducedMotion()).toBeGreaterThan(0);
+    }
+    const el = scroller(10);
+    // 0.01ms, serialized in seconds ("1e-05s" in Chromium, "0.00001s" in WebKit).
+    expect(Number.parseFloat(getComputedStyle(el).animationDuration)).toBe(0.00001);
+    await expect.poll(() => mask(el)).toContain(FADE);
+
+    el.scrollTop = el.scrollHeight;
+    await expect.poll(() => mask(el)).toBe("none");
   });
 });

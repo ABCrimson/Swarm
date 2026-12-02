@@ -1,4 +1,4 @@
-/* ── @keyframes (used through Tailwind animate-[...] classes) ── */
+/* ── @keyframes (through Tailwind animate-[...] classes, approval-more through .approval-args) ── */
 
 @keyframes cursor-blink {
   0%,
@@ -21,6 +21,23 @@
   50% {
     opacity: 0.4;
     transform: scale(0.98);
+  }
+}
+
+/*
+ * The approval arguments' fade (`.approval-args` in components.css): a
+ * scroll-driven animation on the scroller's own timeline. Until the scroll
+ * reaches the end the last line (`1lh`) fades out, saying more lies below;
+ * at the end the mask is gone. The mask reads alpha only, so the colour is
+ * any opaque token.
+ */
+@keyframes approval-more {
+  from,
+  99% {
+    mask-image: linear-gradient(to bottom, var(--color-void) calc(100% - 1lh), transparent);
+  }
+  to {
+    mask-image: none;
   }
 }
 
