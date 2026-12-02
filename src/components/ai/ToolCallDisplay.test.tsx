@@ -24,6 +24,40 @@ describe("ToolCallDisplay", () => {
     expect(screen.getByLabelText(/^Tool Call: read_file/)).toHaveClass("-outline-offset-2");
   });
 
+  it("tints the summary and borders the card on hover, and draws the open card with a border only", () => {
+    const { container } = render(<ToolCallDisplay name="read_file" input={{}} status="complete" />);
+    const details = container.querySelector("details");
+    const summary = screen.getByLabelText(/^Tool Call: read_file/);
+    const chevron = summary.lastElementChild;
+
+    expect(details).toHaveClass(
+      "transition-[border-color]",
+      "duration-150",
+      "ease-(--ease-out)",
+      "open:border-border-2",
+      "has-[>summary:hover]:border-border-3",
+    );
+    expect(summary).toHaveClass(
+      "group/summary",
+      "bg-transparent",
+      "hover:bg-surface-2",
+      "active:bg-surface-3",
+      "active:duration-50",
+    );
+    expect(chevron).toHaveAttribute("aria-hidden", "true");
+    expect(chevron).toHaveClass(
+      "ml-auto",
+      "transition-[color]",
+      "duration-150",
+      "ease-(--ease-out)",
+      "group-hover/summary:text-fg-muted",
+    );
+    // The open tint drew nothing (1.01:1 on the card), so the card has none.
+    for (const element of container.querySelectorAll("*")) {
+      expect(element.getAttribute("class") ?? "").not.toMatch(/group-open:bg-/);
+    }
+  });
+
   it("fades the body in with the open state", async () => {
     const user = userEvent.setup();
     const { container } = render(

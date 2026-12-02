@@ -1,0 +1,75 @@
+// The tool call card in real Chromium and WebKit (vitest.config.ts, project
+// `browser`), with the app's stylesheets from `#test/browser-styles`: the
+// hover state of the summary reaches the card's border (`:has()` on the
+// details element), which jsdom cannot compute.
+
+import "#test/browser-styles";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
+import { ToolCallDisplay } from "#components/ai/ToolCallDisplay";
+
+let host: HTMLElement | undefined;
+let root: Root | undefined;
+
+afterEach(async () => {
+  await userEvent.unhover(document.body);
+  root?.unmount();
+  root = undefined;
+  host?.remove();
+  host = undefined;
+});
+
+/** Renders `ui` into a 400 px host appended to the body, removed after the test. */
+function render(ui: React.ReactNode): HTMLElement {
+  host = document.createElement("div");
+  host.style.cssText =
+    "position: fixed; inset-block-start: 40px; inset-inline-start: 40px; inline-size: 400px";
+  document.body.append(host);
+  root = createRoot(host);
+  const mounted = root;
+  flushSync(() => mounted.render(ui));
+  return host;
+}
+
+/** The engine's computed serialization of a colour token, read through `color` on a scratch element. */
+function tokenColor(token: string): string {
+  const reference = document.createElement("span");
+  reference.style.color = `var(${token})`;
+  document.body.append(reference);
+  const color = getComputedStyle(reference).color;
+  reference.remove();
+  return color;
+}
+
+/** The card and its summary in `container`. */
+function card(container: HTMLElement): { details: HTMLDetailsElement; summary: HTMLElement } {
+  const details = container.querySelector("details");
+  const summary = details?.querySelector("summary");
+  if (!details || !summary) throw new Error("No tool call card rendered");
+  return { details, summary };
+}
+
+describe("ToolCallDisplay in a real engine", () => {
+  it.each([
+    ["closed", false],
+    ["open", true],
+  ] as const)("hovering the %s summary draws the card's border in border-3", async (_, open) => {
+    const { details, summary } = card(
+      render(<ToolCallDisplay name="run_command" input={{ command: "ls" }} status="complete" />),
+    );
+    details.open = open;
+    const rest = tokenColor(open ? "--color-border-2" : "--color-border");
+    const hover = tokenColor("--color-border-3");
+    expect(hover).not.toBe(rest);
+    await expect.poll(() => getComputedStyle(details).borderTopColor).toBe(rest);
+
+    await userEvent.hover(summary);
+
+    await expect.poll(() => getComputedStyle(details).borderTopColor).toBe(hover);
+    await expect
+      .poll(() => getComputedStyle(summary).backgroundColor)
+      .toBe(tokenColor("--color-surface-2"));
+  });
+});

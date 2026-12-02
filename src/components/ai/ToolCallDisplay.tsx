@@ -198,6 +198,23 @@ const DISCLOSURE =
 const BODY =
   "min-h-0 overflow-hidden opacity-0 transition-opacity duration-200 ease-in-out group-open:opacity-100 starting:group-open:opacity-0 motion-reduce:transition-none";
 
+/**
+ * The open card draws a `border-2` border, and hovering its summary, open or
+ * closed, a `border-3` one. The hover rule (`:has(> summary:hover)`,
+ * specificity 0,2,1) outranks the open rule (`:is([open], :popover-open,
+ * :open)`, 0,2,0), so the order they are emitted in does not matter.
+ */
+const CARD_STATES =
+  "transition-[border-color] duration-150 ease-(--ease-out) open:border-border-2 has-[>summary:hover]:border-border-3";
+
+/** The summary tints on hover and darker while pressed (a 50 ms transition in); the open state adds no tint of its own. */
+const SUMMARY_STATES =
+  "group/summary list-none bg-transparent transition-[background-color] duration-150 ease-(--ease-out) hover:bg-surface-2 active:bg-surface-3 active:duration-50";
+
+/** The open and close arrow, brighter while the summary is hovered. */
+const CHEVRON =
+  "ml-auto text-[14px] text-[oklch(0.55_0.03_220)] transition-[color] duration-150 ease-(--ease-out) group-hover/summary:text-fg-muted";
+
 // ── Component ───────────────────────────────────────
 
 /**
@@ -221,16 +238,16 @@ export function ToolCallDisplay({
   const badgeClasses = TOOL_BADGE_CLASSES[name] ?? DEFAULT_BADGE_CLASSES;
 
   return (
-    <details className={`group ${CONTAINER} ${DISCLOSURE}`}>
+    <details className={`group ${CONTAINER} ${DISCLOSURE} ${CARD_STATES}`}>
       <summary
-        className={`${HEADER} list-none bg-transparent transition-[background-color] duration-150 ease-(--ease-out) group-open:bg-[oklch(0.12_0.03_220/0.5)] [&::-webkit-details-marker]:hidden`}
+        className={`${HEADER} ${SUMMARY_STATES} [&::-webkit-details-marker]:hidden`}
         aria-label={`Tool Call: ${escapeForDisplay(name)}, ${STATUS_LABEL[status]}`}
       >
         <StatusIndicator status={status} />
         <Pill tone="neutral" size="sm" className={`font-mono ${badgeClasses}`}>
           {escapeForDisplay(name)}
         </Pill>
-        <span className="ml-auto text-[14px] text-[oklch(0.55_0.03_220)]" aria-hidden="true">
+        <span className={CHEVRON} aria-hidden="true">
           <span className="group-open:hidden">▾</span>
           <span className="hidden group-open:inline">▴</span>
         </span>
