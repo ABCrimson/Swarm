@@ -36,3 +36,5 @@ rustix        = { workspace = true }
 # The formatting subscriber behind `test_support::capture_logs`, the one
 # helper every test that asserts on tracing output goes through.
 tracing-subscriber = { workspace = true }
+# `start_paused` and `advance` for tests of timer-driven loops.
+tokio = { workspace = true, features = ["test-util"] }
