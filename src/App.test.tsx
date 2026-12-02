@@ -73,6 +73,23 @@ describe("App (event bus connection failure)", () => {
     await vi.waitFor(() => expect(offRefused).toHaveBeenCalledOnce());
   });
 
+  it("stops listening for refusals when it unmounts before listen() resolves (StrictMode's first mount)", async () => {
+    let settle: (off: () => void) => void = () => {};
+    listen.mockReturnValueOnce(
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+    );
+    connectEventBus.mockResolvedValueOnce(() => {});
+    const { unmount } = render(<App />);
+    expect(listen).toHaveBeenCalledOnce();
+
+    unmount();
+    const offRefused = vi.fn();
+    settle(offRefused);
+    await vi.waitFor(() => expect(offRefused).toHaveBeenCalledOnce());
+  });
+
   it("keeps the toast for a refused daemon token up until the user closes it", async () => {
     connectEventBus.mockRejectedValueOnce(new DaemonAuthError());
     render(<App />);
