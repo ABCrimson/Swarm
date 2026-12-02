@@ -1482,7 +1482,7 @@ mod tests {
 
     /// Two threads share one `Stores` through an `Arc`: their sets,
     /// reads, deletes and saves of the same file interleave without a
-    /// lost change, a torn length or a clash over the temp file.
+    /// lost change or a torn length.
     #[test]
     fn test_two_threads_share_one_stores() {
         let (dir, _cleanup) = temp_dir("stores");
@@ -1517,6 +1517,47 @@ mod tests {
         assert_eq!(stores.ledger(snapshots), Some(full_len(entries.clone())));
         assert_eq!(stores.save(snapshots), Ok(true));
         assert_eq!(on_disk(&dir.join("swarm-snapshots.json")), object(entries));
+        assert!(!stores.is_dirty(snapshots));
+    }
+
+    /// Saves of one file from several threads take turns: none removes
+    /// or renames another's temp file, and every save succeeds.
+    #[test]
+    fn test_saves_of_one_file_take_turns() {
+        let (dir, _cleanup) = temp_dir("stores");
+        let (stores, _) = open(&dir);
+        let stores = Arc::new(stores);
+        let snapshots = StoreFile::Snapshots;
+        // Each round starts the four saves together. A failure is
+        // collected, not unwrapped, so no thread is left at the barrier.
+        let start = Arc::new(std::sync::Barrier::new(4));
+        let threads: Vec<_> = (0..4)
+            .map(|thread| {
+                let stores = Arc::clone(&stores);
+                let start = Arc::clone(&start);
+                std::thread::spawn(move || {
+                    (0..40)
+                        .filter_map(|i| {
+                            let value = json!(format!("{i}{}", "x".repeat(1 << 20)));
+                            let set = stores.set(snapshots, format!("t{thread}"), value);
+                            start.wait();
+                            set.and_then(|()| stores.save(snapshots)).err()
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let failed: Vec<StoreError> = threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect();
+        assert!(
+            failed.is_empty(),
+            "{} saves failed, the first with {:?}",
+            failed.len(),
+            failed.first()
+        );
+        assert_eq!(on_disk(&dir.join("swarm-snapshots.json")).len(), 4);
         assert!(!stores.is_dirty(snapshots));
     }
 
