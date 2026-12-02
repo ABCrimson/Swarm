@@ -233,6 +233,15 @@
     --pill-tone: var(--color-rose);
   }
 
+  /* The ring reaches 4 px below the pill, over a caption set closer than
+     that (ShipPreview's Will Run lines sit 2 px under theirs); a focused
+     pill paints above its later siblings, so a caption's forced-colours
+     text backplate cannot cover the ring. */
+  .swarm-pill[data-interactive]:focus-visible {
+    position: relative;
+    z-index: 1;
+  }
+
   /* Interactive-only states — pills that act (Kill, etc.) get real
      button affordance; label-only pills stay static. A toned pill's focus
      ring takes its tone; a neutral pill keeps the house plasma ring from

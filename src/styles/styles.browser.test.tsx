@@ -161,6 +161,24 @@ describe("interactive pill focus ring", () => {
       tokenColor("--color-plasma"),
     );
   });
+
+  it("paints a focused pill above the caption that follows it", async () => {
+    // Under forced colours a caption's text backplate covered the lower half
+    // of the ring wherever the caption ran (ShipPreview's Will Run lines sit
+    // 2 px under their pill and the ring reaches 4 px below it).
+    const style = getComputedStyle(await focusedPill("neutral"));
+    expect(style.position).toBe("relative");
+    expect(style.zIndex).toBe("1");
+  });
+
+  it("leaves an unfocused pill in the normal flow's paint order", () => {
+    const pill = render(
+      <Pill interactive tone="neutral" size="sm">
+        Commit Only
+      </Pill>,
+    ).querySelector(".swarm-pill");
+    expect(pill && getComputedStyle(pill).zIndex).toBe("auto");
+  });
 });
 
 describe("approval argument fade", () => {
