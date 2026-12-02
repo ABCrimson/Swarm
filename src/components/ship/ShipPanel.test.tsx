@@ -429,14 +429,22 @@ describe("ShipPanel", () => {
   );
 
   // The lead keeps commands, remotes and branches between backticks so the
-  // wire text stays plain; the notice draws each run as code instead.
+  // wire text stays plain; the notice draws each run as code instead. Git
+  // allows a backtick inside a branch name, so a run closes only at a
+  // backtick followed by whitespace, a full stop, a comma or the end.
   it.each([
-    ["no run", NOTHING_TO_COMMIT_LEAD, []],
-    ["one run", NO_REMOTE_LEAD, ["origin"]],
-    ["two runs", IDENTITY_LEAD, ["user.name", "user.email"]],
+    ["no run", NOTHING_TO_COMMIT_LEAD, [], NOTHING_TO_COMMIT_LEAD],
+    ["one run", NO_REMOTE_LEAD, ["origin"], NO_REMOTE_LEAD.replaceAll("`", "")],
+    ["two runs", IDENTITY_LEAD, ["user.name", "user.email"], IDENTITY_LEAD.replaceAll("`", "")],
+    [
+      "a branch holding a backtick",
+      "Branch `release/v1`rc` Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+      ["release/v1`rc"],
+      "Branch release/v1`rc Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight.",
+    ],
   ] as const)(
     "draws a lead with %s as text and code, without its backticks",
-    async (_name, lead, runs) => {
+    async (_name, lead, runs, text) => {
       mockGitShipPreflight.mockRejectedValue(
         new ShipCommandError({ kind: "unknown", message: lead, remedy: null, output: null }),
       );
@@ -445,7 +453,7 @@ describe("ShipPanel", () => {
 
       const shown = leadOf(await screen.findByRole("alert"));
       expect([...shown.querySelectorAll("code")].map((code) => code.textContent)).toEqual(runs);
-      expect(shown.textContent).toBe(lead.replaceAll("`", ""));
+      expect(shown.textContent).toBe(text);
     },
   );
 

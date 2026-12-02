@@ -239,8 +239,13 @@ function overflowTabStop(el: HTMLElement | null): (() => void) | undefined {
   return () => observer.disconnect();
 }
 
-/** A backticked run in a lead (a command, remote or branch): one or more characters between two backticks. */
-const CODE_RUN = /`([^`]+)`/g;
+/**
+ * A backticked run in a lead (a command, remote or branch): one or more
+ * characters from a backtick to the first backtick followed by whitespace, a
+ * full stop, a comma or the end. Git allows a backtick inside a branch name,
+ * so the closing one is known by what follows it, never by the next backtick.
+ */
+const CODE_RUN = /`(.+?)`(?=[\s.,]|$)/g;
 
 /** One stretch of a lead: plain text, or a backticked run without its backticks; `at` is where it starts. */
 interface LeadPart {
