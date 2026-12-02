@@ -46,9 +46,6 @@ const ARGS_SCROLLER =
  */
 const ARMING_DELAY_MS = 500;
 
-/** The keys that scroll the argument scroller toward its end, which the reason line points at. */
-const SCROLL_DOWN_KEYS: ReadonlySet<string> = new Set(["End", "PageDown", "ArrowDown"]);
-
 /**
  * Whether the shown call has been on screen for `ARMING_DELAY_MS`. False at
  * mount, and the row is keyed by the call, so every new call starts unarmed.
@@ -170,44 +167,6 @@ function ApprovalRow({
   useEffect(() => {
     if (takeFocus) (scroller.current ?? heading.current)?.focus();
   }, [takeFocus]);
-  // In a pane so short that the band's clip is shorter than the scroller,
-  // the engines' own focus and key scrolling leave the scroller's last row
-  // under the band's edge (WebKit's End even scrolls the band past it), so
-  // the keys the reason line points at could never release the hold. Once
-  // the scroller is at its own end, this scrolls the band just far enough to
-  // show that row, and says whether it had to.
-  const revealEnd = (): boolean => {
-    const el = scroller.current;
-    const band = row.current?.parentElement;
-    const target = end.current;
-    if (el == null || band == null || target === null) return false;
-    if (el.scrollTop + el.clientHeight < el.scrollHeight - 1) return false;
-    const below = target.getBoundingClientRect().bottom - band.getBoundingClientRect().bottom;
-    if (below <= 0) return false;
-    band.scrollTop += Math.ceil(below);
-    return true;
-  };
-  // Runs `revealEnd` once a key's own scroll has brought the scroller to
-  // its end and stopped there (Chromium scrolls smoothly over several frames,
-  // and may not start until a frame after the key): the first frame at the
-  // end whose position matches the frame before, looked for over about a
-  // second; a key that stops short of the end reveals nothing.
-  const revealWhenSettled = (): void => {
-    let last = Number.NaN;
-    let frames = 0;
-    const check = (): void => {
-      const el = scroller.current;
-      if (el === null) return;
-      const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
-      if (atEnd && el.scrollTop === last) {
-        revealEnd();
-        return;
-      }
-      last = el.scrollTop;
-      if (++frames < 60) requestAnimationFrame(check);
-    };
-    requestAnimationFrame(check);
-  };
   // Whether the pointer press under way began while the call was unarmed.
   // The engines dispatch pointerdown to a disabled button, but the click at
   // pointerup goes to the button as it is then, so a slow press aimed at what
@@ -252,13 +211,6 @@ function ApprovalRow({
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1); WebKit (WKWebView, WebKitGTK) does not focus scroll containers natively.
           tabIndex={0}
           className={ARGS_SCROLLER}
-          onKeyDown={(event) => {
-            if (event.target !== event.currentTarget || !SCROLL_DOWN_KEYS.has(event.key)) return;
-            // At its own end the key could only scroll the band, past the row in WebKit: show the row instead.
-            if (revealEnd()) event.preventDefault();
-            // Otherwise the key scrolls the scroller first; look again once it has.
-            else revealWhenSettled();
-          }}
         >
           <ApprovalArgList review={review} />
           {/* The scroll hold's sentinels: two 1 px corners over the list's last pixel row, at its inline start and end, so they add nothing to the scroll range. */}
@@ -320,7 +272,10 @@ function ApprovalRow({
  * Once and Allow For Session stay off until each cut value has been
  * expanded once and the arguments' end, with no value cut, has been on
  * screen (scrolled to, or fitting without scrolling), again after Show All
- * grows them; Deny is live once the call is armed. An answer hands focus on
+ * grows them; Deny is live once the call is armed. In a pane too short to
+ * show one argument row under the band, the hold fails closed: Allow stays
+ * off until the pane is made taller or the band is scrolled to that row.
+ * An answer hands focus on
  * unless focus is on something outside the row: while another call waits,
  * the next call's row focuses its arguments (its heading when it has none)
  * when it mounts, never a button, and with no call left `onResolved` runs

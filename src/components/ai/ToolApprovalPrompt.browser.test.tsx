@@ -288,37 +288,32 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     await expect.element(allowOnce).toBeEnabled();
   });
 
-  for (const height of [60, 90]) {
-    it(`releases a one-row call in a ${height} px pane when its scroller, reached with Tab and at its own end, gets End`, async () => {
-      mount(height);
+  it("keeps Allow Once off in a 60 px pane after End brings the heredoc's scroller to its end under the band's edge, and Deny answers", async () => {
+    mount(60);
 
-      void executeTool("read_file", { path: "/home/u/.ssh/id_ed25519" }, PROV);
-      const { args } = await prompt("read_file");
-      deny.element().focus();
-      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-      expect(document.activeElement).toBe(args);
+    void executeTool("run_command", { workerId: W, command: HEREDOC }, PROV);
+    const { band: bandEl, args } = await prompt("run_command");
+    args.focus();
+    await userEvent.keyboard("{End}");
+    await expect
+      .poll(() => args.scrollTop + args.clientHeight)
+      .toBeGreaterThanOrEqual(args.scrollHeight - 1);
+    await new Promise((resolve) => setTimeout(resolve, 500));
 
-      await userEvent.keyboard("{End}");
+    // The scroller is at its own end, but the band cannot show its last row: the hold fails closed.
+    const sentinel = args.lastElementChild;
+    if (sentinel === null) throw new Error("The scroller has no sentinel");
+    expect(sentinel.getBoundingClientRect().bottom).toBeGreaterThan(
+      bandEl.getBoundingClientRect().bottom,
+    );
+    await expect.element(allowOnce).toBeDisabled();
+    await expect.element(allowOnce).toHaveAccessibleDescription(SCROLL_REASON);
+    await expect.element(deny).toBeEnabled();
 
-      await expect.element(allowOnce).toBeEnabled();
-    });
+    await userEvent.click(deny);
 
-    it(`releases the heredoc in a ${height} px pane when End in its focused scroller reaches the end`, async () => {
-      mount(height);
-
-      void executeTool("run_command", { workerId: W, command: HEREDOC }, PROV);
-      const { args } = await prompt("run_command");
-      deny.element().focus();
-      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-      expect(document.activeElement).toBe(args);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      await expect.element(allowOnce).toBeDisabled();
-
-      await userEvent.keyboard("{End}");
-
-      await expect.element(allowOnce).toBeEnabled();
-    });
-  }
+    expect(getPendingToolApprovals()).toHaveLength(0);
+  });
 
   it("never enables Allow Once with the arguments' end below the window when the window cuts the pane", async () => {
     // The window cuts the pane's last 130 px: the reason line, mounting, lifts
