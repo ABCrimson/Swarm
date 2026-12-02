@@ -348,7 +348,7 @@ mod tests {
             sys.refresh_processes_specifics(
                 ProcessesToUpdate::All,
                 true,
-                ProcessRefreshKind::nothing().with_memory(),
+                ProcessRefreshKind::nothing().with_memory().without_tasks(),
             );
             let child = sys
                 .processes()
