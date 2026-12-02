@@ -84,10 +84,9 @@ export default defineConfig({
             enabled: true,
             headless: true,
             provider: playwright(),
-            instances: [
-              { browser: "chromium", viewport: { width: 1280, height: 800 } },
-              { browser: "webkit", viewport: { width: 1280, height: 800 } },
-            ],
+            // Every instance inherits this; an instance may override it.
+            viewport: { width: 1280, height: 800 },
+            instances: [{ browser: "chromium" }, { browser: "webkit" }],
           },
         },
       },

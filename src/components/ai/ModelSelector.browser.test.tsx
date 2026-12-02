@@ -2,8 +2,10 @@
 // `browser`). jsdom has no top layer and no light dismiss, so the popover
 // contract the component leans on (open from popovertarget, Escape and an
 // outside click close it, focus returns to the trigger) is proved here. The
-// viewport is wide and the outside target sits in a corner because the suite
-// loads no CSS: the centered fallback panel (WebKit 18.4 floor) must not cover it.
+// outside target is not focusable, so the listbox's own onBlur close (which
+// needs a relatedTarget) cannot stand in for light dismiss. It sits in a
+// corner of the wide viewport because the suite loads no CSS: the centered
+// fallback panel (WebKit 18.4 floor) must not cover it.
 
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -23,16 +25,18 @@ function mount() {
     mounted.render(
       <>
         <ModelSelector />
-        <button type="button" style={{ position: "fixed", right: 0, bottom: 0 }}>
+        <div style={{ position: "fixed", right: 0, bottom: 0, inlineSize: 40, blockSize: 40 }}>
           Elsewhere
-        </button>
+        </div>
       </>,
     );
   });
 }
 
-const listbox = () => document.querySelector<HTMLElement>("[role='listbox']");
-const isOpen = () => listbox()?.matches(":popover-open") ?? false;
+// A closed popover is display: none (UA sheet), which drops it from the
+// accessibility tree, so the locator includes hidden elements; visibility
+// then tracks :popover-open.
+const listbox = page.getByRole("listbox", { includeHidden: true });
 
 afterEach(() => {
   root?.unmount();
@@ -46,7 +50,9 @@ describe("ModelSelector (real browser)", () => {
     mount();
     await userEvent.click(page.getByRole("button", { name: /^AI Model: / }));
 
-    await expect.poll(isOpen).toBe(true);
+    await expect.element(listbox).toBeVisible();
+    await expect.element(listbox).toHaveAttribute("popover", "auto");
+    expect(listbox.element().matches(":popover-open")).toBe(true);
     await expect.element(page.getByRole("option", { selected: true })).toHaveFocus();
   });
 
@@ -58,21 +64,21 @@ describe("ModelSelector (real browser)", () => {
     // button on a mouse click.
     trigger.element().focus();
     await userEvent.keyboard("{Enter}");
-    await expect.poll(isOpen).toBe(true);
+    await expect.element(listbox).toBeVisible();
 
     await userEvent.keyboard("{Escape}");
 
-    await expect.poll(isOpen).toBe(false);
+    await expect.element(listbox).not.toBeVisible();
     await expect.element(trigger).toHaveFocus();
   });
 
   it("closes on a click outside the listbox", async () => {
     mount();
     await userEvent.click(page.getByRole("button", { name: /^AI Model: / }));
-    await expect.poll(isOpen).toBe(true);
+    await expect.element(listbox).toBeVisible();
 
-    await userEvent.click(page.getByRole("button", { name: "Elsewhere" }));
+    await userEvent.click(page.getByText("Elsewhere"));
 
-    await expect.poll(isOpen).toBe(false);
+    await expect.element(listbox).not.toBeVisible();
   });
 });
