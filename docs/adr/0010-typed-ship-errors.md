@@ -29,7 +29,10 @@ say) as ordinary strings; only a malformed worker id in `ship_context` is a `Shi
 the object in `ShipCommandError`, a real `Error` subclass carrying `.shipError`, and normalises the
 plain-string case (bad arguments, a panicked task) to `kind: "unknown"`, with its own lead and the
 string as `output`. A `kind` the client does not know (a newer daemon over `swarmd --serve-ui`) parses
-as `unknown`, so the failure still shows the daemon's lead and output.
+as `unknown`, and a `remedy` it does not know as `null`, so the failure still shows the daemon's lead
+and output. The `remedy` key must still be there, a string or `null`: an `Error` (a transport timeout,
+a lost connection) has its own `message` but no `remedy`, and stays itself so the ship flow can
+reconcile it by class.
 
 ## Consequences
 

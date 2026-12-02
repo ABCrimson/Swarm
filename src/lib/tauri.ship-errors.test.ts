@@ -108,4 +108,35 @@ describe.each(calls)("%s", (_name, call) => {
       output: "git text",
     });
   });
+
+  // A remedy this client does not know cannot be acted on, so it drops to no
+  // remedy; the daemon's lead and git's output still reach the notice.
+  it("parses a rejection with an unknown remedy as remedy null, keeping its kind, lead and output", async () => {
+    mockInvoke.mockRejectedValue({
+      kind: "pushRejected",
+      message: "L.",
+      remedy: "futureRemedy",
+      output: "git text",
+    });
+
+    const caught = await call().catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(ShipCommandError);
+    expect(caught instanceof ShipCommandError ? caught.shipError : caught).toStrictEqual({
+      kind: "pushRejected",
+      message: "L.",
+      remedy: null,
+      output: "git text",
+    });
+  });
+
+  // The `remedy` key is what tells a typed failure from an `Error`, which has
+  // an own `message` too: an `Error` stays itself, so its text reaches the
+  // notice as output under the lead that says Ship cannot tell whether git ran.
+  it("leaves an Error rejection, which has no remedy key, as the same instance", async () => {
+    const err = new Error("Socket Reset.");
+    mockInvoke.mockRejectedValue(err);
+
+    const caught = await call().catch((e: unknown) => e);
+    expect(caught).toBe(err);
+  });
 });

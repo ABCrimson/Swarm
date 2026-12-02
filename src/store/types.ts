@@ -272,12 +272,17 @@ export type ShipRemedy = z.infer<typeof ShipRemedySchema>;
  * `null` when empty), but a `ship_settled` row persisted before the field
  * existed has no such key, so a missing one parses as `null`. A `kind` this
  * client does not know (a newer daemon over `swarmd --serve-ui`) parses as
- * `"unknown"`, so the failure still shows the daemon's own lead and output.
+ * `"unknown"`, so the failure still shows the daemon's own lead and output,
+ * and a `remedy` string it does not know parses as `null` (no remedy shown)
+ * for the same reason. The `remedy` key itself, a string or `null`, must be
+ * there: it is what tells a typed failure from an `Error` (a transport
+ * timeout or a lost connection, which `useShip` reconciles by class), whose
+ * own `message` would otherwise pass for a lead.
  */
 export const ShipErrorSchema = z.object({
   kind: ShipErrorKindSchema.catch("unknown"),
   message: z.string(),
-  remedy: ShipRemedySchema.nullable(),
+  remedy: z.union([ShipRemedySchema, z.null(), z.string().transform(() => null)]),
   output: z.string().nullable().default(null),
 });
 
