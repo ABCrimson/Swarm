@@ -287,9 +287,10 @@ function ApprovalRow({
  * Once and Allow For Session stay off until each cut value has been
  * expanded once and the arguments' end, with no value cut, has been on
  * screen (scrolled to, or fitting without scrolling), again after Show All
- * grows them; Deny is live once the call is armed. In a pane too short to
- * show one argument row under the band, the hold fails closed: Allow stays
- * off until the pane is made taller or the band is scrolled to that row.
+ * grows them; Deny is live once the call is armed. When the pane leaves the
+ * band too short to show one argument row (a short window, or a long draft
+ * in the message box), the hold fails closed: Allow stays off until the pane
+ * is made taller or the band is scrolled to that row.
  * An answer hands focus on
  * unless focus is on something outside the row: while another call waits,
  * the next call's row focuses its arguments (its heading when it has none)
