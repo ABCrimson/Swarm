@@ -49,7 +49,7 @@ const OSC = String.raw`(?:\u001b|(?=\u009d))(${ESC_GAP})[\]\u009d][^\u0007\u0018
  * A character from U+00A0 up, which xterm.js reads as one code point: a
  * surrogate pair whole, or one code unit.
  */
-const NON_ASCII = String.raw`[\ud800-\udbff][\udc00-\udfff]|[ -￿]`;
+const NON_ASCII = String.raw`[\ud800-\udbff][\udc00-\udfff]|[\u00a0-\uffff]`;
 
 /**
  * SOS (ESC `X`) and PM (ESC `^`), or U+0098 and U+009E: ended by ST, with a
@@ -58,7 +58,7 @@ const NON_ASCII = String.raw`[\ud800-\udbff][\udc00-\udfff]|[ -￿]`;
  * action, back to the ground state); it goes with the sequence. The ESC's gap
  * is captured as in {@link OSC}.
  */
-const SOS_PM = String.raw`(?:\u001b|(?=[\u0098\u009e]))(${ESC_GAP})[X^\u0098\u009e][^\u0018\u001a\u001b\u0080-￿]*(?:${ST}|${NON_ASCII}|${INTERRUPT})`;
+const SOS_PM = String.raw`(?:\u001b|(?=[\u0098\u009e]))(${ESC_GAP})[X^\u0098\u009e][^\u0018\u001a\u001b\u0080-\uffff]*(?:${ST}|${NON_ASCII}|${INTERRUPT})`;
 
 /**
  * DCS (ESC `P` or U+0090): header bytes 0x20-0x3F (C0 controls and DEL
