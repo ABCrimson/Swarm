@@ -72,10 +72,10 @@ const DENIED_WRITE_DATA_FILE_PREFIXES: [&str; 6] = [
     // As a prefix it also covers the lock's `daemon.lock.json` info file
     // (`lock::INFO_FILE`).
     crate::lock::LOCK_FILE,
-    // The webview's tauri-plugin-store files (`src/lib/lazy-store.ts`).
-    "swarm-settings.json",
-    "swarm-snapshots.json",
-    "swarm-templates.json",
+    // The webview's key-value files (`crate::stores`).
+    crate::stores::StoreFile::Settings.file_name(),
+    crate::stores::StoreFile::Snapshots.file_name(),
+    crate::stores::StoreFile::Templates.file_name(),
 ];
 
 /// Home-relative directories and files that hold credentials: the

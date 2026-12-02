@@ -35,6 +35,7 @@
 //!   reach a log, event or toast.
 //! - [`bus`] — worker-to-worker messages, recorded as events.
 //! - [`config`] — `swarm-config.json`.
+//! - [`stores`] — the webview's settings, snapshot and template files.
 //! - [`secrets`] — the Anthropic API key's store: the OS keychain, or
 //!   the owner-only `swarm-secrets.json` on a host without one.
 //! - [`metrics`] — system and per-worker resource sampling.
@@ -60,6 +61,7 @@ pub mod runtime;
 pub mod secrets;
 pub mod session;
 mod state_file;
+pub mod stores;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod worker;

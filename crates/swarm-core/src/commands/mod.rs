@@ -69,7 +69,7 @@ pub mod worker;
 /// Commands that exist ONLY as `#[tauri::command]` wrappers in
 /// `swarm-desktop`: they need a live webview or OS integration
 /// (`tauri-plugin-updater`, `tauri-plugin-opener`,
-/// `tauri-plugin-notification`, and `tauri-plugin-store` for the
+/// `tauri-plugin-notification`, and the `store_*` commands over the
 /// webview's own settings, snapshot and template files) that means
 /// nothing over a network, so they have no registry entry. The desktop
 /// shell's contract tests check that its native commands are exactly this
