@@ -119,7 +119,13 @@ pub enum ServerFrame {
         /// The command's result, when `ok`.
         #[serde(skip_serializing_if = "Option::is_none")]
         result: Option<serde_json::Value>,
-        /// The command's error (a string today), when not `ok`.
+        /// The error, when not `ok`: the registry's error value, which is
+        /// a string for most commands, a `ShipError` object
+        /// (`{ kind, message, remedy }`) for the ship commands and
+        /// `{ workerId, message }` for `agent_spawn` once its arguments
+        /// parse. A call the daemon refuses before dispatch (a malformed
+        /// `rpc` frame, too many in flight on the connection) gets a
+        /// string.
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<serde_json::Value>,
     },
@@ -133,9 +139,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerCaps {
-    /// Maximum accepted incoming frame size, in bytes.
+    /// The largest message, and the largest single frame, a client may
+    /// send, in bytes.
     pub max_frame_bytes: usize,
-    /// Maximum concurrent WebSocket connections the daemon accepts.
+    /// Authenticated WebSocket connections the daemon serves at once.
+    /// Sockets still in the handshake have a separate, smaller pool.
     pub max_connections: usize,
     /// Page size used for `events_since` replay paging.
     pub replay_page_size: u32,
