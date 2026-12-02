@@ -106,6 +106,21 @@ test.describe("swarmd --serve-ui", () => {
   // like an idle daemon. That the transport then stops reconnecting is
   // covered by `src/lib/transport.test.ts`.
   test.fail("a refused token tells the user to reopen the swarmd link", async ({ page }) => {
+    await installSwarmd(page, { token: TOKEN });
+    const app = new SwarmApp(page);
+    await page.goto("/#t=a-stale-token");
+    await app.waitUntilReady();
+    await expect(page.getByText(/Rejected The Access Token/)).toBeVisible();
+  });
+
+  // `test.fail` above passes on any failure, so it cannot tell the defect
+  // from a bundle that never sends `hello` or a daemon that accepts the
+  // token. This pins the defect's own signature: the stale token reaches
+  // `hello`, the daemon refuses it before `ready`, and nothing says so. It
+  // fails if the token stops reaching the daemon, and when the defect is fixed.
+  test("a refused token reaches hello, is refused, and is not shown (the open defect)", async ({
+    page,
+  }) => {
     const daemon = await installSwarmd(page, { token: TOKEN });
     const app = new SwarmApp(page);
     await page.goto("/#t=a-stale-token");
@@ -114,6 +129,6 @@ test.describe("swarmd --serve-ui", () => {
       .poll(() => daemon.hellos)
       .toEqual([{ frame: "hello", lastSeq: null, token: "a-stale-token" }]);
     expect(daemon.accepted).toEqual([]);
-    await expect(page.getByText(/Rejected The Access Token/)).toBeVisible();
+    await expect(page.getByText(/Rejected The Access Token/)).toHaveCount(0);
   });
 });
