@@ -1009,6 +1009,28 @@ describe("useShip", () => {
     expect(result.current.preflight).toBe(before);
   });
 
+  // `shipCommand` turns a null or undefined rejection into a blank Error.
+  it.each([
+    ["a blank", ""],
+    ["an all-blank", " \n"],
+  ])("toasts a failed refresh with %s reason without a colon", async (_name, message) => {
+    mockGitShipPreflight
+      .mockResolvedValueOnce(makePreflight())
+      .mockRejectedValueOnce(new Error(message, { cause: null }));
+
+    const { result } = await renderPreviewing();
+    await act(async () => {
+      result.current.setMode("staged");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Could Not Refresh The Preview.",
+      undefined,
+    );
+  });
+
   // A toast cannot scroll or be copied from, and newlines escape to a literal
   // \n: it shows git's first non-blank line, cut at 200 characters, with an
   // ellipsis when anything was left out, and stays up 10 s instead of 4.

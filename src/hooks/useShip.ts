@@ -416,12 +416,16 @@ async function refreshPreflight(
     // A typed failure toasts its lead without the backticks (a toast draws no
     // code; `plainLead` cuts runs as the notice does, so a branch name holding
     // a backtick stays whole) and the first line of git's output as the
-    // description, for 10 s; any other failure toasts its own text.
+    // description, for 10 s; any other failure toasts its own text, and one
+    // whose text is blank (a null or undefined rejection reaches here as an
+    // empty Error) toasts the sentence alone, with no colon.
     const failure = err instanceof ShipCommandError ? err.shipError : null;
     const reason = failure == null ? errorMessage(err) : plainLead(failure.message);
     const description = failure?.output == null ? null : toastOutput(failure.output);
     toast.error(
-      `Could Not Refresh The Preview: ${escapeForDisplay(reason)}`,
+      reason.trim() === ""
+        ? "Could Not Refresh The Preview."
+        : `Could Not Refresh The Preview: ${escapeForDisplay(reason)}`,
       description == null ? undefined : { description, duration: TOAST_OUTPUT_MS },
     );
   }
