@@ -26,8 +26,13 @@ const ESCAPE =
  * while Chromium stayed near 30 ms. A container that sizes the line from its
  * intrinsic width costs far more (a grid column: 1.2 s at 1,000 marks), so a
  * caller in one gives the `<pre>` `contain: inline-size`, as the tool-call
- * card does. Past this the text stays spelled, only unmarked, inside its
- * token's piece, so nothing invisible reaches the screen raw.
+ * card does. A whole file is one paint, and its marks still cost in WebKit
+ * when they are spread over many lines: in the file viewer's markup at 600 by
+ * 400 px, a 100,000-line file with a U+202E on every 50th line (2,000 runs)
+ * took 0.98 to 1.11 s to render and lay out with 1,000 marked and 0.74 to
+ * 0.86 s with none, while Chromium took 0.30 to 0.39 s either way. Past this
+ * the text stays spelled, only unmarked, inside its token's piece, so nothing
+ * invisible reaches the screen raw.
  */
 export const MAX_MARKED_RUNS = 1000;
 
