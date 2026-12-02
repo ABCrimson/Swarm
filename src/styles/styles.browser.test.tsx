@@ -168,7 +168,9 @@ describe("approval argument fade", () => {
 
   /**
    * An `.approval-args` scroller as the approval prompt draws it: 12px/1.5
-   * text, three lines tall, holding `lines` lines and a button on the last.
+   * text, three lines tall, holding `lines` lines with a button on the first,
+   * so focusing the button leaves more below, as Show All partway down the
+   * real list does.
    */
   function scroller(lines: number): HTMLElement {
     const el = document.createElement("div");
@@ -184,7 +186,7 @@ describe("approval argument fade", () => {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = "Show All";
-    el.append(button);
+    el.prepend(button);
     mountHost().append(el);
     return el;
   }
@@ -245,7 +247,12 @@ describe("approval argument fade", () => {
 
     await userEvent.tab();
     expect(el.querySelector("button")?.matches(":focus-visible")).toBe(true);
-    await expect.poll(() => mask(el)).toBe("none");
+    // More lies below, so only the focus rule can drop the fade here.
+    expect(el.scrollTop + el.clientHeight).toBeLessThan(el.scrollHeight);
+    for (let frame = 0; frame < 3; frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    expect(mask(el)).toBe("none");
   });
 
   it("keeps the fade at the top under the reduced-motion rules", async () => {
