@@ -337,9 +337,10 @@ fn read_u64(paths: &Paths, key: &str) -> Option<u64> {
 /// A missing or too-old `git` is reported on the event stream too, since
 /// isolated spawns will fail until it is fixed. A concurrent spawn is
 /// safe: `git worktree add` locks a new worktree against `prune` while
-/// it initializes it. A killed add leaves that lock behind, which no
-/// `prune` clears; `git::worktree::add` unlocks and prunes its own
-/// timed-out entry.
+/// it initializes it. An add killed before git can clean up (`taskkill /F`
+/// on Windows, or the `SIGKILL` after the grace on Unix) leaves that lock
+/// behind, which no `prune` clears; `git::worktree::add` unlocks and
+/// prunes its own timed-out entry.
 fn spawn_git_startup(paths: &Paths, sink: EventSink) {
     let default_repo_root = crate::config::read_value(paths, "default_repo_root")
         .and_then(|v| v.as_str().map(str::to_owned));

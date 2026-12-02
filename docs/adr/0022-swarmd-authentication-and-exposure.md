@@ -1,7 +1,7 @@
 # ADR-0022: `swarmd` authentication and network exposure
 
 - **Status:** Accepted
-- **Date:** 2026-08-15 (hardened 2026-09-23; plaintext exposure classes 2026-11-04)
+- **Date:** 2026-08-15 (hardened 2026-09-23; plaintext exposure classes 2026-11-04; connection bounds, liveness and refusal-log throttle 2026-12-02)
 
 ## Context
 
