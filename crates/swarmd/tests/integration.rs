@@ -1661,6 +1661,54 @@ async fn test_serve_ui_security_headers_caching_and_fallbacks() {
     assert_eq!(status, 403);
 }
 
+/// The hashed icon `index.html` links to is an image under `/assets`, served
+/// immutable and uncompressed with the security headers, so the tab icon
+/// loads under the page's CSP (`img-src 'self'`).
+#[tokio::test]
+async fn test_serve_ui_serves_the_linked_icon_as_an_immutable_image() {
+    let bundle = web_bundle();
+    std::fs::write(
+        bundle.path().join("assets").join("icon-32-abcd1234.png"),
+        b"not a real png, only the extension matters",
+    )
+    .unwrap();
+    let server = TestServer::start_with(Options {
+        serve_ui: Some(bundle.path().to_path_buf()),
+        ..Options::default()
+    })
+    .await;
+    let host = server.addr.to_string();
+
+    let (status, headers, _) = http_get_with(
+        server.addr,
+        "/assets/icon-32-abcd1234.png",
+        &host,
+        "Accept-Encoding: gzip, zstd\r\n",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(header(&headers, "content-type"), Some("image/png"));
+    assert_eq!(
+        header(&headers, "cache-control"),
+        Some("public, max-age=31536000, immutable")
+    );
+    assert_eq!(
+        header(&headers, "content-encoding"),
+        None,
+        "images other than SVG stay uncompressed even when the client accepts gzip"
+    );
+    assert_eq!(header(&headers, "x-content-type-options"), Some("nosniff"));
+    assert_eq!(
+        header(&headers, "content-security-policy"),
+        Some(swarmd::serve_ui::CSP),
+        "the policy that lets the icon load is the one sent with it"
+    );
+    assert!(
+        swarmd::serve_ui::CSP.contains("img-src 'self'"),
+        "the icon loads from this origin"
+    );
+}
+
 /// A client that accepts gzip gets a compressed body that still carries the
 /// asset and security headers; a client that sends no `Accept-Encoding`
 /// gets the plain body. Both carry the same weak `ETag`, and revalidating
