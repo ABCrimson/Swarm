@@ -616,7 +616,10 @@ async fn test_pings_before_hello_are_capped_and_free_the_handshake_permit() {
     let (received, _) = until_closed(&mut flood).await;
     let frames = server_frames(&received);
     let pongs = frames.iter().filter(|(op, _)| *op == OP_PONG).count();
-    assert!(pongs <= 5, "{pongs} pongs queued for a peer that never read");
+    assert!(
+        pongs <= 5,
+        "{pongs} pongs queued for a peer that never read"
+    );
     if let Some((OP_CLOSE, payload)) = frames.last() {
         assert_eq!(payload.get(..2), Some(&1008_u16.to_be_bytes()[..]));
     }

@@ -131,7 +131,10 @@ mod tests {
 
         watched.write_all(&[0; 16]).await.unwrap();
         let blocked = tokio::time::timeout(Duration::from_millis(50), watched.write_all(&[0; 1]));
-        assert!(blocked.await.is_err(), "the full pipe should block the write");
+        assert!(
+            blocked.await.is_err(),
+            "the full pipe should block the write"
+        );
         assert!(stall.blocked_for(Instant::now()).is_some());
 
         let mut drained = [0; 16];
