@@ -1,4 +1,5 @@
 import { render } from "@testing-library/react";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkerTerminal } from "#components/worker/WorkerTerminal";
 import type { DomainEvent } from "#lib/event-bus";
@@ -220,25 +221,49 @@ describe("useTerminal (via WorkerTerminal)", () => {
     expect(lastInput().write.mock.calls).toEqual([["a"]]);
   });
 
-  // A refused write is caught and logged once, never left as an
-  // unhandled rejection per keystroke.
-  it("catches refused input and logs it once", async () => {
+  // One failed write rejects every keystroke queued behind it with the same
+  // error, so the user sees one toast per failure, not one per keystroke,
+  // and never an unhandled rejection.
+  it("toasts once that input was not sent when a write fails, with the escaped error", async () => {
     addWorker("w1", "");
-    const refused = new Error("Worker Is Not Running");
-    using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("Worker\u202E Is Not Running");
     render(<WorkerTerminal workerId="w1" />);
     lastInput().write.mockRejectedValue(refused);
 
     terminals[0]?.typed("a");
     terminals[0]?.typed("b");
+    terminals[0]?.typed("c");
 
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
-    expect(warn).toHaveBeenCalledWith("[terminal] worker w1 refused input:", refused);
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("Terminal Input Not Sent", {
+      id: "terminal-input-w1",
+      description: String.raw`Worker\u202E Is Not Running`,
+    });
   });
 
-  it("closes its input lane on unmount and logs nothing for the input it discards", async () => {
+  // A later failure toasts again, replacing the earlier toast (same id)
+  // rather than stacking a second one.
+  it("toasts again for a later failed write, in place of the earlier toast", async () => {
     addWorker("w1", "");
-    using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    render(<WorkerTerminal workerId="w1" />);
+    const input = lastInput();
+    input.write.mockRejectedValueOnce(new Error("first"));
+    terminals[0]?.typed("a");
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+
+    input.write.mockRejectedValueOnce(new Error("second"));
+    terminals[0]?.typed("b");
+
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(toast.error).mock.calls.map(([, options]) => options)).toEqual([
+      { id: "terminal-input-w1", description: "first" },
+      { id: "terminal-input-w1", description: "second" },
+    ]);
+  });
+
+  it("closes its input lane on unmount and toasts nothing for the input it discards", async () => {
+    addWorker("w1", "");
     const { unmount } = render(<WorkerTerminal workerId="w1" />);
     const input = lastInput();
     const discarded = Promise.withResolvers<void>();
@@ -251,7 +276,7 @@ describe("useTerminal (via WorkerTerminal)", () => {
     await Promise.resolve();
 
     expect(input.close).toHaveBeenCalledOnce();
-    expect(warn).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("opens a new input lane when it switches to another worker", () => {

@@ -4,7 +4,10 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import type { RefObject } from "react";
 import { useEffect, useRef } from "react";
+import { toast } from "sonner";
+import { escapeForDisplay } from "#lib/display-escape";
 import { onEvent } from "#lib/event-bus";
+import { errorMessage } from "#lib/is-error";
 import { syncPtySize } from "#lib/pty-size";
 import { openTerminalInput } from "#lib/tauri";
 import { useWorkerStore } from "#store/workers";
@@ -64,10 +67,13 @@ interface UseTerminalOptions {
  *   one `worker_input` in flight per worker, later keystrokes coalesced
  *   into the next write, so they reach the PTY in order on both the Tauri
  *   and the daemon transport). Nothing is sent once the worker is in the
- *   `error` state (its shell has exited and the backend refuses input),
- *   and a refused write is logged once instead of surfacing as an
- *   unhandled rejection per keystroke. Unmount closes the lane: input
- *   still queued is discarded, never written late.
+ *   `error` state (its shell has exited and the backend refuses input).
+ *   A failed write drops it and everything queued behind it, all rejected
+ *   with that write's error, so one error toast per failed write (id
+ *   `terminal-input-<workerId>`, a later failure replacing it) says the
+ *   input was not sent, with the escaped error, never one per keystroke.
+ *   Unmount closes the lane: input still queued is discarded, never
+ *   written late, and toasts nothing.
  * - Size: the worker's PTY follows the terminal's grid (`syncPtySize`),
  *   so full-screen programs lay out for the box the user sees.
  * - Rendering: the WebGL renderer when the context is available (it
@@ -128,13 +134,17 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
 
     const inputLane = openTerminalInput(workerId);
     let disposed = false;
-    let inputRefusedLogged = false;
+    /** The error the last toast reported: every keystroke a failed write dropped rejects with it. */
+    let reportedFailure: unknown;
     const input = term.onData((data) => {
       if (useWorkerStore.getState().workers.get(workerId)?.state === "error") return;
       inputLane.write(data).catch((err: unknown) => {
-        if (disposed || inputRefusedLogged) return;
-        inputRefusedLogged = true;
-        console.warn(`[terminal] worker ${workerId} refused input:`, err);
+        if (disposed || err === reportedFailure) return;
+        reportedFailure = err;
+        toast.error("Terminal Input Not Sent", {
+          id: `terminal-input-${workerId}`,
+          description: escapeForDisplay(errorMessage(err)),
+        });
       });
     });
 
