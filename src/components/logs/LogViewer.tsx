@@ -1,7 +1,6 @@
 import "./logs.css";
 
 import { useResizeObserver } from "@crimson_dev/use-resize-observer";
-import type { CSSProperties } from "react";
 import { useDeferredValue, useLayoutEffect, useRef, useState } from "react";
 import { LogFilter } from "#components/logs/LogFilter";
 import { Button } from "#components/ui/Button";
@@ -183,16 +182,14 @@ export function LogViewer(): React.ReactElement {
       >
         <div
           className="log-viewer__track h-(--log-track-height)"
-          style={
-            {
-              "--log-track-height": `${filteredEntries.length * LOG_ROW_HEIGHT}px`,
-              "--log-row-height": `${LOG_ROW_HEIGHT}px`,
-            } as CSSProperties
-          }
+          style={{
+            "--log-track-height": `${filteredEntries.length * LOG_ROW_HEIGHT}px`,
+            "--log-row-height": `${LOG_ROW_HEIGHT}px`,
+          }}
         >
           <div
             className="log-viewer__window top-(--log-window-top)"
-            style={{ "--log-window-top": `${startIndex * LOG_ROW_HEIGHT}px` } as CSSProperties}
+            style={{ "--log-window-top": `${startIndex * LOG_ROW_HEIGHT}px` }}
           >
             {visibleEntries.map((entry) => (
               <LogRow key={entry.id} entry={entry} pattern={pattern} />

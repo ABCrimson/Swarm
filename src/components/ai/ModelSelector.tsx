@@ -142,9 +142,9 @@ export function ModelSelector({ workerId }: ModelSelectorProps): React.ReactElem
   const id = useId();
   const popoverId = `model-listbox-${id}`;
   // Computed per instance, so it travels as a custom property the anchor classes read.
-  const anchor = {
+  const anchor: CSSProperties = {
     "--model-anchor": `--model-trigger-${id.replace(/[^\w-]/g, "")}`,
-  } as CSSProperties;
+  };
 
   const pinned = agentMetadata?.model;
   const currentKey = pinned ?? selectedModel;

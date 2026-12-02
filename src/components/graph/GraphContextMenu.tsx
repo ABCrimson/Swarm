@@ -137,7 +137,7 @@ export function GraphContextMenu({
     action();
   };
 
-  const position = { "--menu-x": `${x}px`, "--menu-y": `${y}px` } as CSSProperties;
+  const position: CSSProperties = { "--menu-x": `${x}px`, "--menu-y": `${y}px` };
 
   return (
     <>

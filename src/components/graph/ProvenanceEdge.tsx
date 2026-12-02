@@ -1,6 +1,5 @@
 import type { Edge, EdgeProps } from "@xyflow/react";
 import { BaseEdge, EdgeLabelRenderer, getBezierPath } from "@xyflow/react";
-import type { CSSProperties } from "react";
 import type { ProvenanceEdgeKind } from "#store/provenance";
 
 /** Every kind `ProvenanceEdge` can render — the four measured kinds plus `"manual"`, the user-drawn annotation kind kept visually distinct from measured facts (see `WorkerGraph`'s `onConnect`). */
@@ -106,27 +105,23 @@ export function ProvenanceEdge({
         className="provenance-edge__path"
         data-measured={kind !== "manual"}
         data-selected={selected === true}
-        style={
-          {
-            ...style,
-            "--edge-stroke": stroke,
-            "--edge-width": `${strokeWidthForCount(count)}px`,
-            "--edge-dash": kindStyle.dash,
-          } as CSSProperties
-        }
+        style={{
+          ...style,
+          "--edge-stroke": stroke,
+          "--edge-width": `${strokeWidthForCount(count)}px`,
+          "--edge-dash": kindStyle.dash,
+        }}
       />
       {count > 1 && (
         <EdgeLabelRenderer>
           <div
             aria-hidden="true"
             className="provenance-edge__count"
-            style={
-              {
-                "--label-x": `${labelX}px`,
-                "--label-y": `${labelY}px`,
-                "--edge-stroke": kindStyle.stroke,
-              } as CSSProperties
-            }
+            style={{
+              "--label-x": `${labelX}px`,
+              "--label-y": `${labelY}px`,
+              "--edge-stroke": kindStyle.stroke,
+            }}
           >
             ×{count}
           </div>
