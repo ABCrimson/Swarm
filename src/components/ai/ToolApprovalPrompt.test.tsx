@@ -1108,6 +1108,24 @@ describe("ToolApprovalPrompt arming", () => {
     });
   }
 
+  it("cancels the first arming when the window comes back during it, so the call arms 500 ms after the restart, not with the first timer", async () => {
+    render(<ToolApprovalPrompt workerId={W} />);
+    const [result] = await show("/home/u/a.txt");
+    paint();
+    act(() => vi.advanceTimersByTime(300));
+
+    act(() => window.dispatchEvent(new FocusEvent("focus")));
+
+    tryEveryButton();
+    paint();
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS - 1));
+    tryEveryButton();
+    act(() => vi.advanceTimersByTime(1));
+    for (const name of BUTTONS) expect(screen.getByRole("button", { name })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(await result).toMatchObject({ success: false });
+  });
+
   for (const type of ["cancel", "close"] as const) {
     it(`disarms an armed call when a dialog fires ${type}, which does not bubble, and arms it again two frames and 500 ms later`, async () => {
       render(<ToolApprovalPrompt workerId={W} />);
