@@ -12,6 +12,9 @@ const INVISIBLE_CLASS = String.raw`[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable
 
 const INVISIBLE = new RegExp(INVISIBLE_CLASS, "u");
 
+/** A backslash or an invisible character: what `escapeForDisplay` and `escapePathForDisplay` may change. */
+const NEEDS_ESCAPE = new RegExp(String.raw`\\|${INVISIBLE_CLASS}`, "u");
+
 /** What `escapeInvisibleInCode` replaces: a lone carriage return, or any invisible character except tab, newline and carriage return. */
 const INVISIBLE_IN_CODE = new RegExp(String.raw`\r(?!\n)|(?![\t\n\r])${INVISIBLE_CLASS}`, "gu");
 
@@ -171,6 +174,8 @@ function keptInvisibles(value: string): ReadonlySet<number> {
 }
 
 function escapeWith(value: string, pathAware: boolean): string {
+  // Most text holds neither: one native scan, and the walk below would return it unchanged.
+  if (!NEEDS_ESCAPE.test(value)) return value;
   const kept = keptInvisibles(value);
   // biome-ignore lint/nursery/noMisusedSpread: the escaper works per code point on purpose; a grapheme split would hide a zero-width joiner, variation selector or tag character inside a cluster from the per-character escape, so `keptInvisibles` picks the clusters to keep instead.
   const chars = [...value];
