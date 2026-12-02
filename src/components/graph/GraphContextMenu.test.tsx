@@ -51,7 +51,7 @@ describe("GraphContextMenu", () => {
     expect(screen.getByRole("menu", { name: "Alpha" })).toBeVisible();
   });
 
-  it("with a button still held, opens only after the release (so the release cannot dismiss it)", async () => {
+  it("with a button still held, opens only in a task after the release", async () => {
     const onClose = vi.fn();
     render(
       <GraphContextMenu

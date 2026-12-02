@@ -1,5 +1,5 @@
 import "#test/dom-polyfills";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionCard } from "#components/session/SessionCard";
@@ -197,16 +197,32 @@ describe("SessionCard", () => {
     expect(screen.getByRole("menu", { hidden: true }).matches(":popover-open")).toBe(false);
   });
 
-  it("opens the same menu on right-click", async () => {
+  it("opens the same menu at once on a contextmenu with no button held (the menu key, Shift+F10, a release-time right-click)", async () => {
     const user = userEvent.setup();
     const props = renderCard();
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: /^Test Session/ }));
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^Test Session/ }), { buttons: 0 });
     const menu = screen.getByRole("menu");
     expect(menu.matches(":popover-open")).toBe(true);
+    expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus();
 
     await user.click(within(menu).getByRole("menuitem", { name: "Save As Template" }));
     expect(props.onCreateTemplate).toHaveBeenCalledExactlyOnceWith(SESSION_ID);
+  });
+
+  it("opens the menu only after the release on a contextmenu raised by a held right button", async () => {
+    renderCard();
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: /^Test Session/ }), { buttons: 2 });
+    const menu = screen.getByRole("menu", { hidden: true });
+    expect(menu.matches(":popover-open")).toBe(false);
+
+    fireEvent.pointerUp(window);
+    expect(menu.matches(":popover-open")).toBe(false);
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+
+    expect(menu.matches(":popover-open")).toBe(true);
+    expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus();
   });
 });
 

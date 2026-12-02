@@ -1,5 +1,6 @@
 import { type CSSProperties, useId, useRef } from "react";
 import { Pill } from "#components/ui/Pill";
+import { openContextMenu } from "#lib/context-menu";
 import { escapeForDisplay } from "#lib/display-escape";
 import { pluralizeWorkers } from "#lib/format";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
@@ -49,8 +50,11 @@ const CARD_MOTION_CLASS =
  * One session in the list: a full-width button that makes it the active
  * session (marked with `aria-current`), plus an actions button that opens
  * the session's menu — Export As JSON, Save As Template, Delete Session.
- * Right-clicking the card opens the same menu, so the pointer shortcut
- * and the keyboard path reach exactly the same actions.
+ * Right-clicking the card opens the same menu, as do the menu key and
+ * Shift+F10 where the engine raises `contextmenu` for them (Chromium does;
+ * Playwright's WebKit on Windows and Linux does not), so the pointer
+ * shortcut and the keyboard path through the actions button reach exactly
+ * the same actions.
  */
 export function SessionCard({
   session,
@@ -91,8 +95,13 @@ export function SessionCard({
         onClick={() => onActivate(session.id)}
         onContextMenu={(e) => {
           e.preventDefault();
-          const source = triggerRef.current;
-          menuRef.current?.showPopover(source ? { source } : {});
+          // A right-click's press would light-dismiss a menu opened from it
+          // in WebKit, so with a button held this opens on the release. The
+          // refs are read when it opens: a card unmounted by then opens nothing.
+          openContextMenu(e.buttons !== 0, () => {
+            const source = triggerRef.current;
+            menuRef.current?.showPopover(source ? { source } : {});
+          });
         }}
         aria-current={isActive || undefined}
         className={`block w-full cursor-pointer rounded-lg border p-4 pr-12 text-left backdrop-blur-[12px] backdrop-saturate-150 ${CARD_MOTION_CLASS} ${
