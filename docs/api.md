@@ -1154,7 +1154,7 @@ A stale, already-settled or already-cancelling `turnId` is a benign no-op.
 
 **Returns:** `void`
 
-**Errors:** an invalid UUID, no attached agent session for `workerId`, or ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress (the kill's session shutdown settles the turn).
+**Errors:** an invalid UUID, ``Worker `<id>` Not Found`` when `workerId` has no attached agent session (the PTY worker may still exist), or ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress (the kill's session shutdown settles the turn).
 
 **Emits:** nothing for a stale, settled or already-cancelling `turnId`. For an in-flight turn, that turn's one `agent_turn_settled` follows: `status: "error"` when the cancel stopped it, or the turn's own status (`"ok"`) when it finished before the interrupt landed. `agent_session_exited` follows only if the session itself had to be torn down.
 
@@ -1193,7 +1193,7 @@ Checks whether `provider`'s CLI is installed, new enough and signed in, without 
 **Returns:** `ProbeReport`
 
 ```typescript
-{ available: boolean; version?: string | null; detail?: string | null }
+{ available: boolean; version: string | null; detail: string | null }
 ```
 
 An unusable provider is reported as `{ available: false, detail }`, never as an error; `detail` is human-readable (`Claude Code CLI Not Found On PATH: ...` (also when no absolute `PATH` entry holds the binary), `Claude Code 2.1.318 Or Newer Required`, `Claude Code CLI Not Signed In`, `Not Signed In — Run \`codex login\` In A Terminal`, `... Probe Timed Out`). The Claude Code probe runs in a fresh private directory it removes afterwards and loads no settings file. A usable provider reports the sign-in as it observed it (Claude Code: `Signed In (<the CLI's own plan name>)`, `Signed In`, `Using An API Key (<source>)`, `Signed In With A Token (<source>)` or `Signed In Via <provider>`; Codex: its own `login status` line, or `Sign-In State Unknown: ...` when that status call cannot start, cannot be read or does not answer).
@@ -1221,7 +1221,7 @@ Not every `agent_permission_request` is a question. One with `suggestedDecision:
 
 **Returns:** `void`
 
-**Errors:** an invalid UUID; no attached agent session for `workerId`; ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress; or `IPC Error: ...` when the answer cannot be written to the provider's stdin (the write fails or times out, or stdin is already closed). The ask is consumed either way, so a retry of the same `requestId` is a no-op, as is an unknown, already-answered, expired or report-only `requestId`: a double click or a late answer cannot fail.
+**Errors:** an invalid UUID; ``Worker `<id>` Not Found`` when `workerId` has no attached agent session (the PTY worker may still exist); ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress; or `IPC Error: ...` when the answer cannot be written to the provider's stdin (the write fails or times out, or stdin is already closed). The ask is consumed either way, so a retry of the same `requestId` is a no-op, as is an unknown, already-answered, expired or report-only `requestId`: a double click or a late answer cannot fail.
 
 **Example:**
 
