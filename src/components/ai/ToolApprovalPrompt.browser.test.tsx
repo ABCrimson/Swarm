@@ -9,14 +9,17 @@
 // through every clip (scroller, band, pane, viewport).
 
 import "#test/browser-styles";
+import { getDefaultStore } from "jotai";
 import { Activity } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { AIChat } from "#components/ai/AIChat";
+import { CommandPalette } from "#components/command/CommandPalette";
 import { hasCapability } from "#lib/tauri";
 import { executeTool, getPendingToolApprovals, resetToolApprovals } from "#lib/tools";
+import { commandPaletteOpenAtom, currentPageAtom } from "#store/ui";
 
 vi.mock(import("#lib/tauri"), { spy: true });
 
@@ -677,6 +680,54 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
         expect(getPendingToolApprovals()).toHaveLength(0);
       } finally {
         dialog.remove();
+      }
+    });
+  }
+
+  for (const [label, close] of [
+    ["Escape", () => userEvent.keyboard("{Escape}")],
+    [
+      "a click on a palette item",
+      () => userEvent.click(page.getByRole("option", { name: "Go To Workers" })),
+    ],
+  ] as const) {
+    it(`answers nothing from ${label} and then a click on Allow Once when the call armed under the command palette`, async () => {
+      const pane = mount(330);
+      // The real palette: a Radix dialog over the whole window, which fires neither cancel nor close.
+      const paletteHost = document.createElement("div");
+      document.body.append(paletteHost);
+      const palette = createRoot(paletteHost);
+      flushSync(() => palette.render(<CommandPalette />));
+      const store = getDefaultStore();
+      const shownPage = store.get(currentPageAtom);
+      store.set(commandPaletteOpenAtom, true);
+      try {
+        await expect
+          .element(page.getByRole("dialog", { name: "SWARM Command Palette" }))
+          .toBeVisible();
+        void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+        // The open palette hides the page from the accessibility tree, so the button is found by its text.
+        const allowUnder = () =>
+          [...pane.querySelectorAll("button")].find(
+            (button) => button.textContent === "Allow Once",
+          );
+        await expect.poll(() => allowUnder()?.disabled, { timeout: 2000 }).toBe(false);
+
+        await close();
+        const closedAt = performance.now();
+        await userEvent.click(allowOnce, { force: true });
+
+        expect(store.get(commandPaletteOpenAtom)).toBe(false);
+        expect(getPendingToolApprovals()).toHaveLength(1);
+        await expect.element(allowOnce, { timeout: 2000 }).toBeEnabled();
+        expect(performance.now() - closedAt).toBeGreaterThanOrEqual(500);
+        await userEvent.click(allowOnce);
+        expect(getPendingToolApprovals()).toHaveLength(0);
+      } finally {
+        store.set(commandPaletteOpenAtom, false);
+        store.set(currentPageAtom, shownPage);
+        palette.unmount();
+        paletteHost.remove();
       }
     });
   }

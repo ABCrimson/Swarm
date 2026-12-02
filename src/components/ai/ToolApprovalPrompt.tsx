@@ -1,3 +1,4 @@
+import { useStore } from "jotai";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "#components/ui/Button";
 import {
@@ -7,6 +8,7 @@ import {
   subscribeToolApprovals,
   type ToolApprovalRequest,
 } from "#lib/tools";
+import { commandPaletteOpenAtom } from "#store/ui";
 import { ApprovalArgList, ApprovalBlockedReason, useApprovalReview } from "./ApprovalArgs.tsx";
 
 /**
@@ -69,30 +71,45 @@ const ARMING_DELAY_MS = 500;
  * whatever is under the pointer, so browser permission prompts restart their
  * delay on focus too. Focus moving inside the page is not a window focus
  * event, and a document going hidden leaves the call as it is. It runs too
- * when any `<dialog>` fires `cancel` or `close`: a call that arrives under a
- * modal dialog arms behind its backdrop, and the press that dismisses the
- * dialog (a backdrop click, Escape) would otherwise reach a button nobody
- * could read. `cancel` comes before the second click of a double click on
+ * when any `<dialog>` fires `cancel` or `close`, and when the command palette
+ * closes: a call that arrives under a modal dialog or the palette arms behind
+ * it, and the press that dismisses it (a backdrop click, Escape, a palette
+ * item chosen over the buttons) would otherwise reach a button nobody could
+ * read. The palette is a Radix dialog, not a `<dialog>`, and fires neither
+ * event, so its open atom is watched instead. `cancel` comes before the second click of a double click on
  * the backdrop; `close` is a queued task, so a press in the few milliseconds
  * after a dialog's own button closes it is not covered. A button that has
  * focus when a restart disables it loses focus to the page, and it does not
  * come back on arming; Tab continues from the button's place.
+ *
+ * `armed` draws the buttons; `armedNow` is the arming at this moment, which
+ * an answer and a press read. A restart from outside an input event renders
+ * late: modern-cmdk runs a clicked item's command, which closes the palette,
+ * in its own animation-frame batch, and in WebKit the buttons stayed drawn
+ * enabled for tens of milliseconds after it, long enough for a second click
+ * to answer.
  */
-function useArmed(): boolean {
+function useArmed(): { readonly armed: boolean; readonly armedNow: React.RefObject<boolean> } {
+  const store = useStore();
   const [armed, setArmed] = useState(false);
+  const armedNow = useRef(false);
   useEffect(() => {
     let frame: number | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const disarm = (): void => {
       if (frame !== undefined) cancelAnimationFrame(frame);
       clearTimeout(timer);
+      armedNow.current = false;
       setArmed(false);
     };
     const restart = (): void => {
       disarm();
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
-          timer = setTimeout(() => setArmed(true), ARMING_DELAY_MS);
+          timer = setTimeout(() => {
+            armedNow.current = true;
+            setArmed(true);
+          }, ARMING_DELAY_MS);
         });
       });
     };
@@ -105,15 +122,19 @@ function useArmed(): boolean {
     // A dialog's cancel and close do not bubble, so they are captured.
     document.addEventListener("cancel", restart, true);
     document.addEventListener("close", restart, true);
+    const unsubscribePalette = store.sub(commandPaletteOpenAtom, () => {
+      if (!store.get(commandPaletteOpenAtom)) restart();
+    });
     return () => {
       window.removeEventListener("focus", restart);
       document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("cancel", restart, true);
       document.removeEventListener("close", restart, true);
+      unsubscribePalette();
       disarm();
     };
-  }, []);
-  return armed;
+  }, [store]);
+  return { armed, armedNow };
 }
 
 /**
@@ -174,7 +195,7 @@ function ApprovalRow({
   readonly onHandOff: () => void;
 }): React.ReactElement {
   const review = useApprovalReview(request.tool, request.input);
-  const armed = useArmed();
+  const { armed, armedNow } = useArmed();
   const { seen, known, end } = useEndSeen(review.expansions, review.collapsed.length === 0);
   const scrollHeld = review.args.length > 0 && !seen;
   const held = review.blocked || scrollHeld;
@@ -201,6 +222,8 @@ function ApprovalRow({
   // in Chromium but leaves focus on <body> in WebKit. Focus outside the row
   // (the message box, another panel) stays where it is.
   const answer = (choice: ApprovalChoice, event: React.MouseEvent): void => {
+    // Nothing answers while unarmed, even before the render that disables the buttons.
+    if (!armedNow.current) return;
     // A pointer click (detail > 0) whose press began unarmed answers nothing; a key press is detail 0.
     if (event.detail > 0 && pressedUnarmed.current) return;
     const active = document.activeElement;
@@ -215,7 +238,7 @@ function ApprovalRow({
       aria-label={`Approve ${request.tool}`}
       className={ROW}
       onPointerDownCapture={() => {
-        pressedUnarmed.current = !armed;
+        pressedUnarmed.current = !armedNow.current;
       }}
     >
       <div ref={heading} tabIndex={review.args.length > 0 ? undefined : -1} className={HEADING}>
@@ -290,7 +313,7 @@ function ApprovalRow({
  * commands and file paths never are. Only the arguments scroll: the
  * heading, the reason line and the buttons never shrink. Every shown call
  * is unarmed for its first `ARMING_DELAY_MS` on screen, and again after the
- * window comes back or a dialog closes (see `useArmed`): all three buttons are disabled, so a double click or a key repeat cannot
+ * window comes back or a dialog or the command palette closes (see `useArmed`): all three buttons are disabled, so a double click or a key repeat cannot
  * answer the next call as it takes the previous one's place, and a pointer
  * press that began then answers nothing when it ends. Once armed, Allow
  * Once and Allow For Session stay off until each cut value has been

@@ -9,9 +9,11 @@
 
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { getDefaultStore } from "jotai";
 import { Activity } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToolApprovalPrompt } from "#components/ai/ToolApprovalPrompt";
+import { commandPaletteOpenAtom } from "#store/ui";
 import {
   installIntersectionObserver,
   observations,
@@ -1151,6 +1153,72 @@ describe("ToolApprovalPrompt arming", () => {
     });
   }
 
+  it("disarms a call that armed under the command palette when the palette closes, and arms it again two frames and 500 ms later", async () => {
+    // The palette is a Radix dialog, not a <dialog>: closing it fires neither cancel nor close.
+    const store = getDefaultStore();
+    store.set(commandPaletteOpenAtom, true);
+    render(<ToolApprovalPrompt workerId={W} />);
+    const [result] = await show("/home/u/a.txt");
+    paint();
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+    for (const name of BUTTONS) expect(screen.getByRole("button", { name })).toBeEnabled();
+
+    act(() => store.set(commandPaletteOpenAtom, false));
+
+    tryEveryButton();
+    paint();
+    tryEveryButton();
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS - 1));
+    tryEveryButton();
+    act(() => vi.advanceTimersByTime(1));
+    for (const name of BUTTONS) expect(screen.getByRole("button", { name })).toBeEnabled();
+    // Opening the palette leaves an armed call as it is; the press that closes it is the one guarded.
+    act(() => store.set(commandPaletteOpenAtom, true));
+    for (const name of BUTTONS) expect(screen.getByRole("button", { name })).toBeEnabled();
+    act(() => store.set(commandPaletteOpenAtom, false));
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(getPendingToolApprovals()).toHaveLength(1);
+    paint();
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(await result).toMatchObject({ success: false });
+  });
+
+  it("answers nothing from a key press or a pointer press in the tasks after the palette closes, before React draws the buttons disabled", async () => {
+    const store = getDefaultStore();
+    render(<ToolApprovalPrompt workerId={W} />);
+    const [result] = await show("/home/u/a.txt");
+    paint();
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+    const allow = screen.getByRole("button", { name: "Allow Once" });
+    const deny = screen.getByRole("button", { name: "Deny" });
+
+    // Outside act and outside any input event, as modern-cmdk closes the
+    // palette from its own animation frame: React draws the restart later.
+    const actEnvironment: unknown = Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+    Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", false);
+    try {
+      store.set(commandPaletteOpenAtom, true);
+      store.set(commandPaletteOpenAtom, false);
+      expect(deny).toBeEnabled();
+      // A key press (detail 0) on the still-enabled Deny, and a pointer press on Allow Once.
+      fireEvent.click(deny);
+      fireEvent.pointerDown(allow);
+      expect(getPendingToolApprovals()).toHaveLength(1);
+    } finally {
+      Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", actEnvironment);
+    }
+    await act(async () => {});
+    expect(deny).toBeDisabled();
+    paint();
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+    // The press that began in that gap answers nothing when it is released after the arming.
+    fireEvent.click(allow, { detail: 1 });
+    expect(getPendingToolApprovals()).toHaveLength(1);
+    fireEvent.click(deny);
+    expect(await result).toMatchObject({ success: false });
+  });
+
   it("keeps an armed call armed while the document is hidden", async () => {
     render(<ToolApprovalPrompt workerId={W} />);
     const [result] = await show("/home/u/a.txt");
@@ -1164,13 +1232,15 @@ describe("ToolApprovalPrompt arming", () => {
     expect(await result).toMatchObject({ success: false });
   });
 
-  it("stops listening for the window's return and a dialog's when the prompt unmounts", async () => {
+  it("stops listening for the window's return, a dialog's and the command palette's when the prompt unmounts", async () => {
     const { unmount } = render(<ToolApprovalPrompt workerId={W} />);
     const [result] = await show("/home/u/a.txt");
     paint();
     act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
     unmount();
 
+    getDefaultStore().set(commandPaletteOpenAtom, true);
+    getDefaultStore().set(commandPaletteOpenAtom, false);
     window.dispatchEvent(new FocusEvent("focus"));
     setVisibility("visible");
     const dialog = document.createElement("dialog");
