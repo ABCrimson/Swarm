@@ -182,16 +182,24 @@ fn trailers(request: &CommitRequest) -> Vec<String> {
 
 /// Maps a failed `git commit` to a [`ShipError`]. Hook output reaches
 /// git's stderr; "nothing to commit" is printed on stdout, so both are
-/// matched. A rejected commit's `output` is the redacted stderr (or the
-/// sanitized stdout, when stderr is empty).
+/// matched. A rejected commit's `output` is [`commit_detail`].
 fn classify_commit_error(output: &GitOutput) -> ShipError {
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let detail = if output.stderr.trim().is_empty() {
-        crate::redact::sanitize(stdout.trim())
+    classify_commit_failure(
+        &format!("{}\n{stdout}", output.raw_stderr()),
+        &commit_detail(&output.stderr, &output.stdout),
+    )
+}
+
+/// The excerpt a rejected commit carries as its `output`: `stderr`
+/// (git's redacted stderr) trimmed, or, when that is empty, `stdout`
+/// sanitized by [`crate::redact::sanitize`], since git's stdout is raw.
+fn commit_detail(stderr: &str, stdout: &[u8]) -> String {
+    if stderr.trim().is_empty() {
+        crate::redact::sanitize(String::from_utf8_lossy(stdout).trim())
     } else {
-        output.stderr.trim().to_owned()
-    };
-    classify_commit_failure(&format!("{}\n{stdout}", output.raw_stderr()), &detail)
+        stderr.trim().to_owned()
+    }
 }
 
 /// [`classify_commit_error`]'s decision: `output` is git's raw text,
@@ -225,9 +233,9 @@ fn classify_commit_failure(output: &str, detail: &str) -> ShipError {
 }
 
 /// The refusal when `git restore --staged` could not unstage the denied
-/// files; `stderr` is git's redacted stderr.
-fn unstage_failure(stderr: &str) -> ShipError {
-    let output = output_text(stderr);
+/// files; its output is git's redacted stderr.
+fn unstage_failure(output: &GitOutput) -> ShipError {
+    let output = output_text(&output.stderr);
     let lead = if output.is_some() {
         "Ship Could Not Unstage The Skipped Files, So It Committed Nothing — Fix What Git Reports Below, Then Refresh Preflight."
     } else {
@@ -236,10 +244,10 @@ fn unstage_failure(stderr: &str) -> ShipError {
     ShipError::new(ShipErrorKind::Unknown, lead).with_output(output)
 }
 
-/// The failure when `git add` could not stage the survivors; `stderr` is
-/// git's redacted stderr.
-fn stage_failure(stderr: &str) -> ShipError {
-    let output = output_text(stderr);
+/// The failure when `git add` could not stage the survivors; its output
+/// is git's redacted stderr.
+fn stage_failure(output: &GitOutput) -> ShipError {
+    let output = output_text(&output.stderr);
     let lead = if output.is_some() {
         "Git Could Not Stage The Changes — Fix What It Reports Below, Then Ship Again."
     } else {
@@ -342,7 +350,7 @@ pub fn stage_and_commit(
             MUTATE_TIMEOUT,
         )?;
         if !output.success() {
-            return Err(unstage_failure(&output.stderr));
+            return Err(unstage_failure(&output));
         }
     }
 
@@ -355,7 +363,7 @@ pub fn stage_and_commit(
             MUTATE_TIMEOUT,
         )?;
         if !output.success() {
-            return Err(stage_failure(&output.stderr));
+            return Err(stage_failure(&output));
         }
     }
 
@@ -554,21 +562,68 @@ mod tests {
         assert_eq!(err.output, None);
     }
 
-    /// A failed unstage, with and without git's text.
+    /// A git call that failed with a credentialed URL in its stderr: `-C`
+    /// into a directory that does not exist prints the path it could not
+    /// enter.
+    fn failed_git_echoing_a_credential() -> GitOutput {
+        let output = crate::git::cli::run(
+            &["-C", "https://alice:hunter2@example.com/o/r.git", "status"],
+            MUTATE_TIMEOUT,
+        )
+        .unwrap();
+        assert!(!output.success());
+        assert!(
+            output.raw_stderr().contains("hunter2"),
+            "{}",
+            output.raw_stderr()
+        );
+        output
+    }
+
+    /// A git call that failed without a word: reading a config key that
+    /// is not set.
+    fn failed_git_saying_nothing() -> GitOutput {
+        let dir = std::env::temp_dir().display().to_string();
+        let output = crate::git::cli::run(
+            &[
+                "-C",
+                dir.as_str(),
+                "config",
+                "--get",
+                "swarm.ship-test.unset",
+            ],
+            MUTATE_TIMEOUT,
+        )
+        .unwrap();
+        assert!(!output.success());
+        assert_eq!(output.raw_stderr(), "");
+        output
+    }
+
+    /// `output` holds git's text with the credential redacted.
+    fn assert_redacted(output: Option<&str>) {
+        let output = output.unwrap();
+        assert!(output.contains("cannot change to"), "{output}");
+        assert!(!output.contains("hunter2"), "{output}");
+        assert!(!output.contains("alice"), "{output}");
+        assert!(
+            output.contains("https://[REDACTED]@example.com"),
+            "{output}"
+        );
+    }
+
+    /// A failed unstage, with git's text (redacted) and without any.
     #[test]
     fn test_unstage_failure_leads_with_and_without_output() {
-        let err = unstage_failure("error: pathspec 'x' did not match any file(s) known to git\n");
+        let err = unstage_failure(&failed_git_echoing_a_credential());
         assert_eq!(err.kind, ShipErrorKind::Unknown);
         assert_eq!(
             err.message,
             "Ship Could Not Unstage The Skipped Files, So It Committed Nothing — Fix What Git Reports Below, Then Refresh Preflight."
         );
-        assert_eq!(
-            err.output.as_deref(),
-            Some("error: pathspec 'x' did not match any file(s) known to git")
-        );
+        assert_redacted(err.output.as_deref());
 
-        let err = unstage_failure("");
+        let err = unstage_failure(&failed_git_saying_nothing());
         assert_eq!(
             err.message,
             "Ship Could Not Unstage The Skipped Files, So It Committed Nothing — Refresh Preflight, Then Ship Again."
@@ -576,26 +631,39 @@ mod tests {
         assert_eq!(err.output, None);
     }
 
-    /// A failed `git add`, with and without git's text.
+    /// A failed `git add`, with git's text (redacted) and without any.
     #[test]
     fn test_stage_failure_leads_with_and_without_output() {
-        let err = stage_failure("fatal: unable to index file 'a.bin'\n");
+        let err = stage_failure(&failed_git_echoing_a_credential());
         assert_eq!(err.kind, ShipErrorKind::Unknown);
         assert_eq!(
             err.message,
             "Git Could Not Stage The Changes — Fix What It Reports Below, Then Ship Again."
         );
-        assert_eq!(
-            err.output.as_deref(),
-            Some("fatal: unable to index file 'a.bin'")
-        );
+        assert_redacted(err.output.as_deref());
 
-        let err = stage_failure("\n");
+        let err = stage_failure(&failed_git_saying_nothing());
         assert_eq!(
             err.message,
             "Git Could Not Stage The Changes — Refresh Preflight, Then Ship Again."
         );
         assert_eq!(err.output, None);
+    }
+
+    /// A rejected commit's detail is git's redacted stderr when there is
+    /// any, else its stdout, sanitized, since git's stdout is raw.
+    #[test]
+    fn test_commit_detail_redacts_stdout_and_prefers_stderr() {
+        let detail = commit_detail("", b"fatal: https://alice:hunter2@example.com/o/r.git\n");
+        assert!(!detail.contains("hunter2"), "{detail}");
+        assert!(
+            detail.contains("https://[REDACTED]@example.com"),
+            "{detail}"
+        );
+        assert_eq!(
+            commit_detail("\n  pre-commit: lint failed\n", b"stdout text"),
+            "pre-commit: lint failed"
+        );
     }
 
     /// The still-staged paths go to `output`, one per line, and the lead
