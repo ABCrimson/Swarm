@@ -184,13 +184,12 @@ pub(crate) fn stderr_snippet(tail: &Mutex<VecDeque<u8>>) -> String {
             .map_or(0, |index| index + 1);
         bytes = &bytes[..end];
     }
-    let text = stderr_snippet_text(&String::from_utf8_lossy(bytes));
+    let raw = String::from_utf8_lossy(bytes);
+    let text = stderr_snippet_text(&raw);
     match text.trim() {
         "" if full || cut_end => "Stderr: [Truncated]".to_owned(),
-        "" if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) => {
-            "Stderr: [Control Sequences Only]".to_owned()
-        }
-        "" => "No Stderr Output".to_owned(),
+        "" if raw.trim().is_empty() => "No Stderr Output".to_owned(),
+        "" => "Stderr: [Control Sequences Only]".to_owned(),
         text => format!("Stderr: {text}"),
     }
 }
@@ -518,8 +517,19 @@ mod tests {
                 "{bytes:?}"
             );
         }
-        let tail = Mutex::new(VecDeque::from(b" \n\t\n".to_vec()));
-        assert_eq!(stderr_snippet(&tail), "No Stderr Output");
+        // Whitespace beyond ASCII's (VT, NBSP, the ideographic space, NEL,
+        // the line separator) is still whitespace.
+        for text in [
+            " \n\t\n",
+            "\x0b\n",
+            "\u{a0}\n",
+            "\u{3000}\n",
+            "\u{85}\n",
+            "\u{2028}\n",
+        ] {
+            let tail = Mutex::new(VecDeque::from(text.as_bytes().to_vec()));
+            assert_eq!(stderr_snippet(&tail), "No Stderr Output", "{text:?}");
+        }
         let tail = Mutex::new(VecDeque::new());
         assert_eq!(stderr_snippet(&tail), "No Stderr Output");
     }
