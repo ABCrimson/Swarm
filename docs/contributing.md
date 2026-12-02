@@ -25,7 +25,7 @@ The house rules (exact pins, pnpm only, no manual memoization, `parking_lot`, an
 |---------|------------------------------------------|----------------------------------------------|
 | Node.js | 28.0.0-nightly20261201d4318d93f3 (`devEngines.runtime`) | Frontend build and dev server (pnpm downloads it; do not install it separately) |
 | pnpm    | 12.26.0 (`packageManager`)               | Package management; npm and yarn are not used |
-| Rust    | nightly-2026-12-01 (`rust-toolchain.toml`; rustc 1.102.0-nightly) | Backend compilation (`rust-version` 1.101)   |
+| Rust    | nightly-2026-12-02 (`rust-toolchain.toml`; rustc 1.102.0-nightly) | Backend compilation (`rust-version` 1.101)   |
 
 Every version is pinned exactly: `package.json`, `pnpm-workspace.yaml`, the root `Cargo.toml` and `rust-toolchain.toml` are the source of truth, and this table follows them. The Node pin is the newest nightly whose `index.json` and `SHASUMS256.txt` list a Windows x64 build, because `devEngines.runtime` provisioning needs that checksum; a pin held back for any other reason is recorded in `.peak-modern-holds.json`. A version must also be a day old before it resolves: `minimumReleaseAge` for npm packages (a same-day pin needs a `minimumReleaseAgeExclude` entry) and `.cargo/config.toml` for crates (cargo ignores a younger release when it resolves, unless `Cargo.lock` already holds it; a same-day crate is taken with `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate> --precise <version>`, and once `Cargo.lock` holds it, every command accepts it). `strictPeerDependencies` makes an unmet npm peer fail the install; `peerDependencyRules` in `pnpm-workspace.yaml` lists the accepted ones.
 
@@ -35,7 +35,7 @@ Every version is pinned exactly: `package.json`, `pnpm-workspace.yaml`, the root
 
 ```toml
 [toolchain]
-channel    = "nightly-2026-12-01"
+channel    = "nightly-2026-12-02"
 profile    = "minimal"
 components = ["rustfmt", "clippy", "rust-src", "rust-analyzer"]
 targets    = [
