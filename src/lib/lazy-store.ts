@@ -8,8 +8,8 @@ import { invoke, isTauri } from "#lib/tauri";
 // `swarm-settings.json`, `swarm-snapshots.json` or `swarm-templates.json`
 // in the app data directory with tauri-plugin-store, lazily on first use,
 // and the webview holds no `plugin:store` permission at all. The shell
-// writes a file 100 ms after its last change, on a blocking thread, and
-// the plugin saves every open file again when the app exits.
+// writes a file atomically 100 ms after its last change, on a blocking
+// thread, and at exit when a change is still pending.
 //
 // `swarm-config.json` belongs to the Rust side (`read_config` /
 // `write_config`) and is not a store: no command reaches it.

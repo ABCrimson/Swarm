@@ -477,9 +477,9 @@ The data directory is Tauri's app data directory for the bundle identifier
 All JSON state files go through `state_file`: a malformed file is moved aside to
 `<name>.corrupt-<unix ms>`, an unreadable one is left alone, and writes are atomic and durable
 ([ADR-0026](adr/0026-rust-owns-config-and-sessions.md)). The three webview files are
-tauri-plugin-store files (one pretty-printed JSON object, written 100 ms after the last change and on
-exit), but the webview names one of them (`settings`, `snapshots`, `templates`), never a path: the
-plugin's own `load` resolves any path it is given, so the capability grants none of its commands. A
+tauri-plugin-store files (one pretty-printed JSON object), which the shell writes itself, atomically,
+100 ms after the last change and at exit when a change is pending. The webview names one of them
+(`settings`, `snapshots`, `templates`), never a path: the plugin's own `load` resolves any path it is given, so the capability grants none of its commands. A
 `store_set` refuses a key over 256 bytes and a write that would grow an entry or the file past its
 store's bound (settings and templates: 32 MiB per entry, 64 MiB per file; snapshots: 256 MiB per
 session, 1 GiB per file), with a typed `StoreError` whose message says what to delete. Only growth is

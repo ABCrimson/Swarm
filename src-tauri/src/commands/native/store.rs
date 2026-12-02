@@ -16,13 +16,17 @@
 //!
 //! [`StoreBuilder::build`] returns the instance the plugin already holds for
 //! a path (in its managed state, reached through the app handle), so every
-//! command shares one in-memory store per file. Each store is opened with
-//! the plugin's auto-save off, because the plugin would write the file
-//! inside a Tokio task, blocking a worker thread for as long as serializing
-//! and writing the whole file takes (up to 1 GiB of snapshots). The shell debounces instead
-//! ([`schedule_save`]): a change is written [`SAVE_DEBOUNCE`] after the
-//! file's last change, on a blocking thread. The plugin still saves every
-//! loaded store when the app exits.
+//! command shares one in-memory store per file. The shell writes the files
+//! itself, never the plugin, whose writes truncate the file in place, so a
+//! crash, kill or power loss mid-write left a cut-off file that opened
+//! empty. Each store is opened with the plugin's auto-save off (it would
+//! also write inside a Tokio task, blocking a worker thread for as long as
+//! the whole file takes, up to 1 GiB of snapshots); the shell writes a
+//! change [`SAVE_DEBOUNCE`] after the file's last change, on a blocking
+//! thread ([`schedule_save`]), and every write replaces the file atomically
+//! ([`write_atomic`]). At exit, [`exit_plugin`] writes what is still
+//! pending and closes the stores before the plugin's own exit save, which
+//! then finds none to write.
 //!
 //! Each file and each of its entries is bounded ([`StoreFile::limits`]),
 //! and only growth past a bound is refused. The bounds keep each file small
@@ -32,7 +36,8 @@
 //! webview as a [`StoreError`] with a typed `kind`.
 
 use std::collections::BTreeMap;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,8 +45,9 @@ use std::time::Duration;
 use serde::ser::{SerializeMap, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::AppHandle;
-use tauri_plugin_store::{Store, StoreBuilder, resolve_store_path};
+use tauri::plugin::{Builder, TauriPlugin};
+use tauri::{AppHandle, RunEvent};
+use tauri_plugin_store::{Store, StoreBuilder, StoreExt, resolve_store_path};
 
 /// The files the webview persists, by the name the `store_*` commands
 /// take (`"settings"`, `"snapshots"`, `"templates"`). Any other name,
@@ -60,7 +66,6 @@ pub enum StoreFile {
 impl StoreFile {
     /// Every store file. A new variant fails to compile in the match
     /// below until it is listed here too.
-    #[cfg(test)]
     const ALL: [Self; 3] = {
         const fn _exhaustive(file: StoreFile) {
             match file {
@@ -197,11 +202,30 @@ static WRITES: parking_lot::Mutex<BTreeMap<PathBuf, usize>> =
 /// auto-save default.
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(100);
 
-/// The number of the latest change or save of each store file, by its
-/// resolved path. A scheduled save that finds a later number when its
-/// delay ends leaves the write to the change or save that took it.
-static CHANGES: parking_lot::Mutex<BTreeMap<PathBuf, u64>> =
+/// Where each store file's writes stand, by its resolved path.
+static CHANGES: parking_lot::Mutex<BTreeMap<PathBuf, Changes>> =
     parking_lot::Mutex::new(BTreeMap::new());
+
+/// Held across every write of a store file, so the writes happen one at a
+/// time in the order they read the store, and the exit flush waits for a
+/// write in progress.
+static WRITING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+/// One store file's changes and writes.
+#[derive(Debug, Default)]
+struct Changes {
+    /// The number of its latest change or `store_save`. A scheduled save
+    /// that finds a later number leaves the write to the change or save
+    /// that took it.
+    latest: u64,
+    /// The latest number a write has put on disk.
+    written: u64,
+    /// Set by the exit flush: no write follows it.
+    closed: bool,
+    /// How many times the file was written.
+    #[cfg(test)]
+    writes: u64,
+}
 
 /// The value stored under `key`, or `null` when there is none.
 ///
@@ -327,8 +351,7 @@ pub async fn store_save<R: tauri::Runtime>(
     blocking(move || {
         let (file, path) = open(&app, store)?;
         next_change(&path);
-        file.save()
-            .map_err(|error| StoreError::io("saving a store", error))
+        save(&file, &path, None).map_err(|error| StoreError::io("saving a store", error))
     })
     .await
 }
@@ -361,28 +384,163 @@ fn open<R: tauri::Runtime>(
 /// scheduled before it.
 fn next_change(path: &Path) -> u64 {
     let mut changes = CHANGES.lock();
-    let latest = changes.entry(path.to_owned()).or_default();
-    *latest += 1;
-    *latest
+    let file = changes.entry(path.to_owned()).or_default();
+    file.latest += 1;
+    file.latest
 }
 
 /// Writes `store` once [`SAVE_DEBOUNCE`] has passed with no later change or
 /// save of `path`. The timer is a Tokio task; the write runs on a blocking
-/// thread. A failed write is logged, and the next change or the exit save
+/// thread. A failed write is logged, and the next change or the exit flush
 /// tries again.
 fn schedule_save<R: tauri::Runtime>(store: Arc<Store<R>>, path: PathBuf) {
     let change = next_change(&path);
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(SAVE_DEBOUNCE).await;
-        if CHANGES.lock().get(&path) != Some(&change) {
+        if CHANGES.lock().get(&path).map(|file| file.latest) != Some(change) {
             return;
         }
-        match tauri::async_runtime::spawn_blocking(move || store.save()).await {
+        match tauri::async_runtime::spawn_blocking(move || save(&store, &path, Some(change))).await
+        {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!(%error, "saving a store failed"),
             Err(error) => tracing::warn!(%error, "the store save task failed"),
         }
     });
+}
+
+/// Writes `store` to `path`: always for `store_save` (`change` is `None`),
+/// and for a scheduled save only while `change` is still the file's latest.
+/// Nothing is written once the exit flush has closed the file. The store is
+/// read after its change number, under [`WRITING`], so the file a write
+/// leaves holds at least that change, and no earlier read is written over a
+/// later one.
+fn save<R: tauri::Runtime>(store: &Store<R>, path: &Path, change: Option<u64>) -> io::Result<()> {
+    let _writing = WRITING.lock();
+    let number = {
+        let mut changes = CHANGES.lock();
+        let file = changes.entry(path.to_owned()).or_default();
+        if file.closed || change.is_some_and(|change| change != file.latest) {
+            return Ok(());
+        }
+        file.latest
+    };
+    write_atomic(path, &store.entries())?;
+    let mut changes = CHANGES.lock();
+    let file = changes.entry(path.to_owned()).or_default();
+    file.written = file.written.max(number);
+    #[cfg(test)]
+    {
+        file.writes += 1;
+    }
+    Ok(())
+}
+
+/// Replaces the file at `path` with `entries` as the plugin writes them
+/// (one pretty-printed JSON object), so a crash, kill or power loss leaves
+/// either the old file or the complete new one: it writes `<path>.tmp`,
+/// flushes it to disk and renames it over `path` (which replaces the file
+/// on Windows too), then on Unix flushes the directory entry. The layout
+/// of swarm-core's `state_file::write_atomic`, streamed instead of
+/// buffered, since a snapshots file can be 1 GiB.
+fn write_atomic(path: &Path, entries: &[(String, Value)]) -> io::Result<()> {
+    let tmp = path.with_added_extension("tmp");
+    let result = replace_via(&tmp, path, entries);
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn replace_via(tmp: &Path, path: &Path, entries: &[(String, Value)]) -> io::Result<()> {
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+    if let Some(dir) = dir {
+        fs::create_dir_all(dir)?;
+    }
+    let mut writer = io::BufWriter::new(File::create(tmp)?);
+    serde_json::to_writer_pretty(&mut writer, &Entries(entries))?;
+    writer.flush()?;
+    let file = writer
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(tmp, path)?;
+    if cfg!(unix)
+        && let Some(dir) = dir
+    {
+        File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// A store's entries, serialized as the one JSON object the file holds.
+struct Entries<'a>(&'a [(String, Value)]);
+
+impl Serialize for Entries<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (key, value) in self.0 {
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
+}
+
+/// The plugin that writes every store file's pending change when the app
+/// exits and closes the stores. Register it before tauri-plugin-store:
+/// plugins see `RunEvent::Exit` in registration order, and the store
+/// plugin's own exit save, which writes each open store in place, then
+/// finds none open. It runs again from `cleanup_before_exit`, which the
+/// exits that skip the event loop (`restart` on the main thread) still
+/// reach, before Tauri clears the resources table; the second run finds
+/// nothing to do.
+pub fn exit_plugin<R: tauri::Runtime>() -> TauriPlugin<R> {
+    Builder::new("swarm-stores")
+        .on_event(|app, event| {
+            if matches!(event, RunEvent::Exit) {
+                flush_at_exit(app);
+            }
+        })
+        .on_cleanup_before_exit(flush_at_exit)
+        .build()
+}
+
+/// Writes each open store file whose latest change is not on disk, waiting
+/// for a write in progress, then closes the file to every later write and
+/// unregisters its store. A failed write is logged; the file keeps its
+/// last complete content.
+fn flush_at_exit<R: tauri::Runtime>(app: &AppHandle<R>) {
+    let _writing = WRITING.lock();
+    for file in StoreFile::ALL {
+        let Ok(path) = resolve_store_path(app, file.file_name()) else {
+            continue;
+        };
+        let pending = {
+            let mut changes = CHANGES.lock();
+            let state = changes.entry(path.clone()).or_default();
+            state.closed = true;
+            state.latest != state.written
+        };
+        let Some(store) = app.get_store(file.file_name()) else {
+            continue;
+        };
+        if pending {
+            match write_atomic(&path, &store.entries()) {
+                Ok(()) =>
+                {
+                    #[cfg(test)]
+                    if let Some(state) = CHANGES.lock().get_mut(&path) {
+                        state.writes += 1;
+                    }
+                }
+                Err(error) => {
+                    tracing::error!(%error, file = file.file_name(), "saving a store at exit failed");
+                }
+            }
+        }
+        store.close_resource();
+    }
 }
 
 /// Checks a write to `file` of an entry `new` bytes long under `key`
@@ -1008,5 +1166,171 @@ mod tests {
             bounds(StoreFile::Snapshots),
             (256, "256 MiB".to_owned(), "1 GiB".to_owned())
         );
+    }
+
+    /// How many times the shell has written the file at `path`.
+    fn writes(path: &Path) -> u64 {
+        CHANGES.lock().get(path).map_or(0, |file| file.writes)
+    }
+
+    /// Polls `done` every 10 ms for up to 10 s.
+    fn wait_for(what: &str, done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Two changes inside the debounce are one write holding both, and no
+    /// second write follows.
+    #[test]
+    fn changes_inside_the_debounce_are_written_once() {
+        let harness = Harness::new("coalesce");
+        let path = harness.path(StoreFile::Settings);
+        let set = |key: &str| {
+            harness
+                .invoke(
+                    "store_set",
+                    json!({ "store": "settings", "key": key, "value": 1 }),
+                )
+                .unwrap();
+        };
+        set("a");
+        std::thread::sleep(Duration::from_millis(20));
+        set("b");
+        wait_for("the changes were not written", || writes(&path) == 1);
+        std::thread::sleep(SAVE_DEBOUNCE * 3);
+        assert_eq!(writes(&path), 1);
+        assert_eq!(
+            read_file(&path),
+            HashMap::from([("a".to_owned(), json!(1)), ("b".to_owned(), json!(1))])
+        );
+    }
+
+    /// `store_save` writes at once and drops the save the change scheduled.
+    #[test]
+    fn store_save_supersedes_the_scheduled_save() {
+        let harness = Harness::new("supersede");
+        let path = harness.path(StoreFile::Templates);
+        harness
+            .invoke(
+                "store_set",
+                json!({ "store": "templates", "key": "t", "value": [1] }),
+            )
+            .unwrap();
+        harness
+            .invoke("store_save", json!({ "store": "templates" }))
+            .unwrap();
+        assert_eq!(writes(&path), 1);
+        let written = std::fs::read(&path).unwrap();
+        std::thread::sleep(SAVE_DEBOUNCE * 3);
+        assert_eq!(writes(&path), 1);
+        assert_eq!(std::fs::read(&path).unwrap(), written);
+    }
+
+    /// A write that fails (here the file's path is a directory) leaves the
+    /// change in memory, and the next change writes both.
+    #[test]
+    fn a_failed_write_is_retried_by_the_next_change() {
+        let harness = Harness::new("retry");
+        let path = harness.path(StoreFile::Settings);
+        std::fs::create_dir(&path).unwrap();
+        harness
+            .invoke(
+                "store_set",
+                json!({ "store": "settings", "key": "a", "value": 1 }),
+            )
+            .unwrap();
+        assert!(
+            harness
+                .invoke("store_save", json!({ "store": "settings" }))
+                .is_err_and(|error| error["kind"] == json!("io"))
+        );
+        assert!(
+            !path.with_added_extension("tmp").exists(),
+            "the temp file was left"
+        );
+        std::fs::remove_dir(&path).unwrap();
+        harness
+            .invoke(
+                "store_set",
+                json!({ "store": "settings", "key": "b", "value": 2 }),
+            )
+            .unwrap();
+        wait_for("the retry was not written", || path.is_file());
+        assert_eq!(
+            read_file(&path),
+            HashMap::from([("a".to_owned(), json!(1)), ("b".to_owned(), json!(2))])
+        );
+    }
+
+    /// A write replaces the file through a sibling temp file, which it
+    /// leaves behind neither on success nor over a stale one.
+    #[test]
+    fn a_write_replaces_the_file_through_a_temp_file() {
+        let harness = Harness::new("atomic");
+        let path = harness.path(StoreFile::Snapshots);
+        let tmp = path.with_added_extension("tmp");
+        std::fs::write(&path, b"{\"old\": 1}").unwrap();
+        std::fs::write(&tmp, b"stale").unwrap();
+        harness
+            .invoke(
+                "store_delete",
+                json!({ "store": "snapshots", "key": "old" }),
+            )
+            .unwrap();
+        harness
+            .invoke("store_save", json!({ "store": "snapshots" }))
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+        assert!(!tmp.exists());
+    }
+
+    /// The exit flush writes a change whose scheduled save has not run yet,
+    /// closes the file so that save writes nothing afterwards, and closes
+    /// the store, so the plugin's own exit save (which writes in place)
+    /// finds it gone.
+    #[test]
+    fn the_exit_flush_writes_pending_changes_and_closes_the_files() {
+        let harness = Harness::new("exit");
+        let settings = harness.path(StoreFile::Settings);
+        let templates = harness.path(StoreFile::Templates);
+        harness
+            .invoke(
+                "store_set",
+                json!({ "store": "settings", "key": "a", "value": 1 }),
+            )
+            .unwrap();
+        // Opened and written already: nothing is pending for it at exit.
+        harness
+            .invoke(
+                "store_set",
+                json!({ "store": "templates", "key": "t", "value": 1 }),
+            )
+            .unwrap();
+        harness
+            .invoke("store_save", json!({ "store": "templates" }))
+            .unwrap();
+
+        flush_at_exit(harness.app.handle());
+
+        assert_eq!(writes(&settings), 1);
+        assert_eq!(
+            read_file(&settings),
+            HashMap::from([("a".to_owned(), json!(1))])
+        );
+        assert_eq!(writes(&templates), 1);
+        for file in StoreFile::ALL {
+            assert!(
+                harness.app.get_store(file.file_name()).is_none(),
+                "{file:?} is open"
+            );
+        }
+        std::thread::sleep(SAVE_DEBOUNCE * 3);
+        assert_eq!(writes(&settings), 1);
+        // A second run (cleanup_before_exit after RunEvent::Exit) does nothing.
+        flush_at_exit(harness.app.handle());
+        assert_eq!((writes(&settings), writes(&templates)), (1, 1));
     }
 }

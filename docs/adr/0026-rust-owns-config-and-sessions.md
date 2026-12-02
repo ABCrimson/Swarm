@@ -80,9 +80,11 @@ could write, past the fs deny list. Five desktop-only commands (`store_get`, `st
 `store_delete`, `store_entries`, `store_save`; `swarm_core::commands::NATIVE_ONLY`) take the file as a
 closed enum (`"settings"`, `"snapshots"`, `"templates"`) and never a path; the shell opens each file with
 the plugin's `StoreBuilder` under its fixed name, so the files, their location and their format are
-the ones the plugin's `LazyStore` wrote, and stored data loads unchanged. The plugin's auto-save is off,
-because it writes the whole file inside a Tokio task; the shell writes a file 100 ms after its last
-change on a blocking thread, and the plugin saves every open store on exit. `store_set` refuses a key
+the ones the plugin's `LazyStore` wrote, and stored data loads unchanged. The plugin never writes the files: its
+auto-save would write inside a Tokio task, and its writes truncate the file in place, so a crash mid-write
+left a cut-off file that opened empty. The shell writes a file atomically (temp file, flush, rename)
+100 ms after its last change on a blocking thread, and at exit writes what is pending and closes the
+stores before the plugin's exit save runs. `store_set` refuses a key
 over 256 bytes and only a write that grows an entry or the file past its store's bound (settings and
 templates 32 MiB and 64 MiB, snapshots 256 MiB and 1 GiB), with a typed `{ kind, message }` error. `src/lib/lazy-store.ts` exports the three
 handles (`settingsStore`, `snapshotsStore`, `templatesStore`). `capabilities/default.json` is the only

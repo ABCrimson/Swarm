@@ -139,9 +139,13 @@ pub fn run() {
         )
         // Driven from Rust only: the `store_*` commands
         // (`commands::native`) open the webview's three store files with
-        // its `StoreBuilder` by fixed name, and it saves every loaded store
-        // on exit. The capability grants none of its commands, whose
-        // `load` would take any path from the webview.
+        // its `StoreBuilder` by fixed name and write them atomically
+        // themselves. The capability grants none of its commands, whose
+        // `load` would take any path from the webview. The shell's exit
+        // plugin comes first: on `RunEvent::Exit` it writes what is pending
+        // and closes the stores, so the store plugin's exit save, which
+        // writes in place, finds none open.
+        .plugin(commands::native::exit_plugin())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
