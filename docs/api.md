@@ -1670,7 +1670,7 @@ Some request/response flows use a dedicated terminal event (a "receipt") instead
 - **`agent_turn_settled`** -- exactly once per provider-agent turn, on success AND on ungraceful child exit (a caller mid-turn when the provider process is killed still gets a terminal event, with `costUsd` and `usage` honestly `null` rather than fabricated). A turn that cannot start (no live session, rejected) gets a synthesized one too.
 - **`ship_settled`** -- emitted exactly once per `shipId`, after the last `ship_progress` row, on both success and failure. `src/hooks/useShip.ts` awaits it from whichever of `git_stage_commit`, `git_push` or `ship_compare_url` is the chosen action's final step (`finalStep: true`, or the compare call). Its recorder subscribes (`onEvent`) *before* the first call that might emit it and starts the `SHIP_SETTLED_TIMEOUT_MS` wait only after that call resolves: event delivery and the IPC response are two independent transport paths with no ordering guarantee between them, so the subscription must already be in place when the event fires. Like `ship_progress`, the receipt is persistent, so a client whose rpc reply was lost (`isOutcomeUnknown`) learns the outcome from the replay after it reconnects. The flow stays `running` while it waits: a receipt settles or fails it; if no receipt arrives within `rpcDeadlineMs` of the final step's command (plus `SHIP_SETTLED_TIMEOUT_MS` after a lost call's terminal `ship_progress` row, or the 30 s of silence after an ok reply), the flow returns to `idle` and the panel reloads the preview.
 
-The frontend's `waitFor(predicate, timeoutMs?)` (in `src/lib/event-bus.ts`) is the general primitive for receipts: it resolves the first envelope matching `predicate`, or rejects on timeout (default 5000 ms).
+The frontend's `waitFor` (in `src/lib/event-bus.ts`) is the general primitive for receipts: `waitFor(type, predicate?, timeoutMs?)` resolves the first event of that `type` whose payload passed its schema (typed), and `waitFor(predicate, timeoutMs?)` resolves the first envelope matching `predicate` (raw, unvalidated payload); both reject on timeout (default 5000 ms).
 
 ### `events_since`
 
@@ -1735,7 +1735,7 @@ onEvent("bus_message", (e) => {
 });
 
 // A receipt: await a specific ship_settled instead of polling
-const settled = await waitFor((e) => e.type === "ship_settled");
+const settled = await waitFor("ship_settled");
 ```
 
 Typed handlers receive the payload parsed by the schema for its event type (`EVENT_PAYLOAD_SCHEMAS` in `src/lib/event-payloads.ts`); an envelope whose payload does not match is logged and not delivered to typed handlers.

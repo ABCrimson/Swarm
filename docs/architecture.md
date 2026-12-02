@@ -707,8 +707,8 @@ delays (0.25 s upward, 6 attempts) before skipping an unfillable gap. An empty p
 ephemeral by design. A swarmd replay (`swarm://replay` start to end, from `wsTransport`) is the
 exception: its gaps are ephemeral by design and are not backfilled, and `replayEnd.seq` becomes the
 cursor. `onEvent(type, handler)` delivers payloads already parsed against the type's schema
-in `src/lib/event-payloads.ts`; `onEvent("*", …)` receives every raw envelope; `waitFor(predicate, ms)`
-resolves on a receipt event.
+in `src/lib/event-payloads.ts`; `onEvent("*", …)` receives every raw envelope; `waitFor(type, predicate?, ms?)` (typed) or
+`waitFor(predicate, ms?)` (raw envelope) resolves on a receipt event.
 
 ### State
 
