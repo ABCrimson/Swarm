@@ -1661,6 +1661,62 @@ async fn test_serve_ui_security_headers_caching_and_fallbacks() {
     assert_eq!(status, 403);
 }
 
+/// Outside `/assets`, a file in the bundle is served, a missing path whose
+/// last segment has an extension (a browser's `/favicon.ico` probe) is a 404
+/// that is never stored, and only a path without one gets `index.html`.
+#[tokio::test]
+async fn test_serve_ui_a_missing_file_is_a_404_and_only_a_route_gets_index_html() {
+    let bundle = web_bundle();
+    std::fs::write(bundle.path().join("robots.txt"), "User-agent: *\n").unwrap();
+    let server = TestServer::start_with(Options {
+        serve_ui: Some(bundle.path().to_path_buf()),
+        ..Options::default()
+    })
+    .await;
+    let host = server.addr.to_string();
+
+    let (status, headers, body) = http_get(server.addr, "/robots.txt", &host).await;
+    assert_eq!(status, 200);
+    assert_eq!(body, "User-agent: *\n");
+    assert_eq!(header(&headers, "cache-control"), Some("no-cache"));
+
+    for path in [
+        "/favicon.ico",
+        "/apple-touch-icon.png",
+        "/workers/abc/report.json",
+    ] {
+        let (status, headers, body) = http_get(server.addr, path, &host).await;
+        assert_eq!(status, 404, "{path}");
+        assert!(!body.contains("<title>SWARM</title>"), "{path}: {body}");
+        assert_eq!(
+            header(&headers, "cache-control"),
+            Some("no-store"),
+            "{path}"
+        );
+        assert_eq!(
+            header(&headers, "x-content-type-options"),
+            Some("nosniff"),
+            "{path}"
+        );
+        assert_eq!(
+            header(&headers, "content-security-policy"),
+            Some(swarmd::serve_ui::CSP),
+            "{path}"
+        );
+    }
+
+    for path in ["/workers/abc", "/settings/"] {
+        let (status, headers, body) = http_get(server.addr, path, &host).await;
+        assert_eq!(status, 200, "{path}");
+        assert!(body.contains("<title>SWARM</title>"), "{path}: {body}");
+        assert_eq!(
+            header(&headers, "cache-control"),
+            Some("no-cache"),
+            "{path}"
+        );
+    }
+}
+
 /// The hashed icon `index.html` links to is an image under `/assets`, served
 /// immutable and uncompressed with the security headers, so the tab icon
 /// loads under the page's CSP (`img-src 'self'`).
