@@ -341,7 +341,7 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
 | --- | --- |
 | `git_ship_preflight(workerId, mode?)` | Read-only. `mode` is `all` (default) or `staged`. Nine refusal conditions become Title Case `blockers` and `canShip = false`: not the worktree's toplevel, primary checkout, detached `HEAD`, branch equals the base branch, protected branch (`main`, `master`, `develop`, `release/*`), no `origin`, an `origin` with more than one push URL, unresolved merge conflicts, nothing to ship. The remote and host it shows are `origin`'s push URL (`git remote get-url --push --all`), the one `git push origin` reaches. Also returns the deny-list preview, diff stat, ahead/behind and whether the host supports a compare URL. |
 | `git_stage_commit(workerId, shipId, message, mode, finalStep)` | Primary-checkout guard, live branch (detached refuses, before anything is staged), then one `git status --porcelain=v2 -z` snapshot (conflicts refuse), the deny list, `git restore --staged` of denied paths, in `all` mode `git add` of an explicit `:(top,literal)` path list, an index re-check, then `git commit --file=- --cleanup=whitespace --trailer=…`. Emits `ship_progress` and `commit_created` (naming the live branch). |
-| `git_push(workerId, shipId, finalStep, expectedRemote?)` | Primary-checkout guard, live branch (detached, protected `main`/`master`/`develop`/`release/*` and the base branch refuse), sha of the branch tip; in one repo-lock hold, origin's push URLs (none: `noRemote`; more than one: `nonGitHubHost`; a redacted URL other than `expectedRemote`: `pushRejected` "Origin Changed Since The Preview", before git runs), then `git push --end-of-options origin <sha>:refs/heads/<branch>` (the exact commit, non-force), then `git branch --set-upstream-to=refs/remotes/origin/<branch>`. Every successful push is recorded as the worker's push record (sha, remote ref, `origin/<branch>`), which `ship_compare_url` reads. When the event-log seq read succeeds it also records `last_shipped_seq` and `last_shipped_commit` (the only writer). |
+| `git_push(workerId, shipId, finalStep, expectedRemote?)` | Primary-checkout guard, live branch (detached, protected `main`/`master`/`develop`/`release/*` and the base branch refuse), sha of the branch tip; in one repo-lock hold, origin's push URLs (none: `noRemote`; more than one: `pushRejected`, since one push would go to all of them; a redacted URL other than `expectedRemote`: `pushRejected`; both refused before git runs), then `git push --end-of-options origin <sha>:refs/heads/<branch>` (the exact commit, non-force), then `git branch --set-upstream-to=refs/remotes/origin/<branch>`. Every successful push is recorded as the worker's push record (sha, remote ref, `origin/<branch>`), which `ship_compare_url` reads. When the event-log seq read succeeds it also records `last_shipped_seq` and `last_shipped_commit` (the only writer). |
 | `ship_compare_url(workerId, shipId, title, body)` | `https://<host>/<owner>/<repo>/compare/<base>...<branch>?quick_pull=1&title=&body=`, capped at 6000 characters (the body is cut first, the title as a last resort, the path never). |
 
 - Each command ends an attempt with exactly one `ship_settled`, on failure or on the call marked
@@ -357,8 +357,11 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
   `Co-Authored-By` (`shipCoAuthoredBy`; dropped if it contains a newline). The range `(seqFrom, seqTo]`
   runs from the worker's last shipped seq, or its `worktree_created` row, to the log's current maximum.
   `last_shipped_*` live in memory only.
-- **Errors** are `ShipError { kind, message, remedy }` objects ([ADR-0010](adr/0010-typed-ship-errors.md));
-  remedies are `fetchAndRebase`, `reAuthenticate`, `configureIdentity`.
+- **Errors** are `ShipError { kind, message, remedy, output }` objects ([ADR-0010](adr/0010-typed-ship-errors.md));
+  remedies are `fetchAndRebase`, `reAuthenticate`, `configureIdentity`. `message` is one Title Case
+  sentence that never quotes git; git's or a hook's own text (redacted), or the paths a refusal names,
+  travels in `output`, an explicit `null` when there is none. A failed step's `ship_progress` detail is
+  the lead.
 
 **The git runner** ([ADR-0012](adr/0012-single-git-runner.md)) spawns every git child with an argv vector,
 `-C <dir> -c core.longpaths=true`, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`,
@@ -510,8 +513,8 @@ over its whole process tree.
 `PtySpawn`, `Ipc`, `Ai`, `Io`, `PermissionDenied`, `RegistryFull`, `Serialization`, `SessionNotFound`,
 `ChannelClosed`, `EventLog`, `QueueFull`, `Config`, `Git`, `GitTimeout`, `AgentSessionBusy`,
 `LineTooLong`. Registry handlers return `Result<Value, Value>`; the error value is usually a string.
-The ship commands reject with a `ShipError` object ([ADR-0010](adr/0010-typed-ship-errors.md)),
-which the frontend wraps in `ShipCommandError`, and `agent_spawn` with `{ workerId, message }` once
+The ship commands reject with a `ShipError` object, `{ kind, message, remedy, output }`
+([ADR-0010](adr/0010-typed-ship-errors.md)), which the frontend wraps in `ShipCommandError`, and `agent_spawn` with `{ workerId, message }` once
 its arguments parse. Both shells return the registry's value untouched, so desktop and daemon
 report identical errors. The desktop-only `store_*` commands are not registry commands; they reject
 with a `StoreError` object.
@@ -779,8 +782,9 @@ whose endpoint is gone without deleting them.
   act on the machine (`spawn_worker`, `kill_worker`, `run_command`, `read_file`, `write_file`) also wait
   for the user's answer inside their own `execute` ([ADR-0035](adr/0035-ai-tool-approval-and-fs-scope.md)):
   Allow Once, Allow For Session (one grant per tool, worker and exact argument; never offered for
-  `write_file`) or Deny, in a prompt that shows every validated field escaped, with a cut value
-  expanded before Allow is enabled. Stopping a turn or killing its worker denies the turn's pending tool
+  `write_file`) or Deny, in a prompt that shows one waiting call at a time with every validated field
+  escaped. No button answers for a call's first 500 ms, and Allow stays off until every cut value has
+  been expanded and the end of the arguments has been on screen (scrolled to, or fitting). Stopping a turn or killing its worker denies the turn's pending tool
   calls (the turn's abort signal does it). Each turn calls
   `agent_turn_started` and passes the seq as `causeSeq` on side-effecting tools. Queueing and
   concurrency are `store/ai.ts`, independent of the Rust scheduler.
