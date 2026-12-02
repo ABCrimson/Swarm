@@ -266,6 +266,29 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     await expect.element(allowOnce).toBeEnabled();
   });
 
+  it("keeps Allow Once off at 330 px when Show All and Show Less run before the expanded end was on screen", async () => {
+    mount(330);
+
+    void executeTool(
+      "write_file",
+      { path: "/home/u/.swarm/flow.ts", content: WRITE_CONTENT },
+      PROV,
+    );
+    const { args } = await prompt("write_file");
+    args.focus();
+    await userEvent.keyboard("{End}");
+    await userEvent.keyboard("{Tab}");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("button", { name: "Show Less" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("button", { name: "Show All" })).toBeInTheDocument();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    await expect.element(allowOnce).toBeDisabled();
+    await expect.element(allowOnce).toHaveAccessibleDescription(/Show All .*\(Content\)/);
+  });
+
   it("scrolls Show All into its scroller when Tab reaches it", async () => {
     mount(240);
 

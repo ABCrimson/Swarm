@@ -146,6 +146,8 @@ interface ApprovalReview {
   readonly args: ReadonlyArray<ApprovalArg>;
   /** Shortened values the user has not yet expanded. */
   readonly unseen: ReadonlyArray<ApprovalArg>;
+  /** Shortened values shown cut right now (never expanded, or expanded and then put back with Show Less). */
+  readonly collapsed: ReadonlyArray<ApprovalArg>;
   /** Allow stays off while this is true. */
   readonly blocked: boolean;
   /** The id of the reason text; point `aria-describedby` at it while blocked. */
@@ -164,6 +166,7 @@ export function useApprovalReview(tool: string, input: unknown): ApprovalReview 
   const reasonId = useId();
   const args = approvalArgs(tool, input);
   const unseen = args.filter((arg) => isTruncated(arg) && !seen.has(arg.key));
+  const collapsed = args.filter((arg) => isTruncated(arg) && !showing.has(arg.key));
   const toggle = (key: string): void => {
     if (!showing.has(key)) setExpansions((count) => count + 1);
     setShowing((prev) =>
@@ -171,7 +174,16 @@ export function useApprovalReview(tool: string, input: unknown): ApprovalReview 
     );
     setSeen((prev) => prev.union(new Set([key])));
   };
-  return { args, unseen, blocked: unseen.length > 0, reasonId, showing, expansions, toggle };
+  return {
+    args,
+    unseen,
+    collapsed,
+    blocked: unseen.length > 0,
+    reasonId,
+    showing,
+    expansions,
+    toggle,
+  };
 }
 
 /** Every field of the call as escaped, labelled data. */
@@ -199,9 +211,11 @@ export function ApprovalArgList({
 /**
  * Why Allow is off, as the element the held buttons' `aria-describedby`
  * names (`review.reasonId`): the Show All sentence while a shortened value
- * is unexpanded, otherwise the scroll sentence while `scrollHeld` (the
- * webview prompt's hold on arguments whose end has not been on screen).
- * Renders nothing when neither holds Allow.
+ * is unexpanded, naming those values; while `scrollHeld` (the webview
+ * prompt's hold on arguments whose end has not been on screen) the same
+ * sentence names the values Show Less has cut again, since their end can
+ * only come on screen expanded, and the scroll sentence shows when none is
+ * cut. Renders nothing when neither holds Allow.
  */
 export function ApprovalBlockedReason({
   review,
@@ -210,11 +224,12 @@ export function ApprovalBlockedReason({
   readonly review: ApprovalReview;
   readonly scrollHeld?: boolean;
 }): React.ReactElement | null {
-  if (review.blocked) {
+  const named = review.blocked ? review.unseen : scrollHeld ? review.collapsed : [];
+  if (named.length > 0) {
     return (
       <p id={review.reasonId} className={REASON}>
         Allow Is Off Until You Have Used Show All On Every Shortened Value (
-        {review.unseen.map((arg) => arg.label).join(", ")}).
+        {named.map((arg) => arg.label).join(", ")}).
       </p>
     );
   }

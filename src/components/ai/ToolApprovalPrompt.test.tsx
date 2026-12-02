@@ -292,9 +292,9 @@ describe("ToolApprovalPrompt", () => {
     render(<ToolApprovalPrompt workerId={W} />);
 
     void executeTool("spawn_worker", { name: "n".repeat(2000) }, { originWorker: W, causeSeq: 1 });
-    await vi.waitFor(() => expect(observations()).toHaveLength(1));
-    const session = screen.getByRole("button", { name: "Allow For Session" });
-    // Both holds apply; the Show All sentence is the one shown.
+    const session = await screen.findByRole("button", { name: "Allow For Session" });
+    // No observer runs while the value is cut; the Show All sentence is the one shown.
+    expect(observations()).toHaveLength(0);
     expect(session).toHaveAccessibleDescription(/Show All/);
     scrollEnd(true);
     expect(session).toBeDisabled();
@@ -316,6 +316,42 @@ describe("ToolApprovalPrompt", () => {
     await user.click(screen.getByRole("button", { name: "Show All" }));
     expect(session).toBeDisabled();
     expect(session).toHaveAccessibleDescription(SCROLL_REASON);
+  });
+
+  it("keeps the hold when Show Less collapses a value whose expanded end was never on screen", async () => {
+    installIntersectionObserver({ intersecting: false });
+    const user = userEvent.setup();
+    render(<ToolApprovalPrompt workerId={W} />);
+    const showAllReason =
+      "Allow Is Off Until You Have Used Show All On Every Shortened Value (Name).";
+
+    void executeTool("spawn_worker", { name: "n".repeat(2000) }, { originWorker: W, causeSeq: 1 });
+    await user.click(await screen.findByRole("button", { name: "Show All" }));
+    await user.click(screen.getByRole("button", { name: "Show Less" }));
+
+    for (const name of ["Allow Once", "Allow For Session"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(showAllReason);
+    }
+    // The cut list's end on screen says nothing about the expanded value.
+    scrollEnd(true);
+    for (const name of ["Allow Once", "Allow For Session"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(showAllReason);
+    }
+
+    await user.click(screen.getByRole("button", { name: "Show All" }));
+    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    scrollEnd(true);
+    expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Allow For Session" })).toBeEnabled();
+
+    // Collapsing a value whose end was seen takes nothing back.
+    await user.click(screen.getByRole("button", { name: "Show Less" }));
+    expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Allow For Session" })).toBeEnabled();
   });
 
   it("fails closed when no observer ever reports: Allow stays off, its reason shows, Deny still answers", async () => {

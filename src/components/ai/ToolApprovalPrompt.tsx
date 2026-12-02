@@ -44,18 +44,24 @@ const ARGS_SCROLLER =
  * ones when scrolled to their end (no scroll listener, no layout read).
  * Scrolling back up keeps the release; each Show All expansion (`grown`)
  * holds again until the new end is reached, with a new observer, because one
- * reports only changes after its first entry. The hold starts on and stays on
- * until an observer says otherwise, so an engine without IntersectionObserver
- * keeps Allow off, with its reason shown, and Deny still answers.
+ * reports only changes after its first entry. No observer runs while a
+ * shortened value is shown cut (`whole` is false): the end of a cut list is
+ * not the end of the value, so Show All followed by Show Less never releases
+ * the hold, and only the expanded value's end does. The hold starts on and
+ * stays on until an observer says otherwise, so an engine without
+ * IntersectionObserver keeps Allow off, with its reason shown, and Deny still
+ * answers.
  */
-function useEndSeen(grown: number) {
+function useEndSeen(grown: number, whole: boolean) {
   const scroller = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const [seenAt, setSeenAt] = useState<number | null>(null);
   useEffect(() => {
     const root = scroller.current;
     const target = end.current;
-    if (root === null || target === null || typeof IntersectionObserver !== "function") return;
+    if (!whole || root === null || target === null || typeof IntersectionObserver !== "function") {
+      return;
+    }
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.every((entry) => !entry.isIntersecting)) return;
@@ -70,7 +76,7 @@ function useEndSeen(grown: number) {
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [grown]);
+  }, [grown, whole]);
   return { seen: seenAt === grown, scroller, end };
 }
 
@@ -85,7 +91,7 @@ function ApprovalRow({
   readonly onResolved?: (() => void) | undefined;
 }): React.ReactElement {
   const review = useApprovalReview(request.tool, request.input);
-  const { seen, scroller, end } = useEndSeen(review.expansions);
+  const { seen, scroller, end } = useEndSeen(review.expansions, review.collapsed.length === 0);
   const scrollHeld = review.args.length > 0 && !seen;
   const held = review.blocked || scrollHeld;
   // Answering removes this row, so a focused button would drop focus to <body>; hand it back to the chat.
@@ -159,8 +165,8 @@ function ApprovalRow({
  * commands and file paths never are. Only the arguments scroll: the
  * heading, the reason line and the buttons never shrink. Allow Once and
  * Allow For Session stay off until each cut value has been expanded once
- * and the arguments' end has been on screen (scrolled to, or fitting
- * without scrolling), again after Show All grows them; Deny is always
+ * and the arguments' end, with no value cut, has been on screen (scrolled
+ * to, or fitting without scrolling), again after Show All grows them; Deny is always
  * available. An answer given from a focused button calls `onResolved`,
  * which moves focus off the row before it unmounts. Shows the calls made by
  * `workerId`'s turn (and any whose worker is unknown). The tool loop stays
