@@ -5,7 +5,7 @@
 // divider captures the pointer on press, so a move that leaves the divider
 // still reaches it, and the engine fires lostpointercapture after the
 // release, which is the one place a drag persists. SplitPane imports no
-// stylesheet and the browser project compiles no Tailwind, so the grid is a
+// stylesheet and this suite imports no stylesheet, so the grid is a
 // plain block and the divider a UA-styled <hr>; the drag maths read only the
 // container's measured box, which the fixed host sets.
 
