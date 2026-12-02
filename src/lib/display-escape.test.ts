@@ -4,7 +4,10 @@ import {
   escapeForDisplay,
   escapeInvisibleInCode,
   escapePathForDisplay,
+  type SpelledText,
   settledStreamText,
+  spellInvisibleInCode,
+  spellInvisibleInRow,
 } from "#lib/display-escape";
 
 describe("escapeForDisplay", () => {
@@ -389,6 +392,214 @@ describe("sequences every escaper keeps raw", () => {
 
   it("still escapes a soft hyphen", () => {
     for (const escaper of escapers) expect(escaper("co\u00ADoperate")).toBe("co\\u00ADoperate");
+  });
+});
+
+/** Text built from code points, so no line of this file holds an invisible character raw. */
+const char = (...codes: number[]): string => String.fromCodePoint(...codes);
+const RLO = char(0x202e);
+const TAG_ONE = char(0xe0001);
+
+/** The input back from a spelled text: every run replaced by the one character it spells. */
+function unspell({ text, runs }: SpelledText): string {
+  let out = "";
+  let at = 0;
+  for (const run of runs) {
+    out += text.slice(at, run.start) + String.fromCodePoint(run.codePoint);
+    at = run.end;
+  }
+  return out + text.slice(at);
+}
+
+/** Every string of up to `depth` characters over `alphabet`, the empty string included. */
+function* strings(alphabet: readonly string[], depth: number, prefix = ""): Generator<string> {
+  yield prefix;
+  if (depth === 0) return;
+  for (const next of alphabet) yield* strings(alphabet, depth - 1, prefix + next);
+}
+
+/** Each run is the escape of its own character, and runs come in order without overlapping. */
+function expectRunsSpellTheirCharacters({ text, runs }: SpelledText): void {
+  let previousEnd = 0;
+  for (const run of runs) {
+    expect(run.start).toBeGreaterThanOrEqual(previousEnd);
+    expect(text.slice(run.start, run.end)).toBe(escapeForDisplay(String.fromCodePoint(run.codePoint)));
+    previousEnd = run.end;
+  }
+}
+
+/** The inputs the escapeInvisibleInCode and kept-sequence suites above use. */
+const CODE_FIXTURES: readonly string[] = [
+  'const a = "C:\\\\new";\n\tif (x) return "\\u202E";\n',
+  `s = "user${RLO} ${char(0x2066)}// admin${char(0x2069)}";`,
+  char(0x2066, 0x2067, 0x2068, 0x2069),
+  `${char(0xfeff)}a${char(0x200b)}b`,
+  "one\r\ntwo\r\n",
+  "one\rtwo\r",
+  "a\r\r\nb",
+  RLO,
+  String.raw`\u202E`,
+  char(0xe0041),
+  `${char(0x1b)}[31mred`,
+  ...[
+    0x202a, 0x202d, 0x200c, 0x200d, 0x2060, 0xad, 0x0, 0x7f, 0x85, 0x2028, 0x2029, 0xfe0f, 0xe0100,
+  ].map((code) => `a${char(code)}b`),
+  `a${char(0xd800)}b`,
+  `I ${char(0x2764, 0xfe0f)} it`,
+  `${char(0x26a0, 0xfe0f)} Careful`,
+  char(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467),
+  `${char(0x1f468, 0x200d, 0x1f4bb)} At Work`,
+  `Press 1${char(0xfe0f, 0x20e3)}`,
+  char(0x1f3f4, 0xe0067, 0xe0062, 0xe0073, 0xe0063, 0xe0074, 0xe007f),
+  char(0x0645, 0x06cc, 0x200c, 0x062e, 0x0648, 0x0627, 0x0647, 0x0645),
+  char(0x0710, 0x200d, 0x0712),
+  char(0x0915, 0x094d, 0x200d, 0x0937),
+  char(0x0d28, 0x0d4d, 0x200c, 0x0d2e),
+  char(0x1f468, 0x202e, 0x1f469),
+  char(0x2764, 0x202e, 0xfe0f),
+  `a${char(0x200d, 0x0915)}`,
+  char(0x0628, 0x200d, 0x061c),
+  char(0x0628, 0x0651, 0x200d, 0x0628),
+  `rm -rf x${char(0x064e, 0x200d, 0x0628)}`,
+  `co${char(0xad)}operate`,
+];
+
+/** Characters whose mix exercises every rule: backslash-u text, line ends, a bidi control, a joiner, an astral tag, an emoji and an Arabic letter. */
+const HOSTILE_ALPHABET = [
+  "\\",
+  "u",
+  "2",
+  "a",
+  "\n",
+  "\r",
+  "\t",
+  RLO,
+  char(0x200d),
+  TAG_ONE,
+  char(0x1f468),
+  char(0x0628),
+] as const;
+
+describe("spellInvisibleInCode", () => {
+  it("spells exactly the text escapeInvisibleInCode returns, over its fixtures", () => {
+    for (const value of CODE_FIXTURES) {
+      const spelled = spellInvisibleInCode(value);
+      expect(spelled.text).toBe(escapeInvisibleInCode(value));
+      expect(unspell(spelled)).toBe(value);
+      expectRunsSpellTheirCharacters(spelled);
+    }
+  });
+
+  it("marks every spelled character and nothing else, for every short string over a hostile alphabet", () => {
+    for (const value of strings(HOSTILE_ALPHABET, 4)) {
+      const spelled = spellInvisibleInCode(value);
+      expect(spelled.text).toBe(escapeInvisibleInCode(value));
+      expect(unspell(spelled)).toBe(value);
+      expectRunsSpellTheirCharacters(spelled);
+    }
+  });
+
+  it("returns text with nothing to spell unchanged and without runs", () => {
+    const code = 'const a = "C:\\\\new";\n\tif (x) return 1;\n';
+    expect(spellInvisibleInCode(code)).toStrictEqual({ text: code, runs: [] });
+    expect(spellInvisibleInCode("")).toStrictEqual({ text: "", runs: [] });
+  });
+
+  it("marks a lone carriage return and leaves a CRLF raw and unmarked", () => {
+    expect(spellInvisibleInCode("one\rtwo")).toStrictEqual({
+      text: String.raw`one\rtwo`,
+      runs: [{ start: 3, end: 5, codePoint: 0x0d }],
+    });
+    expect(spellInvisibleInCode("one\r\ntwo")).toStrictEqual({ text: "one\r\ntwo", runs: [] });
+    expect(spellInvisibleInCode("a\r\r\nb")).toStrictEqual({
+      text: "a\\r\r\nb",
+      runs: [{ start: 1, end: 3, codePoint: 0x0d }],
+    });
+  });
+
+  it("measures a run above U+FFFF in the spelled text, not the input", () => {
+    expect(spellInvisibleInCode(`x${TAG_ONE}y${RLO}`)).toStrictEqual({
+      text: String.raw`x\u{E0001}y\u202E`,
+      runs: [
+        { start: 1, end: 10, codePoint: 0xe0001 },
+        { start: 11, end: 17, codePoint: 0x202e },
+      ],
+    });
+  });
+
+  it("never marks a literal backslash-u written in the source", () => {
+    expect(spellInvisibleInCode(String.raw`\u202E`)).toStrictEqual({
+      text: String.raw`\u202E`,
+      runs: [],
+    });
+    expect(spellInvisibleInCode(String.raw`\u202E${RLO}`)).toStrictEqual({
+      text: String.raw`\u202E\u202E`,
+      runs: [{ start: 6, end: 12, codePoint: 0x202e }],
+    });
+  });
+
+  it("leaves the joiners, selectors and tags it keeps raw unmarked", () => {
+    for (const value of [
+      char(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467),
+      `I ${char(0x2764, 0xfe0f)} it`,
+      char(0x1f3f4, 0xe0067, 0xe0062, 0xe0073, 0xe0063, 0xe0074, 0xe007f),
+      char(0x0645, 0x06cc, 0x200c, 0x062e, 0x0648, 0x0627, 0x0647, 0x0645),
+      char(0x0915, 0x094d, 0x200d, 0x0937),
+    ]) {
+      expect(spellInvisibleInCode(value)).toStrictEqual({ text: value, runs: [] });
+    }
+    expect(spellInvisibleInCode(char(0x1f468, 0x202e, 0x1f469))).toStrictEqual({
+      text: `${char(0x1f468)}\\u202E${char(0x1f469)}`,
+      runs: [{ start: 2, end: 8, codePoint: 0x202e }],
+    });
+  });
+});
+
+describe("spellInvisibleInRow", () => {
+  it("spells and marks newline, carriage return and tab", () => {
+    expect(spellInvisibleInRow("a\nb\rc\td")).toStrictEqual({
+      text: String.raw`a\nb\rc\td`,
+      runs: [
+        { start: 1, end: 3, codePoint: 0x0a },
+        { start: 4, end: 6, codePoint: 0x0d },
+        { start: 7, end: 9, codePoint: 0x09 },
+      ],
+    });
+    expect(spellInvisibleInRow("a\r\nb")).toStrictEqual({
+      text: String.raw`a\r\nb`,
+      runs: [
+        { start: 1, end: 3, codePoint: 0x0d },
+        { start: 3, end: 5, codePoint: 0x0a },
+      ],
+    });
+  });
+
+  it("never doubles a backslash and never marks one", () => {
+    expect(spellInvisibleInRow(`${String.raw`C:\new\table`}\n`)).toStrictEqual({
+      text: String.raw`C:\new\table\n`,
+      runs: [{ start: 12, end: 14, codePoint: 0x0a }],
+    });
+    expect(spellInvisibleInRow(String.raw`\u202E\\`)).toStrictEqual({
+      text: String.raw`\u202E\\`,
+      runs: [],
+    });
+  });
+
+  it("spells what escapeForDisplay spells, for every short backslash-free string over a hostile alphabet", () => {
+    for (const value of strings(
+      HOSTILE_ALPHABET.filter((next) => next !== "\\"),
+      4,
+    )) {
+      const spelled = spellInvisibleInRow(value);
+      expect(spelled.text).toBe(escapeForDisplay(value));
+      expect(unspell(spelled)).toBe(value);
+      expectRunsSpellTheirCharacters(spelled);
+    }
+  });
+
+  it("leaves the joiners, selectors and tags it keeps raw unmarked", () => {
+    const family = char(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467);
+    expect(spellInvisibleInRow(family)).toStrictEqual({ text: family, runs: [] });
   });
 });
 
