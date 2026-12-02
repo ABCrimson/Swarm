@@ -7,7 +7,8 @@
 // returning focus to the trigger, and the right-click path through
 // `showPopover({ source })`, which opens the menu only once the right button
 // is released (`openContextMenu` in `#lib/context-menu`), so the press cannot
-// light-dismiss it.
+// light-dismiss it, and that focuses the first item again when the menu is
+// already open.
 //
 // No layout assertions: the anchored placement is Tailwind utilities, and the
 // browser project loads no CSS plugins, so they would be inert here.
@@ -251,6 +252,24 @@ describe("SessionCard actions menu (real browser)", () => {
     await expect.element(menu()).toBeVisible();
     await expect.element(item("Export As JSON")).toHaveFocus();
     expect(sequence).toEqual(["pointerup", "open"]);
+  });
+
+  // A second right-click on the card while the menu is open: in Chromium the
+  // press leaves it open and moves focus to the card, and `showPopover()` on
+  // an open popover fires no `toggle`, so the card focuses the first item
+  // itself. In WebKit the press closes the menu and the release reopens it.
+  it("focuses the first item again on a second right-click on the card with the menu open", async () => {
+    mount();
+    const card = page.getByRole("button", { name: /^Test Session/ });
+    await userEvent.click(card, { button: "right" });
+    await expect.element(item("Export As JSON")).toHaveFocus();
+    await userEvent.keyboard("{End}");
+    await expect.element(item("Delete Session")).toHaveFocus();
+
+    await userEvent.click(card, { button: "right" });
+
+    await expect.element(menu()).toBeVisible();
+    await expect.element(item("Export As JSON")).toHaveFocus();
   });
 
   // The keyboard's `contextmenu` carries no held button, so the card opens the

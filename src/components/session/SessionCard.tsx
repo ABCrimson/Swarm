@@ -106,8 +106,17 @@ export function SessionCard({
           // newer right-click replaces an open still pending.
           cancelPendingOpen.current();
           cancelPendingOpen.current = openContextMenu(e.buttons !== 0, () => {
+            const menu = menuRef.current;
+            if (menu === null) return;
+            // Opening an open popover fires no `toggle`, so a right-click
+            // with the menu already open (Chromium keeps it open through the
+            // press, which focuses the card) moves focus back in here.
+            if (menu.matches(":popover-open")) {
+              menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+              return;
+            }
             const source = triggerRef.current;
-            menuRef.current?.showPopover(source ? { source } : {});
+            menu.showPopover(source ? { source } : {});
           });
         }}
         aria-current={isActive || undefined}
