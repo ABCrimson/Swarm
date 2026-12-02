@@ -36,6 +36,7 @@ function startsEscape(chars: readonly string[], next: number): boolean {
 }
 
 function escapeWith(value: string, pathAware: boolean): string {
+  // biome-ignore lint/nursery/noMisusedSpread: the escaper works per code point on purpose; a grapheme split would hide a zero-width joiner, variation selector or tag character inside a cluster from the per-character escape.
   const chars = [...value];
   let out = "";
   for (const [index, char] of chars.entries()) {
