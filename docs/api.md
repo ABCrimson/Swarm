@@ -603,7 +603,7 @@ if (!preflight.canShip) {
 
 ### `git_stage_commit`
 
-Stages changed files (per `mode`) and commits, appending a `Swarm-Seq-Range: <seqFrom>..<seqTo>` trailer -- **omitted entirely** when the range is unknown (`seqFrom == 0 && seqTo == 0`) or degenerate (`seqTo < seqFrom`), never emitted as a lying `0..0` -- and, when the `shipCoAuthoredBy` config key is set to a trimmed, single-line (no embedded `\n`/`\r`) value, a `Co-Authored-By:` trailer. `--no-verify` is not constructible anywhere in the argv builder -- hooks always run.
+Stages changed files (per `mode`) and commits, appending a `Swarm-Seq-Range: <seqFrom>..<seqTo>` trailer -- **omitted entirely** when the range is unknown (`seqFrom == 0 && seqTo == 0`) or degenerate (`seqTo < seqFrom`), never emitted as a lying `0..0` -- and, when the `shipCoAuthoredBy` config key is set to a trimmed, single-line (no embedded `\n`/`\r`) value, a `Co-Authored-By:` trailer. `--no-verify` is not constructible anywhere in the argv builder -- hooks always run. The message is committed with `--cleanup=whitespace`, so a `commit.cleanup=strip` config never deletes its `#` lines.
 
 In `mode: "staged"`, the deny list is **enforced**, not just previewed: any denied path already in the index is unstaged via `git restore --staged` (under the same per-repo serialization as every other mutation) before the commit runs; if the unstage itself fails, the commit is hard-aborted with a truthful error rather than risk committing the secret anyway.
 

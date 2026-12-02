@@ -796,6 +796,28 @@ fn test_trailers_merge_into_an_existing_trailer_block() {
     );
 }
 
+/// A user's `commit.cleanup=strip` would delete every `#` line from a
+/// message passed with `--file`; the ship commit keeps the message the
+/// user reviewed, Markdown headings included.
+#[test]
+fn test_commit_keeps_hash_lines_under_a_strip_cleanup_config() {
+    let (repo, worktree, registry, id) = fixture("cleanup-strip", "swarm/cleanup-abcd1234");
+    repo.git(&["config", "commit.cleanup", "strip"]);
+    write_file(&worktree, "a.txt", "a");
+
+    let outcome = stage_and_commit(
+        &registry,
+        &RepoLocks::new(),
+        id,
+        &request(StagingMode::All, "# Summary\n\nbody\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        commit_message(&worktree, &outcome.sha).trim_end(),
+        "# Summary\n\nbody\n\nSwarm-Seq-Range: 0..1"
+    );
+}
+
 /// A multi-line co-author value is dropped, never injected.
 #[test]
 fn test_co_authored_by_with_embedded_newline_is_dropped_not_injected() {

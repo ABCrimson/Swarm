@@ -133,14 +133,17 @@ fn restore_staged_args(worktree: &Path) -> Vec<String> {
     )
 }
 
-/// Argv for `git commit --file=- --trailer=…` — the message arrives on
-/// stdin; `--trailer` merges SWARM's trailers into any trailer block the
-/// message already ends with (and honors `trailer.*` config) instead of
-/// starting a second one. Structurally incapable of carrying
-/// `--no-verify`/`-n`: hooks always run, pinned by
+/// Argv for `git commit --file=- --cleanup=whitespace --trailer=…` — the
+/// message arrives on stdin; `--trailer` merges SWARM's trailers into any
+/// trailer block the message already ends with (and honors `trailer.*`
+/// config) instead of starting a second one. `--cleanup=whitespace` is
+/// what git already uses for a message it does not open in an editor;
+/// pinning it keeps a user's `commit.cleanup=strip` from deleting the
+/// message's `#` lines (a Markdown heading). Structurally incapable of
+/// carrying `--no-verify`/`-n`: hooks always run, pinned by
 /// `test_commit_args_never_contains_no_verify`.
 fn commit_args(worktree: &Path, trailers: &[String]) -> Vec<String> {
-    let mut args = args_in(worktree, &["commit", "--file=-"]);
+    let mut args = args_in(worktree, &["commit", "--file=-", "--cleanup=whitespace"]);
     args.extend(
         trailers
             .iter()
@@ -394,7 +397,12 @@ mod tests {
         );
         assert_eq!(
             args[4..],
-            ["commit", "--file=-", "--trailer=Swarm-Seq-Range: 1..2"]
+            [
+                "commit",
+                "--file=-",
+                "--cleanup=whitespace",
+                "--trailer=Swarm-Seq-Range: 1..2"
+            ]
         );
     }
 
