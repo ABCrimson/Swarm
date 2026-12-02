@@ -151,12 +151,13 @@ impl AttachPermit {
     ///
     /// [`AppError::WorkerClosing`] — a kill is closing the worker, from
     /// before this call or since; `handshake` was dropped unfinished (never
-    /// polled, when the closing came first).
+    /// polled, when the closing came first). Or the worker's fence is gone
+    /// (a broken invariant), which refuses the same way.
     pub async fn unless_closing<F: Future>(&self, handshake: F) -> Result<F::Output, AppError> {
         // The permit's attach count keeps the fence, and so the sender, in
         // the map until the permit drops. Should the channel close anyway,
-        // `wait_for` fails and that refuses too: the handshake never runs
-        // unfenced.
+        // `wait_for` fails at once and that refuses too: the handshake is
+        // dropped after at most one poll, never run to completion unfenced.
         let mut closing = self.closing.clone();
         if *closing.borrow_and_update() > 0 {
             return Err(worker_closing(self.worker_id));
@@ -694,8 +695,9 @@ mod tests {
         assert!(registry.fences.is_empty());
     }
 
-    /// A permit whose worker's fence is gone refuses its handshake instead
-    /// of running it unfenced. The permit's attach count keeps the fence,
+    /// A permit whose worker's fence is gone refuses a handshake that does
+    /// not finish on its first poll, never running it to completion
+    /// unfenced. The permit's attach count keeps the fence,
     /// so only a broken invariant (forced here) can remove it.
     #[tokio::test(start_paused = true)]
     async fn test_unless_closing_fails_closed_when_the_fence_is_gone() {
