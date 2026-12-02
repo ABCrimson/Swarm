@@ -26,8 +26,11 @@
 //! `write_config`, the `max_workers` and `agent_concurrency` setters)
 //! run them inside `spawn_blocking`.
 //!
-//! A value lives in a [`SecretString`], zeroed on drop, whose `Debug`
-//! is redacted. Errors carry the store's reason, never the value.
+//! A value handed across the store API is a [`SecretString`], whose own
+//! buffer is zeroed on drop and whose `Debug` is redacted; transient
+//! copies are not (the file fallback's JSON parse and serialize buffers,
+//! and the `Value::String` `config` hands to the command layer). Errors
+//! carry the store's reason, never the value.
 
 mod file;
 mod keychain;
