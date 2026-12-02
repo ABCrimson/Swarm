@@ -5,17 +5,22 @@
 //! The git layer blocks, so every git call runs inside
 //! `tokio::task::spawn_blocking`; the handlers themselves only do
 //! registry reads and event emission on the async thread. Ship errors
-//! are [`ShipError`] objects, not strings (see its doc).
+//! are [`ShipError`] objects (see its doc), except that a command whose
+//! arguments do not deserialize, or whose blocking task panics, rejects
+//! with a plain string.
 //!
 //! # Receipts
 //!
 //! The mutating handlers report each step as a `ship_progress` event and
-//! end a ship attempt with exactly one `ship_settled` receipt: on any
-//! failure, or on success of the call the client marked `finalStep`
-//! (`ship_compare_url` is always final). A `nothingToCommit` failure of
-//! `git_stage_commit` is the one exception — it settles nothing,
-//! because the client recovers from it by pushing commits that already
-//! exist.
+//! end a ship attempt with at most one `ship_settled` receipt per
+//! `shipId`: on any failure, or on success of the call the client marked
+//! `finalStep` (`ship_compare_url` is always final). A failure settles
+//! nothing when the arguments do not deserialize or the `shipId` is not a
+//! UUID (both reject before any step is reported), when the blocking task
+//! panics, or when `git_stage_commit` fails with `nothingToCommit`, because
+//! the client recovers from that by pushing commits that already exist. A
+//! malformed `workerId` with a valid `shipId` still settles, under the nil
+//! worker id.
 //!
 //! # The seq range
 //!
@@ -160,9 +165,10 @@ impl ShipReporter<'_> {
     }
 }
 
-/// Parses the ship and worker ids of a mutating call. An invalid worker
-/// id is still reported and settled (under a nil worker id), since the
-/// ship id is valid.
+/// Parses the ship and worker ids of a mutating call. An invalid ship id
+/// rejects with a `ShipError` and settles nothing. An invalid worker id
+/// with a valid ship id is still reported and settled (under a nil worker
+/// id).
 fn parse_ids(
     sink: &EventSink,
     ship_id: &str,
@@ -259,7 +265,8 @@ struct PreflightArgs {
 
 /// `git_ship_preflight { workerId, mode? }` → `ShipPreflight` for
 /// `mode` (default `"all"`). Read-only; emits no events. Errors are
-/// `ShipError` objects.
+/// `ShipError` objects, or a plain string when the arguments do not
+/// deserialize or the task panics.
 pub async fn git_ship_preflight(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let PreflightArgs { worker_id, mode } = parse_args(args)?;
     let id = parse_worker_id(&worker_id).map_err(|e| err_value(&e))?;
@@ -286,7 +293,9 @@ struct StageCommitArgs {
 /// `CommitOutcome`. Stages per `mode` (deny list enforced), commits with
 /// the `Swarm-Seq-Range` and configured `Co-Authored-By` trailers, and
 /// emits `commit_created` naming the branch the commit landed on. Errors
-/// are `ShipError` objects.
+/// are `ShipError` objects, or a plain string when the arguments do not
+/// deserialize or the task panics; the module doc says which failures
+/// settle.
 pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let StageCommitArgs {
         worker_id,
@@ -379,7 +388,9 @@ struct PushArgs {
 /// records the ship range's end as the worker's last shipped seq. With
 /// `expectedRemote`, an `origin` whose redacted push URL no longer
 /// matches it is refused as `pushRejected` before anything is sent.
-/// Errors are `ShipError` objects.
+/// Errors are `ShipError` objects, or a plain string when the arguments do
+/// not deserialize or the task panics; the module doc says which failures
+/// settle.
 pub async fn git_push(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let PushArgs {
         worker_id,
@@ -450,7 +461,9 @@ struct CompareUrlArgs {
 /// record `git::ship::compare_url_with_record` built the URL from,
 /// written by the push itself) and the URL, never with values the caller
 /// supplies. The record is per worker, so interleaved ship attempts on
-/// one worker share the latest push. Errors are `ShipError` objects.
+/// one worker share the latest push. Errors are `ShipError` objects, or a
+/// plain string when the arguments do not deserialize or the task panics;
+/// the module doc says which failures settle.
 pub async fn ship_compare_url(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let CompareUrlArgs {
         worker_id,
