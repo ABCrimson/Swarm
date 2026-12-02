@@ -158,7 +158,8 @@ function insidePanel(notice: HTMLElement): boolean {
 }
 
 beforeEach(async () => {
-  // Git Output's geometry is JetBrains Mono's: 2ch is 13.2 px at 11 px.
+  // Git Output's geometry is JetBrains Mono's: 2ch is 13.2 px at 11 px, or
+  // 14 px in Chromium on Linux, which sets each 6.6 px advance on a whole 7 px.
   await document.fonts.load('11px "JetBrains Mono Variable"', "Probe");
   ipc.preflight.mockResolvedValue(PREFLIGHT);
   ipc.context.mockImplementation(async (workerId) => ({
@@ -341,10 +342,14 @@ describe("ShipPanel Git Output (real browser)", () => {
       .toBeVisible();
   });
 
-  // S2c: a long line wraps; its continuations step in 2ch (13.2 px at 11 px),
-  // measured from the drawn line boxes, because the drawn step is what the
-  // direction specifies (the computed text-indent string is never compared),
-  // and the block never scrolls sideways.
+  // S2c: a long line wraps; its continuations step in 2ch, measured from the
+  // drawn line boxes, because the drawn step is what the direction specifies
+  // (the computed text-indent string is never compared), and the block never
+  // scrolls sideways. The step is held to the engine's own 2ch in the
+  // output's style, read from a probe box: 13.2 px at 11 px where advances
+  // are fractional (Windows, WebKit), 14 px in Chromium on Linux, whose
+  // JetBrains Mono advance there is a whole 7 px, so 2ch is still two
+  // columns of the text it indents.
   it("wraps a 226-character line with a 2ch hanging indent and no sideways scroll", async () => {
     const line =
       "remote: error: GH006: Protected branch update failed for refs/heads/swarm/agent-7f3c2a91 — required status check ci / CI OK is expected; see https://github.com/acme/orchestrator/settings/branch_protection_rules/41 for details.";
@@ -371,8 +376,16 @@ describe("ShipPanel Git Output (real browser)", () => {
     expect(lefts.length).toBeGreaterThan(1);
     const left = pre.getBoundingClientRect().left;
     expect(Math.abs((lefts[0] ?? Number.NaN) - left)).toBeLessThanOrEqual(0.5);
+    const probe = document.createElement("span");
+    probe.className = pre.className;
+    probe.style.display = "block";
+    probe.style.width = "2ch";
+    pre.after(probe);
+    const twoCh = probe.getBoundingClientRect().width;
+    probe.remove();
+    expect(twoCh).toBeGreaterThan(0);
     for (const continuation of lefts.slice(1)) {
-      expect(Math.abs(continuation - left - 13.2)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(continuation - left - twoCh)).toBeLessThanOrEqual(0.5);
     }
   });
 });
