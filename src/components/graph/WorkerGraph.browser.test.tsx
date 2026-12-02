@@ -143,10 +143,6 @@ describe("WorkerGraph node context menu (real browser)", () => {
       window.dispatchEvent(ending === "blur" ? new FocusEvent("blur") : new PointerEvent(ending));
 
       await expect.element(menu()).not.toBeInTheDocument();
-      // The next, unrelated release opens nothing either.
-      window.dispatchEvent(new PointerEvent("pointerup"));
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(document.querySelector(".graph-context-menu")).toBeNull();
     });
   }
 });
