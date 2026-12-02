@@ -1,8 +1,10 @@
 // The tool call card in real Chromium and WebKit (vitest.config.ts, project
 // `browser`), with the app's stylesheets from `#test/browser-styles`: the
 // hover state of the summary reaches the card's border (`:has()` on the
-// details element), and a marked escape in the input keeps the string's
-// computed colour on both sides of it, which jsdom cannot compute.
+// details element), a marked escape in the input keeps the string's
+// computed colour on both sides of it, which jsdom cannot compute, and a full
+// result dense in invisible characters marks no more than `MAX_MARKED_RUNS`
+// of them, which WebKit's layout of one long line depends on.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -10,6 +12,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 import { ToolCallDisplay } from "#components/ai/ToolCallDisplay";
+import { MAX_MARKED_RUNS } from "#components/ui/CodeText";
+import { spellInvisibleInCode } from "#lib/display-escape";
 
 let host: HTMLElement | undefined;
 let root: Root | undefined;
@@ -102,5 +106,32 @@ describe("ToolCallDisplay in a real engine", () => {
     );
     expect(number && getComputedStyle(number).color).toBe(amber);
     expect(number && getComputedStyle(number).textDecorationLine).toBe("none");
+  });
+
+  it("marks at most MAX_MARKED_RUNS escapes in a full result of 50,000 invisible characters on one line, and lays it out", async () => {
+    const result = `a${String.fromCodePoint(0)}`.repeat(50_000);
+    const { details } = card(
+      render(
+        <ToolCallDisplay
+          name="run_command"
+          input={{ command: "cat dump" }}
+          status="complete"
+          result={result}
+        />,
+      ),
+    );
+    details.open = true;
+    const expand = [...details.querySelectorAll("button")].find(
+      (button) => button.textContent === "Show Full Result",
+    );
+    if (!expand) throw new Error("No Show Full Result button");
+
+    await userEvent.click(expand);
+
+    const pre = details.querySelector("pre:has([data-escape])");
+    if (!(pre instanceof HTMLElement)) throw new Error("No full result rendered");
+    expect(pre.querySelectorAll("[data-escape]")).toHaveLength(MAX_MARKED_RUNS);
+    expect(pre.textContent).toBe(spellInvisibleInCode(result).text);
+    expect(pre.getBoundingClientRect().height).toBeGreaterThan(0);
   });
 });

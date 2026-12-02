@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { CodeText, paintSpelled } from "#components/ui/CodeText";
+import { CodeText, MAX_MARKED_RUNS, paintSpelled } from "#components/ui/CodeText";
 import { spellInvisibleInCode, spellInvisibleInRow } from "#lib/display-escape";
 
 /** Text built from code points, so no line of this file holds an invisible character raw. */
@@ -173,5 +173,19 @@ describe("paintSpelled", () => {
     expect(container.textContent).toBe(spelled.text);
     expect(escapes(container)).toHaveLength(1);
     expect(container.querySelector(".text-lime")).toBeNull();
+  });
+
+  it("marks the first MAX_MARKED_RUNS runs and leaves the rest spelled in their token's piece", () => {
+    const spelled = spellInvisibleInCode(`a${RLO}`.repeat(MAX_MARKED_RUNS + 2));
+    const { container } = render(
+      <pre>{paintSpelled(spelled, [{ value: spelled.text, className: "text-lime" }])}</pre>,
+    );
+    const pre = container.firstElementChild;
+
+    expect(pre?.textContent).toBe(spelled.text);
+    expect(escapes(container)).toHaveLength(MAX_MARKED_RUNS);
+    // Past the cap the text is one lime piece: still spelled, only unmarked.
+    expect(pre?.lastElementChild?.className).toBe("text-lime");
+    expect(pre?.lastElementChild?.textContent).toBe(`a${SPELLED_RLO}a${SPELLED_RLO}`);
   });
 });

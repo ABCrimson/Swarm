@@ -17,6 +17,16 @@ export interface PaintToken {
 const ESCAPE =
   "whitespace-nowrap text-amber underline decoration-amber decoration-dotted decoration-1 underline-offset-3";
 
+/**
+ * The most runs one paint marks. WebKit lays out a line of many inline boxes
+ * superlinearly: one wrapped line of marked runs took 21 ms at 1,000 runs,
+ * 75 ms at 2,000 and 292 ms at 4,000 in Playwright's WebKit, and 50,000 never
+ * finished, while Chromium stays linear. Past this the text stays spelled,
+ * only unmarked, inside its token's piece, so nothing invisible reaches the
+ * screen raw.
+ */
+export const MAX_MARKED_RUNS = 1000;
+
 /** Reads a token's colour from the `--token-color` property its style sets. */
 const TOKEN_COLOR = "text-(--token-color)";
 
@@ -65,13 +75,15 @@ function paintPiece(token: PaintToken, value: string, at: number): React.ReactNo
  * classes, and a token with neither is plain text. The joined `textContent`
  * is the spelled text, so line counts and selection are unchanged. When the
  * tokens do not spell the text, it is painted without them: the runs are
- * still marked and nothing is coloured.
+ * still marked and nothing is coloured. Only the first `MAX_MARKED_RUNS`
+ * runs are marked; any after them are painted as their token's text.
  */
 export function paintSpelled(
   spelled: SpelledText,
   tokens: readonly PaintToken[],
 ): React.ReactNode[] {
-  const { text, runs } = spelled;
+  const { text } = spelled;
+  const runs = spelled.runs.slice(0, MAX_MARKED_RUNS);
   const painted = tokens.map((token) => token.value).join("") === text ? tokens : [{ value: text }];
   const nodes: React.ReactNode[] = [];
   let runIndex = 0;
@@ -107,8 +119,8 @@ export function paintSpelled(
 
 /**
  * Spelled text in a code view: each run that spells an invisible character
- * (`spellInvisibleInCode`, `spellInvisibleInRow`) is drawn marked, every
- * other stretch as plain text. A highlighted surface paints its tokens with
+ * (`spellInvisibleInCode`, `spellInvisibleInRow`) is drawn marked, up to
+ * `MAX_MARKED_RUNS`, every other stretch as plain text. A highlighted surface paints its tokens with
  * `paintSpelled` instead.
  *
  * Amber is also the number-token colour (`#lib/syntax-highlight`'s
