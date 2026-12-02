@@ -123,18 +123,23 @@ describe("AIChat in a real engine", () => {
   it.each([
     ["New Chat and Send", false, ["New Chat", "Send"]],
     ["Stop", true, ["Stop"]],
-  ] as const)("keeps the empty message box one row high in a 480 px column beside %s", async (_, running, buttons) => {
-    const box = await messageBox(running);
-    const form = box.form;
+  ] as const)(
+    "keeps the empty message box one row high in a 480 px column beside %s",
+    async (_, running, buttons) => {
+      const box = await messageBox(running);
+      const form = box.form;
 
-    expect([...(form?.querySelectorAll("button") ?? [])].map((b) => b.textContent)).toEqual(buttons);
-    // One 14 px line at leading 1.5 with its py-2.5 and border: min-h-10.5.
-    expect(box.getBoundingClientRect().height).toBe(42);
-    // The placeholder neither grows the box nor overflows it into a scrollbar,
-    // and its cut end draws an ellipsis.
-    expect(box.scrollHeight).toBeLessThanOrEqual(box.clientHeight);
-    expect(getComputedStyle(box, "::placeholder").textOverflow).toBe("ellipsis");
-  });
+      expect([...(form?.querySelectorAll("button") ?? [])].map((b) => b.textContent)).toEqual(
+        buttons,
+      );
+      // One 13 px line at leading 1.5 with its py-2.5 and border is under min-h-10.5.
+      expect(box.getBoundingClientRect().height).toBe(42);
+      // The placeholder neither grows the box nor overflows it into a scrollbar,
+      // and its cut end draws an ellipsis.
+      expect(box.scrollHeight).toBeLessThanOrEqual(box.clientHeight);
+      expect(getComputedStyle(box, "::placeholder").textOverflow).toBe("ellipsis");
+    },
+  );
 
   it("opens a tool call card as wide as its result's 66-character line", async () => {
     const details = openedCard(
