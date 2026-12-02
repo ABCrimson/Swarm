@@ -784,7 +784,7 @@ whose endpoint is gone without deleting them.
   for the user's answer inside their own `execute` ([ADR-0035](adr/0035-ai-tool-approval-and-fs-scope.md)):
   Allow Once, Allow For Session (one grant per tool, worker and exact argument; never offered for
   `write_file`) or Deny, in a prompt that shows one waiting call at a time with every validated field
-  escaped. No button answers for a call's first 500 ms, and Allow stays off until every cut value has
+  escaped. No button answers for a call's first 500 ms, or for 500 ms after the window comes back, and Allow stays off until every cut value has
   been expanded and the end of the arguments has been on screen (scrolled to, or fitting). Stopping a turn or killing its worker denies the turn's pending tool
   calls (the turn's abort signal does it). Each turn calls
   `agent_turn_started` and passes the seq as `causeSeq` on side-effecting tools. Queueing and
