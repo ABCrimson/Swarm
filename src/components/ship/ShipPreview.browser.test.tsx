@@ -144,6 +144,25 @@ describe("ShipPreview Staging Mode (real browser)", () => {
     await expect.element(allChanges).toBeChecked();
   });
 
+  // Both pills reserve the check mark's slot (hidden in the unchecked one),
+  // so a selection change moves neither pill. The width difference is the
+  // mark's text, so it shows without the app's CSS.
+  it("keeps both pills' boxes the same through a selection change", async () => {
+    mount("all", vi.fn());
+    const boxes = () =>
+      [allChanges, alreadyStaged].map((radio) => {
+        const label = radio.element().closest("label");
+        if (label === null) throw new Error("the radio sits in no label");
+        return label.getBoundingClientRect().toJSON();
+      });
+    const before = boxes();
+
+    await userEvent.click(alreadyStaged);
+    await expect.element(alreadyStaged).toBeChecked();
+
+    expect(boxes()).toEqual(before);
+  });
+
   it("enters the group from the keyboard at the checked radio, with the focus ring on its pill", async () => {
     mount("staged", vi.fn());
 

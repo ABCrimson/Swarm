@@ -378,7 +378,9 @@ export function ShipPreview({
                   onChange={() => onModeChange("all")}
                 />
                 <span className="swarm-pill-label">
-                  {mode === "all" && <span aria-hidden="true">✓ </span>}
+                  <span aria-hidden="true" className={mode === "all" ? undefined : "invisible"}>
+                    ✓{" "}
+                  </span>
                   All Changes
                 </span>
               </label>
@@ -396,7 +398,9 @@ export function ShipPreview({
                   onChange={() => onModeChange("staged")}
                 />
                 <span className="swarm-pill-label">
-                  {mode === "staged" && <span aria-hidden="true">✓ </span>}
+                  <span aria-hidden="true" className={mode === "staged" ? undefined : "invisible"}>
+                    ✓{" "}
+                  </span>
                   Already Staged
                 </span>
               </label>
