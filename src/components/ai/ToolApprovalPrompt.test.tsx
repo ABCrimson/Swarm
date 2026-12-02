@@ -236,6 +236,19 @@ describe("ToolApprovalPrompt", () => {
     expect(observations()).toHaveLength(0);
   });
 
+  it("stops watching when a held call is answered", async () => {
+    installIntersectionObserver({ intersecting: false });
+    const user = userEvent.setup();
+    render(<ToolApprovalPrompt workerId={W} />);
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, { originWorker: W, causeSeq: 1 });
+    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+
+    expect(screen.queryByRole("group", { name: "Tool Approval" })).toBeNull();
+    expect(observations()).toHaveLength(0);
+  });
+
   it("releases a call whose arguments fit without any scrolling", async () => {
     render(<ToolApprovalPrompt workerId={W} />);
 
@@ -305,6 +318,8 @@ describe("ToolApprovalPrompt", () => {
     expect(session).toBeDisabled();
     expect(session).toHaveAccessibleDescription(SCROLL_REASON);
     await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    const group = screen.getByRole("group", { name: "spawn_worker Arguments" });
+    expect(observations()).toEqual([expect.objectContaining({ target: group.lastElementChild })]);
     scrollEnd(true);
     expect(session).toBeEnabled();
 
@@ -327,7 +342,10 @@ describe("ToolApprovalPrompt", () => {
 
     void executeTool("spawn_worker", { name: "n".repeat(2000) }, { originWorker: W, causeSeq: 1 });
     await user.click(await screen.findByRole("button", { name: "Show All" }));
+    await vi.waitFor(() => expect(observations()).toHaveLength(1));
     await user.click(screen.getByRole("button", { name: "Show Less" }));
+    // Cutting the value again stops the expanded value's observer.
+    expect(observations()).toHaveLength(0);
 
     for (const name of ["Allow Once", "Allow For Session"]) {
       const button = screen.getByRole("button", { name });
