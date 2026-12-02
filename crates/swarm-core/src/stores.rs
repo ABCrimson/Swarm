@@ -43,7 +43,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RecursiveRwLock};
 use serde::ser::{SerializeMap, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -254,7 +254,12 @@ pub struct Stores {
 /// One file: its map once read, and the turn its saves take.
 #[derive(Default)]
 struct Slot {
-    data: RwLock<Option<Loaded>>,
+    /// Read-preferring: a read waits only while a change holds the lock,
+    /// never for a change queued behind a save's read lock (a task-fair
+    /// `RwLock` would park it for the whole save). A change waits for the
+    /// reads holding the lock; the webview reads now and then, never
+    /// back to back, so a change is not starved.
+    data: RecursiveRwLock<Option<Loaded>>,
     /// Held across a save, so two saves never share the temp file and
     /// each writes a state no older than the one before it.
     saving: Mutex<()>,
@@ -647,6 +652,7 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use std::time::Duration;
 
     use parking_lot::Mutex;
     use serde_json::{Map, Value, json};
@@ -1507,5 +1513,36 @@ mod tests {
         assert_eq!(stores.save(snapshots), Ok(true));
         assert_eq!(on_disk(&dir.join("swarm-snapshots.json")), object(entries));
         assert!(!stores.is_dirty(snapshots));
+    }
+
+    /// A read does not wait for a save, even while a change is queued
+    /// behind that save.
+    #[test]
+    fn test_reads_proceed_while_a_change_waits_for_a_save() {
+        let (dir, _cleanup) = temp_dir("stores");
+        let (stores, _) = open(&dir);
+        let stores = Arc::new(stores);
+        let snapshots = StoreFile::Snapshots;
+        stores.set(snapshots, "a".to_owned(), json!(1)).unwrap();
+
+        // The lock a save holds while it writes.
+        let saving = stores.slot(snapshots).data.read();
+        let writer = {
+            let stores = Arc::clone(&stores);
+            std::thread::spawn(move || stores.set(snapshots, "b".to_owned(), json!(2)).unwrap())
+        };
+        // Time for the change to queue behind the save.
+        std::thread::sleep(Duration::from_millis(100));
+        let (send, receive) = std::sync::mpsc::channel();
+        let reader = {
+            let stores = Arc::clone(&stores);
+            std::thread::spawn(move || send.send(stores.get(snapshots, "a")).unwrap())
+        };
+        let read = receive.recv_timeout(Duration::from_secs(5));
+        drop(saving);
+        writer.join().unwrap();
+        reader.join().unwrap();
+        assert_eq!(read, Ok(Ok(Some(json!(1)))));
+        assert_eq!(stores.get(snapshots, "b").unwrap(), Some(json!(2)));
     }
 }
