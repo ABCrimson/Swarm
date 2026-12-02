@@ -57,7 +57,7 @@ pub(super) async fn run_reader(
                         %error,
                         "codex adapter: ndjson framer error — tearing the session down"
                     );
-                    *shared.teardown_cause.lock() = Some(error.to_string());
+                    shared.teardown_cause.get_or_init(|| error.to_string());
                     while let Ok(line) = lines.try_recv() {
                         handle_line(&shared, &line);
                     }

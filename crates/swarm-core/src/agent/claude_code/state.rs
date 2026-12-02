@@ -1,8 +1,8 @@
 //! Per-session state shared by the session's methods and its reader task.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 use tokio::sync::{oneshot, watch};
@@ -138,7 +138,8 @@ pub(super) struct Shared {
     /// when no better cause is known.
     pub(super) stderr_tail: Arc<parking_lot::Mutex<VecDeque<u8>>>,
     /// Why the session is torn down, when SWARM knows it (a framer error).
-    pub(super) teardown_cause: parking_lot::Mutex<Option<String>>,
+    /// Written once, by [`super::reader::watch_framer_errors`].
+    pub(super) teardown_cause: OnceLock<String>,
 }
 
 impl Shared {

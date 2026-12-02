@@ -13,7 +13,8 @@ use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenan
 use crate::worker::proc::{ExitSequence, stop_tree};
 
 /// Arms teardown for a guard dropped without being dismissed (a
-/// panicking reader): spawns [`teardown`] on the current runtime, if any.
+/// panicking reader): spawns a teardown with [`teardown`]'s grace on the
+/// current runtime, if any.
 pub(super) fn teardown_on_drop(
     shared: &Arc<Shared>,
 ) -> DropGuard<Arc<Shared>, impl FnOnce(Arc<Shared>)> {
@@ -31,7 +32,7 @@ pub(super) fn abandon_on_drop(
 }
 
 /// The guard behind [`teardown_on_drop`] and [`abandon_on_drop`]: on drop
-/// it spawns a teardown that gives the child `grace` to exit, on the
+/// it spawns [`run_teardown`], giving the child `grace` to exit, on the
 /// current runtime, if any.
 fn teardown_on_drop_within(
     shared: &Arc<Shared>,
@@ -39,9 +40,7 @@ fn teardown_on_drop_within(
 ) -> DropGuard<Arc<Shared>, impl FnOnce(Arc<Shared>)> {
     DropGuard::new(Arc::clone(shared), move |shared| {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                teardown_within(&shared, grace).await;
-            });
+            runtime.spawn(run_teardown(shared, grace));
         }
     })
 }
@@ -55,8 +54,7 @@ pub(super) async fn teardown(shared: &Arc<Shared>) -> ExitSummary {
     teardown_within(shared, shared.timeouts.graceful_exit).await
 }
 
-/// [`teardown`] with `grace` for the child to exit; only the first
-/// teardown's grace applies.
+/// [`teardown`] with `grace` for the child to exit, run in its own task.
 async fn teardown_within(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
     match tokio::spawn(run_teardown(Arc::clone(shared), grace)).await {
         Ok(exit) => exit,
@@ -74,6 +72,27 @@ async fn teardown_within(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
     }
 }
 
+/// Runs [`teardown_once`] through [`Shared::exit`], once: the first
+/// caller's run fills the cell, a caller that arrives during that run
+/// waits for it, and every later caller returns the stored value, so only
+/// the first teardown's `grace` applies.
+///
+/// Both entry points spawn this in its own task, so a run is cancelled
+/// only when the runtime shuts down. A run that panics or is cancelled
+/// leaves the cell empty, and the next caller (one already waiting, or
+/// the next to call) runs [`teardown_once`] again. The failed run took
+/// the child, the running turn, the writer and the home lease in its
+/// first critical section, so the retry stops nothing and settles no
+/// turn, but for an announced session it emits `agent_session_exited`, a
+/// second time if the failed run had already emitted it.
+async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
+    shared
+        .exit
+        .get_or_init(|| teardown_once(&shared, grace))
+        .await
+        .clone()
+}
+
 /// The body of [`teardown`].
 ///
 /// Under the state lock it marks the session closing (from then on no
@@ -85,14 +104,9 @@ async fn teardown_within(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
 /// child's [`crate::agent::child_leases::ChildLease`], and — only for a session whose start
 /// was announced — synthesizes the running turn's settlement (Condition
 /// B) and emits `agent_session_exited`.
-async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
-    let _gate = shared.teardown_gate.lock().await;
-
+async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
     let (running, child, home_lease, writer, announced) = {
         let mut inner = shared.state.lock();
-        if let Some(exit) = &inner.exit {
-            return exit.clone();
-        }
         inner.closing = true;
         let running = match std::mem::replace(&mut inner.turn, TurnSlot::Idle) {
             TurnSlot::Running(turn_id) => Some(turn_id),
@@ -146,11 +160,8 @@ async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
 
     if announced {
         if let Some(turn_id) = &running {
-            // Take the cause in its own statement: matching on the lock
-            // expression would keep its !Send guard alive across the await.
-            let cause = shared.teardown_cause.lock().take();
-            let detail = match cause {
-                Some(cause) => cause,
+            let detail = match shared.teardown_cause.get() {
+                Some(cause) => cause.clone(),
                 None => drained_stderr_snippet(&shared.stderr_tail).await,
             };
             shared.emit(SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
@@ -178,7 +189,6 @@ async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
         let _ = persisted.await;
     }
 
-    shared.state.lock().exit = Some(exit.clone());
     shared.settled.send_modify(|settled| {
         settled.recent.extend(running);
         settled.closed = true;

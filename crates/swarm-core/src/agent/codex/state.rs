@@ -152,8 +152,6 @@ pub(super) struct Inner {
     pub(super) announced: bool,
     /// Teardown has begun: no further events, requests or answers.
     pub(super) closing: bool,
-    /// Teardown's result, returned by every later call.
-    pub(super) exit: Option<ExitSummary>,
 }
 
 impl Inner {
@@ -178,11 +176,14 @@ pub(super) struct Shared {
     pub(super) thread_id: OnceLock<String>,
     pub(super) state: parking_lot::Mutex<Inner>,
     pub(super) settled: watch::Sender<Settled>,
-    /// Serializes [`super::teardown::teardown`] across callers.
-    pub(super) teardown_gate: tokio::sync::Mutex<()>,
+    /// [`super::teardown::teardown`]'s result: the first caller runs the
+    /// teardown to fill it, a concurrent caller waits for that run, and
+    /// every later caller returns it.
+    pub(super) exit: tokio::sync::OnceCell<ExitSummary>,
     pub(super) stderr_tail: Arc<parking_lot::Mutex<VecDeque<u8>>>,
     /// Why the session is torn down, when SWARM knows it (a framer error).
-    pub(super) teardown_cause: parking_lot::Mutex<Option<String>>,
+    /// Written once, by the reader, and never consumed.
+    pub(super) teardown_cause: OnceLock<String>,
 }
 
 impl Shared {

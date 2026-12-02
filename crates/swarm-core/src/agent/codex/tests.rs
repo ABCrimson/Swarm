@@ -930,7 +930,7 @@ async fn recorded_pid(h: &Harness) -> u32 {
 async fn a_spawn_dropped_mid_handshake_kills_the_child_at_once() {
     let h = Harness::new("handshake_hang.script");
     let homes = h.adapter.homes.clone().expect("the harness has homes");
-    let mut spawn = h.adapter.spawn(h.spec(None, None, None));
+    let mut spawn = Box::pin(h.adapter.spawn(h.spec(None, None, None)));
     let pid = tokio::select! {
         outcome = &mut spawn => panic!("the hung handshake ended: {:?}", outcome.err()),
         pid = recorded_pid(&h) => pid,

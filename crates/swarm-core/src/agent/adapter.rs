@@ -15,19 +15,21 @@
 //! per-worker, stateful handle to one live conversation — send a turn,
 //! cancel it, answer a permission prompt, shut the process down.
 //!
-//! ## Why [`BoxFuture`], not `async fn`
+//! ## Why [`AgentSession`] boxes its futures and [`AgentAdapter`] does not
 //!
 //! [`AgentSession`] must stay dyn-compatible: the registry holds every
 //! live session as `Arc<dyn AgentSession>`, and an `async fn` or a
-//! return-position `impl Future` makes a trait non-dyn-compatible (the
-//! nightly `async_fn_in_dyn_trait` feature is still incomplete). Its
+//! return-position `impl Future` makes a trait non-dyn-compatible. Its
 //! methods therefore return [`BoxFuture`], the same
 //! `Pin<Box<dyn Future + Send>>` `#[async_trait]` would generate,
 //! written by hand so the crate needs no macro dependency.
-//! [`AgentAdapter`] is only ever used through concrete types and could
-//! take native `async fn`; it keeps [`BoxFuture`] so both traits share
-//! one shape and every implementation in the workspace (test mocks
-//! included) stays source-compatible.
+//! [`AgentAdapter`] is only ever used through concrete types (the
+//! `with_adapter!` macro in `commands::agent` gives each provider its
+//! own monomorphic match arm), so [`AgentAdapter::probe`] and
+//! [`AgentAdapter::spawn`] return `impl Future + Send` and allocate
+//! nothing; implementations write them as `async fn`. The `Send` bound
+//! is what lets a command handler that awaits them be stored as the
+//! command registry's `Send` boxed future.
 //!
 //! ## Capabilities honesty doctrine
 //!
@@ -79,8 +81,10 @@ use uuid::Uuid;
 use crate::error::AppError;
 
 /// A future boxed for storage behind a trait object — the hand-written
-/// equivalent of what `#[async_trait]` generates. See the module doc's
-/// "Why [`BoxFuture`], not `async fn`" section.
+/// equivalent of what `#[async_trait]` generates. The crate's one boxed
+/// future shape: [`AgentSession`]'s methods and the command registry's
+/// handlers return it. See the module doc's "Why [`AgentSession`] boxes
+/// its futures" section.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Provider-native session identifier — a Claude Code `session_id`
@@ -127,6 +131,19 @@ pub enum ProviderId {
     /// (`src/lib/anthropic.ts`). It lives in TypeScript, so it cannot
     /// implement [`AgentSession`]. Reserved for tagging that path.
     WebviewAnthropic,
+}
+
+impl ProviderId {
+    /// The `snake_case` wire name serde writes for this provider.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude_code",
+            Self::Codex => "codex",
+            Self::OpenCode => "open_code",
+            Self::Gemini => "gemini",
+            Self::WebviewAnthropic => "webview_anthropic",
+        }
+    }
 }
 
 /// How precisely an adapter can target a cancel at one in-flight turn.
@@ -317,7 +334,8 @@ pub enum AgentTurnStatus {
 /// contrast with [`AgentSession`], one instance per live worker
 /// conversation.
 ///
-/// See the module doc for why every method returns [`BoxFuture`].
+/// See the module doc for why its async methods return
+/// `impl Future + Send` rather than [`BoxFuture`].
 pub trait AgentAdapter: Send + Sync {
     /// Which provider this adapter drives.
     fn provider(&self) -> ProviderId;
@@ -334,14 +352,16 @@ pub trait AgentAdapter: Send + Sync {
     /// Checks whether the provider CLI is installed, on `PATH`, and
     /// authenticated enough to be worth spawning. Detects and reports;
     /// never stores or returns a credential.
-    fn probe(&self) -> BoxFuture<'_, Result<ProbeReport, AppError>>;
+    fn probe(&self) -> impl Future<Output = Result<ProbeReport, AppError>> + Send;
 
     /// Starts a new live session (or resumes one, per
     /// `spec.resume`) and returns a boxed, type-erased handle to it.
     /// The returned session outlives this call — every subsequent turn
     /// goes through the handle, not back through the adapter.
-    fn spawn(&self, spec: AgentSpawnSpec)
-    -> BoxFuture<'_, Result<Box<dyn AgentSession>, AppError>>;
+    fn spawn(
+        &self,
+        spec: AgentSpawnSpec,
+    ) -> impl Future<Output = Result<Box<dyn AgentSession>, AppError>> + Send;
 }
 
 /// Per-worker, stateful handle to one live provider conversation.
@@ -411,8 +431,8 @@ pub trait AgentSession: Send + Sync {
     /// Resolves once `turn` reaches a terminal settlement — the SAME
     /// settlement `agent_turn_settled` reports, whether the provider
     /// produced it naturally or it was synthesized on ungraceful exit
-    /// (Condition B, [`Self::shutdown`]'s doc). The scheduler holds a
-    /// turn's concurrency permit until this resolves: `send_turn`
+    /// (Condition B, [`Self::shutdown`]'s doc). A scheduled turn counts
+    /// against the concurrency cap until this resolves: `send_turn`
     /// resolving only proves the provider ACCEPTED the turn, not that
     /// executing it is finished.
     ///
@@ -490,8 +510,8 @@ mod tests {
     use crate::orchestration::{EventLog, OrchestrationEngine};
 
     /// An adapter/session pair proving the trait contract compiles and
-    /// is object-safe (`spawn` returns a real `Box<dyn AgentSession>`),
-    /// and driving a full session lifecycle — spawn → turn → deltas →
+    /// that `AgentSession` is object-safe (`spawn` returns a real
+    /// `Box<dyn AgentSession>`), and driving a full session lifecycle — spawn → turn → deltas →
     /// settled → shutdown — through a LIVE `OrchestrationEngine` (a real
     /// writer thread and a file-backed log).
     struct MockAdapter {
@@ -516,42 +536,35 @@ mod tests {
             }
         }
 
-        fn probe(&self) -> BoxFuture<'_, Result<ProbeReport, AppError>> {
-            Box::pin(async {
-                Ok(ProbeReport {
-                    available: true,
-                    version: Some("2.1.232".to_string()),
-                    detail: None,
-                })
+        async fn probe(&self) -> Result<ProbeReport, AppError> {
+            Ok(ProbeReport {
+                available: true,
+                version: Some("2.1.232".to_string()),
+                detail: None,
             })
         }
 
-        fn spawn(
-            &self,
-            spec: AgentSpawnSpec,
-        ) -> BoxFuture<'_, Result<Box<dyn AgentSession>, AppError>> {
+        async fn spawn(&self, spec: AgentSpawnSpec) -> Result<Box<dyn AgentSession>, AppError> {
             let sink = self.sink.clone();
-            let capabilities = self.capabilities();
-            Box::pin(async move {
-                let session_key: SessionKey = Uuid::new_v4().to_string();
-                sink.emit(SwarmEvent::AgentSessionStarted(
-                    AgentSessionStartedPayload {
-                        worker_id: spec.worker_id,
-                        provider: ProviderId::ClaudeCode,
-                        session_key: session_key.clone(),
-                        model: spec
-                            .model
-                            .clone()
-                            .unwrap_or_else(|| "mock-model".to_string()),
-                        cwd: spec.cwd.clone(),
-                        capabilities,
-                    },
-                ));
-                Ok(
-                    Box::new(MockAgentSession::new(sink, spec.worker_id, session_key))
-                        as Box<dyn AgentSession>,
-                )
-            })
+            let session_key: SessionKey = Uuid::new_v4().to_string();
+            sink.emit(SwarmEvent::AgentSessionStarted(
+                AgentSessionStartedPayload {
+                    worker_id: spec.worker_id,
+                    provider: ProviderId::ClaudeCode,
+                    session_key: session_key.clone(),
+                    model: spec
+                        .model
+                        .clone()
+                        .unwrap_or_else(|| "mock-model".to_string()),
+                    cwd: spec.cwd.clone(),
+                    capabilities: self.capabilities(),
+                },
+            ));
+            Ok(Box::new(MockAgentSession::new(
+                sink,
+                spec.worker_id,
+                session_key,
+            )))
         }
     }
 
@@ -713,8 +726,7 @@ mod tests {
     /// everything else present, in emission order.
     #[tokio::test]
     async fn test_mock_adapter_session_lifecycle_drives_agent_event_family_through_live_engine() {
-        let db_path =
-            std::env::temp_dir().join(format!("swarm-agent-lifecycle-{}.db", Uuid::new_v4()));
+        let (db_path, _cleanup) = crate::test_support::temp_db();
         let log = EventLog::open(&db_path).expect("open file-backed log");
         let engine = OrchestrationEngine::start(log, Some(db_path.clone()), |_| {});
         let sink = engine.sink();
@@ -763,10 +775,6 @@ mod tests {
             "agent_turn_delta must be absent (ephemeral); every other \
              variant persists in emission order, got: {types:?}"
         );
-
-        std::fs::remove_file(&db_path).ok();
-        std::fs::remove_file(format!("{}-wal", db_path.display())).ok();
-        std::fs::remove_file(format!("{}-shm", db_path.display())).ok();
     }
 
     // ── ProviderId wire values ───────────────────────────────────────
@@ -776,21 +784,28 @@ mod tests {
     /// from this file and compares their `snake_case` forms against
     /// `ProviderIdSchema`, so a variant added here fails that test until
     /// `agent-events.ts` follows; this test proves that
-    /// `#[serde(rename_all = "snake_case")]` produces those same forms.
+    /// `#[serde(rename_all = "snake_case")]` produces those same forms,
+    /// and that [`ProviderId::as_str`] names each variant exactly as serde
+    /// writes it.
     #[test]
     fn test_provider_id_wire_values_pinned_for_the_typescript_schema() {
         let cases = [
-            (ProviderId::ClaudeCode, "\"claude_code\""),
-            (ProviderId::Codex, "\"codex\""),
-            (ProviderId::OpenCode, "\"open_code\""),
-            (ProviderId::Gemini, "\"gemini\""),
-            (ProviderId::WebviewAnthropic, "\"webview_anthropic\""),
+            (ProviderId::ClaudeCode, "claude_code"),
+            (ProviderId::Codex, "codex"),
+            (ProviderId::OpenCode, "open_code"),
+            (ProviderId::Gemini, "gemini"),
+            (ProviderId::WebviewAnthropic, "webview_anthropic"),
         ];
-        for (variant, expected_json) in cases {
-            let json = serde_json::to_string(&variant).unwrap();
+        for (variant, wire_name) in cases {
             assert_eq!(
-                json, expected_json,
+                serde_json::to_value(variant).unwrap(),
+                serde_json::Value::from(wire_name),
                 "ProviderId::{variant:?} wire value drifted"
+            );
+            assert_eq!(
+                variant.as_str(),
+                wire_name,
+                "ProviderId::{variant:?}.as_str() differs from its wire value"
             );
         }
     }

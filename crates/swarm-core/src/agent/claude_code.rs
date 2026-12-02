@@ -121,8 +121,8 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::mem::DropGuard;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -673,8 +673,12 @@ impl ClaudeCodeAdapter {
             .model
             .clone()
             .unwrap_or_else(|| DEFAULT_MODEL_ALIAS.to_owned());
-        let repo_deny = read_repo_deny(cwd).await;
-        let repo_instructions = instructions::load(tier, cwd).await;
+        // Independent reads, run concurrently; each is drop-safe.
+        let (repo_deny, repo_instructions, program) = tokio::join!(
+            read_repo_deny(cwd),
+            instructions::load(tier, cwd),
+            self.program(false),
+        );
         let mut argv = self.prefix_args.clone();
         argv.extend(build_claude_flags(
             spec.worker_id,
@@ -684,7 +688,7 @@ impl ClaudeCodeAdapter {
             &repo_deny,
         ));
 
-        let program = self.program(false).await.ok_or_else(|| {
+        let program = program.ok_or_else(|| {
             AppError::Ai(format!(
                 "Failed To Start Claude Code: No Absolute PATH Entry Holds {:?}",
                 self.binary
@@ -775,7 +779,7 @@ impl ClaudeCodeAdapter {
             status: watch::Sender::new(Status::default()),
             teardown_started: AtomicBool::new(false),
             stderr_tail,
-            teardown_cause: parking_lot::Mutex::new(None),
+            teardown_cause: OnceLock::new(),
         });
 
         let drain_signal = Arc::new(Notify::new());
@@ -815,18 +819,12 @@ impl AgentAdapter for ClaudeCodeAdapter {
     /// API call, no session on disk. `available` is `false` when the CLI
     /// is missing, older than `MIN_CLI_VERSION`, or signed out; the
     /// account's email is never kept.
-    fn probe(&self) -> BoxFuture<'_, Result<ProbeReport, AppError>> {
-        Box::pin(async move { Ok(self.run_probe().await) })
+    async fn probe(&self) -> Result<ProbeReport, AppError> {
+        Ok(self.run_probe().await)
     }
 
-    fn spawn(
-        &self,
-        spec: AgentSpawnSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn AgentSession>, AppError>> {
-        Box::pin(async move {
-            let session: Box<dyn AgentSession> = Box::new(self.spawn_session(spec).await?);
-            Ok(session)
-        })
+    async fn spawn(&self, spec: AgentSpawnSpec) -> Result<Box<dyn AgentSession>, AppError> {
+        Ok(Box::new(self.spawn_session(spec).await?))
     }
 }
 
