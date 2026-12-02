@@ -347,11 +347,12 @@ impl WorkerRegistry {
     ///
     /// [`AppError::WorkerNotFound`] if no worker has this id.
     pub fn remove_worker(&self, id: &WorkerId) -> Result<WorkerHandle, AppError> {
+        // The worker goes first, then its push record: `record_push` holds
+        // a read lock on the worker's shard while it inserts, so this
+        // removal waits for that insert and the clear below sees it.
+        let removed = self.workers.remove(id).map(|(_, handle)| handle);
         self.pushes.remove(id);
-        self.workers
-            .remove(id)
-            .map(|(_, handle)| handle)
-            .ok_or_else(|| not_found(id))
+        removed.ok_or_else(|| not_found(id))
     }
 
     /// Atomically moves a worker from `expected` to `new_state`.
@@ -523,10 +524,12 @@ impl WorkerRegistry {
     ///
     /// [`AppError::WorkerNotFound`] if no worker has this id.
     pub fn record_push(&self, id: &WorkerId, record: PushRecord) -> Result<(), AppError> {
-        if !self.workers.contains_key(id) {
-            return Err(not_found(id));
-        }
+        // Hold the worker's `Ref` across the insert: `remove_worker`
+        // cannot take the shard's write lock until the record has landed,
+        // and clears it afterwards.
+        let worker = self.workers.get(id).ok_or_else(|| not_found(id))?;
         self.pushes.insert(*id, record);
+        drop(worker);
         Ok(())
     }
 
@@ -804,6 +807,41 @@ mod tests {
 
         reg.remove_worker(&id).unwrap();
         assert_eq!(reg.push_record(&id), None);
+    }
+
+    #[test]
+    fn test_record_push_racing_remove_worker_leaves_no_record() {
+        let reg = WorkerRegistry::new();
+        for _ in 0..1000 {
+            let id = reg.register(make_handle("racer")).unwrap();
+            let barrier = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    // Either outcome is fine: pushed before the kill, or
+                    // not found after it.
+                    let _ = reg.record_push(
+                        &id,
+                        PushRecord {
+                            sha: "s".to_owned(),
+                            remote: "origin".to_owned(),
+                            remote_ref: "refs/heads/x".to_owned(),
+                            pushed_ref: "origin/x".to_owned(),
+                        },
+                    );
+                });
+                scope.spawn(|| {
+                    barrier.wait();
+                    reg.remove_worker(&id).unwrap();
+                });
+            });
+            assert_eq!(
+                reg.push_record(&id),
+                None,
+                "a killed worker kept its push record"
+            );
+        }
+        assert!(reg.pushes.is_empty());
     }
 
     #[test]
