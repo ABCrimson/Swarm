@@ -108,7 +108,7 @@ test.describe("Long transcripts", () => {
     await expect(first).toBeAttached();
     await expect(first).not.toBeInViewport();
     await expect.poll(() => isRendered(first)).toBe(false);
-    expect(await log.ariaSnapshot()).toContain(`Row 1 of ${ROWS}.`);
+    await expect(log).toMatchAriaSnapshot(String.raw`- text: /Row 1 of ${ROWS}\./`);
 
     // Find-in-page reaches the skipped row and scrolls it into view.
     expect(await findInPage(page, `Row 1 of ${ROWS}.`)).toBe(true);
@@ -183,7 +183,7 @@ test.describe("Long transcripts", () => {
     const first = log.getByText(sends[0] ?? "", { exact: true });
     await expect(first).not.toBeInViewport();
     await expect.poll(() => isRendered(first)).toBe(false);
-    expect(await log.ariaSnapshot()).toContain(sends[0]);
+    await expect(log).toMatchAriaSnapshot(String.raw`- text: /\b${sends[0]}\b/`);
     expect(await findInPage(page, sends[0] ?? "")).toBe(true);
     await expect(first).toBeInViewport();
 

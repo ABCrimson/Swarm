@@ -32,9 +32,10 @@ test.describe("Navigation", () => {
 
   test("sidebar exposes an accessible nav landmark with every top-level page", async ({ app }) => {
     await expect(app.nav).toBeVisible();
-    for (const name of SIDEBAR_PAGES) {
-      await expect(app.nav.getByRole("button", { name })).toBeVisible();
-    }
+    // Every page as a button, in sidebar order.
+    await expect(app.nav).toMatchAriaSnapshot(
+      SIDEBAR_PAGES.map((name) => `- button "${name}"`).join("\n"),
+    );
   });
 
   test("clicking each sidebar item navigates to the corresponding page", async ({ app }) => {
