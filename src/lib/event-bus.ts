@@ -23,10 +23,10 @@ export type { EventPayload, EventType } from "#lib/event-payloads";
  * here: a zod object strips undeclared keys.
  */
 export const DomainEventSchema = z.object({
-  seq: z.number(),
-  ts: z.number(),
+  seq: z.int().nonnegative(),
+  ts: z.int().nonnegative(),
   originWorker: z.string().optional(),
-  causeSeq: z.number().optional(),
+  causeSeq: z.int().nonnegative().optional(),
   type: z.string(),
   payload: z.unknown(),
 });
@@ -53,7 +53,7 @@ const BACKFILL_RETRY_BASE_MS = 250;
  */
 const MAX_BACKFILL_ATTEMPTS = 6;
 /** Just enough of a backfill row to page past it. */
-const PageCursorSchema = z.object({ seq: z.number() });
+const PageCursorSchema = z.object({ seq: z.int().nonnegative() });
 
 type Handler = (e: DomainEvent) => void;
 
