@@ -43,9 +43,9 @@ minimumReleaseAgeExclude:
   - "@typescript/typescript-win32-x64@7.1.0-dev.20261201.1"
   - "vite@8.4.1"
   - "@testing-library/user-event@14.6.14"
-  - "@playwright/test@1.66.0-alpha-2026-12-01"
-  - "playwright-core@1.66.0-alpha-2026-12-01"
-  - "playwright@1.66.0-alpha-2026-12-01"
+  - "@playwright/test@1.66.0-alpha-2026-12-02"
+  - "playwright-core@1.66.0-alpha-2026-12-02"
+  - "playwright@1.66.0-alpha-2026-12-02"
 
 # The React Compiler's WASI binding (oxc-transform-react 0.158.0) pins @emnapi/core and
 # @emnapi/runtime to 2.0.0-alpha.6 but resolves @napi-rs/wasm-runtime 1.2.7 through

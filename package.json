@@ -69,7 +69,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@oxc-transform-react/binding-wasm32-wasip1": "0.158.0",
-    "@playwright/test": "1.66.0-alpha-2026-12-01",
+    "@playwright/test": "1.66.0-alpha-2026-12-02",
     "@tailwindcss/vite": "0.0.0-insiders.Xd87e332",
     "@tauri-apps/cli": "3.0.0-alpha.6",
     "@testing-library/dom": "10.4.2",
