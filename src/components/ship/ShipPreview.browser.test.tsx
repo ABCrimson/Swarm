@@ -4,9 +4,11 @@
 // the selection with the arrow keys and enters the group at the checked
 // radio on Tab; jsdom has neither (user-event emulates the arrow keys
 // there). The pill's focus ring is `has-focus-visible:outline-*` on the
-// label: the suite loads no CSS, so it checks the selector that ring keys
-// on, `:has(:focus-visible)`, in each engine.
+// label, so the suite checks the selector that ring keys on,
+// `:has(:focus-visible)`, in each engine. It loads the app's CSS
+// (`#test/browser-styles`), so the pills measure as the app draws them.
 
+import "#test/browser-styles";
 import { useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -144,21 +146,27 @@ describe("ShipPreview Staging Mode (real browser)", () => {
     await expect.element(allChanges).toBeChecked();
   });
 
-  // Each pill holds both marks, the check and the ring, with one of them
-  // invisible, so a selection change moves neither pill. The suite loads no
-  // CSS, so both glyphs show side by side here: a pill that held only the
-  // shown glyph would change width with the selection.
-  it("keeps both pills' boxes the same through a selection change", async () => {
+  // Each pill's mark is one 10 px SVG whose check and ring share a viewBox,
+  // so a selection change swaps the drawing and moves neither pill.
+  it("keeps both pills' boxes and their 10 px marks the same through a selection change", async () => {
     mount("all", vi.fn());
     const boxes = () =>
       [allChanges, alreadyStaged].map((radio) => {
         const label = radio.element().closest("label");
-        if (label === null) throw new Error("the radio sits in no label");
-        return label.getBoundingClientRect().toJSON();
+        const mark = label?.querySelector("svg");
+        if (label == null || mark == null) throw new Error("the radio sits in no marked label");
+        return {
+          pill: label.getBoundingClientRect().toJSON(),
+          mark: mark.getBoundingClientRect().toJSON(),
+        };
       });
     const before = boxes();
+    for (const { mark } of before) {
+      expect(mark).toMatchObject({ width: 10, height: 10 });
+    }
 
-    await userEvent.click(alreadyStaged);
+    // The radio itself is visually hidden; a user clicks the pill.
+    await userEvent.click(page.getByText("Already Staged", { exact: true }));
     await expect.element(alreadyStaged).toBeChecked();
 
     expect(boxes()).toEqual(before);

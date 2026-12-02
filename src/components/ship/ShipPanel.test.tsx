@@ -283,6 +283,14 @@ describe("ShipPanel", () => {
     expect(mockGitShipPreflight).toHaveBeenCalledExactlyOnceWith(WORKER_A, "all");
   });
 
+  it("marks the panel's own scroller as a house scroller with scroll-area", async () => {
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    const { container } = render(<ShipPanel workerId={WORKER_A} />);
+    await screen.findByRole("button", { name: "Commit Only" });
+
+    expect(container.firstElementChild).toHaveClass("scroll-area", "overflow-y-auto");
+  });
+
   it("never lets a late preflight for the previous worker land in the newly selected worker's preview", async () => {
     const lateA = Promise.withResolvers<ShipPreflight>();
     mockGitShipPreflight.mockImplementation((workerId) =>

@@ -76,21 +76,6 @@ interface FileRow {
   readonly reason: string | null;
 }
 
-/**
- * A Staging Mode pill's mark: a check when selected, a dim ring when not, so
- * both pills show a mark and centre their labels alike. Both glyphs share one
- * grid cell, the other one `invisible`, so the slot is the wider glyph's
- * width whichever is shown and a selection change resizes neither pill.
- */
-function StagingMark({ checked }: { readonly checked: boolean }): React.ReactElement {
-  return (
-    <span aria-hidden="true" className="inline-grid justify-items-center">
-      <span className={`[grid-area:1/1] ${checked ? "" : "invisible"}`}>✓</span>
-      <span className={`[grid-area:1/1] text-fg-dim ${checked ? "invisible" : ""}`}>○</span>
-    </span>
-  );
-}
-
 /** Deduplicated union of `staged`/`unstaged`/`untracked` paths, annotated with each file's skip reason (if any). */
 function buildFileRows(preflight: ShipPreflight): FileRow[] {
   const skipped = new Map(preflight.skipped.map((s) => [s.path, s.reason]));
@@ -394,9 +379,24 @@ export function ShipPreview({
                   checked={mode === "all"}
                   onChange={() => onModeChange("all")}
                 />
-                <span className="swarm-pill-label">
-                  <StagingMark checked={mode === "all"} /> All Changes
-                </span>
+                {/* The mark, in the pill's own colour: a check when selected, a ring when not, one 10 px box either way, so a selection change resizes neither pill. */}
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 10 10"
+                  className="size-2.5 shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  {mode === "all" ? (
+                    <path d="M1.75 5.25 4 7.5 8.25 2.75" />
+                  ) : (
+                    <circle cx="5" cy="5" r="3" />
+                  )}
+                </svg>
+                <span className="swarm-pill-label">All Changes</span>
               </label>
               <label
                 className={STAGING_OPTION_CLASS}
@@ -411,9 +411,23 @@ export function ShipPreview({
                   checked={mode === "staged"}
                   onChange={() => onModeChange("staged")}
                 />
-                <span className="swarm-pill-label">
-                  <StagingMark checked={mode === "staged"} /> Already Staged
-                </span>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 10 10"
+                  className="size-2.5 shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  {mode === "staged" ? (
+                    <path d="M1.75 5.25 4 7.5 8.25 2.75" />
+                  ) : (
+                    <circle cx="5" cy="5" r="3" />
+                  )}
+                </svg>
+                <span className="swarm-pill-label">Already Staged</span>
               </label>
             </div>
           </fieldset>

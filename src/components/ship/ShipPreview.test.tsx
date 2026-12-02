@@ -426,25 +426,31 @@ describe("ShipPreview — preview details and editing", () => {
     expect(props.onModeChange).toHaveBeenCalledExactlyOnceWith("staged");
   });
 
-  // A hidden mark in the unchecked pill left its label off-centre; each pill
-  // shows a mark (✓ checked, ○ not), and both stack the two glyphs in one
-  // cell so the slot is the wider glyph's width whichever is shown.
-  it("shows a mark in both staging pills, a check in the selected one and a ring in the other", () => {
+  // Each pill shows one inline SVG mark in the pill's own colour between the
+  // radio and its label: a check in the selected pill, a ring in the other.
+  it("shows a hidden SVG mark in both staging pills, a check in the selected one and a ring in the other", () => {
     renderPreview({ preflight: makePreflight({ staged: ["src/main.rs"] }) });
 
-    const marks = (name: string) => {
-      const label = screen.getByRole("radio", { name }).closest("label");
-      const check = within(label ?? document.body).getByText("✓");
-      const ring = within(label ?? document.body).getByText("○");
-      return { check, ring };
+    const mark = (name: string): SVGSVGElement => {
+      const radio = screen.getByRole("radio", { name });
+      const svg = radio.nextElementSibling;
+      if (!(svg instanceof SVGSVGElement))
+        throw new Error(`${name} has no SVG mark after its radio`);
+      expect(svg.nextElementSibling).toHaveClass("swarm-pill-label");
+      expect(svg.nextElementSibling).toHaveTextContent(name);
+      return svg;
     };
-    const all = marks("All Changes");
-    const staged = marks("Already Staged");
-    expect(all.check).not.toHaveClass("invisible");
-    expect(all.ring).toHaveClass("invisible");
-    expect(staged.check).toHaveClass("invisible");
-    expect(staged.ring).not.toHaveClass("invisible");
-    expect(staged.ring).toHaveClass("text-fg-dim");
+    const all = mark("All Changes");
+    const staged = mark("Already Staged");
+    for (const svg of [all, staged]) {
+      expect(svg).toHaveAttribute("aria-hidden", "true");
+      expect(svg).toHaveAttribute("viewBox", "0 0 10 10");
+      expect(svg).toHaveAttribute("stroke", "currentColor");
+    }
+    expect(all.querySelector("path")).toHaveAttribute("d", "M1.75 5.25 4 7.5 8.25 2.75");
+    expect(all.querySelector("circle")).toBeNull();
+    expect(staged.querySelector("circle")).toHaveAttribute("r", "3");
+    expect(staged.querySelector("path")).toBeNull();
   });
 
   it("moves the staging mode with the arrow keys", async () => {

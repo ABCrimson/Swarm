@@ -16,7 +16,7 @@ interface ShipPanelProps {
   readonly workerId: string;
 }
 
-const CONTAINER_CLASS = "flex h-full flex-col overflow-y-auto bg-surface-1";
+const CONTAINER_CLASS = "scroll-area flex h-full flex-col overflow-y-auto bg-surface-1";
 const CENTERED_CLASS = "flex flex-1 flex-col items-center justify-center gap-3 p-6";
 const MESSAGE_CLASS = "text-center font-body text-[0.8125rem] text-fg-dim";
 const RECEIPT_CLASS = "flex flex-col gap-2 p-4 font-mono text-[0.75rem]";
