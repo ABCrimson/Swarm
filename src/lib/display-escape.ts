@@ -259,7 +259,7 @@ export function escapeInvisibleInCode(value: string): string {
 }
 
 /** One spelled character in a `SpelledText`: the code units `[start, end)` of `text` that spell `codePoint`. */
-export interface SpelledRun {
+interface SpelledRun {
   readonly start: number;
   readonly end: number;
   readonly codePoint: number;

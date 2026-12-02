@@ -1,0 +1,130 @@
+import type { CSSProperties } from "react";
+import type { SpelledText } from "#lib/display-escape";
+
+/** One highlighted token of a painted line: its text, drawn in a CSS colour, with utility classes, or plain. */
+export interface PaintToken {
+  readonly value: string;
+  /** A CSS colour (a design-token `var()` or an OKLCH literal), drawn through `text-(--token-color)`. */
+  readonly color?: string;
+  /** Utility classes for the token's text. */
+  readonly className?: string;
+}
+
+/**
+ * A marked escape: amber text and a 1 px dotted amber underline 3 px below,
+ * kept on one line. It adds no padding, margin or border, so a run takes
+ * exactly the cells of its spelling and the columns after it stay aligned.
+ */
+const ESCAPE =
+  "whitespace-nowrap text-amber underline decoration-amber decoration-dotted decoration-1 underline-offset-3";
+
+/** Reads a token's colour from the `--token-color` property its style sets. */
+const TOKEN_COLOR = "text-(--token-color)";
+
+/** A style that sets `--token-color`, typed so it needs no cast to reach `style`. */
+type TokenColorStyle = CSSProperties & { readonly "--token-color": string };
+
+const NAMED_CHARACTERS: ReadonlyMap<number, string> = new Map([
+  [0x09, "Tab"],
+  [0x0a, "Line Feed"],
+  [0x0d, "Carriage Return"],
+]);
+
+/** `Line Feed U+000A`, `Carriage Return U+000D`, `Tab U+0009`, or `Invisible Character U+XXXX` (at least four hex digits). */
+function escapeTitle(codePoint: number): string {
+  const name = NAMED_CHARACTERS.get(codePoint) ?? "Invisible Character";
+  return `${name} U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`;
+}
+
+/** `value`, the part of `token` that starts at code unit `at`, in the token's colour or classes. */
+function paintPiece(token: PaintToken, value: string, at: number): React.ReactNode {
+  const { color, className } = token;
+  if (color === undefined) {
+    return className === undefined ? (
+      value
+    ) : (
+      <span key={`t${at}`} className={className}>
+        {value}
+      </span>
+    );
+  }
+  const style: TokenColorStyle = { "--token-color": color };
+  return (
+    <span
+      key={`t${at}`}
+      className={className === undefined ? TOKEN_COLOR : `${TOKEN_COLOR} ${className}`}
+      style={style}
+    >
+      {value}
+    </span>
+  );
+}
+
+/**
+ * Paints a highlighted line or block of spelled text (`spellInvisibleInCode`
+ * or `spellInvisibleInRow`) from the tokens a highlighter cut from that same
+ * text, in order. The runs are cut out first: each is one marked escape span,
+ * a sibling of the token spans and never inside one, even where the
+ * tokenizer split it across tokens (`\u{E0001}` outside a string is four
+ * JSON tokens). The stretches around the runs keep their token's colour or
+ * classes, and a token with neither is plain text. The joined `textContent`
+ * is the spelled text, so line counts and selection are unchanged. When the
+ * tokens do not spell the text, it is painted without them: the runs are
+ * still marked and nothing is coloured.
+ */
+export function paintSpelled(
+  spelled: SpelledText,
+  tokens: readonly PaintToken[],
+): React.ReactNode[] {
+  const { text, runs } = spelled;
+  const painted = tokens.map((token) => token.value).join("") === text ? tokens : [{ value: text }];
+  const nodes: React.ReactNode[] = [];
+  let runIndex = 0;
+  let tokenIndex = 0;
+  let tokenStart = 0;
+  let at = 0;
+  while (at < text.length) {
+    const run = runs[runIndex];
+    if (run?.start === at) {
+      nodes.push(
+        <span key={`e${at}`} data-escape="" title={escapeTitle(run.codePoint)} className={ESCAPE}>
+          {text.slice(run.start, run.end)}
+        </span>,
+      );
+      at = run.end;
+      runIndex += 1;
+      continue;
+    }
+    let token = painted[tokenIndex];
+    while (token !== undefined && tokenStart + token.value.length <= at) {
+      tokenStart += token.value.length;
+      tokenIndex += 1;
+      token = painted[tokenIndex];
+    }
+    if (token === undefined) break;
+    const stop = run !== undefined && run.start > at ? run.start : text.length;
+    const end = Math.min(tokenStart + token.value.length, stop);
+    nodes.push(paintPiece(token, text.slice(at, end), at));
+    at = end;
+  }
+  return nodes;
+}
+
+/**
+ * Spelled text in a code view: each run that spells an invisible character
+ * (`spellInvisibleInCode`, `spellInvisibleInRow`) is drawn marked, every
+ * other stretch as plain text. A highlighted surface paints its tokens with
+ * `paintSpelled` instead.
+ *
+ * Amber is also the number-token colour (`#lib/syntax-highlight`'s
+ * `TOKEN_COLORS.number`, `AIMessageStream`'s `TOKEN_CLASSES.number`) and the
+ * `run_command` pill's colour, so the dotted underline is the cue that does
+ * not depend on colour. The run's `title` names the character (`Invisible
+ * Character U+202E`): in Chromium 159's accessibility tree the span is role
+ * `generic` with no name and that title as its description, and a screen
+ * reader reads the spelled characters. A selection copies the spelled text,
+ * never the invisible character.
+ */
+export function CodeText({ text }: { readonly text: SpelledText }): React.ReactElement {
+  return <>{paintSpelled(text, [{ value: text.text }])}</>;
+}
