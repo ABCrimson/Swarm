@@ -252,7 +252,7 @@ Workflows (the `workflows` job of `ci.yml`; run it when you touch `.github/`):
 ```bash
 actionlint              # the version pinned in ci.yml
 bash .github/scripts/verify-updater-manifest.test.sh   # needs jq; the release verifier's URL allowlist
-bash .github/scripts/install-with-retry.test.sh        # the bounded install retry (e2e browser install, container bootstrap), against stand-in commands
+bash .github/scripts/install-with-retry.test.sh        # the bounded install retry (e2e browser install, container bootstrap, release GNU coreutils swap), against stand-in commands
 zizmor .github          # the version pinned in ci.yml; set GH_TOKEN so the online audits (pinned SHA vs its # vX.Y.Z comment, known-vulnerable actions) run as they do in CI
 ```
 
