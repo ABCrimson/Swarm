@@ -1,5 +1,6 @@
 import { use } from "react";
-import { escapeForDisplay, escapeInvisibleInCode, escapePathForDisplay } from "#lib/display-escape";
+import { CodeText, paintSpelled } from "#components/ui/CodeText";
+import { escapeForDisplay, escapePathForDisplay, spellInvisibleInCode } from "#lib/display-escape";
 import { basename, type FilePreview, formatBytes, MAX_PREVIEW_BYTES } from "#lib/file-preview";
 import { tokenizeJson } from "#lib/syntax-highlight";
 
@@ -30,20 +31,24 @@ interface FileViewerProps {
  *
  * The header (`escapeForDisplay`, `escapePathForDisplay` on its tooltip),
  * a read error (`escapeForDisplay`) and the contents
- * (`escapeInvisibleInCode`, before line counting and tokenizing) all go
+ * (`spellInvisibleInCode`, before line counting and tokenizing) all go
  * through `#lib/display-escape`, so a bidi control, zero-width character or
  * lone carriage return in a worker-written file shows as a visible escape
- * instead of reordering or hiding the code. The escaped text is what is
- * drawn, so it is also what a copy takes.
+ * instead of reordering or hiding the code. Each such escape is marked
+ * (`CodeText`; `paintSpelled` in highlighted JSON, where the mark is a
+ * sibling of the token spans), so it never reads the same as the characters
+ * typed into the file. The escaped text is what is drawn, so it is also what
+ * a copy takes.
  *
  * Suspends on `selection.preview` via `use()`; render it inside a
  * `<Suspense>`. The header and body always come from the same
  * selection, so the old file never shows under the new name.
  *
  * The body is one text node for the gutter and one for the text (or
- * one span per coloured JSON token, with whitespace as bare text), not
- * a DOM row per line, so a large file cannot flood the webview with
- * nodes.
+ * one span per coloured JSON token, with whitespace as bare text), plus,
+ * for each marked escape (at most `MAX_MARKED_RUNS`), its span and the
+ * second piece of a token it splits; never a DOM row per line, so a large
+ * file cannot flood the webview with nodes.
  */
 export function FileViewer({ selection, pending = false }: FileViewerProps): React.ReactElement {
   const preview = use(selection.preview);
@@ -144,7 +149,8 @@ function TextView({
   readonly text: string;
   readonly highlight: boolean;
 }): React.ReactElement {
-  const shown = escapeInvisibleInCode(text);
+  const spelled = spellInvisibleInCode(text);
+  const shown = spelled.text;
   const lineCount = shown.split("\n").length;
   const gutter = Array.from({ length: lineCount }, (_, i) => i + 1).join("\n");
   const tokens = highlight && shown.length <= MAX_HIGHLIGHT_CHARS ? tokenizeJson(shown) : null;
@@ -169,22 +175,14 @@ function TextView({
           {gutter}
         </pre>
         <pre className="py-3 pr-4 pl-3 text-fg">
-          {faithful
-            ? tokens.map((token, i) =>
-                token.type === "whitespace" ? (
-                  token.value
-                ) : (
-                  <span
-                    // biome-ignore lint/suspicious/noArrayIndexKey: tokens are positional and never reorder
-                    key={i}
-                    className="text-(--token-color)"
-                    style={{ "--token-color": token.color }}
-                  >
-                    {token.value}
-                  </span>
-                ),
-              )
-            : shown}
+          {faithful ? (
+            paintSpelled(
+              spelled,
+              tokens.map((token) => (token.type === "whitespace" ? { value: token.value } : token)),
+            )
+          ) : (
+            <CodeText text={spelled} />
+          )}
         </pre>
       </section>
     </div>
