@@ -28,11 +28,12 @@ const ERROR_BOX_CLASS =
 const NOTICE_ACTION_CLASS = "[--pill-tone:var(--color-fg)]";
 /** How long Copy Git Output reads "Copied" after a copy. */
 const COPIED_MS = 2000;
+/** The remedy command, on the void ground it shares with Git Output; forced colours paint that ground in the page colour, so a border draws its edge there. */
 const REMEDY_COMMAND_CLASS =
-  "block select-all whitespace-pre-wrap rounded-[6px] bg-void px-2 py-1.5 font-mono text-[0.6875rem] text-fg";
-/** The Git Output box around a failure's `output`: the remedy command's ground, scrolling on its own past 15rem with the house scrollbar, whose monospace `<pre>` keeps columns lined up and wraps long lines, so nothing scrolls sideways. */
+  "block select-all whitespace-pre-wrap rounded-[6px] bg-void px-2 py-1.5 font-mono text-[0.6875rem] text-fg forced-colors:border";
+/** The Git Output box around a failure's `output`: the remedy command's ground, scrolling on its own past 15rem with the house scrollbar, whose monospace `<pre>` keeps columns lined up and wraps long lines, so nothing scrolls sideways. Under forced colours, where that ground is the page colour, a border draws its edge. */
 const OUTPUT_CLASS =
-  "scroll-area max-h-60 self-stretch overflow-auto rounded-[6px] bg-void px-2 py-1.5 -outline-offset-2";
+  "scroll-area max-h-60 self-stretch overflow-auto rounded-[6px] bg-void px-2 py-1.5 -outline-offset-2 forced-colors:border";
 /**
  * The output's text in monospace; `font-mono` carries the house ligatures-off
  * setting (tokens.css), so git's `->` or `!=` shows as the characters git

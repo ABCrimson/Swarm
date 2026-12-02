@@ -350,6 +350,35 @@ describe("ShipPanel", () => {
     expect(mockGitShipPreflight.mock.calls.length).toBeGreaterThan(callsBefore);
   });
 
+  it("gives Git Output and the remedy command a border under forced colours only", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockResolvedValue({
+      sha: "deadbeefcafe0123",
+      filesChanged: 1,
+      insertions: 5,
+      deletions: 1,
+      seqFrom: 0,
+      seqTo: 1,
+      skipped: [],
+    });
+    mockGitPush.mockRejectedValue(new ShipCommandError(PUSH_REJECTED));
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit + Push" }));
+
+    const alert = await screen.findByRole("alert");
+    // Forced colours paint both grounds in the page colour, so the border is
+    // their only edge there; the normal theme draws none.
+    for (const box of [
+      within(alert).getByRole("region", { name: "Git Output" }),
+      within(alert).getByText("git pull --rebase origin swarm/agent-abcd1234"),
+    ]) {
+      expect(box).toHaveClass("forced-colors:border");
+      expect(box.className.split(" ")).not.toContain("border");
+    }
+  });
+
   it("renders the <branch> placeholder for a branch name carrying shell metacharacters", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight.mockResolvedValue(makePreflight({ branch: "w$(id);x" }));
