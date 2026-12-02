@@ -209,6 +209,13 @@ describe("WorkerStore", () => {
       expect(keptAfter(cutInto(head, 3))).toBe(`${line}${fillAfter(head, 3)}`);
     });
 
+    it("steps past the end of a sequence a line break shortly after the cut falls inside", () => {
+      // The cut falls inside the OSC's title, before the line break in it.
+      const head = "\u001b]0;ti\nle\u0007";
+
+      expect(keptAfter(cutInto(head, 5))).toBe(fillAfter(head, 5));
+    });
+
     it("keeps the cut where it is when the sequences before it are complete", () => {
       // The cut falls 6 code units into the `z`s after a complete SGR reset.
       const head = `\u001b[0m${"z".repeat(20)}`;
