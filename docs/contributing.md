@@ -407,7 +407,7 @@ Tests are **colocated**: `X.test.ts(x)` sits next to the `X.ts(x)` it covers, an
 
 | Location                          | Files | Focus                                                          |
 |-----------------------------------|-------|-----------------------------------------------------------------|
-| `src/boot.test.ts`                | 1     | The entry point: zod runs jitless before the app module loads |
+| `src/boot.test.ts`, `src/App.test.tsx` | 2 | The entry point (zod runs jitless before the app module loads) and the root component's event-bus failure toast (a refused token's stays up) |
 | `src/components/**/*.test.{ts,tsx}` | 57  | UI primitives, the graph and causality surfaces, layout, logs, metrics charts, sessions, and the agent/ship surfaces |
 | `src/hooks/*.test.tsx`            | 15    | `useWorker`, `useElkLayout`, `useTerminal`, `useWebGPU`, `useSettingsBridge`, `useShip`, and the event-stream hooks |
 | `src/lib/*.test.{ts,tsx}`         | 58    | `anthropic`, `context-menu`, `event-bus`, `export`, `keybindings`, `lineage`, `models`, `settings-sync`, `time`, the `tools*` suites, `transport` (the `wsTransport` client), `webgpu`, `worker-spawn`, ... |
