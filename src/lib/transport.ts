@@ -469,8 +469,6 @@ export class WsTransport implements Transport {
   private readonly lifetime = new AbortController();
 
   constructor() {
-    // The module-level singleton also exists under Node-environment suites.
-    if (typeof document === "undefined") return;
     const { signal } = this.lifetime;
     const wake = (): void => this.wake();
     document.addEventListener(
@@ -907,22 +905,21 @@ export class WsTransport implements Transport {
 // for why this must not wait for the first connect attempt.
 initTokenFromLocationHash();
 
-export const wsTransport: Transport = new WsTransport();
-
 // ── Selection ────────────────────────────────────────────────────────
 
 /**
- * `wsTransport` only in the `pnpm build:web` build (`vite --mode web`
- * defines `__SWARM_TRANSPORT__` as `"ws"`); `tauriTransport` for every
- * other build and under Vitest, which does not define it. Never
+ * The tab's one `WsTransport`, constructed only in the `pnpm build:web`
+ * build (`vite --mode web` defines `__SWARM_TRANSPORT__` as `"ws"`), so
+ * no other build installs its wake and `hashchange` listeners; `null` in
+ * every other build and under Vitest, which does not define it. Never
  * auto-detected at runtime, so a `pnpm dev` browser preview never
  * attempts a doomed `ws://localhost:1420/ws` connection against the
  * Vite dev server itself.
  */
-function selectTransport(): Transport {
-  return typeof __SWARM_TRANSPORT__ !== "undefined" && __SWARM_TRANSPORT__ === "ws"
-    ? wsTransport
-    : tauriTransport;
-}
+export const wsTransport: Transport | null =
+  typeof __SWARM_TRANSPORT__ !== "undefined" && __SWARM_TRANSPORT__ === "ws"
+    ? new WsTransport()
+    : null;
 
-export const transport: Transport = selectTransport();
+/** {@link wsTransport} in the `pnpm build:web` build, `tauriTransport` in every other. */
+export const transport: Transport = wsTransport ?? tauriTransport;

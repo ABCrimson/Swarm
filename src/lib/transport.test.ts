@@ -115,9 +115,11 @@ import {
   RpcConnectionLostError,
   RpcTimeoutError,
   rpcDeadlineMs,
+  transport as selectedTransport,
   tauriTransport,
   WAKE_PROBE_MS,
   WsTransport,
+  wsTransport,
 } from "#lib/transport";
 
 function latestSocket(): FakeWebSocket {
@@ -1230,5 +1232,12 @@ describe("wsTransport", () => {
         localStores: false,
       });
     });
+  });
+});
+
+describe("selection", () => {
+  it("constructs no WsTransport outside the build:web build, so no wake or hashchange listener is installed", () => {
+    expect(wsTransport).toBeNull();
+    expect(selectedTransport).toBe(tauriTransport);
   });
 });
