@@ -1590,7 +1590,7 @@ const theme = await invoke("store_get", { store: "settings", key: "swarm:ui:them
 
 ## Events
 
-Every backend event -- worker lifecycle, session lifecycle, agent streaming, metrics, logs, bus messages, ship receipts -- travels on a **single** channel as a seq-ordered envelope: `swarm://events` on Tauri (`swarm_core::orchestration::EVENT_CHANNEL`), and bare `event` frames on the `swarmd` WebSocket. There are no per-domain channels; the one other Tauri event, the desktop shell's [`swarm://store-problem`](#store-commands), is not a domain event, and `listen()` against anything else is not part of the contract. The event set is the `SwarmEvent` enum in `crates/swarm-core/src/events/emitter.rs`: **27** types.
+Every backend event -- worker lifecycle, session lifecycle, agent streaming, metrics, logs, bus messages, ship receipts -- travels on a **single** channel as a seq-ordered envelope: `swarm://events` on Tauri (`swarm_core::orchestration::EVENT_CHANNEL`), and bare `event` frames on the `swarmd` WebSocket. There are no per-domain channels; the one other Tauri event, the desktop shell's [`swarm://store-problem`](#store-commands), is not a domain event. `src/lib/event-bus.ts` also listens on `swarm://replay`, which no shell emits: `wsTransport` makes it from each socket's `ready` (`{ phase: "start" }`) and `replayEnd` (`{ phase: "end", seq }`) frames, and over Tauri IPC it delivers nothing. No other channel is part of the contract. The event set is the `SwarmEvent` enum in `crates/swarm-core/src/events/emitter.rs`: **27** types.
 
 ### The Envelope
 
@@ -1618,6 +1618,8 @@ A stamped envelope additionally carries `originWorker`/`causeSeq`:
 **The subject-vs-causer rule:** a payload's own `workerId` field is the **SUBJECT** of the event -- whose worker spawned, whose PTY got input, whose file was written. `originWorker` on the envelope is the **CAUSER** -- who made it happen. For a human-driven action (clicking Spawn on the Workers page, typing into a terminal) the two are typically unrelated or `originWorker` is simply absent; for a tool-driven action (an AI turn's `spawn_worker` / `kill_worker` / `worker_input` / `write_file` tool call) `originWorker` is the panel worker whose turn issued the call, while the payload's `workerId` is the worker that got spawned, killed or written to -- **and that difference is the causal edge** the provenance graph is built from. The engine records this attribution; it never infers it (see `EventSink::emit_with` in `crates/swarm-core/src/events/emitter.rs`).
 
 ### Type Tags
+
+A field marked `?` is left out when it has no value. These fields are always sent and are `null` when they have no value: `worker_spawned.pid`; `bus_message.toWorker` (a broadcast); `worktree_created.sessionId`; `worktree_removed.headCommit` and `reason`; `ship_progress.detail`; `ship_settled.commitSha`, `pushedRef`, `prUrl` and `error`; `agent_turn_settled.error`, `costUsd`, `usage` and `numTurns`; `agent_session_exited.exitCode` and `signal`. `worker_spawned.isolation` is always set today and is missing only on rows logged before worktree isolation existed.
 
 | Type                  | Payload                                                        | Persisted |
 |-----------------------|-----------------------------------------------------------------|-----------|
