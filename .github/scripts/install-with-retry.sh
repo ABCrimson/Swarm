@@ -325,14 +325,14 @@ run_attempt() {
 find_holders() {
   holder_pids=() holder_files=()
   local -A inodes=()
-  local f ino id type adv rw pid dev rest
+  local f ino type pid dev
   for f in $lock_files; do
     [[ -e $f ]] || continue
     ino=$(stat -c %i "$f") || continue
     inodes[$ino]=$f
   done
   ((${#inodes[@]})) || return 0
-  while read -r id type adv rw pid dev rest; do
+  while read -r _ type _ _ pid dev _; do # the id, mode, access and byte range go unused
     [[ $type == '->' ]] && continue # a waiter, not a holder
     ino=${dev##*:}
     if [[ -n ${inodes[$ino]+x} ]]; then
@@ -407,6 +407,7 @@ need_budget() {
 # the step's process, which in these container jobs is the `docker exec`
 # client, and it forwards no signals; removing the job container ends the
 # attempt.
+# shellcheck disable=SC2329 # invoked by the INT and TERM traps below
 on_signal() { # on_signal <exit code>: 130 after SIGINT, 143 after SIGTERM
   trap '' INT TERM
   # Signalled after the fork but before `leader=$!`: $! already holds the
