@@ -148,6 +148,18 @@ fn window_icon_is_the_full_size_png() {
     assert_eq!(first_png.map(String::as_str), Some("icons/icon.png"));
 }
 
+/// `app.security.capabilities` is empty, so tauri-build enables exactly
+/// the files under `capabilities/`, which
+/// `capability_contract::default_json_is_the_only_capability` keeps to
+/// `default.json`. An inline capability object here would be compiled
+/// into the ACL without any capability contract test reading it.
+#[test]
+fn no_inline_capabilities() {
+    assert!(config().app.security.capabilities.is_empty());
+    let conf: serde_json::Value = serde_json::from_str(TAURI_CONF).unwrap();
+    assert!(conf["app"]["security"].get("capabilities").is_none());
+}
+
 /// `plugins.updater` deserializes into the plugin's own config type with
 /// signed-version enforcement on: a download is then also rejected when
 /// the signature's minisign trusted comment carries no `version:` at all

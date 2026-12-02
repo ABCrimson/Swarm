@@ -15,6 +15,30 @@ use crate::commands::{NATIVE_COMMANDS, NOT_WIRED, REGISTRY_COMMANDS};
 
 const CAPABILITY: &str = include_str!("../capabilities/default.json");
 
+/// Every check in this module reads `default.json`, so it must be the
+/// whole ACL. `tauri.conf.json` lists no capabilities
+/// (`config_contract::no_inline_capabilities`), and tauri-build then
+/// compiles in every file under `capabilities/` (its
+/// `parse_capabilities("./capabilities/**/*")`): a second file there, or
+/// a subdirectory, could grant the main window anything without failing a
+/// test here.
+#[test]
+fn default_json_is_the_only_capability() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/capabilities");
+    let mut entries: Vec<String> = std::fs::read_dir(dir)
+        .expect("capabilities/ is readable")
+        .map(|entry| {
+            entry
+                .expect("a directory entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    entries.sort();
+    assert_eq!(entries, ["default.json"]);
+}
+
 fn permissions() -> Vec<Value> {
     let capability: Value = serde_json::from_str(CAPABILITY).expect("capability is valid JSON");
     capability["permissions"]
@@ -239,14 +263,16 @@ fn fs_grants_are_the_v3_command_set() {
     );
 }
 
-/// No tauri-plugin-store permission is granted, now or later: the plugin's
-/// `load` takes a path from the webview and resolves it against the app
-/// data directory with no check (an absolute path or `..` leaves it), and
-/// its `save` creates the parent directories and writes, so any `store:`
-/// grant reads and writes JSON files anywhere the process can, past the
-/// fs deny list. The webview reaches its three store files through the
-/// `store_*` app commands instead, which take a file from a closed set,
-/// never a path.
+/// No tauri-plugin-store permission is granted: the plugin's `load` takes
+/// a path from the webview and resolves it against the app data directory
+/// with no check (an absolute path or `..` leaves it), and its `save`
+/// creates the parent directories and writes, so any `store:` grant reads
+/// and writes JSON files anywhere the process can, past the fs deny list.
+/// The webview reaches its three store files through the `store_*` app
+/// commands instead, which take a file from a closed set, never a path.
+/// This test reads `default.json` only; [`default_json_is_the_only_capability`]
+/// and `config_contract::no_inline_capabilities` keep it the only
+/// capability, so no other file or inline entry can grant one.
 #[test]
 fn no_store_plugin_permission_is_granted() {
     let permissions = permissions();
