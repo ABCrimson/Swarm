@@ -16,7 +16,7 @@ import { WorkerDetail } from "#components/graph/WorkerDetail";
 import { useProvenanceStore } from "#store/provenance";
 import type { Worker } from "#store/types";
 import { detailPanelOpenAtom, selectedWorkerIdAtom } from "#store/ui";
-import { useWorkerStore } from "#store/workers";
+import { OUTPUT_BUFFER_CHARS, useWorkerStore } from "#store/workers";
 
 // The IPC wrappers useWorker calls, the worktree opener, and the
 // transport check that gates it.
@@ -231,6 +231,24 @@ describe("WorkerDetail", () => {
 
     const shown = screen.getByRole("region", { name: "Output" }).querySelector("pre")?.textContent;
     expect(shown).toBe(`${String.raw`\u202E`}${"x".repeat(1998)}`);
+  });
+
+  it("shows no half sequence at the top of the preview once the output buffer drops its head", () => {
+    // A full-screen program's output: a link, a long title and no line
+    // break. The buffer's plain cut falls inside the link's URL.
+    const link = "\u001b]8;;https://example.com/a\u001b\\docs\u001b]8;;\u001b\\";
+    const title = `\u001b]0;${"t".repeat(OUTPUT_BUFFER_CHARS - link.length)}\u0007`;
+    const worker = createWorker();
+    seedWorker(worker);
+    act(() => {
+      useWorkerStore.getState().appendOutput(worker.id, `${link}${title} done`);
+    });
+    const stored = useWorkerStore.getState().workers.get(worker.id);
+    expect(stored?.output?.length).toBeLessThan(`${link}${title} done`.length);
+    render(<WorkerDetail worker={stored ?? worker} />);
+
+    const shown = screen.getByRole("region", { name: "Output" }).querySelector("pre")?.textContent;
+    expect(shown).toBe("docs done");
   });
 
   // ── Worktree isolation rows ──────────────────────────────────────

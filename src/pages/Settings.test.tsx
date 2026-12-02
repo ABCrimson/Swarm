@@ -617,9 +617,17 @@ describe("Settings — keybindings", () => {
   });
 });
 
+const RIGHT_TO_LEFT_OVERRIDE = String.fromCodePoint(0x202e);
+const BACKSLASH = String.fromCodePoint(0x5c);
+
 describe("Settings — updates", () => {
   it.for([
     [{ available: true, version: "9.9.9" }, "info", "Update Available: Version 9.9.9"],
+    [
+      { available: true, version: `9.9.9-rc${RIGHT_TO_LEFT_OVERRIDE}1` },
+      "info",
+      `Update Available: Version 9.9.9-rc${BACKSLASH}u202E1`,
+    ],
     [{ available: false }, "success", "You Are On The Latest Version"],
   ] as const)("reports %j", async ([result, level, message]) => {
     const user = userEvent.setup();

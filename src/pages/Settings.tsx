@@ -756,7 +756,7 @@ export function Settings(): React.ReactElement {
       try {
         const result = await checkForUpdates();
         if (result.available) {
-          toast.info(`Update Available: Version ${result.version ?? "Unknown"}`);
+          toast.info(`Update Available: Version ${escapeForDisplay(result.version ?? "Unknown")}`);
         } else {
           toast.success("You Are On The Latest Version");
         }

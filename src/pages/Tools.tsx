@@ -5,6 +5,7 @@ import { PageHeader } from "#components/layout/PageHeader";
 import { ToolBuilder } from "#components/tools/ToolBuilder";
 import { ToolList } from "#components/tools/ToolList";
 import type { CustomToolDef } from "#lib/custom-tools";
+import { escapeForDisplay } from "#lib/display-escape";
 import { toolRegistry } from "#lib/tools";
 import { useCustomToolsStore } from "#store/custom-tools";
 
@@ -56,7 +57,7 @@ export function Tools(): React.ReactElement {
 
   const handleDelete = (tool: CustomToolDef) => {
     deleteTool(tool.id);
-    toast.success(`Deleted ${tool.name}`, {
+    toast.success(`Deleted ${escapeForDisplay(tool.name)}`, {
       action: { label: "Undo", onClick: () => saveTool(tool) },
     });
   };

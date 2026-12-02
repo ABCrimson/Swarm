@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Pill } from "#components/ui/Pill";
 import { openContextMenu } from "#lib/context-menu";
 import { escapeForDisplay } from "#lib/display-escape";
@@ -159,7 +159,7 @@ export function SessionCard({
         aria-haspopup="menu"
         aria-label={`Actions For Session "${escapeForDisplay(session.name)}"`}
         className="absolute top-3 right-3 grid size-7 cursor-pointer place-items-center rounded-md text-[oklch(0.65_0.04_220)] transition-colors hover:bg-border/50 hover:text-[oklch(0.88_0.02_220)] [anchor-name:var(--anchor-name)]"
-        style={{ "--anchor-name": anchorName } as CSSProperties}
+        style={{ "--anchor-name": anchorName }}
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
           <circle cx="3" cy="8" r="1.5" />
@@ -241,7 +241,7 @@ function SessionMenu({
       role="menu"
       aria-label={`Actions For Session "${sessionName}"`}
       className={`min-w-40 rounded-lg border border-[oklch(0.30_0.05_220)] bg-[oklch(0.15_0.03_220/0.95)] py-1.5 text-[oklch(0.78_0.03_220)] shadow-xl backdrop-blur-lg ${SUPPORTS_ANCHOR_POSITIONING ? ANCHORED_MENU_CLASS : ""}`}
-      style={{ "--anchor-name": anchorName } as CSSProperties}
+      style={{ "--anchor-name": anchorName }}
       onToggle={(e) => {
         if (e.newState === "open") {
           e.currentTarget.querySelector<HTMLElement>('[role="menuitem"]')?.focus();

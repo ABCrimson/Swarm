@@ -1,5 +1,5 @@
 import { useAtom } from "jotai";
-import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from "react";
+import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
 import { useId, useRef, useState } from "react";
 import { paneSizesAtom } from "#store/ui";
 
@@ -111,7 +111,7 @@ export function SplitPane({
           ? '[grid-template:"primary_handle_secondary"_1fr/var(--split-main)_4px_1fr]'
           : '[grid-template:"primary"_var(--split-main)_"handle"_4px_"secondary"_1fr/1fr]'
       }`}
-      style={{ "--split-main": `${mainPercent}%` } as CSSProperties}
+      style={{ "--split-main": `${mainPercent}%` }}
     >
       <div id={primaryId} className="min-h-0 min-w-0 overflow-auto [grid-area:primary]">
         {primary}

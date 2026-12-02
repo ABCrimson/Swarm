@@ -179,6 +179,18 @@ describe("useTerminal (via WorkerTerminal)", () => {
     expect(useWorkerStore.getState().workers.get("w1")?.output).toHaveLength(10_000);
   });
 
+  // The live chunks that continue a sequence the buffer cut must not print its body.
+  it("replays the opener of a sequence still arriving that the buffer cut, before its live continuation", () => {
+    const ESC = String.fromCodePoint(0x1b);
+    addWorker("w1", "");
+    emitOutput("w1", `ok${ESC}]52;c;${"A".repeat(12_000)}`);
+    render(<WorkerTerminal workerId="w1" />);
+
+    emitOutput("w1", "AAAA");
+
+    expect(terminals[0]?.write.mock.calls).toEqual([[`${ESC}]`], ["AAAA"]]);
+  });
+
   it("writes only its own worker's output", () => {
     addWorker("w1", "");
     addWorker("w2", "");

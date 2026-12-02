@@ -1,5 +1,3 @@
-import type { CSSProperties } from "react";
-
 export type PillTone = "neutral" | "info" | "success" | "warning" | "danger";
 type PillSize = "sm" | "md";
 
@@ -52,9 +50,9 @@ export function Pill(props: PillProps): React.ReactElement {
       }
       style={
         maxWidth != null
-          ? ({
+          ? {
               "--pill-max-width": typeof maxWidth === "number" ? `${maxWidth}px` : maxWidth,
-            } as CSSProperties)
+            }
           : undefined
       }
     >

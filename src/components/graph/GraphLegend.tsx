@@ -1,5 +1,4 @@
 import { Panel } from "@xyflow/react";
-import type { CSSProperties } from "react";
 import type { GraphEdgeKind } from "#components/graph/ProvenanceEdge";
 import { KIND_LABEL, KIND_STYLE } from "#components/graph/ProvenanceEdge";
 
@@ -29,7 +28,7 @@ function LegendRow({ kind }: { readonly kind: GraphEdgeKind }): React.ReactEleme
           x2={19}
           y2={4}
           className="[stroke:var(--legend-stroke)]"
-          style={{ "--legend-stroke": stroke } as CSSProperties}
+          style={{ "--legend-stroke": stroke }}
           strokeWidth={2}
           strokeDasharray={dash}
         />

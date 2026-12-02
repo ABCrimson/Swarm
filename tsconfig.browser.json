@@ -3,6 +3,6 @@
   "compilerOptions": {
     "tsBuildInfoFile": "node_modules/.cache/tsc/browser.tsbuildinfo"
   },
-  "include": ["src/**/*.browser.test.tsx", "src/vite-env.d.ts"],
+  "include": ["src/**/*.browser.test.tsx", "src/vite-env.d.ts", "src/react-css.d.ts"],
   "exclude": []
 }

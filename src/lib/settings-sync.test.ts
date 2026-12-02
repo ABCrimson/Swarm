@@ -191,6 +191,20 @@ describe("settings-sync — update check", () => {
     );
   });
 
+  it("escapes the version the update reports", async () => {
+    const zeroWidthSpace = String.fromCodePoint(0x200b);
+    const backslash = String.fromCodePoint(0x5c);
+    vi.mocked(checkForUpdates).mockResolvedValueOnce({
+      available: true,
+      version: `9.9.9${zeroWidthSpace}`,
+    });
+    start();
+
+    await vi.waitFor(() =>
+      expect(toast.info).toHaveBeenCalledWith(`Update Available: Version 9.9.9${backslash}u200B`),
+    );
+  });
+
   it("stays silent when the check fails", async () => {
     vi.mocked(checkForUpdates).mockRejectedValueOnce(new Error("offline"));
     start();

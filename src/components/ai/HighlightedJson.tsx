@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 import { escapeInvisibleInCode } from "#lib/display-escape";
 import { type HighlightToken, tokenizeJson } from "#lib/syntax-highlight";
 
@@ -42,7 +41,7 @@ export function HighlightedJson({
         <span
           key={token.key}
           className="text-(--token-color)"
-          style={{ "--token-color": token.color } as CSSProperties}
+          style={{ "--token-color": token.color }}
         >
           {escapeInvisibleInCode(token.value)}
         </span>

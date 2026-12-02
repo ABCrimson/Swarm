@@ -19,8 +19,7 @@ export type WorkerFlowNode = Node<WorkerNodeData, "worker">;
 
 /** The handle's fill is the worker's colour, handed to the class as a custom property. */
 const HANDLE_CLASS = "size-2 border-none bg-(--handle-color)";
-const handleStyle = (color: string): CSSProperties =>
-  ({ "--handle-color": color }) as CSSProperties;
+const handleStyle = (color: string): CSSProperties => ({ "--handle-color": color });
 
 /**
  * One worker in the Workers topology graph (measured causality): name,
@@ -51,13 +50,11 @@ export function WorkerNode({ data }: NodeProps<WorkerFlowNode>): React.ReactElem
     <div
       className="worker-node"
       data-state={state}
-      style={
-        {
-          "--node-border": withAlpha(color, 0.5),
-          "--node-glow": withAlpha(color, 0.3),
-          "--node-glow-far": withAlpha(color, 0.15),
-        } as CSSProperties
-      }
+      style={{
+        "--node-border": withAlpha(color, 0.5),
+        "--node-glow": withAlpha(color, 0.3),
+        "--node-glow-far": withAlpha(color, 0.15),
+      }}
     >
       <Handle
         type="target"

@@ -630,7 +630,9 @@ library: entrances use `@starting-style` (`starting:`), exits an explicit exitin
 
 **Styling.** `src/styles/tokens.css` is the token layer (OKLCH colours, easing); components use Tailwind
 utilities, the `/N` alpha modifier or `oklch(from var(--color-…) l c h / a)`. The inline styles left set
-only CSS custom properties for runtime values (widths, anchor names, stagger index, token colour). Raw
+only CSS custom properties for runtime values (widths, anchor names, stagger index, token colour), typed
+without a cast by the `--*` key that `src/react-css.d.ts` adds to React's `CSSProperties`; a tsconfig whose
+`include` does not reach `src` wholesale (`tsconfig.browser.json`) lists that file, or the keys fail. Raw
 `oklch(` literals remain where no token matches yet: the semantic tokens for them wait for the light-theme
 design direction, and the Biome GritQL plugins `biome-plugins/no-raw-oklch.grit` (TS/TSX) and
 `no-raw-oklch-css.grit` (CSS) fail `biome ci` on any new one. Their known exceptions are keyed on file and
