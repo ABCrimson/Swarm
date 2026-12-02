@@ -10,7 +10,7 @@ import {
 import { ApprovalArgList, ApprovalBlockedReason, useApprovalReview } from "./ApprovalArgs.tsx";
 
 const PROMPT_LIST =
-  "flex flex-col gap-2 border-t border-[oklch(0.45_0.12_75)] bg-[oklch(0.14_0.04_75/0.6)] px-4 py-2.5";
+  "m-0 flex min-w-0 flex-col gap-2 border-0 border-t border-[oklch(0.45_0.12_75)] bg-[oklch(0.14_0.04_75/0.6)] px-4 py-2.5";
 
 const HEADING = "text-[13px] leading-normal text-[oklch(0.88_0.03_220)]";
 
@@ -34,6 +34,10 @@ function ApprovalRow({
   };
   return (
     <fieldset aria-label={`Approve ${request.tool}`} className={ROW}>
+      {/* Mounts with the request, so a screen reader announces each new call once. */}
+      <span role="alert" className="sr-only">
+        {`Approval Needed: ${request.tool}`}
+      </span>
       <div className={HEADING}>
         <strong>{request.tool}</strong>
       </div>
@@ -79,7 +83,9 @@ function ApprovalRow({
  * expanded once; Deny is always available. An answer given from a focused
  * button calls `onResolved`, which moves focus off the row before it unmounts. Shows the calls made by
  * `workerId`'s turn (and any whose worker is unknown). The tool loop
- * stays paused until each row is answered, so the region is an alert.
+ * stays paused until each row is answered; the list is a named group and
+ * each row carries its own alert that mounts with the call, so a new call is
+ * announced once without re-reading the ones already waiting.
  * Renders nothing when no call is waiting.
  */
 export function ToolApprovalPrompt({
@@ -96,10 +102,10 @@ export function ToolApprovalPrompt({
   );
   if (mine.length === 0) return null;
   return (
-    <div role="alert" aria-label="Tool Approval" className={PROMPT_LIST}>
+    <fieldset aria-label="Tool Approval" className={PROMPT_LIST}>
       {mine.map((request) => (
         <ApprovalRow key={request.id} request={request} onResolved={onResolved} />
       ))}
-    </div>
+    </fieldset>
   );
 }

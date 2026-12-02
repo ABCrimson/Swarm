@@ -29,7 +29,7 @@ describe("ToolApprovalPrompt", () => {
   it("renders nothing while no call waits", () => {
     render(<ToolApprovalPrompt workerId={W} />);
 
-    expect(screen.queryByRole("alert", { name: "Tool Approval" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Tool Approval" })).toBeNull();
   });
 
   it("shows a waiting call and runs it on Allow Once", async () => {
@@ -42,13 +42,13 @@ describe("ToolApprovalPrompt", () => {
       { originWorker: W, causeSeq: 1 },
     );
 
-    const prompt = await screen.findByRole("alert", { name: "Tool Approval" });
+    const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt).toHaveTextContent("read_file");
     expect(prompt).toHaveTextContent("/home/u/a.txt");
     await user.click(screen.getByRole("button", { name: "Allow Once" }));
 
     expect((await result).success).toBe(true);
-    expect(screen.queryByRole("alert", { name: "Tool Approval" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Tool Approval" })).toBeNull();
   });
 
   it("calls onResolved when a focused button answers, whether or not a row remains", async () => {
@@ -69,7 +69,7 @@ describe("ToolApprovalPrompt", () => {
     await user.keyboard("{Enter}");
     expect((await second).success).toBe(false);
     expect(onResolved).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("alert", { name: "Tool Approval" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Tool Approval" })).toBeNull();
   });
 
   it("does not call onResolved for an answer that did not come from a focused button", async () => {
@@ -80,6 +80,31 @@ describe("ToolApprovalPrompt", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Deny" }));
 
     expect(onResolved).not.toHaveBeenCalled();
+  });
+
+  it("announces each request once, as its own alert, and keeps the list itself silent", async () => {
+    const user = userEvent.setup();
+    render(<ToolApprovalPrompt workerId={W} />);
+    const prov = { originWorker: W, causeSeq: 1 };
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, prov);
+    const first = await screen.findByRole("alert");
+    expect(first).toHaveTextContent("Approval Needed: read_file");
+    expect(screen.getByRole("group", { name: "Tool Approval" })).not.toHaveAttribute(
+      "role",
+      "alert",
+    );
+
+    void executeTool("read_file", { path: "/home/u/b.txt" }, prov);
+    await vi.waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    // The first request's announcement is the same node, so it is not announced again.
+    expect(screen.getAllByRole("alert")[0]).toBe(first);
+
+    await user.click(screen.getAllByRole("button", { name: "Deny" })[0] as HTMLElement);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Tool Approval" })).toBeNull();
   });
 
   it("denies the call on Deny", async () => {
@@ -108,10 +133,10 @@ describe("ToolApprovalPrompt", () => {
     expect((await first).success).toBe(true);
 
     expect((await executeTool("read_file", { path: "/home/u/a.txt" }, prov)).success).toBe(true);
-    expect(screen.queryByRole("alert", { name: "Tool Approval" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Tool Approval" })).toBeNull();
 
     void executeTool("read_file", { path: "/home/u/b.txt" }, prov);
-    expect(await screen.findByRole("alert", { name: "Tool Approval" })).toHaveTextContent(
+    expect(await screen.findByRole("group", { name: "Tool Approval" })).toHaveTextContent(
       "/home/u/b.txt",
     );
   });
@@ -125,7 +150,7 @@ describe("ToolApprovalPrompt", () => {
       { originWorker: W, causeSeq: 1 },
     );
 
-    const prompt = await screen.findByRole("alert", { name: "Tool Approval" });
+    const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt).toHaveTextContent("6 Bytes");
     expect(screen.queryByRole("button", { name: "Allow For Session" })).toBeNull();
     expect(screen.getByRole("button", { name: "Allow Once" })).toBeDefined();
@@ -137,7 +162,7 @@ describe("ToolApprovalPrompt", () => {
 
     void executeTool("run_command", { workerId: W, command }, { originWorker: W, causeSeq: 1 });
 
-    const prompt = await screen.findByRole("alert", { name: "Tool Approval" });
+    const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt).toHaveTextContent('echo "a"\\nrm -rf ~\\u202E');
     expect(prompt.textContent).not.toContain("\u202E");
     expect(prompt.textContent).not.toContain("\n");
@@ -157,7 +182,7 @@ describe("ToolApprovalPrompt", () => {
     ]);
     try {
       render(<ToolApprovalPrompt workerId={W} />);
-      const prompt = screen.getByRole("alert", { name: "Tool Approval" });
+      const prompt = screen.getByRole("group", { name: "Tool Approval" });
       expect(prompt).toHaveTextContent("A\\u202Eb");
       expect(prompt.textContent).not.toContain("\u202E");
     } finally {
@@ -171,7 +196,7 @@ describe("ToolApprovalPrompt", () => {
 
     void executeTool("run_command", { workerId: W, command }, { originWorker: W, causeSeq: 1 });
 
-    const prompt = await screen.findByRole("alert", { name: "Tool Approval" });
+    const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt).toHaveTextContent("a\\u{E0041}\\uFE0F\\u2028\\u00ADb");
     for (const raw of ["\u{E0041}", "️", " ", "­"]) {
       expect(prompt.textContent).not.toContain(raw);
@@ -185,8 +210,12 @@ describe("ToolApprovalPrompt", () => {
     void executeTool("run_command", { workerId: W, command: "echo done\nrm -rf ~" }, prov);
     void executeTool("run_command", { workerId: W, command: "echo done\\nrm -rf ~" }, prov);
 
-    await vi.waitFor(() => expect(screen.getAllByRole("group")).toHaveLength(2));
-    const [real, literal] = screen.getAllByRole("group").map((row) => row.textContent);
+    await vi.waitFor(() =>
+      expect(screen.getAllByRole("group", { name: /^Approve / })).toHaveLength(2),
+    );
+    const [real, literal] = screen
+      .getAllByRole("group", { name: /^Approve / })
+      .map((row) => row.textContent);
     expect(real).toContain("echo done\\nrm -rf ~");
     expect(literal).toContain("echo done\\\\nrm -rf ~");
     expect(real).not.toEqual(literal);
@@ -200,7 +229,7 @@ describe("ToolApprovalPrompt", () => {
       { path: "/home/u/a.txt", maxLines: 7 },
       { originWorker: W, causeSeq: 1 },
     );
-    const prompt = await screen.findByRole("alert", { name: "Tool Approval" });
+    const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt).toHaveTextContent("Path/home/u/a.txt");
     expect(prompt).toHaveTextContent("Max Lines7");
   });
@@ -210,7 +239,7 @@ describe("ToolApprovalPrompt", () => {
 
     void executeTool("spawn_worker", { name: "builder" }, { originWorker: W, causeSeq: 1 });
 
-    expect(await screen.findByRole("alert", { name: "Tool Approval" })).toHaveTextContent(
+    expect(await screen.findByRole("group", { name: "Tool Approval" })).toHaveTextContent(
       "Namebuilder",
     );
   });
@@ -226,7 +255,7 @@ describe("ToolApprovalPrompt", () => {
       { originWorker: W, causeSeq: 1 },
     );
 
-    const prompt = await screen.findByRole("alert", { name: "Tool Approval" });
+    const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt.textContent).not.toContain("END");
     expect(prompt).toHaveTextContent("… 1500 More Characters");
     const allow = screen.getByRole("button", { name: "Allow Once" });
@@ -255,7 +284,7 @@ describe("ToolApprovalPrompt", () => {
       { originWorker: W, causeSeq: 1 },
     );
 
-    const prompt = await screen.findByRole("alert", { name: "Tool Approval" });
+    const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt).toHaveTextContent("x\\u202Ey");
     expect(prompt).toHaveTextContent("… 1499 More Characters");
   });
@@ -270,7 +299,7 @@ describe("ToolApprovalPrompt", () => {
       { originWorker: W, causeSeq: 1 },
     );
 
-    const prompt = await screen.findByRole("alert", { name: "Tool Approval" });
+    const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt.textContent).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
     expect(prompt).toHaveTextContent("… 601 More Characters");
   });
@@ -281,7 +310,7 @@ describe("ToolApprovalPrompt", () => {
 
     void executeTool("run_command", { workerId: W, command }, { originWorker: W, causeSeq: 1 });
 
-    const prompt = await screen.findByRole("alert", { name: "Tool Approval" });
+    const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt.textContent).toContain(command);
     expect(screen.queryByRole("button", { name: "Show All" })).toBeNull();
     expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
@@ -300,7 +329,7 @@ describe("ToolApprovalPrompt", () => {
     ]);
     try {
       render(<ToolApprovalPrompt workerId={W} />);
-      const el = screen.getByRole("alert", { name: "Tool Approval" });
+      const el = screen.getByRole("group", { name: "Tool Approval" });
       expect(el).toHaveTextContent('Options{"a":{"c":3,"d":4},"b":2}');
       expect(el).toHaveTextContent("Zetaz");
       expect(el).toHaveTextContent("List[3,1]");
@@ -315,7 +344,7 @@ describe("ToolApprovalPrompt", () => {
 
     void executeTool("spawn_worker", { name: "n".repeat(2000) }, { originWorker: W, causeSeq: 1 });
 
-    await screen.findByRole("alert", { name: "Tool Approval" });
+    await screen.findByRole("group", { name: "Tool Approval" });
     const session = screen.getByRole("button", { name: "Allow For Session" });
     expect(session).toBeDisabled();
     expect(session).toHaveAccessibleDescription(/Show All/);
@@ -331,7 +360,7 @@ describe("ToolApprovalPrompt", () => {
 
     void executeTool("write_file", { path, content: "hi" }, { originWorker: W, causeSeq: 1 });
 
-    const prompt = await screen.findByRole("alert", { name: "Tool Approval" });
+    const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt.textContent).toContain(path);
     expect(screen.queryByRole("button", { name: "Show All" })).toBeNull();
     expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
@@ -343,6 +372,6 @@ describe("ToolApprovalPrompt", () => {
     void executeTool("read_file", { path: "/home/u/a.txt" }, { originWorker: OTHER, causeSeq: 1 });
     await vi.waitFor(() => expect(getPendingToolApprovals()).toHaveLength(1));
 
-    expect(screen.queryByRole("alert", { name: "Tool Approval" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Tool Approval" })).toBeNull();
   });
 });
