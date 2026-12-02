@@ -83,11 +83,12 @@ export default defineConfig({
         // suite gained an import is reused without a scan: the import is
         // found mid-run, Vite re-bundles and reloads the page, and the
         // reloaded suites fail on React hooks ("Cannot read properties of
-        // null (reading 'useRef')"). `force` rescans and re-bundles on every
-        // run instead. If a run still prints "Vite unexpectedly reloaded a
-        // test", the scanner missed an import (one it cannot follow
-        // statically); neither Vitest nor Vite has a switch that fails the
-        // run on that reload, so read the warning.
+        // null (reading 'useRef')"). `force` (marked experimental in Vite
+        // 8.4.1's types) rescans and re-bundles on every run instead; re-check
+        // it when Vite is bumped. If a run still prints "Vite unexpectedly
+        // reloaded a test", the scanner missed an import (one it cannot
+        // follow statically); neither Vitest nor Vite has a switch that fails
+        // the run on that reload, so read the warning.
         optimizeDeps: { force: true },
         test: {
           name: "browser",
