@@ -46,6 +46,9 @@ const ARGS_SCROLLER =
  */
 const ARMING_DELAY_MS = 500;
 
+/** The keys that scroll the argument scroller toward its end, which the reason line points at. */
+const SCROLL_DOWN_KEYS: ReadonlySet<string> = new Set(["End", "PageDown", "ArrowDown"]);
+
 /**
  * Whether the shown call has been on screen for `ARMING_DELAY_MS`. False at
  * mount, and the row is keyed by the call, so every new call starts unarmed.
@@ -159,15 +162,49 @@ function ApprovalRow({
   useEffect(() => {
     if (takeFocus) (scroller.current ?? heading.current)?.focus();
   }, [takeFocus]);
-  // Answering removes this row, so focus inside it would drop to <body>; the prompt hands it on.
-  // Where focus is decides, not the button: a mouse click focuses the button
-  // in Chromium but leaves focus on <body> in WebKit. Focus outside the row
-  // (the message box, another panel) stays where it is.
+  // In a pane so short that the band's clip is shorter than the scroller,
+  // the engines' own focus and key scrolling leave the scroller's last row
+  // under the band's edge (WebKit's End even scrolls the band past it), so
+  // the keys the reason line points at could never release the hold. Once
+  // the scroller is at its own end, this scrolls the band just far enough to
+  // show that row, and says whether it had to.
+  const revealEnd = (): boolean => {
+    const el = scroller.current;
+    const band = row.current?.parentElement;
+    const target = end.current;
+    if (el == null || band == null || target === null) return false;
+    if (el.scrollTop + el.clientHeight < el.scrollHeight - 1) return false;
+    const below = target.getBoundingClientRect().bottom - band.getBoundingClientRect().bottom;
+    if (below <= 0) return false;
+    band.scrollTop += Math.ceil(below);
+    return true;
+  };
+  // Runs `revealEnd` once a key's own scroll of the scroller has stopped
+  // (Chromium scrolls smoothly over several frames): the first frame whose
+  // scroll position matches the frame before, within about a second.
+  const revealWhenSettled = (): void => {
+    let last = Number.NaN;
+    let frames = 0;
+    const check = (): void => {
+      const top = scroller.current?.scrollTop;
+      if (top === undefined) return;
+      if (top === last) revealEnd();
+      else if (++frames < 60) {
+        last = top;
+        requestAnimationFrame(check);
+      }
+    };
+    requestAnimationFrame(check);
+  };
   // Whether the pointer press under way began while the call was unarmed.
   // The engines dispatch pointerdown to a disabled button, but the click at
   // pointerup goes to the button as it is then, so a slow press aimed at what
   // was there before the call appeared would answer it once armed.
   const pressedUnarmed = useRef(false);
+  // Answering removes this row, so focus inside it would drop to <body>; the prompt hands it on.
+  // Where focus is decides, not the button: a mouse click focuses the button
+  // in Chromium but leaves focus on <body> in WebKit. Focus outside the row
+  // (the message box, another panel) stays where it is.
   const answer = (choice: ApprovalChoice, event: React.MouseEvent): void => {
     // A pointer click (detail > 0) whose press began unarmed answers nothing; a key press is detail 0.
     if (event.detail > 0 && pressedUnarmed.current) return;
@@ -203,6 +240,13 @@ function ApprovalRow({
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1); WebKit (WKWebView, WebKitGTK) does not focus scroll containers natively.
           tabIndex={0}
           className={ARGS_SCROLLER}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget || !SCROLL_DOWN_KEYS.has(event.key)) return;
+            // At its own end the key could only scroll the band, past the row in WebKit: show the row instead.
+            if (revealEnd()) event.preventDefault();
+            // Otherwise the key scrolls the scroller first; look again once it has.
+            else revealWhenSettled();
+          }}
         >
           <ApprovalArgList review={review} />
           {/* The scroll hold's sentinel: one pixel over the list's last pixel row, so it adds nothing to the scroll range. */}

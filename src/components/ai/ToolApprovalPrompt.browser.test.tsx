@@ -279,6 +279,38 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     await expect.element(allowOnce).toBeEnabled();
   });
 
+  for (const height of [60, 90]) {
+    it(`releases a one-row call in a ${height} px pane when its scroller, reached with Tab and at its own end, gets End`, async () => {
+      mount(height);
+
+      void executeTool("read_file", { path: "/home/u/.ssh/id_ed25519" }, PROV);
+      const { args } = await prompt("read_file");
+      deny.element().focus();
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      expect(document.activeElement).toBe(args);
+
+      await userEvent.keyboard("{End}");
+
+      await expect.element(allowOnce).toBeEnabled();
+    });
+
+    it(`releases the heredoc in a ${height} px pane when End in its focused scroller reaches the end`, async () => {
+      mount(height);
+
+      void executeTool("run_command", { workerId: W, command: HEREDOC }, PROV);
+      const { args } = await prompt("run_command");
+      deny.element().focus();
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      expect(document.activeElement).toBe(args);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await expect.element(allowOnce).toBeDisabled();
+
+      await userEvent.keyboard("{End}");
+
+      await expect.element(allowOnce).toBeEnabled();
+    });
+  }
+
   it("never enables Allow Once with the arguments' end below the window when the window cuts the pane", async () => {
     // The window cuts the pane's last 130 px: the reason line, mounting, lifts
     // the arguments into view; a release must not drop them out again.
