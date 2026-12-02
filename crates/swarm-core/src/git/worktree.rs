@@ -644,13 +644,17 @@ mod tests {
         );
     }
 
-    /// Whether `git worktree list` still registers `worktree`.
-    fn is_registered(repo: &TempRepo, worktree: &Path) -> bool {
-        let listing = repo.git(&["worktree", "list", "--porcelain"]);
-        let wanted = format!("worktree {}", worktree.display());
-        String::from_utf8_lossy(&listing.stdout)
-            .lines()
-            .any(|line| line == wanted)
+    /// Whether git still registers the worktree whose admin entry is
+    /// `.git/worktrees/<name>` (the worktree directory's base name). The
+    /// entry is checked instead of `git worktree list`'s paths, which Git
+    /// for Windows prints with forward slashes and macOS git as the
+    /// realpath (`/private/var/...`), so no `Path` would ever match them.
+    fn is_registered(repo: &TempRepo, name: &str) -> bool {
+        repo.root()
+            .join(".git")
+            .join("worktrees")
+            .join(name)
+            .exists()
     }
 
     /// A checkout that outlives its budget (a smudge filter that never
@@ -678,7 +682,7 @@ mod tests {
         );
         assert!(!worktree.exists(), "the half checkout is gone");
         assert!(
-            !is_registered(&repo, &worktree),
+            !is_registered(&repo, "w-timeout"),
             "no worktree entry is left"
         );
 
@@ -707,6 +711,7 @@ mod tests {
         )
         .unwrap();
         std::fs::remove_file(worktree.join("README.md")).unwrap();
+        assert!(is_registered(&repo, "w-killed"));
 
         let failures = clean_up_killed_add(
             repo.root(),
@@ -720,7 +725,7 @@ mod tests {
         );
         assert_eq!(failures, Vec::<String>::new());
         assert!(!worktree.exists());
-        assert!(!is_registered(&repo, &worktree));
+        assert!(!is_registered(&repo, "w-killed"));
         assert!(crate::git::repo::rev_parse(repo.root(), "refs/heads/swarm/killed-test").is_err());
     }
 
