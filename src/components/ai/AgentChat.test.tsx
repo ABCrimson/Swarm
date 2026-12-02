@@ -670,6 +670,35 @@ describe("AgentChat — Trojan Source", () => {
     expect(log.textContent).not.toContain("\u202E");
   });
 
+  it("holds back a streaming thinking block's emoji cut after its joiner, and shows it escaped once the block is final", () => {
+    render(<Harness />);
+
+    fire("agent_turn_delta", {
+      turnId: "t1",
+      blockIndex: 0,
+      kind: "thinking",
+      text: "plan \u{1F468}\u200D",
+    });
+    const streaming = screen.getByText((_, el) =>
+      Boolean(el?.matches("[aria-busy='true']") && el.textContent?.includes("plan")),
+    );
+    expect(streaming.textContent).toBe("Assistant (thinking): plan ");
+
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "thinking", text: "\u{1F4BB}" });
+    expect(streaming.textContent).toBe("Assistant (thinking): plan \u{1F468}\u200D\u{1F4BB}");
+
+    fire("agent_block", {
+      turnId: "t1",
+      blockIndex: 0,
+      kind: "thinking",
+      content: { thinking: "plan \u{1F468}\u200D" },
+    });
+    const log = screen.getByRole("log");
+    expect(log.querySelector("[aria-busy='true']")).toBeNull();
+    expect(log).toHaveTextContent("Assistant (thinking): plan \u{1F468}\\u200D");
+    expect(log.textContent).not.toContain("\u200D");
+  });
+
   it("spells the invisible characters of the assistant's prose and code", () => {
     render(<Harness />);
 

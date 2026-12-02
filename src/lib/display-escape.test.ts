@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { escapeForDisplay, escapeInvisibleInCode, escapePathForDisplay } from "#lib/display-escape";
+import {
+  escapeForDisplay,
+  escapeInvisibleInCode,
+  escapePathForDisplay,
+  settledStreamText,
+} from "#lib/display-escape";
 
 describe("escapeForDisplay", () => {
   it("leaves ordinary text, including non-ASCII letters, alone", () => {
@@ -269,7 +274,13 @@ describe("sequences every escaper keeps raw", () => {
     "a subdivision flag's tag sequence":
       "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
     "a Persian ZWNJ": "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645",
+    "a Persian plural's ZWNJ": "\u06A9\u062A\u0627\u0628\u200C\u0647\u0627",
+    "an Urdu ZWNJ": "\u0627\u0646\u0679\u0631\u200C\u0646\u06CC\u0679",
+    "a Syriac ZWJ": "\u0710\u200D\u0712",
     "a Devanagari conjunct ZWJ after the virama": "\u0915\u094D\u200D\u0937",
+    "a Bengali ya-phalaa ZWJ after ra": "\u09B0\u200D\u09CD\u09AF",
+    "a Sinhala ZWJ before rakaransaya": "\u0DC1\u0DCA\u200D\u0DBB\u0DD3",
+    "a Malayalam ZWNJ inside a word": "\u0D28\u0D4D\u200C\u0D2E",
   };
 
   for (const [name, text] of Object.entries(kept)) {
@@ -297,6 +308,70 @@ describe("sequences every escaper keeps raw", () => {
       expect(escaper("\u{1F468}\u200D")).toBe("\u{1F468}\\u200D");
       expect(escaper("x\uFE0F")).toBe("x\\uFE0F");
     }
+  });
+
+  it("still escapes a joiner beside a character of a joining script that is no letter or mark, or between two such scripts", () => {
+    for (const escaper of escapers) {
+      // The Arabic Letter Mark (itself a bidi control, so escaped too) and an Arabic-Indic digit.
+      expect(escaper("\u0628\u200D\u061C")).toBe("\u0628\\u200D\\u061C");
+      expect(escaper("\u0628\u200C\u0661")).toBe("\u0628\\u200C\u0661");
+      expect(escaper("\u0660\u200D\u0660")).toBe("\u0660\\u200D\u0660");
+      // A prepended format character (the Arabic number sign) and an end of ayah.
+      expect(escaper("\u0628\u200D\u0600")).toBe("\u0628\\u200D\\u0600");
+      expect(escaper("\u0628\u200C\u06DD")).toBe("\u0628\\u200C\\u06DD");
+      // A Devanagari danda (punctuation) and a joiner at either end of a word.
+      expect(escaper("\u0915\u200D\u0964")).toBe("\u0915\\u200D\u0964");
+      expect(escaper("\u200C\u0915")).toBe("\\u200C\u0915");
+      // Devanagari then Bengali, Arabic then Syriac.
+      expect(escaper("\u0915\u200C\u0995")).toBe("\u0915\\u200C\u0995");
+      expect(escaper("\u0628\u200D\u0710")).toBe("\u0628\\u200D\u0710");
+    }
+  });
+
+  it("keeps a joiner after a mark an Arabic word shares through its script extensions", () => {
+    // Beh, shadda (Script=Inherited, Script_Extensions includes Arabic), ZWJ, beh.
+    for (const escaper of escapers)
+      expect(escaper("\u0628\u0651\u200D\u0628")).toBe("\u0628\u0651\u200D\u0628");
+  });
+
+  it("leaves streamed text whose last cluster holds no joiner, selector or tag it would escape as it is", () => {
+    for (const text of [
+      "",
+      "plain",
+      "I \u2764\uFE0F",
+      "I ❤\uFE0F it",
+      "\u{1F468}\u200D\u{1F4BB} At Work",
+      "at work \u{1F468}\u200D\u{1F4BB}",
+      "\u0645\u06CC\u200C\u062E",
+    ]) {
+      expect(settledStreamText(text)).toBe(text);
+    }
+  });
+
+  it("drops a last cluster a later chunk may complete into an emoji or a joined word", () => {
+    expect(settledStreamText("hi \u{1F468}\u200D")).toBe("hi ");
+    expect(settledStreamText("a \u{1F3F3}\uFE0F\u200D")).toBe("a ");
+    expect(settledStreamText("می\u200C")).toBe("م");
+    expect(settledStreamText(`${"x".repeat(100)}\u{1F3F4}\u{E0067}\u{E0062}`)).toBe(
+      "x".repeat(100),
+    );
+    expect(settledStreamText("ok x\uFE0F")).toBe("ok ");
+  });
+
+  it("holds back no more than the end of one cluster longer than any emoji", () => {
+    const text = `ok x${"\u{E0067}".repeat(100)}`;
+    const settled = settledStreamText(text);
+    expect(text.startsWith(settled)).toBe(true);
+    expect(settled.startsWith("ok x")).toBe(true);
+    expect(text.length - settled.length).toBeLessThanOrEqual(64);
+  });
+
+  it("never cuts a held cluster between the halves of a surrogate pair", () => {
+    const text = `ok x${"\u{E0067}".repeat(100)}\u200D`;
+    const settled = settledStreamText(text);
+    expect(text.startsWith(settled)).toBe(true);
+    expect(settled).not.toMatch(/[\uD800-\uDBFF]$/);
+    expect(text.length - settled.length).toBeLessThanOrEqual(65);
   });
 
   it("still escapes a soft hyphen", () => {

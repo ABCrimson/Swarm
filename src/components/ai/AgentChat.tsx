@@ -4,7 +4,7 @@ import { Button } from "#components/ui/Button";
 import { Pill, type PillTone } from "#components/ui/Pill";
 import type { PermissionDecision } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
-import { escapeForDisplay, escapeInvisibleInCode } from "#lib/display-escape";
+import { escapeForDisplay, escapeInvisibleInCode, settledStreamText } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
@@ -398,7 +398,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
             block.kind === "thinking" ? (
               <div key={key} className={THINKING_BLOCK} aria-busy="true">
                 <span className="sr-only">Assistant (thinking): </span>
-                {escapeInvisibleInCode(block.text)}
+                {escapeInvisibleInCode(settledStreamText(block.text))}
               </div>
             ) : (
               <div key={key} className={STREAM_WRAP}>

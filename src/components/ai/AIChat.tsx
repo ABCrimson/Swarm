@@ -2,7 +2,7 @@ import { useAtomValue } from "jotai";
 import { useRef, useState } from "react";
 import { Button } from "#components/ui/Button";
 import { cancelChatTurn, clearChat, sendChatMessage } from "#lib/ai-chat";
-import { escapeForDisplay, escapeInvisibleInCode } from "#lib/display-escape";
+import { escapeForDisplay, escapeInvisibleInCode, settledStreamText } from "#lib/display-escape";
 import { CLAUDE_MODELS } from "#lib/models";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
@@ -163,7 +163,7 @@ function LiveBubble({ live }: { readonly live: LiveTurn }): React.ReactElement {
     <div className={ASSISTANT_BUBBLE} aria-busy="true">
       <span className="sr-only">Assistant: </span>
       {live.phase === "queued" && <div className={META}>Waiting For A Free Stream Slot…</div>}
-      {live.thinking && <Thinking text={live.thinking} open={!live.text} />}
+      {live.thinking && <Thinking text={settledStreamText(live.thinking)} open={!live.text} />}
       {live.text && <AIMessageStream content={live.text} isStreaming />}
       <ToolCalls calls={live.toolCalls} />
       {live.phase !== "queued" && idle && <div className={META}>Thinking…</div>}

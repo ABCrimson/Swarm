@@ -49,15 +49,71 @@ const KEEPABLE = /\u200C|\u200D|\uFE0F|[\u{E0020}-\u{E007F}]/gu;
 /** A grapheme cluster that is wholly one RGI emoji (a ZWJ sequence, a keycap, a tag flag, an emoji presentation sequence). */
 const RGI_EMOJI = /^\p{RGI_Emoji}$/v;
 
-/** A code point of a script that writes ZWNJ and ZWJ inside words (Persian and Urdu ZWNJ, Indic conjunct and half-form ZWJ). */
-const JOINING_SCRIPT =
-  /^[\p{sc=Arabic}\p{sc=Syriac}\p{sc=Devanagari}\p{sc=Bengali}\p{sc=Gurmukhi}\p{sc=Gujarati}\p{sc=Oriya}\p{sc=Tamil}\p{sc=Telugu}\p{sc=Kannada}\p{sc=Malayalam}\p{sc=Sinhala}]$/v;
+/** The scripts that write ZWNJ and ZWJ inside words (Persian and Urdu ZWNJ, Indic conjunct and half-form ZWJ). */
+const JOINING_SCRIPTS = [
+  "Arabic",
+  "Syriac",
+  "Devanagari",
+  "Bengali",
+  "Gurmukhi",
+  "Gujarati",
+  "Oriya",
+  "Tamil",
+  "Telugu",
+  "Kannada",
+  "Malayalam",
+  "Sinhala",
+] as const;
 
-/** A nonspacing mark those scripts use (their own, or a shared one such as an Arabic harakat), after which a ZWJ is also kept. */
-const JOINING_SCRIPT_MARK =
-  /^[\p{Mn}&&[\p{scx=Arabic}\p{scx=Syriac}\p{scx=Devanagari}\p{scx=Bengali}\p{scx=Gurmukhi}\p{scx=Gujarati}\p{scx=Oriya}\p{scx=Tamil}\p{scx=Telugu}\p{scx=Kannada}\p{scx=Malayalam}\p{scx=Sinhala}]]$/v;
+/**
+ * Two word characters of one joining script: one alternative per script,
+ * each two letters or marks whose Script_Extensions holds that script.
+ * Script_Extensions contains a character's own Script, and also lists the
+ * scripts a shared mark serves, so an Arabic harakat (Script=Inherited)
+ * counts for Arabic. Digits, punctuation and format characters such as the
+ * Arabic Letter Mark never match. One alternation keeps a joiner to one
+ * regex test.
+ */
+const JOINED_PAIR = new RegExp(
+  `^(?:${JOINING_SCRIPTS.map((script) => String.raw`[[\p{L}\p{M}]&&\p{scx=${script}}]{2}`).join("|")})$`,
+  "v",
+);
+
+/** Whether `before` and `after` are word characters of one joining script, as the two sides of a joiner inside a word are. */
+function joinsOneWord(before: string, after: string): boolean {
+  return JOINED_PAIR.test(before + after);
+}
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** How many code units at the end of streamed text `settledStreamText` looks at: longer than any RGI emoji sequence. */
+const STREAM_TAIL = 64;
+
+/**
+ * Streamed text without its last grapheme cluster when that cluster holds a
+ * joiner, emoji variation selector or tag character that `keptInvisibles`
+ * would not keep yet: the next chunk may complete it into an emoji or a word
+ * whose invisibles stay raw, and escaping it now would flash an escape the
+ * next chunk takes back. A complete emoji at the end is not held, and of a
+ * cluster longer than `STREAM_TAIL` (no real text has one) only its last
+ * `STREAM_TAIL` code units are. A view escapes this prefix while the stream
+ * runs and the whole text once it ends, so nothing is ever shown raw.
+ */
+export function settledStreamText(text: string): string {
+  const cut = Math.max(0, text.length - STREAM_TAIL);
+  // Start on a code point, never between the halves of a surrogate pair.
+  const low = text.charCodeAt(cut);
+  const tailStart = cut > 0 && low >= 0xdc00 && low <= 0xdfff ? cut - 1 : cut;
+  const tail = text.slice(tailStart);
+  let last: Intl.SegmentData | undefined;
+  for (const segment of GRAPHEMES.segment(tail)) last = segment;
+  if (last === undefined) return text;
+  const kept = keptInvisibles(tail);
+  for (const { index } of last.segment.matchAll(KEEPABLE)) {
+    if (!kept.has(last.index + index)) return text.slice(0, tailStart + last.index);
+  }
+  return text;
+}
 
 /** The code point that ends just before code unit `end`, or `""` at the start. */
 function codePointBefore(value: string, end: number): string {
@@ -78,11 +134,13 @@ function codePointFrom(value: string, start: number): string {
  * text says, which every escaper keeps raw: (1) a zero-width joiner, emoji
  * variation selector (U+FE0F) or tag character inside a grapheme cluster that
  * is wholly one RGI emoji (a ZWJ family, a keycap, a subdivision flag, a heart with U+FE0F);
- * (2) a ZWNJ or ZWJ whose neighbours on both sides are code points of Arabic,
- * Syriac or an Indic script, and a ZWJ after a nonspacing mark of those
- * scripts. Nothing else: a bidi control is never kept, and since a control
- * ends a grapheme cluster, no emoji cluster contains one. Text with no joiner,
- * variation selector or tag character costs one regex scan.
+ * (2) a ZWNJ or ZWJ whose neighbours on both sides are letters or marks of
+ * one script among Arabic, Syriac and the Indic scripts (`joinsOneWord`; a
+ * mark shared through Script_Extensions, such as an Arabic harakat, counts
+ * for each script it extends to). Nothing else: a bidi control is never
+ * kept, and since a control ends a grapheme cluster, no emoji cluster
+ * contains one. Text with no joiner, variation selector or tag character
+ * costs one regex scan.
  */
 function keptInvisibles(value: string): ReadonlySet<number> {
   const kept = new Set<number>();
@@ -92,14 +150,12 @@ function keptInvisibles(value: string): ReadonlySet<number> {
   let cluster: Intl.SegmentData | undefined;
   let clusterIsEmoji = false;
   for (const { 0: char, index: at } of candidates) {
-    if (char === "\u200C" || char === "\u200D") {
-      const before = codePointBefore(value, at);
-      const joinsBefore =
-        JOINING_SCRIPT.test(before) || (char === "\u200D" && JOINING_SCRIPT_MARK.test(before));
-      if (joinsBefore && JOINING_SCRIPT.test(codePointFrom(value, at + 1))) {
-        kept.add(at);
-        continue;
-      }
+    if (
+      (char === "\u200C" || char === "\u200D") &&
+      joinsOneWord(codePointBefore(value, at), codePointFrom(value, at + 1))
+    ) {
+      kept.add(at);
+      continue;
     }
     if (cluster === undefined || at >= cluster.index + cluster.segment.length) {
       cluster = segments.containing(at);
