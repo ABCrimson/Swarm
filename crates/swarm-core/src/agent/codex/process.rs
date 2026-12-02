@@ -270,7 +270,14 @@ pub(super) fn reap(mut child: std::process::Child) -> Option<std::process::ExitS
 
 /// Why a probe subprocess produced no output.
 pub(super) enum ProbeFailure {
+    /// The CLI could not be started (or the blocking task running the
+    /// probe panicked).
     Spawn(std::io::Error),
+    /// The CLI started, but a thread to drain its output could not, so the
+    /// child was killed and reaped unread.
+    Reader(std::io::Error),
+    /// The CLI did not exit, or its output pipes did not close, in time
+    /// (or the blocking task running the probe was cancelled).
     TimedOut,
 }
 
@@ -310,7 +317,7 @@ pub(super) async fn run_cli(
 /// The blocking body of [`run_cli`]: starts `command`, drains its output on
 /// two threads (a full pipe would stall the child) and polls the child until
 /// `limit`. A drain thread that cannot start kills the probe's tree, reaps
-/// the child and fails the probe as [`ProbeFailure::Spawn`]; a drain that
+/// the child and fails the probe as [`ProbeFailure::Reader`]; a drain that
 /// did start is left to end when its pipe closes, which a descendant
 /// outside the tree can delay. At the deadline it kills the tree and reaps
 /// the child; the drain threads are not joined, since a descendant outside
@@ -353,7 +360,7 @@ fn probe_blocking(
                     |error| tracing::warn!(%error, "codex adapter: reaping a probe failed"),
                 )
                 .ok();
-            return Err(ProbeFailure::Spawn(error));
+            return Err(ProbeFailure::Reader(error));
         }
     };
     let deadline = Instant::now() + limit;

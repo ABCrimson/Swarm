@@ -388,6 +388,15 @@ impl AgentAdapter for CodexAdapter {
                     detail: Some(detail),
                 });
             }
+            Err(ProbeFailure::Reader(error)) => {
+                return Ok(ProbeReport {
+                    available: false,
+                    version: None,
+                    detail: Some(format!(
+                        "Codex CLI Probe Could Not Read Its Output: {error}"
+                    )),
+                });
+            }
             Err(ProbeFailure::TimedOut) => {
                 return Ok(ProbeReport {
                     available: false,
@@ -412,6 +421,13 @@ impl AgentAdapter for CodexAdapter {
                 version,
                 detail: Some(format!(
                     "Sign-In State Unknown: `codex login status` Could Not Be Started: {error}"
+                )),
+            },
+            Err(ProbeFailure::Reader(error)) => ProbeReport {
+                available: true,
+                version,
+                detail: Some(format!(
+                    "Sign-In State Unknown: `codex login status` Probe Could Not Read Its Output: {error}"
                 )),
             },
             Err(ProbeFailure::TimedOut) => ProbeReport {
