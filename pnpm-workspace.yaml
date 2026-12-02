@@ -25,14 +25,13 @@ strictPeerDependencies: true
 # resolves, and keeps those for versions it still resolves (pnpm 12.24.0, #18444).
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
-  - "@anthropic-ai/sdk@1.16.0"
   - "knip@6.50.0"
   - "globster@1.0.0"
   - "node@28.0.0-nightly20261202ccf9d2d2f9"
-  - "react@19.3.0-canary-f732f2ad-20261201"
-  - "react-dom@19.3.0-canary-f732f2ad-20261201"
-  - "react-is@19.3.0-canary-f732f2ad-20261201"
-  - "scheduler@0.28.0-canary-f732f2ad-20261201"
+  - "react@19.3.0-canary-7d301100-20261202"
+  - "react-dom@19.3.0-canary-7d301100-20261202"
+  - "react-is@19.3.0-canary-7d301100-20261202"
+  - "scheduler@0.28.0-canary-7d301100-20261202"
   - "typescript@7.1.0-dev.20261202.1"
   - "@typescript/typescript-darwin-arm64@7.1.0-dev.20261202.1"
   - "@typescript/typescript-darwin-x64@7.1.0-dev.20261202.1"
@@ -64,9 +63,9 @@ overrides:
 # oxc-transform-react 0.158.0 is installed, and the full gate including both
 # check:compiler runs is green on it. Drop this once plugin-react widens the range.
 # @crimson_dev/use-resize-observer 1.0.1 peers react ">=19.3.0", and semver orders the
-# React canary 19.3.0-canary-f732f2ad-20261201 (published 2026-12-01, after 19.3.1 on 2026-10-14)
+# React canary 19.3.0-canary-7d301100-20261202 (published 2026-12-02, after 19.3.1 on 2026-10-14)
 # below 19.3.0 because it is a prerelease. Drop this when react leaves the canary pin.
 peerDependencyRules:
   allowedVersions:
     "@vitejs/plugin-react>oxc-transform-react": 0.158.0
-    "@crimson_dev/use-resize-observer>react": 19.3.0-canary-f732f2ad-20261201
+    "@crimson_dev/use-resize-observer>react": 19.3.0-canary-7d301100-20261202

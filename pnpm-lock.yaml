@@ -194,7 +194,7 @@ importers:
         version: 1.16.0(zod@4.6.7)
       '@crimson_dev/use-resize-observer':
         specifier: 1.0.1
-        version: 1.0.1(react@19.3.0-canary-f732f2ad-20261201)
+        version: 1.0.1(react@19.3.0-canary-7d301100-20261202)
       '@fontsource-variable/dm-sans':
         specifier: 5.3.0
         version: 5.3.0
@@ -227,7 +227,7 @@ importers:
         version: 6.1.0-beta.340
       '@xyflow/react':
         specifier: 13.0.3
-        version: 13.0.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.14)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)(use-sync-external-store@1.7.0(react@19.3.0-canary-f732f2ad-20261201))
+        version: 13.0.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.14)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)(use-sync-external-store@1.7.0(react@19.3.0-canary-7d301100-20261202))
       elkjs:
         specifier: 0.12.2
         version: 0.12.2
@@ -236,28 +236,28 @@ importers:
         version: 11.2.14
       jotai:
         specifier: 3.1.0
-        version: 3.1.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
+        version: 3.1.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
       modern-cmdk:
         specifier: 1.7.2
-        version: 1.7.2(radix-ui@1.8.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201))(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
+        version: 1.7.2(radix-ui@1.8.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202))(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
       radix-ui:
         specifier: 1.8.2-rc.1791984254107
-        version: 1.8.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
+        version: 1.8.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
       react:
-        specifier: 19.3.0-canary-f732f2ad-20261201
-        version: 19.3.0-canary-f732f2ad-20261201
+        specifier: 19.3.0-canary-7d301100-20261202
+        version: 19.3.0-canary-7d301100-20261202
       react-dom:
-        specifier: 19.3.0-canary-f732f2ad-20261201
-        version: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+        specifier: 19.3.0-canary-7d301100-20261202
+        version: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
       react-is:
-        specifier: 19.3.0-canary-f732f2ad-20261201
-        version: 19.3.0-canary-f732f2ad-20261201
+        specifier: 19.3.0-canary-7d301100-20261202
+        version: 19.3.0-canary-7d301100-20261202
       recharts:
         specifier: 3.11.3
-        version: 3.11.3(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react-is@19.3.0-canary-f732f2ad-20261201)(react@19.3.0-canary-f732f2ad-20261201)(redux@5.0.1)
+        version: 3.11.3(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react-is@19.3.0-canary-7d301100-20261202)(react@19.3.0-canary-7d301100-20261202)(redux@5.0.1)
       sonner:
         specifier: 2.0.8
-        version: 2.0.8(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
+        version: 2.0.8(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
       tailwindcss:
         specifier: 0.0.0-insiders.Xd87e332
         version: 0.0.0-insiders.Xd87e332
@@ -269,7 +269,7 @@ importers:
         version: 4.6.7
       zustand:
         specifier: 5.1.0
-        version: 5.1.0(@types/react@19.3.3)(immer@11.2.14)(react@19.3.0-canary-f732f2ad-20261201)(use-sync-external-store@1.7.0(react@19.3.0-canary-f732f2ad-20261201))
+        version: 5.1.0(@types/react@19.3.3)(immer@11.2.14)(react@19.3.0-canary-7d301100-20261202)(use-sync-external-store@1.7.0(react@19.3.0-canary-7d301100-20261202))
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.9
@@ -294,7 +294,7 @@ importers:
         version: 8.0.0(@testing-library/dom@10.4.2)(vitest@5.2.0-beta.1)
       '@testing-library/react':
         specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
       '@testing-library/user-event':
         specifier: 14.6.14
         version: 14.6.14(@testing-library/dom@10.4.2)
@@ -2803,16 +2803,16 @@ packages:
     peerDependencies:
       react: ^17.0.0 || ^18.0.0 || ^19.0.0 || ^0.0.0-experimental
 
-  react-dom@19.3.0-canary-f732f2ad-20261201:
-    resolution: {integrity: sha512-MTrN0YUsc0IUwcJYnsc5S5jrRwFUrkl/+sVyDQtS8bGeMyMWEfEmUQkwydlJcUaEuDIqzUosX3z/ja46QTk5gw==}
+  react-dom@19.3.0-canary-7d301100-20261202:
+    resolution: {integrity: sha512-lxVMwsxXVr495HRN1a/uz/lUUmjFa5SSs2/xa/OvmVfME5pO63LIe2YaBzjt7oLShHZ7+vPVYsn79dRb4J4HqQ==}
     peerDependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
 
   react-is@17.0.2:
     resolution: {integrity: sha512-w2GsyukL62IJnlaff/nRegPQR94C/XXamvMWmSHRJ4y7Ts/4ocGRmTHvOs8PSE6pB3dWOrD/nueuU5sduBsQ4w==}
 
-  react-is@19.3.0-canary-f732f2ad-20261201:
-    resolution: {integrity: sha512-7OiqNsqP331tgf+/8PAOEoCj19ZQIMAnvFfERUbUZsfS1iAAlIb4h0DuwFYMKOKZd12Dz7kPS3lpT9kxnvFLmQ==}
+  react-is@19.3.0-canary-7d301100-20261202:
+    resolution: {integrity: sha512-6smyPnoa93uaGO8k8FMjjZhTnfMADKAzOjWfuESyvstdkI21xuKdASuvC5U6k49w8hrudsL3JMY1Vnm4KjfFPw==}
 
   react-redux@9.3.0:
     resolution: {integrity: sha512-KQopgqFo/p/fgmAs5qz6p5RWaNAzq40WAu7fJIXnQpYxFPbJYtsJPWvGeF2rOBaY/kEuV77AVsX8TsQzKm+A/g==}
@@ -2856,8 +2856,8 @@ packages:
       '@types/react':
         optional: true
 
-  react@19.3.0-canary-f732f2ad-20261201:
-    resolution: {integrity: sha512-/po9QN680aAUy4JcPu/MoE1wtGyxQ5oFdULrriibkrxSeacc53iw7YU1bme6wCA1d4YD8iuZm2mdJoUEqwVsww==}
+  react@19.3.0-canary-7d301100-20261202:
+    resolution: {integrity: sha512-2ypy4X2pe2aWN0xL7nX1+2Gbp+rHDT+VPtwX/tFFBrArh2xmXDH8B5ifjBNm2exXal5AeywID6l5Si8Yd05z3Q==}
     engines: {node: '>=0.10.0'}
 
   recharts@3.11.3:
@@ -2916,8 +2916,8 @@ packages:
     resolution: {integrity: sha512-xAg7SOnEhrm5zI3puOOKyy1OMcMlIJZYNJY7xLBwSze0UjhPLnWfj2GF2EpT0jmzaJKIWKHLsaSSajf35bcYnA==}
     engines: {node: '>=v12.22.7'}
 
-  scheduler@0.28.0-canary-f732f2ad-20261201:
-    resolution: {integrity: sha512-/GlRnV4iAcBbCdnij+T4jA/S1Y6jVVcO7N5LuCxv5+dZW4N5vSR/C4VqSAYnzUBFQ0RK7mMnTA9q+ubUvDzg7A==}
+  scheduler@0.28.0-canary-7d301100-20261202:
+    resolution: {integrity: sha512-uP2PoneE9IVzXGHzrgw3qYZtEcAYGyw9cmoSdAVaAZwFezFQFWoXWpyWqf1P9iUqDCyvCm7W9NtdlCRKK6XvGw==}
 
   sirv@3.0.2:
     resolution: {integrity: sha512-2wcC/oGxHis/BoHkkPwldgiPSYcpZK3JU28WoMVv55yHJgcZ8rlXvuG9iZggz+sU1d4bRgIGASwyWqjxu3FM0g==}
@@ -3329,9 +3329,9 @@ snapshots:
 
   '@blazediff/core@1.10.0': {}
 
-  '@crimson_dev/use-resize-observer@1.0.1(react@19.3.0-canary-f732f2ad-20261201)':
+  '@crimson_dev/use-resize-observer@1.0.1(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
 
   '@emnapi/core@1.11.2':
     dependencies:
@@ -3373,11 +3373,11 @@ snapshots:
       '@floating-ui/core': 1.8.0
       '@floating-ui/utils': 0.2.12
 
-  '@floating-ui/react-dom@2.1.9(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@floating-ui/react-dom@2.1.9(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@floating-ui/dom': 1.8.0
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
 
   '@floating-ui/utils@0.2.12': {}
 
@@ -3618,757 +3618,757 @@ snapshots:
     dependencies:
       '@radix-ui/env-check': 0.0.2-rc.1791984254107
 
-  '@radix-ui/react-accessible-icon@1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-accessible-icon@1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-visually-hidden': 1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-visually-hidden': 1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-accordion@1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
-    dependencies:
-      '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-collapsible': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
-    optionalDependencies:
-      '@types/react': 19.3.3
-      '@types/react-dom': 19.3.0(@types/react@19.3.3)
-
-  '@radix-ui/react-alert-dialog@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-accordion@1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-dialog': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-collapsible': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-arrow@1.1.17(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-alert-dialog@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/primitive': 1.2.1-rc.1791984254107
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-dialog': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-aspect-ratio@1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-arrow@1.1.17(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-avatar@1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-aspect-ratio@1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
+    dependencies:
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
+    optionalDependencies:
+      '@types/react': 19.3.3
+      '@types/react-dom': 19.3.0(@types/react@19.3.3)
+
+  '@radix-ui/react-avatar@1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/env-check': 0.0.2-rc.1791984254107
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-is-hydrated': 0.1.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-is-hydrated': 0.1.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-checkbox@1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-checkbox@1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-size': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-size': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-collapsible@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-collapsible@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-collection@1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-collection@1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-compose-refs@1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-compose-refs@1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-context-menu@2.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-context-menu@2.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/env-check': 0.0.2-rc.1791984254107
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-menu': 2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-menu': 2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-context@1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-context@1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-dialog@1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-dialog@1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/env-check': 0.0.2-rc.1791984254107
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-focus-guards': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
-      react-remove-scroll: 2.7.2(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-focus-guards': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
+      react-remove-scroll: 2.7.2(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-direction@1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-direction@1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-dismissable-layer@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-dismissable-layer@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-effect-event': 0.0.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-effect-event': 0.0.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-dropdown-menu@2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-dropdown-menu@2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-menu': 2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-menu': 2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-focus-guards@1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-focus-guards@1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-focus-scope@1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-focus-scope@1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-form@0.3.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-form@0.3.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-label': 2.1.17(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-label': 2.1.17(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-hover-card@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-hover-card@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-popper': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-popper': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-id@1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-id@1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-label@2.1.17(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-label@2.1.17(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
-    optionalDependencies:
-      '@types/react': 19.3.3
-      '@types/react-dom': 19.3.0(@types/react@19.3.3)
-
-  '@radix-ui/react-menu@2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
-    dependencies:
-      '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-focus-guards': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-popper': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
-      react-remove-scroll: 2.7.2(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-menubar@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-menu@2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-menu': 2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-focus-guards': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-popper': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
+      react-remove-scroll: 2.7.2(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-navigation-menu@1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-menubar@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-previous': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-visually-hidden': 1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-menu': 2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-one-time-password-field@0.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-navigation-menu@1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
+    dependencies:
+      '@radix-ui/primitive': 1.2.1-rc.1791984254107
+      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-previous': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-visually-hidden': 1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
+    optionalDependencies:
+      '@types/react': 19.3.3
+      '@types/react-dom': 19.3.0(@types/react@19.3.3)
+
+  '@radix-ui/react-one-time-password-field@0.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/number': 1.1.3
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-effect-event': 0.0.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-is-hydrated': 0.1.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-effect-event': 0.0.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-is-hydrated': 0.1.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-password-toggle-field@0.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-password-toggle-field@0.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/env-check': 0.0.2-rc.1791984254107
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-effect-event': 0.0.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-is-hydrated': 0.1.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-effect-event': 0.0.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-is-hydrated': 0.1.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-popover@1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-popover@1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-focus-guards': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-popper': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
-      react-remove-scroll: 2.7.2(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-focus-guards': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-popper': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
+      react-remove-scroll: 2.7.2(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-popper@1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-popper@1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@floating-ui/react-dom': 2.1.9(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-arrow': 1.1.17(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-rect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-size': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
+      '@floating-ui/react-dom': 2.1.9(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-arrow': 1.1.17(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-rect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-size': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
       '@radix-ui/rect': 1.1.3
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-portal@1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-portal@1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-presence@1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-presence@1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-primitive@2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-primitive@2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-progress@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-progress@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-radio-group@1.5.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
-    dependencies:
-      '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-size': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
-    optionalDependencies:
-      '@types/react': 19.3.3
-      '@types/react-dom': 19.3.0(@types/react@19.3.3)
-
-  '@radix-ui/react-roving-focus@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-radio-group@1.5.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-is-hydrated': 0.1.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-size': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-scroll-area@1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-roving-focus@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
+    dependencies:
+      '@radix-ui/primitive': 1.2.1-rc.1791984254107
+      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-is-hydrated': 0.1.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
+    optionalDependencies:
+      '@types/react': 19.3.3
+      '@types/react-dom': 19.3.0(@types/react@19.3.3)
+
+  '@radix-ui/react-scroll-area@1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/env-check': 0.0.2-rc.1791984254107
       '@radix-ui/number': 1.1.3
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-select@2.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-select@2.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/number': 1.1.3
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-focus-guards': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-popper': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-visually-hidden': 1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
-      react-remove-scroll: 2.7.2(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-focus-guards': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-popper': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-visually-hidden': 1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
+      react-remove-scroll: 2.7.2(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-separator@1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-separator@1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-slider@1.6.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-slider@1.6.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/number': 1.1.3
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-size': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-size': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-slot@1.5.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-slot@1.5.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-switch@1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-switch@1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-size': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-size': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-tabs@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-tabs@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-toast@1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-toast@1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-visually-hidden': 1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-visually-hidden': 1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-toggle-group@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-toggle-group@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-toggle': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-toggle': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-toggle@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-toggle@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-toolbar@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-toolbar@1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-separator': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-toggle-group': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-separator': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-toggle-group': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-tooltip@1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-tooltip@1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-popper': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-visually-hidden': 1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-id': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-popper': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-visually-hidden': 1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  '@radix-ui/react-use-callback-ref@1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-use-callback-ref@1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-use-controllable-state@1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-use-controllable-state@1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/env-check': 0.0.2-rc.1791984254107
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-use-effect-event': 0.0.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
+      '@radix-ui/react-use-effect-event': 0.0.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-use-effect-event@0.0.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-use-effect-event@0.0.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-use-escape-keydown@1.1.7-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-use-escape-keydown@1.1.7-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
+      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-use-is-hydrated@0.1.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-use-is-hydrated@0.1.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-use-layout-effect@1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-use-layout-effect@1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-use-previous@1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-use-previous@1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-use-rect@1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-use-rect@1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@radix-ui/rect': 1.1.3
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-use-size@1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-use-size@1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@radix-ui/react-visually-hidden@1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@radix-ui/react-visually-hidden@1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
   '@radix-ui/rect@1.1.3': {}
 
-  '@reduxjs/toolkit@2.12.0(react-redux@9.3.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)(redux@5.0.1))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@reduxjs/toolkit@2.12.0(react-redux@9.3.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)(redux@5.0.1))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@standard-schema/spec': 1.1.0
       '@standard-schema/utils': 0.3.0
@@ -4377,8 +4377,8 @@ snapshots:
       redux-thunk: 3.1.0(redux@5.0.1)
       reselect: 5.2.0
     optionalDependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-redux: 9.3.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)(redux@5.0.1)
+      react: 19.3.0-canary-7d301100-20261202
+      react-redux: 9.3.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)(redux@5.0.1)
 
   '@rolldown/binding-android-arm-eabi@1.3.4':
     optional: true
@@ -4592,12 +4592,12 @@ snapshots:
     optionalDependencies:
       vitest: 5.2.0-beta.1(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/coverage-v8@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
 
-  '@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)':
+  '@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@testing-library/dom': 10.4.2
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
@@ -4796,14 +4796,14 @@ snapshots:
 
   '@xterm/xterm@6.1.0-beta.340': {}
 
-  '@xyflow/react@13.0.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.14)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)(use-sync-external-store@1.7.0(react@19.3.0-canary-f732f2ad-20261201))':
+  '@xyflow/react@13.0.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(immer@11.2.14)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)(use-sync-external-store@1.7.0(react@19.3.0-canary-7d301100-20261202))':
     dependencies:
       '@xyflow/system': 1.0.1
       classcat: 5.0.5
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-compiler-runtime: 1.0.0(react@19.3.0-canary-f732f2ad-20261201)
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
-      zustand: 5.1.0(@types/react@19.3.3)(immer@11.2.14)(react@19.3.0-canary-f732f2ad-20261201)(use-sync-external-store@1.7.0(react@19.3.0-canary-f732f2ad-20261201))
+      react: 19.3.0-canary-7d301100-20261202
+      react-compiler-runtime: 1.0.0(react@19.3.0-canary-7d301100-20261202)
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
+      zustand: 5.1.0(@types/react@19.3.3)(immer@11.2.14)(react@19.3.0-canary-7d301100-20261202)(use-sync-external-store@1.7.0(react@19.3.0-canary-7d301100-20261202))
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
@@ -5074,10 +5074,10 @@ snapshots:
 
   jiti@2.7.0: {}
 
-  jotai@3.1.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201):
+  jotai@3.1.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202):
     optionalDependencies:
       '@types/react': 19.3.3
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
 
   js-tokens@10.0.0: {}
 
@@ -5198,13 +5198,13 @@ snapshots:
 
   min-indent@1.0.1: {}
 
-  modern-cmdk@1.7.2(radix-ui@1.8.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201))(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201):
+  modern-cmdk@1.7.2(radix-ui@1.8.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202))(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202):
     dependencies:
       idb-keyval: 6.3.0
-      radix-ui: 1.8.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
+      radix-ui: 1.8.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
 
   mrmime@2.0.1: {}
 
@@ -5340,134 +5340,134 @@ snapshots:
 
   punycode@2.3.1: {}
 
-  radix-ui@1.8.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201):
+  radix-ui@1.8.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202):
     dependencies:
       '@radix-ui/primitive': 1.2.1-rc.1791984254107
-      '@radix-ui/react-accessible-icon': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-accordion': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-alert-dialog': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-arrow': 1.1.17(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-aspect-ratio': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-avatar': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-checkbox': 1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-collapsible': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-context-menu': 2.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-dialog': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-dropdown-menu': 2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-focus-guards': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-form': 0.3.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-hover-card': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-label': 2.1.17(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-menu': 2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-menubar': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-navigation-menu': 1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-one-time-password-field': 0.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-password-toggle-field': 0.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-popover': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-popper': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-progress': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-radio-group': 1.5.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-scroll-area': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-select': 2.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-separator': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-slider': 1.6.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-switch': 1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-tabs': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-toast': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-toggle': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-toggle-group': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-toolbar': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-tooltip': 1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-effect-event': 0.0.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-escape-keydown': 1.1.7-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-is-hydrated': 0.1.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-use-size': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      '@radix-ui/react-visually-hidden': 1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201)
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      '@radix-ui/react-accessible-icon': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-accordion': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-alert-dialog': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-arrow': 1.1.17(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-aspect-ratio': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-avatar': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-checkbox': 1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-collapsible': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-collection': 1.2.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-compose-refs': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-context-menu': 2.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-dialog': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-direction': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-dismissable-layer': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-dropdown-menu': 2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-focus-guards': 1.2.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-focus-scope': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-form': 0.3.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-hover-card': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-label': 2.1.17(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-menu': 2.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-menubar': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-navigation-menu': 1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-one-time-password-field': 0.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-password-toggle-field': 0.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-popover': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-popper': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-portal': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-presence': 1.1.11(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-primitive': 2.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-progress': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-radio-group': 1.5.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-roving-focus': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-scroll-area': 1.4.1-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-select': 2.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-separator': 1.2.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-slider': 1.6.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-slot': 1.5.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-switch': 1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-tabs': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-toast': 1.3.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-toggle': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-toggle-group': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-toolbar': 1.2.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-tooltip': 1.4.2-rc.1791984254107(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-callback-ref': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-controllable-state': 1.3.1-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-effect-event': 0.0.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-escape-keydown': 1.1.7-rc.1791984254107(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-is-hydrated': 0.1.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-use-size': 1.1.5(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      '@radix-ui/react-visually-hidden': 1.2.13(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       '@types/react-dom': 19.3.0(@types/react@19.3.3)
 
-  react-compiler-runtime@1.0.0(react@19.3.0-canary-f732f2ad-20261201):
+  react-compiler-runtime@1.0.0(react@19.3.0-canary-7d301100-20261202):
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
 
-  react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201):
+  react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202):
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
-      scheduler: 0.28.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
+      scheduler: 0.28.0-canary-7d301100-20261202
 
   react-is@17.0.2: {}
 
-  react-is@19.3.0-canary-f732f2ad-20261201: {}
+  react-is@19.3.0-canary-7d301100-20261202: {}
 
-  react-redux@9.3.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)(redux@5.0.1):
+  react-redux@9.3.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)(redux@5.0.1):
     dependencies:
       '@types/use-sync-external-store': 0.0.6
-      react: 19.3.0-canary-f732f2ad-20261201
-      use-sync-external-store: 1.7.0(react@19.3.0-canary-f732f2ad-20261201)
+      react: 19.3.0-canary-7d301100-20261202
+      use-sync-external-store: 1.7.0(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
       redux: 5.0.1
 
-  react-remove-scroll-bar@2.3.8(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201):
+  react-remove-scroll-bar@2.3.8(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202):
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-style-singleton: 2.2.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
+      react: 19.3.0-canary-7d301100-20261202
+      react-style-singleton: 2.2.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
       tslib: 2.8.1
     optionalDependencies:
       '@types/react': 19.3.3
 
-  react-remove-scroll@2.7.2(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201):
+  react-remove-scroll@2.7.2(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202):
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-remove-scroll-bar: 2.3.8(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      react-style-singleton: 2.2.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
+      react: 19.3.0-canary-7d301100-20261202
+      react-remove-scroll-bar: 2.3.8(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      react-style-singleton: 2.2.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
       tslib: 2.8.1
-      use-callback-ref: 1.3.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
-      use-sidecar: 1.1.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)
+      use-callback-ref: 1.3.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
+      use-sidecar: 1.1.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
 
-  react-style-singleton@2.2.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201):
+  react-style-singleton@2.2.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202):
     dependencies:
       get-nonce: 1.0.1
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
       tslib: 2.8.1
     optionalDependencies:
       '@types/react': 19.3.3
 
-  react@19.3.0-canary-f732f2ad-20261201: {}
+  react@19.3.0-canary-7d301100-20261202: {}
 
-  recharts@3.11.3(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react-is@19.3.0-canary-f732f2ad-20261201)(react@19.3.0-canary-f732f2ad-20261201)(redux@5.0.1):
+  recharts@3.11.3(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react-is@19.3.0-canary-7d301100-20261202)(react@19.3.0-canary-7d301100-20261202)(redux@5.0.1):
     dependencies:
-      '@reduxjs/toolkit': 2.12.0(react-redux@9.3.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)(redux@5.0.1))(react@19.3.0-canary-f732f2ad-20261201)
+      '@reduxjs/toolkit': 2.12.0(react-redux@9.3.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)(redux@5.0.1))(react@19.3.0-canary-7d301100-20261202)
       decimal.js-light: 2.5.1
       es-toolkit: 1.52.0
       eventemitter3: 5.0.4
       immer: 11.2.14
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
-      react-is: 19.3.0-canary-f732f2ad-20261201
-      react-redux: 9.3.0(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201)(redux@5.0.1)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
+      react-is: 19.3.0-canary-7d301100-20261202
+      react-redux: 9.3.0(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202)(redux@5.0.1)
       reselect: 5.2.0
       tiny-invariant: 1.3.3
-      use-sync-external-store: 1.7.0(react@19.3.0-canary-f732f2ad-20261201)
+      use-sync-external-store: 1.7.0(react@19.3.0-canary-7d301100-20261202)
       victory-vendor: 38.1.1
     optionalDependencies:
       '@types/react': 19.3.3
@@ -5526,7 +5526,7 @@ snapshots:
     dependencies:
       xmlchars: 2.2.0
 
-  scheduler@0.28.0-canary-f732f2ad-20261201: {}
+  scheduler@0.28.0-canary-7d301100-20261202: {}
 
   sirv@3.0.2:
     dependencies:
@@ -5536,10 +5536,10 @@ snapshots:
 
   smol-toml@1.9.1: {}
 
-  sonner@2.0.8(@types/react@19.3.3)(react-dom@19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201))(react@19.3.0-canary-f732f2ad-20261201):
+  sonner@2.0.8(@types/react@19.3.3)(react-dom@19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202))(react@19.3.0-canary-7d301100-20261202):
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
-      react-dom: 19.3.0-canary-f732f2ad-20261201(react@19.3.0-canary-f732f2ad-20261201)
+      react: 19.3.0-canary-7d301100-20261202
+      react-dom: 19.3.0-canary-7d301100-20261202(react@19.3.0-canary-7d301100-20261202)
     optionalDependencies:
       '@types/react': 19.3.3
 
@@ -5637,24 +5637,24 @@ snapshots:
 
   undici@8.12.3: {}
 
-  use-callback-ref@1.3.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201):
+  use-callback-ref@1.3.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202):
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
       tslib: 2.8.1
     optionalDependencies:
       '@types/react': 19.3.3
 
-  use-sidecar@1.1.3(@types/react@19.3.3)(react@19.3.0-canary-f732f2ad-20261201):
+  use-sidecar@1.1.3(@types/react@19.3.3)(react@19.3.0-canary-7d301100-20261202):
     dependencies:
       detect-node-es: 1.1.0
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
       tslib: 2.8.1
     optionalDependencies:
       '@types/react': 19.3.3
 
-  use-sync-external-store@1.7.0(react@19.3.0-canary-f732f2ad-20261201):
+  use-sync-external-store@1.7.0(react@19.3.0-canary-7d301100-20261202):
     dependencies:
-      react: 19.3.0-canary-f732f2ad-20261201
+      react: 19.3.0-canary-7d301100-20261202
 
   victory-vendor@38.1.1:
     dependencies:
@@ -5767,9 +5767,9 @@ snapshots:
 
   zod@4.6.7: {}
 
-  zustand@5.1.0(@types/react@19.3.3)(immer@11.2.14)(react@19.3.0-canary-f732f2ad-20261201)(use-sync-external-store@1.7.0(react@19.3.0-canary-f732f2ad-20261201)):
+  zustand@5.1.0(@types/react@19.3.3)(immer@11.2.14)(react@19.3.0-canary-7d301100-20261202)(use-sync-external-store@1.7.0(react@19.3.0-canary-7d301100-20261202)):
     optionalDependencies:
       '@types/react': 19.3.3
       immer: 11.2.14
-      react: 19.3.0-canary-f732f2ad-20261201
-      use-sync-external-store: 1.7.0(react@19.3.0-canary-f732f2ad-20261201)
+      react: 19.3.0-canary-7d301100-20261202
+      use-sync-external-store: 1.7.0(react@19.3.0-canary-7d301100-20261202)
