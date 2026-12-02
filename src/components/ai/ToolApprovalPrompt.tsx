@@ -309,19 +309,20 @@ function ApprovalRow({
  * from model strings). A long value is cut with a count of what is hidden;
  * commands and file paths never are. Only the arguments scroll: the
  * heading, the reason line and the buttons never shrink. Every shown call
- * is unarmed for its first `ARMING_DELAY_MS`: all three buttons are
- * disabled, so a double click or a key repeat cannot answer the next call
- * as it takes the previous one's place. Once armed, Allow Once and Allow For
- * Session stay off until each cut value has been expanded once and the
- * arguments' end, with no value cut, has been on screen (scrolled to, or
- * fitting without scrolling), again after Show All grows them; Deny is live
- * once the call is armed. An answer hands focus on unless focus is on
- * something outside the row: while another call waits, the next call's row
- * focuses its arguments (its heading when it has none) when it mounts, never
- * a button, and with no call left `onResolved` runs before the row is gone.
- * Shows the calls made by
- * `workerId`'s turn (and any whose worker is unknown). The tool loop stays
- * paused until each call is answered. The prompt is a named group; every
+ * is unarmed for its first `ARMING_DELAY_MS` on screen (see `useArmed`): all
+ * three buttons are disabled, so a double click or a key repeat cannot
+ * answer the next call as it takes the previous one's place, and a pointer
+ * press that began then answers nothing when it ends. Once armed, Allow
+ * Once and Allow For Session stay off until each cut value has been
+ * expanded once and the arguments' end, with no value cut, has been on
+ * screen (scrolled to, or fitting without scrolling), again after Show All
+ * grows them; Deny is live once the call is armed. An answer hands focus on
+ * unless focus is on something outside the row: while another call waits,
+ * the next call's row focuses its arguments (its heading when it has none)
+ * when it mounts, never a button, and with no call left `onResolved` runs
+ * before the row is gone. Shows the calls made by `workerId`'s turn (and
+ * any whose worker is unknown). The tool loop stays paused until each call
+ * is answered. The prompt is a named group; every
  * waiting call has its own alert that mounts with it, so each call is
  * announced once on arrival and never again when it becomes the one shown.
  * Renders nothing when no call is waiting.
