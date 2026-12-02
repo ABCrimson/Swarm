@@ -39,7 +39,7 @@
 
 ### Boot
 
-`index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`. WebView2 (Chromium) has `Temporal`, so it never fetches the polyfill chunk; WKWebView and WebKitGTK load `temporal-polyfill` before the first app module evaluates.
+`index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`. WebView2 144 or newer has `Temporal` and never fetches the polyfill chunk; an older WebView2 (the floor is 136), WKWebView and WebKitGTK load `temporal-polyfill` before the first app module evaluates.
 
 ### Long Lists
 
@@ -179,7 +179,7 @@ build: {
 }
 ```
 
-`esnext` is safe because WebView2 is Chromium and WKWebView/WebKitGTK are current WebKit; the one engine gap, Temporal, is polyfilled at boot (`src/boot.ts`). The code also calls iterator helpers, `Error.isError` and `RegExp.escape` unguarded, so the WebKit floor is Safari 18.4: `bundle.macOS.minimumSystemVersion` is `15.4`, the oldest macOS that guarantees it. The Chromium floor is 136 (`RegExp.escape`): `bundle.windows.minimumWebview2Version` makes the Windows installer try to update an older WebView2, but it skips the update without an EdgeUpdate registry path and continues after a failed one, so Windows has no hard floor (`vite.config.ts` states the reasoning).
+`esnext` is safe because WebView2 is Chromium and WKWebView/WebKitGTK are current WebKit; the one engine gap, Temporal, is polyfilled at boot (`src/boot.ts`). The code also calls iterator helpers, `Error.isError` and `RegExp.escape` unguarded, so the WebKit floor is Safari 18.4: `bundle.macOS.minimumSystemVersion` is `15.4`, the oldest macOS that guarantees it. The Chromium floor is 136 (`RegExp.escape`): `bundle.windows.minimumWebview2Version` makes both Windows installers update an older WebView2. The NSIS installer skips the update without an EdgeUpdate registry path, and when an update fails it asks Abort, Retry or Ignore; only Ignore installs over the old runtime, so the NSIS path has no hard floor. The MSI runs the update as a checked custom action, so a failed update fails the MSI install (`vite.config.ts` states the reasoning).
 
 Minification is Vite's default (Oxc). `pnpm build` writes `dist/` for the desktop bundle; `pnpm build:web` writes `dist-web/` for `swarmd --serve-ui`.
 
