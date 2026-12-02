@@ -27,7 +27,7 @@ const tauri = vi.hoisted(() => ({
   openWorkerDirectory: vi.fn(async (_workerId: string) => {}),
   isTauri: vi.fn(() => true),
 }));
-vi.mock(import("#lib/tauri"), () => tauri as never);
+vi.mock(import("#lib/tauri"), () => tauri);
 const {
   pauseWorker: mockPauseWorker,
   resumeWorker: mockResumeWorker,

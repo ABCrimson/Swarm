@@ -13,13 +13,13 @@ import {
 } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
-vi.mock("#components/graph/WorkerGraph", () => ({
+vi.mock(import("#components/graph/WorkerGraph"), () => ({
   WorkerGraph: () => <p>Graph View</p>,
 }));
-vi.mock("#components/graph/WorkerDetail", () => ({
+vi.mock(import("#components/graph/WorkerDetail"), () => ({
   WorkerDetail: ({ worker }: { worker: Worker }) => <p>Detail Of {worker.name}</p>,
 }));
-vi.mock("#components/ai/WorkerAIPanel", async () => {
+vi.mock(import("#components/ai/WorkerAIPanel"), async () => {
   const { useState } = await import("react");
   return {
     WorkerAIPanel: () => {
@@ -30,9 +30,9 @@ vi.mock("#components/ai/WorkerAIPanel", async () => {
     },
   };
 });
-vi.mock("#components/ship/ShipPanel", () => ({ ShipPanel: () => <p>Ship View</p> }));
-vi.mock("#components/graph/CausalityPanel", () => ({ CausalityPanel: () => null }));
-vi.mock("#components/worker/SpawnWorkerDialog", () => ({
+vi.mock(import("#components/ship/ShipPanel"), () => ({ ShipPanel: () => <p>Ship View</p> }));
+vi.mock(import("#components/graph/CausalityPanel"), () => ({ CausalityPanel: () => <></> }));
+vi.mock(import("#components/worker/SpawnWorkerDialog"), () => ({
   SpawnWorkerDialog: () => <p>Spawn Dialog Open</p>,
 }));
 

@@ -11,8 +11,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkerAIPanel } from "#components/ai/WorkerAIPanel";
 import { injectInstruction } from "#lib/ai-chat";
 
-vi.mock("#components/worker/WorkerTerminal", () => ({ WorkerTerminal: () => null }));
-vi.mock("#components/layout/SplitPane", () => ({
+vi.mock(import("#components/worker/WorkerTerminal"), () => ({ WorkerTerminal: () => <></> }));
+vi.mock(import("#components/layout/SplitPane"), () => ({
   SplitPane: ({ primary, secondary }: { primary: React.ReactNode; secondary: React.ReactNode }) => (
     <>
       {primary}

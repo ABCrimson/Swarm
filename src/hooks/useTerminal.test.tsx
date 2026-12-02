@@ -56,11 +56,11 @@ vi.mock("@xterm/addon-webgl", () => ({
   },
 }));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
-vi.mock("#lib/tauri", () => ({
+vi.mock(import("#lib/tauri"), () => ({
   workerInput: vi.fn().mockResolvedValue(undefined),
   resizeWorker: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("#lib/event-bus", () => ({
+vi.mock(import("#lib/event-bus"), () => ({
   onEvent: (type: string, handler: (e: DomainEvent) => void) => {
     const set = bus.handlers.get(type) ?? new Set();
     bus.handlers.set(type, set);

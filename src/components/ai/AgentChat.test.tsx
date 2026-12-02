@@ -12,16 +12,17 @@ import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import type { Capabilities, ProviderId } from "#lib/agent-events";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import type { LooseHandler } from "#test/mock-types";
 
-type Handler = (e: { seq: number; payload: unknown }) => void;
+type Handler = LooseHandler<{ seq: number; payload: unknown }>;
 
 const registered = new Map<string, Handler>();
 
-vi.mock("#lib/event-bus", () => ({
-  onEvent: (type: string, handler: Handler) => {
+vi.mock(import("#lib/event-bus"), () => ({
+  onEvent: vi.fn((type: string, handler: Handler) => {
     registered.set(type, handler);
     return () => registered.delete(type);
-  },
+  }),
 }));
 
 vi.mock(import("#lib/tauri"), async (importOriginal) => ({

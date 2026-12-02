@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LooseHandler } from "#test/mock-types";
 
-const listeners = new Map<string, (payload: unknown) => void>();
+const listeners = new Map<string, LooseHandler<unknown>>();
 const invokeMock = vi.fn();
 
-vi.mock("#lib/tauri", () => ({
-  listen: vi.fn(async (event: string, handler: (payload: unknown) => void) => {
+vi.mock(import("#lib/tauri"), () => ({
+  listen: vi.fn(async (event: string, handler: LooseHandler<unknown>) => {
     listeners.set(event, handler);
     return () => listeners.delete(event);
   }),

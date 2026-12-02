@@ -19,14 +19,14 @@ function FakePage({ title }: { readonly title: string }): React.ReactElement {
   );
 }
 
-vi.mock("#pages/Dashboard", () => ({ Dashboard: () => <FakePage title="Dashboard" /> }));
-vi.mock("#pages/Workers", () => ({ Workers: () => <FakePage title="Workers" /> }));
-vi.mock("#pages/Sessions", () => ({ Sessions: () => <FakePage title="Sessions" /> }));
-vi.mock("#pages/Metrics", () => ({ Metrics: () => <FakePage title="Metrics" /> }));
-vi.mock("#pages/Logs", () => ({ Logs: () => <FakePage title="Logs" /> }));
-vi.mock("#pages/Tools", () => ({ Tools: () => <FakePage title="Tools" /> }));
-vi.mock("#pages/Workspace", () => ({ Workspace: () => <FakePage title="Workspace" /> }));
-vi.mock("#pages/Settings", () => ({
+vi.mock(import("#pages/Dashboard"), () => ({ Dashboard: () => <FakePage title="Dashboard" /> }));
+vi.mock(import("#pages/Workers"), () => ({ Workers: () => <FakePage title="Workers" /> }));
+vi.mock(import("#pages/Sessions"), () => ({ Sessions: () => <FakePage title="Sessions" /> }));
+vi.mock(import("#pages/Metrics"), () => ({ Metrics: () => <FakePage title="Metrics" /> }));
+vi.mock(import("#pages/Logs"), () => ({ Logs: () => <FakePage title="Logs" /> }));
+vi.mock(import("#pages/Tools"), () => ({ Tools: () => <FakePage title="Tools" /> }));
+vi.mock(import("#pages/Workspace"), () => ({ Workspace: () => <FakePage title="Workspace" /> }));
+vi.mock(import("#pages/Settings"), () => ({
   Settings: () => {
     throw new Error("Settings Exploded");
   },

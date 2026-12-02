@@ -21,8 +21,8 @@ const readConfigMock = vi.fn();
 /** `true` makes the active transport report no capabilities (the swarmd `--serve-ui` page). */
 const web = vi.hoisted(() => ({ on: false }));
 
-vi.mock("#lib/tauri", () => ({
-  DESKTOP_ONLY_REASON: "Available In The Desktop App Only",
+vi.mock(import("#lib/tauri"), () => ({
+  DESKTOP_ONLY_REASON: "Available In The Desktop App Only" as const,
   hasCapability: () => !web.on,
   spawnWorker: (...args: unknown[]) => spawnWorkerMock(...args),
   sessionAddWorker: (...args: unknown[]) => sessionAddWorkerMock(...args),

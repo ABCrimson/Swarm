@@ -1,7 +1,8 @@
 import { createStore } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("#lib/tauri", () => ({ isTauri: () => true }));
+vi.mock(import("#lib/tauri"), () => ({ isTauri: () => true }));
+// String form: the fake is a partial LazyStore, which the typed overload rejects.
 vi.mock("#lib/lazy-store", () => ({
   settingsStore: { entries: vi.fn(async () => []), set: vi.fn(async () => {}) },
 }));

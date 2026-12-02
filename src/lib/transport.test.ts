@@ -97,7 +97,7 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
 });
 
-vi.mock("#lib/event-bus", () => ({
+vi.mock(import("#lib/event-bus"), () => ({
   getLastSeq: () => mockLastSeq,
 }));
 let mockLastSeq = 0;

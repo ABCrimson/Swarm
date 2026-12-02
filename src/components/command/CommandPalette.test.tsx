@@ -18,10 +18,10 @@ import { frecencyAtom } from "#store/frecency";
 import { commandPaletteOpenAtom, currentPageAtom, graphViewAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
-vi.mock("#lib/worker-spawn", () => ({ spawnWorkerFromSpec: vi.fn() }));
+vi.mock(import("#lib/worker-spawn"), () => ({ spawnWorkerFromSpec: vi.fn() }));
 /** `true` makes the active transport report no capabilities (the `build:web` page). */
 const web = vi.hoisted(() => ({ on: false }));
-vi.mock("#lib/tauri", async (importOriginal) => ({
+vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   ...(await importOriginal<typeof import("#lib/tauri")>()),
   killWorker: vi.fn(),
   hasCapability: () => !web.on,

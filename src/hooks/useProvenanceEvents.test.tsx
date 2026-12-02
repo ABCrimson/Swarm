@@ -12,12 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useProvenanceEvents } from "#hooks/useProvenanceEvents";
 import type { DomainEvent } from "#lib/event-bus";
 import { useProvenanceStore } from "#store/provenance";
+import type { LooseHandler } from "#test/mock-types";
 
 // A Set-based bus like the real one: a second subscription would be a
 // second live handler (a double ingest), not an overwrite.
 const bus = vi.hoisted(() => {
-  const handlers = new Map<string, Set<(e: unknown) => void>>();
-  const onEvent = vi.fn((type: string, handler: (e: unknown) => void) => {
+  const handlers = new Map<string, Set<LooseHandler<unknown>>>();
+  const onEvent = vi.fn((type: string, handler: LooseHandler<unknown>) => {
     const set = handlers.get(type) ?? new Set();
     set.add(handler);
     handlers.set(type, set);
@@ -32,7 +33,7 @@ const bus = vi.hoisted(() => {
     },
   };
 });
-vi.mock(import("#lib/event-bus"), () => ({ onEvent: bus.onEvent }) as never);
+vi.mock(import("#lib/event-bus"), () => ({ onEvent: bus.onEvent }));
 
 const emit = (e: DomainEvent): void => bus.emit("*", e);
 

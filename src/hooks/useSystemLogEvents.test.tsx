@@ -7,16 +7,17 @@ import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSystemLogEvents } from "#hooks/useSystemLogEvents";
 import { useLogStore } from "#store/logs";
+import type { LooseHandler } from "#test/mock-types";
 
-type Handler = (e: { ts?: number; payload: unknown }) => void;
+type Handler = LooseHandler<{ ts?: number; payload: unknown }>;
 
 const registered = new Map<string, Handler>();
 
-vi.mock("#lib/event-bus", () => ({
-  onEvent: (type: string, handler: Handler) => {
+vi.mock(import("#lib/event-bus"), () => ({
+  onEvent: vi.fn((type: string, handler: Handler) => {
     registered.set(type, handler);
     return () => registered.delete(type);
-  },
+  }),
 }));
 
 function resetStore(): void {

@@ -11,24 +11,25 @@ import type { Worker } from "#store/types";
 import { selectedWorkerIdAtom } from "#store/ui";
 import { useWorkerAgentStore } from "#store/worker-agents";
 import { useWorkerStore } from "#store/workers";
+import type { LooseHandler } from "#test/mock-types";
 
 // Like the app (main.tsx): effects run twice on mount.
 configure({ reactStrictMode: true });
 
-const listeners = new Map<string, (payload: unknown) => void>();
+const listeners = new Map<string, LooseHandler<unknown>>();
 const mockListWorkers = vi.fn<() => Promise<Worker[]>>();
 const mockSessionRemoveWorker = vi.fn();
 const mockCancelChatTurn = vi.fn();
 
-vi.mock("#lib/ai-chat", () => ({
+vi.mock(import("#lib/ai-chat"), () => ({
   cancelChatTurn: (...args: unknown[]) => mockCancelChatTurn(...args),
 }));
 
-vi.mock("#lib/tauri", () => ({
-  listen: async (event: string, handler: (payload: unknown) => void) => {
+vi.mock(import("#lib/tauri"), () => ({
+  listen: vi.fn(async (event: string, handler: LooseHandler<unknown>) => {
     listeners.set(event, handler);
     return () => listeners.delete(event);
-  },
+  }),
   invoke: vi.fn(),
   listWorkers: () => mockListWorkers(),
   sessionRemoveWorker: (...args: unknown[]) => mockSessionRemoveWorker(...args),

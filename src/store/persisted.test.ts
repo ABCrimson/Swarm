@@ -10,7 +10,8 @@ const settingsStore = vi.hoisted(() => ({
   save: vi.fn(async () => {}),
 }));
 
-vi.mock("#lib/tauri", () => ({ isTauri: () => tauri.active }));
+vi.mock(import("#lib/tauri"), () => ({ isTauri: () => tauri.active }));
+// String form: the fake is a partial LazyStore, which the typed overload rejects.
 vi.mock("#lib/lazy-store", () => ({ settingsStore }));
 
 import {

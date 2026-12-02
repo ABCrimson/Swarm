@@ -16,9 +16,10 @@ const persisted = vi.hoisted(() => ({
   removePersistedSetting: vi.fn(async (_key: string) => {}),
 }));
 
-vi.mock("#lib/tauri", () => ({ isTauri: () => true }));
+vi.mock(import("#lib/tauri"), () => ({ isTauri: () => true }));
+// String form: the fake is a partial LazyStore, which the typed overload rejects.
 vi.mock("#lib/lazy-store", () => stores);
-vi.mock("#store/persisted", async () => {
+vi.mock(import("#store/persisted"), async () => {
   const z = await import("zod");
   return {
     persistedSettings: new Map([

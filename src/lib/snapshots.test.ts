@@ -13,6 +13,7 @@ const snapshotsStore = vi.hoisted(() => ({
   delete: vi.fn(async (key: string) => disk.delete(key)),
 }));
 
+// String form: the fake is a partial LazyStore, which the typed overload rejects.
 vi.mock("#lib/lazy-store", () => ({ snapshotsStore }));
 
 import { clearSnapshots, createSnapshot, MAX_SNAPSHOTS_PER_SESSION } from "#lib/snapshots";

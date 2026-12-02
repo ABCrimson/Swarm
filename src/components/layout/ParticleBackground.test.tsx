@@ -41,9 +41,9 @@ import { getWebGPUUnavailableReason } from "#lib/webgpu";
 import { useLogStore } from "#store/logs";
 import { gpuFrameTimeAtom, particleCountAtom, reducedMotionAtom } from "#store/ui";
 
-vi.mock("#hooks/useWebGPU", () => ({ useWebGPU: vi.fn() }));
-vi.mock("#hooks/useParticleSync", () => ({ useParticleSync: vi.fn() }));
-vi.mock("#lib/particles", async (importOriginal) => ({
+vi.mock(import("#hooks/useWebGPU"), () => ({ useWebGPU: vi.fn() }));
+vi.mock(import("#hooks/useParticleSync"), () => ({ useParticleSync: vi.fn() }));
+vi.mock(import("#lib/particles"), async (importOriginal) => ({
   ...(await importOriginal<typeof import("#lib/particles")>()),
   createParticleSystem: vi.fn(),
   destroyParticleSystem: vi.fn(),
@@ -52,7 +52,7 @@ vi.mock("#lib/particles", async (importOriginal) => ({
   writeRenderParams: vi.fn(),
   writeSimParams: vi.fn(),
 }));
-vi.mock("#lib/postprocess", () => ({
+vi.mock(import("#lib/postprocess"), () => ({
   createPostProcessPipeline: vi.fn(),
   destroyPostProcessPipeline: vi.fn(),
   renderPostProcess: vi.fn(),
@@ -69,7 +69,7 @@ vi.mock("#lib/postprocess", () => ({
 // unit level in `src/lib/webgpu.test.ts`) producing e.g.
 // "No Compatible GPU Adapter Found" on a retry, without needing a full
 // WebGPU adapter/device/ResizeObserver mock.
-vi.mock("#lib/webgpu", async (importOriginal) => {
+vi.mock(import("#lib/webgpu"), async (importOriginal) => {
   const actual = await importOriginal<typeof import("#lib/webgpu")>();
   return {
     ...actual,

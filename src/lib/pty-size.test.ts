@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { syncPtySize } from "#lib/pty-size";
 import { resizeWorker } from "#lib/tauri";
 
-vi.mock("#lib/tauri", () => ({ resizeWorker: vi.fn() }));
+vi.mock(import("#lib/tauri"), () => ({ resizeWorker: vi.fn() }));
 
 // Block body: a function returned from beforeEach is a teardown, which
 // Vitest would call (running the mock) after each test.

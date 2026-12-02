@@ -19,7 +19,7 @@ const mockHasTransport = vi.fn(() => false);
 const mockHasCapability = vi.fn(() => true);
 const mockIsTauri = vi.fn(() => false);
 
-vi.mock("#lib/tauri", () => ({
+vi.mock(import("#lib/tauri"), () => ({
   isTauri: () => mockIsTauri(),
   hasTransport: () => mockHasTransport(),
   hasCapability: () => mockHasCapability(),
