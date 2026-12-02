@@ -620,7 +620,7 @@ pub fn do_resize_worker(
 ///    disposition (`removed`/`preserved_dirty`/`failed`). After a clean
 ///    removal only, deletes the isolation branch if it still points at
 ///    the worker's base commit (see
-///    [`delete_isolation_branch_if_unchanged`]).
+///    `delete_isolation_branch_if_unchanged`).
 /// 5. Emits `worker_killed`.
 ///
 /// # Errors

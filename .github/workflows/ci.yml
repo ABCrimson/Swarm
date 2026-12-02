@@ -264,6 +264,14 @@ jobs:
       - name: Doctests
         run: cargo test --locked --doc -p swarm-core -p swarmd
 
+      # Rustdoc for the same two crates, warnings denied: a public doc that
+      # links a private item or a path that no longer resolves fails here.
+      # Each leg documents its own platform's cfg.
+      - name: Rustdoc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --locked -p swarm-core -p swarmd
+
   rust-policy:
     name: Rust Policy
     runs-on: ubuntu-26.04

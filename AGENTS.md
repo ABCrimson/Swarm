@@ -243,6 +243,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked --all-targets
 cargo test --locked --doc -p swarm-core -p swarmd   # doctests: Tauri-free crates only (ci.yml says why)
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked -p swarm-core -p swarmd   # rustdoc warnings denied, same two crates
 cargo deny check
 # plus: cargo tree -p swarm-core / -p swarmd must contain no tauri crate (ci.yml rust-policy)
 ```

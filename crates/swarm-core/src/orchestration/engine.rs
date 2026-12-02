@@ -294,7 +294,7 @@ impl OrchestrationEngine {
     /// Returns the final head seq.
     ///
     /// The handshake: closing the sinks and queuing the `Shutdown` barrier
-    /// are one step ([`EventSink::close`]), so every event accepted before
+    /// are one step (`EventSink::close`), so every event accepted before
     /// it is queued ahead of the barrier, none can follow it, and the
     /// backlog is frozen. The barrier reaches the writer only after
     /// the writer has committed (or failed closed on) every event accepted

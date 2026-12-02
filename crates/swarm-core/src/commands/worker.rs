@@ -121,7 +121,7 @@ pub async fn resume_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 ///    shutdown of the worker's session still running (an overlapping
 ///    kill's, or `agent_shutdown`'s; see
 ///    [`crate::agent::AgentSessionRegistry::wait_stopped`]).
-/// 3. Waits, up to [`CHILD_REAP_WAIT`], until every provider child started
+/// 3. Waits, up to `CHILD_REAP_WAIT`, until every provider child started
 ///    for the worker has been reaped: an abandoned attach's CLI is killed
 ///    at once but reaped in the background, and it runs in the worktree
 ///    the next step removes. Each adapter counts a child from before it is
@@ -141,7 +141,7 @@ pub async fn resume_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 ///
 /// Once this returns, no session of the worker is registered, still
 /// handshaking or still shutting down, and every CLI started for it has
-/// been reaped (unless a reap outlived [`CHILD_REAP_WAIT`], which is
+/// been reaped (unless a reap outlived `CHILD_REAP_WAIT`, which is
 /// logged).
 pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let WorkerIdArgs {
