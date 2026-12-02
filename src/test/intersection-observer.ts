@@ -5,9 +5,13 @@
  * global stubs before every test, so call it in `beforeEach` or in the test).
  * Like the real one, each `observe()` delivers one first entry for its target
  * later, never inside the call: `intersecting` says whether that first entry
- * intersects (`true` models content that fits, `false` content that
- * overflows its scroller). `setIntersecting` then delivers a change, the way
- * scrolling a target into or out of its root does.
+ * intersects. With no root an observer is judged against the viewport, as
+ * the approval prompt's scroll hold is, so `true` models a target on screen
+ * (arguments that fit) and `false` one clipped away by anything between it
+ * and the window: content that overflows its scroller, or a scroller the
+ * prompt band, the chat pane or the window itself cuts off. `setIntersecting`
+ * then delivers a change, the way scrolling a target into or out of view
+ * (its root's, or the viewport's when it has none) does.
  */
 
 import { vi } from "vitest";
