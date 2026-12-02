@@ -4,7 +4,7 @@ import { plainLead, splitLead } from "#lib/ship-lead";
 // Each case: the lead as sent, its code runs, and its plain text. The leads
 // are the backend's own (crates/swarm-core/src/git/ship and commands/git.rs),
 // plus branch names git accepts (`git check-ref-format --branch`) that hold a
-// backtick before a full stop or a comma.
+// backtick before a full stop, a comma or a space other than the ASCII one.
 const CASES: readonly (readonly [string, string, readonly string[], string])[] = [
   ["no run", "Nothing To Commit.", [], "Nothing To Commit."],
   [
@@ -54,6 +54,18 @@ const CASES: readonly (readonly [string, string, readonly string[], string])[] =
     "Branch `x`,` Is Protected — Ship Refuses To Push Directly To It.",
     ["x`,"],
     "Branch x`, Is Protected — Ship Refuses To Push Directly To It.",
+  ],
+  [
+    "a branch holding a backtick and a no-break space",
+    "Branch `a`\u00A0b` Is Protected — Ship Refuses To Push Directly To It.",
+    ["a`\u00A0b"],
+    "Branch a`\u00A0b Is Protected — Ship Refuses To Push Directly To It.",
+  ],
+  [
+    "a branch holding a backtick and a zero-width no-break space",
+    "Branch `a`\uFEFFb` Is Protected — Ship Refuses To Push Directly To It.",
+    ["a`\uFEFFb"],
+    "Branch a`\uFEFFb Is Protected — Ship Refuses To Push Directly To It.",
   ],
   [
     "a backtick without a partner",

@@ -439,8 +439,8 @@ describe("ShipPanel", () => {
   // The lead keeps commands, remotes and branches between backticks so the
   // wire text stays plain; the notice draws each run as code instead. Git
   // allows a backtick inside a branch name, so a run closes only at a
-  // backtick followed by whitespace, the end, or a full stop or comma that
-  // whitespace or the end follows.
+  // backtick followed by an ASCII space, the end, or a full stop or comma that
+  // an ASCII space or the end follows.
   it.each([
     ["no run", NOTHING_TO_COMMIT_LEAD, [], NOTHING_TO_COMMIT_LEAD],
     ["one run", NO_REMOTE_LEAD, ["origin"], NO_REMOTE_LEAD.replaceAll("`", "")],

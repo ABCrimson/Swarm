@@ -1,12 +1,16 @@
 /**
  * A backticked run in a ship lead (a command, remote or branch): one or more
- * characters from a backtick to the first backtick followed by whitespace, the
- * end, or a full stop or comma that whitespace or the end follows. Git allows
- * a backtick, a full stop and a comma inside a branch name, but no whitespace
- * and no trailing full stop, so the closing backtick is known by what follows
- * it, never by the next backtick: `release/fix`.v2` stays one run.
+ * characters from a backtick to the first backtick followed by an ASCII space,
+ * the end, or a full stop or comma that an ASCII space or the end follows. Git
+ * allows a backtick, a full stop, a comma and every space but the ASCII one
+ * (U+00A0, U+3000, U+FEFF) inside a branch name, but no ASCII space, no
+ * ASCII control character and no trailing full stop, so the closing backtick
+ * is known by what follows it, never by the next backtick: `release/fix`.v2`
+ * stays one run. `escapeForDisplay` spells no ASCII space, full stop or comma,
+ * so escaping a lead before or after the cut closes its runs at the same
+ * backticks.
  */
-const CODE_RUN = /`(.+?)`(?=\s|[.,](?:\s|$)|$)/g;
+const CODE_RUN = /`(.+?)`(?= |[.,](?: |$)|$)/g;
 
 /** One stretch of a lead: plain text, or a backticked run without its backticks; `at` is where it starts. */
 export interface LeadPart {
