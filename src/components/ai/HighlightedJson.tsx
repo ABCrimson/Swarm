@@ -40,9 +40,10 @@ const BASE = "m-0 font-mono wrap-anywhere whitespace-pre-wrap";
  * token it belongs to (for a BMP character it is also a valid JSON escape, since
  * `JSON.stringify` already doubled the string's own backslashes; above U+FFFF it
  * is spelled `\u{X}`, which JSON does not accept). `paintSpelled` draws each
- * spelled character as a marked escape beside the token's coloured pieces,
- * never inside them, so a string stays its colour on both sides of the mark,
- * and the text stays React text nodes.
+ * spelled character, up to `MAX_MARKED_RUNS` across the whole document, as a
+ * marked escape beside the token's coloured pieces, never inside them, so a
+ * string stays its colour on both sides of the mark; any after that stay
+ * spelled, unmarked, in their token's colour. The text stays React text nodes.
  */
 export function HighlightedJson({
   data,
