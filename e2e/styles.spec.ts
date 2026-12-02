@@ -1,5 +1,3 @@
-/// <reference lib="dom" />
-// `page.evaluate` callbacks run in the browser: type them against the DOM lib.
 import { expect, SwarmApp, test } from "./fixtures.ts";
 
 // ── Stylesheet cascade ────────────────────────────────

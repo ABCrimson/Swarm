@@ -1,5 +1,3 @@
-/// <reference lib="dom" />
-// `evaluate` callbacks run in the browser: type them against the DOM lib.
 import { expect, test } from "./fixtures.ts";
 
 // ── Settings ──────────────────────────────────────────

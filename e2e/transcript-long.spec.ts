@@ -1,6 +1,3 @@
-/// <reference lib="dom" />
-// `evaluate` callbacks run in the browser: type them against the DOM lib.
-
 import type { Locator, Page } from "@playwright/test";
 import { routeAnthropic } from "./anthropic-stream.ts";
 import { expect, SwarmApp, test } from "./fixtures.ts";
