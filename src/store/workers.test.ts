@@ -311,6 +311,32 @@ describe("WorkerStore", () => {
       expect(useWorkerStore.getState().workers.get(worker.id)?.output).toBe("hi");
     });
 
+    it("forgets a dropped sequence still arriving when its worker is added again", () => {
+      // A replayed worker_spawned for a worker the store holds.
+      const worker = createWorker();
+      const { addWorker, appendOutput } = useWorkerStore.getState();
+      addWorker(worker);
+      appendOutput(worker.id, `${ESC}]52;c;${"A".repeat(12_000)}`);
+      addWorker(worker);
+      appendOutput(worker.id, "hi");
+
+      expect(useWorkerStore.getState().workers.get(worker.id)?.output).toBe("hi");
+    });
+
+    it("forgets a dropped sequence still arriving when its removed worker comes back as a missing one", () => {
+      // A list_workers snapshot or the spawn placeholder re-adds it.
+      const worker = createWorker();
+      const { addWorker, addMissingWorkers, appendOutput, removeWorker } =
+        useWorkerStore.getState();
+      addWorker(worker);
+      appendOutput(worker.id, `${ESC}]52;c;${"A".repeat(12_000)}`);
+      removeWorker(worker.id);
+      addMissingWorkers([worker]);
+      appendOutput(worker.id, "hi");
+
+      expect(useWorkerStore.getState().workers.get(worker.id)?.output).toBe("hi");
+    });
+
     it("does nothing for a non-existent worker", () => {
       useWorkerStore.getState().appendOutput("non-existent", "data");
 
