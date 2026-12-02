@@ -21,16 +21,6 @@ export const OUTPUT_BUFFER_CHARS = 10_000;
 const LINE_START_LOOKAHEAD = 1_000;
 
 /**
- * The opener of the escape sequence each worker's buffer dropped from its
- * middle while the sequence was still arriving (`openEscapeSequence`), such
- * as ESC `]` for a long OSC 52 clipboard write. The chunks that continue the
- * sequence are read behind it and dropped up to its terminator, so the buffer
- * resumes after the sequence instead of starting with its body. Kept beside
- * the store, not on `Worker`, which is rendered and persisted.
- */
-const droppedSequenceOpeners = new Map<string, string>();
-
-/**
  * The last {@link OUTPUT_BUFFER_CHARS} code units of `output` or fewer, cut so
  * they start on a line when one starts within {@link LINE_START_LOOKAHEAD}
  * code units of the plain cut, never inside an escape sequence that began
@@ -39,41 +29,26 @@ const droppedSequenceOpeners = new Map<string, string>();
  * detail preview begins with the tail of a sequence whose ESC was dropped,
  * such as `31m` or half an OSC 8 link. The scan back for that sequence stops
  * at the last ESC or C1 control before the cut, so it reads at most the
- * dropped head. When the sequence runs to the end of `output`, nothing is
- * kept, and `open` is its opener.
+ * dropped head. When the sequence runs to the end of `output` (a long OSC 52
+ * clipboard write still arriving), only its opener is kept
+ * (`openEscapeSequence`, such as ESC `]`): the chunks that continue it are
+ * appended behind the opener, so the replay hands xterm.js the opener before
+ * them and the preview strips them, as it strips the whole sequence once its
+ * terminator has arrived and until a later cut drops it.
  */
-function keepOutputTail(output: string): { kept: string; open: string | undefined } {
+function keepOutputTail(output: string): string {
   const cut = output.length - OUTPUT_BUFFER_CHARS;
-  if (cut <= 0) return { kept: output, open: undefined };
+  if (cut <= 0) return output;
   const lineBreak = output.indexOf("\n", cut);
   let start = escapeSequenceEnd(
     output,
     lineBreak !== -1 && lineBreak < cut + LINE_START_LOOKAHEAD ? lineBreak + 1 : cut,
   );
-  if (start === output.length) return { kept: "", open: openEscapeSequence(output) };
+  if (start === output.length) return openEscapeSequence(output) ?? "";
   const first = output.charCodeAt(start);
   const previous = output.charCodeAt(start - 1);
   if (first >= 0xdc00 && first <= 0xdfff && previous >= 0xd800 && previous <= 0xdbff) start += 1;
-  return { kept: output.slice(start), open: undefined };
-}
-
-/**
- * What of `data` reaches worker `id`'s buffer: all of it, or, while the
- * buffer has dropped the head of a sequence still arriving, what follows that
- * sequence's end (nothing while it continues).
- */
-function afterDroppedSequence(id: string, data: string): string {
-  const opener = droppedSequenceOpeners.get(id);
-  if (opener === undefined) return data;
-  const joined = `${opener}${data}`;
-  const end = escapeSequenceEnd(joined, opener.length);
-  const stillOpen = end === joined.length ? openEscapeSequence(joined) : undefined;
-  if (stillOpen !== undefined) {
-    droppedSequenceOpeners.set(id, stillOpen);
-    return "";
-  }
-  droppedSequenceOpeners.delete(id);
-  return joined.slice(end);
+  return output.slice(start);
 }
 
 /** Reactive state slice for the worker registry. */
@@ -119,7 +94,6 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
       workers: new Map(),
 
       addWorker(worker) {
-        droppedSequenceOpeners.delete(worker.id);
         set((s) => {
           s.workers.set(worker.id, worker);
         });
@@ -141,7 +115,6 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
       },
 
       removeWorker(id) {
-        droppedSequenceOpeners.delete(id);
         set((s) => {
           s.workers.delete(id);
         });
@@ -150,12 +123,7 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
       appendOutput(id, data) {
         set((s) => {
           const w = s.workers.get(id);
-          if (!w) return;
-          const { kept, open } = keepOutputTail(
-            `${w.output ?? ""}${afterDroppedSequence(id, data)}`,
-          );
-          w.output = kept;
-          if (open !== undefined) droppedSequenceOpeners.set(id, open);
+          if (w) w.output = keepOutputTail(`${w.output ?? ""}${data}`);
         });
       },
 

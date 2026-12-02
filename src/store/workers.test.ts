@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { stripAnsi } from "#lib/ansi";
 import type { Worker } from "#store/types";
 import { OUTPUT_BUFFER_CHARS, useWorkerStore } from "#store/workers";
 
@@ -215,9 +216,9 @@ describe("WorkerStore", () => {
       expect(keptAfter(cutInto(head, 10))).toBe(`${"z".repeat(14)}${fillAfter(head, 10)}`);
     });
 
-    it("keeps nothing of a sequence that runs from before the cut to the end of the output", () => {
+    it("keeps only the opener of a sequence that runs from before the cut to the end of the output", () => {
       // An OSC 52 clipboard write longer than the buffer, still arriving.
-      expect(keptAfter(`ok\u001b]52;c;${"A".repeat(OUTPUT_BUFFER_CHARS)}`)).toBe("");
+      expect(keptAfter(`ok\u001b]52;c;${"A".repeat(OUTPUT_BUFFER_CHARS)}`)).toBe("\u001b]");
     });
 
     const ESC = String.fromCodePoint(0x1b);
@@ -253,25 +254,35 @@ describe("WorkerStore", () => {
       expect(keptAfter(`${ESC}]52;c;${"A".repeat(16_000)}${BEL}done`)).toBe("done");
     });
 
-    it("drops the rest of a sequence the cut falls inside while it arrives, and resumes after it", () => {
+    it("keeps a sequence the cut falls inside behind its opener while it arrives, and resumes after it", () => {
       // A clipboard write of 40,000 code units of base64, in 4,096 code unit chunks.
       const text = `prompt$ ${ESC}]52;c;${"DQUJ".repeat(10_000)}${BEL}`;
       const outputs = outputsAfter([...chunked(text, 4_096), "after\n"]);
 
-      for (const output of outputs.slice(0, -1)) {
-        expect(output === "" || text.startsWith(output ?? "-")).toBe(true);
+      for (const output of outputs) {
+        expect(output?.length).toBeLessThanOrEqual(OUTPUT_BUFFER_CHARS);
       }
-      expect(outputs.at(-1)).toBe("after\n");
+      for (const output of outputs.slice(0, -1)) {
+        expect(["", "prompt$ "]).toContain(stripAnsi(output ?? ""));
+      }
+      const last = outputs.at(-1) ?? "";
+      expect(last.startsWith(`${ESC}]`)).toBe(true);
+      expect(stripAnsi(last)).toBe("after\n");
     });
 
-    it("keeps what follows the terminator in the chunk that ends a dropped sequence", () => {
+    it("keeps what follows the terminator in the chunk that ends a sequence the buffer cut", () => {
       const outputs = outputsAfter([
         `ok${ESC}]52;c;${"A".repeat(12_000)}`,
         "A".repeat(100),
         `AAA${BEL}visible`,
       ]);
 
-      expect(outputs).toEqual(["", "", "visible"]);
+      expect(outputs).toEqual([
+        `${ESC}]`,
+        `${ESC}]${"A".repeat(100)}`,
+        `${ESC}]${"A".repeat(103)}${BEL}visible`,
+      ]);
+      expect(outputs.map((output) => stripAnsi(output ?? ""))).toEqual(["", "", "visible"]);
     });
 
     it("keeps the lines after a stray control string opener that a non-ASCII character ended", () => {
@@ -289,14 +300,19 @@ describe("WorkerStore", () => {
       expect(output.length).toBeLessThanOrEqual(OUTPUT_BUFFER_CHARS);
     });
 
-    it("keeps what follows a non-ASCII character that ended a PM the buffer dropped", () => {
+    it("keeps what follows a non-ASCII character that ended a PM the buffer cut", () => {
       const outputs = outputsAfter([
         `ok${ESC}^${"A".repeat(12_000)}`,
         `${String.fromCodePoint(0xe9)} visible text\n`,
         "line two\n",
       ]);
 
-      expect(outputs).toEqual(["", " visible text\n", " visible text\nline two\n"]);
+      expect(outputs[0]).toBe(`${ESC}^`);
+      expect(outputs.map((output) => stripAnsi(output ?? ""))).toEqual([
+        "",
+        " visible text\n",
+        " visible text\nline two\n",
+      ]);
     });
 
     it("forgets a dropped sequence still arriving when its worker is removed and added again", () => {
