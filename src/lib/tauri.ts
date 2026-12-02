@@ -799,7 +799,9 @@ export class ShipCommandError extends Error {
 /**
  * Runs a ship command: a rejection matching `ShipErrorSchema` becomes a
  * {@link ShipCommandError}, any other one (a task panic, a missing
- * backend) an `Error`; the result is validated with `schema`.
+ * backend) an `Error`; the result is validated with `schema`. A `null` or
+ * `undefined` rejection carries no text, so its `Error` is blank (the ship
+ * flow then shows no Git Output for it) instead of reading "null".
  */
 async function shipCommand<S extends z.ZodType>(
   cmd: string,
@@ -812,7 +814,8 @@ async function shipCommand<S extends z.ZodType>(
     raw = await invoke(cmd, args);
   } catch (err) {
     const parsed = ShipErrorSchema.safeParse(err);
-    throw parsed.success ? new ShipCommandError(parsed.data, { cause: err }) : asError(err);
+    if (parsed.success) throw new ShipCommandError(parsed.data, { cause: err });
+    throw err == null ? new Error("", { cause: err }) : asError(err);
   }
   return parseResponse(schema, raw, shapeError);
 }

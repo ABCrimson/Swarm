@@ -132,6 +132,20 @@ describe.each(calls)("%s", (_name, call) => {
   // The `remedy` key is what tells a typed failure from an `Error`, which has
   // an own `message` too: an `Error` stays itself, so its text reaches the
   // notice as output under the lead that says Ship cannot tell whether git ran.
+  // A rejection with no value carries no text git printed: its Error is blank,
+  // so the notice shows no Git Output, where String() would say "null".
+  it.each([null, undefined])(
+    "turns a rejection with %s into an Error with no text",
+    async (value) => {
+      mockInvoke.mockImplementation(() => Promise.reject(value));
+
+      const caught = await call().catch((e: unknown) => e);
+      expect(caught).toBeInstanceOf(Error);
+      expect(caught).not.toBeInstanceOf(ShipCommandError);
+      expect(caught instanceof Error ? caught.message : caught).toBe("");
+    },
+  );
+
   it("leaves an Error rejection, which has no remedy key, as the same instance", async () => {
     const err = new Error("Socket Reset.");
     mockInvoke.mockRejectedValue(err);
