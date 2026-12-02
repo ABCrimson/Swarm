@@ -2,7 +2,9 @@
 //! and [`Limits::max_open_connections`] on real loopback sockets, upgraded
 //! WebSockets outside both, and the HTTP drain on shutdown
 //! ([`swarmd::serve_router`]). What a refused peer can hold after it sends
-//! one: nothing, because both refusals close their connection.
+//! one: nothing, because both refusals close their connection; and what a
+//! served peer that stops reading, or a socket that pings before `hello`,
+//! can hold: no slot or permit past its bound.
 //!
 //! The limits are shrunk so no test waits long; every wait is bounded by
 //! [`WAIT`] and ends on an event (a socket closing, a response arriving),
@@ -493,6 +495,56 @@ async fn test_refused_peer_that_pipelines_and_never_reads_does_not_hold_its_slot
         .await
         .unwrap();
     // `until_closed` bounds this by `WAIT`, far under the header-read timeout.
+    let (response, _) = until_closed(&mut client).await;
+    assert_eq!(status(&response), 404);
+
+    flood.abort();
+    server.stop().await;
+}
+
+/// A served peer cannot keep its slot by pipelining requests and never
+/// reading the answers: once hyper's writes to it have been blocked for the
+/// header-read timeout, its connection ends, so with a cap of one a client
+/// queued behind it is served. hyper reads no new head while a response
+/// waits to be flushed, so the header-read clock alone never frees it.
+#[tokio::test]
+async fn test_served_peer_that_pipelines_and_never_reads_does_not_hold_its_slot() {
+    let header_timeout = Duration::from_millis(500);
+    let server = Server::start(Limits {
+        max_open_connections: 1,
+        header_read_timeout: header_timeout,
+        ..Limits::default()
+    })
+    .await;
+
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(2048).unwrap();
+    let mut reader_gone = socket.connect(server.addr).await.unwrap();
+    let batch = format!("GET /missing HTTP/1.1\r\nHost: {}\r\n\r\n", server.addr).repeat(1000);
+    let flood = tokio::spawn(async move {
+        // Ends when the server closes the socket; the cap bounds the flood
+        // if it never does. Nothing is ever read from `reader_gone`.
+        for _ in 0..200 {
+            if reader_gone.write_all(batch.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+        reader_gone
+    });
+
+    let mut client = TcpStream::connect(server.addr).await.unwrap();
+    client
+        .write_all(
+            format!(
+                "GET /missing HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                server.addr
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    // `until_closed` bounds this by `WAIT`, far past the header-read timeout
+    // plus one stall check.
     let (response, _) = until_closed(&mut client).await;
     assert_eq!(status(&response), 404);
 

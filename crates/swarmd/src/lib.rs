@@ -13,8 +13,9 @@
 //! [`serve`] runs the HTTP server on a bound listener until the
 //! [`AppState::shutdown_token`] is cancelled. It serves at most
 //! [`Limits::max_open_connections`] HTTP connections at once and closes any
-//! that sends no request head within [`Limits::header_read_timeout`],
-//! whether or not the exposure gate would serve its peer. After shutdown it
+//! that sends no request head within [`Limits::header_read_timeout`], or
+//! whose peer has taken none of its response for that long, whether or not
+//! the exposure gate would serve that peer. After shutdown it
 //! waits (bounded by
 //! [`Limits::drain_timeout`]) for every WebSocket connection to send its
 //! `1001 Going Away` close and for in-flight RPCs to finish.
@@ -23,6 +24,7 @@ pub mod auth;
 pub mod cli;
 pub mod exposure;
 pub mod serve_ui;
+mod stall;
 pub mod ws;
 
 use std::io;
@@ -46,6 +48,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
+use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -55,6 +58,11 @@ use swarm_core::runtime::Runtime;
 
 use crate::auth::{DaemonToken, HostPolicy, Rejection};
 use crate::exposure::{ExposurePolicy, RefusalLog};
+use crate::stall::StallWatch;
+
+/// How often a served HTTP connection checks whether its writes have been
+/// blocked for longer than [`Limits::header_read_timeout`].
+const WRITE_STALL_CHECK: Duration = Duration::from_secs(1);
 
 /// Connection and message limits. [`Limits::default`] is what the daemon
 /// runs with; tests shrink the timeouts.
@@ -90,16 +98,19 @@ pub struct Limits {
     /// accept loop waits for a slot and new clients queue in the kernel's
     /// listen backlog. Every peer address shares the one pool; nothing
     /// bounds one address's share. [`Self::header_read_timeout`] frees a
-    /// slot held by a silent socket, and a request the exposure gate or the
+    /// slot held by a silent socket or by a peer that has taken none of its
+    /// response for that long, and a request the exposure gate or the
     /// `Host`/`Origin` allow-list refuses is answered once with
     /// `Connection: close`, so its connection ends after that 403. A served
     /// peer keeps its slot for as long as it sends a request head within
-    /// each timeout, or stops reading a response: hyper has no write
-    /// timeout. An upgraded WebSocket leaves this count once hyper
-    /// hands its socket off; those are bounded by [`Self::max_connections`]
-    /// plus [`Self::max_pending_handshakes`] instead. It must exceed that
-    /// sum, so upgrades in flight and static-asset requests always fit, and
-    /// together with it stay well under Linux's default soft `RLIMIT_NOFILE`
+    /// each timeout and reads the answers, so one local process (or, with
+    /// `--allow-plaintext-lan`, one LAN host) can hold every slot without
+    /// the token, and Bearer clients and upgrades then wait in the backlog
+    /// with everyone else. An upgraded WebSocket leaves this count once
+    /// hyper hands its socket off; those are bounded by
+    /// [`Self::max_connections`] plus [`Self::max_pending_handshakes`]
+    /// instead. It must exceed that sum, so a full set of WebSocket
+    /// sessions still leaves HTTP slots, and together with it stay well under Linux's default soft `RLIMIT_NOFILE`
     /// of 1024 (512 + 32 + 16 = 560 client sockets at the defaults), which
     /// leaves descriptors for worker pipes, git subprocesses, the event log
     /// and replay readers. macOS's default soft limit is 256, so the launchd
@@ -111,7 +122,9 @@ pub struct Limits {
     /// once this passes. It bounds the whole head, not the gaps between its
     /// bytes, and stops once the head is complete. It never runs while a
     /// request is in flight, while a response is still being written, or
-    /// after a WebSocket upgrade.
+    /// after a WebSocket upgrade. It is also how long a connection's writes
+    /// may stay blocked (a peer that stopped reading its responses) before
+    /// the connection is dropped, checked once a second.
     pub header_read_timeout: Duration,
     /// How often an authenticated WebSocket is sent a WebSocket `Ping`, so
     /// a client that is still there answers with a `Pong` (browsers and
@@ -352,9 +365,8 @@ async fn guard_host(State(state): State<AppState>, request: Request, next: Next)
 
 /// `response` with `Connection: close`, so hyper turns keep-alive off and
 /// ends the connection once it is written. A refused peer then holds its
-/// connection slot for one small response, not for as long as it keeps
-/// pipelining requests whose answers it never reads (hyper reads no new
-/// head while a response waits to be flushed, so no timer would run).
+/// connection slot for one small response, not until the write-stall check
+/// in [`serve_router`] drops a connection whose answers it never reads.
 fn closing(mut response: Response) -> Response {
     response
         .headers_mut()
@@ -404,7 +416,13 @@ pub async fn serve(
 /// Each accepted connection is served by hyper's own HTTP/1 connection
 /// builder ([`http1::Builder`]) with a [`TokioTimer`], so
 /// [`Limits::header_read_timeout`] closes a socket that sends no complete
-/// request head, and with upgrades, so `/ws` can take its socket over. At
+/// request head, and with upgrades, so `/ws` can take its socket over.
+/// hyper has no write timeout and reads no new head while a response waits
+/// to be flushed, so the socket is wrapped in a [`StallWatch`], and the
+/// connection is dropped once its writes have been blocked for
+/// [`Limits::header_read_timeout`] (checked every [`WRITE_STALL_CHECK`]),
+/// while it is served and while it drains; after an upgrade the
+/// WebSocket's own deadlines apply instead. At
 /// most [`Limits::max_open_connections`] are served at once: the loop takes
 /// a slot before it accepts, so while every slot is held it waits instead of
 /// accepting and dropping. Every request carries its connection's
@@ -414,7 +432,8 @@ pub async fn serve(
 /// an idle keep-alive connection, or one that has sent nothing yet, closes;
 /// a request in flight finishes and then its connection closes. A connection
 /// still open when the drain timeout passes (a partial request head, until
-/// its header-read timeout) is left to end on its own.
+/// its header-read timeout, or a request still being handled) is left to
+/// end on its own.
 pub async fn serve_router(
     listener: TcpListener,
     app: Router,
@@ -445,20 +464,40 @@ pub async fn serve_router(
             request.extensions_mut().insert(ConnectInfo(addrs));
             routed.call(request)
         });
+        let (tcp, stall) = StallWatch::new(tcp);
         let connection = http
             .serve_connection(TokioIo::new(tcp), service)
             .with_upgrades();
         let shutdown = shutdown.clone();
+        let write_stall_limit = limits.header_read_timeout;
         connections.spawn(async move {
             // Held until the connection ends or hyper hands an upgraded
             // socket off, whichever comes first.
             let _slot = slot;
             let mut connection = std::pin::pin!(connection);
-            let served = tokio::select! {
-                served = connection.as_mut() => served,
-                () = shutdown.cancelled() => {
-                    connection.as_mut().graceful_shutdown();
-                    connection.await
+            let mut stall_check =
+                tokio::time::interval_at(Instant::now() + WRITE_STALL_CHECK, WRITE_STALL_CHECK);
+            stall_check.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            let mut draining = false;
+            let served = loop {
+                tokio::select! {
+                    served = connection.as_mut() => break served,
+                    () = shutdown.cancelled(), if !draining => {
+                        draining = true;
+                        connection.as_mut().graceful_shutdown();
+                    }
+                    _ = stall_check.tick() => {
+                        let blocked = stall.blocked_for(Instant::now());
+                        if blocked.is_some_and(|blocked| blocked >= write_stall_limit) {
+                            // Dropping the connection closes the socket.
+                            tracing::debug!(
+                                peer = %addrs.remote,
+                                ?blocked,
+                                "HTTP connection dropped: the peer stopped reading its responses"
+                            );
+                            return;
+                        }
+                    }
                 }
             };
             if let Err(error) = served {

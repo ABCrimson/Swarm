@@ -29,7 +29,10 @@
 //! that has not authenticated) can keep the handshake pool full of idle
 //! sockets, re-opening each one as its deadline closes it, and so hold off
 //! browser clients, which authenticate through `hello`. Clients that can
-//! send an `Authorization: Bearer` header are never affected.
+//! send an `Authorization: Bearer` header take no handshake permit, so a
+//! full handshake pool does not hold them off; the HTTP connection slots
+//! every upgrade needs first are another matter, since a served local
+//! process can fill those too (see [`Limits::max_open_connections`]).
 //! Messages (and single frames) are capped at [`Limits::max_message_bytes`]
 //! from the first byte, authenticated or not.
 //!

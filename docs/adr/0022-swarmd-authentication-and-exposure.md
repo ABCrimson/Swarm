@@ -58,8 +58,11 @@ reach the port.
   HTTP/1 builder: at most 512 HTTP connections at once, taken from a semaphore before `accept`, and a
   10 s header-read timeout that closes a socket (or idle keep-alive connection) that sends no request
   head, whatever the exposure gate would decide. A refused request is answered with
-  `Connection: close`. An authenticated WebSocket is pinged every 20 s and dropped once 40 s pass with
-  no frame from it, or once one batch of frames to it takes 40 s to write.
+  `Connection: close`. hyper has no write timeout, so a connection whose writes have been blocked for
+  10 s (a peer that stopped reading its responses) is dropped. A served peer that sends a request at
+  least every 10 s and reads the answers keeps its HTTP slot. An authenticated WebSocket is pinged
+  every 20 s and dropped once 40 s pass with no frame from it, or once one batch of frames to it takes
+  40 s to write.
 - **One throttle for pre-authentication refusal logs.** The first refusal a peer can trigger before it
   authenticates is logged, then at most one line per second for every kind together, each counting the
   refusals it left out (`suppressed`), so a refused flood cannot grow the log without bound.
@@ -76,7 +79,11 @@ reach the port.
 - The token is the only thing between an authenticated client and shell access as the daemon's user.
   Treat it like an SSH private key: never commit it, never paste it into a chat.
 - A local process, or through a proxy an unauthenticated remote one, can keep the handshake pool full
-  of idle sockets and hold off browser clients; clients that can send a Bearer header are not affected.
+  of idle sockets and hold off browser clients; clients that can send a Bearer header take no
+  handshake permit, so the full pool does not hold them off.
+- A local process, or a LAN peer under `--allow-plaintext-lan`, can hold all 512 HTTP connection
+  slots without the token by sending a request on each at least every 10 s and reading the answers;
+  new clients, Bearer clients included, then wait in the listen backlog.
 - There are no scoped sessions or per-method grants; `RemotePolicy` is the whole authorisation model.
 - A LAN outside RFC 1918 and `100.64.0.0/10`, and a tailnet's IPv6 addresses, are refused even with
   `--allow-plaintext-lan`; an SSH tunnel or a TLS proxy on the same machine is loopback and needs no
