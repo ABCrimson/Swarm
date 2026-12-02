@@ -730,12 +730,14 @@ pub struct AgentToolResultPayload {
 ///   blocked on a human decision, answered through the
 ///   `agent_permission_respond` command
 ///   ([`crate::agent::adapter::AgentSession::respond_permission`]).
-///   [`Self::denial_subclass`] and [`Self::message`] are absent.
-/// - **A denial report**: the provider already refused the call on its
-///   own (for example because the active permission mode disallows
-///   it). Nothing is left to decide, so `suggested_decision` is
+///   [`Self::denial_subclass`] is absent; [`Self::message`] carries the
+///   provider's dialog text when it has one.
+/// - **A denial report**: the call was already refused, by the provider
+///   on its own (for example because the active permission mode
+///   disallows it) or by SWARM for an ask that needs the CLI's own
+///   dialog. Nothing is left to decide, so `suggested_decision` is
 ///   `Some(`[`PermissionDecision::Deny`]`)` and
-///   `denial_subclass`/`message` carry the provider-observed detail.
+///   `denial_subclass`/`message` carry the observed detail.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentPermissionRequestPayload {
@@ -766,7 +768,9 @@ pub struct AgentPermissionRequestPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub denial_subclass: Option<String>,
     /// The provider's human-readable denial message, verbatim, for a
-    /// denial report. Omitted from the wire when absent.
+    /// denial report (SWARM's own `Not Supported By The SWARM Host`
+    /// when SWARM refused the ask), or the dialog text of a pending
+    /// request. Omitted from the wire when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
