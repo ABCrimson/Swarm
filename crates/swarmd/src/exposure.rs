@@ -30,12 +30,17 @@
 //!
 //! This is not a firewall: it decides what `swarmd` serves, not what can
 //! reach the port.
+//!
+//! `RefusalLog` throttles the warning lines for this gate's refusals and
+//! for every other refusal a peer can trigger before it authenticates.
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use parking_lot::Mutex;
 
 use crate::ConnectionAddrs;
 
@@ -187,21 +192,69 @@ impl fmt::Display for ExposurePolicy {
 
 /// Runs `policy` on one request's connection for the request layer and the
 /// `/ws` upgrade: `None` when it is served, otherwise the 403 to answer
-/// with, logged with both ends. A request without connection addresses (a
-/// router served without [`ConnectionAddrs`] as its `ConnectInfo`) has no
-/// ends to judge and is refused as [`Exposure::Public`].
-pub(crate) fn refusal(policy: ExposurePolicy, addrs: Option<ConnectionAddrs>) -> Option<Response> {
+/// with, logged with both ends through `log`. A request without connection
+/// addresses (a router served without [`ConnectionAddrs`] as its
+/// `ConnectInfo`) has no ends to judge and is refused as
+/// [`Exposure::Public`].
+pub(crate) fn refusal(
+    policy: ExposurePolicy,
+    addrs: Option<ConnectionAddrs>,
+    log: &RefusalLog,
+) -> Option<Response> {
     let refusal = match addrs {
         Some(ConnectionAddrs { remote, local }) => policy.check(remote, local).err()?,
         None => Refusal::NotPrivate,
     };
-    tracing::warn!(
-        peer = ?addrs.map(|addrs| addrs.remote),
-        local = ?addrs.and_then(|addrs| addrs.local),
-        %refusal,
-        "plaintext connection refused by the exposure gate"
-    );
+    if let Some(suppressed) = log.next_line() {
+        tracing::warn!(
+            peer = ?addrs.map(|addrs| addrs.remote),
+            local = ?addrs.and_then(|addrs| addrs.local),
+            %refusal,
+            suppressed,
+            "plaintext connection refused by the exposure gate"
+        );
+    }
     Some((StatusCode::FORBIDDEN, refusal.to_string()).into_response())
+}
+
+/// The least time between two refusal warning lines.
+const REFUSAL_LOG_INTERVAL: Duration = Duration::from_secs(1);
+
+/// One limiter for every warning line a peer can trigger before it
+/// authenticates: this gate's refusals, the `Host`/`Origin` allow-list's,
+/// the `/ws` upgrade's 503s, and a handshake closed for a missing or
+/// invalid `hello` or a wrong token. The log is never rotated while the
+/// daemon runs, so a peer repeating a refused request must not be able to
+/// grow it without bound. The first refusal is always logged; after that at
+/// most one line per [`REFUSAL_LOG_INTERVAL`] is, for all kinds together,
+/// and each logged line carries `suppressed`: how many refusals went
+/// unlogged since the previous line. A flood therefore stays visible, with
+/// its size; the count for its tail is reported on the next refusal line.
+#[derive(Debug, Default)]
+pub(crate) struct RefusalLog {
+    /// When the last line was logged (`None` before the first) and how many
+    /// refusals went unlogged since.
+    window: Mutex<(Option<Instant>, u64)>,
+}
+
+impl RefusalLog {
+    /// Whether the refusal happening now gets a warning line:
+    /// `Some(suppressed)` when it does, `None` when it was counted for the
+    /// next one instead.
+    pub(crate) fn next_line(&self) -> Option<u64> {
+        self.next_line_at(Instant::now())
+    }
+
+    fn next_line_at(&self, now: Instant) -> Option<u64> {
+        let mut window = self.window.lock();
+        let (last, suppressed) = &mut *window;
+        if last.is_some_and(|last| now.duration_since(last) < REFUSAL_LOG_INTERVAL) {
+            *suppressed += 1;
+            return None;
+        }
+        *last = Some(now);
+        Some(std::mem::take(suppressed))
+    }
 }
 
 #[cfg(test)]
@@ -344,6 +397,35 @@ mod tests {
                 "{public}"
             );
         }
+    }
+
+    /// The first refusal is logged, the ones inside the interval are only
+    /// counted, and the next line after it reports that count, once.
+    #[test]
+    fn test_refusal_lines_are_throttled_without_losing_the_count() {
+        let log = RefusalLog::default();
+        let start = Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        assert_eq!(
+            log.next_line_at(at(0)),
+            Some(0),
+            "the first refusal is logged"
+        );
+        for millis in [1, 10, 500, 999] {
+            assert_eq!(log.next_line_at(at(millis)), None, "{millis} ms");
+        }
+        assert_eq!(
+            log.next_line_at(at(1000)),
+            Some(4),
+            "the next line carries what was suppressed"
+        );
+        assert_eq!(log.next_line_at(at(1500)), None);
+        assert_eq!(log.next_line_at(at(5000)), Some(1));
+        assert_eq!(
+            log.next_line_at(at(6000)),
+            Some(0),
+            "the count is reported once"
+        );
     }
 
     #[test]

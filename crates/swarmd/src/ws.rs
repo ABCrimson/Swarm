@@ -163,9 +163,9 @@ pub(crate) async fn upgrade(
 ) -> Response {
     let peer = addrs.remote;
     if state.shutdown.is_cancelled() {
-        return refuse(peer, "Daemon Shutting Down.");
+        return refuse(&state.refusals, peer, "Daemon Shutting Down.");
     }
-    if let Some(refused) = exposure::refusal(state.exposure, Some(addrs)) {
+    if let Some(refused) = exposure::refusal(state.exposure, Some(addrs), &state.refusals) {
         return refused;
     }
     let admission = if bearer_token(&headers).is_some_and(|token| state.token.matches(token)) {
@@ -173,18 +173,22 @@ pub(crate) async fn upgrade(
         // handshake permit that idle sockets could have used up.
         match Arc::clone(&state.connections).try_acquire_owned() {
             Ok(slot) => Admission::Authenticated(slot),
-            Err(_) => return refuse(peer, "Too Many Connections."),
+            Err(_) => return refuse(&state.refusals, peer, "Too Many Connections."),
         }
     } else if state.connections.available_permits() == 0 {
         // An early answer while the daemon is full; the authoritative
         // reservation happens once `hello` authenticates.
-        return refuse(peer, "Too Many Connections.");
+        return refuse(&state.refusals, peer, "Too Many Connections.");
     } else {
         let Ok(from_peer) = state.peer_handshakes.try_acquire(peer.ip()) else {
-            return refuse(peer, "Too Many Pending Connections From This Address.");
+            return refuse(
+                &state.refusals,
+                peer,
+                "Too Many Pending Connections From This Address.",
+            );
         };
         let Ok(pooled) = Arc::clone(&state.handshakes).try_acquire_owned() else {
-            return refuse(peer, "Too Many Pending Connections.");
+            return refuse(&state.refusals, peer, "Too Many Pending Connections.");
         };
         Admission::Pending(pooled, from_peer)
     };
@@ -223,7 +227,14 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
     let (last_seq, token) = match hello {
         Ok(Ok(hello)) => hello,
         Ok(Err(HelloError::Invalid(what))) => {
-            tracing::warn!(%peer, what, "WebSocket closed: the first message was not a valid `hello`");
+            if let Some(suppressed) = state.refusals.next_line() {
+                tracing::warn!(
+                    %peer,
+                    what,
+                    suppressed,
+                    "WebSocket closed: the first message was not a valid `hello`"
+                );
+            }
             close_now(&mut sink, close_code::POLICY, "Expected A `hello` Frame.").await;
             return;
         }
@@ -236,7 +247,13 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
             return;
         }
         Err(_elapsed) => {
-            tracing::warn!(%peer, "WebSocket closed: no `hello` within the handshake deadline");
+            if let Some(suppressed) = state.refusals.next_line() {
+                tracing::warn!(
+                    %peer,
+                    suppressed,
+                    "WebSocket closed: no `hello` within the handshake deadline"
+                );
+            }
             close_now(
                 &mut sink,
                 close_code::POLICY,
@@ -260,7 +277,9 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
             .as_deref()
             .is_some_and(|token| state.token.matches(token));
     if !authenticated {
-        tracing::warn!(%peer, "WebSocket closed: invalid or missing token");
+        if let Some(suppressed) = state.refusals.next_line() {
+            tracing::warn!(%peer, suppressed, "WebSocket closed: invalid or missing token");
+        }
         close_now(&mut sink, CLOSE_UNAUTHORIZED, "Unauthorized.").await;
         return;
     }

@@ -54,7 +54,7 @@ use swarm_core::protocol::ServerCaps;
 use swarm_core::runtime::Runtime;
 
 use crate::auth::{DaemonToken, HostPolicy, Rejection};
-use crate::exposure::ExposurePolicy;
+use crate::exposure::{ExposurePolicy, RefusalLog};
 
 /// Connection and message limits. [`Limits::default`] is what the daemon
 /// runs with; tests shrink the timeouts.
@@ -162,6 +162,9 @@ pub struct Shared {
     /// Every WebSocket connection and in-flight RPC, so [`serve`] can wait
     /// for them after shutdown starts.
     pub(crate) tasks: TaskTracker,
+    /// Throttles the warning lines for refusals a peer can trigger before it
+    /// authenticates.
+    pub(crate) refusals: RefusalLog,
 }
 
 impl Deref for AppState {
@@ -193,6 +196,7 @@ impl AppState {
             limits,
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
+            refusals: RefusalLog::default(),
         }))
     }
 
@@ -276,7 +280,7 @@ async fn guard_host(State(state): State<AppState>, request: Request, next: Next)
         .extensions()
         .get::<ConnectInfo<ConnectionAddrs>>()
         .map(|ConnectInfo(addrs)| *addrs);
-    if let Some(refused) = exposure::refusal(state.exposure, addrs) {
+    if let Some(refused) = exposure::refusal(state.exposure, addrs, &state.refusals) {
         return closing(refused);
     }
     let headers = request.headers();
@@ -311,14 +315,17 @@ async fn guard_host(State(state): State<AppState>, request: Request, next: Next)
             .check(addrs.and_then(|addrs| addrs.local), host, origin)
     };
     if let Err(rejection) = checked {
-        tracing::warn!(
-            peer = ?addrs.map(|addrs| addrs.remote),
-            host,
-            origin,
-            path = request.uri().path(),
-            %rejection,
-            "request rejected by the Host/Origin allow-list"
-        );
+        if let Some(suppressed) = state.refusals.next_line() {
+            tracing::warn!(
+                peer = ?addrs.map(|addrs| addrs.remote),
+                host,
+                origin,
+                path = request.uri().path(),
+                %rejection,
+                suppressed,
+                "request rejected by the Host/Origin allow-list"
+            );
+        }
         return closing((StatusCode::FORBIDDEN, rejection.to_string()).into_response());
     }
     next.run(request).await

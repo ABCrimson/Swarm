@@ -16,9 +16,13 @@ use tokio::sync::OwnedSemaphorePermit;
 use super::upgrade;
 #[cfg(doc)]
 use crate::Limits;
+use crate::exposure::RefusalLog;
 
-pub(super) fn refuse(peer: SocketAddr, reason: &'static str) -> Response {
-    tracing::warn!(%peer, reason, "WebSocket upgrade refused");
+/// The 503 for an upgrade [`upgrade`] cannot admit, logged through `log`.
+pub(super) fn refuse(log: &RefusalLog, peer: SocketAddr, reason: &'static str) -> Response {
+    if let Some(suppressed) = log.next_line() {
+        tracing::warn!(%peer, reason, suppressed, "WebSocket upgrade refused");
+    }
     (StatusCode::SERVICE_UNAVAILABLE, reason).into_response()
 }
 
