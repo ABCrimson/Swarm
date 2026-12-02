@@ -8,6 +8,7 @@
 
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Activity } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToolApprovalPrompt } from "#components/ai/ToolApprovalPrompt";
 import {
@@ -966,6 +967,36 @@ describe("ToolApprovalPrompt arming", () => {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     });
   }
+
+  it("disarms a call while its page is hidden and arms it again 500 ms after it is shown", async () => {
+    const { rerender } = render(
+      <Activity mode="visible">
+        <ToolApprovalPrompt workerId={W} />
+      </Activity>,
+    );
+    const [result] = await show("/home/u/a.txt");
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+
+    rerender(
+      <Activity mode="hidden">
+        <ToolApprovalPrompt workerId={W} />
+      </Activity>,
+    );
+    await act(async () => {});
+    rerender(
+      <Activity mode="visible">
+        <ToolApprovalPrompt workerId={W} />
+      </Activity>,
+    );
+
+    tryEveryButton();
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS - 1));
+    tryEveryButton();
+    act(() => vi.advanceTimersByTime(1));
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(await result).toMatchObject({ success: false });
+  });
 
   it("leaves no timer behind when the prompt unmounts before the call is armed", async () => {
     const { unmount } = render(<ToolApprovalPrompt workerId={W} />);

@@ -9,6 +9,7 @@
 // through every clip (scroller, band, pane, viewport).
 
 import "#test/browser-styles";
+import { Activity } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -454,6 +455,35 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
 
     expect(getPendingToolApprovals()).toHaveLength(0);
     await expect.element(page.getByRole("textbox")).toHaveFocus();
+  });
+
+  it("answers nothing from a click in the commit that shows a hidden page again", async () => {
+    mount(330);
+    const mounted = root;
+    if (mounted === undefined) throw new Error("No root");
+    const render = (mode: "visible" | "hidden") =>
+      flushSync(() =>
+        mounted.render(
+          <Activity mode={mode}>
+            <AIChat workerId={W} />
+          </Activity>,
+        ),
+      );
+    render("visible");
+    void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+    await prompt("read_file");
+    await expect.element(allowOnce).toBeEnabled();
+
+    render("hidden");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    render("visible");
+    const button = allowOnce.element();
+    const enabledOnShow = !button.matches(":disabled");
+    if (button instanceof HTMLButtonElement) button.click();
+
+    expect(enabledOnShow).toBe(false);
+    expect(getPendingToolApprovals()).toHaveLength(1);
+    await expect.element(allowOnce).toBeEnabled({ timeout: 2000 });
   });
 
   it("scrolls Show All into its scroller when Tab reaches it", async () => {

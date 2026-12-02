@@ -50,13 +50,18 @@ const ARMING_DELAY_MS = 500;
  * Whether the shown call has been on screen for `ARMING_DELAY_MS`. False at
  * mount, and the row is keyed by the call, so every new call starts unarmed;
  * it fails closed, since a timer that never fires arms nothing, and an
- * unmount clears the timer.
+ * unmount clears the timer. A hidden `<Activity>` (PageHost's pages, Tabs'
+ * panels) runs the cleanup too, which disarms the call, so it is unarmed
+ * again for `ARMING_DELAY_MS` each time its page is shown.
  */
 function useArmed(): boolean {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setArmed(true), ARMING_DELAY_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      setArmed(false);
+    };
   }, []);
   return armed;
 }
