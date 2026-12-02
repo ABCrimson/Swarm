@@ -423,6 +423,24 @@ describe("event-bus", () => {
       expect(invokeMock).toHaveBeenNthCalledWith(1, "events_since", { afterSeq: 1 });
       expect(invokeMock).toHaveBeenNthCalledWith(2, "events_since", { afterSeq: 3 });
     });
+
+    it("dispatches the ephemeral events buffered below a backfilled row before that row", async () => {
+      const { promise: rows, resolve: answer } = Promise.withResolvers<DomainEvent[]>();
+      invokeMock.mockReturnValueOnce(rows);
+      await connectEventBus();
+      const seen: number[] = [];
+      onEvent("*", (e) => seen.push(e.seq));
+      push(ev(100));
+
+      // 103 opens the gap; 104 (say terminal output) and 105 arrive live during the backfill.
+      push(ev(103));
+      push(ev(104));
+      push(ev(105));
+      answer([ev(105)]); // 101-104 were never persisted but for 105
+
+      await vi.waitFor(() => expect(seen).toStrictEqual([100, 103, 104, 105]));
+      expect(invokeMock).toHaveBeenCalledExactlyOnceWith("events_since", { afterSeq: 100 });
+    });
   });
 
   describe("daemon replay", () => {

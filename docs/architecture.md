@@ -679,7 +679,8 @@ reset; an open socket that delivers no frame within `WAKE_PROBE_MS` (1500 ms, th
 periods) is abandoned and reconnects. A transport stopped by `DaemonAuthError` ignores wakes.
 
 `src/lib/event-bus.ts` subscribes to `swarm://events`, validates the envelope, dedupes by seq, and on a
-seq gap buffers live events and backfills from `events_since` (pages of 5000), retrying with doubling
+seq gap buffers live events and backfills from `events_since` (pages of 5000; a buffered event
+below a backfilled row is dispatched before it), retrying with doubling
 delays (0.25 s upward, 6 attempts) before skipping an unfillable gap. An empty page means the gap was
 ephemeral by design. A swarmd replay (`swarm://replay` start to end, from `wsTransport`) is the
 exception: its gaps are ephemeral by design and are not backfilled, and `replayEnd.seq` becomes the

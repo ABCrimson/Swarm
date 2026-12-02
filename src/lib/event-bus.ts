@@ -233,8 +233,14 @@ async function backfill(afterSeq: number): Promise<void> {
       }
       for (const raw of page) {
         const parsed = DomainEventSchema.safeParse(raw);
-        if (parsed.success) dispatch(parsed.data);
-        else console.error("event-bus: skipped an invalid backfill row", parsed.error.issues);
+        if (parsed.success) {
+          // The page holds every persisted event after the cursor, in order,
+          // so a buffered live event below this row is either an earlier row
+          // (dropped as seen) or ephemeral: it goes first, or this row's seq
+          // would make the flush drop it as already seen.
+          dispatchPendingBefore(parsed.data.seq);
+          dispatch(parsed.data);
+        } else console.error("event-bus: skipped an invalid backfill row", parsed.error.issues);
       }
       if (page.length < PAGE_LIMIT) break;
       // The next page starts after this page's last row, valid or not.
