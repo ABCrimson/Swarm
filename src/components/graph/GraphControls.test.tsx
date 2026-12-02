@@ -13,8 +13,8 @@
 // `useReactFlow` is mocked (d3-zoom's animated viewport never settles
 // deterministically under jsdom), so zoom assertions are on the calls.
 
-import { open } from "@tauri-apps/plugin-dialog";
-import { readTextFile } from "@tauri-apps/plugin-fs";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ReactFlowProvider } from "@xyflow/react";
@@ -168,6 +168,24 @@ describe("GraphControls — workflow files", () => {
       expect(toast.success).toHaveBeenCalledWith("Workflow Imported", {
         description: "Placed 1 Of 1 Nodes, Added 0 Annotations",
       });
+    });
+
+    // The save dialog's path is filesystem-controlled, so the toast shows it
+    // escaped as a path: a backslash before `n` is doubled, a bidi control spelled out.
+    it("names the exported file's path escaped as a path", async () => {
+      const user = userEvent.setup();
+      const path = `C:\\new\\wf${String.fromCodePoint(0x202e)}nosj.json`;
+      vi.mocked(save).mockResolvedValueOnce(path);
+      renderControls();
+
+      await user.click(screen.getByRole("button", { name: "Export Workflow" }));
+
+      await waitFor(() =>
+        expect(toast.success).toHaveBeenCalledWith("Workflow Exported", {
+          description: String.raw`C:\\new\wf\u202Enosj.json`,
+        }),
+      );
+      expect(writeTextFile).toHaveBeenCalledWith(path, JSON.stringify(WORKFLOW, null, 2));
     });
 
     it("rejects a file that is not a workflow without touching the graph", async () => {

@@ -1,5 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
-import { Suspense } from "react";
+import { Suspense, startTransition } from "react";
 import { describe, expect, it } from "vitest";
 import { FileViewer } from "#components/workspace/FileViewer";
 import type { FilePreview } from "#lib/file-preview";
@@ -201,6 +201,49 @@ describe("FileViewer", () => {
     const notice = screen.getByRole(role);
     expect(notice).toHaveTextContent(message);
     expect(notice).toHaveAccessibleName("");
-    expect(screen.queryByRole(role === "alert" ? "status" : "alert")).not.toBeInTheDocument();
+    expect(screen.getByRole(role === "alert" ? "status" : "alert")).toBeEmptyDOMElement();
   });
+
+  // A screen reader announces a change inside a live region it already
+  // tracks; a region inserted with its text already in it may go unannounced
+  // (MDN, ARIA live regions: "Establish the live region before updating its
+  // content"). Both regions stay mounted, empty while contents show, and a new
+  // selection replaces the notice node inside them, which is an addition even
+  // when the text is the same. No real screen reader runs here: this pins the
+  // DOM contract only.
+  it.for([
+    [{ kind: "binary" }, "status"],
+    [{ kind: "error", message: "denied" }, "alert"],
+  ] as const)(
+    "replaces the %o notice node inside a region that stays mounted (role %s)",
+    async ([preview, role]) => {
+      const select = (path: string, shown: FilePreview) => (
+        <Suspense fallback={<p>Loading</p>}>
+          <FileViewer selection={{ path, preview: Promise.resolve(shown) }} />
+        </Suspense>
+      );
+      const view = await act(async () =>
+        render(select("/proj/a.txt", { kind: "text", text: "a" })),
+      );
+      const region = screen.getByRole(role);
+      expect(region).toBeEmptyDOMElement();
+
+      // The workspace panel changes the selection in a transition, as here.
+      await act(async () => startTransition(() => view.rerender(select("/proj/a.bin", preview))));
+      const first = region.firstElementChild;
+      expect(first).not.toBeNull();
+      const text = region.textContent;
+
+      await act(async () => startTransition(() => view.rerender(select("/proj/b.bin", preview))));
+      expect(screen.getByRole(role)).toBe(region);
+      expect(region.firstElementChild).not.toBe(first);
+      expect(region.textContent).toBe(text);
+
+      await act(async () =>
+        startTransition(() => view.rerender(select("/proj/b.txt", { kind: "text", text: "b" }))),
+      );
+      expect(screen.getByRole(role)).toBe(region);
+      expect(region).toBeEmptyDOMElement();
+    },
+  );
 });

@@ -4,7 +4,7 @@ import { useReactFlow } from "@xyflow/react";
 import { useAtomValue } from "jotai";
 import { useEffect, useEffectEvent } from "react";
 import { toast } from "sonner";
-import { escapeForDisplay } from "#lib/display-escape";
+import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { hasCapability, isTauri } from "#lib/tauri";
 import type { WorkflowDefinition } from "#lib/workflow";
@@ -92,7 +92,7 @@ export function GraphControls({
       });
       if (!filePath) return;
       await writeTextFile(filePath, JSON.stringify(getWorkflow(), null, 2));
-      toast.success("Workflow Exported", { description: filePath });
+      toast.success("Workflow Exported", { description: escapePathForDisplay(filePath) });
     } catch (err) {
       toast.error("Export Failed", { description: escapeForDisplay(errorMessage(err)) });
     }

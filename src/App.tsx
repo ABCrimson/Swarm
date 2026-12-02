@@ -52,7 +52,10 @@ export function App(): React.ReactElement {
     const reportFailure = (err: unknown): void => {
       console.error("[App] Event bus connection failed:", err);
       // A refused daemon token is final (the transport never retries it), so its toast stays up.
+      // The first connect and the refusal channel can both report one refusal; the fixed id makes
+      // the second raise update the toast still shown instead of stacking another.
       toast.error("Live Updates Unavailable", {
+        id: "live-updates-unavailable",
         description: escapeForDisplay(errorMessage(err)),
         ...(err instanceof DaemonAuthError && { duration: Number.POSITIVE_INFINITY }),
       });

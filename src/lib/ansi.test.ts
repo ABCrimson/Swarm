@@ -21,4 +21,84 @@ describe("stripAnsi", () => {
   it("normalises CRLF to LF and leaves plain text alone", () => {
     expect(stripAnsi("line 1\r\nline 2\n")).toBe("line 1\nline 2\n");
   });
+
+  it.each([
+    ["tput sgr0 (charset designation, then SGR reset)", "ok\u001b(B\u001b[mdone", "okdone"],
+    [
+      "cursor movement, positioning and DEC private modes",
+      "\u001b[2A\u001b[10;20H\u001b[?25lx\u001b[?25h\u001b[3J",
+      "x",
+    ],
+    [
+      "SGR with colon sub-parameters (truecolour, curly underline)",
+      "\u001b[38:2::255:0:0mred\u001b[4:3mcurly\u001b[0m",
+      "redcurly",
+    ],
+    [
+      "an OSC 8 hyperlink ended by BEL",
+      "see \u001b]8;;https://example.com/a?b=c\u0007the docs\u001b]8;;\u0007.",
+      "see the docs.",
+    ],
+    [
+      "an OSC 8 hyperlink ended by ST",
+      "see \u001b]8;id=1;https://example.com\u001b\\the docs\u001b]8;;\u001b\\.",
+      "see the docs.",
+    ],
+    ["an OSC 52 clipboard write", "\u001b]52;c;aGVsbG8=\u0007after", "after"],
+    ["a DCS request (DECRQSS) ended by ST", '\u001bP$q"p\u001b\\ok', "ok"],
+    ["a DCS whose data holds a BEL, ended by ST", '\u001bP1$r0"p\u0007x\u001b\\ok', "ok"],
+    ["an APC (kitty graphics) ended by ST", "\u001b_Gf=24,a=T;AAAA\u001b\\img", "img"],
+    ["SOS and PM strings ended by ST", "a\u001bXsos\u001b\\b\u001b^pm\u001b\\c", "abc"],
+    [
+      "charset designations (G0 to G3, UTF-8 select, DEC line drawing)",
+      "\u001b(0lqk\u001b(B\u001b)0\u001b*B\u001b+A\u001b%G\u001b#8|",
+      "lqk|",
+    ],
+    ["ESC 7 and ESC 8 (save and restore cursor)", "\u001b7saved\u001b8", "saved"],
+    ["reverse index, keypad modes and a full reset", "\u001bM\u001b=\u001b>\u001bcx", "x"],
+    [
+      "bracketed paste mode and its markers",
+      "\u001b[?2004h\u001b[200~pasted\u001b[201~\u001b[?2004l",
+      "pasted",
+    ],
+    ["an OSC cut short by the next escape", "\u001b]0;title\u001b[1mbold", "bold"],
+    ["an OSC cancelled by CAN", "a\u001b]0;title\u0018b", "ab"],
+    ["an OSC cut short by an 8-bit CSI", "\u001b]0;title\u009b31mred", "red"],
+    ["a DEL inside a CSI", "\u001b[3\u007f1mx", "x"],
+    ["a CSI around a newline, which xterm.js runs, keeping it", "a\u001b[1\n;2mb", "a\nb"],
+    ["a CSI around a BEL and an EM, keeping both", "a\u001b[3\u00071\u0019mb", "a\u0007\u0019b"],
+    ["8-bit CSI, OSC, DCS and ST", "\u009b1mbold\u009d0;title\u009c \u0090q\u009cend", "bold end"],
+    ["a stray ESC before a complete sequence", "\u001b\u001b[31mx", "x"],
+    [
+      "a stray ST, as a tmux passthrough leaves",
+      "a\u001bPtmux;\u001b\u001b]52;c;Zm9v\u0007\u001b\\b",
+      "ab",
+    ],
+    ["a lone ST", "a\u001b\\b", "ab"],
+    ["a CSI cut short by the next escape", "\u001b[38;5\u001b[0mx", "x"],
+    ["a charset designation cancelled by SUB", "a\u001b(\u001ab", "ab"],
+    ["an unterminated OSC at the end", "before\u001b]8;;https://example.com/pa", "before"],
+    ["an unterminated CSI at the end", "before\u001b[38;5", "before"],
+    ["an unterminated DCS at the end", "before\u001bP$q", "before"],
+    ["an unfinished charset designation at the end", "before\u001b(", "before"],
+    ["a lone ESC at the end", "before\u001b", "before"],
+  ])("removes %s", (_name, input, visible) => {
+    expect(stripAnsi(input)).toBe(visible);
+  });
+
+  it("keeps controls that are not part of an escape sequence, for the preview to spell out", () => {
+    expect(stripAnsi("a\u0007b\rc\u0085d")).toBe("a\u0007b\rc\u0085d");
+  });
+
+  it("strips a 1 MB unterminated sequence in linear time", () => {
+    const body = "a".repeat(1_000_000);
+    const start = performance.now();
+    expect(stripAnsi(`x\u001b]0;${body}`)).toBe("x");
+    expect(stripAnsi(`x\u001bP${body}`)).toBe("x");
+    expect(stripAnsi(`x\u001b[${"1;".repeat(500_000)}`)).toBe("x");
+    expect(stripAnsi(`x${"\u001b]".repeat(500_000)}`)).toBe("x");
+    expect(stripAnsi(`${"\u001b[1".repeat(300_000)}\u001b[mx`)).toBe("x");
+    // A linear scan takes milliseconds; a quadratic one takes minutes.
+    expect(performance.now() - start).toBeLessThan(500);
+  });
 });

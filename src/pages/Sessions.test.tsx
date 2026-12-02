@@ -321,6 +321,35 @@ describe("Sessions — export and templates", () => {
     expect(toast.success).toHaveBeenCalledWith("Session Exported To C:\\out\\q3-big-plan.md");
   });
 
+  // A path from the save dialog is filesystem-controlled: each export toast
+  // shows it through escapePathForDisplay, so a backslash before `n` is
+  // doubled, any other backslash stays single, and a bidi control is spelled out.
+  it("shows the path each export was saved to escaped as a path", async () => {
+    const user = userEvent.setup();
+    const rlo = String.fromCodePoint(0x202e);
+    const session = addSession({ name: "Plan" });
+    useSessionStore.getState().setActiveSession(session.id);
+    mockSaveToFile
+      .mockResolvedValueOnce(`C:\\new\\a${rlo}dm.md`)
+      .mockResolvedValueOnce(`C:\\new\\b${rlo}nosj.json`)
+      .mockResolvedValueOnce(`C:\\new\\c${rlo}vsc.csv`);
+    await renderPage();
+
+    await user.click(screen.getByRole("button", { name: "Export MD" }));
+    await user.click(screen.getByRole("button", { name: "Export JSON" }));
+    await user.click(screen.getByRole("button", { name: "Export Metrics" }));
+
+    expect(toast.success).toHaveBeenCalledWith(
+      String.raw`Session Exported To C:\\new\a\u202Edm.md`,
+    );
+    expect(toast.success).toHaveBeenCalledWith(
+      String.raw`Session Exported To C:\\new\b\u202Enosj.json`,
+    );
+    expect(toast.success).toHaveBeenCalledWith(
+      String.raw`Metrics Exported To C:\\new\c\u202Evsc.csv`,
+    );
+  });
+
   function appliedSession(): Session {
     return {
       id: crypto.randomUUID(),
