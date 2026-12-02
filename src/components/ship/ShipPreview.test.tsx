@@ -518,11 +518,47 @@ describe("ShipPreview — agent-controlled names", () => {
     expect(within(group).getByRole("radio", { name: /Already Staged/ })).toBeInTheDocument();
   });
 
-  it("escapes control characters in a blocker", () => {
+  it("escapes control characters in a blocker, inside its code run too", () => {
+    const rlo = String.fromCodePoint(0x202e);
     renderPreview({
-      preflight: makePreflight({ canShip: false, blockers: ["Branch `a\u202Eb` Is Protected"] }),
+      preflight: makePreflight({ canShip: false, blockers: [`Branch \`a${rlo}b\` Is Protected`] }),
     });
-    expect(screen.getByText("Branch `a\\u202Eb` Is Protected")).toBeInTheDocument();
+    const blocker = screen.getByRole("alert").firstElementChild;
+    expect(blocker?.querySelector("code")?.textContent).toBe(String.raw`a\u202Eb`);
+    expect(blocker?.textContent).toBe(String.raw`Branch a\u202Eb Is Protected`);
+  });
+
+  // The backend's preflight blockers (git/ship/preflight.rs, mod.rs) name a
+  // branch or remote between backticks; the list draws each as code and
+  // drops the backticks, as the failure notice does.
+  it.each([
+    [
+      "Branch `main` Is Protected \u2014 Ship Refuses To Push Directly To It.",
+      ["main"],
+      "Branch main Is Protected \u2014 Ship Refuses To Push Directly To It.",
+    ],
+    [
+      "Branch `x` Is The Same As The Base Branch \u2014 Nothing To Compare.",
+      ["x"],
+      "Branch x Is The Same As The Base Branch \u2014 Nothing To Compare.",
+    ],
+    [
+      "No `origin` Remote Configured \u2014 Add One Before Shipping.",
+      ["origin"],
+      "No origin Remote Configured \u2014 Add One Before Shipping.",
+    ],
+    [
+      "Remote `origin` Has 2 Push URLs \u2014 Git Pushes To All Of Them.",
+      ["origin"],
+      "Remote origin Has 2 Push URLs \u2014 Git Pushes To All Of Them.",
+    ],
+  ])("draws a blocker's backticked run as code: %s", (sent, runs, shown) => {
+    renderPreview({ preflight: makePreflight({ canShip: false, blockers: [sent] }) });
+    const blocker = screen.getByRole("alert").firstElementChild;
+    expect([...(blocker?.querySelectorAll("code") ?? [])].map((code) => code.textContent)).toEqual(
+      runs,
+    );
+    expect(blocker?.textContent).toBe(shown);
   });
 });
 

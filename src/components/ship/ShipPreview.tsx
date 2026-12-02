@@ -11,6 +11,7 @@ import {
 } from "#lib/ship-causal";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import type { CausalTurn, ShipContext, ShipPreflight, StagingMode } from "#store/types";
+import { ShipLead } from "./ShipLead.tsx";
 
 interface ShipPreviewProps {
   readonly preflight: ShipPreflight;
@@ -285,7 +286,7 @@ export function ShipPreview({
         <div className={BLOCKER_LIST_CLASS} role="alert">
           {preflight.blockers.map((blocker) => (
             <span key={blocker} className={BLOCKER_ITEM_CLASS}>
-              {escapeForDisplay(blocker)}
+              <ShipLead text={blocker} />
             </span>
           ))}
         </div>
