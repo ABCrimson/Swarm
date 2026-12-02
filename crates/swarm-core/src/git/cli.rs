@@ -270,7 +270,9 @@ impl GitOutput {
 ///
 /// # Errors
 ///
-/// * [`AppError::Git`] — `git` could not be spawned or waited on.
+/// * [`AppError::Git`] — `git` could not be spawned or waited on, or a
+///   thread to feed or drain its pipes could not start (the started
+///   `git` tree is then killed and reaped).
 /// * [`AppError::GitTimeout`] — `timeout` elapsed; the process tree was
 ///   terminated (see the module doc).
 pub fn run(args: &[impl AsRef<OsStr>], timeout: Duration) -> Result<GitOutput, AppError> {
@@ -381,24 +383,19 @@ fn execute(
         .spawn()
         .map_err(|e| AppError::Git(format!("failed to spawn `git {name}`: {e}")))?;
 
-    if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        // A write error means git exited without reading everything
-        // (e.g. it rejected an option first); its exit status and
-        // stderr carry the real failure, so the error is dropped.
-        std::thread::spawn(move || {
-            let _ = pipe.write_all(&bytes);
-        });
-    }
-
     let (tx, rx) = mpsc::channel();
     let mut collected = Collected::default();
-    if let Some(pipe) = child.stdout.take() {
-        spawn_reader(pipe, Stream::Stdout, tx.clone());
-        collected.open_pipes += 1;
-    }
-    if let Some(pipe) = child.stderr.take() {
-        spawn_reader(pipe, Stream::Stderr, tx);
-        collected.open_pipes += 1;
+    if let Err(e) = start_pipe_threads(&mut child, stdin, tx, &mut collected) {
+        // `git` is already running: kill its tree and reap it rather than
+        // leave it unreaped with nothing draining its output.
+        tree_kill::kill(&mut child);
+        child
+            .wait()
+            .inspect_err(|error| tracing::warn!(command = %name, %error, "reaping git failed"))
+            .ok();
+        return Err(AppError::Git(format!(
+            "failed to start an I/O thread for `git {name}`: {e}"
+        )));
     }
 
     let deadline = Instant::now() + timeout;
@@ -456,29 +453,71 @@ fn execute(
     Ok(GitOutput::new(status, collected.stdout, collected.stderr))
 }
 
+/// Starts the threads that feed `child`'s stdin (when `stdin` carries a
+/// payload) and drain its stdout and stderr, counting each drained pipe
+/// in `collected`. A thread that cannot start is an error; a pipe whose
+/// thread never started is dropped (closed) with it.
+fn start_pipe_threads(
+    child: &mut Child,
+    stdin: Option<Vec<u8>>,
+    tx: Sender<Chunk>,
+    collected: &mut Collected,
+) -> std::io::Result<()> {
+    if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        // A write error means git exited without reading everything
+        // (e.g. it rejected an option first); its exit status and
+        // stderr carry the real failure, so the error is dropped.
+        std::thread::Builder::new()
+            .name("git-stdin".to_owned())
+            .spawn(move || {
+                let _ = pipe.write_all(&bytes);
+            })?;
+    }
+    if let Some(pipe) = child.stdout.take() {
+        spawn_reader(pipe, Stream::Stdout, tx.clone())?;
+        collected.open_pipes += 1;
+    }
+    if let Some(pipe) = child.stderr.take() {
+        spawn_reader(pipe, Stream::Stderr, tx)?;
+        collected.open_pipes += 1;
+    }
+    Ok(())
+}
+
 /// Drains `pipe` on a background thread, forwarding each chunk as it
 /// arrives. Draining concurrently with the wait loop keeps a chatty
 /// child from blocking on a full pipe buffer; forwarding chunks (rather
 /// than one buffer at EOF) lets the caller keep partial output when a
 /// grandchild holds the pipe open past `git`'s exit.
-fn spawn_reader<R: Read + Send + 'static>(mut pipe: R, stream: Stream, tx: Sender<Chunk>) {
-    std::thread::spawn(move || {
-        let mut buf = vec![0; READ_CHUNK];
-        loop {
-            match pipe.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    if tx.send(Chunk::Data(stream, buf[..n].to_vec())).is_err() {
-                        return;
+fn spawn_reader<R: Read + Send + 'static>(
+    mut pipe: R,
+    stream: Stream,
+    tx: Sender<Chunk>,
+) -> std::io::Result<()> {
+    let name = match stream {
+        Stream::Stdout => "git-stdout",
+        Stream::Stderr => "git-stderr",
+    };
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            let mut buf = vec![0; READ_CHUNK];
+            loop {
+                match pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if tx.send(Chunk::Data(stream, buf[..n].to_vec())).is_err() {
+                            return;
+                        }
                     }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(_) => break,
             }
-        }
-        // The receiver may already be gone (drain grace elapsed).
-        let _ = tx.send(Chunk::Eof);
-    });
+            // The receiver may already be gone (drain grace elapsed).
+            let _ = tx.send(Chunk::Eof);
+        })?;
+    Ok(())
 }
 
 /// Terminates a timed-out `git` and everything it started — see the
