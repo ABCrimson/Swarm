@@ -1,7 +1,6 @@
 //! The `claude` child process: binary resolution, stdin writer, spawn,
 //! reap and the `initialize` handshake.
 
-use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::io::Write;
 use std::mem::DropGuard;
@@ -19,7 +18,7 @@ use super::{EXIT_POLL_INTERVAL, SHUTDOWN_GRACE};
 use crate::agent::child_leases::ChildLease;
 use crate::agent::is_executable_file;
 use crate::error::AppError;
-use crate::worker::proc::{PipedHandle, spawn_piped, write_to_piped};
+use crate::worker::proc::{PipedHandle, StderrTail, spawn_piped, write_to_piped};
 
 // ── Binary resolution ────────────────────────────────────────────────
 
@@ -207,7 +206,7 @@ pub(super) struct Process {
     pub(super) stdin: StdinWriter,
     pub(super) lines: mpsc::Receiver<String>,
     pub(super) framer_errors: mpsc::UnboundedReceiver<AppError>,
-    pub(super) stderr_tail: Arc<parking_lot::Mutex<VecDeque<u8>>>,
+    pub(super) stderr_tail: Arc<StderrTail>,
 }
 
 impl Process {

@@ -41,7 +41,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use regex::Regex;
 
-use crate::worker::proc::STDERR_TAIL_CAP;
+use crate::worker::proc::{STDERR_TAIL_CAP, StderrTail};
 
 pub mod adapter;
 pub(crate) mod child_leases;
@@ -169,18 +169,32 @@ pub(crate) fn stderr_snippet(tail: &Mutex<VecDeque<u8>>) -> String {
     }
 }
 
-/// The child's last stderr bytes as [`stderr_snippet`], after waiting up to
-/// 200 ms for the piped stderr drain thread, which can trail the child's
-/// exit: without the wait, a crash that wrote a panic message could settle
-/// as "No Stderr Output". Shared by both provider adapters.
-pub(crate) async fn drained_stderr_snippet(tail: &Mutex<VecDeque<u8>>) -> String {
-    for _ in 0..10 {
-        if !tail.lock().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+/// How long [`drained_stderr_snippet`] waits for the end of stderr.
+const STDERR_DRAIN_DEADLINE: Duration = Duration::from_millis(200);
+
+/// The child's last stderr bytes as [`stderr_snippet`], once the piped
+/// stderr drain thread has read to end of stream or after
+/// [`STDERR_DRAIN_DEADLINE`], whichever comes first. The thread can trail
+/// the child's exit, so without the wait a crash that wrote a panic
+/// message could settle as "No Stderr Output"; and a fatal message is
+/// often the last of several writes, so a snapshot taken at the first
+/// byte could keep an early warning and miss the line that explains the
+/// failure. The deadline bounds the wait when a descendant outside the
+/// child's tree keeps the pipe open; the tail's ring bounds its size.
+/// Shared by both provider adapters.
+pub(crate) async fn drained_stderr_snippet(tail: &StderrTail) -> String {
+    drained_stderr_snippet_within(tail, STDERR_DRAIN_DEADLINE).await
+}
+
+/// [`drained_stderr_snippet`] with its deadline as `limit`.
+async fn drained_stderr_snippet_within(tail: &StderrTail, limit: Duration) -> String {
+    if !tail.ended_within(limit).await {
+        tracing::debug!(
+            ?limit,
+            "the stderr reader has not reached end of stream; taking the tail as it is"
+        );
     }
-    stderr_snippet(tail)
+    stderr_snippet(tail.bytes())
 }
 
 cfg_select! {
@@ -361,6 +375,73 @@ mod tests {
 
         let tail = Mutex::new(VecDeque::from(b"onlyonerun".to_vec()));
         assert_eq!(stderr_snippet(&tail), "Stderr: [Truncated]");
+    }
+
+    /// A child that writes its stderr in two parts 50 ms apart: the
+    /// snippet taken once the first part is in the tail still waits for
+    /// the second, which here is the line that explains the failure.
+    #[tokio::test]
+    async fn test_drained_stderr_snippet_waits_for_the_end_of_stderr() {
+        let (program, args) = if cfg!(windows) {
+            (
+                "powershell.exe",
+                vec![
+                    "-NoProfile".to_owned(),
+                    "-NonInteractive".to_owned(),
+                    "-Command".to_owned(),
+                    "[Console]::Error.WriteLine('fatal: request failed'); \
+                     Start-Sleep -Milliseconds 50; \
+                     [Console]::Error.WriteLine('caused by: token expired')"
+                        .to_owned(),
+                ],
+            )
+        } else {
+            (
+                "/bin/sh",
+                vec![
+                    "-c".to_owned(),
+                    "echo 'fatal: request failed' 1>&2; sleep 0.05; \
+                     echo 'caused by: token expired' 1>&2"
+                        .to_owned(),
+                ],
+            )
+        };
+        let handle =
+            crate::worker::proc::spawn_piped(program, &args, "", &std::collections::HashMap::new())
+                .expect("spawns");
+        let tail = &handle.stderr_tail;
+        // A minute, not the production deadline: on Windows the child is a
+        // cold-starting powershell.exe.
+        tokio::time::timeout(Duration::from_mins(1), async {
+            while tail.bytes().lock().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the first stderr part arrives");
+
+        let snippet = drained_stderr_snippet_within(tail, Duration::from_mins(1)).await;
+        assert!(
+            snippet.starts_with("Stderr: fatal: request failed")
+                && snippet.ends_with("caused by: token expired"),
+            "{snippet:?}"
+        );
+        let mut child = handle.child;
+        tokio::task::spawn_blocking(move || child.wait())
+            .await
+            .expect("the reap task ends")
+            .expect("the child is reaped");
+    }
+
+    /// A reader that never reaches end of stream (a descendant holding the
+    /// pipe) costs the deadline, then the snippet is what arrived.
+    #[tokio::test(start_paused = true)]
+    async fn test_drained_stderr_snippet_is_bounded_by_its_deadline() {
+        let tail = crate::worker::proc::StderrTail::default();
+        tail.bytes().lock().extend(b"fatal: boom\n");
+        let started = tokio::time::Instant::now();
+        assert_eq!(drained_stderr_snippet(&tail).await, "Stderr: fatal: boom");
+        assert_eq!(started.elapsed(), STDERR_DRAIN_DEADLINE);
     }
 
     #[cfg(unix)]

@@ -427,7 +427,7 @@ pub(super) async fn open_thread(
     let closed = |failure: RequestFailure, what: &str| match failure {
         RequestFailure::Closed => AppError::Ai(format!(
             "codex exited before answering {what} ({})",
-            stderr_snippet(&shared.stderr_tail)
+            stderr_snippet(shared.stderr_tail.bytes())
         )),
         other => other.into_app_error(what),
     };

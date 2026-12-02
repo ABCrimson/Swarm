@@ -550,7 +550,7 @@ impl AgentAdapter for CodexAdapter {
                 return Err(AppError::Ai(format!(
                     "codex did not finish its startup handshake within {:?} ({})",
                     timeouts.handshake,
-                    stderr_snippet(&shared.stderr_tail)
+                    stderr_snippet(shared.stderr_tail.bytes())
                 )));
             }
         };
@@ -582,7 +582,7 @@ impl AgentAdapter for CodexAdapter {
             teardown(&shared).await;
             return Err(AppError::Ai(format!(
                 "codex exited during startup ({})",
-                stderr_snippet(&shared.stderr_tail)
+                stderr_snippet(shared.stderr_tail.bytes())
             )));
         }
         Ok(Box::new(CodexSession { shared, thread_id }))

@@ -16,6 +16,7 @@ use crate::agent::adapter::{ExitSummary, PermissionId, TurnId};
 use crate::agent::child_leases::ChildLease;
 use crate::error::AppError;
 use crate::events::{EventSink, SwarmEvent};
+use crate::worker::proc::StderrTail;
 
 /// Where the session's single turn slot stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,7 +181,7 @@ pub(super) struct Shared {
     /// teardown to fill it, a concurrent caller waits for that run, and
     /// every later caller returns it.
     pub(super) exit: tokio::sync::OnceCell<ExitSummary>,
-    pub(super) stderr_tail: Arc<parking_lot::Mutex<VecDeque<u8>>>,
+    pub(super) stderr_tail: Arc<StderrTail>,
     /// Why the session is torn down, when SWARM knows it (a framer error).
     /// Written once, by the reader, and never consumed.
     pub(super) teardown_cause: OnceLock<String>,
