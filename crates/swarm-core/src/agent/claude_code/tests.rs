@@ -1008,10 +1008,17 @@ fn grandchild_pids(harness: &Harness) -> (u32, u32) {
 /// node's libuv job object already ends a non-detached child with its
 /// parent, so there the npm-shim test in `agent/codex/tests.rs` is the red
 /// test.
+///
+/// The stop killed the tree, so the reap after it kills only the child.
 #[tokio::test]
 async fn shutdown_mid_turn_ends_the_clis_grandchild() {
     let harness = Harness::new();
-    let session = harness.spawn("grandchild_mid_turn.mjs").await;
+    let spec = harness.spec();
+    let worker_id = spec.worker_id;
+    let session = harness
+        .try_spawn("grandchild_mid_turn.mjs", spec)
+        .await
+        .expect("spawn against the fake claude cli");
     send(session.as_ref(), "run a long command").await;
     harness.recorder.wait_for("agent_turn_delta", 1).await;
     let (cli, grandchild) = grandchild_pids(&harness);
@@ -1020,6 +1027,17 @@ async fn shutdown_mid_turn_ends_the_clis_grandchild() {
     session.shutdown().await.expect("shutdown");
     crate::test_support::assert_gone(cli, "the CLI").await;
     crate::test_support::assert_gone(grandchild, "the CLI's grandchild").await;
+    assert_eq!(reaped_with_tree_kill(worker_id), Some(false));
+}
+
+/// Whether the teardown of `worker_id` reaped its child with a tree kill,
+/// or `None` if it reaped none.
+fn reaped_with_tree_kill(worker_id: Uuid) -> Option<bool> {
+    super::teardown::REAPED_WITH_TREE_KILL
+        .lock()
+        .iter()
+        .find(|(id, _)| *id == worker_id)
+        .map(|&(_, tree)| tree)
 }
 
 /// A session dropped mid-turn without a shutdown still ends the CLI's
@@ -1176,6 +1194,7 @@ async fn a_teardown_whose_stop_panics_ends_the_clis_grandchild() {
     );
     crate::test_support::assert_gone(cli, "the CLI").await;
     crate::test_support::assert_gone(grandchild, "the CLI's grandchild").await;
+    assert_eq!(reaped_with_tree_kill(worker_id), Some(true));
 }
 
 /// The reap after a stop that ran to its end kills only the child: the

@@ -1083,7 +1083,8 @@ async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
 /// F-08's Windows premise at the adapter: a hung app-server behind npm's
 /// `codex.cmd` shim (here its fixture twin) ends with the session. The
 /// child the adapter holds is the shim, so a plain kill of it would leave
-/// the `node` beneath running; shutdown's process-tree kill ends it.
+/// the `node` beneath running; shutdown's process-tree kill ends it. The
+/// stop killed the tree, so the reap after it kills only the child.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_ends_a_hung_app_server_beneath_its_npm_shim() {
     let h = Harness::through_npm_shim(
@@ -1105,6 +1106,17 @@ async fn shutdown_ends_a_hung_app_server_beneath_its_npm_shim() {
 
     session.shutdown().await.expect("shutdown");
     crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
+    assert_eq!(reaped_with_tree_kill(h.worker_id), Some(false));
+}
+
+/// Whether the teardown of `worker_id` reaped its child with a tree kill,
+/// or `None` if it reaped none.
+fn reaped_with_tree_kill(worker_id: Uuid) -> Option<bool> {
+    super::teardown::REAPED_WITH_TREE_KILL
+        .lock()
+        .iter()
+        .find(|(id, _)| *id == worker_id)
+        .map(|&(_, tree)| tree)
 }
 
 /// A teardown whose stop panics goes on: the panic is logged with its step
@@ -1212,6 +1224,7 @@ async fn a_teardown_whose_stop_panics_ends_the_app_server_beneath_its_npm_shim()
     );
     crate::test_support::assert_gone(shim, "the shim whose stop panicked").await;
     crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
+    assert_eq!(reaped_with_tree_kill(h.worker_id), Some(true));
 }
 
 /// The reap after a stop that ran to its end kills only the child: the

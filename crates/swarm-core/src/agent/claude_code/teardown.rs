@@ -20,6 +20,13 @@ use crate::worker::proc::{ExitSequence, stop_tree};
 pub(super) static PANIC_STOP_FOR: parking_lot::Mutex<Option<uuid::Uuid>> =
     parking_lot::Mutex::new(None);
 
+/// Each teardown's worker and whether its reap killed the child's tree
+/// (only after a stop that panicked): a test-only record that pins the
+/// choice.
+#[cfg(test)]
+pub(super) static REAPED_WITH_TREE_KILL: parking_lot::Mutex<Vec<(uuid::Uuid, bool)>> =
+    parking_lot::Mutex::new(Vec::new());
+
 // ── Teardown ─────────────────────────────────────────────────────────
 
 /// Starts teardown once; later calls are no-ops. It runs in its own task
@@ -103,7 +110,10 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
                 // A stop that panicked may not have closed stdin yet.
                 // Closing again is a no-op.
                 closing.stdin.close();
-                let status = if stopped.is_err() {
+                let tree_kill = stopped.is_err();
+                #[cfg(test)]
+                REAPED_WITH_TREE_KILL.lock().push((worker_id, tree_kill));
+                let status = if tree_kill {
                     kill_tree_and_reap(leased)
                 } else {
                     reap_after_stop(leased)
