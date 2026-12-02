@@ -6,9 +6,9 @@
 //! echoes a ping's application data (RFC 6455 section 5.5.3; tungstenite and
 //! browsers answer by themselves), so a pong says which ping it answers. That
 //! matters because the writer reports a ping's flush only once the whole
-//! batch holding it is written, while the ping, at the head of that batch,
-//! can reach the client, and its pong come back, long before: a pong heard
-//! before the flush report still answers its ping.
+//! batch holding it is written, while the ping can reach the client, and its
+//! pong come back, long before: a pong heard before the flush report still
+//! answers its ping.
 
 use std::time::Duration;
 
@@ -211,19 +211,18 @@ mod tests {
         assert_ne!(first, second, "each ping carries its own id");
     }
 
-    /// The writer serves the control lane first, so a ping leads its batch,
-    /// and tungstenite writes its buffer from the head once it passes
-    /// `write_buffer_size`: in a slow batch the ping reaches the client and
-    /// its pong comes back long before the writer reports the flush. That
-    /// pong still answers the ping, so the next ping, queued behind another
-    /// slow batch, gets no read deadline until it is flushed and then the
-    /// full timeout. (The clock before ids armed a deadline at 95 s here and
-    /// dropped a client that was reading the whole time.)
+    /// In a slow batch the ping can reach the client, and its pong come
+    /// back, long before the writer reports the flush (tungstenite writes
+    /// its buffer out once it passes `write_buffer_size`). That pong still
+    /// answers the ping, so the next ping, queued behind another slow batch,
+    /// gets no read deadline until it is flushed and then the full timeout.
+    /// (The clock before ids armed a deadline at 95 s here and dropped a
+    /// client that was reading the whole time.)
     #[test]
     fn test_a_pong_heard_before_its_flush_is_reported_answers_its_ping() {
         let start = Instant::now();
         let mut liveness = Liveness::new(start, INTERVAL, TIMEOUT);
-        // P1 queued at 20 s at the head of a batch written from 20 s to 55 s.
+        // P1 queued at 20 s and taken into a batch written from 20 s to 55 s.
         let first = tick(&mut liveness).unwrap();
         liveness.pong(start + secs(21.0), &first);
         liveness.ping_flushed(start + secs(55.0));
