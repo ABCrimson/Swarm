@@ -124,12 +124,18 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       watch: {
         // Vite already ignores .git, node_modules, test-results and its cache
         // dir. Cargo's target/ may live under src-tauri/ or at the repo root.
+        // .repos/ (the reference checkouts), coverage/, playwright-report/ and
+        // dist-site/ are generated or read-only trees the app never imports.
         ignored: [
           "**/src-tauri/**",
           "**/crates/**",
           "**/target/**",
           "**/dist/**",
           "**/dist-web/**",
+          "**/dist-site/**",
+          "**/.repos/**",
+          "**/coverage/**",
+          "**/playwright-report/**",
         ],
       },
     },
