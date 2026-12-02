@@ -1,3 +1,5 @@
+// ResizeObserver (Git Output's tab stop) and scrollIntoView (the notice).
+import "#test/dom-polyfills";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -548,7 +550,7 @@ describe("ShipPanel", () => {
 
   // A hook that prints thousands of short lines must not push the heading and
   // Refresh Preflight thousands of rows apart: the output scrolls on its own.
-  it("bounds a long output's height and lets the keyboard scroll it", async () => {
+  it("bounds a long output's height, leaving its tab stop to the overflow observer", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight.mockResolvedValue(makePreflight());
     mockGitStageCommit.mockRejectedValue(
@@ -561,7 +563,9 @@ describe("ShipPanel", () => {
     const alert = await screen.findByRole("alert");
     const output = within(alert).getByRole("region", { name: "Git Output" });
     expect(output).toHaveClass("max-h-60", "overflow-auto", "-outline-offset-2");
-    expect(output).toHaveAttribute("tabindex", "0");
+    // React sets no tabindex: the ResizeObserver makes the block a tab stop
+    // only while it scrolls (jsdom lays nothing out; the browser suite measures it).
+    expect(output).not.toHaveAttribute("tabindex");
   });
 
   it("keeps a CRLF line ending of the output as one line break", async () => {

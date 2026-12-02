@@ -215,6 +215,26 @@ function WorkerShipFlow({ workerId }: ShipPanelProps): React.ReactElement {
   return <div className={CONTAINER_CLASS}>{preview}</div>;
 }
 
+/**
+ * A tab stop only while the block scrolls, so a short output costs the
+ * keyboard nothing and a long one can still be scrolled without a mouse
+ * (WCAG 2.1.1). A ResizeObserver reads the overflow after layout, so nothing
+ * forces a reflow; it also watches the `<pre>`, whose size changes with its
+ * text. React never sets `tabIndex` on the block, so nothing fights the
+ * observer, and React runs the returned cleanup on unmount.
+ */
+function overflowTabStop(el: HTMLElement | null): (() => void) | undefined {
+  if (el == null) return undefined;
+  const sync = (): void => {
+    if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth) el.tabIndex = 0;
+    else el.removeAttribute("tabindex");
+  };
+  const observer = new ResizeObserver(sync);
+  observer.observe(el);
+  for (const child of el.children) observer.observe(child);
+  return () => observer.disconnect();
+}
+
 /** A backticked run in a lead (a command, remote or branch): one or more characters between two backticks. */
 const CODE_RUN = /`([^`]+)`/g;
 
@@ -282,12 +302,7 @@ function ShipErrorNotice({
         )}
       </span>
       {output !== null && (
-        <section
-          aria-label="Git Output"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: the output scrolls on its own past its height bound, and a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1).
-          tabIndex={0}
-          className={OUTPUT_CLASS}
-        >
+        <section aria-label="Git Output" ref={overflowTabStop} className={OUTPUT_CLASS}>
           <pre className={OUTPUT_TEXT_CLASS}>
             <CodeText text={spellInvisibleInCode(output)} />
           </pre>
