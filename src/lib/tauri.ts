@@ -3,6 +3,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import * as z from "zod";
 import type { PermissionDecision, ProbeReport, ProviderId, TrustTier } from "#lib/agent-events";
 import { ProbeReportSchema } from "#lib/agent-events";
+import type { WorkerInputSource } from "#lib/event-payloads";
 import { isError } from "#lib/is-error";
 import { type TransportCapabilities, transport } from "#lib/transport";
 import type {
@@ -327,27 +328,32 @@ export async function killWorker(id: string, prov?: ProvenanceArgs): Promise<voi
   });
 }
 
+/** Unix seconds as Rust's `i64` timestamps send them, read as an ISO 8601 string. */
+const UnixSecondsAsIso = z.int().transform((seconds) => new Date(seconds * 1000).toISOString());
+
 /**
  * One entry of `list_workers`: Rust's `WorkerInfo`
  * (`crates/swarm-core/src/worker/handle.rs`). `startedAt` is Unix
- * seconds; it becomes the ISO string `Worker.startedAt` holds.
+ * seconds; it becomes the ISO string `Worker.startedAt` holds. Rust
+ * writes `pid`, `worktreePath` and `branch` as `null` when unset and
+ * never omits them, so a renamed key fails the parse.
  */
 const WorkerInfoSchema = z
   .object({
     id: z.uuid(),
     state: WorkerStateSchema,
     name: z.string(),
-    pid: z.int().nonnegative().nullish(),
-    startedAt: z.int(),
-    worktreePath: z.string().nullish(),
-    branch: z.string().nullish(),
+    pid: z.int().nonnegative().nullable(),
+    startedAt: UnixSecondsAsIso,
+    worktreePath: z.string().nullable(),
+    branch: z.string().nullable(),
   })
   .transform(
     ({ id, state, name, pid, startedAt, worktreePath, branch }): Worker => ({
       id,
       state,
       name,
-      startedAt: new Date(startedAt * 1000).toISOString(),
+      startedAt,
       ...(pid == null ? {} : { pid }),
       ...(worktreePath == null ? {} : { worktreePath }),
       ...(branch == null ? {} : { branch }),
@@ -370,19 +376,16 @@ export async function listWorkers(): Promise<Worker[]> {
 }
 
 /**
- * `worker_input`'s `source` tag — required (not defaulted) so every
- * call site states deliberately where the bytes came from. Drives both
- * the backend's persistence carve-out (`terminal` input is ephemeral —
- * never archived, see `is_persistent`) and its preview policy (`tool`/
+ * Writes `data` to a worker's PTY stdin. A string, not bytes: Rust's
+ * `worker_input` takes `data: String`.
+ *
+ * `source` is required (not defaulted) so every call site states
+ * deliberately where the bytes came from. It drives both the backend's
+ * persistence carve-out (`terminal` input is ephemeral — never
+ * archived, see `is_persistent`) and its preview policy (`tool`/
  * `automation` get a credential-redacted preview, or a withheld notice
  * when the input contains any control other than CR or LF; `terminal`
  * never gets one).
- */
-type WorkerInputSource = "terminal" | "tool" | "automation";
-
-/**
- * Writes `data` to a worker's PTY stdin. A string, not bytes: Rust's
- * `worker_input` takes `data: String`.
  */
 export async function workerInput(
   id: string,
@@ -492,13 +495,10 @@ const SessionResponseSchema = z
     id: z.uuid(),
     name: z.string(),
     workerIds: z.array(z.uuid()),
-    createdAt: z.number(),
+    createdAt: UnixSecondsAsIso,
     config: z.record(z.string(), z.unknown()).optional(),
   })
-  .transform((raw) => {
-    const createdAt = new Date(raw.createdAt * 1000).toISOString();
-    return { ...raw, createdAt, updatedAt: createdAt };
-  })
+  .transform((raw) => ({ ...raw, updatedAt: raw.createdAt }))
   .pipe(SessionSchema);
 
 const SESSION_SHAPE_ERROR = "The Session Backend Returned An Unexpected Shape.";

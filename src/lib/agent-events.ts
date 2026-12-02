@@ -199,7 +199,7 @@ export const AgentTurnSettledPayloadSchema = z.object({
   error: z.string().nullish(),
   costUsd: z.number().nullish(),
   usage: z.unknown().nullish(),
-  durationMs: z.number().nonnegative(),
+  durationMs: z.int().nonnegative(),
   numTurns: z.int().nonnegative().nullish(),
 });
 export type AgentTurnSettledPayload = z.infer<typeof AgentTurnSettledPayloadSchema>;
