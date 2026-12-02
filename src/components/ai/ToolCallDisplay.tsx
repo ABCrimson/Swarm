@@ -49,15 +49,50 @@ const TOOL_BADGE_CLASSES: Record<string, string> = {
 const DEFAULT_BADGE_CLASSES =
   "bg-[oklch(0.18_0.04_220/0.4)] text-[oklch(0.65_0.06_220)] border-[oklch(0.30_0.05_220)]";
 
-/**
- * Every input and result `<pre>`. `contain-inline-size` keeps the
- * disclosure's grid (`DISCLOSURE`) from sizing its column by the pre's
- * intrinsic width: a result of 50,000 spelled characters on one line, 1,000
- * of them marked, took WebKit 1.2 s to lay out in the card without it and
- * 0.15 s with it, at the same width and height.
- */
+/** Every input and result `<pre>`; `boxFor` adds `LONG_LINE_BOX` to one with a long line. */
 const JSON_BOX =
-  "border-t border-[oklch(0.18_0.03_220)] bg-surface-0 px-3.5 py-2.5 text-[12px] leading-[1.6] contain-inline-size";
+  "border-t border-[oklch(0.18_0.03_220)] bg-surface-0 px-3.5 py-2.5 text-[12px] leading-[1.6]";
+
+/** The most characters a line of an input or result holds before its `<pre>` takes `LONG_LINE_BOX`. */
+const LONG_LINE = 1000;
+
+/**
+ * An opened card is as wide as its longest line, up to the width it is given:
+ * `AIChat`'s assistant bubble shrinks to fit, and the disclosure's grid
+ * (`DISCLOSURE`) sizes its column from its content. Measuring a long line is
+ * what WebKit is slow at: in `AIChat` at 900 px, a result of 50,000 spelled
+ * NULs on one line, 1,000 of them marked, took 1.23 to 1.31 s to lay out
+ * measured and 0.33 to 0.38 s with this box, while a line of 1,000 marked NULs
+ * or U+202E, the most a line of `LONG_LINE` characters marks, took 0.07 s
+ * measured. So a `<pre>` with a longer line is not measured:
+ * `contain-inline-size` drops its content from its width, and the viewport's
+ * width stands in, which every cap is under. 1,000 characters of 12 px
+ * JetBrains Mono are over 6,500 px in both engines, so a card with such a line
+ * reaches its cap either way, unless the line is mostly combining marks.
+ */
+const LONG_LINE_BOX = "contain-inline-size [contain-intrinsic-inline-size:100vw]";
+
+/** Whether a line of `text` is longer than `LONG_LINE` characters. */
+function hasLongLine(text: string): boolean {
+  let start = 0;
+  for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
+    if (end - start > LONG_LINE) return true;
+    start = end + 1;
+  }
+  return text.length - start > LONG_LINE;
+}
+
+/** `JSON_BOX` for a `<pre>` showing `text`, with `LONG_LINE_BOX` when a line of it is long. */
+function boxFor(text: string): string {
+  return hasLongLine(text) ? `${JSON_BOX} ${LONG_LINE_BOX}` : JSON_BOX;
+}
+
+/** `data` as highlighted JSON in its box, measured on the text `HighlightedJson` prints. */
+function JsonBox({ data }: { readonly data: unknown }): React.ReactElement {
+  return (
+    <HighlightedJson data={data} className={boxFor(JSON.stringify(data, null, 2) ?? "undefined")} />
+  );
+}
 
 const SECTION_LABEL =
   "block bg-surface-0 px-3.5 pt-1.5 pb-0.5 font-display text-(length:--text-md) font-semibold tracking-[-0.01em] text-fg-dim";
@@ -175,9 +210,9 @@ function ResultViewer({ result }: { readonly result: string }): React.ReactEleme
   }
 
   return parsed.ok ? (
-    <HighlightedJson data={parsed.value} className={JSON_BOX} />
+    <JsonBox data={parsed.value} />
   ) : (
-    <pre className={`${JSON_BOX} m-0 font-mono wrap-anywhere whitespace-pre-wrap text-fg`}>
+    <pre className={`${boxFor(result)} m-0 font-mono wrap-anywhere whitespace-pre-wrap text-fg`}>
       <CodeText text={spellInvisibleInCode(result)} />
     </pre>
   );
@@ -266,7 +301,7 @@ export function ToolCallDisplay({
 
       <div className={BODY}>
         <span className={SECTION_LABEL}>Input</span>
-        <HighlightedJson data={input} className={JSON_BOX} />
+        <JsonBox data={input} />
         {result !== undefined && (
           <>
             <span className={SECTION_LABEL}>Result</span>

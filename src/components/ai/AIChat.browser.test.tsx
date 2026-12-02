@@ -1,0 +1,113 @@
+// The real AIChat in Chromium and WebKit (vitest.config.ts, project
+// `browser`), with the app's stylesheets from `#test/browser-styles`, in a
+// 900 px column. The assistant bubble shrinks to fit its content, so an
+// opened tool call card is as wide as its longest line up to the bubble's
+// 85 % cap, which jsdom cannot lay out. A message row is `content-visibility:
+// auto`, so its size is read once the engine has found it on screen.
+
+import "#test/browser-styles";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AIChat } from "#components/ai/AIChat";
+import { hasCapability } from "#lib/tauri";
+import { EMPTY_THREAD, useMessageHistoryStore } from "#store/message-history";
+
+vi.mock(import("#lib/tauri"), { spy: true });
+
+const W = "11111111-2222-4333-8444-555555555556";
+
+let root: Root | undefined;
+let host: HTMLElement | undefined;
+
+beforeEach(() => {
+  // The desktop build: the webview chat is only offered there.
+  vi.mocked(hasCapability).mockReturnValue(true);
+});
+
+afterEach(() => {
+  root?.unmount();
+  host?.remove();
+  root = undefined;
+  host = undefined;
+  useMessageHistoryStore.setState({ threads: new Map() });
+});
+
+/** Renders the real AIChat in a fixed 900 by 700 px column, its thread one assistant reply holding one `run_command` call that returned `result`, and returns that call's card, opened. */
+function openedCard(result: string): HTMLDetailsElement {
+  useMessageHistoryStore.setState({
+    threads: new Map([
+      [
+        W,
+        {
+          ...EMPTY_THREAD,
+          messages: [
+            {
+              id: "77777777-8888-4999-8aaa-bbbbbbbbbbbd",
+              role: "assistant",
+              content: "",
+              toolCalls: [
+                { id: "call-1", name: "run_command", input: { command: "make" }, result },
+              ],
+              timestamp: "2026-12-02T09:30:00.000Z",
+            },
+          ],
+        },
+      ],
+    ]),
+  });
+  host = document.createElement("div");
+  host.style.cssText =
+    "position: fixed; inset-block-start: 0; inset-inline-start: 0; inline-size: 900px; block-size: 700px";
+  document.body.append(host);
+  root = createRoot(host);
+  const mounted = root;
+  flushSync(() => mounted.render(<AIChat workerId={W} />));
+  const details = host.querySelector("details");
+  if (!details) throw new Error("No tool call card rendered");
+  details.open = true;
+  return details;
+}
+
+/** The inline size the assistant bubble's `max-w-[85%]` allows in the transcript column around `bubble`. */
+function bubbleCap(bubble: HTMLElement): number {
+  const column = bubble.parentElement;
+  if (!column) throw new Error("The bubble has no column");
+  const style = getComputedStyle(column);
+  const content =
+    column.clientWidth -
+    Number.parseFloat(style.paddingLeft) -
+    Number.parseFloat(style.paddingRight);
+  return content * 0.85;
+}
+
+describe("AIChat in a real engine", () => {
+  it("opens a tool call card as wide as its result's 66-character line", async () => {
+    const details = openedCard(
+      "error: the quick brown fox jumps over the lazy dog, again and again",
+    );
+    const pres = [...details.querySelectorAll("pre")];
+
+    expect(pres).toHaveLength(2);
+    // About 470 px in Chromium and 510 px in WebKit at 12 px JetBrains Mono;
+    // a card sized by its summary alone is about 150 px.
+    await expect.poll(() => pres[1]?.getBoundingClientRect().width).toBeGreaterThan(400);
+  });
+
+  it("opens a tool call card holding a line too long to measure at the bubble's cap", async () => {
+    const details = openedCard(`a${String.fromCodePoint(0)}`.repeat(50_000));
+    const expand = [...details.querySelectorAll("button")].find(
+      (button) => button.textContent === "Show Full Result",
+    );
+    if (!expand) throw new Error("No Show Full Result button");
+    flushSync(() => expand.click());
+    const bubble = details.parentElement;
+    if (!bubble) throw new Error("The card has no bubble");
+
+    // Read together: the long result scrolls the column, whose scrollbar
+    // narrows it.
+    await expect
+      .poll(() => bubble.getBoundingClientRect().width - bubbleCap(bubble))
+      .toBeCloseTo(0, 0);
+  });
+});

@@ -24,9 +24,10 @@ const ESCAPE =
  * holding 50,000 spelled NULs on one line (350,000 characters) took 151 ms to
  * lay out with 1,000 of them marked, 237 ms with 2,000 and 500 ms with 4,000,
  * while Chromium stayed near 30 ms. A container that sizes the line from its
- * intrinsic width costs far more (a grid column: 1.2 s at 1,000 marks), so a
- * caller in one gives the `<pre>` `contain: inline-size`, as the tool-call
- * card does. A whole file is one paint, and its marks still cost in WebKit
+ * intrinsic width costs far more (the tool-call card in `AIChat`'s bubble:
+ * 1.23 to 1.31 s at 1,000 marks), so a caller in one keeps such a line out of
+ * that measure with `contain: inline-size`, as the tool-call card does for a
+ * line over 1,000 characters. A whole file is one paint, and its marks still cost in WebKit
  * when they are spread over many lines: in the file viewer's markup at 600 by
  * 400 px, a 100,000-line file with a U+202E on every 50th line (2,000 runs)
  * took 0.98 to 1.11 s to render and lay out with 1,000 marked and 0.74 to

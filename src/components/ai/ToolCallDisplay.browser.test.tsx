@@ -4,9 +4,9 @@
 // details element), a marked escape in the input keeps the string's
 // computed colour on both sides of it, which jsdom cannot compute, and a full
 // result dense in invisible characters marks no more than `MAX_MARKED_RUNS`
-// of them, which WebKit's layout of one long line depends on, and every
-// input and result pre computes `contain: inline-size`, so the disclosure's
-// grid never measures that line's intrinsic width.
+// of them, which WebKit's layout of one long line depends on, and a pre with
+// a line longer than 1,000 characters computes `contain: inline-size`, so no
+// container measures that line's intrinsic width, while a shorter one does not.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -135,28 +135,37 @@ describe("ToolCallDisplay in a real engine", () => {
     expect(pre.querySelectorAll("[data-escape]")).toHaveLength(MAX_MARKED_RUNS);
     expect(pre.textContent).toBe(spellInvisibleInCode(result).text);
     expect(pre.getBoundingClientRect().height).toBeGreaterThan(0);
-    // The disclosure's grid would otherwise measure the whole line's intrinsic
-    // width, about 1 ms per mark in WebKit; every pre in the card is contained.
-    const pres = [...details.querySelectorAll("pre")];
-    expect(pres).toHaveLength(2);
-    for (const box of pres) expect(getComputedStyle(box).contain).toBe("inline-size");
+    // Measuring the whole line's intrinsic width took WebKit about 1 ms per
+    // mark; only the pre with the long line is kept out of that measure.
+    const [input, full] = [...details.querySelectorAll("pre")];
+    expect(input && getComputedStyle(input).contain).toBe("none");
+    expect(full && getComputedStyle(full).contain).toBe("inline-size");
   });
 
-  it("contains the collapsed result's preview in its inline size too", () => {
+  it.each([
+    [1_000, "none"],
+    [1_001, "inline-size"],
+  ])("gives a result whose longest line is %i characters contain: %s", async (length, contain) => {
     const { details } = card(
       render(
         <ToolCallDisplay
           name="run_command"
           input={{ command: "cat dump" }}
           status="complete"
-          result={"x".repeat(1_000)}
+          result={["ok", "x".repeat(length), "ok"].join("\n")}
         />,
       ),
     );
     details.open = true;
-    const pres = [...details.querySelectorAll("pre")];
+    const expand = [...details.querySelectorAll("button")].find(
+      (button) => button.textContent === "Show Full Result",
+    );
+    if (!expand) throw new Error("No Show Full Result button");
 
-    expect(pres).toHaveLength(2);
-    for (const box of pres) expect(getComputedStyle(box).contain).toBe("inline-size");
+    await userEvent.click(expand);
+
+    const [input, full] = [...details.querySelectorAll("pre")];
+    expect(input && getComputedStyle(input).contain).toBe("none");
+    expect(full && getComputedStyle(full).contain).toBe(contain);
   });
 });
