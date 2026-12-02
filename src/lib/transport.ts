@@ -351,9 +351,9 @@ let inMemoryToken: string | null = null;
  * lingers in browser history, a shared screenshot, or a
  * `Referer`-leaking outbound request.
  *
- * Called at module init (bottom of this file), before any network
- * I/O: a lazy first-connect read would leave the token in the visible
- * URL for the whole first connect attempt. `WsTransport` calls it again
+ * Called at module init in the `pnpm build:web` build (bottom of this
+ * file), before any network I/O: a lazy first-connect read would leave
+ * the token in the visible URL for the whole first connect attempt. `WsTransport` calls it again
  * when a `#t=` fragment arrives by `hashchange` in a tab whose token was
  * not refused (a refused tab reloads and lands here). The fragment
  * is scrubbed even when it cannot be decoded, and a malformed one never
@@ -947,25 +947,29 @@ export class WsTransport implements Transport {
   }
 }
 
-// Runs once, at import time — see `initTokenFromLocationHash`'s doc
-// for why this must not wait for the first connect attempt.
-initTokenFromLocationHash();
-
 // ── Selection ────────────────────────────────────────────────────────
 
 /**
- * The tab's one `WsTransport`, constructed only in the `pnpm build:web`
- * build (`vite --mode web` defines `__SWARM_TRANSPORT__` as `"ws"`), so
- * no other build installs its wake and `hashchange` listeners; `null` in
- * every other build and under Vitest, which does not define it. Never
- * auto-detected at runtime, so a `pnpm dev` browser preview never
- * attempts a doomed `ws://localhost:1420/ws` connection against the
- * Vite dev server itself.
+ * True in the `pnpm build:web` build (`vite --mode web` defines
+ * `__SWARM_TRANSPORT__` as `"ws"`); false in every other build and under
+ * Vitest, which does not define it. Never auto-detected at runtime, so a
+ * `pnpm dev` browser preview never attempts a doomed
+ * `ws://localhost:1420/ws` connection against the Vite dev server itself.
  */
-export const wsTransport: Transport | null =
-  typeof __SWARM_TRANSPORT__ !== "undefined" && __SWARM_TRANSPORT__ === "ws"
-    ? new WsTransport()
-    : null;
+const isWebBuild = typeof __SWARM_TRANSPORT__ !== "undefined" && __SWARM_TRANSPORT__ === "ws";
+
+// Runs once, at import time and only in the web build, before the transport
+// exists — see `initTokenFromLocationHash`'s doc for why this must not wait
+// for the first connect attempt. No other build reads a token, so a `#t=`
+// fragment there is left alone.
+if (isWebBuild) initTokenFromLocationHash();
+
+/**
+ * The tab's one `WsTransport`, constructed only when {@link isWebBuild},
+ * so no other build installs its wake and `hashchange` listeners; `null`
+ * in every other build and under Vitest.
+ */
+export const wsTransport: Transport | null = isWebBuild ? new WsTransport() : null;
 
 /** {@link wsTransport} in the `pnpm build:web` build, `tauriTransport` in every other. */
 export const transport: Transport = wsTransport ?? tauriTransport;

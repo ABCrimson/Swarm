@@ -1341,4 +1341,24 @@ describe("selection", () => {
     expect(wsTransport).toBeNull();
     expect(selectedTransport).toBe(tauriTransport);
   });
+
+  it("reads and scrubs a #t= fragment at module init only in the build:web build", async () => {
+    window.sessionStorage.clear();
+    window.location.hash = "#t=fragment-token";
+    vi.resetModules();
+    await import("#lib/transport");
+
+    expect(window.location.hash).toBe("#t=fragment-token");
+    expect(window.sessionStorage.getItem("swarmd.token")).toBeNull();
+
+    vi.stubGlobal("__SWARM_TRANSPORT__", "ws");
+    vi.resetModules();
+    const web = await import("#lib/transport");
+    const constructed = web.wsTransport;
+    if (constructed instanceof web.WsTransport) constructed.dispose();
+
+    expect(constructed).toBeInstanceOf(web.WsTransport);
+    expect(window.location.hash).toBe("");
+    expect(window.sessionStorage.getItem("swarmd.token")).toBe("fragment-token");
+  });
 });
