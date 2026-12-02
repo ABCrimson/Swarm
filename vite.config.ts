@@ -60,10 +60,13 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       // `swarmd --serve-ui dist-web` points at this one.
       outDir: mode === "web" ? "dist-web" : "dist",
       modulePreload: { polyfill: false },
-      // Writes the licenses of every bundled dependency to
-      // `THIRD-PARTY-LICENSES.md` at the root of the output directory. The
-      // default `.vite/license.md` would be a hidden path, which
-      // `swarmd --serve-ui` answers with a 404.
+      // Writes Vite's license summary to `THIRD-PARTY-LICENSES.md` at the
+      // root of the output directory: each npm package with code in a JS
+      // chunk, the `license` field of its package.json and the text of the
+      // first LICENSE, LICENCE or COPYING file in its directory. CSS-only
+      // packages (Tailwind) and the Rust crates are not in it. The default
+      // `.vite/license.md` would be a hidden path, which `swarmd --serve-ui`
+      // answers with a 404.
       license: { fileName: "THIRD-PARTY-LICENSES.md" },
       rolldownOptions: {
         output: {
