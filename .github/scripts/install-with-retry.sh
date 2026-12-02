@@ -399,11 +399,14 @@ need_budget() {
   fi
 }
 
-# A cancelled job must not leave the attempt running. The Actions runner
-# cancels a step with SIGINT and sends SIGTERM 7.5 s later if it is still
-# running, so the cleanup ignores both: a second signal that ended the script
-# between the freeze and the kill would leave the tracked set stopped and alive.
-# The exit code is the first signal's.
+# A signal sent to this script (a terminal's Ctrl-C, a parent's kill) must not
+# leave the attempt running, and a second INT or TERM must not end the script
+# between the freeze and the kill, which would leave the tracked set stopped and
+# alive. So the cleanup ignores both, and the exit code is the first signal's.
+# A cancelled Actions job never signals this script: the runner signals only
+# the step's process, which in these container jobs is the `docker exec`
+# client, and it forwards no signals; removing the job container ends the
+# attempt.
 on_signal() { # on_signal <exit code>: 130 after SIGINT, 143 after SIGTERM
   trap '' INT TERM
   # Signalled after the fork but before `leader=$!`: $! already holds the

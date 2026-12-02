@@ -392,8 +392,8 @@ jobs:
       # The e2e job's browser install, the container bootstrap and the
       # release's GNU coreutils swap trust this script to end a stalled
       # attempt, including processes in another session, to clean up after a
-      # signal, and to clear the locks it left behind; stand-in commands and
-      # stub sudo and dpkg commands prove it.
+      # signal sent to it, and to clear the locks it left behind; stand-in
+      # commands and stub sudo and dpkg commands prove it.
       - name: Test the install retry
         run: bash .github/scripts/install-with-retry.test.sh
 
