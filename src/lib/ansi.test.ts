@@ -97,6 +97,46 @@ describe("stripAnsi", () => {
     expect(stripAnsi(input)).toBe(visible);
   });
 
+  describe("a non-ASCII character", () => {
+    const ESC = String.fromCodePoint(0x1b);
+    const PM_8BIT = String.fromCodePoint(0x9e);
+    const E_ACUTE = String.fromCodePoint(0xe9);
+    const REPLACEMENT = String.fromCodePoint(0xfffd);
+    const EMOJI = String.fromCodePoint(0x1f600);
+
+    it("ends a PM and goes with it, as xterm.js drops it", () => {
+      expect(stripAnsi(`${ESC}^ab${E_ACUTE} cd`)).toBe(" cd");
+    });
+
+    it("ends a DCS header and goes with it", () => {
+      expect(stripAnsi(`${ESC}P${E_ACUTE}cd`)).toBe("cd");
+    });
+
+    it.each([
+      ["an SOS", `${ESC}X${REPLACEMENT}cd`],
+      ["an 8-bit PM", `${PM_8BIT}ab${E_ACUTE}cd`],
+      ["a DCS after its parameters, a surrogate pair whole", `${ESC}P1;2${EMOJI}cd`],
+      ["a DCS after its intermediate", `${ESC}P$${REPLACEMENT}cd`],
+      ["an APC header", `${ESC}_${E_ACUTE}cd`],
+      ["an APC after its intermediates", `${ESC}_ !${REPLACEMENT}cd`],
+    ])("ends %s", (_name, input) => {
+      expect(stripAnsi(input)).toBe("cd");
+    });
+
+    it.each([
+      ["a DCS's data", `${ESC}Pq${E_ACUTE}data${ESC}\\ok`],
+      ["an APC's data", `${ESC}_G${E_ACUTE}${ESC}\\ok`],
+      ["an OSC", `${ESC}]0;${E_ACUTE}${ESC}\\ok`],
+    ])("stays inside %s", (_name, input) => {
+      expect(stripAnsi(input)).toBe("ok");
+    });
+
+    it("ends a DCS whose header xterm.js ignores to its end, showing the rest", () => {
+      // xterm.js shows only `ok`; ending early shows a fragment and never loses text.
+      expect(stripAnsi(`${ESC}P?<${E_ACUTE}cd${ESC}\\ok`)).toBe("cdok");
+    });
+  });
+
   it("keeps controls that are not part of an escape sequence, for the preview to spell out", () => {
     expect(stripAnsi("a\u0007b\rc\u0085d")).toBe("a\u0007b\rc\u0085d");
   });
@@ -139,6 +179,7 @@ describe("openEscapeSequence", () => {
     ["a complete CSI", `a${ESC}[31m`],
     ["a two-character escape", `${ESC}7`],
     ["a C1 control that opens no sequence", `a${NEL}`],
+    ["a PM a non-ASCII character ended", `${ESC}^ab${String.fromCodePoint(0xe9)}`],
     ["text without an escape", "plain"],
   ])("is undefined for text that ends after %s", (_, text) => {
     expect(openEscapeSequence(text)).toBeUndefined();

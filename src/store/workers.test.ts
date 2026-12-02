@@ -274,6 +274,31 @@ describe("WorkerStore", () => {
       expect(outputs).toEqual(["", "", "visible"]);
     });
 
+    it("keeps the lines after a stray control string opener that a non-ASCII character ended", () => {
+      // `cat` of a binary: ESC P then U+FFFD, which xterm.js drops along with the opener.
+      const worker = createWorker();
+      const { addWorker, appendOutput } = useWorkerStore.getState();
+      addWorker(worker);
+      const line = `compiling crate ${"x".repeat(80)}\n`;
+      appendOutput(worker.id, `${ESC}P${String.fromCodePoint(0xfffd)}`);
+      for (let i = 0; i < 200; i += 1) appendOutput(worker.id, line);
+
+      const output = useWorkerStore.getState().workers.get(worker.id)?.output ?? "";
+      expect(output.endsWith(line)).toBe(true);
+      expect(output.length).toBeGreaterThan(OUTPUT_BUFFER_CHARS - line.length);
+      expect(output.length).toBeLessThanOrEqual(OUTPUT_BUFFER_CHARS);
+    });
+
+    it("keeps what follows a non-ASCII character that ended a PM the buffer dropped", () => {
+      const outputs = outputsAfter([
+        `ok${ESC}^${"A".repeat(12_000)}`,
+        `${String.fromCodePoint(0xe9)} visible text\n`,
+        "line two\n",
+      ]);
+
+      expect(outputs).toEqual(["", " visible text\n", " visible text\nline two\n"]);
+    });
+
     it("forgets a dropped sequence still arriving when its worker is removed and added again", () => {
       const worker = createWorker();
       const { addWorker, appendOutput, removeWorker } = useWorkerStore.getState();

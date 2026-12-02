@@ -5,9 +5,14 @@
 
 // The pattern follows ECMA-48 and the VT500 transition table xterm.js parses
 // with (`VT500_TRANSITION_TABLE` in @xterm/xterm's
-// src/common/parser/EscapeSequenceParser.ts). Output reaches the frontend as
-// decoded text, so an 8-bit C1 control is the code point U+0080 to U+009F and
-// opens the same sequence as its ESC form.
+// src/common/parser/EscapeSequenceParser.ts), and never ends a sequence later
+// than xterm.js does: ending early shows a fragment, ending late loses the
+// text after it. A character from U+00A0 up ends SOS, PM and a DCS or APC
+// header there, as in xterm.js. Where xterm.js drops one after an ESC or
+// inside a CSI or nF escape, or ignores one in a DCS header it ignores to the
+// end (see `DCS`), the pattern ends the sequence at or before it instead.
+// Output reaches the frontend as decoded text, so an 8-bit C1 control is the
+// code point U+0080 to U+009F and opens the same sequence as its ESC form.
 
 /**
  * What ends a sequence early in xterm.js: CAN or SUB cancels it and is
@@ -40,8 +45,42 @@ const ESC_GAP = String.raw`[${EXECUTED}\u007f]*`;
  */
 const OSC = String.raw`(?:\u001b|(?=\u009d))(${ESC_GAP})[\]\u009d][^\u0007\u0018\u001a\u001b\u0080-\u009f]*(?:\u0007|${ST}|${INTERRUPT})`;
 
-/** DCS (ESC `P`), SOS (ESC `X`), PM (ESC `^`) and APC (ESC `_`), or their 8-bit forms, ended by ST only; a BEL is part of their data. The ESC's gap is captured as in {@link OSC}. */
-const CONTROL_STRING = String.raw`(?:\u001b|(?=[\u0090\u0098\u009e\u009f]))(${ESC_GAP})[PX^_\u0090\u0098\u009e\u009f][^\u0018\u001a\u001b\u0080-\u009f]*(?:${ST}|${INTERRUPT})`;
+/**
+ * A character from U+00A0 up, which xterm.js reads as one code point: a
+ * surrogate pair whole, or one code unit.
+ */
+const NON_ASCII = String.raw`[\ud800-\udbff][\udc00-\udfff]|[ -￿]`;
+
+/**
+ * SOS (ESC `X`) and PM (ESC `^`), or U+0098 and U+009E: ended by ST, with a
+ * BEL part of their data. xterm.js has no rule for a character from U+00A0 up
+ * in them, so one ends the string there and is dropped with it (its ERROR
+ * action, back to the ground state); it goes with the sequence. The ESC's gap
+ * is captured as in {@link OSC}.
+ */
+const SOS_PM = String.raw`(?:\u001b|(?=[\u0098\u009e]))(${ESC_GAP})[X^\u0098\u009e][^\u0018\u001a\u001b\u0080-￿]*(?:${ST}|${NON_ASCII}|${INTERRUPT})`;
+
+/**
+ * DCS (ESC `P` or U+0090): header bytes 0x20-0x3F (C0 controls and DEL
+ * ignored), a final byte 0x40-0x7E, then data ended by ST, with a BEL part of
+ * it. A character from U+00A0 up ends the header and goes with it, as in
+ * {@link SOS_PM}; in the data it is data. xterm.js ignores a DCS to its end
+ * once its header has a 0x3C-0x3F byte after the first or a 0x30-0x3F byte
+ * after an intermediate, and there swallows a character from U+00A0 up as
+ * well; this pattern ends that DCS at such a character all the same, which
+ * shows a fragment of it and never loses text. The ESC's gap is captured as
+ * in {@link OSC}.
+ */
+const DCS = String.raw`(?:\u001b|(?=\u0090))(${ESC_GAP})[P\u0090][${EXECUTED} -?\u007f]*(?:[@-~][^\u0018\u001a\u001b\u0080-\u009f]*(?:${ST}|${INTERRUPT})|${NON_ASCII}|${INTERRUPT})`;
+
+/**
+ * APC (ESC `_` or U+009F, kitty graphics): intermediate bytes 0x20-0x2F (C0
+ * controls and DEL ignored), a first data byte 0x30-0x7E, then data ended by
+ * ST. A character from U+00A0 up before that first data byte ends it and goes
+ * with it, as in {@link SOS_PM}; in the data it is data. The ESC's gap is
+ * captured as in {@link OSC}.
+ */
+const APC = String.raw`(?:\u001b|(?=\u009f))(${ESC_GAP})[_\u009f][${EXECUTED} -/\u007f]*(?:[0-~][^\u0018\u001a\u001b\u0080-\u009f]*(?:${ST}|${INTERRUPT})|${NON_ASCII}|${INTERRUPT})`;
 
 /**
  * CSI (colours, cursor moves, modes, bracketed paste markers): ESC `[` or
@@ -67,11 +106,11 @@ const NOT_EXECUTED = new RegExp(`[^${EXECUTED}]+`, "g");
 
 /**
  * Every escape sequence, longest form first. Each alternative is the ESC's gap
- * and the sequence's body, each a run of one character class that the byte
- * after it cannot belong to, so a match never backtracks over more than its
- * own gap and body and a whole scan is linear.
+ * and the sequence's header and body, each a run of one character class that
+ * the character after it cannot belong to, so a match never backtracks over
+ * more than its own gap, header and body and a whole scan is linear.
  */
-const ESCAPE_SEQUENCE = new RegExp([OSC, CONTROL_STRING, CSI, NF, SHORT_ESCAPE].join("|"), "g");
+const ESCAPE_SEQUENCE = new RegExp([OSC, SOS_PM, DCS, APC, CSI, NF, SHORT_ESCAPE].join("|"), "g");
 
 /** The same sequences, matched only at `lastIndex`. */
 const ESCAPE_SEQUENCE_AT = new RegExp(ESCAPE_SEQUENCE.source, "y");
@@ -143,8 +182,13 @@ export function stripAnsi(text: string): string {
   return text
     .replace(
       ESCAPE_SEQUENCE,
-      (sequence: string, oscGap: string | undefined, stringGap: string | undefined) =>
-        (oscGap ?? stringGap ?? sequence).replace(NOT_EXECUTED, ""),
+      (
+        sequence: string,
+        oscGap: string | undefined,
+        sosPmGap: string | undefined,
+        dcsGap: string | undefined,
+        apcGap: string | undefined,
+      ) => (oscGap ?? sosPmGap ?? dcsGap ?? apcGap ?? sequence).replace(NOT_EXECUTED, ""),
     )
     .replaceAll("\r\n", "\n");
 }
