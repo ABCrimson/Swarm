@@ -189,8 +189,8 @@ pub(crate) fn stderr_snippet(tail: &Mutex<VecDeque<u8>>) -> String {
     }
 }
 
-/// The snippet's text: [`strip_ansi`] then [`crate::redact::redact`], as
-/// for every other caller, then [`strip_leftover_escapes`] over that, then
+/// The snippet's text: [`strip_ansi`], then [`crate::redact::redact`] over
+/// all of it, then [`strip_leftover_escapes`] over that redacted text, then
 /// [`crate::redact::redact`] once more.
 fn stderr_snippet_text(text: &str) -> String {
     let first = crate::redact::redact(&strip_ansi(text));
