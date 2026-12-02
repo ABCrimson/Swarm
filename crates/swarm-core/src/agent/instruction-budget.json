@@ -7,9 +7,9 @@
       "files": ["AGENTS.md", "CLAUDE.md"],
       "capBytesPerFile": 32768,
       "readLimitBytes": 1048576,
-      "fileBytes": { "AGENTS.md": 15477, "CLAUDE.md": 11 },
+      "fileBytes": { "AGENTS.md": 15817, "CLAUDE.md": 11 },
       "framingBytes": 344,
-      "appendedSystemBytes": 15832
+      "appendedSystemBytes": 16172
     },
     "codex": {
       "about": "SWARM appends nothing; Codex loads the repository's instructions itself. Read in the codex-cli 0.174.0-alpha.14 binary on 2026-12-01: in each directory from the project root (the nearest ancestor holding a project_root_markers entry, default .git) down to the working directory it reads AGENTS.override.md, else AGENTS.md (project_doc_fallback_filenames defaults to []), and the files together are cut at project_doc_max_bytes (default 32768). repoAgentsMdRawBytes is this repository's AGENTS.md as checked out, raw bytes; .gitattributes keeps it LF on every OS, so it equals the LF-normalized count.",
@@ -21,7 +21,7 @@
         "capBytes": 32768,
         "capScope": "all project files together"
       },
-      "repoAgentsMdRawBytes": 15477
+      "repoAgentsMdRawBytes": 15817
     }
   }
 }

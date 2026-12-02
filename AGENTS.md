@@ -131,7 +131,12 @@ silently or misleadingly; know them before you debug anything else.
   its `index.json` and `SHASUMS256.txt`, because `devEngines.runtime` takes the
   checksum from there; a newer nightly without it is skipped (a zip on the
   server is not enough). Let `pnpm install` name what it rejects; add
-  exactly that, nothing broader.
+  exactly that, nothing broader. CI's `pnpm/setup` runs `pnpm runtime set
+  node <version> -g` in each job, which resolves the nightly live, not from
+  the lockfile, so on the day it is cut one job can fail with
+  `ERR_PNPM_PACKAGE_MANAGER_NO_MATCHING_PLATFORM_VARIANT` on a stale copy of
+  the still-growing `SHASUMS256.txt` while the others pass; rerun that job
+  later.
 - **A same-day crate fails any resolve that does not find it in `Cargo.lock`.**
   With the one-day cutoff, cargo ignores a crate version younger than a day
   unless `Cargo.lock` already holds it. `cargo update` (or `cargo update -p
