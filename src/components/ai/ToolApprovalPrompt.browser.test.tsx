@@ -389,6 +389,34 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     });
   }
 
+  it("hands focus to the next call's arguments after a real click on Deny from the focused arguments", async () => {
+    mount(330);
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+    void executeTool("read_file", { path: "/home/u/b.txt" }, PROV);
+    const { args } = await prompt("read_file");
+    args.focus();
+
+    await userEvent.click(deny);
+
+    await expect.element(band).toMatchTextContent("/home/u/b.txt");
+    expect(getPendingToolApprovals()).toHaveLength(1);
+    await expect.element(argsOf("read_file")).toHaveFocus();
+  });
+
+  it("hands focus to the message box after a real click on Deny answers the last call", async () => {
+    mount(330);
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+    const { args } = await prompt("read_file");
+    args.focus();
+
+    await userEvent.click(deny);
+
+    expect(getPendingToolApprovals()).toHaveLength(0);
+    await expect.element(page.getByRole("textbox")).toHaveFocus();
+  });
+
   it("scrolls Show All into its scroller when Tab reaches it", async () => {
     mount(240);
 

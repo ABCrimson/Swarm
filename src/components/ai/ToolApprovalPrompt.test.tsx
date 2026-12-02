@@ -155,17 +155,50 @@ describe("ToolApprovalPrompt", () => {
     }
   });
 
-  it("does not call onResolved for an answer that did not come from a focused button", async () => {
+  it("leaves focus where it is when an answer comes while focus is outside the row", async () => {
+    const onResolved = vi.fn();
+    render(
+      <>
+        <input aria-label="Elsewhere" />
+        <ToolApprovalPrompt workerId={W} onResolved={onResolved} />
+      </>,
+    );
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, { originWorker: W, causeSeq: 1 });
+    void executeTool("read_file", { path: "/home/u/b.txt" }, { originWorker: W, causeSeq: 1 });
+    const deny = await screen.findByRole("button", { name: "Deny" });
+    arm();
+    const elsewhere = screen.getByRole("textbox", { name: "Elsewhere" });
+    elsewhere.focus();
+    fireEvent.click(deny);
+    expect(screen.getByRole("group", { name: "Tool Approval" })).toHaveTextContent("/home/u/b.txt");
+    expect(elsewhere).toHaveFocus();
+
+    arm();
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(getPendingToolApprovals()).toHaveLength(0);
+    expect(onResolved).not.toHaveBeenCalled();
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it("hands focus on after a click that left focus on the page itself, as WebKit's does", async () => {
     const onResolved = vi.fn();
     render(<ToolApprovalPrompt workerId={W} onResolved={onResolved} />);
 
     void executeTool("read_file", { path: "/home/u/a.txt" }, { originWorker: W, causeSeq: 1 });
+    void executeTool("read_file", { path: "/home/u/b.txt" }, { originWorker: W, causeSeq: 1 });
     const deny = await screen.findByRole("button", { name: "Deny" });
     arm();
+    // A mouse click in WebKit does not focus the button it lands on.
+    expect(document.activeElement).toBe(document.body);
     fireEvent.click(deny);
+    expect(screen.getByRole("group", { name: "read_file Arguments" })).toHaveFocus();
 
+    arm();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
     expect(getPendingToolApprovals()).toHaveLength(0);
-    expect(onResolved).not.toHaveBeenCalled();
+    expect(onResolved).toHaveBeenCalledTimes(1);
   });
 
   it("announces each request once, as its own alert, and keeps the list itself silent", async () => {

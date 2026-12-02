@@ -112,15 +112,15 @@ function ApprovalRow({
   request,
   waiting,
   takeFocus,
-  onAnsweredWithFocus,
+  onHandOff,
 }: {
   readonly request: ToolApprovalRequest;
   /** How many other calls wait behind this one. */
   readonly waiting: number;
-  /** Focus the arguments (the heading when there are none) on mount: the previous call was answered from a focused button. */
+  /** Focus the arguments (the heading when there are none) on mount: the previous call was answered while focus was in its row or on nothing. */
   readonly takeFocus: boolean;
-  /** Called after an answer from a focused button, whose row is about to unmount. */
-  readonly onAnsweredWithFocus: () => void;
+  /** Called after an answer given while focus was in this row or on nothing, since the row is about to unmount and focus would drop to <body>. */
+  readonly onHandOff: () => void;
 }): React.ReactElement {
   const review = useApprovalReview(request.tool, request.input);
   const armed = useArmed();
@@ -134,19 +134,25 @@ function ApprovalRow({
   // seen back out of a clip below the band (the pane's or the window's).
   const [boxKept, setBoxKept] = useState(false);
   if (explained && !boxKept) setBoxKept(true);
+  const row = useRef<HTMLFieldSetElement>(null);
   const heading = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (takeFocus) (scroller.current ?? heading.current)?.focus();
   }, [takeFocus]);
-  // Answering removes this row, so a focused button would drop focus to <body>; the prompt hands it on.
-  const answer = (choice: ApprovalChoice, button: HTMLButtonElement): void => {
-    const hadFocus = document.activeElement === button;
+  // Answering removes this row, so focus inside it would drop to <body>; the prompt hands it on.
+  // Where focus is decides, not the button: a mouse click focuses the button
+  // in Chromium but leaves focus on <body> in WebKit. Focus outside the row
+  // (the message box, another panel) stays where it is.
+  const answer = (choice: ApprovalChoice): void => {
+    const active = document.activeElement;
+    const handOff =
+      active === null || active === document.body || row.current?.contains(active) === true;
     resolveToolApproval(request.id, choice);
-    if (hadFocus) onAnsweredWithFocus();
+    if (handOff) onHandOff();
   };
   return (
-    <fieldset aria-label={`Approve ${request.tool}`} className={ROW}>
+    <fieldset ref={row} aria-label={`Approve ${request.tool}`} className={ROW}>
       <div ref={heading} tabIndex={review.args.length > 0 ? undefined : -1} className={HEADING}>
         <strong className="min-w-0 wrap-anywhere">{request.tool}</strong>
         {waiting > 0 && (
@@ -177,7 +183,7 @@ function ApprovalRow({
           variant="primary"
           disabled={!armed || held}
           aria-describedby={explained ? review.reasonId : undefined}
-          onClick={(e) => answer("once", e.currentTarget)}
+          onClick={() => answer("once")}
         >
           Allow Once
         </Button>
@@ -187,17 +193,12 @@ function ApprovalRow({
             variant="secondary"
             disabled={!armed || held}
             aria-describedby={explained ? review.reasonId : undefined}
-            onClick={(e) => answer("session", e.currentTarget)}
+            onClick={() => answer("session")}
           >
             Allow For Session
           </Button>
         )}
-        <Button
-          size="sm"
-          variant="danger"
-          disabled={!armed}
-          onClick={(e) => answer("deny", e.currentTarget)}
-        >
+        <Button size="sm" variant="danger" disabled={!armed} onClick={() => answer("deny")}>
           Deny
         </Button>
       </div>
@@ -220,10 +221,11 @@ function ApprovalRow({
  * Session stay off until each cut value has been expanded once and the
  * arguments' end, with no value cut, has been on screen (scrolled to, or
  * fitting without scrolling), again after Show All grows them; Deny is live
- * once the call is armed. An answer given from a focused button moves focus
- * off the row before it unmounts: to the next call's arguments (its heading
- * when it has none) while another call waits, never to a button, and
- * otherwise through `onResolved`. Shows the calls made by
+ * once the call is armed. An answer hands focus on unless focus is on
+ * something outside the row: while another call waits, the next call's row
+ * focuses its arguments (its heading when it has none) when it mounts, never
+ * a button, and with no call left `onResolved` runs before the row is gone.
+ * Shows the calls made by
  * `workerId`'s turn (and any whose worker is unknown). The tool loop stays
  * paused until each call is answered. The prompt is a named group; every
  * waiting call has its own alert that mounts with it, so each call is
@@ -235,11 +237,11 @@ export function ToolApprovalPrompt({
   onResolved,
 }: {
   readonly workerId: string;
-  /** Called after the last waiting call is answered from a focused button, so the caller can take keyboard focus. */
+  /** Called after the last waiting call is answered while focus was in its row or on nothing, so the caller can take keyboard focus. */
   readonly onResolved?: (() => void) | undefined;
 }): React.ReactElement | null {
   const pending = useSyncExternalStore(subscribeToolApprovals, getPendingToolApprovals);
-  // The call whose row takes focus when it mounts, because the one before it was answered from a focused button.
+  // The call whose row takes focus when it mounts, because the one before it was answered while focus was in its row or on nothing.
   const [focusOnShow, setFocusOnShow] = useState<string | null>(null);
   const mine = pending.filter(
     (request) => request.workerId === undefined || request.workerId === workerId,
@@ -263,7 +265,7 @@ export function ToolApprovalPrompt({
         request={first}
         waiting={mine.length - 1}
         takeFocus={focusOnShow === first.id}
-        onAnsweredWithFocus={handOn}
+        onHandOff={handOn}
       />
     </fieldset>
   );
