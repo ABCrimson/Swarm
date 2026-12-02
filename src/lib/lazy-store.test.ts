@@ -7,7 +7,7 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 // The setup file stubs this module with empty stores; this suite tests
 // the real seam over the `invoke` stub, which `#lib/tauri`'s Tauri
 // transport forwards to.
-const { NativeStore, StoreError, settingsStore, snapshotsStore, templatesStore } =
+const { NativeStore, settingsStore, snapshotsStore, templatesStore } =
   await vi.importActual<typeof import("#lib/lazy-store")>("#lib/lazy-store");
 
 // Every source module, as text (Vite's raw import).
@@ -69,8 +69,13 @@ describe("#lib/lazy-store in the desktop shell", () => {
 
     const error = await snapshotsStore.set("swarm:snapshots:s", []).catch((err: unknown) => err);
 
-    expect(error).toBeInstanceOf(StoreError);
-    expect(error).toMatchObject({ kind: "fileTooLarge", message: refusal.message, cause: refusal });
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toMatchObject({
+      name: "StoreError",
+      kind: "fileTooLarge",
+      message: refusal.message,
+      cause: refusal,
+    });
   });
 
   it("passes any other rejection through unchanged", async () => {

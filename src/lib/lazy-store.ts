@@ -86,14 +86,15 @@ const StoreErrorSchema = z.object({
 });
 
 /** Why a store command failed: a bound it would grow past, or `io`. */
-export type StoreErrorKind = z.infer<typeof StoreErrorSchema>["kind"];
+type StoreErrorKind = z.infer<typeof StoreErrorSchema>["kind"];
 
 /**
- * A `store_*` command's failure. Branch on `kind`, never on the wording;
- * `message` is the shell's Title Case sentence, which says what happened
- * and, for a size refusal, what to delete.
+ * A `store_*` command's failure (`name` is `"StoreError"`). Branch on
+ * `kind`, never on the wording; `message` is the shell's Title Case
+ * sentence, which says what happened and, for a size refusal, what to
+ * delete.
  */
-export class StoreError extends Error {
+class StoreError extends Error {
   readonly kind: StoreErrorKind;
 
   constructor(kind: StoreErrorKind, message: string, options?: ErrorOptions) {
