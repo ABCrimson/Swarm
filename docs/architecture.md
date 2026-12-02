@@ -581,8 +581,9 @@ and [api.md](api.md#wire-protocol-swarmd)):
   deadline; 32 connections and 16 pending handshakes; a 2 MiB message cap; at most 512 HTTP
   connections, each closed if it sends no request head within 10 s or its socket accepts no write for
   60 s; an authenticated WebSocket pinged on a 20 s tick, one ping in flight at a time, and dropped
-  after 60 s with no frame from it (later while a slow batch holds its ping back: 40 s after that
-  ping is written) or when one batch of frames to it takes over 40 s to write; refusal warnings
+  once 60 s pass with no frame from it (a pong counting from no earlier than its ping's write) or,
+  if later, 40 s after its unanswered ping is written, or when one batch of frames to it takes over
+  40 s to write; refusal warnings
   throttled to one line a second per kind; the token only in the connect URL's fragment.
 - **Delivery** ([ADR-0023](adr/0023-swarmd-one-ordered-lane.md)): each connection subscribes to the
   engine's broadcast fanout before reading the log head, replays `events_since` for a warm `hello`, heals

@@ -164,15 +164,15 @@ pub struct Limits {
     pub ping_interval: Duration,
     /// How long one batch of frames to an authenticated WebSocket may take
     /// to write, and, added to [`Self::ping_interval`], how long it may hold
-    /// its slot without sending a frame (a `Pong` counts): with the writer
-    /// idle, its next ping goes out at most one interval after its last
-    /// pong. An unanswered ping a slow batch held back gets this long for
-    /// its pong from when it was written. Past either, the connection is
-    /// dropped without a close frame, so a peer that vanished without a
-    /// FIN, or that stopped reading (a suspended mobile browser, a client
-    /// advertising a zero TCP window), gives its slot back, and RPC tasks
-    /// waiting to queue a reply for it stop waiting. See "Liveness" in the
-    /// [`ws`] module doc.
+    /// its slot without sending a frame (a `Pong` counts, from no earlier
+    /// than when its ping was written): with the writer idle, its next ping
+    /// goes out at most one interval after its last pong. An unanswered ping
+    /// gets this long for its pong from when it was written, if that is
+    /// later. Past either, the connection is dropped without a close frame,
+    /// so a peer that vanished without a FIN, or that stopped reading (a
+    /// suspended mobile browser, a client advertising a zero TCP window),
+    /// gives its slot back, and RPC tasks waiting to queue a reply for it
+    /// stop waiting. See "Liveness" in the [`ws`] module doc.
     pub liveness_timeout: Duration,
 }
 

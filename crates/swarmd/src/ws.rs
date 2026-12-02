@@ -99,28 +99,28 @@
 //! pong answers only its own ping. The connection is dropped, without a
 //! close frame, once [`Limits::ping_interval`] plus
 //! [`Limits::liveness_timeout`] (60 s at the defaults) passes with no frame
-//! from the client (its pongs count), or once one batch of frames to it
-//! takes longer than [`Limits::liveness_timeout`] to write. The read
-//! deadline has the ping interval added because a client that sends nothing
-//! of its own (a browser during a replay) is heard only through its pong,
-//! and while the writer is idle the next ping is queued at most one
-//! interval after the last pong. The ping goes to the writer on its own
+//! from the client (its pongs count) or, if later, once
+//! [`Limits::liveness_timeout`] passes after its unanswered ping was
+//! written, or once one batch of frames to it takes longer than
+//! [`Limits::liveness_timeout`] to write. The read deadline has the ping
+//! interval added because a client that sends nothing of its own (a browser
+//! during a replay) is heard only through its pong, and while the writer is
+//! idle the next ping is queued at most one interval after the last pong. The ping goes to the writer on its own
 //! lane, which the writer takes it from ahead of every other frame each
 //! time it picks the next frame of a batch: a ping queued while a batch is
 //! still being collected joins it, and one queued while a batch is being
 //! flushed waits for that batch. The writer reports when it flushed the
 //! batch holding the ping, and an unanswered ping's pong always gets the
-//! full liveness timeout from that flush: a ping that a slow batch held
-//! back past the 60 s mark moves the read deadline to 40 s after it was
-//! written, and while it is still waiting in the writer there is no read
-//! deadline, only the write deadline. A ping can reach the client before
-//! the rest of its batch is flushed (tungstenite writes its buffer out once
-//! it passes `write_buffer_size`), so its pong can come back before the
-//! flush is reported; that pong still answers it (see
-//! `liveness::Liveness`). A client whose link cannot
-//! carry one batch of up to 64 frames within 40 s (for example a slow link
-//! in the middle of a long `lastSeq` replay) is dropped the same way and
-//! resumes from its `lastSeq` when it reconnects. Either way it gives its
+//! full liveness timeout from that flush, which a slow batch can push past
+//! the 60 s mark; while the ping is still waiting in the writer there is no
+//! read deadline, only the write deadline. A ping can reach the client
+//! before the rest of its batch is flushed (tungstenite writes its buffer
+//! out once it passes `write_buffer_size`), so its pong can come back
+//! before the flush is reported; that pong still answers it, and counts as
+//! heard when the flush is reported (see `liveness::Liveness`). A client
+//! whose link cannot carry one batch of up to 64 frames within 40 s (for
+//! example a slow link in the middle of a long `lastSeq` replay) is dropped
+//! the same way and resumes from its `lastSeq` when it reconnects. Either way it gives its
 //! connection slot back, and RPC tasks waiting to queue a reply for it stop
 //! waiting. The write deadline is what catches a client whose TCP stack is
 //! up but that stopped reading (a suspended mobile browser, a zero receive

@@ -64,10 +64,11 @@ reach the port.
   receive window can be dropped too, not only one that stopped reading. A served peer that sends a
   request at least every 10 s and reads the answers keeps its HTTP slot. An authenticated WebSocket is pinged
   every 20 s, one ping in flight at a time, and dropped once 60 s pass with no frame from it (the
-  ping interval plus the 40 s liveness timeout; an unanswered ping held back by a batch being written
-  gets 40 s for its pong from when it is written), or once one batch of frames to it takes 40 s to
-  write. Each ping carries an eight-byte id that its pong echoes, so a pong that comes back before
-  the writer reports the batch flushed still answers its own ping.
+  ping interval plus the 40 s liveness timeout; an unanswered ping always gets 40 s for its pong from
+  when it is written, which a slow batch can push past the 60 s mark), or once one batch of frames to
+  it takes over 40 s to write. Each ping carries an eight-byte id that its pong echoes, so a pong that
+  comes back before the writer reports the batch flushed still answers its own ping, and counts as
+  heard from that report.
 - **A throttle per kind for pre-authentication refusal logs.** The exposure gate's refusals, the
   `Host`/`Origin` allow-list's, the upgrade's `503`s, the handshake's closes for a bad `hello` or at
   its deadline, and its closes for a wrong or missing token are each logged once, then at most one
