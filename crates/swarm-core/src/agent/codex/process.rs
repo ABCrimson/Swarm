@@ -229,7 +229,7 @@ fn stop_unclaimed(started: (PipedHandle, ChildLease)) {
             ExitSequence::CloseStdinThenWait,
             Duration::ZERO,
         );
-        reap(child);
+        reap(child, false);
         drop(lease);
     };
     match tokio::runtime::Handle::try_current() {
@@ -251,21 +251,31 @@ fn kill_unrun((mut piped, lease): (PipedHandle, ChildLease)) {
     drop(lease);
 }
 
-/// Collects `child`'s exit status, first killing its process tree
-/// ([`crate::worker::tree_kill::kill`]) if the child still runs: after a
-/// [`crate::worker::proc::stop_tree`] that panicked, or one whose tree
-/// kill could not run, an app-server behind npm's `codex.cmd` shim would
-/// otherwise outlive the shim. The tree kill polls the child again and
-/// signals nothing once it has exited, so a reaped pid is never signalled.
-/// Blocking (on Windows it waits for `taskkill`) — run it on the blocking
-/// pool.
-pub(super) fn reap(mut child: std::process::Child) -> Option<std::process::ExitStatus> {
+/// Collects `child`'s exit status, first killing it if it still runs.
+/// With `kill_tree` (after a [`crate::worker::proc::stop_tree`] that
+/// panicked) the kill takes the child's process tree
+/// ([`crate::worker::tree_kill::kill`]), or an app-server behind npm's
+/// `codex.cmd` shim would outlive the shim; the tree kill polls the child
+/// again and signals nothing once it has exited, so a reaped pid is never
+/// signalled. Without it only the child itself is killed: a stop that ran
+/// to its end already killed the tree if anything still ran, and the child
+/// it killed may not be reaped yet, so a second tree kill would signal its
+/// group (or run `taskkill /T /F`) again. Blocking (on Windows a tree kill
+/// waits for `taskkill`) — run it on the blocking pool.
+pub(super) fn reap(
+    mut child: std::process::Child,
+    kill_tree: bool,
+) -> Option<std::process::ExitStatus> {
     match child.try_wait() {
         Ok(Some(status)) => return Some(status),
         Ok(None) => {}
         Err(error) => tracing::warn!(%error, "codex adapter: polling the child's exit failed"),
     }
-    crate::worker::tree_kill::kill(&mut child);
+    if kill_tree {
+        crate::worker::tree_kill::kill(&mut child);
+    } else if let Err(error) = child.kill() {
+        tracing::debug!(%error, "codex adapter: kill failed (the child may have just exited)");
+    }
     child
         .wait()
         .inspect_err(|error| tracing::warn!(%error, "codex adapter: reaping the child failed"))

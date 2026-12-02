@@ -1178,6 +1178,53 @@ async fn a_teardown_whose_stop_panics_ends_the_clis_grandchild() {
     crate::test_support::assert_gone(grandchild, "the CLI's grandchild").await;
 }
 
+/// The reap after a stop that ran to its end kills only the child: the
+/// stop already killed the tree when it had to, so the reap never
+/// signals the child's group (or runs `taskkill /T`) a second time. A
+/// child that still runs is ended, and a grandchild in its group is left
+/// alone.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_reap_after_a_completed_stop_kills_only_the_child() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let harness = Harness::new();
+    let started = process::Process::start(
+        "/bin/sh",
+        &[
+            "-c".to_owned(),
+            "sleep 600 & echo $! > grandchild.pid; wait".to_owned(),
+        ],
+        &harness.cwd.display().to_string(),
+        None,
+    )
+    .await
+    .expect("sh starts");
+    let pid_file = harness.cwd.join("grandchild.pid");
+    let grandchild = crate::test_support::wait_for("the grandchild's pid", || {
+        std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+    })
+    .await;
+    assert!(crate::test_support::is_running(grandchild));
+    let leased = DropGuard::dismiss(started.child);
+
+    let status = tokio::task::spawn_blocking(move || process::reap_after_stop(leased))
+        .await
+        .expect("the reap task ends")
+        .expect("the child is reaped");
+
+    assert_eq!(status.signal(), Some(9), "{status:?}");
+    let survived = crate::test_support::is_running(grandchild);
+    std::process::Command::new("kill")
+        .args(["-KILL", &grandchild.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("kill runs");
+    assert!(survived, "the reap signalled the child's group");
+}
+
 /// A reap whose task panics is logged with the child's pid (a session's
 /// handshake logs it with the worker id), and yields no status.
 #[tokio::test]

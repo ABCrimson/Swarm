@@ -1214,6 +1214,43 @@ async fn a_teardown_whose_stop_panics_ends_the_app_server_beneath_its_npm_shim()
     crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
 }
 
+/// The reap after a stop that ran to its end kills only the child: the
+/// stop already killed the tree when it had to, so the reap never
+/// signals the child's group (or runs `taskkill /T`) a second time. A
+/// child that still runs is ended, and a grandchild in its group is left
+/// alone.
+#[cfg(unix)]
+#[test]
+fn the_reap_after_a_completed_stop_kills_only_the_child() {
+    use std::io::BufRead as _;
+    use std::os::unix::process::ExitStatusExt;
+
+    let mut command = std::process::Command::new("/bin/sh");
+    command
+        .args(["-c", "sleep 600 & echo $!; wait"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped());
+    crate::worker::tree_kill::lead_own_group(&mut command);
+    let mut child = command.spawn().expect("sh spawns");
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().expect("piped stdout"))
+        .read_line(&mut line)
+        .expect("sh prints the grandchild's pid");
+    let grandchild: u32 = line.trim().parse().expect("a pid");
+    assert!(crate::test_support::is_running(grandchild));
+
+    let status = super::process::reap(child, false).expect("the child is reaped");
+
+    assert_eq!(status.signal(), Some(9), "{status:?}");
+    let survived = crate::test_support::is_running(grandchild);
+    std::process::Command::new("kill")
+        .args(["-KILL", &grandchild.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("kill runs");
+    assert!(survived, "the reap signalled the child's group");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unknown_trust_tier_never_starts_a_process() {
     let h = Harness::new("handshake.script");
