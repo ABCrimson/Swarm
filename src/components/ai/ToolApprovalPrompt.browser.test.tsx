@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { AIChat } from "#components/ai/AIChat";
 import { hasCapability } from "#lib/tauri";
-import { executeTool, resetToolApprovals } from "#lib/tools";
+import { executeTool, getPendingToolApprovals, resetToolApprovals } from "#lib/tools";
 
 vi.mock(import("#lib/tauri"), { spy: true });
 
@@ -95,10 +95,11 @@ function argsOf(tool: string) {
   return page.getByRole("group", { name: `${tool} Arguments` });
 }
 
-/** Waits for the prompt and the fonts, then returns its pieces' elements. */
+/** Waits for the prompt, the fonts and the shown call's 500 ms arming, then returns its pieces' elements. */
 async function prompt(tool: string) {
   await expect.element(band).toBeInTheDocument();
   await document.fonts.ready;
+  await expect.element(deny, { timeout: 2000 }).toBeEnabled();
   const bandEl = band.element();
   const actions = deny.element().parentElement;
   const form = host?.querySelector("form");
@@ -344,6 +345,23 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     await expect.element(allowOnce).toBeDisabled();
     await expect.element(allowOnce).toHaveAccessibleDescription(/Show All .*\(Content\)/);
   });
+
+  for (const delay of [0, 30, 120]) {
+    it(`answers exactly one of two waiting calls from a real double click on Allow Once (${delay} ms presses)`, async () => {
+      mount(330);
+
+      void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+      void executeTool("read_file", { path: "/home/u/secret-b.txt" }, PROV);
+      await prompt("read_file");
+      await expect.element(allowOnce).toBeEnabled();
+
+      await userEvent.dblClick(allowOnce, { delay });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(getPendingToolApprovals()).toHaveLength(1);
+      await expect.element(band).toMatchTextContent("/home/u/secret-b.txt");
+    });
+  }
 
   it("scrolls Show All into its scroller when Tab reaches it", async () => {
     mount(240);

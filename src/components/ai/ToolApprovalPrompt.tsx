@@ -37,6 +37,31 @@ const ARGS_SCROLLER =
   "approval-args scroll-area -mx-4 mt-1 min-h-[calc(1lh+0.5rem)] shrink overflow-y-auto px-4 text-[12px] leading-normal -outline-offset-2";
 
 /**
+ * How long a newly shown call answers nothing. One call shows at a time, so
+ * answering one puts the next call's buttons where the pointer and the
+ * keyboard already are: without this, a double click, a key repeat or a
+ * click aimed at what was there before would answer a call nobody has read.
+ * Browser permission prompts arm their buttons after a delay for the same
+ * reason.
+ */
+const ARMING_DELAY_MS = 500;
+
+/**
+ * Whether the shown call has been on screen for `ARMING_DELAY_MS`. False at
+ * mount, and the row is keyed by the call, so every new call starts unarmed;
+ * it fails closed, since a timer that never fires arms nothing, and an
+ * unmount clears the timer.
+ */
+function useArmed(): boolean {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setArmed(true), ARMING_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return armed;
+}
+
+/**
  * The scroll hold on Allow: whether the end of the argument scroller has
  * been on screen since the content last grew. A one-pixel sentinel is the
  * scroller's last child, laid over the list's last pixel row, and an
@@ -56,7 +81,7 @@ const ARGS_SCROLLER =
  * followed by Show Less never releases the hold, and only the expanded
  * value's end does. The hold starts on and stays on until an observer says
  * otherwise, so an engine without IntersectionObserver keeps Allow off, with
- * its reason shown, and Deny still answers. `known` is false only while the
+ * its reason shown, and Deny still answers once armed. `known` is false only while the
  * call's first observation is on its way: the hold applies, but its sentence
  * waits, so a call that fits never flashes it for a frame.
  */
@@ -86,28 +111,38 @@ function useEndSeen(grown: number, whole: boolean) {
 function ApprovalRow({
   request,
   waiting,
-  onResolved,
+  takeFocus,
+  onAnsweredWithFocus,
 }: {
   readonly request: ToolApprovalRequest;
   /** How many other calls wait behind this one. */
   readonly waiting: number;
-  readonly onResolved?: (() => void) | undefined;
+  /** Focus the arguments (the heading when there are none) on mount: the previous call was answered from a focused button. */
+  readonly takeFocus: boolean;
+  /** Called after an answer from a focused button, whose row is about to unmount. */
+  readonly onAnsweredWithFocus: () => void;
 }): React.ReactElement {
   const review = useApprovalReview(request.tool, request.input);
+  const armed = useArmed();
   const { seen, known, end } = useEndSeen(review.expansions, review.collapsed.length === 0);
   const scrollHeld = review.args.length > 0 && !seen;
   const held = review.blocked || scrollHeld;
   // The reason line, and the buttons' description pointing at it, wait for the first observation.
   const explained = review.blocked || (scrollHeld && known);
-  // Answering removes this row, so a focused button would drop focus to <body>; hand it back to the chat.
+  const heading = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (takeFocus) (scroller.current ?? heading.current)?.focus();
+  }, [takeFocus]);
+  // Answering removes this row, so a focused button would drop focus to <body>; the prompt hands it on.
   const answer = (choice: ApprovalChoice, button: HTMLButtonElement): void => {
     const hadFocus = document.activeElement === button;
     resolveToolApproval(request.id, choice);
-    if (hadFocus) onResolved?.();
+    if (hadFocus) onAnsweredWithFocus();
   };
   return (
     <fieldset aria-label={`Approve ${request.tool}`} className={ROW}>
-      <div className={HEADING}>
+      <div ref={heading} tabIndex={review.args.length > 0 ? undefined : -1} className={HEADING}>
         <strong className="min-w-0 wrap-anywhere">{request.tool}</strong>
         {waiting > 0 && (
           <span className={COUNTER}>
@@ -118,6 +153,7 @@ function ApprovalRow({
       {review.args.length > 0 && (
         // biome-ignore lint/a11y/useSemanticElements: the arguments are data (a description list), not form controls; the row and the prompt around them are the fieldsets.
         <div
+          ref={scroller}
           role="group"
           aria-label={`${request.tool} Arguments`}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1); WebKit (WKWebView, WebKitGTK) does not focus scroll containers natively.
@@ -134,7 +170,7 @@ function ApprovalRow({
         <Button
           size="sm"
           variant="primary"
-          disabled={held}
+          disabled={!armed || held}
           aria-describedby={explained ? review.reasonId : undefined}
           onClick={(e) => answer("once", e.currentTarget)}
         >
@@ -144,14 +180,19 @@ function ApprovalRow({
           <Button
             size="sm"
             variant="secondary"
-            disabled={held}
+            disabled={!armed || held}
             aria-describedby={explained ? review.reasonId : undefined}
             onClick={(e) => answer("session", e.currentTarget)}
           >
             Allow For Session
           </Button>
         )}
-        <Button size="sm" variant="danger" onClick={(e) => answer("deny", e.currentTarget)}>
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={!armed}
+          onClick={(e) => answer("deny", e.currentTarget)}
+        >
           Deny
         </Button>
       </div>
@@ -167,12 +208,17 @@ function ApprovalRow({
  * and every field of its validated input as escaped data (never prose built
  * from model strings). A long value is cut with a count of what is hidden;
  * commands and file paths never are. Only the arguments scroll: the
- * heading, the reason line and the buttons never shrink. Allow Once and
- * Allow For Session stay off until each cut value has been expanded once
- * and the arguments' end, with no value cut, has been on screen (scrolled
- * to, or fitting without scrolling), again after Show All grows them; Deny is always
- * available. An answer given from a focused button calls `onResolved`,
- * which moves focus off the row before it unmounts. Shows the calls made by
+ * heading, the reason line and the buttons never shrink. Every shown call
+ * is unarmed for its first `ARMING_DELAY_MS`: all three buttons are
+ * disabled, so a double click or a key repeat cannot answer the next call
+ * as it takes the previous one's place. Once armed, Allow Once and Allow For
+ * Session stay off until each cut value has been expanded once and the
+ * arguments' end, with no value cut, has been on screen (scrolled to, or
+ * fitting without scrolling), again after Show All grows them; Deny is live
+ * once the call is armed. An answer given from a focused button moves focus
+ * off the row before it unmounts: to the next call's arguments (its heading
+ * when it has none) while another call waits, never to a button, and
+ * otherwise through `onResolved`. Shows the calls made by
  * `workerId`'s turn (and any whose worker is unknown). The tool loop stays
  * paused until each call is answered. The prompt is a named group; every
  * waiting call has its own alert that mounts with it, so each call is
@@ -184,15 +230,21 @@ export function ToolApprovalPrompt({
   onResolved,
 }: {
   readonly workerId: string;
-  /** Called after a call is answered from a focused button, so the caller can take keyboard focus. */
+  /** Called after the last waiting call is answered from a focused button, so the caller can take keyboard focus. */
   readonly onResolved?: (() => void) | undefined;
 }): React.ReactElement | null {
   const pending = useSyncExternalStore(subscribeToolApprovals, getPendingToolApprovals);
+  // The call whose row takes focus when it mounts, because the one before it was answered from a focused button.
+  const [focusOnShow, setFocusOnShow] = useState<string | null>(null);
   const mine = pending.filter(
     (request) => request.workerId === undefined || request.workerId === workerId,
   );
-  const [first] = mine;
+  const [first, next] = mine;
   if (first === undefined) return null;
+  const handOn = (): void => {
+    if (next === undefined) onResolved?.();
+    else setFocusOnShow(next.id);
+  };
   return (
     <fieldset aria-label="Tool Approval" className={PROMPT_LIST}>
       {mine.map((request) => (
@@ -200,12 +252,13 @@ export function ToolApprovalPrompt({
           {`Approval Needed: ${request.tool}`}
         </span>
       ))}
-      {/* Keyed by the call, so the next one starts with its own Show All and scroll state. */}
+      {/* Keyed by the call, so the next one starts unarmed, with its own Show All and scroll state. */}
       <ApprovalRow
         key={first.id}
         request={first}
         waiting={mine.length - 1}
-        onResolved={onResolved}
+        takeFocus={focusOnShow === first.id}
+        onAnsweredWithFocus={handOn}
       />
     </fieldset>
   );

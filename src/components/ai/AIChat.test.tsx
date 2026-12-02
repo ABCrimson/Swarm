@@ -296,7 +296,7 @@ describe("AIChat", () => {
     expect(screen.getByText("Send A Message To Start Chatting")).toBeInTheDocument();
   });
 
-  it("returns focus to the message box after a tool approval is answered from the keyboard", async () => {
+  it("returns focus to the message box after the last tool approval is answered from the keyboard", async () => {
     const user = userEvent.setup();
     render(<AIChat workerId={W} />);
     const call = executeTool(
@@ -305,10 +305,30 @@ describe("AIChat", () => {
       { originWorker: W, causeSeq: 1 },
     );
 
-    (await screen.findByRole("button", { name: "Deny" })).focus();
+    // A shown call is armed after 500 ms.
+    const deny = await screen.findByRole("button", { name: "Deny" });
+    await vi.waitFor(() => expect(deny).toBeEnabled(), { timeout: 2000 });
+    deny.focus();
     await user.keyboard("{Enter}");
 
     expect((await call).success).toBe(false);
     expect(screen.getByRole("textbox", { name: /^Message Claude/ })).toHaveFocus();
+  });
+
+  it("moves focus to the next waiting call's arguments, not the message box, while one remains", async () => {
+    const user = userEvent.setup();
+    render(<AIChat workerId={W} />);
+    const prov = { originWorker: W, causeSeq: 1 };
+    const first = executeTool("read_file", { path: "/home/u/a.txt" }, prov);
+    void executeTool("read_file", { path: "/home/u/b.txt" }, prov);
+
+    const deny = await screen.findByRole("button", { name: "Deny" });
+    await vi.waitFor(() => expect(deny).toBeEnabled(), { timeout: 2000 });
+    deny.focus();
+    await user.keyboard("{Enter}");
+
+    expect((await first).success).toBe(false);
+    expect(screen.getByRole("group", { name: "read_file Arguments" })).toHaveFocus();
+    expect(screen.getByRole("group", { name: "Tool Approval" })).toHaveTextContent("/home/u/b.txt");
   });
 });
