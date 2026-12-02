@@ -47,9 +47,17 @@ pub enum StoreFile {
 }
 
 impl StoreFile {
-    /// Every store file.
+    /// Every store file. A new variant fails to compile in the match
+    /// below until it is listed here too.
     #[cfg(test)]
-    const ALL: [Self; 3] = [Self::Settings, Self::Snapshots, Self::Templates];
+    const ALL: [Self; 3] = {
+        const fn _exhaustive(file: StoreFile) {
+            match file {
+                StoreFile::Settings | StoreFile::Snapshots | StoreFile::Templates => {}
+            }
+        }
+        [Self::Settings, Self::Snapshots, Self::Templates]
+    };
 
     /// The file's name in the app data directory.
     pub const fn file_name(self) -> &'static str {
@@ -364,6 +372,10 @@ mod tests {
             json!("../swarm-settings.json"),
             json!("C:/Users/u/.claude/settings.json"),
             json!("/home/u/.claude/settings.json"),
+            json!("secrets"),
+            json!("config"),
+            json!("sessions"),
+            json!("daemon-token"),
             json!(""),
             json!(0),
             json!(null),
@@ -371,6 +383,29 @@ mod tests {
             assert!(
                 serde_json::from_value::<StoreFile>(refused.clone()).is_err(),
                 "{refused} was accepted"
+            );
+        }
+    }
+
+    /// No store is a file the Rust side owns in the same app data
+    /// directory: the API key fallback, the config, the session list, the
+    /// event log, swarmd's token and the single-instance lock.
+    #[test]
+    fn no_store_is_a_rust_owned_file() {
+        let owned = [
+            swarm_core::secrets::SECRETS_FILE,
+            swarm_core::runtime::EVENT_LOG_FILE,
+            "swarm-config.json",
+            "sessions.json",
+            "daemon-token",
+            "daemon.lock",
+            "daemon.lock.json",
+        ];
+        for file in StoreFile::ALL {
+            let name = file.file_name();
+            assert!(
+                owned.iter().all(|owned| !name.eq_ignore_ascii_case(owned)),
+                "{file:?} is the Rust-owned {name}"
             );
         }
     }
