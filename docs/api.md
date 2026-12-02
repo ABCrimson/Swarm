@@ -848,6 +848,12 @@ Creates a new session with the given name and configuration.
 | `createdAt` | `number`        | Unix timestamp (seconds)           |
 | `config`    | `object`        | Arbitrary JSON configuration       |
 
+**Errors:**
+
+| Error (string)                 | Condition                                   |
+|--------------------------------|----------------------------------------------|
+| ``Invalid UUID "<id>": ...``    | `originWorker` is not a valid UUID string    |
+
 **Example:**
 
 ```typescript
@@ -882,7 +888,7 @@ Deletes a session by ID.
 
 | Error (string)                 | Condition                        |
 |--------------------------------|----------------------------------|
-| ``Invalid UUID "<id>": ...``    | `id` is not a valid UUID string  |
+| ``Invalid UUID "<id>": ...``    | `id` or `originWorker` is not a valid UUID string |
 | ``Session `<id>` Not Found``   | No session with the given ID     |
 
 **Example:**
