@@ -612,24 +612,21 @@ const sources = import.meta.glob<string>(["/src/**/*.{ts,tsx}", "!/src/**/*.test
   eager: true,
 });
 
+/** The escapers the guard below keeps in one home: the free-text form and the code and row spellers. */
+const GUARDED = "escapeForDisplay|escapeInvisibleInCode|spellInvisibleInCode|spellInvisibleInRow";
+
 describe("the escapers' home", () => {
   // knip reports only unused exports, not a second copy that is in use, so this test is what stops one.
-  it("defines escapeForDisplay and escapeInvisibleInCode only in #lib/display-escape and imports them only from there", () => {
+  it("defines escapeForDisplay, escapeInvisibleInCode, spellInvisibleInCode and spellInvisibleInRow only in #lib/display-escape and imports them only from there", () => {
     const entries = Object.entries(sources);
-    const definers = entries
-      .filter(([, text]) =>
-        /\bfunction\s*\*?\s*(?:escapeForDisplay|escapeInvisibleInCode)\b|\b(?:const|let|var)\s+(?:escapeForDisplay|escapeInvisibleInCode)\b|\bexport\s*\{[^}]*\b(?:escapeForDisplay|escapeInvisibleInCode)\b[^}]*\}/.test(
-          text,
-        ),
-      )
-      .map(([path]) => path);
-    const strays = entries
-      .filter(([, text]) =>
-        /import\s*\{[^}]*\b(?:escapeForDisplay|escapeInvisibleInCode)\b[^}]*\}\s*from\s*["'](?!#lib\/display-escape["'])/.test(
-          text,
-        ),
-      )
-      .map(([path]) => path);
+    const definition = new RegExp(
+      String.raw`\bfunction\s*\*?\s*(?:${GUARDED})\b|\b(?:const|let|var)\s+(?:${GUARDED})\b|\bexport\s*\{[^}]*\b(?:${GUARDED})\b[^}]*\}`,
+    );
+    const strayImport = new RegExp(
+      String.raw`import\s*\{[^}]*\b(?:${GUARDED})\b[^}]*\}\s*from\s*["'](?!#lib\/display-escape["'])`,
+    );
+    const definers = entries.filter(([, text]) => definition.test(text)).map(([path]) => path);
+    const strays = entries.filter(([, text]) => strayImport.test(text)).map(([path]) => path);
 
     expect(entries.length).toBeGreaterThan(50);
     expect(definers).toStrictEqual(["/src/lib/display-escape.ts"]);
