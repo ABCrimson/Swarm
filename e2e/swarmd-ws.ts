@@ -23,8 +23,11 @@ import type { DomainEventFrame } from "./tauri-ipc.ts";
  * There is no `system_metrics` heartbeat (the daemon sends one every
  * 500 ms): every rpc is answered at once, so the transport's link
  * watchdog, which relies on that heartbeat, never reaches a check with an
- * rpc pending, and {@link installSwarmd} keeps `online` from the page, so
- * the wake probe, which relies on it too, never abandons a quiet socket.
+ * rpc pending, and {@link installSwarmd} keeps `online` from the page, the
+ * one wake seen to reach an open, quiet socket in these specs, so the wake
+ * probe, which relies on the heartbeat too, does not abandon it; a spec that
+ * fires `pageshow` (a back/forward-cache restore) or turns the tab visible
+ * still gets the probe, and with no heartbeat it loses the socket.
  * And `rpcResult` shares the event channel's order, where the daemon serves
  * it on a priority lane (`crates/swarmd/src/ws.rs`).
  */
