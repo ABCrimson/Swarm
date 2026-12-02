@@ -16,12 +16,7 @@ const snapshotsStore = vi.hoisted(() => ({
 // String form: the fake is a partial NativeStore, which the typed overload rejects.
 vi.mock("#lib/lazy-store", () => ({ snapshotsStore }));
 
-import {
-  clearSnapshots,
-  createSnapshot,
-  MAX_SNAPSHOTS_PER_SESSION,
-  SNAPSHOTS_KEPT_WHEN_FULL,
-} from "#lib/snapshots";
+import { clearSnapshots, createSnapshot, MAX_SNAPSHOTS_PER_SESSION } from "#lib/snapshots";
 import { useSessionStore } from "#store/sessions";
 import { useWorkerStore } from "#store/workers";
 
@@ -97,56 +92,20 @@ describe("#lib/snapshots", () => {
     expect(useSessionStore.getState().sessions.has(s.id)).toBe(false);
   });
 
-  describe("when the shell refuses the write as too large", () => {
-    const fileFull = (key: string) =>
-      `Saving "${key}" Would Make swarm-snapshots.json Larger Than 64 MiB.`;
-
-    it(`keeps the session's newest ${SNAPSHOTS_KEPT_WHEN_FULL} and retries once`, async () => {
-      const s = session();
-      useSessionStore.getState().addSession(s);
-      const ids: string[] = [];
-      for (let i = 0; i < 20; i++) ids.push((await createSnapshot(s)).id);
-      snapshotsStore.set.mockRejectedValueOnce(fileFull(`swarm:snapshots:${s.id}`));
-      snapshotsStore.set.mockClear();
-
-      const snapshot = await createSnapshot(s);
-
-      const kept = [...ids, snapshot.id].slice(-SNAPSHOTS_KEPT_WHEN_FULL);
-      expect(snapshotsStore.set).toHaveBeenCalledTimes(2);
-      expect(stored(s.id).map((snap) => snap.id)).toStrictEqual(kept);
-      expect(useSessionStore.getState().sessions.get(s.id)?.snapshotIds).toStrictEqual(kept);
-    });
-
-    it("rejects with the shell's message when the shorter list is refused too", async () => {
-      const s = session();
-      useSessionStore.getState().addSession(s);
-      for (let i = 0; i < 20; i++) await createSnapshot(s);
-      const before = stored(s.id);
-      const message = fileFull(`swarm:snapshots:${s.id}`);
-      snapshotsStore.set.mockRejectedValueOnce(message).mockRejectedValueOnce(message);
-
-      await expect(createSnapshot(s)).rejects.toBe(message);
-      expect(stored(s.id)).toStrictEqual(before);
-    });
-
-    it("does not retry when the list is already that short", async () => {
-      const s = session();
-      const message = fileFull(`swarm:snapshots:${s.id}`);
-      snapshotsStore.set.mockClear().mockRejectedValueOnce(message);
-
-      await expect(createSnapshot(s)).rejects.toBe(message);
-      expect(snapshotsStore.set).toHaveBeenCalledOnce();
-    });
-  });
-
-  it("does not drop snapshots for a refusal other than a size bound", async () => {
+  it("stores nothing and deletes nothing when the shell refuses the write", async () => {
     const s = session();
-    for (let i = 0; i < 20; i++) await createSnapshot(s);
-    snapshotsStore.set.mockClear().mockRejectedValueOnce("Permission Denied");
+    useSessionStore.getState().addSession(s);
+    const ids: string[] = [];
+    for (let i = 0; i < 20; i++) ids.push((await createSnapshot(s)).id);
+    // Worded as the shell words a size refusal: no wording makes the write lossy.
+    const refusal = `Saving "swarm:snapshots:${s.id}" Would Make swarm-snapshots.json Larger Than 64 MiB.`;
+    snapshotsStore.set.mockClear().mockRejectedValueOnce(refusal);
 
-    await expect(createSnapshot(s)).rejects.toBe("Permission Denied");
+    await expect(createSnapshot(s)).rejects.toBe(refusal);
+
     expect(snapshotsStore.set).toHaveBeenCalledOnce();
-    expect(stored(s.id)).toHaveLength(20);
+    expect(stored(s.id).map((snap) => snap.id)).toStrictEqual(ids);
+    expect(useSessionStore.getState().sessions.get(s.id)?.snapshotIds).toStrictEqual(ids);
   });
 
   it("clearSnapshots deletes every snapshot of a session", async () => {
