@@ -136,6 +136,14 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
   );
 }
 
+/** The arguments of every `invoke` of `cmd` so far, in call order. */
+export async function ipcCalls(page: Page, cmd: string): Promise<unknown[]> {
+  return page.evaluate(
+    (name) => window.__swarmIpc?.calls.filter((call) => call.cmd === name).map((c) => c.args) ?? [],
+    cmd,
+  );
+}
+
 /** Delivers `events` on `swarm://events`, in order, in one task (as one IPC batch would). */
 export async function emitEvents(page: Page, events: readonly DomainEventFrame[]): Promise<void> {
   await page.evaluate((frames) => {

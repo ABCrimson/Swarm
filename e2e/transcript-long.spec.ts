@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { routeAnthropic } from "./anthropic-stream.ts";
 import { expect, SwarmApp, test } from "./fixtures.ts";
-import { emitEvents, installTauriIpc } from "./tauri-ipc.ts";
+import { emitEvents, installTauriIpc, ipcCalls } from "./tauri-ipc.ts";
 import {
   AGENT_WORKER,
   AGENT_WORKER_NAME,
@@ -123,10 +123,10 @@ test.describe("Long transcripts", () => {
     const app = new SwarmApp(page);
     await app.open();
     const events = new EventLog();
-    await emitEvents(page, [
-      ...events.agentWorker(),
-      events.pendingApproval(AGENT_WORKER, "turn-ask"),
-    ]);
+    const worker = events.agentWorker();
+    const request = events.pendingApproval(AGENT_WORKER, "turn-ask");
+    const { requestId } = request.payload;
+    await emitEvents(page, [...worker, request]);
     const log = await openWorkerChat(app, AGENT_WORKER_NAME);
     await emitEvents(
       page,
@@ -150,6 +150,9 @@ test.describe("Long transcripts", () => {
     await expect(approval).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(approval.getByText("Allowed", { exact: true })).toBeVisible();
+    await expect
+      .poll(() => ipcCalls(page, "agent_permission_respond"))
+      .toEqual([{ workerId: AGENT_WORKER, requestId, decision: "allow" }]);
 
     // The 200 rows arrived in one batch while pinned, so the rows between
     // the oldest and the newest have never rendered: one End and one Home
