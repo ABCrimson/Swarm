@@ -184,14 +184,18 @@ async fn round_trip(ws: &mut WsStream, id: &str) {
 }
 
 /// Reads until the server closes `stream` (EOF or a reset), bounded by
-/// [`WAIT`]. Returns what arrived first and when the close was seen.
+/// [`WAIT`]. Returns what arrived first and when the close was seen. A reset
+/// reads as `ConnectionAborted` on Windows once a write of ours has already
+/// failed on it.
 async fn until_closed(stream: &mut TcpStream) -> (Vec<u8>, Instant) {
     let mut received = Vec::new();
     match tokio::time::timeout(WAIT, stream.read_to_end(&mut received)).await {
         Ok(Ok(_)) => {}
-        Ok(Err(error)) => assert_eq!(
-            error.kind(),
-            std::io::ErrorKind::ConnectionReset,
+        Ok(Err(error)) => assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+            ),
             "unexpected read error: {error}"
         ),
         Err(_) => panic!("the server did not close the connection within {WAIT:?}"),
