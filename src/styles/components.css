@@ -15,9 +15,9 @@
   /* ── Approval arguments ────────────────────────── */
   /* The tool approval's argument scroller fades its last line while more
      lies below (`approval-more` in animations.css), driven by its own
-     scroll position. A plain class, not Tailwind arbitrary properties: the
-     `animation` shorthand resets `animation-timeline`, so the two stay in
-     this order. No scroll timeline (an engine without
+     scroll position, until its end. A plain class, not Tailwind arbitrary
+     properties: the `animation` shorthand resets `animation-timeline`, so
+     the two stay in this order. No scroll timeline (an engine without
      `animation-timeline`, or arguments that fit) draws no fade. Keyboard
      focus on the scroller or a control in it drops the fade, so the focused
      line is never dimmed. */

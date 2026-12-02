@@ -229,6 +229,26 @@ describe("approval argument fade", () => {
     await expect.poll(() => mask(el)).toBe("none");
   });
 
+  it("keeps the fade until the last pixel of a long scroll range", async () => {
+    // About 3,600 px of range: half a percent of it is 18 px.
+    const el = scroller(200);
+    const max = el.scrollHeight - el.clientHeight;
+    expect(max).toBeGreaterThan(3000);
+    await expect.poll(() => mask(el)).toContain(FADE);
+
+    for (const short of [30, 10, 1]) {
+      el.scrollTop = max - short;
+      await expect.poll(() => Math.round(el.scrollTop)).toBe(max - short);
+      for (let frame = 0; frame < 2; frame++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      expect(mask(el)).toContain(FADE);
+    }
+
+    el.scrollTop = max;
+    await expect.poll(() => mask(el)).toBe("none");
+  });
+
   it("draws no fade when the arguments fit", async () => {
     const el = scroller(2);
     expect(el.scrollHeight).toBe(el.clientHeight);

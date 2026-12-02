@@ -28,12 +28,15 @@
  * The approval arguments' fade (`.approval-args` in components.css): a
  * scroll-driven animation on the scroller's own timeline. Until the scroll
  * reaches the end the last line (`1lh`) fades out, saying more lies below;
- * at the end the mask is gone. The mask reads alpha only, so the colour is
- * any opaque token.
+ * at the end the mask is gone. `mask-image` changes discretely, halfway
+ * between two keyframes, so the last masked keyframe sits at 99.999%: the
+ * mask goes in the last 0.0005% of the scroll range, under half a pixel for
+ * any range up to 100,000 px, where the scroll hold on Allow releases. The
+ * mask reads alpha only, so the colour is any opaque token.
  */
 @keyframes approval-more {
   from,
-  99% {
+  99.999% {
     mask-image: linear-gradient(to bottom, var(--color-void) calc(100% - 1lh), transparent);
   }
   to {
