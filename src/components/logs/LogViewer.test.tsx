@@ -110,12 +110,13 @@ describe("LogViewer", () => {
       region.dispatchEvent(new Event("scroll"));
     });
 
-    // containerHeight is 0 under the no-op ResizeObserver, so the window
-    // is exactly the overscan on each side of the first visible row.
+    // containerHeight is 0 under the no-op ResizeObserver, so the window is
+    // the overscan on each side of the first visible row plus the one row a
+    // partly scrolled-in sub-row remainder can expose.
     expect(within(region).queryByText("row 189")).not.toBeInTheDocument();
     expect(within(region).getByText("row 190")).toBeInTheDocument();
-    expect(within(region).getByText(`row ${199 + LOG_OVERSCAN}`)).toBeInTheDocument();
-    expect(within(region).queryByText(`row ${200 + LOG_OVERSCAN}`)).not.toBeInTheDocument();
+    expect(within(region).getByText(`row ${200 + LOG_OVERSCAN}`)).toBeInTheDocument();
+    expect(within(region).queryByText(`row ${201 + LOG_OVERSCAN}`)).not.toBeInTheDocument();
   });
 
   it("filters by level toggle, exposing the toggle state via aria-pressed", async () => {
