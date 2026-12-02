@@ -362,6 +362,9 @@ describe("wsTransport", () => {
 
     it("stops reconnecting when swarmd refuses the token (close code 4401)", async () => {
       vi.useFakeTimers();
+      // The refused token, stated here: with sessionStorage empty the hello
+      // would carry whatever in-memory token an earlier test left behind.
+      window.sessionStorage.setItem("swarmd.token", "stale-token");
       const connectPromise = transport.connect();
       const assertion = expect(connectPromise).rejects.toBeInstanceOf(DaemonAuthError);
       latestSocket().simulateOpen();
