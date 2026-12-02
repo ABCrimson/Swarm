@@ -27,6 +27,7 @@ set -euo pipefail
 manifest=$1
 version=$2
 workdir=$(mktemp -d)
+trap 'rm -rf "$workdir"' EXIT
 status=0
 
 fail() {
