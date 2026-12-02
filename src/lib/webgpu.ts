@@ -1,10 +1,9 @@
 // ── WebGPU Device Initialization ──────────────────────
-// Adapter + device + canvas context for the particle background, with a
+// Adapter choice, device and canvas context for the particle background, with a
 // reason-specific result on every failure path and device-loss reporting.
 
 export interface WebGPUContext {
   readonly device: GPUDevice;
-  readonly adapter: GPUAdapter;
   readonly context: GPUCanvasContext;
   readonly format: GPUTextureFormat;
 }
@@ -44,9 +43,11 @@ export function getWebGPUUnavailableReason(): WebGPUUnavailableReason | null {
 }
 
 /**
- * Initializes a WebGPU device on a high-performance adapter with the
- * spec's default limits (the particle shaders need far less than those)
- * and configures `canvas` for it.
+ * Initializes a WebGPU device on a high-performance adapter (never a
+ * software fallback adapter) with the spec's default limits (the particle
+ * shaders need far less than those) and configures `canvas` for it as an
+ * opaque surface: the compositor ignores its alpha channel (the particle
+ * scene clears to an alpha of 1, so nothing see-through is lost).
  *
  * Returns a discriminated result: `{ ok: true, value }` on success, or
  * `{ ok: false, reason }` when WebGPU is unavailable or initialization
@@ -76,6 +77,12 @@ export async function initWebGPU(
       console.warn(`[webgpu] ${reason} — navigator.gpu.requestAdapter() resolved null.`);
       return { ok: false, reason };
     }
+    // A software adapter would run the compute and post passes on the CPU.
+    if (adapter.info?.isFallbackAdapter === true) {
+      const reason: WebGPUUnavailableReason = "No Compatible GPU Adapter Found";
+      console.warn(`[webgpu] ${reason} — the only adapter is a software fallback.`);
+      return { ok: false, reason };
+    }
 
     const device = await adapter.requestDevice();
 
@@ -97,9 +104,9 @@ export async function initWebGPU(
     });
 
     const format = navigator.gpu.getPreferredCanvasFormat();
-    context.configure({ device, format, alphaMode: "premultiplied" });
+    context.configure({ device, format, alphaMode: "opaque" });
 
-    return { ok: true, value: { device, adapter, context, format } };
+    return { ok: true, value: { device, context, format } };
   } catch (err) {
     const reason: WebGPUUnavailableReason = "GPU Device Request Failed";
     console.warn(`[webgpu] ${reason}:`, err);

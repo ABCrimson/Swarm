@@ -23,7 +23,6 @@ class StubResizeObserver {
 function fakeContext(): WebGPUContext {
   return {
     device: { destroy: vi.fn() } as unknown as GPUDevice,
-    adapter: {} as GPUAdapter,
     context: {} as GPUCanvasContext,
     format: "bgra8unorm",
   };
