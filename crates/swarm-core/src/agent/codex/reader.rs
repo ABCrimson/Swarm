@@ -31,7 +31,9 @@ use crate::events::{
 /// [`teardown`]. A framer error (an over-long line) is a session-level
 /// failure: lines already framed are still mapped first, so the event
 /// log never records the exit before activity that preceded it. The
-/// `biased` select keeps a framer error from overtaking queued lines.
+/// `biased` select keeps a framer error from overtaking queued lines, and
+/// an error raised just before stdout ended is still read when `lines`
+/// closes: the framer thread sends it before it drops `lines`.
 pub(super) async fn run_reader(
     shared: Arc<Shared>,
     mut lines: mpsc::Receiver<String>,
@@ -48,16 +50,16 @@ pub(super) async fn run_reader(
             biased;
             line = lines.recv() => match line {
                 Some(line) => handle_line(&shared, &line),
-                None => break,
+                None => {
+                    if let Ok(error) = framer_errors.try_recv() {
+                        record_framer_error(&shared, &error);
+                    }
+                    break;
+                }
             },
             error = framer_errors.recv(), if framer_open => match error {
                 Some(error) => {
-                    tracing::error!(
-                        worker_id = %shared.worker_id,
-                        %error,
-                        "codex adapter: ndjson framer error — tearing the session down"
-                    );
-                    shared.teardown_cause.get_or_init(|| error.to_string());
+                    record_framer_error(&shared, &error);
                     while let Ok(line) = lines.try_recv() {
                         handle_line(&shared, &line);
                     }
@@ -70,6 +72,16 @@ pub(super) async fn run_reader(
 
     let shared = DropGuard::dismiss(teardown_on_unwind);
     teardown(&shared).await;
+}
+
+/// Logs a framer error and keeps it as the session's teardown cause.
+fn record_framer_error(shared: &Shared, error: &AppError) {
+    tracing::error!(
+        worker_id = %shared.worker_id,
+        %error,
+        "codex adapter: ndjson framer error — tearing the session down"
+    );
+    shared.teardown_cause.get_or_init(|| error.to_string());
 }
 
 /// Classifies one line by the JSON-RPC discriminators and dispatches it.

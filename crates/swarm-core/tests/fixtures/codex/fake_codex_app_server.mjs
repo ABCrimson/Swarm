@@ -48,7 +48,8 @@
  *   RESPOND <json-result>         answer the last request with this result
  *   RESPOND_ERROR <code> <text>   answer the last request with an error
  *   REPEAT <n> <line>             write <line> n times
- *   EMIT_OVERSIZED_LINE           write 11 MiB with no newline, then hang
+ *   EMIT_OVERSIZED_LINE [<code>]  write 11 MiB with no newline, then exit
+ *                                 with <code> if given, else hang
  *   IGNORE_STDIN_EOF              keep running after stdin closes (a hung server)
  *   ON_STDIN_EOF <line>           keep running after stdin closes and write
  *                                 <line> then (repeatable: lines queue up)
@@ -315,8 +316,9 @@ const directives = {
     const [count, ...line] = args.split(" ");
     for (let n = 0; n < Number(count); n++) send(fill(line.join(" "), n));
   },
-  async EMIT_OVERSIZED_LINE() {
+  async EMIT_OVERSIZED_LINE(code) {
     writeAll("x".repeat(11 * 1024 * 1024));
+    if (code !== "") process.exit(Number(code));
     await hang();
   },
   ON_STDIN_EOF(line) {
