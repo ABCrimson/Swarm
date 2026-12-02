@@ -56,6 +56,16 @@ const links = new Map(
 const headings = Array.from(links.keys(), (id) => document.getElementById(id)).filter(
   (heading) => heading !== null,
 );
+// The element the URL's fragment names. location.hash comes back undecoded,
+// so a hand-typed or truncated link (`#100%`) carries a malformed escape,
+// which names no heading.
+const fragmentTarget = () => {
+  try {
+    return document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  } catch {
+    return null;
+  }
+};
 if (headings.length > 0) {
   let current;
   let queued = false;
@@ -67,7 +77,7 @@ if (headings.length > 0) {
     const line = Number.parseFloat(getComputedStyle(root).scrollPaddingTop) + 1;
     // At the end of the page a jump cannot lift its heading to that line, so
     // a jump target still on screen there wins.
-    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    const target = fragmentTarget();
     const top = target?.getBoundingClientRect().top ?? -1;
     const atEnd = scrollY + innerHeight >= root.scrollHeight - 1;
     const heading =
