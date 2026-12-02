@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::error::output_text;
 use super::{
     RepoLocks, ShipError, ShipErrorKind, ShipRemedy, ShipWorktreeInfo, guard_not_primary_checkout,
-    is_protected_branch, many_push_urls, mutate, preview_remote, push_urls, resolve_base_branch,
+    is_protected_branch, mutate, preview_remote, push_urls, resolve_base_branch,
     resolve_live_branch, run_mutation, worktree_info_for_worker,
 };
 use crate::error::AppError;
@@ -168,11 +168,11 @@ fn classify_push_error(raw_stderr: &str, surfaced_stderr: &str) -> ShipError {
 /// * [`ShipErrorKind::InvalidBranch`] — detached `HEAD`, a protected
 ///   branch, or the base branch.
 /// * [`ShipErrorKind::NoRemote`] — no `origin` remote configured.
-/// * [`ShipErrorKind::NonGitHubHost`] — `origin` has more than one push
-///   URL, so `git push origin` would send the branch to every one of them.
-/// * [`ShipErrorKind::PushRejected`] — `origin`'s push URL no longer
-///   matches `expected_remote` (`ORIGIN_CHANGED`, no remedy), or the
-///   remote refused a non-fast-forward.
+/// * [`ShipErrorKind::PushRejected`] — `origin` has more than one push
+///   URL, so `git push origin` would send the branch to every one of them;
+///   `origin`'s push URL no longer matches `expected_remote`
+///   (`ORIGIN_CHANGED`); or the remote refused a non-fast-forward (the
+///   one with a remedy).
 /// * [`ShipErrorKind::AuthExpired`] / [`ShipErrorKind::Timeout`] /
 ///   [`ShipErrorKind::Unknown`] — the push itself failed, or reading the
 ///   live branch or the `origin` remote did.
@@ -190,13 +190,17 @@ pub fn push(
     if is_protected_branch(&branch) {
         return Err(ShipError::new(
             ShipErrorKind::InvalidBranch,
-            format!("Branch `{branch}` Is Protected — Ship Refuses To Push Directly To It."),
+            format!(
+                "Branch `{branch}` Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight."
+            ),
         ));
     }
     if branch == resolve_base_branch(&info.repo_root) {
         return Err(ShipError::new(
             ShipErrorKind::InvalidBranch,
-            format!("Branch `{branch}` Is The Base Branch — Ship Refuses To Push Directly To It."),
+            format!(
+                "Branch `{branch}` Is The Base Branch, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight."
+            ),
         ));
     }
     let sha = resolve_push_sha(wt, &branch)?;
@@ -211,19 +215,30 @@ pub fn push(
     )
 }
 
-/// The [`ShipErrorKind::PushRejected`] message for an `origin` whose push
+/// The [`ShipErrorKind::PushRejected`] lead for an `origin` whose push
 /// URL changed between the preview and the push.
-pub(super) const ORIGIN_CHANGED: &str = "Origin Changed Since The Preview";
+const ORIGIN_CHANGED: &str = "The `origin` Push URL Changed After The Preview, So Nothing Was Pushed — Refresh Preflight To Review The New Destination.";
+
+/// The lead for a repository with no `origin` remote, at push and compare
+/// time.
+const NO_ORIGIN: &str =
+    "The Repository Has No `origin` Remote To Push To — Add One, Then Refresh Preflight.";
+
+/// The lead for an `origin` with `count` push URLs, at push time
+/// ([`ShipErrorKind::PushRejected`]) and compare time
+/// ([`ShipErrorKind::NonGitHubHost`]).
+fn several_push_urls(count: usize) -> String {
+    format!(
+        "Remote `origin` Has {count} Push URLs, So One Push Would Go To All Of Them — Keep One Push URL, Then Refresh Preflight."
+    )
+}
 
 /// Where `git push origin` would send, checked before it runs: exactly
 /// one push URL in `urls` ([`super::push_urls`] of `origin`) and, with
 /// `expected_remote`, the one the preview showed ([`preview_remote`]).
 fn check_destination(urls: &[String], expected_remote: Option<&str>) -> Result<(), ShipError> {
     match urls {
-        [] => Err(ShipError::new(
-            ShipErrorKind::NoRemote,
-            "No `origin` Remote Configured.",
-        )),
+        [] => Err(ShipError::new(ShipErrorKind::NoRemote, NO_ORIGIN)),
         [_] => match expected_remote {
             Some(expected) if preview_remote(urls).as_deref() != Some(expected) => {
                 Err(ShipError::new(ShipErrorKind::PushRejected, ORIGIN_CHANGED))
@@ -231,8 +246,8 @@ fn check_destination(urls: &[String], expected_remote: Option<&str>) -> Result<(
             _ => Ok(()),
         },
         many => Err(ShipError::new(
-            ShipErrorKind::NonGitHubHost,
-            many_push_urls(many.len()),
+            ShipErrorKind::PushRejected,
+            several_push_urls(many.len()),
         )),
     }
 }
@@ -269,7 +284,9 @@ pub(super) fn push_commit(
     if !is_object_id(sha) {
         return Err(ShipError::new(
             ShipErrorKind::Unknown,
-            format!("Refusing To Push: `{sha}` Is Not A Commit Id."),
+            format!(
+                "The Branch Resolved To `{sha}`, Which Is Not A Commit ID, So Nothing Was Pushed — Refresh Preflight."
+            ),
         ));
     }
     let (repo_root, wt) = (info.repo_root.as_path(), info.worktree_path.as_path());
@@ -394,31 +411,28 @@ pub fn compare_url_with_record(
     // push reached, so that is where its compare page is.
     let raw_remote = match push_urls(wt, "origin")?.as_slice() {
         [] => {
-            return Err(ShipError::new(
-                ShipErrorKind::NoRemote,
-                "No `origin` Remote Configured.",
-            ));
+            return Err(ShipError::new(ShipErrorKind::NoRemote, NO_ORIGIN));
         }
         [url] => url.clone(),
         many => {
             return Err(ShipError::new(
                 ShipErrorKind::NonGitHubHost,
-                many_push_urls(many.len()),
+                several_push_urls(many.len()),
             ));
         }
     };
     let parsed = remote::parse(&raw_remote).ok_or_else(|| {
         ShipError::new(
             ShipErrorKind::NonGitHubHost,
-            "Could Not Parse The `origin` Remote URL Into A Compare Link.",
+            "The `origin` URL Could Not Be Read As A Host And Repository, So No Compare Link Was Built. The Push Is Unaffected — Open The Compare Page On Your Git Host.",
         )
     })?;
     if !remote::looks_like_github_host(&parsed.host) {
         return Err(ShipError::new(
             ShipErrorKind::NonGitHubHost,
             format!(
-                "`{}` Doesn't Look Like A GitHub Host — A Compare Link Can't Be Built For It.",
-                parsed.host
+                "`{host}` Is Not A GitHub Host, So No Compare Link Was Built. The Push Is Unaffected — Open The Compare Page On `{host}`.",
+                host = parsed.host
             ),
         ));
     }

@@ -202,7 +202,7 @@ fn classify_commit_failure(output: &str, detail: &str) -> ShipError {
     if text.contains("nothing to commit") || text.contains("no changes added to commit") {
         return ShipError::new(
             ShipErrorKind::NothingToCommit,
-            "Nothing To Commit — The Working Tree Matches HEAD.",
+            "The Working Tree Matches HEAD — Make A Change, Then Refresh Preflight.",
         );
     }
     if text.contains("please tell me who you are")
@@ -211,7 +211,7 @@ fn classify_commit_failure(output: &str, detail: &str) -> ShipError {
     {
         return ShipError::new(
             ShipErrorKind::IdentityMissing,
-            "Git Identity Not Configured — Set `user.name` And `user.email` Before Shipping.",
+            "Git Has No `user.name` Or `user.email` For This Worktree.",
         )
         .with_remedy(ShipRemedy::ConfigureIdentity);
     }
@@ -315,7 +315,7 @@ pub fn stage_and_commit(
     if before.unmerged().next().is_some() {
         return Err(ShipError::new(
             ShipErrorKind::Unknown,
-            "The Worktree Has Unresolved Merge Conflicts — Resolve Them Before Shipping.",
+            "The Worktree Has Unresolved Merge Conflicts — Resolve Them, Then Refresh Preflight.",
         ));
     }
     let classified = before.classify();
@@ -363,7 +363,7 @@ pub fn stage_and_commit(
     if staged_now.is_empty() {
         return Err(ShipError::new(
             ShipErrorKind::NothingToCommit,
-            "Nothing To Commit — Every Changed File Was Skipped Or There Are No Changes.",
+            "Every Changed File Was Skipped, Or There Are No Changes — Review The Skipped Files, Then Refresh Preflight.",
         ));
     }
     // The commit is the index, so this last check measures index blobs in
@@ -505,6 +505,30 @@ mod tests {
             classify("commit-msg: user.email must be a company address"),
             ShipErrorKind::HookFailed
         );
+    }
+
+    /// Nothing to commit and a missing identity carry no output; the
+    /// identity lead leaves what to do to its remedy.
+    #[test]
+    fn test_classify_commit_failure_nothing_and_identity_leads() {
+        let text = "On branch x\nnothing to commit, working tree clean";
+        let err = classify_commit_failure(text, text);
+        assert_eq!(err.kind, ShipErrorKind::NothingToCommit);
+        assert_eq!(
+            err.message,
+            "The Working Tree Matches HEAD — Make A Change, Then Refresh Preflight."
+        );
+        assert_eq!((err.remedy, err.output), (None, None));
+
+        let text = "Author identity unknown\n\n*** Please tell me who you are.\n";
+        let err = classify_commit_failure(text, text);
+        assert_eq!(err.kind, ShipErrorKind::IdentityMissing);
+        assert_eq!(
+            err.message,
+            "Git Has No `user.name` Or `user.email` For This Worktree."
+        );
+        assert_eq!(err.remedy, Some(ShipRemedy::ConfigureIdentity));
+        assert_eq!(err.output, None);
     }
 
     /// A rejected commit carries the hook's text as `output` and

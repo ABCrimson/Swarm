@@ -136,6 +136,11 @@ fn test_worktree_info_for_worker_not_found() {
     let registry = WorkerRegistry::new();
     let err = worktree_info_for_worker(&registry, Uuid::new_v4()).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::WorkerNotFound);
+    assert_eq!(
+        err.message,
+        "This Worker No Longer Exists — Select Another Worker To Ship."
+    );
+    assert_eq!(err.output, None);
 }
 
 #[test]
@@ -160,6 +165,11 @@ fn test_worktree_info_for_worker_no_worktree() {
     registry.register(handle).unwrap();
     let err = worktree_info_for_worker(&registry, id).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::NoWorktree);
+    assert_eq!(
+        err.message,
+        "This Worker Runs Without Worktree Isolation, So There Is Nothing Ship Can Commit From — Spawn A New Worker With Worktree Isolation To Ship."
+    );
+    assert_eq!(err.output, None);
 }
 
 /// A pure registry read: it resolves even when nothing exists on disk
@@ -294,12 +304,21 @@ fn test_guard_accepts_a_linked_worktree_and_refuses_the_primary_checkout() {
 
     let err = guard_not_primary_checkout(repo.root()).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::PrimaryCheckout);
-    assert_eq!(err.message, PRIMARY_CHECKOUT);
+    assert_eq!(
+        err.message,
+        "This Is The Repository's Primary Checkout, And Ship Only Commits From A Worker's Isolated Worktree."
+    );
+    assert_eq!(err.output, None);
 
     // A subdirectory of a worktree is not the worktree.
     std::fs::create_dir_all(worktree.join("sub")).unwrap();
     let err = guard_not_primary_checkout(&worktree.join("sub")).unwrap_err();
-    assert_eq!(err.message, NOT_A_WORKTREE);
+    assert_eq!(err.kind, ShipErrorKind::PrimaryCheckout);
+    assert_eq!(
+        err.message,
+        "This Path Is Not The Top Of An Isolated Worktree, So Ship Changed Nothing — Refresh Preflight Once The Worktree Is Back."
+    );
+    assert_eq!(err.output, None);
 
     // Nor is a path that no longer exists: git's own reason is the
     // output, never the lead.
@@ -381,12 +400,9 @@ fn test_full_ship_cycle_advances_a_real_bare_remote() {
     );
 }
 
-/// `push` does not trust that its caller checked `canShip`: with two push
-/// URLs `git push origin` would send the branch to both, so it refuses
-/// before pushing, and neither remote receives the branch.
-#[test]
-fn test_push_refuses_more_than_one_push_url_and_pushes_nowhere() {
-    let repo = TempRepo::new("push-two-pushurls");
+/// Gives `repo`'s `origin` two push URLs, `origin.git` and `second.git`,
+/// both bare repositories; returns them.
+fn two_push_urls(repo: &TempRepo) -> [std::path::PathBuf; 2] {
     let first = repo.add_bare_origin();
     let second = repo.base().join("second.git");
     std::fs::create_dir_all(&second).unwrap();
@@ -401,6 +417,20 @@ fn test_push_refuses_more_than_one_push_url_and_pushes_nowhere() {
             &bare.display().to_string(),
         ]);
     }
+    [first, second]
+}
+
+/// The lead for an `origin` with two push URLs, at push and compare time.
+const TWO_PUSH_URLS: &str = "Remote `origin` Has 2 Push URLs, So One Push Would Go To All Of Them — Keep One Push URL, Then Refresh Preflight.";
+
+/// `push` does not trust that its caller checked `canShip`: with two push
+/// URLs `git push origin` would send the branch to both, so it refuses
+/// before pushing, as `pushRejected`, and neither remote receives the
+/// branch.
+#[test]
+fn test_push_refuses_more_than_one_push_url_and_pushes_nowhere() {
+    let repo = TempRepo::new("push-two-pushurls");
+    let [first, second] = two_push_urls(&repo);
     let branch = "swarm/two-urls-abcd1234";
     let worktree = repo.add_worktree("wt", branch);
     let registry = WorkerRegistry::new();
@@ -410,8 +440,9 @@ fn test_push_refuses_more_than_one_push_url_and_pushes_nowhere() {
     git_in(&worktree, &["commit", "-m", "feat: work"]);
 
     let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
-    assert_eq!(err.kind, ShipErrorKind::NonGitHubHost);
-    assert_eq!(err.message, many_push_urls(2));
+    assert_eq!(err.kind, ShipErrorKind::PushRejected);
+    assert_eq!(err.message, TWO_PUSH_URLS);
+    assert_eq!((err.remedy, err.output), (None, None));
     for bare in [&first, &second] {
         assert!(
             repo::rev_parse(bare, &format!("refs/heads/{branch}")).is_err(),
@@ -587,6 +618,11 @@ fn test_all_mode_with_only_a_pre_staged_secret_commits_nothing() {
     .unwrap_err();
 
     assert_eq!(err.kind, ShipErrorKind::NothingToCommit);
+    assert_eq!(
+        err.message,
+        "Every Changed File Was Skipped, Or There Are No Changes — Review The Skipped Files, Then Refresh Preflight."
+    );
+    assert_eq!(err.output, None);
     assert_eq!(
         repo::head_sha(&worktree).unwrap(),
         repo::head_sha(repo.root()).unwrap(),
@@ -788,7 +824,12 @@ fn test_unresolved_merge_conflicts_are_refused() {
         &request(StagingMode::All, "feat: merge"),
     )
     .unwrap_err();
-    assert!(err.message.contains("Merge Conflicts"), "{}", err.message);
+    assert_eq!(err.kind, ShipErrorKind::Unknown);
+    assert_eq!(
+        err.message,
+        "The Worktree Has Unresolved Merge Conflicts — Resolve Them, Then Refresh Preflight."
+    );
+    assert_eq!(err.output, None);
 
     let preflight = preflight(&registry, id, StagingMode::All).unwrap();
     assert!(!preflight.can_ship);
@@ -1312,6 +1353,8 @@ fn test_commit_refuses_a_detached_head() {
     )
     .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::InvalidBranch);
+    assert_eq!(err.message, DETACHED_HEAD);
+    assert_eq!(err.output, None);
     assert_eq!(repo::head_sha(&worktree).unwrap(), head);
     assert!(
         status::StatusSnapshot::read(&worktree)
@@ -1645,6 +1688,9 @@ fn test_push_uses_live_branch_not_stale_stored_handle_branch() {
     assert!(repo::rev_parse(&bare, "swarm/original-abcd1234").is_err());
 }
 
+/// The lead for a detached `HEAD`, at commit and push time.
+const DETACHED_HEAD: &str = "The Worktree Has A Detached HEAD, So A Commit Would Land On No Branch — Check Out A Branch, Then Refresh Preflight.";
+
 #[test]
 fn test_push_hard_fails_on_detached_head() {
     let (_repo, worktree, registry, id) = fixture("push-detached", "swarm/detached-abcd1234");
@@ -1652,6 +1698,8 @@ fn test_push_hard_fails_on_detached_head() {
 
     let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::InvalidBranch);
+    assert_eq!(err.message, DETACHED_HEAD);
+    assert_eq!(err.output, None);
 }
 
 #[test]
@@ -1664,6 +1712,11 @@ fn test_push_refuses_protected_branch() {
     git_in(&wt, &["switch", "-c", "release/x"]);
     let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::InvalidBranch);
+    assert_eq!(
+        err.message,
+        "Branch `release/x` Is Protected, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight."
+    );
+    assert_eq!(err.output, None);
     assert!(repo::rev_parse(&bare, "release/x").is_err());
 }
 
@@ -1684,6 +1737,11 @@ fn test_push_refuses_the_base_branch() {
 
     let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::InvalidBranch);
+    assert_eq!(
+        err.message,
+        "Branch `trunk` Is The Base Branch, And Ship Never Pushes To It Directly — Check Out A Worker Branch, Then Refresh Preflight."
+    );
+    assert_eq!(err.output, None);
     assert_eq!(repo::rev_parse(&bare, "trunk").unwrap(), before);
 }
 
@@ -1710,6 +1768,35 @@ fn test_push_without_origin_is_no_remote() {
     let (_repo, _worktree, registry, id) = fixture("push-no-remote", "swarm/no-remote-abcd1234");
     let err = push(&registry, &RepoLocks::new(), id, None).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::NoRemote);
+    assert_eq!(err.message, NO_ORIGIN);
+    assert_eq!(err.output, None);
+}
+
+/// The lead for a repository without `origin`, at push and compare time.
+const NO_ORIGIN: &str =
+    "The Repository Has No `origin` Remote To Push To — Add One, Then Refresh Preflight.";
+
+/// A sha that is not an object id is refused before any git runs.
+#[test]
+fn test_push_commit_refuses_a_sha_that_is_not_an_object_id() {
+    let (_repo, _worktree, registry, id) = fixture("push-not-an-id", "swarm/not-id-abcd1234");
+    let info = worktree_info_for_worker(&registry, id).unwrap();
+    let err = push::push_commit(
+        &registry,
+        id,
+        &RepoLocks::new(),
+        &info,
+        "swarm/not-id-abcd1234",
+        "HEAD",
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, ShipErrorKind::Unknown);
+    assert_eq!(
+        err.message,
+        "The Branch Resolved To `HEAD`, Which Is Not A Commit ID, So Nothing Was Pushed — Refresh Preflight."
+    );
+    assert_eq!(err.output, None);
 }
 
 /// F-06: the push is bound to the remote the preview showed. An `origin`
@@ -1737,8 +1824,11 @@ fn test_push_refuses_an_origin_changed_since_the_preview() {
 
     let err = push(&registry, &RepoLocks::new(), id, Some(&previewed)).unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::PushRejected);
-    assert_eq!(err.message, "Origin Changed Since The Preview");
-    assert_eq!(err.remedy, None);
+    assert_eq!(
+        err.message,
+        "The `origin` Push URL Changed After The Preview, So Nothing Was Pushed — Refresh Preflight To Review The New Destination."
+    );
+    assert_eq!((err.remedy, err.output), (None, None));
     for remote in [&bare, &elsewhere] {
         assert!(
             repo::rev_parse(remote, &format!("refs/heads/{branch}")).is_err(),
@@ -1813,4 +1903,46 @@ fn test_compare_url_refuses_a_non_github_host() {
 
     let err = compare_url(&registry, id, "t", "b").unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::NonGitHubHost);
+    assert_eq!(
+        err.message,
+        "`gitlab.com` Is Not A GitHub Host, So No Compare Link Was Built. The Push Is Unaffected — Open The Compare Page On `gitlab.com`."
+    );
+    assert_eq!(err.output, None);
+}
+
+#[test]
+fn test_compare_url_refuses_an_unreadable_origin_url() {
+    let (repo, _worktree, registry, id) = fixture("compare-unreadable", "swarm/unread-abcd1234");
+    repo.git(&["remote", "add", "origin", "file:///srv/repo.git"]);
+
+    let err = compare_url(&registry, id, "t", "b").unwrap_err();
+    assert_eq!(err.kind, ShipErrorKind::NonGitHubHost);
+    assert_eq!(
+        err.message,
+        "The `origin` URL Could Not Be Read As A Host And Repository, So No Compare Link Was Built. The Push Is Unaffected — Open The Compare Page On Your Git Host."
+    );
+    assert_eq!(err.output, None);
+}
+
+#[test]
+fn test_compare_url_without_origin_is_no_remote() {
+    let (_repo, _worktree, registry, id) = fixture("compare-no-origin", "swarm/no-origin-abcd1234");
+
+    let err = compare_url(&registry, id, "t", "b").unwrap_err();
+    assert_eq!(err.kind, ShipErrorKind::NoRemote);
+    assert_eq!(err.message, NO_ORIGIN);
+    assert_eq!(err.output, None);
+}
+
+/// At compare time several push URLs stay `nonGitHubHost` (no one host
+/// to link to), with the lead a push refusal shows.
+#[test]
+fn test_compare_url_with_more_than_one_push_url_is_non_github_host() {
+    let (repo, _worktree, registry, id) = fixture("compare-two-urls", "swarm/two-abcd1234");
+    two_push_urls(&repo);
+
+    let err = compare_url(&registry, id, "t", "b").unwrap_err();
+    assert_eq!(err.kind, ShipErrorKind::NonGitHubHost);
+    assert_eq!(err.message, TWO_PUSH_URLS);
+    assert_eq!(err.output, None);
 }

@@ -1,7 +1,6 @@
 //! [`ShipError`], the typed error every ship operation returns.
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::error::AppError;
 
@@ -50,9 +49,10 @@ pub enum ShipErrorKind {
     InvalidBranch,
     /// No `origin` remote configured.
     NoRemote,
-    /// The host of `origin`'s push URL isn't one a GitHub-style compare
-    /// URL can be built for, or `origin` has several push URLs and so no
-    /// one host.
+    /// Compare time only: the host of `origin`'s push URL isn't one a
+    /// GitHub-style compare URL can be built for, the URL cannot be read
+    /// as a host and repository, or `origin` has several push URLs and so
+    /// no one host.
     NonGitHubHost,
     /// Every candidate file was skipped by the deny list, or there were
     /// no changes at all.
@@ -64,8 +64,10 @@ pub enum ShipErrorKind {
     /// run, since `--no-verify` is never constructible) or a signing
     /// failure. `output` carries git's text.
     HookFailed,
-    /// `git push` was rejected as non-fast-forward — the remote branch
-    /// has commits the local branch doesn't.
+    /// The push was refused: as non-fast-forward (the remote branch has
+    /// commits the local branch doesn't), because `origin`'s push URL
+    /// changed since the preview, or because `origin` has several push
+    /// URLs at push time.
     PushRejected,
     /// `git push` failed on credentials — expired or missing auth.
     AuthExpired,
@@ -117,17 +119,17 @@ impl ShipError {
         Self { output, ..self }
     }
 
-    pub(super) fn worker_not_found(id: Uuid) -> Self {
+    pub(super) fn worker_not_found() -> Self {
         Self::new(
             ShipErrorKind::WorkerNotFound,
-            format!("Worker `{id}` Not Found."),
+            "This Worker No Longer Exists — Select Another Worker To Ship.",
         )
     }
 
-    pub(super) fn no_worktree(id: Uuid) -> Self {
+    pub(super) fn no_worktree() -> Self {
         Self::new(
             ShipErrorKind::NoWorktree,
-            format!("Worker `{id}` Has No Worktree — Ship Requires Worktree Isolation."),
+            "This Worker Runs Without Worktree Isolation, So There Is Nothing Ship Can Commit From — Spawn A New Worker With Worktree Isolation To Ship.",
         )
     }
 }
@@ -156,7 +158,8 @@ pub(super) fn app_error_output(err: &AppError) -> Option<String> {
 /// Classifies by variant, never by message text: only a typed
 /// [`AppError::GitTimeout`] is a [`ShipErrorKind::Timeout`], whose lead
 /// names the command and its budget and which has no output. Any other
-/// variant is [`ShipErrorKind::Unknown`] with [`app_error_output`].
+/// variant is [`ShipErrorKind::Unknown`], with the failed call's own
+/// text, redacted, as its output.
 impl From<AppError> for ShipError {
     fn from(err: AppError) -> Self {
         if let AppError::GitTimeout { command, timeout } = &err {
