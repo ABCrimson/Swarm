@@ -703,7 +703,13 @@ mod tests {
         let long = "a".repeat(400);
         let paths: Vec<&str> = std::iter::repeat_n(long.as_str(), 100).collect();
         let output = still_staged(&paths).output.unwrap();
-        assert!(output.len() < 100 * 401, "uncapped: {} bytes", output.len());
+        // The truncation marker `\n... [truncated N bytes] ...\n` is
+        // under 64 bytes.
+        assert!(
+            output.len() <= crate::redact::MAX_OUTPUT_BYTES + 64,
+            "uncapped: {} bytes",
+            output.len()
+        );
         assert!(output.contains("[truncated "), "{output}");
     }
 
