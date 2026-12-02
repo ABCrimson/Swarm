@@ -35,7 +35,6 @@
 //! [`Ctx::from_runtime`]. Handlers reach its fields through `Deref`.
 
 use std::collections::HashMap;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
@@ -43,7 +42,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::Paths;
-use crate::agent::{AgentScheduler, AgentSessionRegistry, ClaudeCodeAdapter, CodexAdapter};
+use crate::agent::{
+    AgentScheduler, AgentSessionRegistry, BoxFuture, ClaudeCodeAdapter, CodexAdapter,
+};
 use crate::bus::channel::MessageBus;
 use crate::bus::router::Router;
 use crate::events::{EventSink, Provenance};
@@ -155,10 +156,9 @@ impl Ctx {
     }
 }
 
-/// A handler's return future, boxed for storage in the registry map.
-type BoxFuture = Pin<Box<dyn Future<Output = Result<Value, Value>> + Send>>;
-
-type Handler = Box<dyn Fn(Ctx, Value) -> BoxFuture + Send + Sync>;
+/// A command handler; its return future is boxed for storage in the
+/// registry map.
+type Handler = Box<dyn Fn(Ctx, Value) -> BoxFuture<'static, Result<Value, Value>> + Send + Sync>;
 
 /// How a command may be reached over the network (through
 /// [`Registry::dispatch_remote`]). Local desktop IPC
@@ -226,7 +226,7 @@ where
     (
         name,
         RegistryEntry {
-            handler: Box::new(move |ctx, args| Box::pin(f(ctx, args)) as BoxFuture),
+            handler: Box::new(move |ctx, args| Box::pin(f(ctx, args)) as BoxFuture<'static, _>),
             policy,
         },
     )
