@@ -191,11 +191,12 @@ describe("deleteSessionAfterConfirm", () => {
 
   it("keeps the session in the store when the backend refuses", async () => {
     vi.mocked(ask).mockResolvedValue(true);
-    mockDeleteSession.mockRejectedValue(new Error("Session not found"));
     const session = makeSession();
+    const notFound = `Session \`${session.id}\` Not Found`;
+    mockDeleteSession.mockRejectedValue(new Error(notFound));
     useSessionStore.getState().addSession(session);
 
-    await expect(deleteSessionAfterConfirm(session)).rejects.toThrow("Session not found");
+    await expect(deleteSessionAfterConfirm(session)).rejects.toThrow(notFound);
     expect(useSessionStore.getState().sessions.has(session.id)).toBe(true);
   });
 

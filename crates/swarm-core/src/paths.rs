@@ -78,7 +78,7 @@ mod tests {
             assert_matches!(&err, AppError::Io(e) if e.kind() == std::io::ErrorKind::NotFound);
             assert_eq!(
                 err.to_string(),
-                "IO error: could not resolve the home directory"
+                "IO Error: could not resolve the home directory"
             );
         }
     }

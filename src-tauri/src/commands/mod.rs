@@ -294,7 +294,7 @@ mod tests {
                 "open_worker_directory",
                 serde_json::json!({ "workerId": unknown })
             ),
-            Err(Value::String(format!("Worker `{unknown}` not found")))
+            Err(Value::String(format!("Worker `{unknown}` Not Found")))
         );
         assert!(
             harness

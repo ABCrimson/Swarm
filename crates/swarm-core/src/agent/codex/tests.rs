@@ -930,7 +930,7 @@ async fn recorded_pid(h: &Harness) -> u32 {
 async fn a_spawn_dropped_mid_handshake_kills_the_child_at_once() {
     let h = Harness::new("handshake_hang.script");
     let homes = h.adapter.homes.clone().expect("the harness has homes");
-    let mut spawn = h.adapter.spawn(h.spec(None, None, None));
+    let mut spawn = Box::pin(h.adapter.spawn(h.spec(None, None, None)));
     let pid = tokio::select! {
         outcome = &mut spawn => panic!("the hung handshake ended: {:?}", outcome.err()),
         pid = recorded_pid(&h) => pid,
@@ -2244,7 +2244,7 @@ async fn a_framer_error_before_the_ack_names_its_cause() {
     assert_matches!(
         &error,
         AppError::Ipc(m)
-            if m.starts_with("codex session closed before acknowledging the turn (NDJSON line exceeded ")
+            if m.starts_with("codex session closed before acknowledging the turn (NDJSON Line Exceeded ")
     );
 }
 
@@ -2276,9 +2276,96 @@ async fn a_framer_error_mid_turn_settles_with_its_cause() {
     assert_eq!(settled[0].turn_id, turn);
     assert!(
         settled[0].error.as_deref().is_some_and(|e| e.starts_with(
-            format!("{PROCESS_EXITED_WITHOUT_RECEIPT} (NDJSON line exceeded ").as_str()
+            format!("{PROCESS_EXITED_WITHOUT_RECEIPT} (NDJSON Line Exceeded ").as_str()
         )),
         "{settled:#?}"
+    );
+}
+
+/// A server that overruns the line cap by one byte and exits settles the
+/// in-flight turn with the framer error as its cause. Whether the reader
+/// sees the error before or together with the end of stdout is up to the
+/// scheduler, so this test passes even without the reader's end-of-stream
+/// check; the deterministic unit test
+/// `a_framer_error_raised_just_before_stdout_ends_is_still_the_cause` is
+/// the regression guard for that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_framer_error_followed_by_the_server_exiting_settles_with_its_cause() {
+    let h = Harness::with_timeouts(
+        "oversized_then_exit.script",
+        Timeouts {
+            graceful_exit: Duration::from_millis(200),
+            ..test_timeouts()
+        },
+    );
+    let session = h.spawn().await;
+    let turn = session
+        .send_turn(TurnInput {
+            prompt: "go".to_string(),
+        })
+        .await
+        .expect("turn");
+    tokio::time::timeout(WAIT, session.await_turn_completion(turn.clone()))
+        .await
+        .expect("the exit settles the turn")
+        .expect("await");
+    let events = h
+        .wait_until("agent_session_exited", |events| events.iter().any(is_exit))
+        .await;
+    let settled = settlements(&events);
+    assert_eq!(settled.len(), 1, "{settled:#?}");
+    assert_eq!(settled[0].turn_id, turn);
+    assert!(
+        settled[0].error.as_deref().is_some_and(|e| e.starts_with(
+            format!("{PROCESS_EXITED_WITHOUT_RECEIPT} (NDJSON Line Exceeded ").as_str()
+        )),
+        "{settled:#?}"
+    );
+}
+
+/// The framer thread sends its error and then, at end of stream, drops
+/// `lines`: a reader that finds both pending at its first poll still
+/// records the error as the teardown cause.
+#[tokio::test]
+async fn a_framer_error_raised_just_before_stdout_ends_is_still_the_cause() {
+    let (tx, _events) = std::sync::mpsc::channel();
+    let shared = Arc::new(Shared {
+        worker_id: Uuid::new_v4(),
+        sink: EventSink::new(tx),
+        timeouts: test_timeouts(),
+        thread_id: OnceLock::new(),
+        state: parking_lot::Mutex::new(Inner {
+            turn: TurnSlot::Idle,
+            blocks: BlockIndex::default(),
+            usage: None,
+            turn_error: None,
+            approvals: HashMap::new(),
+            pending: HashMap::new(),
+            next_request_id: 1,
+            writer: None,
+            child: None,
+            home_lease: None,
+            announced: false,
+            closing: false,
+        }),
+        settled: watch::Sender::new(Settled::default()),
+        exit: tokio::sync::OnceCell::new(),
+        stderr_tail: Arc::default(),
+        teardown_cause: OnceLock::new(),
+    });
+    let (line_tx, lines) = tokio::sync::mpsc::channel(1);
+    let (error_tx, framer_errors) = tokio::sync::mpsc::unbounded_channel();
+    error_tx
+        .send(AppError::LineTooLong { bytes: 11, max: 10 })
+        .expect("the receiver is alive");
+    drop((line_tx, error_tx));
+
+    run_reader(Arc::clone(&shared), lines, framer_errors).await;
+
+    let cause = shared.teardown_cause.get().map(String::as_str);
+    assert!(
+        cause.is_some_and(|cause| cause.starts_with("NDJSON Line Exceeded ")),
+        "{cause:?}"
     );
 }
 

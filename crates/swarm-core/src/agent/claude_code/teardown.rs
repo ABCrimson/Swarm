@@ -102,9 +102,8 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
     };
 
     if let Some(turn) = in_flight {
-        let cause = shared.teardown_cause.lock().take();
-        let detail = match cause {
-            Some(cause) => cause,
+        let detail = match shared.teardown_cause.get() {
+            Some(cause) => cause.clone(),
             None => drained_stderr_snippet(&shared.stderr_tail).await,
         };
         shared

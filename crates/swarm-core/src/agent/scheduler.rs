@@ -17,30 +17,31 @@
 //! A queued request is **admissible** when no other turn for the same
 //! worker is currently running. Among admissible requests, the highest
 //! [`TurnPriority`] wins, then the oldest (FIFO within a priority). A
-//! request is dispatched only when a concurrency permit is free AND it is
-//! admissible, so:
+//! request is dispatched only while fewer turns run than the concurrency
+//! cap AND it is admissible, so:
 //!
 //! - **One turn per worker at a time.** Follow-ups queued for a busy
-//!   worker wait in the queue *without* holding a permit, so they never
-//!   starve other workers' turns.
+//!   worker wait in the queue *without* counting against the cap, so they
+//!   never starve other workers' turns.
 //! - **Priority is decided at dispatch time.** The dispatch loop drains
-//!   the intake channel before it hands out a permit, so a `Critical`
-//!   request that arrives while `Low` requests wait is considered for the
-//!   very next free permit.
+//!   the intake channel before it starts a turn, so a `Critical` request
+//!   that arrives while `Low` requests wait is considered for the very
+//!   next free slot.
 //! - **No preemption.** A running turn is never cancelled to make room;
-//!   a `Critical` request still waits for a permit to free naturally.
+//!   a `Critical` request still waits for a running turn to finish, and a
+//!   lowered cap takes effect as running turns finish.
 //!
 //! Backpressure is on the number of requests waiting to be dispatched:
 //! [`AgentScheduler::enqueue`] returns [`AppError::QueueFull`] once
 //! [`AGENT_TURN_QUEUE_CAPACITY`] requests are queued.
 
-use std::cmp::{Ordering, Reverse};
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
@@ -131,7 +132,7 @@ fn clamp_limit(limit: usize) -> usize {
 /// enqueue() ──intake channel──> dispatch loop ──> JoinSet::spawn(executor(request))
 ///                                 │  pending queue (priority, FIFO)
 ///                                 │  busy workers (one turn each)
-///                                 └  Semaphore permits (concurrency)
+///                                 └  running turns < cap (watch channel)
 /// ```
 pub struct AgentScheduler {
     /// Intake for new requests. Unbounded: the bound is `queued`.
@@ -139,20 +140,10 @@ pub struct AgentScheduler {
     /// Requests accepted by [`Self::enqueue`] and not yet dispatched —
     /// the backpressure counter behind [`AppError::QueueFull`].
     queued: Arc<AtomicUsize>,
-    /// The live concurrency gate, shared with the dispatch loop so
-    /// [`Self::set_concurrency`] can resize it. See that method's doc
-    /// for how resizing is realized on top of `add_permits`/
-    /// `forget_permits`.
-    semaphore: Arc<Semaphore>,
-    /// Permits still owed to be permanently forgotten (rather than
-    /// returned to `semaphore`) the next time a running turn releases
-    /// one — see [`Self::set_concurrency`].
-    pending_forgets: Arc<AtomicUsize>,
-    /// The current target concurrency limit, tracked independently of
-    /// `semaphore.available_permits()` (which fluctuates with running
-    /// turns and can't alone tell `set_concurrency` how big a delta to
-    /// apply).
-    concurrency_limit: AtomicUsize,
+    /// The concurrency cap in force. The dispatch loop holds the
+    /// receiver: it starts a turn only while fewer than this many run, and
+    /// a new value wakes it.
+    limit: watch::Sender<usize>,
     /// Serializes changes to the persisted concurrency setting; see
     /// [`Self::lock_concurrency_setting`].
     concurrency_setting: tokio::sync::Mutex<()>,
@@ -171,8 +162,9 @@ impl AgentScheduler {
     /// fails). Its future **must not resolve before the turn has
     /// settled** — i.e. it must await
     /// [`crate::agent::adapter::AgentSession::await_turn_completion`].
-    /// The concurrency permit (and the worker's one-turn slot) is held
-    /// exactly as long as that future runs; a future that resolved at
+    /// A turn counts against the concurrency cap (and holds the worker's
+    /// one-turn slot) from its spawn until the dispatch loop reaps it
+    /// after that future resolves; a future that resolved at
     /// `send_turn`'s return would bound nothing, since `send_turn` only
     /// proves the provider *accepted* the turn.
     ///
@@ -187,26 +179,21 @@ impl AgentScheduler {
         F: Fn(AgentTurnRequest) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        let limit = clamp_limit(config.concurrent_limit);
         let (sender, receiver) = mpsc::unbounded_channel();
         let queued = Arc::new(AtomicUsize::new(0));
-        let semaphore = Arc::new(Semaphore::new(limit));
-        let pending_forgets = Arc::new(AtomicUsize::new(0));
+        let (limit, limit_receiver) = watch::channel(clamp_limit(config.concurrent_limit));
 
         tokio::spawn(dispatch_loop(
             receiver,
             queued.clone(),
-            semaphore.clone(),
-            pending_forgets.clone(),
+            limit_receiver,
             executor,
         ));
 
         Self {
             sender,
             queued,
-            semaphore,
-            pending_forgets,
-            concurrency_limit: AtomicUsize::new(limit),
+            limit,
             concurrency_setting: tokio::sync::Mutex::new(()),
         }
     }
@@ -214,56 +201,19 @@ impl AgentScheduler {
     /// Adjusts the live concurrency cap, clamped to
     /// [`MIN_AGENT_CONCURRENCY`]`..=`[`MAX_AGENT_CONCURRENCY`].
     ///
-    /// `tokio::sync::Semaphore` has no resize operation, so this composes
-    /// the two primitives that come closest:
-    ///
-    /// * **Decrease:** `Semaphore::forget_permits` reclaims as many
-    ///   currently **idle** permits as it can (permanently). If running
-    ///   turns hold the rest, the shortfall is recorded in
-    ///   `pending_forgets` and paid off lazily: the next turns to finish
-    ///   [`OwnedSemaphorePermit::forget`] their permit instead of
-    ///   returning it, until the debt reaches zero. The new cap is
-    ///   honored going forward without cancelling any running turn.
-    /// * **Increase:** retires outstanding `pending_forgets` debt FIRST
-    ///   (one atomic `update` that only ever decreases the counter), then calls
-    ///   `Semaphore::add_permits` for whatever increase is left over.
-    ///   **Binding invariant:** debt is capacity still checked out by
-    ///   RUNNING turns. Adding permits for the full delta while debt is
-    ///   outstanding makes real concurrency `new_limit + debt`, and
-    ///   repeated cycles compound it. Cancelling debt first means those
-    ///   turns simply return their permits normally — exactly the
-    ///   capacity being asked for back — so total capacity never exceeds
-    ///   `new_limit` at any point in the transition.
-    ///
-    /// A no-op when the (clamped) limit equals the current one.
+    /// The cap is one value the dispatch loop reads before each round of
+    /// dispatching, and it starts a turn only while fewer than that many
+    /// run. An increase admits queued turns as soon as the loop wakes; a
+    /// decrease starts nothing new until the running count is below the
+    /// new cap, and cancels no running turn. A call that leaves the
+    /// (clamped) cap unchanged does not wake the loop.
     pub fn set_concurrency(&self, new_limit: usize) {
         let new_limit = clamp_limit(new_limit);
-        let old_limit = self
-            .concurrency_limit
-            .swap(new_limit, AtomicOrdering::SeqCst);
-        match new_limit.cmp(&old_limit) {
-            Ordering::Greater => {
-                let delta = new_limit - old_limit;
-                let paid = self
-                    .pending_forgets
-                    .update(AtomicOrdering::SeqCst, AtomicOrdering::SeqCst, |debt| {
-                        debt - debt.min(delta)
-                    })
-                    .min(delta);
-                if delta > paid {
-                    self.semaphore.add_permits(delta - paid);
-                }
-            }
-            Ordering::Less => {
-                let want = old_limit - new_limit;
-                let forgotten = self.semaphore.forget_permits(want);
-                let debt = want - forgotten;
-                if debt > 0 {
-                    self.pending_forgets.fetch_add(debt, AtomicOrdering::SeqCst);
-                }
-            }
-            Ordering::Equal => {}
-        }
+        self.limit.send_if_modified(|limit| {
+            let changed = *limit != new_limit;
+            *limit = new_limit;
+            changed
+        });
     }
 
     /// Locks the concurrency setting for one change: hold the guard
@@ -281,7 +231,7 @@ impl AgentScheduler {
     /// The concurrency cap in force: the last limit
     /// [`Self::set_concurrency`] applied (clamped), or the configured one.
     pub fn concurrency(&self) -> usize {
-        self.concurrency_limit.load(AtomicOrdering::SeqCst)
+        *self.limit.borrow()
     }
 
     /// Queues an agent turn for dispatch. Non-blocking.
@@ -335,16 +285,21 @@ fn next_admissible(pending: &[Pending], busy: &HashSet<Uuid>) -> Option<usize> {
 }
 
 /// The scheduler's single dispatch task: drains the intake channel into
-/// the pending queue, dispatches admissible requests whenever a permit is
-/// free, and reaps finished turns (releasing their permit and their
+/// the pending queue, starts admissible requests while fewer turns run
+/// than the cap in `limit`, and reaps finished turns (freeing their
 /// worker's slot — also when an executor panicked). Exits once the
 /// intake channel has closed and every queued and running turn is done.
-#[tracing::instrument(skip_all, fields(initial_permits = semaphore.available_permits()))]
+///
+/// This loop is the only place that starts or reaps a turn, so its
+/// `running` set is the running count: a turn counts from its spawn
+/// until it is reaped. The cap is one value read once per pass, so a
+/// change from another thread applies whole on the next pass: there is
+/// no half-applied resize for a dispatch to slip through.
+#[tracing::instrument(skip_all, fields(initial_limit = *limit.borrow()))]
 async fn dispatch_loop<F, Fut>(
     mut receiver: mpsc::UnboundedReceiver<AgentTurnRequest>,
     queued: Arc<AtomicUsize>,
-    semaphore: Arc<Semaphore>,
-    pending_forgets: Arc<AtomicUsize>,
+    mut limit: watch::Receiver<usize>,
     executor: F,
 ) where
     F: Fn(AgentTurnRequest) -> Fut + Send + Sync + 'static,
@@ -354,7 +309,7 @@ async fn dispatch_loop<F, Fut>(
     let mut next_sequence: u64 = 0;
     let mut busy: HashSet<Uuid> = HashSet::new();
     let mut running: JoinSet<()> = JoinSet::new();
-    let mut running_slots: HashMap<tokio::task::Id, (Uuid, OwnedSemaphorePermit)> = HashMap::new();
+    let mut running_workers: HashMap<tokio::task::Id, Uuid> = HashMap::new();
     let mut intake_open = true;
 
     tracing::info!(
@@ -366,13 +321,12 @@ async fn dispatch_loop<F, Fut>(
         if !intake_open && pending.is_empty() && running.is_empty() {
             break;
         }
-        let admissible = next_admissible(&pending, &busy).is_some();
 
-        // `biased`: every request already in the intake channel is queued,
-        // and every finished turn reaped, before a permit is handed out —
-        // that is what makes dispatch order follow priority rather than
-        // arrival order. The intake cannot starve dispatch: `enqueue`
-        // stops accepting at `AGENT_TURN_QUEUE_CAPACITY`.
+        // Wake on a new request, a finished turn or a new cap. Once the
+        // `AgentScheduler` is gone, `changed` returns `Err` and that
+        // branch is disabled; the intake closes at the same moment, since
+        // the scheduler owns both senders. `biased` only fixes the polling
+        // order; dispatch order comes from the queue below.
         tokio::select! {
             biased;
             request = receiver.recv(), if intake_open => match request {
@@ -390,71 +344,62 @@ async fn dispatch_loop<F, Fut>(
                     Ok((id, ())) => (id, None),
                     Err(e) => (e.id(), Some(e)),
                 };
-                let slot = running_slots.remove(&id);
+                let worker_id = running_workers.remove(&id);
                 if let Some(e) = failure {
                     tracing::error!(
-                        worker_id = ?slot.as_ref().map(|(worker_id, _)| *worker_id),
+                        ?worker_id,
                         error = %e,
                         "agent turn executor panicked or was cancelled"
                     );
                 }
-                if let Some((worker_id, permit)) = slot {
+                if let Some(worker_id) = worker_id {
                     busy.remove(&worker_id);
-                    release_or_forget_permit(permit, &pending_forgets);
                 }
             },
-            permit = semaphore.clone().acquire_owned(), if admissible => {
-                let Ok(permit) = permit else {
-                    tracing::error!("agent turn scheduler semaphore closed unexpectedly");
-                    return;
-                };
-                // The admissible set only shrinks when this loop dispatches,
-                // so the request seen before the await is still there.
-                let Some(index) = next_admissible(&pending, &busy) else {
-                    drop(permit);
-                    continue;
-                };
-                let Pending { request, .. } = pending.swap_remove(index);
-                queued.fetch_sub(1, AtomicOrdering::SeqCst);
-                let worker_id = request.worker_id;
-                busy.insert(worker_id);
-                let handle = running.spawn(executor(request));
-                running_slots.insert(handle.id(), (worker_id, permit));
-            },
+            Ok(()) = limit.changed() => {},
             // Unreachable: with the intake closed and nothing running,
-            // every queued request is admissible (or the loop already
+            // every queued request is admissible and the cap is at least
+            // 1, so the previous pass dispatched one (or the loop already
             // exited above) — kept so `select!` can never panic.
             else => break,
+        }
+
+        // Every request already in the intake channel joins the queue
+        // before anything starts — that is what makes dispatch order
+        // follow priority rather than arrival order. The intake cannot
+        // starve dispatch: `enqueue` stops accepting at
+        // `AGENT_TURN_QUEUE_CAPACITY`.
+        while let Ok(request) = receiver.try_recv() {
+            pending.push(Pending {
+                request,
+                sequence: next_sequence,
+            });
+            next_sequence += 1;
+        }
+
+        let cap = *limit.borrow();
+        while running.len() < cap
+            && let Some(index) = next_admissible(&pending, &busy)
+        {
+            let Pending { request, .. } = pending.swap_remove(index);
+            queued.fetch_sub(1, AtomicOrdering::SeqCst);
+            let worker_id = request.worker_id;
+            busy.insert(worker_id);
+            let handle = running.spawn(executor(request));
+            running_workers.insert(handle.id(), worker_id);
         }
     }
     tracing::info!("agent turn scheduler dispatch loop stopped");
 }
 
-/// Releases `permit` back to its semaphore, unless a `set_concurrency`
-/// decrease is still owed a forgotten permit — then `permit` is
-/// [`OwnedSemaphorePermit::forget`]ten instead, permanently reducing
-/// capacity by one. See [`AgentScheduler::set_concurrency`] for why the
-/// debt can't always be paid synchronously.
-///
-/// `try_update` with `checked_sub` (rather than a plain `fetch_sub`) leaves
-/// `pending_forgets` at `0` instead of underflowing it when no debt is owed.
-fn release_or_forget_permit(permit: OwnedSemaphorePermit, pending_forgets: &AtomicUsize) {
-    if pending_forgets
-        .try_update(AtomicOrdering::SeqCst, AtomicOrdering::SeqCst, |debt| {
-            debt.checked_sub(1)
-        })
-        .is_ok()
-    {
-        permit.forget();
-    } else {
-        drop(permit);
-    }
-}
-
 /// The scheduler's executor: runs one queued turn on the worker's live
-/// session, holding that worker's turn lock for the whole turn. A turn
-/// that cannot start (no session, or rejected) still gets its terminal
-/// `agent_turn_settled` receipt, synthesized here.
+/// session, holding that worker's turn lock for the whole turn. The
+/// scheduler already starts at most one turn per worker, so on that path
+/// the lock is never contended; it keeps this function correct on its
+/// own, so a caller that runs it outside the scheduler serializes behind
+/// a running turn instead of racing into [`AppError::AgentSessionBusy`].
+/// A turn that cannot start (no session, or rejected) still gets its
+/// terminal `agent_turn_settled` receipt, synthesized here.
 pub(crate) async fn execute_turn(
     sessions: AgentSessionRegistry,
     sink: EventSink,
@@ -636,10 +581,10 @@ mod tests {
     }
 
     /// Requests queued behind a running turn dispatch by priority, then
-    /// FIFO — decided when the permit frees, not when they arrived. The
-    /// release below races the requests still sitting in the intake
-    /// channel; the biased dispatch loop must queue them all first.
-    #[tokio::test]
+    /// FIFO — decided when the running turn finishes, not when they
+    /// arrived. The release below races the requests still sitting in the
+    /// intake channel; the dispatch loop must queue them all first.
+    #[tokio::test(start_paused = true)]
     async fn test_live_scheduler_dispatches_by_priority_then_fifo() {
         let gated = gated_scheduler(1);
         gated
@@ -668,10 +613,10 @@ mod tests {
         );
     }
 
-    /// Follow-ups queued for a busy worker must not hold permits, so
-    /// another worker's turn starts while they wait (head-of-line
+    /// Follow-ups queued for a busy worker must not count against the
+    /// cap, so another worker's turn starts while they wait (head-of-line
     /// blocking regression).
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_queued_follow_ups_for_one_worker_do_not_starve_other_workers() {
         let gated = gated_scheduler(2);
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
@@ -690,7 +635,7 @@ mod tests {
         assert_eq!(
             gated.started(),
             ["a1", "b1"],
-            "worker A's follow-ups must wait without a permit; B runs beside A1"
+            "worker A's follow-ups must wait without taking a slot; B runs beside A1"
         );
 
         gated.drain().await;
@@ -702,7 +647,7 @@ mod tests {
 
     // ── Backpressure ──────────────────────────────────────────────────
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_enqueue_returns_queue_full_once_capacity_requests_are_waiting() {
         let gated = gated_scheduler(1);
         let worker = Uuid::new_v4();
@@ -759,10 +704,10 @@ mod tests {
 
     // ── Executor failure ──────────────────────────────────────────────
 
-    /// A panicking executor still releases its permit and its worker's
-    /// slot — otherwise a limit-1 scheduler would stall forever.
-    #[tokio::test]
-    async fn test_panicking_executor_releases_its_permit_and_worker_slot() {
+    /// A panicking executor still stops counting as running and frees its
+    /// worker's slot — otherwise a limit-1 scheduler would stall forever.
+    #[tokio::test(start_paused = true)]
+    async fn test_panicking_executor_frees_its_running_slot_and_worker_slot() {
         let completed = Arc::new(AtomicUsize::new(0));
         let scheduler = AgentScheduler::new(
             AgentSchedulerConfig {
@@ -795,7 +740,7 @@ mod tests {
     // ── Concurrency limit ─────────────────────────────────────────────
 
     /// The scheduler reaches, and never exceeds, the concurrency limit.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_scheduler_reaches_but_never_exceeds_the_concurrency_limit() {
         let gated = gated_scheduler(2);
         for _ in 0..5 {
@@ -811,16 +756,10 @@ mod tests {
         assert_eq!(gated.started().len(), 5);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_zero_limits_are_clamped_instead_of_stalling_forever() {
         let gated = gated_scheduler(0);
-        assert_eq!(
-            gated
-                .scheduler
-                .concurrency_limit
-                .load(AtomicOrdering::SeqCst),
-            1
-        );
+        assert_eq!(gated.scheduler.concurrency(), 1);
         gated
             .scheduler
             .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
@@ -829,26 +768,17 @@ mod tests {
         gated.drain().await;
 
         gated.scheduler.set_concurrency(0);
-        assert_eq!(
-            gated
-                .scheduler
-                .concurrency_limit
-                .load(AtomicOrdering::SeqCst),
-            1
-        );
+        assert_eq!(gated.scheduler.concurrency(), 1);
         gated.scheduler.set_concurrency(usize::MAX);
         assert_eq!(
-            gated
-                .scheduler
-                .concurrency_limit
-                .load(AtomicOrdering::SeqCst),
+            gated.scheduler.concurrency(),
             MAX_AGENT_CONCURRENCY as usize
         );
     }
 
-    /// Raising the live limit admits an already-queued turn immediately
-    /// via `Semaphore::add_permits`.
-    #[tokio::test]
+    /// Raising the live limit wakes the dispatch loop, which admits an
+    /// already-queued turn at once.
+    #[tokio::test(start_paused = true)]
     async fn test_set_concurrency_increase_admits_a_queued_turn_immediately() {
         let gated = gated_scheduler(1);
         for _ in 0..2 {
@@ -862,66 +792,58 @@ mod tests {
         assert_eq!(gated.in_flight(), 1, "the second turn must still be queued");
 
         gated.scheduler.set_concurrency(2);
-        assert_eq!(
-            gated
-                .scheduler
-                .concurrency_limit
-                .load(AtomicOrdering::SeqCst),
-            2
-        );
+        assert_eq!(gated.scheduler.concurrency(), 2);
         eventually("second turn admitted", || gated.in_flight() == 2).await;
         gated.drain().await;
     }
 
-    /// Shrinking the limit while every permit is checked out defers the
-    /// shortfall and realizes it as the running turns release.
-    #[tokio::test]
+    /// Shrinking the limit while every slot is taken cancels nothing and
+    /// starts nothing: the queued turns wait until the running count is
+    /// below the new cap, and from then on at most that many run.
+    #[tokio::test(start_paused = true)]
     async fn test_set_concurrency_decrease_under_full_load_is_realized_on_release() {
-        let gated = gated_scheduler(2);
-        for _ in 0..2 {
+        let gated = gated_scheduler(3);
+        for _ in 0..3 {
             gated
                 .scheduler
                 .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
                 .unwrap();
         }
-        eventually("both permits checked out", || gated.in_flight() == 2).await;
+        eventually("every slot taken", || gated.in_flight() == 3).await;
+        for _ in 0..3 {
+            gated
+                .scheduler
+                .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
+                .unwrap();
+        }
 
         gated.scheduler.set_concurrency(1);
-        assert_eq!(
-            gated
-                .scheduler
-                .concurrency_limit
-                .load(AtomicOrdering::SeqCst),
-            1
-        );
-        gated.drain().await;
-
-        for _ in 0..2 {
-            gated
-                .scheduler
-                .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
-                .unwrap();
-        }
-        eventually("one turn running", || gated.in_flight() == 1).await;
+        assert_eq!(gated.scheduler.concurrency(), 1);
         tokio::time::sleep(Duration::from_millis(30)).await;
-        assert_eq!(
-            gated.in_flight(),
-            1,
-            "capacity should now be 1 — the deferred forget must have been paid off"
-        );
+        assert_eq!(gated.in_flight(), 3, "a decrease cancels no running turn");
+        assert_eq!(gated.started().len(), 3, "and starts nothing new");
+
+        // Release the three running turns at once: of the three queued,
+        // only one may start under the new cap.
+        gated.release.notify_waiters();
+        eventually("the first queued turn running", || {
+            gated.started().len() == 4
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(gated.in_flight(), 1, "the new cap of 1 is in effect");
+        assert_eq!(gated.started().len(), 4);
         gated.drain().await;
+        assert_eq!(gated.started().len(), 6);
     }
 
-    /// A decrease applied while permits are idle reclaims synchronously.
-    #[tokio::test]
+    /// A decrease applied while nothing runs is in effect for the very
+    /// next dispatch.
+    #[tokio::test(start_paused = true)]
     async fn test_set_concurrency_decrease_while_idle_applies_synchronously() {
         let gated = gated_scheduler(3);
         gated.scheduler.set_concurrency(1);
-        assert_eq!(
-            gated.scheduler.pending_forgets.load(AtomicOrdering::SeqCst),
-            0,
-            "shrinking fully-idle capacity should not need to defer anything"
-        );
+        assert_eq!(gated.scheduler.concurrency(), 1);
         for _ in 0..2 {
             gated
                 .scheduler
@@ -938,11 +860,10 @@ mod tests {
         gated.drain().await;
     }
 
-    /// Three down/up cycles while the original turns never release their
-    /// permits — peak concurrency must never exceed the configured limit
-    /// at any point in the transition (see `set_concurrency`'s binding
-    /// invariant).
-    #[tokio::test]
+    /// Three down/up cycles while the original turns never finish — peak
+    /// concurrency must never exceed the configured limit at any point in
+    /// the transition, and a turn queued meanwhile waits for a free slot.
+    #[tokio::test(start_paused = true)]
     async fn test_set_concurrency_down_up_cycles_under_full_load_never_exceed_the_configured_peak()
     {
         let limit = 4;
@@ -958,7 +879,7 @@ mod tests {
                 .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
                 .unwrap();
         }
-        eventually("every permit in use", || gated.in_flight() == limit).await;
+        eventually("every slot taken", || gated.in_flight() == limit).await;
         sample(&peak);
 
         for _ in 0..3 {
@@ -979,21 +900,15 @@ mod tests {
             "peak concurrency {} exceeded the configured limit {limit}",
             peak.load(AtomicOrdering::SeqCst)
         );
+        assert_eq!(gated.started().len(), limit, "the queued turns still wait");
         gated.drain().await;
-        assert_eq!(
-            gated
-                .scheduler
-                .concurrency_limit
-                .load(AtomicOrdering::SeqCst),
-            limit
-        );
-        assert_eq!(
-            gated.scheduler.pending_forgets.load(AtomicOrdering::SeqCst),
-            0
-        );
+        assert_eq!(gated.scheduler.concurrency(), limit);
+        assert_eq!(gated.started().len(), limit + 3);
     }
 
-    #[tokio::test]
+    /// Setting the cap in force leaves it unchanged and does not wake the
+    /// dispatch loop.
+    #[tokio::test(start_paused = true)]
     async fn test_set_concurrency_same_limit_is_a_no_op() {
         let scheduler = AgentScheduler::new(
             AgentSchedulerConfig {
@@ -1001,10 +916,87 @@ mod tests {
             },
             |_req: AgentTurnRequest| async {},
         );
+        let observer = scheduler.limit.subscribe();
         scheduler.set_concurrency(4);
-        assert_eq!(scheduler.concurrency_limit.load(AtomicOrdering::SeqCst), 4);
-        assert_eq!(scheduler.pending_forgets.load(AtomicOrdering::SeqCst), 0);
-        assert_eq!(scheduler.semaphore.available_permits(), 4);
+        assert_eq!(scheduler.concurrency(), 4);
+        assert!(!observer.has_changed().unwrap());
+    }
+
+    /// Decreases racing increases on other threads never let more turns
+    /// run than the highest cap ever set, however the two calls
+    /// interleave with each other and with finishing turns.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_resizes_racing_on_other_threads_never_exceed_the_highest_cap() {
+        const CAP: usize = 4;
+        const TURNS: usize = 20_000;
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let done = Arc::new(AtomicUsize::new(0));
+        let scheduler = Arc::new(AgentScheduler::new(
+            AgentSchedulerConfig {
+                concurrent_limit: CAP,
+            },
+            {
+                let (in_flight, peak, done) = (in_flight.clone(), peak.clone(), done.clone());
+                move |_request: AgentTurnRequest| {
+                    let (in_flight, peak, done) = (in_flight.clone(), peak.clone(), done.clone());
+                    async move {
+                        let now = in_flight.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+                        peak.fetch_max(now, AtomicOrdering::SeqCst);
+                        for _ in 0..8 {
+                            tokio::task::yield_now().await;
+                        }
+                        in_flight.fetch_sub(1, AtomicOrdering::SeqCst);
+                        done.fetch_add(1, AtomicOrdering::SeqCst);
+                    }
+                }
+            },
+        ));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let setters: Vec<_> = [1, CAP]
+            .into_iter()
+            .map(|cap| {
+                let (scheduler, stop) = (scheduler.clone(), stop.clone());
+                std::thread::spawn(move || {
+                    while !stop.load(AtomicOrdering::SeqCst) {
+                        scheduler.set_concurrency(cap);
+                    }
+                })
+            })
+            .collect();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let mut enqueued = 0;
+        while enqueued < TURNS
+            && peak.load(AtomicOrdering::SeqCst) <= CAP
+            && std::time::Instant::now() < deadline
+        {
+            match scheduler.enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal)) {
+                Ok(()) => enqueued += 1,
+                Err(_) => tokio::task::yield_now().await,
+            }
+        }
+        while done.load(AtomicOrdering::SeqCst) < enqueued
+            && peak.load(AtomicOrdering::SeqCst) <= CAP
+            && std::time::Instant::now() < deadline
+        {
+            tokio::task::yield_now().await;
+        }
+        stop.store(true, AtomicOrdering::SeqCst);
+        for setter in setters {
+            setter.join().unwrap();
+        }
+        assert!(
+            peak.load(AtomicOrdering::SeqCst) <= CAP,
+            "{} turns ran at once under a cap that never exceeded {CAP}",
+            peak.load(AtomicOrdering::SeqCst)
+        );
+        assert_eq!(
+            done.load(AtomicOrdering::SeqCst),
+            enqueued,
+            "the scheduler stalled before every turn finished"
+        );
+        assert_eq!(enqueued, TURNS);
     }
 
     // ── Wire shape ────────────────────────────────────────────────────
@@ -1024,8 +1016,6 @@ mod tests {
 
 #[cfg(test)]
 mod execute_turn_tests {
-    use std::sync::Arc;
-
     use super::*;
     use crate::agent::{
         AgentSession, BoxFuture, ExitSummary, PermissionDecision, PermissionId, SessionKey, TurnId,
@@ -1066,8 +1056,7 @@ mod execute_turn_tests {
             })
         }
         fn await_turn_completion(&self, _turn: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
-            self.completed
-                .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.completed.store(true, AtomicOrdering::SeqCst);
             Box::pin(async { Ok(()) })
         }
         fn cancel(&self, _turn: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
@@ -1144,7 +1133,7 @@ mod execute_turn_tests {
         let receipt = synthesized_receipt(&rx);
         assert_eq!(receipt.status, AgentTurnStatus::Error);
         assert!(receipt.error.unwrap().starts_with("Turn Rejected"));
-        assert!(!completed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!completed.load(AtomicOrdering::SeqCst));
     }
 
     #[tokio::test]
@@ -1159,7 +1148,7 @@ mod execute_turn_tests {
             .unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         execute_turn(sessions, EventSink::new(tx), request(worker_id)).await;
-        assert!(completed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(completed.load(AtomicOrdering::SeqCst));
         assert!(rx.try_recv().is_err());
     }
 
@@ -1190,6 +1179,6 @@ mod execute_turn_tests {
                 }
             )
         );
-        assert!(!completed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!completed.load(AtomicOrdering::SeqCst));
     }
 }

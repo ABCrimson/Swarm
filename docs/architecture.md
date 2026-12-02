@@ -110,7 +110,7 @@ at the repository root; run cargo from there. The frontend uses Node subpath imp
 | `commands` | The command `Registry`, `RemotePolicy`, and one handler module per area. |
 | `events`, `orchestration` | The `SwarmEvent` enum and `EventSink`; the single-writer `OrchestrationEngine` and its SQLite `EventLog`. |
 | `worker` | `handle` (config, state), `lifecycle` (spawn, pause, resume, resize, input, kill), `pty`, `proc` (piped children and the NDJSON framer), `tree_kill` (process-tree termination), `registry`. |
-| `agent` | `adapter` (trait pair, capabilities), `claude_code`, `codex`, `scheduler`, `registry`. |
+| `agent` | `adapter` (trait pair, capabilities), `claude_code`, `codex`, `child_leases` (unreaped provider children a kill waits on), `scheduler`, `registry`. |
 | `git` | `cli` (runner, probe), `repo`, `worktree`, `remote`, `ship/*`, `causal`. |
 | `session` | `manager` (in memory), `persist` (`sessions.json`). |
 | `bus` | `channel` (topic registry), `router` (a send becomes an event). |
@@ -268,7 +268,7 @@ against a checkout being removed:
 
 1. It marks the worker closing in the `AgentSessionRegistry`. From then on a new session attach
    (`agent_spawn`), a new turn (`agent_send_turn`) and every session lookup for the worker (turn
-   dispatch, `agent_cancel`, `agent_permission_respond`) fail with ``Worker `<id>` is closing``
+   dispatch, `agent_cancel`, `agent_permission_respond`) fail with ``Worker `<id>` Is Closing``
    (`AppError::WorkerClosing`). An attach still in its handshake is abandoned at once: its spawn future is dropped, which kills the
    CLI it started, and it emits no `agent_session_started`. The kill then waits for the attach
    permits that remain (each attach holds one from before its handshake until it registers its
@@ -293,7 +293,7 @@ against a checkout being removed:
 3. It removes the worker from the registry, kills and reaps the shell, **then** releases the writer
    and master (on Windows dropping the master closes the pseudoconsole under the shell), then removes
    the worktree and emits `worktree_removed` and `worker_killed`. Only the shell is signalled.
-4. It clears the closing mark; later calls for the worker get ``Worker `<id>` not found``.
+4. It clears the closing mark; later calls for the worker get ``Worker `<id>` Not Found``.
 
 When `kill_worker` returns, no provider session of the worker is registered, still handshaking or
 still shutting down. A
@@ -441,10 +441,11 @@ live `Arc<dyn AgentSession>` through the
 - **Piped substrate** (`worker/proc.rs`, [ADR-0014](adr/0014-piped-stdio-for-json-providers.md)):
   `Stdio::piped()`, a bounded `mpsc(4096)`, `NdjsonFramer` with a 10 MiB line cap (`LineTooLong`), the last
   4 KiB of stderr kept for diagnostics. PTYs are for shells only.
-- **Scheduler** ([ADR-0018](adr/0018-agent-turn-scheduler.md)): one app-wide `AgentScheduler`. A turn runs
-  when a permit is free (default 3, range 1 to 16, live via `set_agent_concurrency`) and its worker has
-  no turn running; order is priority (`low`, `normal`, `high`, `critical`) then FIFO; at most 256 wait
-  (`QueueFull`). `agent_send_turn` confirms admission only.
+- **Scheduler** ([ADR-0018](adr/0018-agent-turn-scheduler.md)): one app-wide `AgentScheduler`. A turn starts
+  while fewer turns run than the cap (default 3, range 1 to 16, live via `set_agent_concurrency`; a
+  decrease cancels no running turn) and its worker has no turn running; order is priority (`low`,
+  `normal`, `high`, `critical`) then FIFO; at most 256 wait (`QueueFull`). `agent_send_turn` confirms
+  admission only.
 - Fixtures in `crates/swarm-core/tests/fixtures/` play real orderings from ESM fake CLIs.
 
 ### Message Bus

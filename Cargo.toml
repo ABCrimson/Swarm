@@ -57,6 +57,10 @@ format_collect                  = "deny"
 needless_pass_by_ref_mut        = "deny"
 # `from_secs(120)` is `from_mins(2)`: write the largest unit that divides evenly.
 duration_suboptimal_units       = "deny"
+# Teardown rides on `DropGuard`s: a forgotten guard leaks an unreaped child or an undeleted file or directory.
+mem_forget                      = "deny"
+# `process::exit` outside `main` skips every destructor, those guards included.
+exit                            = "deny"
 
 [workspace.lints.cargo]
 unused_dependencies             = "deny"

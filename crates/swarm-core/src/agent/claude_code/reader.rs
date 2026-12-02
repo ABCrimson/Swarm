@@ -639,10 +639,14 @@ fn handle_result(shared: &Arc<Shared>, result: ResultLine) {
 /// in `lines` (non-blocking `try_recv`): valid lines can sit unconsumed
 /// behind the failure, and `agent_session_exited` must not persist
 /// before the activity that happened while the session was alive. The
-/// signal is a `Notify` (whose `notify_one` stores a permit, so an early
-/// failure is never lost) rather than a second channel raced in the same
-/// `select!`: a closed channel's `recv()` resolves `None` on every poll
-/// and could win the race while real lines are still queued.
+/// error channel is watched by its own task rather than raced in this
+/// `select!`: the framer keeps framing after an error and drops `lines`
+/// only when stdout ends (EOF or a read error), so a `select!` that
+/// polls `lines` first could leave the error unread while lines are
+/// ready or after `lines` has closed, whereas [`watch_framer_errors`]
+/// records `teardown_cause` as soon as the error arrives. The signal is
+/// a `Notify`, whose `notify_one` stores a permit, so an early failure
+/// is never lost.
 pub(super) async fn run_reader(
     shared: Arc<Shared>,
     mut lines: mpsc::Receiver<String>,
@@ -682,7 +686,7 @@ pub(super) async fn watch_framer_errors(
 ) {
     if let Some(error) = framer_errors.recv().await {
         tracing::error!(worker_id = %shared.worker_id, %error, "claude code: ndjson framer error; draining and tearing the session down");
-        *shared.teardown_cause.lock() = Some(error.to_string());
+        shared.teardown_cause.get_or_init(|| error.to_string());
         drain_signal.notify_one();
     }
 }

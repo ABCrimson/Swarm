@@ -24,7 +24,7 @@ The house rules (exact pins, pnpm only, no manual memoization, `parking_lot`, an
 | Tool    | Version                                  | Purpose                                      |
 |---------|------------------------------------------|----------------------------------------------|
 | Node.js | 28.0.0-nightly20261201d4318d93f3 (`devEngines.runtime`) | Frontend build and dev server (pnpm downloads it; do not install it separately) |
-| pnpm    | 12.25.1 (`packageManager`)               | Package management; npm and yarn are not used |
+| pnpm    | 12.26.0 (`packageManager`)               | Package management; npm and yarn are not used |
 | Rust    | nightly-2026-12-01 (`rust-toolchain.toml`; rustc 1.102.0-nightly) | Backend compilation (`rust-version` 1.101)   |
 
 Every version is pinned exactly: `package.json`, `pnpm-workspace.yaml`, the root `Cargo.toml` and `rust-toolchain.toml` are the source of truth, and this table follows them. The Node pin is the newest nightly whose `index.json` and `SHASUMS256.txt` list a Windows x64 build, because `devEngines.runtime` provisioning needs that checksum; a pin held back for any other reason is recorded in `.peak-modern-holds.json`. A version must also be a day old before it resolves: `minimumReleaseAge` for npm packages (a same-day pin needs a `minimumReleaseAgeExclude` entry) and `.cargo/config.toml` for crates (cargo ignores a younger release when it resolves, unless `Cargo.lock` already holds it; a same-day crate is taken with `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate> --precise <version>`, and once `Cargo.lock` holds it, every command accepts it). `strictPeerDependencies` makes an unmet npm peer fail the install; `peerDependencyRules` in `pnpm-workspace.yaml` lists the accepted ones.
@@ -163,7 +163,7 @@ Every user-facing UI string is Title Case.
 
 **Formatter:** `cargo fmt`
 
-**Linter:** `cargo clippy` with warnings denied (zero tolerance). The workspace lint tables in the root `Cargo.toml` and `clippy.toml` are part of the standard: `unsafe_code` is denied, `allow_attributes` is denied (suppress only with `#[expect(lint, reason = "...")]`), `must_use_without_reason` is denied (write `#[must_use = "why"]`), and `std::sync::Mutex`/`RwLock` are banned types. Also denied: `assert_is_empty` (write `assert_ne!(x, "")`, or `assert_eq!(v, [] as [T; 0])` when `T` is not inferable, so a failure prints the value), `redundant_clone`, `format_collect`, `needless_pass_by_ref_mut` and `duration_suboptimal_units` (`Duration::from_mins(2)`, not `from_secs(120)`).
+**Linter:** `cargo clippy` with warnings denied (zero tolerance). The workspace lint tables in the root `Cargo.toml` and `clippy.toml` are part of the standard: `unsafe_code` is denied, `allow_attributes` is denied (suppress only with `#[expect(lint, reason = "...")]`), `must_use_without_reason` is denied (write `#[must_use = "why"]`), and `std::sync::Mutex`/`RwLock` are banned types. Also denied: `assert_is_empty` (write `assert_ne!(x, "")`, or `assert_eq!(v, [] as [T; 0])` when `T` is not inferable, so a failure prints the value), `redundant_clone`, `format_collect`, `needless_pass_by_ref_mut`, `duration_suboptimal_units` (`Duration::from_mins(2)`, not `from_secs(120)`), `mem_forget` (teardown rides on `DropGuard`s, so a forgotten guard leaks what it should clean up) and `exit` (`std::process::exit` only in `main`, since it skips every destructor).
 
 ```bash
 # From the repository root

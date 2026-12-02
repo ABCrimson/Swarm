@@ -253,7 +253,7 @@ mod tests {
         let unknown = WorkerId::new_v4();
         assert_eq!(
             worker_directory(&registry, unknown),
-            Err(format!("Worker `{unknown}` not found"))
+            Err(format!("Worker `{unknown}` Not Found"))
         );
     }
 

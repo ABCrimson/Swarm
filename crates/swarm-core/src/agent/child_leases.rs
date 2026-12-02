@@ -90,7 +90,10 @@ mod tests {
 
     use super::*;
 
-    #[tokio::test]
+    /// The wait holds while any lease is out and ends with the last one.
+    /// The waiter is parked on the count before the first lease drops, so
+    /// a wait that returned early fails the `is_finished` check.
+    #[tokio::test(start_paused = true)]
     async fn test_wait_released_returns_once_the_last_lease_drops() {
         let leases = ChildLeases::default();
         let worker = Uuid::new_v4();
@@ -104,8 +107,16 @@ mod tests {
             let leases = leases.clone();
             async move { leases.wait_released(worker).await }
         });
+        while leases.waiters(worker) == 0 && !waiting.is_finished() {
+            tokio::task::yield_now().await;
+        }
         drop(first);
         assert_eq!(leases.held(worker), 1, "one child still runs");
+        tokio::task::yield_now().await;
+        assert!(
+            !waiting.is_finished(),
+            "the wait holds while one child still runs"
+        );
         drop(second);
         tokio::time::timeout(Duration::from_secs(5), waiting)
             .await

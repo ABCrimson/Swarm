@@ -146,7 +146,7 @@ mod tests {
         .into();
         assert_eq!(err.kind, ShipErrorKind::Timeout);
         assert!(
-            err.message.contains("`git push` timed out"),
+            err.message.contains("`git push` Timed Out"),
             "{}",
             err.message
         );

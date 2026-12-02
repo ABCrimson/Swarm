@@ -137,6 +137,26 @@ pub(crate) fn is_running(pid: u32) -> bool {
     }
 }
 
+/// Polls `probe` every 10 ms on Tokio's clock until it yields a value, and
+/// panics naming `what` after 10 s of that clock. Under `start_paused` the
+/// clock jumps ahead whenever the runtime is idle, so use it there only for
+/// progress made by tasks on the same runtime; a condition another OS
+/// thread or a child process brings about (a file, a pid, a reader thread)
+/// needs an unpaused runtime.
+pub(crate) async fn wait_for<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(value) = probe() {
+            return value;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 /// Polls until `pid` is gone, or panics after 30 s.
 pub(crate) async fn assert_gone(pid: u32, what: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);

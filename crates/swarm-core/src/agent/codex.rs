@@ -344,241 +344,248 @@ impl AgentAdapter for CodexAdapter {
     /// counts as available with a "Sign-In State Unknown" detail. Otherwise the
     /// login line (for example `Logged in using ChatGPT`) is the detail; no
     /// credential is read.
-    fn probe(&self) -> BoxFuture<'_, Result<ProbeReport, AppError>> {
-        let binary = self.binary.clone();
-        let prefix = self.extra_prefix_args.clone();
+    async fn probe(&self) -> Result<ProbeReport, AppError> {
+        let binary = &self.binary;
+        let prefix = &self.extra_prefix_args;
         let limit = self.timeouts.probe;
-        Box::pin(async move {
-            let Some(program) = resolve_program(binary.clone()).await else {
+        let Some(program) = resolve_program(binary.clone()).await else {
+            return Ok(ProbeReport {
+                available: false,
+                version: None,
+                detail: Some(format!(
+                    "Codex CLI Not Found On PATH: No Absolute PATH Entry Holds {binary:?}"
+                )),
+            });
+        };
+        let (version, login) = tokio::join!(
+            run_cli(&program, prefix, &["--version"], limit),
+            run_cli(&program, prefix, &["login", "status"], limit),
+        );
+        let version = match version {
+            Ok(output) if output.status.success() => first_line(&output),
+            Ok(output) => {
                 return Ok(ProbeReport {
                     available: false,
                     version: None,
                     detail: Some(format!(
-                        "Codex CLI Not Found On PATH: No Absolute PATH Entry Holds {binary:?}"
+                        "`codex --version` Exited With {}",
+                        output
+                            .status
+                            .code()
+                            .map_or_else(|| "A Signal".to_string(), |code| code.to_string())
                     )),
                 });
-            };
-            let (version, login) = tokio::join!(
-                run_cli(&program, &prefix, &["--version"], limit),
-                run_cli(&program, &prefix, &["login", "status"], limit),
-            );
-            let version = match version {
-                Ok(output) if output.status.success() => first_line(&output),
-                Ok(output) => {
-                    return Ok(ProbeReport {
-                        available: false,
-                        version: None,
-                        detail: Some(format!(
-                            "`codex --version` Exited With {}",
-                            output
-                                .status
-                                .code()
-                                .map_or_else(|| "A Signal".to_string(), |code| code.to_string())
-                        )),
-                    });
-                }
-                Err(ProbeFailure::Spawn(error)) => {
-                    let detail = if error.kind() == std::io::ErrorKind::NotFound {
-                        format!("Codex CLI Not Found On PATH: {error}")
-                    } else {
-                        format!("Codex CLI Could Not Be Started: {error}")
-                    };
-                    return Ok(ProbeReport {
-                        available: false,
-                        version: None,
-                        detail: Some(detail),
-                    });
-                }
-                Err(ProbeFailure::TimedOut) => {
-                    return Ok(ProbeReport {
-                        available: false,
-                        version: None,
-                        detail: Some("Codex CLI Probe Timed Out".to_string()),
-                    });
-                }
-            };
-            Ok(match login {
-                Ok(output) if output.status.success() => ProbeReport {
-                    available: true,
-                    version,
-                    detail: first_line(&output),
-                },
-                Ok(_) => ProbeReport {
+            }
+            Err(ProbeFailure::Spawn(error)) => {
+                let detail = if error.kind() == std::io::ErrorKind::NotFound {
+                    format!("Codex CLI Not Found On PATH: {error}")
+                } else {
+                    format!("Codex CLI Could Not Be Started: {error}")
+                };
+                return Ok(ProbeReport {
                     available: false,
-                    version,
-                    detail: Some("Not Signed In — Run `codex login` In A Terminal".to_string()),
-                },
-                Err(ProbeFailure::Spawn(error)) => ProbeReport {
-                    available: true,
-                    version,
+                    version: None,
+                    detail: Some(detail),
+                });
+            }
+            Err(ProbeFailure::Reader(error)) => {
+                return Ok(ProbeReport {
+                    available: false,
+                    version: None,
                     detail: Some(format!(
-                        "Sign-In State Unknown: `codex login status` Could Not Be Started: {error}"
+                        "Codex CLI Probe Could Not Read Its Output: {error}"
                     )),
-                },
-                Err(ProbeFailure::TimedOut) => ProbeReport {
-                    available: true,
-                    version,
-                    detail: Some(
-                        "Sign-In State Unknown: `codex login status` Did Not Answer".to_string(),
-                    ),
-                },
-            })
+                });
+            }
+            Err(ProbeFailure::TimedOut) => {
+                return Ok(ProbeReport {
+                    available: false,
+                    version: None,
+                    detail: Some("Codex CLI Probe Timed Out".to_string()),
+                });
+            }
+        };
+        Ok(match login {
+            Ok(output) if output.status.success() => ProbeReport {
+                available: true,
+                version,
+                detail: first_line(&output),
+            },
+            Ok(_) => ProbeReport {
+                available: false,
+                version,
+                detail: Some("Not Signed In — Run `codex login` In A Terminal".to_string()),
+            },
+            Err(ProbeFailure::Spawn(error)) => ProbeReport {
+                available: true,
+                version,
+                detail: Some(format!(
+                    "Sign-In State Unknown: `codex login status` Could Not Be Started: {error}"
+                )),
+            },
+            Err(ProbeFailure::Reader(error)) => ProbeReport {
+                available: true,
+                version,
+                detail: Some(format!(
+                    "Sign-In State Unknown: `codex login status` Probe Could Not Read Its Output: {error}"
+                )),
+            },
+            Err(ProbeFailure::TimedOut) => ProbeReport {
+                available: true,
+                version,
+                detail: Some(
+                    "Sign-In State Unknown: `codex login status` Did Not Answer".to_string(),
+                ),
+            },
         })
     }
 
-    fn spawn(
-        &self,
-        spec: AgentSpawnSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn AgentSession>, AppError>> {
+    async fn spawn(&self, spec: AgentSpawnSpec) -> Result<Box<dyn AgentSession>, AppError> {
         let sink = self.sink.clone();
-        let binary = self.binary.clone();
+        let binary = &self.binary;
         let prefix = self.extra_prefix_args.clone();
         let timeouts = self.timeouts;
         let homes = self.homes.clone();
-        Box::pin(async move {
-            // An empty working directory would make the child inherit
-            // SWARM's own, and the sandbox's workspace would then be
-            // wherever SWARM happens to run.
-            let cwd_ok = std::path::Path::new(&spec.cwd).is_absolute()
-                && tokio::fs::metadata(&spec.cwd)
-                    .await
-                    .is_ok_and(|meta| meta.is_dir());
-            if !cwd_ok {
-                return Err(AppError::Ai(format!(
-                    "Agent Session Needs An Absolute, Existing Working Directory (Got {:?})",
-                    spec.cwd
-                )));
-            }
-            let tier = parse_trust_tier(spec.permission_mode.as_deref())?;
-            let model = requested_model(spec.model.as_deref()).map(str::to_owned);
-            let program = resolve_program(binary.clone()).await.ok_or_else(|| {
-                AppError::Ai(format!(
-                    "failed to spawn codex: No Absolute PATH Entry Holds {binary:?}"
-                ))
-            })?;
-            let homes = homes.ok_or_else(|| {
-                AppError::Ai(
-                    "failed to spawn codex: No Data Directory For The Worker's Private CODEX_HOME \
+        // An empty working directory would make the child inherit
+        // SWARM's own, and the sandbox's workspace would then be
+        // wherever SWARM happens to run.
+        let cwd_ok = std::path::Path::new(&spec.cwd).is_absolute()
+            && tokio::fs::metadata(&spec.cwd)
+                .await
+                .is_ok_and(|meta| meta.is_dir());
+        if !cwd_ok {
+            return Err(AppError::Ai(format!(
+                "Agent Session Needs An Absolute, Existing Working Directory (Got {:?})",
+                spec.cwd
+            )));
+        }
+        let tier = parse_trust_tier(spec.permission_mode.as_deref())?;
+        let model = requested_model(spec.model.as_deref()).map(str::to_owned);
+        let program = resolve_program(binary.clone()).await.ok_or_else(|| {
+            AppError::Ai(format!(
+                "failed to spawn codex: No Absolute PATH Entry Holds {binary:?}"
+            ))
+        })?;
+        let homes = homes.ok_or_else(|| {
+            AppError::Ai(
+                "failed to spawn codex: No Data Directory For The Worker's Private CODEX_HOME \
                      (Refusing To Run Codex With The Operator's Home)"
-                        .to_string(),
-                )
-            })?;
-            let mut argv = prefix;
-            argv.push("app-server".to_string());
-
-            let started =
-                start_child(homes, spec.worker_id, program, argv, spec.cwd.clone()).await?;
-            let (
-                PipedHandle {
-                    stdin,
-                    child,
-                    lines,
-                    framer_errors,
-                    stderr_tail,
-                },
-                home_lease,
-            ) = DropGuard::dismiss(started);
-
-            let shared = Arc::new(Shared {
-                worker_id: spec.worker_id,
-                sink,
-                timeouts,
-                thread_id: OnceLock::new(),
-                state: parking_lot::Mutex::new(Inner {
-                    turn: TurnSlot::Idle,
-                    blocks: BlockIndex::default(),
-                    usage: None,
-                    turn_error: None,
-                    approvals: HashMap::new(),
-                    pending: HashMap::new(),
-                    next_request_id: 1,
-                    writer: None,
-                    child: Some(child),
-                    home_lease: Some(home_lease),
-                    announced: false,
-                    closing: false,
-                    exit: None,
-                }),
-                settled: watch::Sender::new(Settled::default()),
-                teardown_gate: tokio::sync::Mutex::new(()),
-                stderr_tail,
-                teardown_cause: parking_lot::Mutex::new(None),
-            });
-
-            // From here on the child must never outlive a failed spawn —
-            // including this future being dropped mid-handshake, as a kill
-            // abandoning the attach drops it; that kills the child's tree at
-            // once. Teardown is quiet for a session that was never
-            // announced.
-            let reap_on_drop = abandon_on_drop(&shared);
-
-            match start_stdin_writer(spec.worker_id, stdin) {
-                Ok(writer) => shared.state.lock().writer = Some(writer),
-                Err(error) => {
-                    let shared = DropGuard::dismiss(reap_on_drop);
-                    teardown(&shared).await;
-                    return Err(AppError::Ai(format!(
-                        "failed to start the codex stdin writer: {error}"
-                    )));
-                }
-            }
-            tokio::spawn(run_reader(Arc::clone(&shared), lines, framer_errors));
-
-            let opened = match tokio::time::timeout(
-                timeouts.handshake,
-                open_thread(&shared, &spec, tier, model.as_deref()),
+                    .to_string(),
             )
-            .await
-            {
-                Ok(Ok(opened)) => opened,
-                Ok(Err(error)) => {
-                    let shared = DropGuard::dismiss(reap_on_drop);
-                    teardown(&shared).await;
-                    return Err(error);
-                }
-                Err(_) => {
-                    let shared = DropGuard::dismiss(reap_on_drop);
-                    teardown(&shared).await;
-                    return Err(AppError::Ai(format!(
-                        "codex did not finish its startup handshake within {:?} ({})",
-                        timeouts.handshake,
-                        stderr_snippet(&shared.stderr_tail)
-                    )));
-                }
-            };
+        })?;
+        let mut argv = prefix;
+        argv.push("app-server".to_string());
 
-            // Announce under the state lock: a teardown that already began
-            // (the child died) wins, and one that begins later sees
-            // `announced` and emits its exit after this start.
-            let thread_id = opened.thread.id;
-            let announced = {
-                let mut inner = shared.state.lock();
-                let open = !inner.closing && shared.thread_id.set(thread_id.clone()).is_ok();
-                if open {
-                    inner.announced = true;
-                    shared.emit(SwarmEvent::AgentSessionStarted(
-                        AgentSessionStartedPayload {
-                            worker_id: spec.worker_id,
-                            provider: ProviderId::Codex,
-                            session_key: thread_id.clone(),
-                            model: opened.model,
-                            cwd: spec.cwd.clone(),
-                            capabilities: codex_capabilities(),
-                        },
-                    ));
-                }
-                open
-            };
-            let shared = DropGuard::dismiss(reap_on_drop);
-            if !announced {
+        let started = start_child(homes, spec.worker_id, program, argv, spec.cwd.clone()).await?;
+        let (
+            PipedHandle {
+                stdin,
+                child,
+                lines,
+                framer_errors,
+                stderr_tail,
+            },
+            home_lease,
+        ) = DropGuard::dismiss(started);
+
+        let shared = Arc::new(Shared {
+            worker_id: spec.worker_id,
+            sink,
+            timeouts,
+            thread_id: OnceLock::new(),
+            state: parking_lot::Mutex::new(Inner {
+                turn: TurnSlot::Idle,
+                blocks: BlockIndex::default(),
+                usage: None,
+                turn_error: None,
+                approvals: HashMap::new(),
+                pending: HashMap::new(),
+                next_request_id: 1,
+                writer: None,
+                child: Some(child),
+                home_lease: Some(home_lease),
+                announced: false,
+                closing: false,
+            }),
+            settled: watch::Sender::new(Settled::default()),
+            exit: tokio::sync::OnceCell::new(),
+            stderr_tail,
+            teardown_cause: OnceLock::new(),
+        });
+
+        // From here on the child must never outlive a failed spawn —
+        // including this future being dropped mid-handshake, as a kill
+        // abandoning the attach drops it; that kills the child's tree at
+        // once. Teardown is quiet for a session that was never
+        // announced.
+        let reap_on_drop = abandon_on_drop(&shared);
+
+        match start_stdin_writer(spec.worker_id, stdin) {
+            Ok(writer) => shared.state.lock().writer = Some(writer),
+            Err(error) => {
+                let shared = DropGuard::dismiss(reap_on_drop);
                 teardown(&shared).await;
                 return Err(AppError::Ai(format!(
-                    "codex exited during startup ({})",
+                    "failed to start the codex stdin writer: {error}"
+                )));
+            }
+        }
+        tokio::spawn(run_reader(Arc::clone(&shared), lines, framer_errors));
+
+        let opened = match tokio::time::timeout(
+            timeouts.handshake,
+            open_thread(&shared, &spec, tier, model.as_deref()),
+        )
+        .await
+        {
+            Ok(Ok(opened)) => opened,
+            Ok(Err(error)) => {
+                let shared = DropGuard::dismiss(reap_on_drop);
+                teardown(&shared).await;
+                return Err(error);
+            }
+            Err(_) => {
+                let shared = DropGuard::dismiss(reap_on_drop);
+                teardown(&shared).await;
+                return Err(AppError::Ai(format!(
+                    "codex did not finish its startup handshake within {:?} ({})",
+                    timeouts.handshake,
                     stderr_snippet(&shared.stderr_tail)
                 )));
             }
-            Ok(Box::new(CodexSession { shared, thread_id }) as Box<dyn AgentSession>)
-        })
+        };
+
+        // Announce under the state lock: a teardown that already began
+        // (the child died) wins, and one that begins later sees
+        // `announced` and emits its exit after this start.
+        let thread_id = opened.thread.id;
+        let announced = {
+            let mut inner = shared.state.lock();
+            let open = !inner.closing && shared.thread_id.set(thread_id.clone()).is_ok();
+            if open {
+                inner.announced = true;
+                shared.emit(SwarmEvent::AgentSessionStarted(
+                    AgentSessionStartedPayload {
+                        worker_id: spec.worker_id,
+                        provider: ProviderId::Codex,
+                        session_key: thread_id.clone(),
+                        model: opened.model,
+                        cwd: spec.cwd.clone(),
+                        capabilities: codex_capabilities(),
+                    },
+                ));
+            }
+            open
+        };
+        let shared = DropGuard::dismiss(reap_on_drop);
+        if !announced {
+            teardown(&shared).await;
+            return Err(AppError::Ai(format!(
+                "codex exited during startup ({})",
+                stderr_snippet(&shared.stderr_tail)
+            )));
+        }
+        Ok(Box::new(CodexSession { shared, thread_id }))
     }
 }
 
@@ -634,13 +641,12 @@ impl AgentSession for CodexSession {
                     Err(error) => format!("codex acknowledged turn/start without a turn: {error}"),
                 },
                 Ok(Err(RequestFailure::Closed)) => {
-                    // An unacknowledged turn gets no `agent_turn_settled`, and teardown
-                    // leaves `teardown_cause` in place while the slot is `Starting`,
-                    // so this error is the only place the cause can surface. The
-                    // lock is taken in its own statement so its !Send guard ends first.
-                    let cause = shared.teardown_cause.lock().clone();
-                    let detail = match cause {
-                        Some(cause) => cause,
+                    // An unacknowledged turn gets no `agent_turn_settled`, so
+                    // this error is the only place the cause can surface; the
+                    // write-once `teardown_cause` is never consumed, so it is
+                    // still there when teardown has already run.
+                    let detail = match shared.teardown_cause.get() {
+                        Some(cause) => cause.clone(),
                         None => drained_stderr_snippet(&shared.stderr_tail).await,
                     };
                     return Err(AppError::Ipc(format!(

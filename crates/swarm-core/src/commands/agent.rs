@@ -50,13 +50,12 @@ macro_rules! with_adapter {
 }
 
 /// The Title Case refusal for a provider `with_adapter!` has no
-/// adapter for.
+/// adapter for, naming it by its wire name.
 fn no_adapter(provider: ProviderId) -> String {
-    let name = serde_json::to_value(provider)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_else(|| format!("{provider:?}"));
-    format!("Provider Not Supported By The Backend: {name}.")
+    format!(
+        "Provider Not Supported By The Backend: {}.",
+        provider.as_str()
+    )
 }
 
 #[derive(Deserialize)]
@@ -421,7 +420,7 @@ pub async fn set_agent_concurrency(ctx: Ctx, args: Value) -> Result<Value, Value
 /// Under the setting's lock, persists `limit` with `write` (on the
 /// blocking pool), applies it to the scheduler and resolves to the cap
 /// then in force. `write` is the config write, a parameter so tests can
-/// slow it down.
+/// hold it open while a second call queues on the lock.
 async fn apply_agent_concurrency(
     ctx: &Ctx,
     limit: u32,
@@ -443,7 +442,6 @@ mod tests {
     use std::assert_matches;
     use std::mem::DropGuard;
     use std::path::{Path, PathBuf};
-    use std::time::Instant;
 
     use serde_json::json;
     use tokio::task::JoinHandle;
@@ -455,6 +453,7 @@ mod tests {
     use crate::commands::worker::{kill_worker, spawn_worker};
     use crate::events::EventSink;
     use crate::orchestration::DomainEvent;
+    use crate::test_support::wait_for;
 
     /// Written by the fake CLI's `"held"` `initialize` once it is waiting
     /// (`tests/fixtures/claude_code/fake_claude_cli.mjs`).
@@ -475,18 +474,6 @@ mod tests {
             "node",
             vec![fixture("fake_claude_cli.mjs"), fixture(scenario)],
         )
-    }
-
-    /// Polls `probe` every 10 ms until it yields a value; fails after 10 s.
-    async fn wait_for<T>(what: &str, probe: impl Fn() -> Option<T>) -> T {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            if let Some(value) = probe() {
-                return value;
-            }
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
     }
 
     /// Starts `agent_spawn` in `cwd` and waits until the fake CLI holds
@@ -647,31 +634,45 @@ mod tests {
         events.try_iter().map(|envelope| envelope.event).collect()
     }
 
-    /// Two overlapping calls, the first with a slow config write: the
-    /// later call is the one in force, in the file and in the scheduler,
-    /// and each reply names the cap in force when it was applied.
+    /// Two overlapping calls: the first holds its config write open until
+    /// the second has queued on the setting's lock. The later call is the
+    /// one in force, in the file and in the scheduler, and each reply names
+    /// the cap in force when it was applied.
     #[tokio::test]
     async fn test_set_agent_concurrency_applies_the_last_call_to_start() {
         let (ctx, _dir, _events) = test_ctx();
-        let (entered_tx, entered) = std::sync::mpsc::channel();
+        let (entered_tx, entered) = tokio::sync::oneshot::channel();
+        let (release_tx, release) = std::sync::mpsc::channel::<()>();
         let first = tokio::spawn({
             let ctx = ctx.clone();
             async move {
                 apply_agent_concurrency(&ctx, 2, move |paths| {
                     entered_tx.send(()).unwrap();
-                    std::thread::sleep(Duration::from_millis(300));
+                    // A panicking test drops `release_tx`, which ends this wait.
+                    release.recv().unwrap();
                     crate::config::write_value(paths, "agent_concurrency", json!(2))
                 })
                 .await
             }
         });
-        wait_for("the first call's config write", || entered.try_recv().ok()).await;
+        entered.await.unwrap();
 
-        let second = apply_agent_concurrency(&ctx, 5, |paths| {
+        let mut second = std::pin::pin!(apply_agent_concurrency(&ctx, 5, |paths| {
+            assert_eq!(
+                crate::config::read_value(paths, "agent_concurrency"),
+                Some(json!(2)),
+                "the second write starts only once the first has written"
+            );
             crate::config::write_value(paths, "agent_concurrency", json!(5))
-        })
-        .await
-        .unwrap();
+        }));
+        // One poll queues the second call on the lock the first holds.
+        tokio::select! {
+            biased;
+            _ = &mut second => unreachable!("the setting lock is held"),
+            () = std::future::ready(()) => {}
+        }
+        release_tx.send(()).unwrap();
+        let second = second.await.unwrap();
         let first = first.await.unwrap().unwrap();
 
         assert_eq!(

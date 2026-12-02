@@ -21,9 +21,11 @@ One Rust trait pair in `crates/swarm-core/src/agent/adapter.rs`:
 Every provider's activity lands as the same normalised `agent_*` events on the ordered stream
 ([ADR-0003](0003-single-writer-ordered-event-log.md)).
 
-**Object safety without a new dependency.** The methods return a hand-written
-`BoxFuture<'a, T>` (`Pin<Box<dyn Future + Send + 'a>>`), not `impl Future`. `spawn` must return
-`Box<dyn AgentSession>`, and a trait with return-position `impl Trait` methods is not dyn-compatible.
+**Object safety without a new dependency.** `AgentSession`'s methods return a hand-written
+`BoxFuture<'a, T>` (`Pin<Box<dyn Future + Send + 'a>>`), not `impl Future`: the registry holds every
+session as `Arc<dyn AgentSession>`, and a trait with return-position `impl Trait` methods is not
+dyn-compatible. `AgentAdapter` is used only through concrete types, so its `probe` and `spawn` return
+`impl Future + Send` (`spawn` resolving to a `Box<dyn AgentSession>`).
 
 **Concurrency contract, binding on every implementation.** `shutdown(&self)` (not `self: Box<Self>`)
 is idempotent and returns the same cached `ExitSummary` on later calls, so a session can live behind

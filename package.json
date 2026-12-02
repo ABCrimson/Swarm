@@ -4,7 +4,7 @@
   "version": "0.14.1",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.25.1",
+  "packageManager": "pnpm@12.26.0",
   "engines": {
     "node": "28.0.0-nightly20261201d4318d93f3"
   },

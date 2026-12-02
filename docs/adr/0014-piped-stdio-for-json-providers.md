@@ -11,9 +11,10 @@ inject ANSI escapes, any of which corrupts NDJSON framing.
 
 ## Decision
 
-`worker/proc.rs::spawn_piped` runs a provider CLI over `Stdio::piped()`. It reuses the PTY path's
-backpressure shape: a named `piped-out-<pid>` thread reads stdout into a bounded `mpsc(4096)`, a
-framing task turns bytes into lines with `NdjsonFramer`, and a `piped-err-<pid>` thread drains stderr.
+`worker/proc.rs::spawn_piped` runs a provider CLI over `Stdio::piped()`. A named `piped-out-<pid>`
+thread reads stdout and frames it with `NdjsonFramer`, sending each line with a blocking send into a
+bounded `mpsc(4096)` (a slow consumer blocks the thread and fills the child's stdout pipe; nothing is
+dropped, and no Tokio runtime is needed), and a `piped-err-<pid>` thread drains stderr.
 On Windows the child is created with `CREATE_NO_WINDOW`. `spawn_pty` stays the substrate for
 interactive shells; `spawn_piped` is the only one a JSON provider may use.
 
