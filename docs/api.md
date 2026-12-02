@@ -189,7 +189,7 @@ Creates a new worker process with a PTY and registers it in the worker registry.
 
 | Field      | Type                     | Default            | Description                          |
 |------------|--------------------------|---------------------|--------------------------------------|
-| `name`     | `string`                 | `"Worker"`         | Human-readable display name          |
+| `name`     | `string`                 | required            | Human-readable display name. Omitting it fails with ``Invalid Arguments: missing field `name` `` |
 | `shell`    | `string`                 | `""`               | Shell program (path or name on `PATH`, no arguments). Empty selects the platform default: the user's login shell on Unix (`$SHELL`, else the passwd entry, else `/bin/sh`); `pwsh.exe` when on `PATH`, else `powershell.exe`, on Windows |
 | `cwd`      | `string`                 | `""`                | Initial working directory. Ignored when a worktree is actually created (see `isolation` below) -- the PTY's cwd becomes the new worktree path instead |
 | `env`      | `Record<string, string>` | `{}`                | Additional environment variables     |
