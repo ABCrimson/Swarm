@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 import type { SpelledText } from "#lib/display-escape";
 
 /** One highlighted token of a painted line: its text, drawn in a CSS colour, with utility classes, or plain. */
@@ -20,9 +19,6 @@ const ESCAPE =
 
 /** Reads a token's colour from the `--token-color` property its style sets. */
 const TOKEN_COLOR = "text-(--token-color)";
-
-/** A style that sets `--token-color`, typed so it needs no cast to reach `style`. */
-type TokenColorStyle = CSSProperties & { readonly "--token-color": string };
 
 const NAMED_CHARACTERS: ReadonlyMap<number, string> = new Map([
   [0x09, "Tab"],
@@ -48,12 +44,11 @@ function paintPiece(token: PaintToken, value: string, at: number): React.ReactNo
       </span>
     );
   }
-  const style: TokenColorStyle = { "--token-color": color };
   return (
     <span
       key={`t${at}`}
       className={className === undefined ? TOKEN_COLOR : `${TOKEN_COLOR} ${className}`}
-      style={style}
+      style={{ "--token-color": color }}
     >
       {value}
     </span>
