@@ -57,9 +57,30 @@ describe("App (event bus connection failure)", () => {
     report?.(new DaemonAuthError());
 
     expect(toast.error).toHaveBeenCalledExactlyOnceWith("Live Updates Unavailable", {
+      id: "live-updates-unavailable",
       description: "The SWARM Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
       duration: Number.POSITIVE_INFINITY,
     });
+  });
+
+  // The first connect and a reconnect can both meet the refusal (connect
+  // rejects, and the transport also reports it on swarm://refused). Both
+  // raises carry one toast id, and sonner updates a toast whose id is still
+  // shown instead of stacking a second one.
+  it("raises the refusal toast under one id however many paths report it", async () => {
+    connectEventBus.mockRejectedValueOnce(new DaemonAuthError());
+    render(<App />);
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(listen).toHaveBeenCalledWith(REFUSED_CHANNEL, expect.any(Function)),
+    );
+
+    const [, report] = listen.mock.calls.find(([event]) => event === REFUSED_CHANNEL) ?? [];
+    report?.(new DaemonAuthError());
+
+    expect(toast.error).toHaveBeenCalledTimes(2);
+    const ids = vi.mocked(toast.error).mock.calls.map(([, options]) => options?.id);
+    expect(ids).toEqual(["live-updates-unavailable", "live-updates-unavailable"]);
   });
 
   it("stops listening for refusals on unmount", async () => {
@@ -96,6 +117,7 @@ describe("App (event bus connection failure)", () => {
 
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
     expect(toast.error).toHaveBeenCalledWith("Live Updates Unavailable", {
+      id: "live-updates-unavailable",
       description: "The SWARM Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
       duration: Number.POSITIVE_INFINITY,
     });
@@ -107,6 +129,7 @@ describe("App (event bus connection failure)", () => {
 
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
     expect(toast.error).toHaveBeenCalledWith("Live Updates Unavailable", {
+      id: "live-updates-unavailable",
       description: "socket refused",
     });
   });
