@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crate::commands::{NATIVE_COMMANDS, REGISTRY_COMMANDS};
+use crate::commands::{NATIVE_COMMANDS, NOT_WIRED, REGISTRY_COMMANDS};
 
 /// Every non-test TypeScript source of the frontend (`src/**/*.ts(x)`
 /// without the `*.test.*` files and the `src/test/` setup), as its
@@ -150,16 +150,6 @@ fn all_frontend_calls() -> Vec<FrontendCall> {
         .flat_map(|(_, source)| frontend_calls(source))
         .collect()
 }
-
-/// Registry commands with no frontend caller yet (docs/api.md,
-/// "Built, Not Wired"): the message bus, the single-session read and
-/// agent-session shutdown.
-const NOT_WIRED: &[&str] = &[
-    "bus_send",
-    "bus_list_channels",
-    "get_session",
-    "agent_shutdown",
-];
 
 /// Every command the frontend invokes is one the invoke handler
 /// routes; the native commands, whose arguments Tauri itself parses,

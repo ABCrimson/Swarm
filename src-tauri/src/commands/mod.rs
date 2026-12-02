@@ -78,6 +78,18 @@ include!("command_list.rs");
 
 command_list!(commands);
 
+/// Registry commands with no frontend caller (docs/api.md, "Built, Not
+/// Wired"): the message bus, the single-session read and agent-session
+/// shutdown. The webview's capability grants none of them, and the
+/// contract tests check both that and that no frontend source names one.
+#[cfg(test)]
+pub(crate) const NOT_WIRED: &[&str] = &[
+    "bus_send",
+    "bus_list_channels",
+    "get_session",
+    "agent_shutdown",
+];
+
 /// Dispatches `command` with the invoke's JSON arguments, inside a
 /// debug-level `ipc` span that names the command and records none of its
 /// arguments (prompts, file contents and terminal input pass through

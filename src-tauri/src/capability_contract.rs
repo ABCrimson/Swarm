@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use swarm_core::git::remote::{compare_url, parse};
 
-use crate::commands::{NATIVE_COMMANDS, REGISTRY_COMMANDS};
+use crate::commands::{NATIVE_COMMANDS, NOT_WIRED, REGISTRY_COMMANDS};
 
 const CAPABILITY: &str = include_str!("../capabilities/default.json");
 
@@ -285,11 +285,12 @@ fn app_data_and_credential_stores_are_denied() {
     }
 }
 
-/// The webview may invoke exactly the app commands: each one has an
-/// `allow-<command>` grant (the manifest in `build.rs` generates the
-/// permission), and no other bare app permission is granted, so a command
-/// added without a capability entry is not callable, and a stale entry
-/// fails the ACL build.
+/// The webview may invoke exactly the app commands it calls: each one
+/// has an `allow-<command>` grant (the manifest in `build.rs` generates
+/// the permission), the [`NOT_WIRED`] registry commands, which no
+/// frontend source calls, have none, and no other bare app permission is
+/// granted. A command added without a capability entry is not callable,
+/// and a stale entry fails the ACL build.
 #[test]
 fn app_commands_are_granted_one_by_one() {
     let permissions = permissions();
@@ -306,10 +307,17 @@ fn app_commands_are_granted_one_by_one() {
         .iter()
         .map(|id| id["allow-".len()..].replace('-', "_"))
         .collect();
-    let commands: BTreeSet<String> = REGISTRY_COMMANDS
+    let wired: BTreeSet<String> = REGISTRY_COMMANDS
         .iter()
         .chain(NATIVE_COMMANDS)
+        .filter(|command| !NOT_WIRED.contains(command))
         .map(|&c| c.to_owned())
         .collect();
-    assert_eq!(granted, commands);
+    assert!(
+        NOT_WIRED
+            .iter()
+            .all(|command| REGISTRY_COMMANDS.contains(command)),
+        "NOT_WIRED names a command the handler does not route: {NOT_WIRED:?}"
+    );
+    assert_eq!(granted, wired);
 }

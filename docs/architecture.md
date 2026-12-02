@@ -545,7 +545,7 @@ shells return the registry's value untouched, so desktop and daemon report ident
 **Capabilities** (`capabilities/default.json`, [ADR-0030](adr/0030-tauri-3-alpha-capability-scoped-fs.md)):
 from Tauri core only `core:event:allow-listen`, `core:event:allow-unlisten` and
 `core:webview:allow-internal-toggle-devtools` (the injected inspector shortcut), never `core:default`
-(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command (44; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one`), `dialog:default`, and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
+(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (40 of the 44; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:default`, and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
 `write-file` with **no static path scope** (only what the user picks in a dialog), `fs:deny-default` and
 a deny list (app data, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.claude`,
 `.codex`, `.git-credentials`, `.netrc`); opener `openUrl` for `https://*/*/*/compare/*` and no
@@ -813,7 +813,8 @@ True at this commit and deliberately not hidden:
   (`disposition: "failed"`). Only the configured default repo is pruned at startup.
 - `swarmd` does not embed the UI, and a desktop window cannot attach to a running daemon.
 - `OpenCode`, `Gemini` and `WebviewAnthropic` provider ids have no adapter; `bus_send`, `bus_list_channels`, `get_session` and
-  `agent_shutdown` have no frontend caller (`NOT_WIRED` in the desktop shell's contract test).
+  `agent_shutdown` have no frontend caller and no desktop grant (`NOT_WIRED` in the desktop shell's
+  `commands` module); only a `swarmd` client can call them.
 - A hard link to a denied file inside a scope is not detected by `read_file`/`write_file`.
 - Task-tool subagents of a Claude Code worker do not receive the repository's `AGENTS.md` and `CLAUDE.md` append (the CLI's `appendSubagentSystemPrompt` is not used).
 - On macOS the Dock's Quit, logout and shutdown quit without the confirmation (tao has no

@@ -158,7 +158,7 @@ Application code never calls `invoke` or `listen` directly: `src/lib/transport.t
 
 Three independent layers decide whether a command call runs. Each is enforced in code and pinned by a test; the webview chat's tools add a fourth, described below.
 
-1. **The Tauri ACL (desktop webview).** `src-tauri/build.rs` hands the command-name list to `tauri_build::AppManifest::commands`, which generates an `allow-<name>` / `deny-<name>` permission for every one of the 44 commands. `src-tauri/capabilities/default.json` grants exactly those `allow-*` entries to the `main` window (plus the `fs`, `dialog` and `opener` plugin permissions it needs, and no `store` plugin permission: the webview reaches its store files through the [`store_*` commands](#store-commands), pinned by `no_store_plugin_permission_is_granted`). From Tauri core it grants exactly `core:event:allow-listen`, `core:event:allow-unlisten` and `core:webview:allow-internal-toggle-devtools`, never `core:default`, so the page has no window, menu, tray, path, app, image or resources command. A command with no `allow-*` entry cannot be invoked by the webview at all. `capability_contract.rs` fails the build when the capability names a command that does not exist, omits one that does, grants a bare non-`allow-` app permission, or grants any other `core:` permission (`core_grants_are_events_and_the_devtools_shortcut`).
+1. **The Tauri ACL (desktop webview).** `src-tauri/build.rs` hands the command-name list to `tauri_build::AppManifest::commands`, which generates an `allow-<name>` / `deny-<name>` permission for every one of the 44 commands. `src-tauri/capabilities/default.json` grants 40 of those `allow-*` entries to the `main` window: every command except the four registry commands in [Built, Not Wired](#built-not-wired), which no frontend source calls (`app_commands_are_granted_one_by_one` checks the set against the `NOT_WIRED` list). It adds the `fs`, `dialog` and `opener` plugin permissions the page needs, and no `store` plugin permission: the webview reaches its store files through the [`store_*` commands](#store-commands) (`no_store_plugin_permission_is_granted`). From Tauri core it grants exactly `core:event:allow-listen`, `core:event:allow-unlisten` and `core:webview:allow-internal-toggle-devtools`, never `core:default`, so the page has no window, menu, tray, path, app, image or resources command. A command with no `allow-*` entry cannot be invoked by the webview at all. `capability_contract.rs` fails the build when the capability names a command that does not exist, omits one the frontend calls, grants a `NOT_WIRED` one, grants a bare non-`allow-` app permission, or grants any other `core:` permission (`core_grants_are_events_and_the_devtools_shortcut`).
 2. **`RemotePolicy` (swarmd).** Every registry entry declares a policy, and `swarmd` dispatches every `rpc` through `Registry::dispatch_remote`, never `dispatch`. `Allowed` commands are reachable by any authenticated client (including `spawn_worker` and `worker_input`: running commands as the daemon's user is the product). `SecretFiltered` commands (`read_config`, `write_config`) are refused when the `key` argument looks like a credential (`is_secret_key`: split into words at `_`, `-`, `:`, `.`, spaces and camelCase; secret-shaped when the last word (skipping trailing version words such as `2` or `v2`, and ignoring trailing digits) is `key`, `apikey`, `token`, `secret`, `password`, `passwd`, `pat`, `credential` or `credentials`, or any word (trailing digits ignored) is `apikey`, `secret`, `password`, `passwd`, `credential` or `credentials`) with ``Remote Access To Secret-Shaped Config Keys Is Denied.``. `Denied` commands (`read_file`, `write_file`) never reach their handler: `"read_file" Is Not Available Over A Remote Connection.` The local `dispatch` path ignores the policy, because the desktop user is not the boundary it defends.
 3. **The file scope (`read_file` / `write_file`).** Both commands canonicalize the path against the real filesystem (symlinks resolved), confine it to fixed scopes and refuse a deny list of credential files for every caller that reaches them (a remote call never does: layer 2 denies it first). See [File System Commands](#file-system-commands).
 
@@ -938,7 +938,7 @@ Gets a single session by ID.
 const session = await invoke("get_session", { id: "550e8400-..." });
 ```
 
-**Wiring:** no frontend caller; the app lists sessions with `list_sessions` (see [Built, Not Wired](#built-not-wired)).
+**Wiring:** no frontend caller, and the desktop webview is not granted it; the app lists sessions with `list_sessions`. A `swarmd` client can call it (see [Built, Not Wired](#built-not-wired)).
 
 ---
 
@@ -1168,7 +1168,7 @@ Shuts down `workerId`'s attached agent session (idempotent) and removes it from 
 
 **Emits:** `agent_session_exited`, preceded by a synthesized `agent_turn_settled` (`status: "error"`, `costUsd` and `usage` `null`) if a turn was in flight.
 
-**Wiring:** no frontend caller; `kill_worker` shuts a session's agent down (see [Built, Not Wired](#built-not-wired)).
+**Wiring:** no frontend caller, and the desktop webview is not granted it; `kill_worker` shuts a session's agent down. A `swarmd` client can call it (see [Built, Not Wired](#built-not-wired)).
 
 ---
 
@@ -1412,7 +1412,7 @@ for (const w of metrics.perWorker) {
 
 ## Bus Commands
 
-The message bus lets workers address each other (or everyone) by topic. It does not deliver messages itself: every `bus_send` becomes a `bus_message` event on the ordered stream, stamped with the sender as `originWorker`, so every frontend and remote client sees it live and a replay sees it again. A multi-stage hand-off is a chain of `causeSeq` links. The `MessageBus` keeps only the registry of topic names in use, bounded at 1024. No shipped UI surface calls these two commands; see [Built, Not Wired](#built-not-wired).
+The message bus lets workers address each other (or everyone) by topic. It does not deliver messages itself: every `bus_send` becomes a `bus_message` event on the ordered stream, stamped with the sender as `originWorker`, so every frontend and remote client sees it live and a replay sees it again. A multi-stage hand-off is a chain of `causeSeq` links. The `MessageBus` keeps only the registry of topic names in use, bounded at 1024. No shipped UI surface calls these two commands, and the desktop webview is not granted them; a `swarmd` client can call both. See [Built, Not Wired](#built-not-wired).
 
 ### `bus_send`
 
@@ -1822,11 +1822,11 @@ A connection that falls behind the server's broadcast fanout sees `RecvError::La
 
 ## Built, Not Wired
 
-Implemented and tested in Rust, but with no frontend caller in the shipped app (or with a placeholder value). They are the backend half of features that are not connected yet, and their examples above document what the Rust side does *if* called. `src-tauri`'s contract test `frontend_invokes_every_wired_command` pins the command list: a registry command with no frontend caller must be listed there, and one that gains a caller must be removed.
+Implemented and tested in Rust, but with no frontend caller in the shipped app (or with a placeholder value). They are the backend half of features that are not connected yet, and their examples above document what the Rust side does *if* called. The four commands below are listed in `NOT_WIRED` (`src-tauri/src/commands/mod.rs`), which two contract tests read: `frontend_invokes_every_wired_command` requires that no frontend source names one (a command that gains a caller must leave the list), and `app_commands_are_granted_one_by_one` requires that the desktop webview's capability grants none of them, so the desktop app cannot invoke them. They stay in the registry, where a `swarmd` client can call them under their `Allowed` policy.
 
 | Piece | Status |
 |-------|--------|
 | [`bus_send`](#bus_send), [`bus_list_channels`](#bus_list_channels) | Fully routed (`bus_message` reaches every client), but no UI surface invokes either. |
-| [`get_session`](#get_session), [`agent_shutdown`](#agent_shutdown) | Registry commands with no frontend caller: the app lists sessions with `list_sessions`, and `kill_worker` shuts a session's agent down. The contract test lists both in `NOT_WIRED`. |
+| [`get_session`](#get_session), [`agent_shutdown`](#agent_shutdown) | Registry commands with no frontend caller: the app lists sessions with `list_sessions`, and `kill_worker` shuts a session's agent down. |
 | Provider ids `opencode`, `gemini`, `webview_anthropic` | Reserved wire names with no Rust adapter: `agent_spawn` and `agent_probe` refuse them. The webview chat path (`webview_anthropic`) lives in TypeScript and cannot implement the session trait. |
 | `WorkerState` `idle`, `worker_input` `source: "automation"` | Wire values the backend accepts but nothing produces today. |
