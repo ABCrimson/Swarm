@@ -84,8 +84,8 @@ struct Written {
     ping: bool,
 }
 
-/// Writes `first` and up to [`WRITE_BATCH`] frames already queued behind it
-/// (a ping first, then control, then events), then flushes. A ping queued
+/// Writes `first` and up to `WRITE_BATCH - 1` frames already queued behind
+/// it (a ping first, then control, then events), then flushes. A ping queued
 /// while the batch is still being collected joins it.
 async fn write_batch<S: Sink<Message> + Unpin>(
     sink: &mut S,

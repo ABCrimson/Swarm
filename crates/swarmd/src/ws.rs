@@ -84,8 +84,8 @@
 //! Close frames use that lane too. Pings ride a third lane of their own,
 //! with room for one, which the writer serves before the other two, so a
 //! control lane full of RPC results can neither refuse a ping nor hold it
-//! behind them. The
-//! writer coalesces whatever is already queued into one flush.
+//! behind them. The writer coalesces whatever is already queued into one
+//! flush.
 //!
 //! # Liveness
 //!
