@@ -85,9 +85,9 @@ if (!("output" in result) && !Array.isArray(result)) {
 }
 const outputs: Rolldown.RolldownOutput[] = Array.isArray(result) ? result : [result];
 const { NAPI_RS_FORCE_WASI } = process.env;
+const failures: string[] = [];
 if (NAPI_RS_FORCE_WASI === "true" && __napiBindingTarget !== "wasm32-wasip1") {
-  console.error("check:compiler: WASI forced but the native binding ran");
-  process.exit(1);
+  failures.push("WASI forced but the native binding ran");
 }
 
 /** Rendered code of every emitted source module, keyed by repo-relative path. */
@@ -105,7 +105,6 @@ for (const output of outputs) {
 
 const isCompiled = (code: string): boolean => CACHE_CALL.test(code) || code.includes(SENTINEL);
 
-const failures: string[] = [];
 for (const path of REQUIRED) {
   const code = emitted.get(path);
   if (code == null) {

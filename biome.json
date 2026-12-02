@@ -155,6 +155,12 @@
       }
     }
   },
+  "overrides": [
+    {
+      "includes": ["scripts/**", "biome-plugins/**", ".github/scripts/**"],
+      "linter": { "rules": { "nursery": { "noProcessExit": "error" } } }
+    }
+  ],
   "css": {
     "parser": {
       "cssModules": false,
