@@ -16,7 +16,8 @@
 //!    file is touched (see [`swarmd::exposure`]). A wildcard bind is judged
 //!    per connection.
 //! 2. The data directory is created (or tightened) to mode `0700` on Unix:
-//!    it holds the Anthropic API key, the event log and the token.
+//!    it holds the Anthropic API key, the event log and the token. On
+//!    Windows it keeps the ACL it inherits (see `restrict_dir`).
 //! 3. The non-loopback gate: `--bind` to a non-loopback address is refused
 //!    unless a valid token file already exists, and this check runs BEFORE
 //!    anything could mint one (see [`swarmd::auth`]).
@@ -445,7 +446,8 @@ fn open_log_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Creates the data directory (and missing parents) private to the owner.
+/// Creates the data directory (and missing parents): mode `0700` on Unix,
+/// the inherited ACL on Windows.
 fn create_private_dir(dir: &Path) -> io::Result<()> {
     cfg_select! {
         unix => {
@@ -459,15 +461,17 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Tightens an existing data directory to mode `0700`. On Windows the
-/// default directory lives under the user's profile, which is already
-/// private to them; the token file gets its own owner-only ACL.
+/// Tightens an existing data directory to mode `0700` on Unix. On Windows it
+/// does nothing and never fails: the directory keeps the ACL it inherits.
+/// The default under `%APPDATA%` is private to the user; a `--data-dir`
+/// elsewhere is neither restricted nor checked. Only the token file gets an
+/// owner-only ACL there.
 fn restrict_dir(
     #[cfg_attr(
         not(unix),
         expect(
             unused_variables,
-            reason = "the directory is already private under the user profile on Windows"
+            reason = "Windows leaves the data directory's inherited ACL as it is: private for the default under %APPDATA%, unchecked for a custom --data-dir"
         )
     )]
     dir: &Path,

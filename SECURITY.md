@@ -44,7 +44,7 @@ We will acknowledge receipt within 48 hours and provide a detailed response with
 
 ### Headless daemon (`swarmd`)
 
-- **Every request is authenticated.** A 256-bit bearer token (`<data dir>/daemon-token`, created private and compared in constant time) is required; there is no unauthenticated mode.
+- **Every WebSocket session is authenticated.** A 256-bit token (`<data dir>/daemon-token`, created private and compared in constant time), sent in `hello` or as `Authorization: Bearer` on the upgrade, is required before any command or event crosses `/ws`; there is no unauthenticated mode. The static `--serve-ui` bundle is served without the token, behind the exposure gate and the `Host`/`Origin` allow-list, and holds no secrets.
 - **Loopback by default** (`127.0.0.1:8787`). Binding a non-loopback address is refused until a loopback run has minted the token.
 - **Plain `ws://` is served only where you allow it.** Each connection is judged by both of its ends: loopback always, private IPv4 (RFC 1918, `100.64.0.0/10`) only with `--allow-plaintext-lan`, anything public (native IPv6 beyond `::1` included) never; a refused connection gets a `403` before the WebSocket upgrade takes a handshake slot. The gate judges a request, so a peer that sends none (refused or not) holds one of 512 HTTP connection slots, shared by every address, until it does, and is closed if no complete request head arrives within 10 s. A refused request is answered once and its connection closed. A served peer keeps its slot while it sends a request every 10 s or stops reading a response: no timer bounds a response write.
 - **`Host` and `Origin` are allow-listed on every request** (DNS-rebinding defense); extra names need `--allow-host`.

@@ -68,8 +68,12 @@ pub struct Limits {
     /// unauthenticated sockets can never occupy an authenticated client's
     /// slot.
     pub max_pending_handshakes: usize,
-    /// How many of those handshakes one client IP address may hold, so a
-    /// single address cannot keep the whole pool busy with idle sockets.
+    /// How many of those handshakes one remote client may hold, so a single
+    /// remote host cannot keep the whole pool busy with idle sockets. An
+    /// IPv4 client counts by its address, an IPv6 client by its `/64`.
+    /// Loopback peers (every `ssh -L` tunnel and local reverse proxy client
+    /// among them) have no per-address share: only the pool bounds them, so
+    /// a local process can keep it full (see the [`ws`] module doc).
     pub max_pending_handshakes_per_peer: usize,
     /// Largest message, and largest single frame, a client may send.
     /// Advertised to clients in `ready`.
