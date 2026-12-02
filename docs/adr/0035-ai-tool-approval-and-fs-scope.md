@@ -45,8 +45,8 @@ have no backend side effect and are not gated. Answers are Allow Once, Allow For
   nothing when it is released after.
 - Once the call is armed, Deny is live, and Allow Once and Allow For Session stay off until each cut
   value has been expanded with Show All and the end of the arguments, with no value cut, has been on
-  screen. The arguments scroll in a capped box above the buttons, so without this hold Allow could
-  be given with part of the arguments never shown. An `IntersectionObserver` with no root watches
+  screen. The arguments scroll in a box above the buttons that shrinks with the pane, so without
+  this hold Allow could be given with part of the arguments never shown. An `IntersectionObserver` with no root watches
   1 px sentinels at both ends of the arguments' last pixel row, so the end counts only while both are
   visible at once through every clip (the argument scroller, the prompt band, the chat pane and the window),
   whether scrolled to or fitting without scrolling; each Show All expansion holds Allow again until

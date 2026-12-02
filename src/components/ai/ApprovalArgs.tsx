@@ -7,7 +7,7 @@ import { escapeForDisplay } from "#lib/display-escape";
 // expanded with Show All, `useApprovalReview` reports `blocked`. Both approval
 // surfaces (the webview tool prompt and the agent permission row) take the
 // gate from here, so a change to the rule lands on both. The webview prompt
-// also holds Allow until its capped argument scroller has shown its end; that
+// also holds Allow until the end of its arguments has been on screen; that
 // hold is the prompt's own, and only its sentence is shared here.
 
 /** Keys in DM Sans, values in JetBrains Mono, one rule per row across both columns. */
