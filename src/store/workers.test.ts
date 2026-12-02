@@ -220,12 +220,70 @@ describe("WorkerStore", () => {
       expect(keptAfter(`ok\u001b]52;c;${"A".repeat(OUTPUT_BUFFER_CHARS)}`)).toBe("");
     });
 
+    const ESC = String.fromCodePoint(0x1b);
+    const BEL = String.fromCodePoint(0x07);
     const CSI_8BIT = String.fromCodePoint(0x9b);
+
+    /** The output after each of `chunks` is appended in turn to an empty buffer. */
+    function outputsAfter(chunks: readonly string[]): (string | undefined)[] {
+      const worker = createWorker();
+      const { addWorker, appendOutput } = useWorkerStore.getState();
+      addWorker(worker);
+      return chunks.map((chunk) => {
+        appendOutput(worker.id, chunk);
+        return useWorkerStore.getState().workers.get(worker.id)?.output;
+      });
+    }
+
+    /** `text` in chunks of `size` code units. */
+    function chunked(text: string, size: number): string[] {
+      return Array.from({ length: Math.ceil(text.length / size) }, (_, i) =>
+        text.slice(i * size, (i + 1) * size),
+      );
+    }
 
     it("starts the kept output past an 8-bit CSI the cut falls inside", () => {
       const head = `${CSI_8BIT}31m`;
 
       expect(keptAfter(cutInto(head, 2))).toBe(fillAfter(head, 2));
+    });
+
+    it("starts the kept output past a sequence that opened anywhere before the cut", () => {
+      // A 16,000 code unit OSC 52 clipboard write: its ESC is 6,000 code units before the cut.
+      expect(keptAfter(`${ESC}]52;c;${"A".repeat(16_000)}${BEL}done`)).toBe("done");
+    });
+
+    it("drops the rest of a sequence the cut falls inside while it arrives, and resumes after it", () => {
+      // A clipboard write of 40,000 code units of base64, in 4,096 code unit chunks.
+      const text = `prompt$ ${ESC}]52;c;${"DQUJ".repeat(10_000)}${BEL}`;
+      const outputs = outputsAfter([...chunked(text, 4_096), "after\n"]);
+
+      for (const output of outputs.slice(0, -1)) {
+        expect(output === "" || text.startsWith(output ?? "-")).toBe(true);
+      }
+      expect(outputs.at(-1)).toBe("after\n");
+    });
+
+    it("keeps what follows the terminator in the chunk that ends a dropped sequence", () => {
+      const outputs = outputsAfter([
+        `ok${ESC}]52;c;${"A".repeat(12_000)}`,
+        "A".repeat(100),
+        `AAA${BEL}visible`,
+      ]);
+
+      expect(outputs).toEqual(["", "", "visible"]);
+    });
+
+    it("forgets a dropped sequence still arriving when its worker is removed and added again", () => {
+      const worker = createWorker();
+      const { addWorker, appendOutput, removeWorker } = useWorkerStore.getState();
+      addWorker(worker);
+      appendOutput(worker.id, `${ESC}]52;c;${"A".repeat(12_000)}`);
+      removeWorker(worker.id);
+      addWorker(worker);
+      appendOutput(worker.id, "hi");
+
+      expect(useWorkerStore.getState().workers.get(worker.id)?.output).toBe("hi");
     });
 
     it("does nothing for a non-existent worker", () => {

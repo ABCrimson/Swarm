@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stripAnsi } from "#lib/ansi";
+import { openEscapeSequence, stripAnsi } from "#lib/ansi";
 
 describe("stripAnsi", () => {
   it("removes SGR colour codes", () => {
@@ -113,5 +113,34 @@ describe("stripAnsi", () => {
     expect(stripAnsi(`x${"\u001b\n".repeat(500_000)}`)).toBe(`x${"\n".repeat(500_000)}`);
     // A linear scan takes milliseconds; a quadratic one takes minutes.
     expect(performance.now() - start).toBeLessThan(500);
+  });
+});
+
+describe("openEscapeSequence", () => {
+  const ESC = String.fromCodePoint(0x1b);
+  const BEL = String.fromCodePoint(0x07);
+  const LF = String.fromCodePoint(0x0a);
+  const CSI_8BIT = String.fromCodePoint(0x9b);
+  const NEL = String.fromCodePoint(0x85);
+
+  it.each([
+    ["an OSC waiting for its terminator", `a${ESC}]0;title`, `${ESC}]`],
+    ["a CSI without its final byte", `a${ESC}[31`, `${ESC}[`],
+    ["an ESC alone", `a${ESC}`, ESC],
+    ["a charset designation without its final byte, its gap left out", `a${ESC}${LF}(`, `${ESC}(`],
+    ["a DCS cut inside its ST, as the ESC alone", `${ESC}Pdata${ESC}`, ESC],
+    ["an 8-bit CSI without its final byte", `a${CSI_8BIT}31`, CSI_8BIT],
+  ])("names the opener of %s", (_, text, opener) => {
+    expect(openEscapeSequence(text)).toBe(opener);
+  });
+
+  it.each([
+    ["an OSC ended by its terminator", `${ESC}]0;title${BEL}`],
+    ["a complete CSI", `a${ESC}[31m`],
+    ["a two-character escape", `${ESC}7`],
+    ["a C1 control that opens no sequence", `a${NEL}`],
+    ["text without an escape", "plain"],
+  ])("is undefined for text that ends after %s", (_, text) => {
+    expect(openEscapeSequence(text)).toBeUndefined();
   });
 });

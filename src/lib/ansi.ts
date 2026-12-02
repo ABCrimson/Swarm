@@ -76,24 +76,55 @@ const ESCAPE_SEQUENCE = new RegExp([OSC, CONTROL_STRING, CSI, NF, SHORT_ESCAPE].
 /** The same sequences, matched only at `lastIndex`. */
 const ESCAPE_SEQUENCE_AT = new RegExp(ESCAPE_SEQUENCE.source, "y");
 
+/** An ESC's gap, matched only at `lastIndex`. */
+const ESC_GAP_AT = new RegExp(ESC_GAP, "y");
+
+/** Where the last ESC or C1 control before `index` is, or -1 with none. */
+function lastEscapeOrC1(text: string, index: number): number {
+  for (let at = index - 1; at >= 0; at -= 1) {
+    const code = text.charCodeAt(at);
+    if (code === 0x1b || (code >= 0x80 && code <= 0x9f)) return at;
+  }
+  return -1;
+}
+
 /**
  * Where text cut at `index` can start so that it does not start inside an
  * escape sequence: the end of the sequence `index` falls inside, or `index`
  * itself. That sequence is the one the last ESC or C1 control before `index`
- * opens, since xterm.js leaves any earlier sequence at that byte; it is looked
- * for at most `lookBehind` code units back, so a longer sequence that opened
- * further back is not seen. A sequence the text ends inside runs to the end
- * of the text.
+ * opens, since xterm.js leaves any earlier sequence at that byte, so the scan
+ * back stops there however far back it is. A sequence the text ends inside
+ * runs to the end of the text (see {@link openEscapeSequence}).
  */
-export function escapeSequenceEnd(text: string, index: number, lookBehind: number): number {
-  for (let at = index - 1; at >= Math.max(0, index - lookBehind); at -= 1) {
-    const code = text.charCodeAt(at);
-    if (code === 0x1b || (code >= 0x80 && code <= 0x9f)) {
-      ESCAPE_SEQUENCE_AT.lastIndex = at;
-      return ESCAPE_SEQUENCE_AT.test(text) ? Math.max(index, ESCAPE_SEQUENCE_AT.lastIndex) : index;
-    }
-  }
-  return index;
+export function escapeSequenceEnd(text: string, index: number): number {
+  const at = lastEscapeOrC1(text, index);
+  if (at === -1) return index;
+  ESCAPE_SEQUENCE_AT.lastIndex = at;
+  return ESCAPE_SEQUENCE_AT.test(text) ? Math.max(index, ESCAPE_SEQUENCE_AT.lastIndex) : index;
+}
+
+/**
+ * The opener of the escape sequence `text` ends inside, such as ESC `]` for an
+ * OSC still waiting for its terminator, ESC `[` for a CSI without its final
+ * byte, an ESC alone, or the 8-bit opener; `undefined` when the text ends
+ * outside a sequence or with one complete. Text that continues a sequence
+ * after its opener is read as that sequence, so a caller that drops a
+ * sequence's head prepends this to the next chunk to find where it ends. The
+ * ESC's gap is left out: it goes with the sequence.
+ */
+export function openEscapeSequence(text: string): string | undefined {
+  const at = lastEscapeOrC1(text, text.length);
+  if (at === -1) return undefined;
+  // A sequence the text ends inside takes one more printable character; a
+  // complete one, or a C1 control that opens none, leaves it unmatched.
+  const rest = `${text.slice(at)}x`;
+  ESCAPE_SEQUENCE_AT.lastIndex = 0;
+  if (!ESCAPE_SEQUENCE_AT.test(rest) || ESCAPE_SEQUENCE_AT.lastIndex < rest.length)
+    return undefined;
+  if (text.charCodeAt(at) !== 0x1b) return text.charAt(at);
+  ESC_GAP_AT.lastIndex = at + 1;
+  ESC_GAP_AT.test(text);
+  return `\u001b${text.charAt(ESC_GAP_AT.lastIndex)}`;
 }
 
 /**

@@ -2,7 +2,7 @@ import { enableMapSet } from "immer";
 import { create } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
 import { immer } from "zustand/middleware/immer";
-import { escapeSequenceEnd } from "#lib/ansi";
+import { escapeSequenceEnd, openEscapeSequence } from "#lib/ansi";
 import type { Worker, WorkerState } from "#store/types";
 
 // Required for immer producers that mutate native Map instances (below).
@@ -21,35 +21,59 @@ export const OUTPUT_BUFFER_CHARS = 10_000;
 const LINE_START_LOOKAHEAD = 1_000;
 
 /**
- * How far before the cut an escape sequence it would split is looked for:
- * every CSI and charset designation, and an OSC 8 link or a window title of
- * up to about 4,000 code units. The scan stops at the first ESC or C1 control
- * it meets, so on coloured output it reads a few code units.
+ * The opener of the escape sequence each worker's buffer dropped from its
+ * middle while the sequence was still arriving (`openEscapeSequence`), such
+ * as ESC `]` for a long OSC 52 clipboard write. The chunks that continue the
+ * sequence are read behind it and dropped up to its terminator, so the buffer
+ * resumes after the sequence instead of starting with its body. Kept beside
+ * the store, not on `Worker`, which is rendered and persisted.
  */
-const SEQUENCE_LOOKBEHIND = 4_096;
+const droppedSequenceOpeners = new Map<string, string>();
 
 /**
  * The last {@link OUTPUT_BUFFER_CHARS} code units of `output` or fewer, cut so
  * they start on a line when one starts within {@link LINE_START_LOOKAHEAD}
  * code units of the plain cut, never inside an escape sequence that began
- * before the cut (`escapeSequenceEnd`), and never on the second half of a
- * surrogate pair, so neither the terminal replay nor the detail preview
- * begins with the tail of a sequence whose ESC was dropped, such as `31m` or
- * half an OSC 8 link.
+ * before the cut, however far before (`escapeSequenceEnd`), and never on the
+ * second half of a surrogate pair, so neither the terminal replay nor the
+ * detail preview begins with the tail of a sequence whose ESC was dropped,
+ * such as `31m` or half an OSC 8 link. The scan back for that sequence stops
+ * at the last ESC or C1 control before the cut, so it reads at most the
+ * dropped head. When the sequence runs to the end of `output`, nothing is
+ * kept, and `open` is its opener.
  */
-function keepOutputTail(output: string): string {
+function keepOutputTail(output: string): { kept: string; open: string | undefined } {
   const cut = output.length - OUTPUT_BUFFER_CHARS;
-  if (cut <= 0) return output;
+  if (cut <= 0) return { kept: output, open: undefined };
   const lineBreak = output.indexOf("\n", cut);
   let start = escapeSequenceEnd(
     output,
     lineBreak !== -1 && lineBreak < cut + LINE_START_LOOKAHEAD ? lineBreak + 1 : cut,
-    SEQUENCE_LOOKBEHIND,
   );
+  if (start === output.length) return { kept: "", open: openEscapeSequence(output) };
   const first = output.charCodeAt(start);
   const previous = output.charCodeAt(start - 1);
   if (first >= 0xdc00 && first <= 0xdfff && previous >= 0xd800 && previous <= 0xdbff) start += 1;
-  return output.slice(start);
+  return { kept: output.slice(start), open: undefined };
+}
+
+/**
+ * What of `data` reaches worker `id`'s buffer: all of it, or, while the
+ * buffer has dropped the head of a sequence still arriving, what follows that
+ * sequence's end (nothing while it continues).
+ */
+function afterDroppedSequence(id: string, data: string): string {
+  const opener = droppedSequenceOpeners.get(id);
+  if (opener === undefined) return data;
+  const joined = `${opener}${data}`;
+  const end = escapeSequenceEnd(joined, opener.length);
+  const stillOpen = end === joined.length ? openEscapeSequence(joined) : undefined;
+  if (stillOpen !== undefined) {
+    droppedSequenceOpeners.set(id, stillOpen);
+    return "";
+  }
+  droppedSequenceOpeners.delete(id);
+  return joined.slice(end);
 }
 
 /** Reactive state slice for the worker registry. */
@@ -95,6 +119,7 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
       workers: new Map(),
 
       addWorker(worker) {
+        droppedSequenceOpeners.delete(worker.id);
         set((s) => {
           s.workers.set(worker.id, worker);
         });
@@ -116,6 +141,7 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
       },
 
       removeWorker(id) {
+        droppedSequenceOpeners.delete(id);
         set((s) => {
           s.workers.delete(id);
         });
@@ -124,7 +150,12 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
       appendOutput(id, data) {
         set((s) => {
           const w = s.workers.get(id);
-          if (w) w.output = keepOutputTail((w.output ?? "") + data);
+          if (!w) return;
+          const { kept, open } = keepOutputTail(
+            `${w.output ?? ""}${afterDroppedSequence(id, data)}`,
+          );
+          w.output = kept;
+          if (open !== undefined) droppedSequenceOpeners.set(id, open);
         });
       },
 
