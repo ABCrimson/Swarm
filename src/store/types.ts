@@ -270,10 +270,12 @@ export type ShipRemedy = z.infer<typeof ShipRemedySchema>;
  * text, the failed call's error text or the paths a refusal names, and
  * `null` when there is none. The backend always sends `output` (an explicit
  * `null` when empty), but a `ship_settled` row persisted before the field
- * existed has no such key, so a missing one parses as `null`.
+ * existed has no such key, so a missing one parses as `null`. A `kind` this
+ * client does not know (a newer daemon over `swarmd --serve-ui`) parses as
+ * `"unknown"`, so the failure still shows the daemon's own lead and output.
  */
 export const ShipErrorSchema = z.object({
-  kind: ShipErrorKindSchema,
+  kind: ShipErrorKindSchema.catch("unknown"),
   message: z.string(),
   remedy: ShipRemedySchema.nullable(),
   output: z.string().nullable().default(null),

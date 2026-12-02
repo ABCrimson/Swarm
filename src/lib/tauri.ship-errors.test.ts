@@ -88,4 +88,24 @@ describe.each(calls)("%s", (_name, call) => {
     expect(caught).toBeInstanceOf(ShipCommandError);
     expect((caught as ShipCommandError).shipError).toStrictEqual({ ...shipError, output: null });
   });
+
+  // A newer daemon (over `swarmd --serve-ui`) may send a kind this client
+  // does not know: its own lead and output still reach the notice.
+  it("parses a rejection with an unknown kind as kind unknown, keeping its lead and output", async () => {
+    mockInvoke.mockRejectedValue({
+      kind: "futureKind",
+      message: "L.",
+      remedy: null,
+      output: "git text",
+    });
+
+    const caught = await call().catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(ShipCommandError);
+    expect(caught instanceof ShipCommandError ? caught.shipError : caught).toStrictEqual({
+      kind: "unknown",
+      message: "L.",
+      remedy: null,
+      output: "git text",
+    });
+  });
 });
