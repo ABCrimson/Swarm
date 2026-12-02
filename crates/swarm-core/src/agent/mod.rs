@@ -145,7 +145,9 @@ pub(crate) fn strip_ansi(text: &str) -> Cow<'_, str> {
 }
 
 /// The tail of a child's stderr as one line for a failure message:
-/// `Stderr: <text>`, or `No Stderr Output` when it wrote nothing.
+/// `Stderr: <text>`, `Stderr: [Control Sequences Only]` when everything it
+/// wrote but whitespace was inside escape sequences, or `No Stderr Output`
+/// when it wrote nothing but whitespace.
 /// Shared by both provider adapters, which keep the same bounded byte
 /// tail of their CLI's stderr.
 ///
@@ -185,6 +187,9 @@ pub(crate) fn stderr_snippet(tail: &Mutex<VecDeque<u8>>) -> String {
     let text = stderr_snippet_text(&String::from_utf8_lossy(bytes));
     match text.trim() {
         "" if full || cut_end => "Stderr: [Truncated]".to_owned(),
+        "" if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) => {
+            "Stderr: [Control Sequences Only]".to_owned()
+        }
         "" => "No Stderr Output".to_owned(),
         text => format!("Stderr: {text}"),
     }
@@ -499,6 +504,24 @@ mod tests {
             assert_eq!(strip_leftover_escapes(input), expected, "{input:?}");
         }
         assert_eq!(strip_leftover_escapes("plain"), "plain");
+    }
+
+    /// A stderr whose every character was inside an escape sequence wrote
+    /// something, so it is not reported as no output.
+    #[test]
+    fn test_stderr_snippet_of_escape_sequences_only_says_so() {
+        for bytes in [&b"\x1bXerror: boom\n"[..], b"\x1b[0m\n", b"\x1b(B\x1b[m\n"] {
+            let tail = Mutex::new(VecDeque::from(bytes.to_vec()));
+            assert_eq!(
+                stderr_snippet(&tail),
+                "Stderr: [Control Sequences Only]",
+                "{bytes:?}"
+            );
+        }
+        let tail = Mutex::new(VecDeque::from(b" \n\t\n".to_vec()));
+        assert_eq!(stderr_snippet(&tail), "No Stderr Output");
+        let tail = Mutex::new(VecDeque::new());
+        assert_eq!(stderr_snippet(&tail), "No Stderr Output");
     }
 
     /// An escape cut short before a secret takes neither the `[REDACTED]`
