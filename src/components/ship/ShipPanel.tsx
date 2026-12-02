@@ -24,9 +24,12 @@ const ERROR_BOX_CLASS =
   "flex flex-col items-start gap-1.5 rounded-md border border-[oklch(0.68_0.20_25/0.3)] bg-[oklch(0.68_0.20_25/0.10)] px-3 py-2.5 font-body text-[0.8125rem] text-[oklch(0.80_0.15_25)]";
 const REMEDY_COMMAND_CLASS =
   "block select-all whitespace-pre-wrap rounded-[6px] bg-void px-2 py-1.5 font-mono text-[0.6875rem] text-fg";
-/** The box around the message's output (`splitShipMessage`): the remedy command's ground, scrolling on its own past 15rem and its widest line, whose monospace `<pre>` keeps columns lined up. */
+/** The box around the message's output (`splitShipMessage`): the remedy command's ground, scrolling on its own past 15rem and its widest line with the file viewer's thin `scroll-area` scrollbars, whose monospace `<pre>` keeps columns lined up. */
 const OUTPUT_CLASS =
-  "max-h-60 self-stretch overflow-auto rounded-[6px] bg-void px-2 py-1.5 -outline-offset-2";
+  "scroll-area max-h-60 self-stretch overflow-auto rounded-[6px] bg-void px-2 py-1.5 -outline-offset-2";
+/** The output's text: monospace with JetBrains Mono's ligatures off, so git's `->` or `!=` shows as the characters git printed, not one glyph. */
+const OUTPUT_TEXT_CLASS =
+  "whitespace-pre font-mono text-[0.6875rem] text-fg [font-variant-ligatures:none]";
 
 /** A Title Case heading per failure kind, so the notice says *what* failed before the backend's own sentence says why. */
 const ERROR_TITLES = {
@@ -265,7 +268,7 @@ function ShipErrorNotice({
           tabIndex={0}
           className={OUTPUT_CLASS}
         >
-          <pre className="whitespace-pre font-mono text-[0.6875rem] text-fg">{message.output}</pre>
+          <pre className={OUTPUT_TEXT_CLASS}>{message.output}</pre>
         </section>
       )}
       {remedy != null && (

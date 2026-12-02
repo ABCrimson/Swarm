@@ -247,8 +247,14 @@ describe("ShipPanel", () => {
     expect(output.textContent).toBe(
       `${String.raw`pre-commit: \u001B[31mok\u202E\u2066 C:\\repo\u2069\u200B`}\n${String.raw`line 2\uFEFF`}`,
     );
-    expect(output.querySelector("pre")).toHaveClass("font-mono", "whitespace-pre");
-    expect(output).toHaveClass("overflow-auto");
+    // Ligatures off: git's text, not JetBrains Mono's arrow glyphs.
+    expect(output.querySelector("pre")).toHaveClass(
+      "font-mono",
+      "whitespace-pre",
+      "[font-variant-ligatures:none]",
+    );
+    // The file viewer's thin dark scrollbars, not WebView2's default ones.
+    expect(output).toHaveClass("overflow-auto", "scroll-area");
   });
 
   it("shows a message with no output in body type alone", async () => {
