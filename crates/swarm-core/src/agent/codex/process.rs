@@ -311,9 +311,10 @@ pub(super) async fn run_cli(
 /// two threads (a full pipe would stall the child) and polls the child until
 /// `limit`. A drain thread that cannot start kills the probe's tree, reaps
 /// the child and fails the probe as [`ProbeFailure::Spawn`]; a drain that
-/// did start ends once the kill closes its pipe. At the deadline it kills
-/// the tree and reaps the child; the drain threads are not joined, since a
-/// descendant outside the tree may still hold the pipes. When the child
+/// did start is left to end when its pipe closes, which a descendant
+/// outside the tree can delay. At the deadline it kills the tree and reaps
+/// the child; the drain threads are not joined, since a descendant outside
+/// the tree may still hold the pipes. When the child
 /// exits first, it waits for both drains until the same deadline: a pipe
 /// still held then makes the probe `TimedOut` with nothing signalled,
 /// because the reaped child's ids may belong to another process.
