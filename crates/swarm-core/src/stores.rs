@@ -22,12 +22,11 @@
 //! file has its own read-write lock, so reads run alongside a save of the
 //! same file; saves of one file take turns.
 //!
-//! When to write is the caller's choice. Every change advances the
-//! file's change counter ([`Stores::changes`]), and [`Stores::save`]
-//! writes only a file that holds a change not yet on disk
-//! ([`Stores::is_dirty`]). A debounce notes the counter after a change
-//! and saves once it has not moved for the delay; at exit,
-//! [`Stores::flush`] saves every dirty file.
+//! When to write is the caller's choice. [`Stores::save`] writes only a
+//! file that holds a change not yet on disk ([`Stores::is_dirty`]), so a
+//! caller may save as often as it likes; the desktop shell saves a file
+//! 100 ms after its last change and, at exit, [`Stores::flush`] saves
+//! every dirty file.
 //!
 //! Each key, each entry and each file is bounded ([`StoreFile::limits`]),
 //! counted in bytes of the file as written. Only growth past a bound is
@@ -393,7 +392,8 @@ impl Stores {
     }
 
     /// How many changes `file` has taken since it was read; 0 before its
-    /// first use. A debounce saves once this has stopped moving.
+    /// first use. No caller schedules saves by it; it is a count for tests
+    /// and diagnostics.
     #[must_use = "the counter is only useful when compared"]
     pub fn changes(&self, file: StoreFile) -> u64 {
         self.slot(file)
