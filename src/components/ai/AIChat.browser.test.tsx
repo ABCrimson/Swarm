@@ -5,7 +5,9 @@
 // 85 % cap, which jsdom cannot lay out. A message row is `content-visibility:
 // auto`, so its size is read once the engine has found it on screen. In a
 // 480 px column the empty message box stays one row high beside New Chat and
-// Send, its placeholder cut on one line with an ellipsis.
+// Send, its placeholder cut on one line with an ellipsis. A marked escape in
+// thinking text is drawn in the mono face at the thinking's size, and the
+// line holding it is as tall as one without.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -18,6 +20,9 @@ import { EMPTY_THREAD, useMessageHistoryStore } from "#store/message-history";
 vi.mock(import("#lib/tauri"), { spy: true });
 
 const W = "11111111-2222-4333-8444-555555555556";
+
+/** Built from its code point, so no line of this file holds an invisible character raw. */
+const RLO = String.fromCodePoint(0x202e);
 
 let root: Root | undefined;
 let host: HTMLElement | undefined;
@@ -119,6 +124,38 @@ async function messageBox(running: boolean): Promise<HTMLTextAreaElement> {
   return box;
 }
 
+/** Renders the real AIChat in a fixed 900 by 700 px column, its thread one assistant reply per entry of `thoughts` holding only that thinking, opens every Thinking disclosure and returns the thinking text blocks in order. */
+function thinkingBlocks(thoughts: readonly string[]): [HTMLElement, HTMLElement] {
+  useMessageHistoryStore.setState({
+    threads: new Map([
+      [
+        W,
+        {
+          ...EMPTY_THREAD,
+          messages: thoughts.map((thinking, index) => ({
+            id: `77777777-8888-4999-8aaa-bbbbbbbbbbc${index}`,
+            role: "assistant" as const,
+            content: "",
+            thinking,
+            timestamp: "2026-12-02T09:30:00.000Z",
+          })),
+        },
+      ],
+    ]),
+  });
+  host = document.createElement("div");
+  host.style.cssText =
+    "position: fixed; inset-block-start: 0; inset-inline-start: 0; inline-size: 900px; block-size: 700px";
+  document.body.append(host);
+  root = createRoot(host);
+  const mounted = root;
+  flushSync(() => mounted.render(<AIChat workerId={W} />));
+  for (const details of host.querySelectorAll("details")) details.open = true;
+  const [first, second] = host.querySelectorAll<HTMLElement>("details > div");
+  if (!first || !second) throw new Error("No two thinking blocks rendered");
+  return [first, second];
+}
+
 describe("AIChat in a real engine", () => {
   it.each([
     ["New Chat and Send", false, ["New Chat", "Send"]],
@@ -168,5 +205,32 @@ describe("AIChat in a real engine", () => {
     await expect
       .poll(() => bubble.getBoundingClientRect().width - bubbleCap(bubble))
       .toBeCloseTo(0, 0);
+  });
+
+  it("draws a mark in thinking text in the mono face, at the thinking's size, without growing the line", async () => {
+    await document.fonts.load('italic 12px "DM Sans Variable"', "Think");
+    await document.fonts.load('12px "JetBrains Mono Variable"', "u202E");
+    const [marked, plain] = thinkingBlocks([`Think ${RLO} hard`, "Think hard"]);
+    const run = marked.querySelector<HTMLElement>("[data-escape]");
+    if (!run) throw new Error("No marked run in the thinking text");
+    const mark = getComputedStyle(run);
+    const reference = document.createElement("span");
+    reference.className = "font-mono";
+    document.body.append(reference);
+    const mono = getComputedStyle(reference);
+
+    expect(getComputedStyle(marked).fontFamily).not.toBe(mono.fontFamily);
+    expect([mark.fontFamily, mark.fontFeatureSettings]).toStrictEqual([
+      mono.fontFamily,
+      mono.fontFeatureSettings,
+    ]);
+    reference.remove();
+    expect([mark.fontSize, mark.lineHeight]).toStrictEqual([
+      getComputedStyle(marked).fontSize,
+      getComputedStyle(marked).lineHeight,
+    ]);
+    // One 12 px line at leading 1.5: 18 px in both engines, with the mark and without.
+    await expect.poll(() => plain.getBoundingClientRect().height).toBeGreaterThan(0);
+    expect(marked.getBoundingClientRect().height).toBe(plain.getBoundingClientRect().height);
   });
 });

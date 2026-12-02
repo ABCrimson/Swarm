@@ -10,12 +10,17 @@ export interface PaintToken {
 }
 
 /**
- * A marked escape: amber text and a 1 px dotted amber underline 3 px below,
- * kept on one line. It adds no padding, margin or border, so a run takes
- * exactly the cells of its spelling and the columns after it stay aligned.
+ * A marked escape: amber text in the mono face and a 1 px dotted amber
+ * underline 3 px below, kept on one line. `font-mono` sets the family and the
+ * mono feature settings on every surface, so in chat prose and thinking text
+ * the spelling `\u202E` never reads as `\u2O2E` in DM Sans; where the text is
+ * already mono it changes nothing. The size and line height are inherited, and
+ * in Chromium and WebKit a prose or thinking line is as tall with a mark as
+ * without one. It adds no padding, margin or border, so a run takes exactly
+ * the cells of its spelling and the columns after it stay aligned.
  */
 const ESCAPE =
-  "whitespace-nowrap text-amber underline decoration-amber decoration-dotted decoration-1 underline-offset-3";
+  "whitespace-nowrap font-mono text-amber underline decoration-amber decoration-dotted decoration-1 underline-offset-3";
 
 /**
  * The most runs one paint marks; a surface that paints one line in several
