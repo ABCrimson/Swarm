@@ -535,7 +535,7 @@ mod tests {
     async fn test_dispatch_remote_denies_file_access_unconditionally() {
         let (ctx, _dir, _events) = test_ctx();
         let registry = Registry::new();
-        let token_path = ctx.paths.data_dir.join("daemon-token");
+        let token_path = ctx.paths.data_dir.join(crate::runtime::DAEMON_TOKEN_FILE);
         let read = registry
             .dispatch_remote(
                 "read_file",

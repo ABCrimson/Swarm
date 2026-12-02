@@ -37,6 +37,11 @@ use crate::worker::registry::WorkerRegistry;
 /// because two writers on this file would collide).
 pub const EVENT_LOG_FILE: &str = "swarm-events.db";
 
+/// Filename of the daemon's connect token under [`Paths::data_dir`].
+/// `swarmd` writes and reads it; `swarm-core` owns the name so the file
+/// commands' deny lists name the same file.
+pub const DAEMON_TOKEN_FILE: &str = "daemon-token";
+
 /// Inputs to [`Runtime::start`].
 pub struct RuntimeConfig {
     /// Resolved data directory (event log, config, sessions, the

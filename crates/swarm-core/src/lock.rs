@@ -41,8 +41,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-const LOCK_FILE: &str = "daemon.lock";
-const INFO_FILE: &str = "daemon.lock.json";
+pub(crate) const LOCK_FILE: &str = "daemon.lock";
+pub(crate) const INFO_FILE: &str = "daemon.lock.json";
 
 /// Informational snapshot of who holds (or last held) the lock.
 #[derive(Debug, Clone, Serialize, Deserialize)]

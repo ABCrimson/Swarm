@@ -63,7 +63,7 @@ use axum::http::Uri;
 use axum::http::uri::Authority;
 use subtle::ConstantTimeEq;
 
-const TOKEN_FILE: &str = "daemon-token";
+use swarm_core::runtime::DAEMON_TOKEN_FILE as TOKEN_FILE;
 
 /// Length of the hex-encoded token: 32 random bytes, two characters each.
 pub const TOKEN_HEX_LEN: usize = 64;
