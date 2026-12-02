@@ -173,6 +173,12 @@
   .recharts-wrapper {
     font-feature-settings: var(--font-mono--font-feature-settings);
   }
+
+  /* Recharts 3 paints an axis tick label in the axis stroke (CartesianAxis gives the tick `fill: stroke`, and Text writes it into the inline style over the theme's typography colour), 1.21:1 on the chart ground, and its theme has no tick colour apart from the axis line's. Only `!important` outranks an inline style. */
+  .recharts-cartesian-axis-tick-value {
+    /* biome-ignore lint/complexity/noImportantStyles: Recharts sets the tick's fill inline (see above) */
+    fill: var(--color-fg-dim) !important;
+  }
 }
 
 /* ── @utility blocks ─────────────────────────────── */

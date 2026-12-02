@@ -5,7 +5,9 @@
 // `.recharts-wrapper` rule in tokens.css, inherited. This suite renders a real
 // chart in ChartPanel (which installs CHART_THEME) with the app's stylesheets
 // (`#test/browser-styles`) and reads the computed `font-feature-settings` on an
-// axis tick and on the tooltip, which `defaultIndex` keeps open.
+// axis tick and on the tooltip, which `defaultIndex` keeps open, and the
+// computed `fill` of every tick label, which Recharts writes inline in the axis
+// stroke and tokens.css overrides.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -66,5 +68,22 @@ describe("chart mono text", () => {
     const tooltip = chart.querySelector(".recharts-default-tooltip");
     expect(tooltip && getComputedStyle(tooltip).fontFamily).toContain("JetBrains Mono Variable");
     expect(tooltip && getComputedStyle(tooltip).fontFeatureSettings).toContain('"calt" 0');
+  });
+
+  it("paints the tick labels in fg-dim, not in the axis line colour", async () => {
+    const chart = mount();
+    await expect
+      .poll(() => chart.querySelectorAll(".recharts-cartesian-axis-tick-value").length)
+      .toBeGreaterThan(0);
+    const reference = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    reference.style.fill = "var(--color-fg-dim)";
+    chart.querySelector("svg")?.append(reference);
+    const fgDim = getComputedStyle(reference).fill;
+    reference.remove();
+    const line = chart.querySelector(".recharts-cartesian-axis-line");
+    expect(line && getComputedStyle(line).stroke).not.toBe(fgDim);
+    for (const tick of chart.querySelectorAll(".recharts-cartesian-axis-tick-value")) {
+      expect(getComputedStyle(tick).fill).toBe(fgDim);
+    }
   });
 });
