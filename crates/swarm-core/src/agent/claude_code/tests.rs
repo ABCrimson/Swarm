@@ -16,11 +16,12 @@ use super::tier::{
 };
 use super::wire::{
     self, AccountInfo, Delta, Inbound, InitializeResponse, ResultLine, SignIn, StreamEvent,
-    StreamEventLine, System, strip_ansi,
+    StreamEventLine, System,
 };
 use super::*;
 use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::CancelGranularity;
+use crate::agent::strip_ansi;
 use crate::orchestration::{EventLog, OrchestrationEngine};
 
 // ── Harness ──────────────────────────────────────────────────────────
@@ -2471,6 +2472,13 @@ fn an_ask_shows_its_reason_else_its_title_else_its_description() {
         "description": "probe.txt",
     });
     assert_eq!(ask(all).message().as_deref(), Some("Safety check"));
+    // Colon-form truecolor SGR and an unterminated OSC 8 never reach the dialog.
+    assert_eq!(
+        ask(json!({ "decision_reason": "\u{1b}[38:2::255:0:0mRed\u{1b}[0m \u{1b}]8;;u" }))
+            .message()
+            .as_deref(),
+        Some("Red ")
+    );
     assert_eq!(
         ask(json!({ "decision_reason": " ", "title": "Claude wants to write probe.txt", "description": "probe.txt" }))
             .message()
@@ -2513,6 +2521,8 @@ fn helpers_parse_versions_classify_denials_and_strip_ansi() {
         strip_ansi("\u{1b}[1mBold\u{1b}[0m \u{1b}]8;;https://x\u{7}link\u{1b}]8;;\u{7}"),
         "Bold link"
     );
+    assert_eq!(strip_ansi("\u{1b}[38:2::255:0:0mX"), "X");
+    assert_eq!(strip_ansi("a\u{1b}]8;;u"), "a");
 }
 
 // ── Real CLI (opt-in) ────────────────────────────────────────────────

@@ -31,6 +31,7 @@
 //! [`adapter::ProviderId`]; every other agent command reaches the live
 //! session through the registry by worker id.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -114,6 +115,13 @@ static ANSI_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)").expect("valid regex")
 });
 
+/// Removes ANSI escape sequences (CSI and OSC) from `text`, borrowing it when
+/// it holds none. An OSC without a terminator ends at the next ESC or at the
+/// end of the text.
+pub(crate) fn strip_ansi(text: &str) -> Cow<'_, str> {
+    ANSI_ESCAPE.replace_all(text, "")
+}
+
 /// The tail of a child's stderr as one line for a failure message:
 /// `Stderr: <text>`, or `No Stderr Output` when it wrote nothing.
 /// Shared by both provider adapters, which keep the same bounded byte
@@ -151,7 +159,7 @@ pub(crate) fn stderr_snippet(tail: &Mutex<VecDeque<u8>>) -> String {
         bytes = &bytes[..end];
     }
     let text = String::from_utf8_lossy(bytes);
-    let text = crate::redact::redact(&ANSI_ESCAPE.replace_all(&text, ""));
+    let text = crate::redact::redact(&strip_ansi(&text));
     match text.trim() {
         "" if full || cut_end => "Stderr: [Truncated]".to_owned(),
         "" => "No Stderr Output".to_owned(),
@@ -194,6 +202,26 @@ cfg_select! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_strip_ansi_removes_every_csi_and_osc_form() {
+        // Plain SGR and a BEL-terminated OSC 8 hyperlink.
+        assert_eq!(
+            strip_ansi("\u{1b}[1mBold\u{1b}[0m \u{1b}]8;;https://x\u{7}link\u{1b}]8;;\u{7}"),
+            "Bold link"
+        );
+        // An ST-terminated OSC.
+        assert_eq!(strip_ansi("a\u{1b}]0;title\u{1b}\\b"), "ab");
+        // Colon-form truecolor SGR and a private-mode CSI use parameter
+        // bytes outside `[0-9;?]`.
+        assert_eq!(strip_ansi("\u{1b}[38:2::255:0:0mX"), "X");
+        assert_eq!(strip_ansi("\u{1b}[>4;2mX"), "X");
+        // An unterminated OSC ends at the next ESC or the end of the text.
+        assert_eq!(strip_ansi("a\u{1b}]8;;u"), "a");
+        assert_eq!(strip_ansi("a\u{1b}]8;;u\u{1b}[0mb"), "ab");
+        // Text without an escape is borrowed, not copied.
+        assert!(matches!(strip_ansi("plain"), Cow::Borrowed("plain")));
+    }
 
     #[test]
     fn test_stderr_snippet_redacts_credentials() {
