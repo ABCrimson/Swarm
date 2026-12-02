@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Runs an install command that can stall on a package mirror under a bounded
 # retry, so a stalled attempt costs minutes instead of the job's timeout.
-# Two callers: the e2e job's Playwright browser install (Playwright runs
+# Three callers: the e2e job's Playwright browser install (Playwright runs
 # `sh -c "apt-get update && apt-get install ..."` itself, with no sudo as root in
-# the job container and `sudo -- sh -c ...` outside one) and the container
-# bootstrap action (.github/actions/ubuntu-container).
+# the job container and `sudo -- sh -c ...` outside one), the container
+# bootstrap action (.github/actions/ubuntu-container), and the release's Linux
+# leg, which swaps uutils for GNU coreutils (release.yml).
 #
 # Why not `timeout` and a process-group kill: `pnpm exec` starts its child in a
 # new process group, so a kill of the group `timeout` leads reaches only

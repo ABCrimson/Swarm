@@ -28,10 +28,11 @@ jobs:
   frontend:
     name: Frontend
     runs-on: ubuntu-26.04
-    # Every Linux job runs in Ubuntu 26.10, the newest release: GitHub's hosted
-    # images stop at 26.04, so `runs-on` stays the 26.04 VM and the job runs in
-    # this image (the multi-arch index digest of ubuntu:26.10). The anchor is
-    # the one place the digest is written; the later jobs alias it. `--init`
+    # Every Linux job but CI OK (ubuntu-slim, see there) runs in Ubuntu 26.10,
+    # the newest release: GitHub's hosted images stop at 26.04, so `runs-on`
+    # stays the 26.04 VM and the job runs in this image (the multi-arch index
+    # digest of ubuntu:26.10). The anchor is the one place the digest is
+    # written; the other container jobs alias it. `--init`
     # makes PID 1 an init that reaps orphans, as on a VM.
     container: &ubuntu
       image: ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
@@ -388,9 +389,10 @@ jobs:
       - name: Test the updater-manifest verifier
         run: bash .github/scripts/verify-updater-manifest.test.sh
 
-      # The e2e job's browser install and the container bootstrap trust this
-      # script to end a stalled attempt, including processes in another
-      # session, and to clear the locks it left behind; stand-in commands and
+      # The e2e job's browser install, the container bootstrap and the
+      # release's GNU coreutils swap trust this script to end a stalled
+      # attempt, including processes in another session, to clean up after a
+      # signal, and to clear the locks it left behind; stand-in commands and
       # stub sudo and dpkg commands prove it.
       - name: Test the install retry
         run: bash .github/scripts/install-with-retry.test.sh
