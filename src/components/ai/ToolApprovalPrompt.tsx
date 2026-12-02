@@ -56,21 +56,41 @@ const ARMING_DELAY_MS = 500;
  * or a timer that never comes (a hidden document runs no frames) arms
  * nothing, and an unmount cancels both. A hidden `<Activity>` (PageHost's
  * pages, Tabs' panels) runs the cleanup too, which disarms the call, so it is
- * unarmed again for `ARMING_DELAY_MS` each time its page is shown.
+ * unarmed again for `ARMING_DELAY_MS` each time its page is shown. The same
+ * restart runs when the window regains focus or the document becomes
+ * visible: the click that brings an unfocused window forward lands on
+ * whatever is under the pointer, so browser permission prompts restart their
+ * delay on focus too. Focus moving inside the page is not a window focus
+ * event, and a document going hidden leaves the call as it is.
  */
 function useArmed(): boolean {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
+    let frame: number | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        timer = setTimeout(() => setArmed(true), ARMING_DELAY_MS);
-      });
-    });
-    return () => {
-      cancelAnimationFrame(frame);
+    const disarm = (): void => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
       clearTimeout(timer);
       setArmed(false);
+    };
+    const restart = (): void => {
+      disarm();
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          timer = setTimeout(() => setArmed(true), ARMING_DELAY_MS);
+        });
+      });
+    };
+    const onVisibility = (): void => {
+      if (document.visibilityState === "visible") restart();
+    };
+    restart();
+    window.addEventListener("focus", restart);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", restart);
+      document.removeEventListener("visibilitychange", onVisibility);
+      disarm();
     };
   }, []);
   return armed;
@@ -265,8 +285,8 @@ function ApprovalRow({
  * from model strings). A long value is cut with a count of what is hidden;
  * commands and file paths never are. Only the arguments scroll: the
  * heading, the reason line and the buttons never shrink. Every shown call
- * is unarmed for its first `ARMING_DELAY_MS` on screen (see `useArmed`): all
- * three buttons are disabled, so a double click or a key repeat cannot
+ * is unarmed for its first `ARMING_DELAY_MS` on screen, and again after the
+ * window comes back (see `useArmed`): all three buttons are disabled, so a double click or a key repeat cannot
  * answer the next call as it takes the previous one's place, and a pointer
  * press that began then answers nothing when it ends. Once armed, Allow
  * Once and Allow For Session stay off until each cut value has been

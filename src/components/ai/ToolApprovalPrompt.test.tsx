@@ -1038,6 +1038,76 @@ describe("ToolApprovalPrompt arming", () => {
     expect(await result).toMatchObject({ success: false });
   });
 
+  /** Sets what `document.visibilityState` reads and tells the page, as the engine does. */
+  function setVisibility(state: DocumentVisibilityState): void {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  for (const [label, comeBack] of [
+    [
+      "the window regains focus",
+      () => {
+        window.dispatchEvent(new FocusEvent("blur"));
+        window.dispatchEvent(new FocusEvent("focus"));
+      },
+    ],
+    [
+      "the document becomes visible",
+      () => {
+        setVisibility("hidden");
+        setVisibility("visible");
+      },
+    ],
+  ] as const) {
+    it(`disarms an armed call when ${label}, and arms it again two frames and 500 ms later`, async () => {
+      render(<ToolApprovalPrompt workerId={W} />);
+      const [result] = await show("/home/u/a.txt");
+      paint();
+      act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+      for (const name of BUTTONS) expect(screen.getByRole("button", { name })).toBeEnabled();
+      // Focus moving inside the page is not the window coming back.
+      act(() => screen.getByRole("group", { name: "read_file Arguments" }).focus());
+      for (const name of BUTTONS) expect(screen.getByRole("button", { name })).toBeEnabled();
+
+      act(comeBack);
+
+      tryEveryButton();
+      paint();
+      tryEveryButton();
+      act(() => vi.advanceTimersByTime(ARMING_DELAY_MS - 1));
+      tryEveryButton();
+      act(() => vi.advanceTimersByTime(1));
+      for (const name of BUTTONS) expect(screen.getByRole("button", { name })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+      expect(await result).toMatchObject({ success: false });
+    });
+  }
+
+  it("keeps an armed call armed while the document is hidden", async () => {
+    render(<ToolApprovalPrompt workerId={W} />);
+    await show("/home/u/a.txt");
+    paint();
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+
+    act(() => setVisibility("hidden"));
+
+    for (const name of BUTTONS) expect(screen.getByRole("button", { name })).toBeEnabled();
+  });
+
+  it("stops listening for the window's return when the prompt unmounts", async () => {
+    const { unmount } = render(<ToolApprovalPrompt workerId={W} />);
+    await show("/home/u/a.txt");
+    paint();
+    act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+    unmount();
+
+    window.dispatchEvent(new FocusEvent("focus"));
+    setVisibility("visible");
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("drops a pointer click whose press began before the call was armed, and takes the next press or a key", async () => {
     render(<ToolApprovalPrompt workerId={W} />);
     const [first, second] = await show("/home/u/a.txt", "/home/u/b.txt");

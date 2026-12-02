@@ -588,6 +588,33 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     await expect.element(allowOnce, { timeout: 2000 }).toBeEnabled();
   });
 
+  for (const [label, comeBack] of [
+    ["a window focus event", () => window.dispatchEvent(new FocusEvent("focus"))],
+    ["a visibilitychange to visible", () => document.dispatchEvent(new Event("visibilitychange"))],
+  ] as const) {
+    it(`disarms an armed call on ${label}, answers nothing meanwhile, and arms it again no sooner than 500 ms after`, async () => {
+      mount(330);
+      void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+      await prompt("read_file");
+      await expect.element(allowOnce).toBeEnabled();
+      expect(document.visibilityState).toBe("visible");
+
+      const restarted = performance.now();
+      comeBack();
+      await expect.element(deny).toBeDisabled();
+      await expect.element(allowOnce).toBeDisabled();
+      await expect.element(allowSession).toBeDisabled();
+      await userEvent.click(deny, { force: true });
+      expect(getPendingToolApprovals()).toHaveLength(1);
+
+      await expect.element(deny, { timeout: 2000 }).toBeEnabled();
+      expect(performance.now() - restarted).toBeGreaterThanOrEqual(500);
+      await expect.element(allowOnce).toBeEnabled();
+      await userEvent.click(allowOnce);
+      expect(getPendingToolApprovals()).toHaveLength(0);
+    });
+  }
+
   it("scrolls Show All into its scroller when Tab reaches it", async () => {
     mount(240);
 
