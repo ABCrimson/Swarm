@@ -206,7 +206,7 @@ fn literal_pathspecs<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<u8> {
 
 // ── Guards and branch resolution ─────────────────────────────────────
 
-/// [`preflight`]'s blockers for a path that is not a worktree's toplevel
+/// [`preflight()`]'s blockers for a path that is not a worktree's toplevel
 /// and for the primary checkout. The guard's refusals lead with their
 /// own sentences.
 const NOT_A_WORKTREE: &str = "Refusing To Ship — This Path Is Not A Valid, Isolated Worktree.";
@@ -321,7 +321,7 @@ fn push_urls(worktree: &Path, remote_name: &str) -> Result<Vec<String>, AppError
         .collect())
 }
 
-/// [`preflight`]'s blocker for an `origin` that pushes to more than one
+/// [`preflight()`]'s blocker for an `origin` that pushes to more than one
 /// URL: no single host can show where the push goes. A push or compare
 /// refusal for the same state leads with its own sentence.
 fn many_push_urls(count: usize) -> String {
