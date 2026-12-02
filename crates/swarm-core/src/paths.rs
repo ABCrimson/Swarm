@@ -1,7 +1,12 @@
 //! Filesystem paths shared by every shell that embeds `swarm-core`.
 //!
-//! A single identifier-scoped data directory anchors the event log,
-//! the config file, and `sessions.json` ([`crate::session::persist`]).
+//! A single identifier-scoped data directory anchors every persisted
+//! file: the event log, the config and secrets files, `sessions.json`
+//! ([`crate::session::persist`]), the lock pair
+//! ([`crate::lock::SingleInstanceLock`]), `swarmd`'s token, the Codex
+//! workers' `codex-home/` and the webview's `tauri-plugin-store` files
+//! (`swarm-settings.json`, `swarm-snapshots.json`,
+//! `swarm-templates.json`).
 //! `swarm-core` never resolves this directory itself — that is
 //! inherently platform/shell-specific (e.g. Tauri's
 //! `app.path().app_data_dir()`) — the shell constructs [`Paths`] once at
@@ -19,9 +24,10 @@ use crate::error::AppError;
 /// Resolved data directory for this run.
 #[derive(Debug, Clone)]
 pub struct Paths {
-    /// Root directory for all persisted swarm-core state (event log,
-    /// config file, session store). Must already exist — the shell is
-    /// responsible for creating it before constructing `Paths`.
+    /// Root directory for all persisted swarm-core state. The shell
+    /// creates it before constructing `Paths` (`swarmd` owner-only, `0700`
+    /// on Unix); [`crate::lock::SingleInstanceLock::acquire`] also creates
+    /// a missing one, with default permissions, only as a fallback.
     pub data_dir: PathBuf,
 }
 
