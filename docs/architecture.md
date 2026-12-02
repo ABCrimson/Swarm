@@ -591,7 +591,7 @@ and [api.md](api.md#wire-protocol-swarmd)):
 
 - **Transport:** one authenticated WebSocket at `/ws` (default bind `127.0.0.1:8787`). Frames: `hello`
   (`lastSeq`, token), `ready`, bare `event` (a `DomainEvent`, no `frame` key), `replayEnd`, `rpc`,
-  `rpcResult`. `--serve-ui <dir>` serves a `pnpm build:web` bundle from disk with a strict CSP; it is not
+  `rpcResult`. `--serve-ui <dir>` serves a `pnpm build:web` bundle from disk, compressed (zstd or gzip), with a strict CSP; it is not
   embedded in the binary.
 - **Auth and exposure** ([ADR-0022](adr/0022-swarmd-authentication-and-exposure.md)): a 64-hex-character
   token in `<data dir>/daemon-token`; non-loopback `--bind` refused until an earlier loopback run minted
