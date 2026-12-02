@@ -107,13 +107,13 @@ test.describe("Long transcripts", () => {
     // Off-screen: in the DOM and the accessibility tree, but not rendered.
     await expect(first).toBeAttached();
     await expect(first).not.toBeInViewport();
-    expect(await isRendered(first)).toBe(false);
+    await expect.poll(() => isRendered(first)).toBe(false);
     expect(await log.ariaSnapshot()).toContain(`Row 1 of ${ROWS}.`);
 
     // Find-in-page reaches the skipped row and scrolls it into view.
     expect(await findInPage(page, `Row 1 of ${ROWS}.`)).toBe(true);
     await expect(first).toBeInViewport();
-    expect(await isRendered(first)).toBe(true);
+    await expect.poll(() => isRendered(first)).toBe(true);
   });
 
   test("a pending approval scrolled out of view by 200 rows is reachable from the keyboard and answerable", async ({
@@ -139,13 +139,13 @@ test.describe("Long transcripts", () => {
     const approval = log.getByRole("group", { name: "Permission Request: Bash" });
     await expect(approval).not.toBeInViewport();
     const allow = approval.getByRole("button", { name: "Allow" });
-    expect(await isRendered(allow)).toBe(false);
+    await expect.poll(() => isRendered(allow)).toBe(false);
     // Tab from the transcript reaches the oldest row's first control, and
     // focusing it renders the skipped row and scrolls it into view.
     await log.focus();
     await page.keyboard.press("Tab");
     await expect(allow).toBeFocused();
-    expect(await isRendered(allow)).toBe(true);
+    await expect.poll(() => isRendered(allow)).toBe(true);
     await expect(approval).toBeInViewport();
     await expect(approval).toBeVisible();
     await page.keyboard.press("Enter");
@@ -179,7 +179,7 @@ test.describe("Long transcripts", () => {
 
     const first = log.getByText(sends[0] ?? "", { exact: true });
     await expect(first).not.toBeInViewport();
-    expect(await isRendered(first)).toBe(false);
+    await expect.poll(() => isRendered(first)).toBe(false);
     expect(await log.ariaSnapshot()).toContain(sends[0]);
     expect(await findInPage(page, sends[0] ?? "")).toBe(true);
     await expect(first).toBeInViewport();
