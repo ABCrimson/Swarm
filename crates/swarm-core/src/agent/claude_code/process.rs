@@ -286,8 +286,7 @@ impl Process {
 /// [`Process::start`] and the handshake/probe paths through
 /// [`Process::finish`] do not, since no tool call has run yet. The lease
 /// is released once the child has been reaped, even if this future is
-/// dropped first. A reap whose task panics (or never runs, at runtime
-/// shutdown) is logged and yields no status.
+/// dropped first. A reap whose task panics is logged and yields no status.
 pub(super) async fn reap(leased: LeasedChild) -> Option<ExitStatus> {
     let LeasedChild { mut child, lease } = leased;
     tokio::task::spawn_blocking(move || {

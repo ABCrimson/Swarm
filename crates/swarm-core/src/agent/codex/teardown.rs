@@ -168,8 +168,7 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
                     .await;
                     step_output(shared.worker_id, "reap the child", reaped).flatten()
                 }
-                // The stop panicked, or never ran because the runtime is
-                // shutting down: the child was dropped with its task,
+                // The stop panicked: its child was dropped with the task,
                 // unreaped.
                 None => {
                     drop(home_lease);
@@ -227,8 +226,8 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
 }
 
 /// The output of teardown `step`'s blocking task, or `None` after logging
-/// why there is none: the step panicked, or the runtime shut down before
-/// it ran. Either way the teardown goes on.
+/// that the step panicked; the teardown goes on. At runtime shutdown the
+/// task awaiting the step is dropped too, so nothing is logged.
 fn step_output<T>(worker_id: Uuid, step: &'static str, joined: Result<T, JoinError>) -> Option<T> {
     joined
         .inspect_err(|error| {
