@@ -64,6 +64,11 @@ interface ContextMenuState {
   readonly workerId: string;
   /** A button was still down when the menu was requested (see GraphContextMenu). */
   readonly openOnRelease: boolean;
+  /**
+   * Counts the right-clicks since the menu was last unmounted, so each one
+   * mounts a fresh menu (its key), even at the same point of the same node.
+   */
+  readonly request: number;
 }
 
 /**
@@ -337,12 +342,14 @@ function WorkerGraphInner({
 
   const handleNodeContextMenu: NodeMouseHandler<WorkerFlowNode> = (event, node) => {
     event.preventDefault();
-    setContextMenu({
-      x: event.clientX,
-      y: event.clientY,
+    const { clientX: x, clientY: y, buttons } = event;
+    setContextMenu((current) => ({
+      x,
+      y,
       workerId: node.id,
-      openOnRelease: event.buttons !== 0,
-    });
+      openOnRelease: buttons !== 0,
+      request: (current?.request ?? 0) + 1,
+    }));
   };
 
   // Keyboard activation for the focusable node and edge wrappers xyflow
@@ -544,9 +551,11 @@ function WorkerGraphInner({
 
       {contextMenu && (
         <GraphContextMenu
-          // A new right-click mounts a fresh menu; the closed one's late
-          // `onClose` then no longer matches and is ignored.
-          key={`${contextMenu.workerId}:${contextMenu.x}:${contextMenu.y}`}
+          // Every right-click mounts a fresh menu, which takes focus as it
+          // opens; the replaced one's late `onClose` then no longer matches
+          // and is ignored. A gesture cancelled before its release calls
+          // `onClose` too, so an unopened menu is not left mounted.
+          key={contextMenu.request}
           x={contextMenu.x}
           y={contextMenu.y}
           workerId={contextMenu.workerId}

@@ -75,6 +75,34 @@ describe("GraphContextMenu", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  // A right-press whose release the page never sees (a touch pan the engine
+  // took over, a release outside the window) never opens the menu; onClose
+  // still runs, so the caller can unmount the menu it mounted for it.
+  for (const ending of ["pointercancel", "blur"] as const) {
+    it(`calls onClose without opening when a ${ending} ends the gesture before the release`, async () => {
+      const onClose = vi.fn();
+      render(
+        <GraphContextMenu
+          x={10}
+          y={20}
+          workerId="w-a"
+          openOnRelease
+          onInspect={vi.fn()}
+          onClose={onClose}
+        />,
+      );
+
+      act(() => {
+        window.dispatchEvent(new Event(ending));
+        window.dispatchEvent(new Event("pointerup"));
+      });
+      await tick();
+
+      expect(onClose).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    });
+  }
+
   it("offers the actions the worker's state allows", () => {
     renderMenu();
 
