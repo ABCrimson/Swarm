@@ -1214,7 +1214,7 @@ Not every `agent_permission_request` is a question. One with `suggestedDecision:
 
 **Returns:** `void`
 
-**Errors:** an invalid UUID, no attached agent session for `workerId`, or ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress. An unknown, already-answered, expired or report-only `requestId` is a benign no-op, so a double click or a late answer cannot fail.
+**Errors:** an invalid UUID; no attached agent session for `workerId`; ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress; or `IPC Error: ...` when the answer cannot be written to the provider's stdin (the write fails or times out, or stdin is already closed). The ask is consumed either way, so a retry of the same `requestId` is a no-op, as is an unknown, already-answered, expired or report-only `requestId`: a double click or a late answer cannot fail.
 
 **Example:**
 
