@@ -6,11 +6,17 @@ import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { Badge, stateLabels } from "#components/ui/Badge";
+import { CodeText } from "#components/ui/CodeText";
 import { Pill } from "#components/ui/Pill";
 import { useWorker } from "#hooks/useWorker";
 import { stripAnsi } from "#lib/ansi";
 import { walkCausalityChain } from "#lib/causality-walk";
-import { escapeForDisplay, escapeInvisibleInCode, escapePathForDisplay } from "#lib/display-escape";
+import {
+  escapeForDisplay,
+  escapePathForDisplay,
+  type SpelledText,
+  spellInvisibleInCode,
+} from "#lib/display-escape";
 import type { DomainEvent } from "#lib/event-bus";
 import { errorMessage } from "#lib/is-error";
 import {
@@ -40,17 +46,19 @@ const UPTIME_TICK_MS = 15_000;
  * The output preview: the end of the worker's output with its terminal
  * escape sequences stripped, at most `OUTPUT_PREVIEW_CHARS` code units of it
  * and never starting on the second half of a surrogate pair, then passed
- * through `escapeInvisibleInCode`. Worker output is untrusted, so a bidi
+ * through `spellInvisibleInCode`. Worker output is untrusted, so a bidi
  * control, zero-width or other invisible character shows as a visible escape
  * instead of reordering or hiding the text, while newlines and tabs keep its
- * lines. The cut comes before the escaping, so no escape is ever split.
+ * lines; `CodeText` marks each escape, so it never reads the same as an agent
+ * that printed the backslash sequence itself. The cut comes before the
+ * escaping, so no escape is ever split.
  */
-function outputPreview(output: string): string {
+function outputPreview(output: string): SpelledText {
   const text = stripAnsi(output);
   const cut = Math.max(0, text.length - OUTPUT_PREVIEW_CHARS);
   const first = text.charCodeAt(cut);
   const start = cut > 0 && first >= 0xdc00 && first <= 0xdfff ? cut + 1 : cut;
-  return escapeInvisibleInCode(text.slice(start));
+  return spellInvisibleInCode(text.slice(start));
 }
 
 /** State per live worker id, compared shallowly (a PTY output chunk changes none). */
@@ -228,7 +236,7 @@ export function WorkerDetail({ worker }: WorkerDetailProps): React.ReactElement 
     Temporal.Instant.from(worker.startedAt),
     Temporal.Instant.fromEpochMilliseconds(now),
   );
-  const preview = worker.output ? outputPreview(worker.output) : "";
+  const preview = worker.output ? outputPreview(worker.output) : null;
 
   const handleOpenWorktree = async (): Promise<void> => {
     try {
@@ -393,7 +401,7 @@ export function WorkerDetail({ worker }: WorkerDetailProps): React.ReactElement 
           </div>
         )}
 
-        {preview && (
+        {preview !== null && preview.text !== "" && (
           <section aria-label="Output">
             <span
               aria-hidden="true"
@@ -406,7 +414,7 @@ export function WorkerDetail({ worker }: WorkerDetailProps): React.ReactElement 
               tabIndex={0}
               className="scroll-area m-0 max-h-[200px] overflow-y-auto rounded-md border border-surface-2 bg-void p-3 font-mono text-[0.6875rem] break-all whitespace-pre-wrap text-[color:oklch(0.72_0.04_220)]"
             >
-              {preview}
+              <CodeText text={preview} />
             </pre>
           </section>
         )}
