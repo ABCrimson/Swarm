@@ -471,6 +471,19 @@ describe("ShipPreview — preview details and editing", () => {
     await user.type(screen.getByLabelText("What Changed / Why (AI-Generated, Editable)"), "y");
     expect(props.onAiProseChange).toHaveBeenLastCalledWith("y");
   });
+
+  it("marks every scroller as a house scroller with scroll-area", () => {
+    renderPreview();
+
+    for (const scroller of [
+      screen.getByRole("list", { name: "Changed Files" }),
+      screen.getByLabelText("Commit Message"),
+      screen.getByLabelText("What Changed / Why (AI-Generated, Editable)"),
+      screen.getByRole("region", { name: "Causal Record Tool Calls" }),
+    ]) {
+      expect(scroller).toHaveClass("scroll-area");
+    }
+  });
 });
 
 describe("ShipPreview — agent-controlled names", () => {
