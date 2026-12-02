@@ -31,6 +31,12 @@ describe("FileViewer", () => {
     expect(code?.textContent).toBe("one\ntwo\nthree");
   });
 
+  it("draws the contents' focus ring inside its edge, which the clipping pane would cut", async () => {
+    await renderPreview("/proj/a.txt", { kind: "text", text: "x" });
+
+    expect(screen.getByRole("region", { name: /^Contents Of / })).toHaveClass("-outline-offset-2");
+  });
+
   it("keeps a Windows path single-backslashed in the tooltip, doubling only where an escape could be mistaken", async () => {
     await renderPreview(String.raw`C:\new\Docs\a.txt`, { kind: "text", text: "x" });
 
