@@ -3,11 +3,11 @@
  * definitions, and the runtime that executes a model's `tool_use`
  * calls — plus the merge with the user's custom tools (`#lib/custom-tools`).
  *
- * Tool input is untrusted model output. The chat streams tool input
- * eagerly (`eager_input_streaming`), so the API does not validate it
- * either: every call is checked against its schema here, before any
- * side effect, and a mismatch comes back to the model as an error
- * `tool_result` it can correct.
+ * Tool input is untrusted model output, and the chat request does not set
+ * `strict`, so the API does not guarantee it matches the schema: every
+ * call is checked against its schema here, before any side effect, and a
+ * mismatch comes back to the model as an error `tool_result` it can
+ * correct.
  *
  * The five tools that act on the user's machine (`run_command`,
  * `spawn_worker`, `kill_worker`, `write_file`, `read_file`) also need the

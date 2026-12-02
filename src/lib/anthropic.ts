@@ -109,14 +109,14 @@ export interface StreamParams {
   readonly cache?: boolean;
 }
 
-/** Streaming progress of one `tool_use` block. */
+/**
+ * A `tool_use` block the model has begun. Its input arrives whole, in the
+ * final message ({@link toolUseBlocks}), once the API has buffered it.
+ */
 interface ToolUseDelta {
   /** The API's `tool_use` block id — echoed back as `tool_use_id` in the `tool_result`. */
   readonly id: string;
   readonly toolName: string;
-  /** The raw input JSON accumulated so far (partial until `complete`). */
-  readonly partialInput: string;
-  readonly complete: boolean;
 }
 
 /**
@@ -369,13 +369,10 @@ function buildRequest(params: StreamParams, withFallbacks: boolean): BetaMessage
     max_tokens: Math.min(params.maxTokens, model?.maxOutputTokens ?? params.maxTokens),
     messages: [...params.messages],
     ...(params.system ? { system: params.system } : {}),
-    // Every tool streams its input as it is generated (the API otherwise
-    // buffers each parameter). The input is then no longer validated
-    // server-side, which is why the tool runtime validates every input
-    // against its schema before running it.
-    ...(params.tools?.length
-      ? { tools: params.tools.map((tool) => ({ ...tool, eager_input_streaming: true })) }
-      : {}),
+    // The request does not set `strict`, so the API does not guarantee that
+    // a tool input matches its schema: the tool runtime validates every
+    // input before running it.
+    ...(params.tools?.length ? { tools: [...params.tools] } : {}),
     // Summarized thinking streams readable reasoning — and, on Fable 5.2,
     // Mythos 5.2, Opus 5.5 and Sonnet 5.5, the progress notes written between tool calls —
     // instead of a silent pause (the default display is "omitted").
@@ -494,7 +491,7 @@ export function withoutThinking(
  * Streams one Messages API request.
  *
  * Yields {@link StreamDelta}s as the model writes (summarized thinking,
- * text, `tool_use` input as it streams, and a `fallback` marker when a
+ * text, the start of each `tool_use` block, and a `fallback` marker when a
  * declined request continues on another model), then **returns** the
  * SDK's `finalMessage()` — iterate with `for await` when only the deltas
  * matter, or drive the generator manually to receive the final message.
@@ -523,8 +520,9 @@ export async function* streamMessage(
 
   while (message === undefined) {
     let yielded = false;
-    let stream: { abort(): void } | undefined;
-    const toolBlocks = new Map<number, { id: string; name: string; json: string }>();
+    // `currentMessage` is the SDK's snapshot of the response so far. It
+    // survives an abort or a failure and carries the usage reported up to then.
+    let stream: { abort(): void; readonly currentMessage: ChatResponse | undefined } | undefined;
     try {
       signal?.throwIfAborted();
       const client = await getClient();
@@ -537,12 +535,11 @@ export async function* streamMessage(
           case "content_block_start": {
             const block = event.content_block;
             if (block.type === "tool_use") {
-              toolBlocks.set(event.index, { id: block.id, name: block.name, json: "" });
               yielded = true;
               yield {
                 type: "tool_use",
                 content: "",
-                toolUse: { id: block.id, toolName: block.name, partialInput: "", complete: false },
+                toolUse: { id: block.id, toolName: block.name },
               };
             } else if (block.type === "fallback") {
               yielded = true;
@@ -558,41 +555,9 @@ export async function* streamMessage(
             } else if (delta.type === "thinking_delta" && delta.thinking) {
               yielded = true;
               yield { type: "thinking", content: "", thinking: delta.thinking };
-            } else if (delta.type === "input_json_delta") {
-              const block = toolBlocks.get(event.index);
-              if (block) {
-                block.json += delta.partial_json;
-                yield {
-                  type: "tool_use",
-                  content: "",
-                  toolUse: {
-                    id: block.id,
-                    toolName: block.name,
-                    partialInput: block.json,
-                    complete: false,
-                  },
-                };
-              }
             }
-            // signature_delta / citations_delta and the rest are
-            // accumulated by the SDK into finalMessage().
-            break;
-          }
-          case "content_block_stop": {
-            const block = toolBlocks.get(event.index);
-            if (block) {
-              toolBlocks.delete(event.index);
-              yield {
-                type: "tool_use",
-                content: "",
-                toolUse: {
-                  id: block.id,
-                  toolName: block.name,
-                  partialInput: block.json,
-                  complete: true,
-                },
-              };
-            }
+            // input_json_delta, signature_delta, citations_delta and the
+            // rest are accumulated by the SDK into finalMessage().
             break;
           }
           default:
@@ -613,9 +578,18 @@ export async function* streamMessage(
       }
       throw toAiRequestError(err);
     } finally {
-      // A consumer that stops iterating early (`break`/`return`) closes
-      // this generator mid-stream: abort the HTTP stream with it.
-      if (message === undefined) stream?.abort();
+      // The request ended without a final message: the consumer stopped
+      // iterating (`break`/`return`), the signal aborted, or the stream
+      // failed. Abort the HTTP stream and record the usage the snapshot
+      // holds: message_start's input and cache tokens, and the output count
+      // of the last message_delta, which usually arrives only at the end,
+      // so a mid-stream abort undercounts the output. A request that failed
+      // before `message_start` has no snapshot and records nothing.
+      if (message === undefined) {
+        stream?.abort();
+        const partial = stream?.currentMessage;
+        if (partial) recordUsage(params.model, partial);
+      }
     }
   }
 

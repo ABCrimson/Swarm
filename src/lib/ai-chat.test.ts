@@ -196,17 +196,7 @@ describe("ai-chat engine", () => {
         {
           type: "tool_use",
           content: "",
-          toolUse: { id: "tu_1", toolName: "spawn_worker", partialInput: "", complete: false },
-        },
-        {
-          type: "tool_use",
-          content: "",
-          toolUse: {
-            id: "tu_1",
-            toolName: "spawn_worker",
-            partialInput: '{"name":"a"}',
-            complete: true,
-          },
+          toolUse: { id: "tu_1", toolName: "spawn_worker" },
         },
       ],
       result: response(round1, "tool_use"),
@@ -257,6 +247,39 @@ describe("ai-chat engine", () => {
     expect(requests[1]?.messages.at(-1)).toEqual({
       role: "assistant",
       content: [text("Part one.")],
+    });
+  });
+
+  it("tells the user when the oldest exchanges no longer fit the model's context", async () => {
+    rounds.push({ result: response([text("One")], "end_turn") });
+    rounds.push({ result: response([text("Two")], "end_turn") });
+
+    // ~3 characters per token: each message alone is ~667k of the 1M window.
+    sendChatMessage(W, "a".repeat(2_000_000));
+    await settle();
+    expect(thread().messages.at(-1)?.notice).toBeUndefined();
+    sendChatMessage(W, "b".repeat(2_000_000));
+    await settle();
+
+    expect(requests[1]?.messages).toHaveLength(1);
+    expect(thread().messages.at(-1)?.notice).toEqual({
+      tone: "warning",
+      text: "1 Earlier Exchange Left Out Of The Model's Context",
+    });
+  });
+
+  it("appends the left-out exchanges to another notice", async () => {
+    rounds.push({ result: response([text("One")], "end_turn") });
+    rounds.push({ result: response([text("Two")], "max_tokens") });
+
+    sendChatMessage(W, "a".repeat(2_000_000));
+    await settle();
+    sendChatMessage(W, "b".repeat(2_000_000));
+    await settle();
+
+    expect(thread().messages.at(-1)?.notice).toEqual({
+      tone: "warning",
+      text: "Reply Cut Off At The Output Token Limit — 1 Earlier Exchange Left Out Of Context",
     });
   });
 
