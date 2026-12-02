@@ -1011,7 +1011,7 @@ Two kinds of AI conversation exist side by side:
 - **Provider agents** (Claude Code and Codex): the backend spawns the provider's CLI (`claude -p --input-format stream-json`, `codex app-server`) next to a PTY worker, drives it over piped stdio and normalizes its protocol into the `agent_*` events. `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond` and `set_agent_concurrency` serve these. Adapters are chosen by provider id in one place (`with_adapter!` in `commands/agent.rs`); every command after `agent_spawn` reaches the live session through the `AgentSessionRegistry`, keyed by worker id.
 - **The webview chat** (`src/lib/anthropic.ts`): `@anthropic-ai/sdk` streams directly from the webview to the Anthropic API, and its machine-acting tools call the commands in this document. The backend only learns of a turn through `agent_turn_started`.
 
-Provider ids on the wire are `snake_case`: `claude_code` and `codex` have adapters; `opencode`, `gemini` and `webview_anthropic` are reserved names that parse but have none (`Provider Not Supported By The Backend: <name>.`); any other string fails argument parsing.
+Provider ids on the wire are `snake_case`: `claude_code` and `codex` have adapters; `open_code`, `gemini` and `webview_anthropic` are reserved names that parse but have none (`Provider Not Supported By The Backend: <name>.`); any other string fails argument parsing.
 
 ### `agent_turn_started`
 
@@ -1833,5 +1833,5 @@ Implemented and tested in Rust, but with no frontend caller in the shipped app (
 |-------|--------|
 | [`bus_send`](#bus_send), [`bus_list_channels`](#bus_list_channels) | Fully routed (`bus_message` reaches every client), but no UI surface invokes either. |
 | [`get_session`](#get_session), [`agent_shutdown`](#agent_shutdown) | Registry commands with no frontend caller: the app lists sessions with `list_sessions`, and `kill_worker` shuts a session's agent down. |
-| Provider ids `opencode`, `gemini`, `webview_anthropic` | Reserved wire names with no Rust adapter: `agent_spawn` and `agent_probe` refuse them. The webview chat path (`webview_anthropic`) lives in TypeScript and cannot implement the session trait. |
+| Provider ids `open_code`, `gemini`, `webview_anthropic` | Reserved wire names with no Rust adapter: `agent_spawn` and `agent_probe` refuse them with `Provider Not Supported By The Backend: <id>.` The webview chat path (`webview_anthropic`) lives in TypeScript and cannot implement the session trait. |
 | `WorkerState` `idle`, `worker_input` `source: "automation"` | Wire values the backend accepts but nothing produces today. |
