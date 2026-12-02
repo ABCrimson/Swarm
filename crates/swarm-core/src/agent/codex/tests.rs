@@ -1103,20 +1103,29 @@ async fn shutdown_ends_a_hung_app_server_beneath_its_npm_shim() {
         crate::test_support::is_running(node),
         "the app-server runs beneath its shim"
     );
+    let shim = u32::try_from(started["ppid"].as_u64().expect("the fake records its ppid"))
+        .expect("a pid fits u32");
+    let since = super::process::TREE_KILLS.lock().len();
 
     session.shutdown().await.expect("shutdown");
+    assert!(
+        !tree_killed(shim, since),
+        "the reap after a completed stop killed the shim's tree"
+    );
     crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
-    assert_eq!(reaped_with_tree_kill(h.worker_id), Some(false));
 }
 
-/// Whether the teardown of `worker_id` reaped its child with a tree kill,
-/// or `None` if it reaped none.
-fn reaped_with_tree_kill(worker_id: Uuid) -> Option<bool> {
-    super::teardown::REAPED_WITH_TREE_KILL
+/// Whether a reap issued a tree kill for `pid` after
+/// [`super::process::TREE_KILLS`] held `since` entries. Tests run in
+/// parallel and a pid is reused once its process is reaped, so an earlier
+/// entry for the same pid may be another test's child: take `since` while
+/// `pid` runs.
+fn tree_killed(pid: u32, since: usize) -> bool {
+    super::process::TREE_KILLS
         .lock()
         .iter()
-        .find(|(id, _)| *id == worker_id)
-        .map(|&(_, tree)| tree)
+        .skip(since)
+        .any(|&killed| killed == pid)
 }
 
 /// A teardown whose stop panics goes on: the panic is logged with its step
@@ -1215,16 +1224,20 @@ async fn a_teardown_whose_stop_panics_ends_the_app_server_beneath_its_npm_shim()
         "the app-server runs beneath its shim"
     );
     *super::teardown::PANIC_STOP_FOR.lock() = Some(h.worker_id);
+    let since = super::process::TREE_KILLS.lock().len();
 
     let exit = session.shutdown().await.expect("shutdown");
 
+    assert!(
+        tree_killed(shim, since),
+        "the reap after a stop that panicked did not kill the shim's tree"
+    );
     assert!(
         exit.exit_code.is_some() || exit.signal.is_some(),
         "the shim was not reaped: {exit:?}"
     );
     crate::test_support::assert_gone(shim, "the shim whose stop panicked").await;
     crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
-    assert_eq!(reaped_with_tree_kill(h.worker_id), Some(true));
 }
 
 /// The reap after a stop that ran to its end kills only the child: the

@@ -1013,31 +1013,32 @@ fn grandchild_pids(harness: &Harness) -> (u32, u32) {
 #[tokio::test]
 async fn shutdown_mid_turn_ends_the_clis_grandchild() {
     let harness = Harness::new();
-    let spec = harness.spec();
-    let worker_id = spec.worker_id;
-    let session = harness
-        .try_spawn("grandchild_mid_turn.mjs", spec)
-        .await
-        .expect("spawn against the fake claude cli");
+    let session = harness.spawn("grandchild_mid_turn.mjs").await;
     send(session.as_ref(), "run a long command").await;
     harness.recorder.wait_for("agent_turn_delta", 1).await;
     let (cli, grandchild) = grandchild_pids(&harness);
     assert!(crate::test_support::is_running(grandchild));
+    let since = process::TREE_KILLS.lock().len();
 
     session.shutdown().await.expect("shutdown");
+    assert!(
+        !tree_killed(cli, since),
+        "the reap after a completed stop killed the CLI's tree"
+    );
     crate::test_support::assert_gone(cli, "the CLI").await;
     crate::test_support::assert_gone(grandchild, "the CLI's grandchild").await;
-    assert_eq!(reaped_with_tree_kill(worker_id), Some(false));
 }
 
-/// Whether the teardown of `worker_id` reaped its child with a tree kill,
-/// or `None` if it reaped none.
-fn reaped_with_tree_kill(worker_id: Uuid) -> Option<bool> {
-    super::teardown::REAPED_WITH_TREE_KILL
+/// Whether a reap issued a tree kill for `pid` after
+/// [`process::TREE_KILLS`] held `since` entries. Tests run in parallel and
+/// a pid is reused once its process is reaped, so an earlier entry for the
+/// same pid may be another test's child: take `since` while `pid` runs.
+fn tree_killed(pid: u32, since: usize) -> bool {
+    process::TREE_KILLS
         .lock()
         .iter()
-        .find(|(id, _)| *id == worker_id)
-        .map(|&(_, tree)| tree)
+        .skip(since)
+        .any(|&killed| killed == pid)
 }
 
 /// A session dropped mid-turn without a shutdown still ends the CLI's
@@ -1185,16 +1186,20 @@ async fn a_teardown_whose_stop_panics_ends_the_clis_grandchild() {
     let (cli, grandchild) = grandchild_pids(&harness);
     assert!(crate::test_support::is_running(grandchild));
     *super::teardown::PANIC_STOP_FOR.lock() = Some(worker_id);
+    let since = process::TREE_KILLS.lock().len();
 
     let exit = session.shutdown().await.expect("shutdown");
 
+    assert!(
+        tree_killed(cli, since),
+        "the reap after a stop that panicked did not kill the CLI's tree"
+    );
     assert!(
         exit.exit_code.is_some() || exit.signal.is_some(),
         "the CLI was not reaped: {exit:?}"
     );
     crate::test_support::assert_gone(cli, "the CLI").await;
     crate::test_support::assert_gone(grandchild, "the CLI's grandchild").await;
-    assert_eq!(reaped_with_tree_kill(worker_id), Some(true));
 }
 
 /// The reap after a stop that ran to its end kills only the child: the

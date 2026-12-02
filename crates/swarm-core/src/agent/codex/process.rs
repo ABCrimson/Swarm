@@ -272,6 +272,8 @@ pub(super) fn reap(
         Err(error) => tracing::warn!(%error, "codex adapter: polling the child's exit failed"),
     }
     if kill_tree {
+        #[cfg(test)]
+        TREE_KILLS.lock().push(child.id());
         crate::worker::tree_kill::kill(&mut child);
     } else if let Err(error) = child.kill() {
         tracing::debug!(%error, "codex adapter: kill failed (the child may have just exited)");
@@ -281,6 +283,12 @@ pub(super) fn reap(
         .inspect_err(|error| tracing::warn!(%error, "codex adapter: reaping the child failed"))
         .ok()
 }
+
+/// The pid of every child [`reap`] issued a tree kill for, pushed just
+/// before the kill (only for a child its poll found still running): a
+/// test-only record that pins which reaps kill a tree.
+#[cfg(test)]
+pub(super) static TREE_KILLS: parking_lot::Mutex<Vec<u32>> = parking_lot::Mutex::new(Vec::new());
 
 /// Why a probe subprocess produced no output.
 pub(super) enum ProbeFailure {

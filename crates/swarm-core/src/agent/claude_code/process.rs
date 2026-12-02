@@ -305,6 +305,8 @@ pub(super) async fn reap(leased: LeasedChild) -> Option<ExitStatus> {
 /// on the blocking pool.
 pub(super) fn kill_tree_and_reap(leased: LeasedChild) -> Option<ExitStatus> {
     let LeasedChild { mut child, lease } = leased;
+    #[cfg(test)]
+    TREE_KILLS.lock().push(child.id());
     crate::worker::tree_kill::kill(&mut child);
     wait_and_release(child, lease)
 }
@@ -338,6 +340,12 @@ fn wait_and_release(mut child: Child, lease: Option<ChildLease>) -> Option<ExitS
 /// released: a test-only seam for a reap task that fails.
 #[cfg(test)]
 pub(super) static PANIC_REAP_FOR: parking_lot::Mutex<Option<u32>> = parking_lot::Mutex::new(None);
+
+/// The pid of every child [`kill_tree_and_reap`] issued a tree kill for,
+/// pushed just before the kill (which signals nothing once the child has
+/// exited): a test-only record that pins which reaps kill a tree.
+#[cfg(test)]
+pub(super) static TREE_KILLS: parking_lot::Mutex<Vec<u32>> = parking_lot::Mutex::new(Vec::new());
 
 /// Why the `initialize` handshake failed.
 #[derive(Debug)]
