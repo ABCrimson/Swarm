@@ -58,9 +58,11 @@ reach the port.
   HTTP/1 builder: at most 512 HTTP connections at once, taken from a semaphore before `accept`, and a
   10 s header-read timeout that closes a socket (or idle keep-alive connection) that sends no request
   head, whatever the exposure gate would decide. A refused request is answered with
-  `Connection: close`. hyper has no write timeout, so a connection whose writes have been blocked for
-  10 s (a peer that stopped reading its responses) is dropped. A served peer that sends a request at
-  least every 10 s and reads the answers keeps its HTTP slot. An authenticated WebSocket is pinged
+  `Connection: close`. hyper has no write timeout, so a connection whose socket has accepted no write
+  for 60 s (`Limits::write_stall_timeout`) is dropped: the OS reports a socket writable again only
+  once the peer has taken a share of its send buffer, so a peer reading slowly through a small
+  receive window can be dropped too, not only one that stopped reading. A served peer that sends a
+  request at least every 10 s and reads the answers keeps its HTTP slot. An authenticated WebSocket is pinged
   every 20 s and dropped once 60 s pass with no frame from it (the ping interval plus the 40 s a ping
   may wait behind the batch being written), or once one batch of frames to it takes 40 s to write.
 - **A throttle per kind for pre-authentication refusal logs.** The exposure gate's refusals, the

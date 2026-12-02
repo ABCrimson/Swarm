@@ -579,8 +579,8 @@ and [api.md](api.md#wire-protocol-swarmd)):
   only with `--allow-plaintext-lan`, public and native IPv6 beyond `::1` never; a concrete `--bind` no
   connection could use exits 1); a `Host`/`Origin` allow-list on every request (`--allow-host` for proxies); a 5 s handshake
   deadline; 32 connections and 16 pending handshakes; a 2 MiB message cap; at most 512 HTTP
-  connections, each closed if it sends no request head within 10 s or takes none of a response for
-  10 s; an authenticated WebSocket pinged every 20 s and dropped after 60 s of silence or a 40 s
+  connections, each closed if it sends no request head within 10 s or its socket accepts no write for
+  60 s; an authenticated WebSocket pinged every 20 s and dropped after 60 s of silence or a 40 s
   stalled write; refusal warnings throttled to one line a second per kind; the token only in the
   connect URL's fragment.
 - **Delivery** ([ADR-0023](adr/0023-swarmd-one-ordered-lane.md)): each connection subscribes to the

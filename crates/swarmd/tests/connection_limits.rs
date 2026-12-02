@@ -508,15 +508,16 @@ async fn test_refused_peer_that_pipelines_and_never_reads_does_not_hold_its_slot
 
 /// A served peer cannot keep its slot by pipelining requests and never
 /// reading the answers: once hyper's writes to it have been blocked for the
-/// header-read timeout, its connection ends, so with a cap of one a client
+/// write-stall timeout, its connection ends, so with a cap of one a client
 /// queued behind it is served. hyper reads no new head while a response
-/// waits to be flushed, so the header-read clock alone never frees it.
+/// waits to be flushed, so the minute-long header-read clock never frees
+/// it.
 #[tokio::test]
 async fn test_served_peer_that_pipelines_and_never_reads_does_not_hold_its_slot() {
-    let header_timeout = Duration::from_millis(500);
     let server = Server::start(Limits {
         max_open_connections: 1,
-        header_read_timeout: header_timeout,
+        header_read_timeout: Duration::from_mins(1),
+        write_stall_timeout: Duration::from_millis(500),
         ..Limits::default()
     })
     .await;
@@ -547,7 +548,7 @@ async fn test_served_peer_that_pipelines_and_never_reads_does_not_hold_its_slot(
         )
         .await
         .unwrap();
-    // `until_closed` bounds this by `WAIT`, far past the header-read timeout
+    // `until_closed` bounds this by `WAIT`, far past the write-stall timeout
     // plus one stall check.
     let (response, _) = until_closed(&mut client).await;
     assert_eq!(status(&response), 404);
