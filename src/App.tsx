@@ -20,7 +20,8 @@ import { connectEventBus } from "#lib/event-bus";
 import { onIdle } from "#lib/idle";
 import { errorMessage } from "#lib/is-error";
 import { validateStoreData } from "#lib/store-integrity";
-import { DaemonAuthError } from "#lib/transport";
+import { listen } from "#lib/tauri";
+import { DaemonAuthError, REFUSED_CHANNEL } from "#lib/transport";
 
 /** Runs the auto-snapshot loop; mounted only once startup has gone idle. */
 function DeferredAutoSnapshot(): null {
@@ -41,26 +42,36 @@ function DeferredAutoSnapshot(): null {
  * while the boundary's fallback replaces everything else.
  */
 export function App(): React.ReactElement {
-  // Connect the single ordered event bus once at mount.
+  // Connect the single ordered event bus once at mount, and hear a refused
+  // token the reconnect loop meets later (the daemon restarted with a new
+  // one), which no connect caller is there to see.
   useEffect(() => {
     let dispose: (() => void) | undefined;
+    let offRefused: (() => void) | undefined;
     let cancelled = false;
+    const reportFailure = (err: unknown): void => {
+      console.error("[App] Event bus connection failed:", err);
+      // A refused daemon token is final (the transport never retries it), so its toast stays up.
+      toast.error("Live Updates Unavailable", {
+        description: escapeForDisplay(errorMessage(err)),
+        ...(err instanceof DaemonAuthError && { duration: Number.POSITIVE_INFINITY }),
+      });
+    };
+    void listen<unknown>(REFUSED_CHANNEL, reportFailure).then((off) => {
+      if (cancelled) off();
+      else offRefused = off;
+    });
     void connectEventBus()
       .then((off) => {
         if (cancelled) off();
         else dispose = off;
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
-        console.error("[App] Event bus connection failed:", err);
-        // A refused daemon token is final (the transport never retries it), so its toast stays up.
-        toast.error("Live Updates Unavailable", {
-          description: escapeForDisplay(errorMessage(err)),
-          ...(err instanceof DaemonAuthError && { duration: Number.POSITIVE_INFINITY }),
-        });
+        if (!cancelled) reportFailure(err);
       });
     return () => {
       cancelled = true;
+      offRefused?.();
       dispose?.();
     };
   }, []);

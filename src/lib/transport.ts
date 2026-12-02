@@ -67,7 +67,7 @@ export const tauriTransport: Transport = {
     return tauriInvoke<T>(cmd, args);
   },
   async listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
-    if (!isTauri() || event === REPLAY_CHANNEL) return noopUnlisten;
+    if (!isTauri() || event === REPLAY_CHANNEL || event === REFUSED_CHANNEL) return noopUnlisten;
     return tauriListen<T>(event, (e) => handler(e.payload));
   },
   async connect(): Promise<void> {
@@ -102,6 +102,17 @@ export const EVENT_CHANNEL = "swarm://events";
  * Tauri IPC has no reconnect and no replay.
  */
 export const REPLAY_CHANNEL = "swarm://replay";
+/**
+ * Delivers the {@link DaemonAuthError} when `swarmd` refuses the token on
+ * a socket the reconnect loop opened (the backoff timer or a wake), where
+ * no caller awaits the rejection: a tab that was connected and meets a
+ * daemon restarted with a new token, or one whose first handshake failed
+ * for another reason, so its {@link EVENT_CHANNEL} subscription already
+ * resolved. A refusal a `listen` on {@link EVENT_CHANNEL} rejects with is
+ * not repeated here. The loop stops on the refusal, so a tab hears it
+ * once. Only `wsTransport` serves it; Tauri IPC has no token.
+ */
+export const REFUSED_CHANNEL = "swarm://refused";
 
 /** What {@link REPLAY_CHANNEL} delivers. */
 export type ReplayMarker =
@@ -316,7 +327,9 @@ export function isOutcomeUnknown(err: unknown): err is RpcTimeoutError | RpcConn
  * the handshake that was refused and by every later `connect`, `invoke`
  * and `listen` while the token is the one refused: those fail at
  * once, opening no socket, and nothing reconnects, because the same token
- * cannot succeed. Opening a fresh `#t=` link in the same tab reloads the
+ * cannot succeed. A refusal on a socket the reconnect loop opened, which
+ * no caller awaits, is delivered on {@link REFUSED_CHANNEL} instead.
+ * Opening a fresh `#t=` link in the same tab reloads the
  * page with the fragment in its URL, and the reloaded page stores the new
  * token (see the `hashchange` listener in {@link WsTransport}'s
  * constructor). Nothing was sent, so the failure is definite
@@ -456,6 +469,7 @@ export class WsTransport implements Transport {
   private connectPromise: Promise<void> | null = null;
   private readonly listeners = new Set<(payload: unknown) => void>();
   private readonly replayListeners = new Set<(marker: ReplayMarker) => void>();
+  private readonly refusedListeners = new Set<(err: DaemonAuthError) => void>();
   private reconnectAttempt = 0;
   /** The period the next socket's idle watchdog runs with; see {@link IDLE_SILENCE_MS}. */
   private idleSilenceMs = IDLE_SILENCE_MS;
@@ -794,9 +808,7 @@ export class WsTransport implements Transport {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
       this.reconnectAttempt = 0;
-      this.connect().catch(() => {
-        // `close`'s handler already re-armed the NEXT attempt.
-      });
+      this.reconnect();
       return;
     }
     const conn = this.connection;
@@ -816,10 +828,21 @@ export class WsTransport implements Transport {
     const jitter = Math.random() * backoff * JITTER_FRACTION;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      this.connect().catch(() => {
-        // `close`'s handler already re-armed the NEXT attempt.
-      });
+      this.reconnect();
     }, backoff + jitter);
+  }
+
+  /**
+   * A connect the reconnect loop starts (the backoff timer, a wake). No
+   * caller awaits it, so a refused token goes to {@link REFUSED_CHANNEL};
+   * after any other failure `close`'s handler has already armed the next
+   * attempt.
+   */
+  private reconnect(): void {
+    this.connect().catch((err: unknown) => {
+      if (!(err instanceof DaemonAuthError)) return;
+      for (const listener of this.refusedListeners) listener(err);
+    });
   }
 
   async invoke<T = unknown>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -867,9 +890,10 @@ export class WsTransport implements Transport {
    * handshake only delays delivery until the reconnect loop gets
    * through; a refused token rejects with {@link DaemonAuthError} and
    * removes the listener, since no reconnect follows.
-   * {@link REPLAY_CHANNEL} subscribes at once and connects nothing: it
-   * only reports the replays the event subscription's sockets carry. Any
-   * other channel is a no-op.
+   * {@link REPLAY_CHANNEL} and {@link REFUSED_CHANNEL} subscribe at once
+   * and connect nothing: they only report the replays the event
+   * subscription's sockets carry and a refusal the reconnect loop meets.
+   * Any other channel is a no-op.
    */
   async listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
     if (event === REPLAY_CHANNEL) {
@@ -877,6 +901,13 @@ export class WsTransport implements Transport {
       this.replayListeners.add(listener);
       return () => {
         this.replayListeners.delete(listener);
+      };
+    }
+    if (event === REFUSED_CHANNEL) {
+      const listener = (err: DaemonAuthError): void => handler(err as T);
+      this.refusedListeners.add(listener);
+      return () => {
+        this.refusedListeners.delete(listener);
       };
     }
     if (event !== EVENT_CHANNEL) return noopUnlisten;
@@ -912,6 +943,7 @@ export class WsTransport implements Transport {
     conn?.ws.close();
     this.listeners.clear();
     this.replayListeners.clear();
+    this.refusedListeners.clear();
   }
 }
 

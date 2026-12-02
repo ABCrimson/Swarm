@@ -110,6 +110,7 @@ import {
   IDLE_SILENCE_MS,
   initTokenFromLocationHash,
   isOutcomeUnknown,
+  REFUSED_CHANNEL,
   REPLAY_CHANNEL,
   type ReplayMarker,
   RpcConnectionLostError,
@@ -587,6 +588,88 @@ describe("wsTransport", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(FakeWebSocket.instances).toHaveLength(1);
       expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("leaves swarm://refused silent for a refusal that listen() already rejects with", async () => {
+      const refusals: unknown[] = [];
+      await transport.listen(REFUSED_CHANNEL, (err) => refusals.push(err));
+      const listening = transport.listen(EVENT_CHANNEL, () => {});
+      const assertion = expect(listening).rejects.toBeInstanceOf(DaemonAuthError);
+      latestSocket().simulateOpen();
+      latestSocket().simulateAbruptClose(4401);
+      await assertion;
+
+      expect(refusals).toStrictEqual([]);
+    });
+
+    it("reports a refusal on a reconnect of a connected tab on swarm://refused, once, and stops reconnecting", async () => {
+      vi.useFakeTimers();
+      const refusals: unknown[] = [];
+      await transport.listen(REFUSED_CHANNEL, (err) => refusals.push(err));
+      const listening = transport.listen(EVENT_CHANNEL, () => {});
+      openAndReady(0);
+      await listening;
+
+      // swarmd restarts with a new token: the socket drops, and the
+      // reconnect's `hello` carries the token the tab already holds.
+      latestSocket().simulateAbruptClose(1001);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(FakeWebSocket.instances).toHaveLength(2);
+      latestSocket().simulateOpen();
+      latestSocket().simulateAbruptClose(4401);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(refusals).toHaveLength(1);
+      expect(refusals[0]).toBeInstanceOf(DaemonAuthError);
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(FakeWebSocket.instances).toHaveLength(2);
+      expect(refusals).toHaveLength(1);
+      await expect(transport.invoke("list_workers")).rejects.toBeInstanceOf(DaemonAuthError);
+    });
+
+    it("reports a refusal the reconnect loop meets after a failed first handshake, since listen() has already resolved", async () => {
+      vi.useFakeTimers();
+      const refusals: unknown[] = [];
+      await transport.listen(REFUSED_CHANNEL, (err) => refusals.push(err));
+      const listening = transport.listen(EVENT_CHANNEL, () => {});
+      latestSocket().simulateOpen();
+      latestSocket().simulateAbruptClose(1006);
+      await expect(listening).resolves.toBeTypeOf("function");
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      latestSocket().simulateOpen();
+      latestSocket().simulateAbruptClose(4401);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(refusals).toHaveLength(1);
+      expect(refusals[0]).toBeInstanceOf(DaemonAuthError);
+    });
+
+    it("stops reporting refusals once that listener unlistens", async () => {
+      vi.useFakeTimers();
+      const refusals: unknown[] = [];
+      const unlisten = await transport.listen(REFUSED_CHANNEL, (err) => refusals.push(err));
+      const listening = transport.listen(EVENT_CHANNEL, () => {});
+      openAndReady(0);
+      await listening;
+
+      unlisten();
+      latestSocket().simulateAbruptClose(1001);
+      await vi.advanceTimersByTimeAsync(1_000);
+      latestSocket().simulateOpen();
+      latestSocket().simulateAbruptClose(4401);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(refusals).toStrictEqual([]);
+    });
+
+    it("tauriTransport serves no refusal channel (desktop IPC has no token)", async () => {
+      vi.stubGlobal("isTauri", true);
+      const unlisten = await tauriTransport.listen(REFUSED_CHANNEL, vi.fn());
+
+      expect(tauriListen).not.toHaveBeenCalled();
+      unlisten();
     });
   });
 

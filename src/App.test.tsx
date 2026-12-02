@@ -1,16 +1,25 @@
 import { render } from "@testing-library/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { DaemonAuthError } from "#lib/transport";
+import type { listen as tauriListen } from "#lib/tauri";
+import { DaemonAuthError, REFUSED_CHANNEL } from "#lib/transport";
 import { App } from "./App.tsx";
 
-const { connectEventBus } = vi.hoisted(() => ({
+const { connectEventBus, listen } = vi.hoisted(() => ({
   connectEventBus: vi.fn<() => Promise<() => void>>(),
+  listen: vi.fn<typeof tauriListen>(),
 }));
 vi.mock(import("#lib/event-bus"), () => ({ connectEventBus }) as never);
+// A Mock is not assignable to the generic `listen`, so the factory is cast as the event-bus one is.
+vi.mock(
+  import("#lib/tauri"),
+  async (importOriginal) =>
+    ({ ...(await importOriginal<typeof import("#lib/tauri")>()), listen }) as never,
+);
 
 // The shell, the pages and the app-wide subscriptions are out of scope: this
-// suite covers only what App does when the event bus fails to connect.
+// suite covers only what App does when the event bus fails to connect or the
+// daemon later refuses the token on a reconnect.
 vi.mock(import("#components/command/CommandPalette"), () => ({ CommandPalette: () => <></> }));
 vi.mock(import("#components/layout/AppShell"), () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -33,6 +42,35 @@ vi.mock(import("#lib/idle"), () => ({ onIdle: () => () => {} }));
 describe("App (event bus connection failure)", () => {
   beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => {});
+    listen.mockResolvedValue(() => {});
+  });
+
+  it("shows the refused-token toast once when the daemon refuses the token on a reconnect", async () => {
+    connectEventBus.mockResolvedValueOnce(() => {});
+    render(<App />);
+    await vi.waitFor(() =>
+      expect(listen).toHaveBeenCalledWith(REFUSED_CHANNEL, expect.any(Function)),
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+
+    const [, report] = listen.mock.calls.find(([event]) => event === REFUSED_CHANNEL) ?? [];
+    report?.(new DaemonAuthError());
+
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("Live Updates Unavailable", {
+      description: "The SWARM Daemon Rejected The Access Token. Reopen The Link Printed By swarmd.",
+      duration: Number.POSITIVE_INFINITY,
+    });
+  });
+
+  it("stops listening for refusals on unmount", async () => {
+    const offRefused = vi.fn();
+    listen.mockResolvedValueOnce(offRefused);
+    connectEventBus.mockResolvedValueOnce(() => {});
+    const { unmount } = render(<App />);
+    await vi.waitFor(() => expect(listen).toHaveBeenCalledOnce());
+
+    unmount();
+    await vi.waitFor(() => expect(offRefused).toHaveBeenCalledOnce());
   });
 
   it("keeps the toast for a refused daemon token up until the user closes it", async () => {
