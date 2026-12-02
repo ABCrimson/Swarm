@@ -236,17 +236,22 @@ static LEFTOVER_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Deletes the escape sequences [`strip_ansi`] leaves behind
-/// ([`LEFTOVER_ESCAPE`]): SOS, PM, DCS and APC strings, an unterminated one
-/// to the end of the text or the next ESC, C1 control, CAN or SUB, nF
-/// escapes such as the `ESC ( B`
-/// that `tput sgr0` writes, and short escapes, a lone ESC included.
+/// ([`LEFTOVER_ESCAPE`]) from the redacted `text`, between its
+/// `[REDACTED]` marks, so no sequence takes part of a mark: SOS, PM, DCS
+/// and APC strings, an unterminated one to the next mark, the end of the
+/// text or the next ESC, C1 control, CAN or SUB; nF escapes such as the
+/// `ESC ( B` that `tput sgr0` writes, one cut short by a mark ending there;
+/// and short escapes, a lone ESC included.
 ///
 /// It only deletes characters, and [`stderr_snippet_text`] redacts its
 /// output again. So every character a snippet shows was visible after the
 /// first redaction or is a `[REDACTED]` mark, and a secret whose pieces a
 /// deletion joins meets the second redaction whole.
-fn strip_leftover_escapes(text: &str) -> Cow<'_, str> {
-    LEFTOVER_ESCAPE.replace_all(text, "")
+fn strip_leftover_escapes(text: &str) -> String {
+    text.split("[REDACTED]")
+        .map(|part| LEFTOVER_ESCAPE.replace_all(part, ""))
+        .collect::<Vec<_>>()
+        .join("[REDACTED]")
 }
 
 /// How long [`drained_stderr_snippet`] waits for the end of stderr.
@@ -485,14 +490,37 @@ mod tests {
             ("a\x1b", "a"),
             // A control between the ESC and its sequence goes with it.
             ("a\x1b\x07(Bb", "ab"),
+            // A sequence cut short before a mark ends there; the mark stays.
+            ("a\x1b([REDACTED] b", "a[REDACTED] b"),
+            ("a\x1bX [REDACTED] b\nc", "a[REDACTED] b\nc"),
+            ("a\x1bP[REDACTED]\x1b_[REDACTED]b", "a[REDACTED][REDACTED]b"),
         ];
         for (input, expected) in cases {
             assert_eq!(strip_leftover_escapes(input), expected, "{input:?}");
         }
-        assert!(matches!(
-            strip_leftover_escapes("plain"),
-            Cow::Borrowed("plain")
+        assert_eq!(strip_leftover_escapes("plain"), "plain");
+    }
+
+    /// An escape cut short before a secret takes neither the `[REDACTED]`
+    /// mark the first redaction put there nor the text after it.
+    #[test]
+    fn test_stderr_snippet_keeps_a_mark_after_a_sequence_cut_short() {
+        let token = format!("ghp_{}", "A".repeat(24));
+        let tail = Mutex::new(VecDeque::from(
+            format!("fatal: \x1b({token} is invalid\n").into_bytes(),
         ));
+        assert_eq!(
+            stderr_snippet(&tail),
+            "Stderr: fatal: [REDACTED] is invalid"
+        );
+
+        let tail = Mutex::new(VecDeque::from(
+            format!("fatal: \x1bX {token} is invalid\nthe real error line\n").into_bytes(),
+        ));
+        assert_eq!(
+            stderr_snippet(&tail),
+            "Stderr: fatal: [REDACTED] is invalid\nthe real error line"
+        );
     }
 
     #[test]
@@ -606,13 +634,19 @@ mod tests {
         "\x1b=",
     ];
 
-    /// Sequences that run on into what follows them: they end an input.
+    /// Sequences that run on into what follows them: they end an input, or
+    /// sit anywhere in one for [`planted_input`] with `cut_anywhere`.
     const ENDING_ESCAPES: &[&str] = &[
         "\x1bPq#0;2",
+        "\x1bP",
         "\x1bXsos",
+        "\x1bX",
         "\x1b^pm",
         "\x1b_Gf=1",
+        "\x1b_",
         "\x1b]8;;u",
+        "\x1b(",
+        "\x1b#",
         "\x1b",
     ];
 
@@ -632,8 +666,10 @@ mod tests {
     /// to them can let the first redaction hide a part and show the other
     /// pieces apart, which the second stage then joins into a run no
     /// pattern matches; every character of that run was visible, which the
-    /// subsequence half of the property checks.
-    fn planted_input(rng: &mut Rng) -> (String, Vec<String>) {
+    /// subsequence half of the property checks. With `cut_anywhere`, an
+    /// [`ENDING_ESCAPES`] sequence may also follow any separator, so one
+    /// can run on into a secret the first redaction hides.
+    fn planted_input(rng: &mut Rng, cut_anywhere: bool) -> (String, Vec<String>) {
         let mut input = String::new();
         let mut secrets = Vec::new();
         for _ in 0..=rng.below(12) {
@@ -663,6 +699,9 @@ mod tests {
                 }
             }
             input.push_str(rng.pick(SEPARATORS));
+            if cut_anywhere && rng.below(3) == 0 {
+                input.push_str(rng.pick(ENDING_ESCAPES));
+            }
         }
         if rng.below(3) == 0 {
             input.push_str(rng.pick(ENDING_ESCAPES));
@@ -678,21 +717,26 @@ mod tests {
             .all(|wanted| haystack.any(|found| found == wanted))
     }
 
+    /// The seed of a property below: `SWARM_SNIPPET_SEED`, which replays
+    /// the seed a failure prints, or a random one.
+    fn property_seed() -> u64 {
+        std::env::var("SWARM_SNIPPET_SEED").map_or_else(
+            |_| std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0_u8),
+            |seed| seed.parse().expect("SWARM_SNIPPET_SEED is a u64"),
+        )
+    }
+
     /// The safety argument of [`strip_leftover_escapes`], checked over
     /// 20,000 generated inputs: with `[REDACTED]` marks removed, the
     /// snippet text is a subsequence of the first redaction's text with
     /// its marks removed, and no 6-character window of a planted secret
-    /// the first redaction hides appears in it. `SWARM_SNIPPET_SEED`
-    /// replays the seed a failure prints.
+    /// the first redaction hides appears in it.
     #[test]
     fn test_stderr_snippet_text_only_deletes_and_hides_what_the_first_redaction_hides() {
-        let seed = std::env::var("SWARM_SNIPPET_SEED").map_or_else(
-            |_| std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0_u8),
-            |seed| seed.parse().expect("SWARM_SNIPPET_SEED is a u64"),
-        );
+        let seed = property_seed();
         let mut rng = Rng(seed);
         for case in 0..20_000 {
-            let (input, secrets) = planted_input(&mut rng);
+            let (input, secrets) = planted_input(&mut rng, false);
             let first = crate::redact::redact(&strip_ansi(&input));
             let snippet = stderr_snippet_text(&input);
             let context = format!(
@@ -721,6 +765,38 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// The deletion half of the property above over 20,000 inputs whose
+    /// sequences may be cut short anywhere, before a secret included:
+    /// [`strip_leftover_escapes`] keeps every `[REDACTED]` mark of the
+    /// first redaction whole, and with marks removed the snippet text is a
+    /// subsequence of the first redaction's text with its marks removed.
+    #[test]
+    fn test_stderr_snippet_text_keeps_every_mark_when_a_sequence_is_cut_short() {
+        let seed = property_seed();
+        let mut rng = Rng(seed);
+        for case in 0..20_000 {
+            let (input, _) = planted_input(&mut rng, true);
+            let first = crate::redact::redact(&strip_ansi(&input));
+            let cleaned = strip_leftover_escapes(&first);
+            let snippet = stderr_snippet_text(&input);
+            let context = format!(
+                "seed {seed} (SWARM_SNIPPET_SEED={seed} replays it), case {case}\n\
+                 input   {input:?}\nfirst   {first:?}\ncleaned {cleaned:?}\nsnippet {snippet:?}"
+            );
+            assert!(
+                cleaned.matches("[REDACTED]").count() >= first.matches("[REDACTED]").count(),
+                "the deletion took part of a mark\n{context}"
+            );
+            assert!(
+                is_subsequence(
+                    &snippet.replace("[REDACTED]", ""),
+                    &first.replace("[REDACTED]", "")
+                ),
+                "the snippet shows a character the first redaction does not\n{context}"
+            );
         }
     }
 
