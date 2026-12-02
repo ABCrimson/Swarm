@@ -15,6 +15,11 @@ use crate::agent::{PROCESS_EXITED_WITHOUT_RECEIPT, drained_stderr_snippet, signa
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
 use crate::worker::proc::{ExitSequence, stop_tree};
 
+/// The worker whose teardown stop panics before it stops anything: a
+/// test-only seam for a teardown step that fails.
+#[cfg(test)]
+pub(super) static PANIC_STOP_FOR: parking_lot::Mutex<Option<Uuid>> = parking_lot::Mutex::new(None);
+
 /// Arms teardown for a guard dropped without being dismissed (a
 /// panicking reader): spawns a teardown with [`teardown`]'s grace on the
 /// current runtime, if any.
@@ -134,7 +139,13 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
             // `codex.cmd` the child is `cmd.exe`, so only the tree kill
             // reaches the `node` and `codex` beneath it. Closing the writer's
             // queue ends its thread, which drops stdin.
+            #[cfg(test)]
+            let worker_id = shared.worker_id;
             let stopped = tokio::task::spawn_blocking(move || {
+                #[cfg(test)]
+                if *PANIC_STOP_FOR.lock() == Some(worker_id) {
+                    panic!("test: stop panicked");
+                }
                 stop_tree(
                     &mut child,
                     || drop(writer),

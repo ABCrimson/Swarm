@@ -1107,6 +1107,69 @@ async fn shutdown_ends_a_hung_app_server_beneath_its_npm_shim() {
     crate::test_support::assert_gone(node, "the app-server beneath the shim").await;
 }
 
+/// A teardown whose stop panics goes on: the panic is logged with its step
+/// and the worker, the session's exit is emitted once with no status, the
+/// session closes, and the child's lease is released. A current-thread
+/// runtime keeps the teardown task's log on the capturing thread.
+#[tokio::test]
+async fn a_teardown_whose_stop_panics_still_exits_closes_and_releases_the_lease() {
+    let capture = crate::test_support::capture_logs(
+        tracing::Level::ERROR,
+        tracing_subscriber::fmt::format::FmtSpan::NONE,
+    );
+    let h = Harness::new("handshake.script");
+    let homes = h.adapter.homes.clone().expect("the harness has homes");
+    let session = h.spawn().await;
+    let pid = recorded_pid(&h).await;
+    *super::teardown::PANIC_STOP_FOR.lock() = Some(h.worker_id);
+
+    let exit = session.shutdown().await.expect("shutdown");
+
+    let text = capture.text();
+    assert!(text.contains("a teardown step failed"), "{text}");
+    assert!(
+        text.contains("stop the process tree"),
+        "step not named: {text}"
+    );
+    assert!(
+        text.contains(&h.worker_id.to_string()),
+        "worker id missing: {text}"
+    );
+    let events = h
+        .wait_until("the session's exit", |events| events.iter().any(is_exit))
+        .await;
+    let exits: Vec<&AgentSessionExitedPayload> = events
+        .iter()
+        .filter_map(|event| match event {
+            SwarmEvent::AgentSessionExited(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(exits.len(), 1, "{events:#?}");
+    assert_eq!(exits[0].exit_code, None);
+    assert_eq!(exit.exit_code, None);
+    tokio::time::timeout(
+        WAIT,
+        session.await_turn_completion("no-such-turn".to_owned()),
+    )
+    .await
+    .expect("a closed session ends every wait for a turn")
+    .expect("waiting succeeds");
+    assert_eq!(homes.children.held(h.worker_id), 0);
+
+    // The panicked stop dropped the child unkilled: end it here.
+    let killed = if cfg!(windows) {
+        std::process::Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .output()
+    } else {
+        std::process::Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .output()
+    };
+    killed.expect("the kill command runs");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unknown_trust_tier_never_starts_a_process() {
     let h = Harness::new("handshake.script");
