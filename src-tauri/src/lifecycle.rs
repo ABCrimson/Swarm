@@ -7,16 +7,21 @@
 //! [`tauri::App::cleanup_before_exit`], which runs the plugins'
 //! cleanup hooks, and Tauri then exits the process without running the
 //! destructors of managed state. [`plugin`] registers the app's hook:
-//! it shuts the runtime down, then flushes the release log. Unlike
-//! `RunEvent::Exit`, the hook also runs on the exits that skip the event
-//! loop (`restart` on the main thread).
+//! it writes each of the webview's store files that holds a change not
+//! yet on disk, shuts the runtime down, then flushes the release log.
+//! Unlike `RunEvent::Exit`, the hook also runs on the exits that skip the
+//! event loop (`restart` on the main thread). The store files go first:
+//! their write takes as long as the files are large, while the shutdown
+//! can wait seconds for agent sessions, and an OS that ends a slow
+//! process at logout should find the user's settings already written.
 //!
 //! The hook runs on the main thread when the event loop ends. `exit`,
 //! `restart` (off the main thread) and `request_restart` run it on the
 //! calling thread instead when they cannot ask the event loop to stop;
 //! from an async command that is a Tokio worker, where `Handle::block_on`
-//! panics. So the shutdown runs on a scoped helper thread through a handle
-//! captured at registration. The caller waits for it: up to
+//! panics, and where a store file's write would block a worker. So both
+//! run on a scoped helper thread, the shutdown through a handle captured
+//! at registration. The caller waits for it: up to
 //! `SESSION_SHUTDOWN_TIMEOUT` for the agent sessions, then until the event
 //! writer has committed every event accepted before the shutdown, however
 //! slow the disk's flushes are (at most `DRAIN_CEILING`, 120 s). That is
@@ -43,6 +48,8 @@ use swarm_core::runtime::Runtime;
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Manager};
 use tracing_appender::non_blocking::WorkerGuard;
+
+use crate::commands::native::WebviewStores;
 
 /// Budget for the exit teardown's agent sessions. The event writer's
 /// drain that follows has no budget of its own, because a timer there
@@ -85,8 +92,9 @@ pub(crate) fn plugin<R: tauri::Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-/// Shuts the managed runtime down (absent when the start failed, which
-/// left nothing to shut down), then drops the log guard, once.
+/// Writes the store files' unsaved changes and shuts the managed runtime
+/// down (both absent when the start failed, which left nothing to write
+/// or shut down), then drops the log guard, once.
 fn cleanup<R: tauri::Runtime>(app: &AppHandle<R>, tokio: &tokio::runtime::Handle) {
     let Some(teardown) = app.try_state::<Teardown>() else {
         return;
@@ -94,11 +102,24 @@ fn cleanup<R: tauri::Runtime>(app: &AppHandle<R>, tokio: &tokio::runtime::Handle
     if teardown.done.swap(true, Ordering::AcqRel) {
         return;
     }
-    if let Some(runtime) = app.try_state::<Runtime>() {
-        #[cfg(test)]
-        teardown.runs.fetch_add(1, Ordering::Relaxed);
-        let drained =
-            std::thread::scope(|scope| scope.spawn(|| tokio.block_on(shutdown(&runtime))).join());
+    let stores = app.try_state::<WebviewStores>();
+    let runtime = app.try_state::<Runtime>();
+    if stores.is_some() || runtime.is_some() {
+        let drained = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    if let Some(stores) = &stores {
+                        stores.flush();
+                    }
+                    if let Some(runtime) = &runtime {
+                        #[cfg(test)]
+                        teardown.runs.fetch_add(1, Ordering::Relaxed);
+                        // `shutdown` logs its own outcome.
+                        let _ = tokio.block_on(shutdown(runtime));
+                    }
+                })
+                .join()
+        });
         if let Err(payload) = drained {
             let reason = payload
                 .downcast_ref::<&str>()
@@ -137,6 +158,7 @@ async fn shutdown(runtime: &Runtime) -> Result<u64, AppError> {
 mod tests {
     use swarm_core::commands::{Ctx, Registry};
     use swarm_core::events::{SwarmEvent, WorkerKilledPayload};
+    use swarm_core::stores::StoreFile;
     use tauri::test::{mock_builder, mock_context, noop_assets};
 
     use super::*;
@@ -237,6 +259,30 @@ mod tests {
 
         assert!(app.state::<Runtime>().metrics_cancel.is_cancelled());
         assert_eq!(app.state::<Teardown>().runs.load(Ordering::Relaxed), 1);
+    }
+
+    /// Cleaning up writes a store file holding an unsaved change before
+    /// the process exits, alongside the runtime's shutdown.
+    #[test]
+    fn cleanup_writes_unsaved_store_changes() {
+        let tokio = tokio::runtime::Runtime::new().unwrap();
+        let _context = tokio.enter();
+        let app = app_with_runtime("lifecycle-stores");
+        let dir = temp_dir("lifecycle-stores-files");
+        let stores = WebviewStores::for_app(app.handle(), dir.to_path_buf());
+        stores
+            .set(StoreFile::Settings, "a".to_owned(), serde_json::json!(1))
+            .unwrap();
+        app.manage(stores);
+
+        app.cleanup_before_exit();
+
+        let written: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(dir.join(StoreFile::Settings.file_name())).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(written, serde_json::json!({ "a": 1 }));
+        assert!(app.state::<Runtime>().metrics_cancel.is_cancelled());
     }
 
     /// Exiting after a failed start, with no runtime managed, is a no-op.

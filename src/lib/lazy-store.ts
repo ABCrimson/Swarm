@@ -5,14 +5,14 @@ import { invoke, isTauri, listen } from "#lib/tauri";
 // The webview's three store files, one handle per file. Each method is
 // one desktop-shell command (`store_get`, `store_set`, `store_delete`,
 // `store_entries`, `store_save`; `src-tauri/src/commands/native/store.rs`)
-// that names its file from a closed set and never a path: the shell opens
+// that names its file from a closed set and never a path: the shell reads
 // `swarm-settings.json`, `swarm-snapshots.json` or `swarm-templates.json`
-// in the app data directory with tauri-plugin-store, lazily on first use,
-// and the webview holds no `plugin:store` permission at all. The shell
-// writes a file atomically 100 ms after its last change, on a blocking
-// thread, and at exit when a change is still pending. A file that does not
-// parse is moved aside before it opens empty, and that or a failed write
-// reaches the user as one toast (`swarm://store-problem`).
+// in the app data directory on first use (swarm-core's `stores` module),
+// and there is no store plugin for the webview to reach. The shell writes
+// a file atomically 100 ms after its last change, on a blocking thread,
+// and at exit when a change is still unsaved. A file that is not a JSON
+// object is set aside before the store opens empty, and that or a failed
+// write reaches the user as one toast (`swarm://store-problem`).
 //
 // `swarm-config.json` belongs to the Rust side (`read_config` /
 // `write_config`) and is not a store: no command reaches it.
@@ -36,7 +36,7 @@ const STORE_LABELS: Readonly<Record<StoreName, string>> = {
   templates: "Templates",
 };
 
-/** The shell's `STORE_PROBLEM_EVENT` and its `StoreProblem` payload (`store.rs`). */
+/** The shell's `STORE_PROBLEM_EVENT` (`store.rs`) and swarm-core's `StoreProblem` payload (`stores.rs`). */
 const STORE_PROBLEM_EVENT = "swarm://store-problem";
 const StoreProblemSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("setAside"), store: StoreNameSchema, keptAs: z.string() }),
@@ -79,7 +79,7 @@ function listenForStoreProblems(): Promise<void> {
   return problemListener;
 }
 
-/** The shell's `StoreError` (`store.rs`): `{ kind, message }`. */
+/** swarm-core's `StoreError` (`stores.rs`), as the shell returns it: `{ kind, message }`. */
 const StoreErrorSchema = z.object({
   kind: z.enum(["keyTooLong", "entryTooLarge", "fileTooLarge", "io"]),
   message: z.string(),

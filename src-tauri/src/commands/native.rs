@@ -1,8 +1,8 @@
 //! The commands that exist only in the desktop shell
 //! ([`swarm_core::commands::NATIVE_ONLY`]): each drives an OS integration
-//! or the webview's local store files ([`store`]) through a Tauri plugin,
-//! which means nothing to a remote `swarmd` client, so none has a
-//! registry entry.
+//! through a Tauri plugin, or the webview's local store files ([`store`]),
+//! which mean nothing to a remote `swarmd` client, so none has a registry
+//! entry.
 
 mod store;
 

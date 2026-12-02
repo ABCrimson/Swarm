@@ -11,16 +11,18 @@
 //!   share a single worker pool.
 //! - [`startup`] starts [`swarm_core::runtime::Runtime`] against the app
 //!   data directory, forwards its ordered event stream to the webview on
-//!   [`swarm_core::orchestration::EVENT_CHANNEL`], and shows the main
-//!   window, or reports why it could not start.
+//!   [`swarm_core::orchestration::EVENT_CHANNEL`], opens the webview's
+//!   store files in that directory ([`swarm_core::stores`]), and shows the
+//!   main window, or reports why it could not start.
 //! - [`dialog_grants`] lets a folder opened in a dialog reach its dot
 //!   entries on macOS and Linux.
 //! - [`commands`] exposes every [`swarm_core::commands::Registry`] command
 //!   under its own name (the same table `swarmd` serves as WebSocket `rpc`
 //!   frames), plus the eight desktop-only commands that drive OS integrations
 //!   and the webview's store files.
-//! - [`lifecycle`] shuts the runtime down in a plugin cleanup hook that
-//!   every exit path runs, and the release log is flushed after it.
+//! - [`lifecycle`] writes the webview's unsaved store changes and shuts the
+//!   runtime down in a plugin cleanup hook that every exit path runs, and
+//!   the release log is flushed after it.
 //! - [`quit_guard`] asks before a user's quit (closing the main window, or
 //!   Cmd+Q through the macOS app menu it builds) stops registered workers.
 //! - In bundled builds, a second launch hands over to the running
@@ -137,15 +139,6 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        // Driven from Rust only: the `store_*` commands
-        // (`commands::native`) open the webview's three store files with
-        // its `StoreBuilder` by fixed name and write them atomically
-        // themselves. The capability grants none of its commands, whose
-        // `load` would take any path from the webview. The shell's exit
-        // plugin comes first: on `RunEvent::Exit` it writes what is pending
-        // and closes the stores, so the store plugin's exit save, which
-        // writes in place, finds none open.
-        .plugin(commands::native::exit_plugin())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
