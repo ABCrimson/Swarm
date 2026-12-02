@@ -211,7 +211,7 @@ The commands a change must pass are listed in [AGENTS.md](AGENTS.md#gates), the 
 | Vite | 8.4.1 | `package.json` |
 | Biome | 2.6.9 | `package.json` |
 | Vitest | 5.2.0-beta.1 | `package.json` |
-| Playwright | 1.66.0-alpha-2026-12-01 | `package.json` |
+| Playwright | 1.66.0-alpha-2026-12-02 | `package.json` |
 
 </details>
 
