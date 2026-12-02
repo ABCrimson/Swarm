@@ -821,7 +821,7 @@ if (context.turns.length === 0) {
 
 ## Session Commands
 
-Sessions are named groups of workers. The set lives in memory and is saved to `<data-dir>/sessions.json` after every mutation (`session::persist`). Unlike the event log, this save is best effort: a failed write is logged and never turns an already-applied, already-emitted mutation into an error.
+Sessions are named groups of workers. The set lives in memory and is saved to `<data-dir>/sessions.json` after every mutation (`session::persist`). Unlike the event log, this save is best effort: a failed write (or a panicked save task) is logged and reported as an ephemeral error-level `system_log` event (target `swarm_core::session`, message starting "Sessions Could Not Be Saved — Changes Will Be Lost On Restart:"), and never turns an already-applied, already-emitted mutation into an error.
 
 ### `create_session`
 
@@ -1624,7 +1624,7 @@ A stamped envelope additionally carries `originWorker`/`causeSeq`:
 | `session_worker_added` | `{ sessionId, workerId }` -- emitted by [`session_add_worker`](#session_add_worker) only when membership actually changed | Yes |
 | `session_worker_removed` | `{ sessionId, workerId }` -- emitted by [`session_remove_worker`](#session_remove_worker); persisted so a backfilling client reconstructs the same membership a live listener observed | Yes |
 | `system_metrics`      | `{ cpuPercent, memoryMb, memoryTotalMb, workerCount, timestamp }` -- every 500 ms | No (ephemeral) |
-| `system_log`          | `{ level, message, target, timestamp }` -- backend notices such as the git startup probe | No (ephemeral) |
+| `system_log`          | `{ level, message, target, timestamp }` -- backend notices such as the git startup probe or a failed `sessions.json` save | No (ephemeral) |
 | `bus_message`         | `{ messageId, fromWorker, toWorker, topic, payload }` -- `originWorker` on the envelope is stamped from `fromWorker` | Yes       |
 | `worktree_created`    | `{ workerId, sessionId, repoRoot, worktreePath, branch, baseCommit }` -- its own `seq` is the range start for "what changed" queries | Yes |
 | `worktree_removed`    | `{ workerId, worktreePath, branch, disposition, headCommit, reason }` -- `disposition` is `"removed"`, `"preserved_dirty"`, or `"failed"` | Yes |
