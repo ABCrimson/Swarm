@@ -187,20 +187,24 @@ function ApprovalRow({
     band.scrollTop += Math.ceil(below);
     return true;
   };
-  // Runs `revealEnd` once a key's own scroll of the scroller has stopped
-  // (Chromium scrolls smoothly over several frames): the first frame whose
-  // scroll position matches the frame before, within about a second.
+  // Runs `revealEnd` once a key's own scroll has brought the scroller to
+  // its end and stopped there (Chromium scrolls smoothly over several frames,
+  // and may not start until a frame after the key): the first frame at the
+  // end whose position matches the frame before, looked for over about a
+  // second; a key that stops short of the end reveals nothing.
   const revealWhenSettled = (): void => {
     let last = Number.NaN;
     let frames = 0;
     const check = (): void => {
-      const top = scroller.current?.scrollTop;
-      if (top === undefined) return;
-      if (top === last) revealEnd();
-      else if (++frames < 60) {
-        last = top;
-        requestAnimationFrame(check);
+      const el = scroller.current;
+      if (el === null) return;
+      const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+      if (atEnd && el.scrollTop === last) {
+        revealEnd();
+        return;
       }
+      last = el.scrollTop;
+      if (++frames < 60) requestAnimationFrame(check);
     };
     requestAnimationFrame(check);
   };
