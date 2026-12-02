@@ -158,7 +158,8 @@ pub(crate) fn strip_ansi(text: &str) -> Cow<'_, str> {
 /// tail with nothing but whitespace left after that run yields
 /// `Stderr: [Truncated]`. An unterminated trailing run is dropped too (the
 /// drain thread can sit between two reads of one write, so it may be the
-/// front half of a token), and ANSI escapes are stripped before redaction.
+/// front half of a token), and the rest is cleaned by
+/// [`stderr_snippet_text`].
 pub(crate) fn stderr_snippet(tail: &Mutex<VecDeque<u8>>) -> String {
     let mut tail = tail.lock();
     let full = tail.len() >= STDERR_TAIL_CAP;
@@ -180,13 +181,69 @@ pub(crate) fn stderr_snippet(tail: &Mutex<VecDeque<u8>>) -> String {
             .map_or(0, |index| index + 1);
         bytes = &bytes[..end];
     }
-    let text = String::from_utf8_lossy(bytes);
-    let text = crate::redact::redact(&strip_ansi(&text));
+    let text = stderr_snippet_text(&String::from_utf8_lossy(bytes));
     match text.trim() {
         "" if full || cut_end => "Stderr: [Truncated]".to_owned(),
         "" => "No Stderr Output".to_owned(),
         text => format!("Stderr: {text}"),
     }
+}
+
+/// The snippet's text: [`strip_ansi`] then [`crate::redact::redact`], as
+/// for every other caller, then [`strip_leftover_escapes`] over that, then
+/// [`crate::redact::redact`] once more.
+fn stderr_snippet_text(text: &str) -> String {
+    let first = crate::redact::redact(&strip_ansi(text));
+    let cleaned = strip_leftover_escapes(&first);
+    crate::redact::redact(&cleaned)
+}
+
+/// The escape sequences [`ANSI_ESCAPE`] leaves in the text, read as
+/// `src/lib/ansi.ts` reads them (its `SOS_PM`, `DCS`, `APC`, `NF` and
+/// `SHORT_ESCAPE`, in their ESC forms), matched in linear time as every
+/// `regex` is. The C0 controls between an ESC and its opener and inside an
+/// nF escape, which the frontend keeps in place, are deleted with the
+/// sequence. An ESC before `[` or `]` that [`ANSI_ESCAPE`] did not take
+/// goes alone.
+static LEFTOVER_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
+    // The C0 controls xterm.js runs inside a sequence: all but CAN, SUB and ESC.
+    let executed = r"\x00-\x17\x19\x1c-\x1f";
+    // An ESC and the run of those controls and DELs before its opener.
+    let esc = format!(r"\x1b[{executed}\x7f]*");
+    // A string ends at ST, or at a CAN or SUB that goes with it; at an ESC,
+    // a C1 control or the end of the text it ends and leaves that character.
+    let string_end = r"(?:\x1b\\|[\x18\x1a\x9c])?";
+    // SOS (`ESC X`) and PM (`ESC ^`): a character from U+00A0 up ends one
+    // and goes with it.
+    let sos_pm =
+        format!(r"{esc}[X^][\x00-\x17\x19\x1c-\x7f]*(?:\x1b\\|[\x18\x1a\x9c]|[^\x00-\x9f])?");
+    // DCS (`ESC P`): header bytes, a final byte, then data to ST.
+    let dcs = format!(
+        r"{esc}P[{executed} -?\x7f]*(?:[@-~][^\x18\x1a\x1b\x80-\x9f]*{string_end}|[^\x00-\x9f]|[\x18\x1a])?"
+    );
+    // APC (`ESC _`): intermediate bytes, a first data byte, then data to ST.
+    let apc = format!(
+        r"{esc}_[{executed} -/\x7f]*(?:[0-~][^\x18\x1a\x1b\x80-\x9f]*{string_end}|[^\x00-\x9f]|[\x18\x1a])?"
+    );
+    // nF escapes (`ESC ( B`, `ESC # 8`): intermediates, then a final byte.
+    let nf = format!(r"{esc}[ -/][{executed} -/\x7f]*[0-~\x18\x1a]?");
+    // Fp, Fe and Fs escapes (`ESC 7`, `ESC =`), or the ESC alone.
+    let short = format!(r"{esc}[0-OQ-WYZ\\`-~]?");
+    Regex::new(&[sos_pm, dcs, apc, nf, short].join("|")).expect("valid regex")
+});
+
+/// Deletes the escape sequences [`strip_ansi`] leaves behind
+/// ([`LEFTOVER_ESCAPE`]): SOS, PM, DCS and APC strings, an unterminated one
+/// to the end of the text or the next ESC, C1 control, CAN or SUB, nF
+/// escapes such as the `ESC ( B`
+/// that `tput sgr0` writes, and short escapes, a lone ESC included.
+///
+/// It only deletes characters, and [`stderr_snippet_text`] redacts its
+/// output again. So every character a snippet shows was visible after the
+/// first redaction or is a `[REDACTED]` mark, and a secret whose pieces a
+/// deletion joins meets the second redaction whole.
+fn strip_leftover_escapes(text: &str) -> Cow<'_, str> {
+    LEFTOVER_ESCAPE.replace_all(text, "")
 }
 
 /// How long [`drained_stderr_snippet`] waits for the end of stderr.
@@ -395,6 +452,273 @@ mod tests {
 
         let tail = Mutex::new(VecDeque::from(b"onlyonerun".to_vec()));
         assert_eq!(stderr_snippet(&tail), "Stderr: [Truncated]");
+    }
+
+    #[test]
+    fn test_strip_leftover_escapes_leaves_no_residue_of_any_class() {
+        let cases = [
+            // nF escapes: the charset reset `tput sgr0` writes, and two more.
+            ("a\x1b(Bb", "ab"),
+            ("a\x1b#8b", "ab"),
+            ("a\x1b%Gb", "ab"),
+            // DCS, SOS, PM and APC ended by ST.
+            ("a\x1bP1$r0m\x1b\\b", "ab"),
+            ("a\x1bXsos\x1b\\b", "ab"),
+            ("a\x1b^pm\x1b\\b", "ab"),
+            ("a\x1b_Gf=100;AAAA\x1b\\b", "ab"),
+            // Unterminated: to the end of the text, or to the next ESC.
+            ("a\x1bPq#0;2;0;0;0", "a"),
+            ("a\x1bXsos", "a"),
+            ("a\x1b^pm", "a"),
+            ("a\x1b_Gf=100", "a"),
+            ("a\x1bXsos\x1b(Bb", "ab"),
+            // CAN or SUB cancels a sequence and goes with it.
+            ("a\x1bPq\x18b", "ab"),
+            ("a\x1b_G\x1ab", "ab"),
+            // Short escapes, and a lone ESC at the end.
+            ("a\x1b7b\x1b8c", "abc"),
+            ("a\x1b=b\x1b>c", "abc"),
+            ("a\x1bMb", "ab"),
+            ("a\x1b", "a"),
+            // A control between the ESC and its sequence goes with it.
+            ("a\x1b\x07(Bb", "ab"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(strip_leftover_escapes(input), expected, "{input:?}");
+        }
+        assert!(matches!(
+            strip_leftover_escapes("plain"),
+            Cow::Borrowed("plain")
+        ));
+    }
+
+    #[test]
+    fn test_stderr_snippet_drops_the_charset_reset_tput_sgr0_writes() {
+        let tail = Mutex::new(VecDeque::from(
+            b"fatal:\x1b(B\x1b[m boom\x1bP1$r0m\x1b\\\n".to_vec(),
+        ));
+        assert_eq!(stderr_snippet(&tail), "Stderr: fatal: boom");
+    }
+
+    /// Known limit: a key an escape glues to the word before it has no
+    /// word boundary once the escape is gone, so `\bsk-` does not match,
+    /// and the snippet shows it as the first redaction does.
+    #[test]
+    fn test_stderr_snippet_text_of_a_key_glued_to_a_word_is_the_first_redaction() {
+        let input = format!("KEY\x1b[31msk-proj-{} rejected\n", "d".repeat(40));
+        assert_eq!(
+            stderr_snippet_text(&input),
+            crate::redact::redact(&strip_ansi(&input))
+        );
+    }
+
+    /// splitmix64, the seeded generator behind the property below.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            usize::try_from(self.next() % u64::try_from(n).expect("fits")).expect("fits")
+        }
+
+        fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+            &items[self.below(items.len())]
+        }
+
+        fn chars(&mut self, alphabet: &[u8], len: usize) -> String {
+            (0..len).map(|_| char::from(*self.pick(alphabet))).collect()
+        }
+    }
+
+    const ALNUM: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    const UPPER_DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+    /// A secret of one of `redact.rs`'s patterns, and its random part, the
+    /// text whose 6-character windows the property looks for.
+    fn planted_secret(rng: &mut Rng) -> (String, String) {
+        let body = rng.chars(ALNUM, 24);
+        match rng.below(12) {
+            0 => (format!("https://alice:{body}@example.com/r.git"), body),
+            1 => {
+                let prefix = rng.pick(&["ghp_", "gho_", "ghu_", "ghs_", "ghr_"]);
+                (format!("{prefix}{body}"), body)
+            }
+            2 => (format!("github_pat_{body}"), body),
+            3 => (format!("glpat-{body}"), body),
+            4 => {
+                let prefix = rng.pick(&["sk-ant-api03-", "sk-", "sk-proj-", "sk-svcacct-"]);
+                (format!("{prefix}{body}"), body)
+            }
+            5 | 6 => {
+                let body = rng.chars(UPPER_DIGITS, 16);
+                let prefix = if rng.below(2) == 0 { "AKIA" } else { "ASIA" };
+                (format!("{prefix}{body}"), body)
+            }
+            7 => {
+                let body = rng.chars(ALNUM, 35);
+                (format!("AIza{body}"), body)
+            }
+            8 => (format!("ya29.{body}"), body),
+            9 => {
+                let body = format!(
+                    "{}.{}.{}",
+                    rng.chars(ALNUM, 12),
+                    rng.chars(ALNUM, 12),
+                    rng.chars(ALNUM, 12)
+                );
+                (format!("eyJ{body}"), body)
+            }
+            _ => (format!("Bearer {body}"), body),
+        }
+    }
+
+    /// CSI and OSC sequences, which [`strip_ansi`] takes.
+    const CSI_OSC_ESCAPES: &[&str] = &[
+        "\x1b[31m",
+        "\x1b[0m",
+        "\x1b]8;;https://x\x07",
+        "\x1b]0;t\x1b\\",
+    ];
+
+    /// A sequence of every class [`strip_leftover_escapes`] takes, each
+    /// complete, so it ends where it is written whatever follows it.
+    const LEFTOVER_ESCAPES: &[&str] = &[
+        "\x1b(B",
+        "\x1b#8",
+        "\x1b%G",
+        "\x1b\x07(B",
+        "\x1bP1$r0m\x1b\\",
+        "\x1bP1$r\x18",
+        "\x1bXsos\x1b\\",
+        "\x1b^pm\x1b\\",
+        "\x1b_Ga=q\x1b\\",
+        "\x1b7",
+        "\x1b=",
+    ];
+
+    /// Sequences that run on into what follows them: they end an input.
+    const ENDING_ESCAPES: &[&str] = &[
+        "\x1bPq#0;2",
+        "\x1bXsos",
+        "\x1b^pm",
+        "\x1b_Gf=1",
+        "\x1b]8;;u",
+        "\x1b",
+    ];
+
+    const WORDS: &[&str] = &[
+        "fatal:", "error", "retry", "the", "request", "failed", "key", "(B", "[x]", "--", "=",
+        "café", "日本",
+    ];
+
+    const SEPARATORS: &[&str] = &[" ", "", "\n", "\t"];
+
+    /// One input of words, secrets and escapes, and the random part of each
+    /// secret planted in it. A split secret is cut into pieces of at most
+    /// five characters by [`LEFTOVER_ESCAPES`] and has whitespace on both
+    /// sides, so the first redaction matches none of its pieces and the
+    /// pieces joined are the whole secret with its word boundaries. A CSI
+    /// or OSC between pieces, an escape that eats into them or a word glued
+    /// to them can let the first redaction hide a part and show the other
+    /// pieces apart, which the second stage then joins into a run no
+    /// pattern matches; every character of that run was visible, which the
+    /// subsequence half of the property checks.
+    fn planted_input(rng: &mut Rng) -> (String, Vec<String>) {
+        let mut input = String::new();
+        let mut secrets = Vec::new();
+        for _ in 0..=rng.below(12) {
+            match rng.below(20) {
+                0..8 => input.push_str(rng.pick(WORDS)),
+                8..10 => input.push_str(rng.pick(CSI_OSC_ESCAPES)),
+                10..13 => input.push_str(rng.pick(LEFTOVER_ESCAPES)),
+                13..17 => {
+                    let (secret, body) = planted_secret(rng);
+                    input.push_str(&secret);
+                    secrets.push(body);
+                }
+                _ => {
+                    let (secret, body) = planted_secret(rng);
+                    input.push(' ');
+                    let mut rest = secret.as_str();
+                    while !rest.is_empty() {
+                        let (piece, after) = rest.split_at((1 + rng.below(5)).min(rest.len()));
+                        input.push_str(piece);
+                        if !after.is_empty() {
+                            input.push_str(rng.pick(LEFTOVER_ESCAPES));
+                        }
+                        rest = after;
+                    }
+                    input.push(' ');
+                    secrets.push(body);
+                }
+            }
+            input.push_str(rng.pick(SEPARATORS));
+        }
+        if rng.below(3) == 0 {
+            input.push_str(rng.pick(ENDING_ESCAPES));
+        }
+        (input, secrets)
+    }
+
+    /// Whether `needle`'s characters appear in `haystack` in order.
+    fn is_subsequence(needle: &str, haystack: &str) -> bool {
+        let mut haystack = haystack.chars();
+        needle
+            .chars()
+            .all(|wanted| haystack.any(|found| found == wanted))
+    }
+
+    /// The safety argument of [`strip_leftover_escapes`], checked over
+    /// 20,000 generated inputs: with `[REDACTED]` marks removed, the
+    /// snippet text is a subsequence of the first redaction's text with
+    /// its marks removed, and no 6-character window of a planted secret
+    /// the first redaction hides appears in it. `SWARM_SNIPPET_SEED`
+    /// replays the seed a failure prints.
+    #[test]
+    fn test_stderr_snippet_text_only_deletes_and_hides_what_the_first_redaction_hides() {
+        let seed = std::env::var("SWARM_SNIPPET_SEED").map_or_else(
+            |_| std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0_u8),
+            |seed| seed.parse().expect("SWARM_SNIPPET_SEED is a u64"),
+        );
+        let mut rng = Rng(seed);
+        for case in 0..20_000 {
+            let (input, secrets) = planted_input(&mut rng);
+            let first = crate::redact::redact(&strip_ansi(&input));
+            let snippet = stderr_snippet_text(&input);
+            let context = format!(
+                "seed {seed} (SWARM_SNIPPET_SEED={seed} replays it), case {case}\n\
+                 input   {input:?}\nfirst   {first:?}\nsnippet {snippet:?}"
+            );
+            assert!(
+                is_subsequence(
+                    &snippet.replace("[REDACTED]", ""),
+                    &first.replace("[REDACTED]", "")
+                ),
+                "the snippet shows a character the first redaction does not\n{context}"
+            );
+            for body in &secrets {
+                let windows = || {
+                    body.as_bytes()
+                        .windows(6)
+                        .map(|w| std::str::from_utf8(w).expect("ASCII"))
+                };
+                if windows().all(|window| !first.contains(window)) {
+                    for window in windows() {
+                        assert!(
+                            !snippet.contains(window),
+                            "the snippet shows {window:?} of a secret the first redaction hides\n{context}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// A child that writes its stderr in two parts 300 ms apart: the
