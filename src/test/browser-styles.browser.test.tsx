@@ -47,8 +47,9 @@ describe("browser styles", () => {
 
   it("computes the mono font utility to JetBrains Mono and loads its face", async () => {
     const probe = mount("font-mono");
+    // Chromium serializes the family name quoted, WebKit bare.
     const family = getComputedStyle(probe).fontFamily;
-    expect(family.split(",")[0]?.trim()).toBe('"JetBrains Mono Variable"');
+    expect(family.split(",")[0]?.trim().replaceAll('"', "")).toBe("JetBrains Mono Variable");
 
     const faces = await document.fonts.load('16px "JetBrains Mono Variable"', "Probe");
     expect(faces.length).toBeGreaterThan(0);
