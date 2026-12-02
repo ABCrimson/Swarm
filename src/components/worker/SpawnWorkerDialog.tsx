@@ -63,13 +63,17 @@ function sharedRead<T>(key: string, read: () => Promise<T>): Promise<T> {
   return promise;
 }
 
-/** Probes `p`; it never rejects, since a failed probe is itself a reason to disable the provider. */
+/** Probes `p`; it never rejects, since a failed probe is itself a reason to disable the provider. The reason is the CLI's or transport's own text, escaped for display. */
 function probeReason(p: AgentProvider): Promise<string | null> {
   return sharedRead(`probe:${p}`, () =>
     agentProbe(p).then(
       (report) =>
-        report.available ? null : (report.detail ?? `${PROVIDER_LABELS[p]} CLI Not Available`),
-      (err: unknown) => `Probe Failed: ${errorMessage(err)}`,
+        report.available
+          ? null
+          : report.detail != null
+            ? escapeForDisplay(report.detail)
+            : `${PROVIDER_LABELS[p]} CLI Not Available`,
+      (err: unknown) => `Probe Failed: ${escapeForDisplay(errorMessage(err))}`,
     ),
   );
 }
@@ -426,14 +430,14 @@ export function SpawnWorkerDialog({
     } catch (err) {
       // The PTY worker exists as a plain terminal; only the agent session failed to attach.
       if (err instanceof AgentSpawnCommandError && err.workerId) {
-        toast.error(`Worker Spawned Without An Agent Session: ${err.message}`);
+        toast.error(`Worker Spawned Without An Agent Session: ${escapeForDisplay(err.message)}`);
         onSpawned?.(err.workerId);
         closeDialog();
         return null;
       }
       // The adapter's own report (an init timeout, a non-zero exit…),
       // never a guessed cause.
-      const message = `Spawn Failed: ${errorMessage(err)}`;
+      const message = `Spawn Failed: ${escapeForDisplay(errorMessage(err))}`;
       toast.error(message);
       return message;
     }
