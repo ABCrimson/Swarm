@@ -786,8 +786,7 @@ pub struct AgentTurnSettledPayload {
     pub worker_id: Uuid,
     /// Correlation id for the settled turn.
     pub turn_id: TurnId,
-    /// `"ok"` or `"error"` — a closed enum, unlike the older
-    /// `ship_settled` receipt's plain-string `status`.
+    /// `"ok"` or `"error"`, a closed enum like [`ShipSettledPayload::status`].
     pub status: AgentTurnStatus,
     /// Error description when `status == `[`AgentTurnStatus::Error`].
     pub error: Option<String>,
