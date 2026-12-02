@@ -6,7 +6,9 @@ import { escapeForDisplay } from "#lib/display-escape";
 // labelled data, and the gate on Allow: while any shortened value has not been
 // expanded with Show All, `useApprovalReview` reports `blocked`. Both approval
 // surfaces (the webview tool prompt and the agent permission row) take the
-// gate from here, so a change to the rule lands on both.
+// gate from here, so a change to the rule lands on both. The webview prompt
+// also holds Allow until its capped argument scroller has shown its end; that
+// hold is the prompt's own, and only its sentence is shared here.
 
 /** Keys in DM Sans, values in JetBrains Mono, one rule per row across both columns. */
 const ARGS = "m-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] text-[12px] leading-normal";
@@ -149,6 +151,8 @@ interface ApprovalReview {
   /** The id of the reason text; point `aria-describedby` at it while blocked. */
   readonly reasonId: string;
   readonly showing: ReadonlySet<string>;
+  /** How many times Show All has grown a value; each one adds content the user has not seen. */
+  readonly expansions: number;
   toggle(key: string): void;
 }
 
@@ -156,16 +160,18 @@ interface ApprovalReview {
 export function useApprovalReview(tool: string, input: unknown): ApprovalReview {
   const [showing, setShowing] = useState<ReadonlySet<string>>(new Set());
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
+  const [expansions, setExpansions] = useState(0);
   const reasonId = useId();
   const args = approvalArgs(tool, input);
   const unseen = args.filter((arg) => isTruncated(arg) && !seen.has(arg.key));
   const toggle = (key: string): void => {
+    if (!showing.has(key)) setExpansions((count) => count + 1);
     setShowing((prev) =>
       prev.has(key) ? prev.difference(new Set([key])) : prev.union(new Set([key])),
     );
     setSeen((prev) => prev.union(new Set([key])));
   };
-  return { args, unseen, blocked: unseen.length > 0, reasonId, showing, toggle };
+  return { args, unseen, blocked: unseen.length > 0, reasonId, showing, expansions, toggle };
 }
 
 /** Every field of the call as escaped, labelled data. */
@@ -190,17 +196,32 @@ export function ApprovalArgList({
   );
 }
 
-/** Why Allow is off; renders nothing once every shortened value has been expanded. */
+/**
+ * Why Allow is off, as the element the held buttons' `aria-describedby`
+ * names (`review.reasonId`): the Show All sentence while a shortened value
+ * is unexpanded, otherwise the scroll sentence while `scrollHeld` (the
+ * webview prompt's hold on arguments whose end has not been on screen).
+ * Renders nothing when neither holds Allow.
+ */
 export function ApprovalBlockedReason({
   review,
+  scrollHeld = false,
 }: {
   readonly review: ApprovalReview;
+  readonly scrollHeld?: boolean;
 }): React.ReactElement | null {
-  if (!review.blocked) return null;
+  if (review.blocked) {
+    return (
+      <p id={review.reasonId} className={REASON}>
+        Allow Is Off Until You Have Used Show All On Every Shortened Value (
+        {review.unseen.map((arg) => arg.label).join(", ")}).
+      </p>
+    );
+  }
+  if (!scrollHeld) return null;
   return (
     <p id={review.reasonId} className={REASON}>
-      Allow Is Off Until You Have Used Show All On Every Shortened Value (
-      {review.unseen.map((arg) => arg.label).join(", ")}).
+      Allow Is Off Until You Have Scrolled To The End Of The Arguments.
     </p>
   );
 }

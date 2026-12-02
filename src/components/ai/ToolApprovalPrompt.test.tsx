@@ -1,10 +1,18 @@
 // The approval prompt shows a worker's oldest waiting AI tool call, counts
-// the others, and answers it: Allow Once, Allow For Session, Deny.
+// the others, and answers it: Allow Once, Allow For Session, Deny. Allow is
+// held until the argument scroller's end has been on screen, which jsdom
+// cannot lay out: `#test/intersection-observer` says what the observer on
+// that end reports (`intersecting: true` is a call whose arguments fit).
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToolApprovalPrompt } from "#components/ai/ToolApprovalPrompt";
+import {
+  installIntersectionObserver,
+  observations,
+  setIntersecting,
+} from "#test/intersection-observer";
 
 vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -21,9 +29,28 @@ import { executeTool, getPendingToolApprovals, resetToolApprovals } from "#lib/t
 const W = "11111111-2222-4333-8444-555555555555";
 const OTHER = "66666666-7777-4888-8999-aaaaaaaaaaaa";
 
+const SCROLL_REASON = "Allow Is Off Until You Have Scrolled To The End Of The Arguments.";
+
+beforeEach(() => {
+  // Arguments that fit their scroller, unless a test says otherwise.
+  installIntersectionObserver({ intersecting: true });
+});
+
 afterEach(() => {
   resetToolApprovals();
 });
+
+/** The named answer button, once the observer on the argument scroller's end has let it act. */
+async function released(name: "Allow Once" | "Allow For Session"): Promise<HTMLElement> {
+  const button = await screen.findByRole("button", { name });
+  await vi.waitFor(() => expect(button).toBeEnabled());
+  return button;
+}
+
+/** Reports the argument scroller's end on screen (or off it), inside act so React applies the answer. */
+function scrollEnd(onScreen: boolean): void {
+  act(() => setIntersecting(onScreen));
+}
 
 describe("ToolApprovalPrompt", () => {
   it("renders nothing while no call waits", () => {
@@ -45,7 +72,7 @@ describe("ToolApprovalPrompt", () => {
     const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt).toHaveTextContent("read_file");
     expect(prompt).toHaveTextContent("/home/u/a.txt");
-    await user.click(screen.getByRole("button", { name: "Allow Once" }));
+    await user.click(await released("Allow Once"));
 
     expect((await result).success).toBe(true);
     expect(screen.queryByRole("group", { name: "Tool Approval" })).toBeNull();
@@ -157,6 +184,180 @@ describe("ToolApprovalPrompt", () => {
     expect(prompt).not.toHaveTextContent(/More Calls? Waiting/);
   });
 
+  it("holds both Allow buttons while the arguments' end has not been on screen, and Deny stays live", async () => {
+    installIntersectionObserver({ intersecting: false });
+    render(<ToolApprovalPrompt workerId={W} />);
+
+    const result = executeTool(
+      "read_file",
+      { path: "/home/u/a.txt" },
+      { originWorker: W, causeSeq: 1 },
+    );
+    const group = await screen.findByRole("group", { name: "read_file Arguments" });
+    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    for (const name of ["Allow Once", "Allow For Session"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(SCROLL_REASON);
+    }
+    expect(screen.getByText(SCROLL_REASON)).toBeInTheDocument();
+    expect(group).not.toContainElement(screen.getByText(SCROLL_REASON));
+
+    scrollEnd(true);
+
+    for (const name of ["Allow Once", "Allow For Session"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toBeEnabled();
+      expect(button).not.toHaveAttribute("aria-describedby");
+    }
+    expect(screen.queryByText(SCROLL_REASON)).toBeNull();
+    // Scrolling back up does not take the release back.
+    scrollEnd(false);
+    expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Allow Once" }));
+    expect((await result).success).toBe(true);
+  });
+
+  it("watches a sentinel that is the scroller's last, empty child, with the scroller as the root", async () => {
+    installIntersectionObserver({ intersecting: false });
+    render(<ToolApprovalPrompt workerId={W} />);
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, { originWorker: W, causeSeq: 1 });
+    const group = await screen.findByRole("group", { name: "read_file Arguments" });
+    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    const [watch] = observations();
+    expect(watch?.root).toBe(group);
+    expect(watch?.target).toBe(group.lastElementChild);
+    expect(watch?.target.childNodes).toHaveLength(0);
+    // Reached once, the observer is done.
+    scrollEnd(true);
+    expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
+    expect(observations()).toHaveLength(0);
+  });
+
+  it("releases a call whose arguments fit without any scrolling", async () => {
+    render(<ToolApprovalPrompt workerId={W} />);
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, { originWorker: W, causeSeq: 1 });
+
+    expect(await released("Allow Once")).not.toHaveAttribute("aria-describedby");
+    expect(await released("Allow For Session")).toBeEnabled();
+    expect(screen.queryByText(SCROLL_REASON)).toBeNull();
+  });
+
+  it("holds the next call again once the first is answered", async () => {
+    installIntersectionObserver({ intersecting: false });
+    const user = userEvent.setup();
+    render(<ToolApprovalPrompt workerId={W} />);
+    const prov = { originWorker: W, causeSeq: 1 };
+
+    const first = executeTool("read_file", { path: "/home/u/a.txt" }, prov);
+    const second = executeTool("read_file", { path: "/home/u/b.txt" }, prov);
+    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    scrollEnd(true);
+    await user.click(screen.getByRole("button", { name: "Allow Once" }));
+    expect((await first).success).toBe(true);
+
+    const prompt = screen.getByRole("group", { name: "Tool Approval" });
+    expect(prompt).toHaveTextContent("/home/u/b.txt");
+    expect(screen.getByRole("button", { name: "Allow Once" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Allow Once" })).toHaveAccessibleDescription(
+      SCROLL_REASON,
+    );
+    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    scrollEnd(true);
+    await user.click(screen.getByRole("button", { name: "Allow Once" }));
+    expect((await second).success).toBe(true);
+  });
+
+  it("keeps the hold when a second call arrives behind a held one", async () => {
+    installIntersectionObserver({ intersecting: false });
+    render(<ToolApprovalPrompt workerId={W} />);
+    const prov = { originWorker: W, causeSeq: 1 };
+
+    void executeTool("read_file", { path: "/home/u/a.txt" }, prov);
+    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    void executeTool("read_file", { path: "/home/u/b.txt" }, prov);
+
+    expect(await screen.findByText("1 More Call Waiting")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Allow Once" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Allow For Session" })).toBeDisabled();
+    expect(screen.getByText(SCROLL_REASON)).toBeInTheDocument();
+  });
+
+  it("turns the hold back on when Show All grows the arguments, until the new end is reached", async () => {
+    installIntersectionObserver({ intersecting: false });
+    const user = userEvent.setup();
+    render(<ToolApprovalPrompt workerId={W} />);
+
+    void executeTool("spawn_worker", { name: "n".repeat(2000) }, { originWorker: W, causeSeq: 1 });
+    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    const session = screen.getByRole("button", { name: "Allow For Session" });
+    // Both holds apply; the Show All sentence is the one shown.
+    expect(session).toHaveAccessibleDescription(/Show All/);
+    scrollEnd(true);
+    expect(session).toBeDisabled();
+    expect(session).toHaveAccessibleDescription(/Show All/);
+
+    await user.click(screen.getByRole("button", { name: "Show All" }));
+
+    expect(session).toBeDisabled();
+    expect(session).toHaveAccessibleDescription(SCROLL_REASON);
+    await vi.waitFor(() => expect(observations()).toHaveLength(1));
+    scrollEnd(true);
+    expect(session).toBeEnabled();
+
+    // Show Less shrinks what was already seen: no new hold.
+    await user.click(screen.getByRole("button", { name: "Show Less" }));
+    expect(session).toBeEnabled();
+
+    // Growing it again does.
+    await user.click(screen.getByRole("button", { name: "Show All" }));
+    expect(session).toBeDisabled();
+    expect(session).toHaveAccessibleDescription(SCROLL_REASON);
+  });
+
+  it("fails closed when no observer ever reports: Allow stays off, its reason shows, Deny still answers", async () => {
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const user = userEvent.setup();
+    render(<ToolApprovalPrompt workerId={W} />);
+
+    const result = executeTool(
+      "read_file",
+      { path: "/home/u/a.txt" },
+      { originWorker: W, causeSeq: 1 },
+    );
+    const allow = await screen.findByRole("button", { name: "Allow Once" });
+    expect(allow).toBeDisabled();
+    expect(allow).toHaveAccessibleDescription(SCROLL_REASON);
+
+    allow.focus();
+    await user.keyboard("{Enter}");
+    fireEvent.click(allow);
+    fireEvent.click(screen.getByRole("button", { name: "Allow For Session" }));
+    expect(getPendingToolApprovals()).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Deny" }));
+    expect((await result).success).toBe(false);
+  });
+
+  it("never holds a call with no arguments", () => {
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const p = vi.mocked(getPendingToolApprovals);
+    p.mockReturnValue([
+      { id: "r3", tool: "future_tool", input: undefined, sessionAllowed: true, workerId: W },
+    ]);
+    try {
+      render(<ToolApprovalPrompt workerId={W} />);
+      expect(screen.queryByRole("group", { name: "future_tool Arguments" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
+      expect(screen.queryByText(SCROLL_REASON)).toBeNull();
+    } finally {
+      p.mockReset();
+    }
+  });
+
   it("denies the call on Deny", async () => {
     const user = userEvent.setup();
     render(<ToolApprovalPrompt workerId={W} />);
@@ -179,7 +380,7 @@ describe("ToolApprovalPrompt", () => {
     const prov = { originWorker: W, causeSeq: 1 };
 
     const first = executeTool("read_file", { path: "/home/u/a.txt" }, prov);
-    await user.click(await screen.findByRole("button", { name: "Allow For Session" }));
+    await user.click(await released("Allow For Session"));
     expect((await first).success).toBe(true);
 
     expect((await executeTool("read_file", { path: "/home/u/a.txt" }, prov)).success).toBe(true);
@@ -322,7 +523,7 @@ describe("ToolApprovalPrompt", () => {
     expect(prompt.textContent).toContain(content);
     expect(within(prompt).queryByText(/More Characters$/)).toBeNull();
     expect(screen.getByRole("button", { name: "Show Less" })).toHaveFocus();
-    expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
+    expect(await released("Allow Once")).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: "Show Less" }));
 
@@ -369,7 +570,7 @@ describe("ToolApprovalPrompt", () => {
     const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt.textContent).toContain(command);
     expect(screen.queryByRole("button", { name: "Show All" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
+    expect(await released("Allow Once")).toBeEnabled();
   });
 
   it("renders a nested object as canonical JSON", () => {
@@ -407,7 +608,7 @@ describe("ToolApprovalPrompt", () => {
 
     await user.click(screen.getByRole("button", { name: "Show All" }));
 
-    expect(screen.getByRole("button", { name: "Allow For Session" })).toBeEnabled();
+    expect(await released("Allow For Session")).toBeEnabled();
   });
 
   it("never truncates a file path", async () => {
@@ -419,7 +620,7 @@ describe("ToolApprovalPrompt", () => {
     const prompt = await screen.findByRole("group", { name: "Tool Approval" });
     expect(prompt.textContent).toContain(path);
     expect(screen.queryByRole("button", { name: "Show All" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Allow Once" })).toBeEnabled();
+    expect(await released("Allow Once")).toBeEnabled();
   });
 
   it("does not show another worker's calls", async () => {

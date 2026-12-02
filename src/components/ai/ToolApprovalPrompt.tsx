@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "#components/ui/Button";
 import {
   type ApprovalChoice,
@@ -36,6 +36,44 @@ const COUNTER =
 const ARGS_SCROLLER =
   "approval-args scroll-area -mx-4 mt-1 min-h-[calc(1lh+0.5rem)] shrink overflow-y-auto px-4 text-[12px] leading-normal -outline-offset-2";
 
+/**
+ * The scroll hold on Allow: whether the end of the argument scroller has
+ * been on screen since the content last grew. A zero-height sentinel is the
+ * scroller's last child, watched by an IntersectionObserver whose root is the
+ * scroller, so arguments that fit release at the first observation and long
+ * ones when scrolled to their end (no scroll listener, no layout read).
+ * Scrolling back up keeps the release; each Show All expansion (`grown`)
+ * holds again until the new end is reached, with a new observer, because one
+ * reports only changes after its first entry. The hold starts on and stays on
+ * until an observer says otherwise, so an engine without IntersectionObserver
+ * keeps Allow off, with its reason shown, and Deny still answers.
+ */
+function useEndSeen(grown: number) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const [seenAt, setSeenAt] = useState<number | null>(null);
+  useEffect(() => {
+    const root = scroller.current;
+    const target = end.current;
+    if (root === null || target === null || typeof IntersectionObserver !== "function") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.every((entry) => !entry.isIntersecting)) return;
+        setSeenAt(grown);
+        observer.disconnect();
+      },
+      // The scroller's height can be fractional while scroll offsets are whole
+      // pixels, so at the end the sentinel can sit half a pixel below the
+      // root's edge (measured in Chromium and WebKit at a 160.5 px scroller):
+      // one pixel of bottom margin counts that as reached.
+      { root, rootMargin: "0px 0px 1px" },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [grown]);
+  return { seen: seenAt === grown, scroller, end };
+}
+
 function ApprovalRow({
   request,
   waiting,
@@ -47,6 +85,9 @@ function ApprovalRow({
   readonly onResolved?: (() => void) | undefined;
 }): React.ReactElement {
   const review = useApprovalReview(request.tool, request.input);
+  const { seen, scroller, end } = useEndSeen(review.expansions);
+  const scrollHeld = review.args.length > 0 && !seen;
+  const held = review.blocked || scrollHeld;
   // Answering removes this row, so a focused button would drop focus to <body>; hand it back to the chat.
   const answer = (choice: ApprovalChoice, button: HTMLButtonElement): void => {
     const hadFocus = document.activeElement === button;
@@ -66,6 +107,7 @@ function ApprovalRow({
       {review.args.length > 0 && (
         // biome-ignore lint/a11y/useSemanticElements: the arguments are data (a description list), not form controls; the row and the prompt around them are the fieldsets.
         <div
+          ref={scroller}
           role="group"
           aria-label={`${request.tool} Arguments`}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable so it can be scrolled without a mouse (WCAG 2.1.1); WebKit (WKWebView, WebKitGTK) does not focus scroll containers natively.
@@ -73,15 +115,17 @@ function ApprovalRow({
           className={ARGS_SCROLLER}
         >
           <ApprovalArgList review={review} />
+          {/* The scroll hold's sentinel: empty, so it has no height and adds nothing to the scroll range. */}
+          <div ref={end} />
         </div>
       )}
-      <ApprovalBlockedReason review={review} />
+      <ApprovalBlockedReason review={review} scrollHeld={scrollHeld} />
       <div className={ACTIONS}>
         <Button
           size="sm"
           variant="primary"
-          disabled={review.blocked}
-          aria-describedby={review.blocked ? review.reasonId : undefined}
+          disabled={held}
+          aria-describedby={held ? review.reasonId : undefined}
           onClick={(e) => answer("once", e.currentTarget)}
         >
           Allow Once
@@ -90,8 +134,8 @@ function ApprovalRow({
           <Button
             size="sm"
             variant="secondary"
-            disabled={review.blocked}
-            aria-describedby={review.blocked ? review.reasonId : undefined}
+            disabled={held}
+            aria-describedby={held ? review.reasonId : undefined}
             onClick={(e) => answer("session", e.currentTarget)}
           >
             Allow For Session
@@ -114,8 +158,10 @@ function ApprovalRow({
  * from model strings). A long value is cut with a count of what is hidden;
  * commands and file paths never are. Only the arguments scroll: the
  * heading, the reason line and the buttons never shrink. Allow Once and
- * Allow For Session stay off until each cut value has been expanded once;
- * Deny is always available. An answer given from a focused button calls `onResolved`,
+ * Allow For Session stay off until each cut value has been expanded once
+ * and the arguments' end has been on screen (scrolled to, or fitting
+ * without scrolling), again after Show All grows them; Deny is always
+ * available. An answer given from a focused button calls `onResolved`,
  * which moves focus off the row before it unmounts. Shows the calls made by
  * `workerId`'s turn (and any whose worker is unknown). The tool loop stays
  * paused until each call is answered. The prompt is a named group; every
@@ -144,7 +190,7 @@ export function ToolApprovalPrompt({
           {`Approval Needed: ${request.tool}`}
         </span>
       ))}
-      {/* Keyed by the call, so the next one starts with its own Show All state. */}
+      {/* Keyed by the call, so the next one starts with its own Show All and scroll state. */}
       <ApprovalRow
         key={first.id}
         request={first}

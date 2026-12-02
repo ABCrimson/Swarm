@@ -3,7 +3,9 @@
 // `#test/browser-styles`, in a 480 px column at the pane heights the
 // direction measured. jsdom has no layout, so the geometry lives here: the
 // form, the heading, the reason line and the buttons never shrink; only the
-// arguments scroll; a control reached with Tab is scrolled into view.
+// arguments scroll; a control reached with Tab is scrolled into view. So does
+// the scroll hold on Allow: a real IntersectionObserver rooted at the
+// argument scroller, released when the scroller's end comes on screen.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -18,6 +20,7 @@ vi.mock(import("#lib/tauri"), { spy: true });
 
 const W = "11111111-2222-4333-8444-555555555555";
 const PROV = { originWorker: W, causeSeq: 1 } as const;
+const SCROLL_REASON = "Allow Is Off Until You Have Scrolled To The End Of The Arguments.";
 
 /** A 23-line heredoc, the long command the direction drew; its line breaks show spelled. */
 const HEREDOC = [
@@ -76,6 +79,10 @@ function mount(height: number): HTMLElement {
   const mounted = root;
   flushSync(() => mounted.render(<AIChat workerId={W} />));
   return host;
+}
+
+function resize(height: number): void {
+  host?.style.setProperty("block-size", `${height}px`);
 }
 
 const band = page.getByRole("group", { name: "Tool Approval" });
@@ -153,7 +160,7 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       expect(inside(heredoc.form, heredoc.pane)).toBe(true);
     });
 
-    it(`sizes a one-row call's scroller to its content at ${height} px`, async () => {
+    it(`sizes a one-row call's scroller to its content at ${height} px and holds nothing`, async () => {
       mount(height);
 
       void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
@@ -162,8 +169,102 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       expect(args.scrollHeight).toBe(args.clientHeight);
       await expect.element(allowOnce).toBeEnabled();
       await expect.element(allowSession).toBeEnabled();
+      await expect.element(page.getByText(SCROLL_REASON)).not.toBeInTheDocument();
     });
   }
+
+  it("ends the scroller in a zero-height sentinel", async () => {
+    mount(330);
+
+    void executeTool("run_command", { workerId: W, command: HEREDOC }, PROV);
+    const { args } = await prompt("run_command");
+
+    const sentinel = args.lastElementChild;
+    expect(sentinel?.getBoundingClientRect().height).toBe(0);
+  });
+
+  it("holds the heredoc at 330 px until End in the focused scroller reaches its end; Deny is live throughout", async () => {
+    mount(330);
+
+    void executeTool("run_command", { workerId: W, command: HEREDOC }, PROV);
+    const { args } = await prompt("run_command");
+    expect(overflows(args)).toBe(true);
+    await expect.element(allowOnce).toBeDisabled();
+    await expect.element(allowSession).toBeDisabled();
+    await expect.element(allowOnce).toHaveAccessibleDescription(SCROLL_REASON);
+    await expect.element(deny).toBeEnabled();
+
+    args.focus();
+    await userEvent.keyboard("{End}");
+
+    await expect
+      .poll(() => args.scrollTop + args.clientHeight)
+      .toBeGreaterThanOrEqual(args.scrollHeight - 1);
+    await expect.element(allowOnce).toBeEnabled();
+    await expect.element(allowSession).toBeEnabled();
+    await expect.element(page.getByText(SCROLL_REASON)).not.toBeInTheDocument();
+    await expect.element(deny).toBeEnabled();
+
+    // Back at the top, the release stands.
+    await userEvent.keyboard("{Home}");
+    await expect.poll(() => args.scrollTop).toBe(0);
+    await expect.element(allowOnce).toBeEnabled();
+  });
+
+  it("keeps the hold while scrolling stops short of the end", async () => {
+    mount(330);
+
+    void executeTool("run_command", { workerId: W, command: HEREDOC }, PROV);
+    const { args } = await prompt("run_command");
+    args.scrollTop = args.scrollHeight - args.clientHeight - 30;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    await expect.element(allowOnce).toBeDisabled();
+    await expect.element(allowOnce).toHaveAccessibleDescription(SCROLL_REASON);
+  });
+
+  it("releases the hold when a taller pane lets the heredoc fit", async () => {
+    mount(240);
+
+    void executeTool("run_command", { workerId: W, command: HEREDOC }, PROV);
+    const { args } = await prompt("run_command");
+    expect(overflows(args)).toBe(true);
+    await expect.element(allowOnce).toBeDisabled();
+
+    resize(1400);
+
+    await expect.poll(() => overflows(args)).toBe(false);
+    await expect.element(allowOnce).toBeEnabled();
+  });
+
+  it("re-arms the hold when Show All grows the arguments, until the new end is reached", async () => {
+    mount(330);
+
+    void executeTool(
+      "write_file",
+      { path: "/home/u/.swarm/flow.ts", content: WRITE_CONTENT },
+      PROV,
+    );
+    const { args } = await prompt("write_file");
+    args.focus();
+    await userEvent.keyboard("{End}");
+    await expect
+      .poll(() => args.scrollTop + args.clientHeight)
+      .toBeGreaterThanOrEqual(args.scrollHeight - 1);
+    // The end has been seen; Show All still holds Allow with its own sentence.
+    await expect.element(allowOnce).toHaveAccessibleDescription(/Show All/);
+
+    await userEvent.click(page.getByRole("button", { name: "Show All" }));
+
+    expect(overflows(args)).toBe(true);
+    await expect.element(allowOnce).toBeDisabled();
+    await expect.element(allowOnce).toHaveAccessibleDescription(SCROLL_REASON);
+
+    args.focus();
+    await userEvent.keyboard("{End}");
+    await expect.element(allowOnce).toBeEnabled();
+  });
 
   it("scrolls Show All into its scroller when Tab reaches it", async () => {
     mount(240);
