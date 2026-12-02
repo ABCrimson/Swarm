@@ -151,8 +151,9 @@ describe("stripAnsi", () => {
     expect(stripAnsi(`${"\u001b[1".repeat(300_000)}\u001b[mx`)).toBe("x");
     expect(stripAnsi(`x\u001b(${"\n".repeat(500_000)}`)).toBe(`x${"\n".repeat(500_000)}`);
     expect(stripAnsi(`x${"\u001b\n".repeat(500_000)}`)).toBe(`x${"\n".repeat(500_000)}`);
-    // A linear scan takes milliseconds; a quadratic one takes minutes.
-    expect(performance.now() - start).toBeLessThan(500);
+    // A linear scan takes a few hundred milliseconds, and about three times that under coverage on a
+    // shared CI runner; a quadratic one walks on the order of 10^11 code units and takes minutes.
+    expect(performance.now() - start).toBeLessThan(5000);
   });
 });
 
