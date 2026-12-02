@@ -2,7 +2,7 @@
 
 > The command, event and wire-protocol contract of the SWARM Orchestrator backend: 44 commands, one ordered event stream, two transports.
 
-The backend is one Rust library, `swarm-core`, behind two shells. Both expose the same registry commands and the same event stream; the desktop shell adds the [native commands](#native-commands-desktop-only):
+The backend is one Rust library, `swarm-core`, behind two shells. Both expose the same registry commands and the same event stream, over these transports (the desktop shell adds the [native commands](#native-commands-desktop-only)):
 
 | Transport | Shell | Commands | Events |
 |---|---|---|---|
