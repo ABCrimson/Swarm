@@ -42,9 +42,9 @@ const LIVENESS_TIMEOUT: Duration = Duration::from_millis(500);
 /// far below anything a missing liveness check could produce.
 const SLACK: Duration = Duration::from_secs(3);
 
-/// How long the server hears nothing from a client before it drops it: the
-/// first ping goes out at most one interval after the last frame, and the
-/// writer gets the liveness timeout to write it.
+/// How long the server hears nothing from an idle client before it drops
+/// it: the first ping goes out at most one interval after the last frame,
+/// and its pong gets the liveness timeout.
 const SILENCE_LIMIT: Duration = PING_INTERVAL.saturating_add(LIVENESS_TIMEOUT);
 
 /// `swarmd::serve` with the full router on an ephemeral loopback port, one

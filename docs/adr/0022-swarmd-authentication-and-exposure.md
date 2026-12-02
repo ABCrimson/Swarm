@@ -63,8 +63,9 @@ reach the port.
   once the peer has taken a share of its send buffer, so a peer reading slowly through a small
   receive window can be dropped too, not only one that stopped reading. A served peer that sends a
   request at least every 10 s and reads the answers keeps its HTTP slot. An authenticated WebSocket is pinged
-  every 20 s and dropped once 60 s pass with no frame from it (the ping interval plus the 40 s a ping
-  may wait behind the batch being written), or once one batch of frames to it takes 40 s to write.
+  every 20 s and dropped once 60 s pass with no frame from it (the ping interval plus the 40 s
+  liveness timeout; a ping held back by a batch being written gets 40 s for its pong from when it is
+  written), or once one batch of frames to it takes 40 s to write.
 - **A throttle per kind for pre-authentication refusal logs.** The exposure gate's refusals, the
   `Host`/`Origin` allow-list's, the upgrade's `503`s, the handshake's closes for a bad `hello` or at
   its deadline, and its closes for a wrong or missing token are each logged once, then at most one
