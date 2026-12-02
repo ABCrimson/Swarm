@@ -499,7 +499,7 @@ export function SpawnWorkerDialog({
           e.target === e.currentTarget && isOutside(e.currentTarget, e.clientX, e.clientY);
       }}
       onClick={(e) => {
-        // Only engines without `closedby` (WebKit today) take this path. A
+        // Only engines without `closedby` (older WKWebView and WebKitGTK) take this path. A
         // backdrop click is pressed and released on the dialog itself at a
         // point outside its border box; mid-spawn it is refused like every
         // other dismissal.

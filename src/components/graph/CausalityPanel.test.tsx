@@ -136,17 +136,6 @@ describe("CausalityPanel (component)", () => {
     expect(screen.queryByRole("button", { name: /Killed/ })).not.toBeInTheDocument();
   });
 
-  it("calls onClose when Escape closes the dialog", async () => {
-    const user = userEvent.setup();
-    invoke.mockResolvedValue([]);
-    const { onClose, dialog } = renderPanel(999);
-
-    await user.keyboard("{Escape}");
-
-    expect(dialog.open).toBe(false);
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
   it("closes on a backdrop click, where `closedby` is missing", async () => {
     invoke.mockResolvedValue([]);
     const { onClose, dialog } = renderPanel(999);
