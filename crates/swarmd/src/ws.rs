@@ -78,11 +78,14 @@
 //! queued, keeping headroom for persistent frames; they cannot be replayed
 //! anyway. Whatever is enqueued keeps its FIFO position.
 //!
-//! `rpcResult` frames carry no seq and ride a second, low-volume lane that
-//! the writer always serves first, so a PTY flood cannot delay RPC results
-//! (the command that would stop the flood among them). Close frames and
-//! pings use that lane too. The writer coalesces whatever is already queued
-//! into one flush.
+//! `rpcResult` frames carry no seq and ride a second, low-volume control
+//! lane that the writer serves before the event lane, so a PTY flood cannot
+//! delay RPC results (the command that would stop the flood among them).
+//! Close frames use that lane too. Pings ride a third lane of their own,
+//! with room for one, which the writer serves before the other two, so a
+//! control lane full of RPC results can neither refuse a ping nor hold it
+//! behind them. The
+//! writer coalesces whatever is already queued into one flush.
 //!
 //! # Liveness
 //!
@@ -101,16 +104,20 @@
 //! deadline has the ping interval added because a client that sends nothing
 //! of its own (a browser during a replay) is heard only through its pong,
 //! and while the writer is idle the next ping is queued at most one
-//! interval after the last pong. The ping rides the control lane, which
-//! the writer serves only between batches, so it can wait for a batch in
-//! progress; the writer reports when it flushed the batch holding the ping,
-//! and an unanswered ping's pong always gets the full liveness timeout from
-//! that flush: a ping that a slow batch held back past the 60 s mark moves
-//! the read deadline to 40 s after it was written, and while it is still
-//! waiting in the writer there is no read deadline, only the write
-//! deadline. A ping leads its batch, so in a slow batch it reaches the
-//! client, and its pong comes back, before the flush is reported; that
-//! pong still answers it (see `liveness::Liveness`). A client whose link cannot
+//! interval after the last pong. The ping goes to the writer on its own
+//! lane, which the writer takes it from ahead of every other frame each
+//! time it picks the next frame of a batch: a ping queued while a batch is
+//! still being collected joins it, and one queued while a batch is being
+//! flushed waits for that batch. The writer reports when it flushed the
+//! batch holding the ping, and an unanswered ping's pong always gets the
+//! full liveness timeout from that flush: a ping that a slow batch held
+//! back past the 60 s mark moves the read deadline to 40 s after it was
+//! written, and while it is still waiting in the writer there is no read
+//! deadline, only the write deadline. A ping can reach the client before
+//! the rest of its batch is flushed (tungstenite writes its buffer out once
+//! it passes `write_buffer_size`), so its pong can come back before the
+//! flush is reported; that pong still answers it (see
+//! `liveness::Liveness`). A client whose link cannot
 //! carry one batch of up to 64 frames within 40 s (for example a slow link
 //! in the middle of a long `lastSeq` replay) is dropped the same way and
 //! resumes from its `lastSeq` when it reconnects. Either way it gives its
@@ -157,7 +164,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade, close_code};
 use axum::extract::{ConnectInfo, State};
 use axum::http::HeaderMap;
@@ -198,6 +204,10 @@ const EVENT_LANE_CAPACITY: usize = 4096;
 
 /// Capacity of the control lane (`rpcResult` and close frames).
 const CONTROL_LANE_CAPACITY: usize = 256;
+
+/// Capacity of the ping lane: the one ping in flight (see
+/// `liveness::Liveness`).
+const PING_LANE_CAPACITY: usize = 1;
 
 /// In-flight `rpc` tasks allowed per connection.
 const MAX_CONCURRENT_RPC_PER_CONNECTION: usize = 8;
@@ -366,6 +376,7 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
 
     let (events_tx, events_rx) = mpsc::channel(EVENT_LANE_CAPACITY);
     let (control_tx, control_rx) = mpsc::channel(CONTROL_LANE_CAPACITY);
+    let (pings_tx, pings_rx) = mpsc::channel(PING_LANE_CAPACITY);
     let ready = frame(&ServerFrame::Ready {
         server_seq,
         version: PROTOCOL_VERSION,
@@ -378,7 +389,17 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
     let liveness_timeout = state.limits.liveness_timeout;
     let (pinged, mut ping_flushed) = watch::channel(Instant::now());
     tasks.spawn(async move {
-        Ended::Writer(write_frames(sink, events_rx, control_rx, liveness_timeout, &pinged).await)
+        Ended::Writer(
+            write_frames(
+                sink,
+                events_rx,
+                control_rx,
+                pings_rx,
+                liveness_timeout,
+                &pinged,
+            )
+            .await,
+        )
     });
     tasks.spawn(async move {
         Ended::Feeder(
@@ -433,13 +454,11 @@ async fn connection(socket: WebSocket, state: AppState, peer: SocketAddr, admiss
                 }
             },
             _ = ping.tick() => {
-                // A full control lane is still being written; the next tick
-                // tries again, and the liveness deadline holds either way.
-                liveness.tick(|payload| {
-                    control_tx
-                        .try_send(Message::Ping(Bytes::copy_from_slice(&payload)))
-                        .is_ok()
-                });
+                // The clock offers a ping only with none in flight, and the
+                // writer has taken every earlier one off the one-slot lane
+                // (it reported flushing it), so this fails only once the
+                // writer has ended.
+                liveness.tick(|payload| pings_tx.try_send(payload).is_ok());
             }
             Ok(()) = ping_flushed.changed() => {
                 liveness.ping_flushed(*ping_flushed.borrow_and_update());

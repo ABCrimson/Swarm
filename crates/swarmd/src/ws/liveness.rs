@@ -66,7 +66,7 @@ impl Liveness {
 
     /// A ping tick. With no ping in flight, hands the next ping's payload to
     /// `queue` and counts the ping as queued if `queue` returns `true`; a
-    /// ping `queue` could not queue (a full control lane) is tried again on
+    /// ping `queue` could not queue (the writer has ended) is tried again on
     /// the next tick.
     pub(super) fn tick(&mut self, queue: impl FnOnce(PingPayload) -> bool) {
         if self.ping == Ping::Idle && queue(self.next_id.to_be_bytes()) {
@@ -130,8 +130,8 @@ mod tests {
         Duration::from_secs_f64(seconds)
     }
 
-    /// Ticks the clock with a control lane that takes the ping, and returns
-    /// the ping's payload, or `None` when the clock queued no ping.
+    /// Ticks the clock with a ping lane that takes the ping, and returns the
+    /// ping's payload, or `None` when the clock queued no ping.
     fn tick(liveness: &mut Liveness) -> Option<PingPayload> {
         let mut queued = None;
         liveness.tick(|payload| {
@@ -171,8 +171,8 @@ mod tests {
     }
 
     /// While a ping waits in the writer there is no read deadline, and no
-    /// second ping is queued behind it; a ping the full control lane refused
-    /// is not in flight, so the next tick queues it.
+    /// second ping is queued behind it; a ping the lane refused (the writer
+    /// had ended) is not in flight, so the next tick queues it.
     #[test]
     fn test_a_ping_still_in_the_writer_holds_the_deadline() {
         let heard = Instant::now();
@@ -247,6 +247,11 @@ mod tests {
     ///   frame heard, or the timeout after the flush of an unanswered ping.
     /// - C3: no ping is queued while another is in the writer or flushed and
     ///   unanswered.
+    ///
+    /// Every tick, the regular ones included, offers its ping to a model of
+    /// the one-slot ping lane, which refuses it only while the writer has
+    /// not taken the ping before it; a refused tick would leave the clock
+    /// idle with only the idle deadline, so the check fails on one.
     mod model {
         use super::*;
 
@@ -273,8 +278,6 @@ mod tests {
         enum Event {
             /// An extra tick now (the regular ones fire as time advances).
             Tick,
-            /// A tick whose ping the full control lane refuses.
-            TickLaneFull,
             /// The ping is written and its batch flushed at once.
             FlushedNow,
             /// The ping reaches the socket; the rest of its batch is still
@@ -292,9 +295,8 @@ mod tests {
             Advance(u64),
         }
 
-        const EVENTS: [Event; 11] = [
+        const EVENTS: [Event; 10] = [
             Event::Tick,
-            Event::TickLaneFull,
             Event::FlushedNow,
             Event::Enters,
             Event::FlushedLate,
@@ -350,17 +352,22 @@ mod tests {
                 self.start + Duration::from_secs(seconds)
             }
 
-            /// A tick, driven as `ws.rs` drives it.
-            fn tick(&mut self, lane_takes_it: bool) {
+            /// A tick, driven as `ws.rs` drives it: the ping goes to the
+            /// one-slot ping lane, which is free unless the writer has not
+            /// yet taken the ping in flight.
+            fn tick(&mut self) {
+                let lane_free = self.flight.is_none_or(|f| f.entered.is_some());
                 let mut queued = None;
                 self.clock.tick(|payload| {
                     queued = Some(payload);
-                    lane_takes_it
+                    lane_free
                 });
                 let Some(payload) = queued else { return };
-                if !lane_takes_it {
-                    return;
-                }
+                assert!(
+                    lane_free,
+                    "C1: the ping lane refused a ping, so no ping goes out, after {:?}",
+                    self.trace
+                );
                 assert!(
                     self.flight.is_none(),
                     "C3: a ping was queued while {:?} is in flight after {:?}",
@@ -384,8 +391,7 @@ mod tests {
             /// Applies `event` if it can happen now; `false` if it cannot.
             fn apply(&mut self, event: Event) -> bool {
                 match event {
-                    Event::Tick => self.tick(true),
-                    Event::TickLaneFull => self.tick(false),
+                    Event::Tick => self.tick(),
                     Event::FlushedNow | Event::Enters => {
                         let Some(flight) = self.flight.as_mut().filter(|f| f.entered.is_none())
                         else {
@@ -473,7 +479,7 @@ mod tests {
                 while next_tick <= end {
                     self.now = next_tick;
                     self.check_not_dropped();
-                    self.tick(true);
+                    self.tick();
                     self.check();
                     next_tick += I;
                 }
