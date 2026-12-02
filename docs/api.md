@@ -371,7 +371,7 @@ Returns a list of all active workers as serializable info snapshots.
 
 ```typescript
 const workers = await invoke("list_workers");
-// [{ id: "...", state: "running", name: "Agent 1", pid: 1234, startedAt: 1700000000 }]
+// [{ id: "...", state: "running", name: "Agent 1", pid: 1234, startedAt: 1700000000, worktreePath: null, branch: null, lastShippedSeq: null, lastShippedCommit: null }]
 ```
 
 ---
