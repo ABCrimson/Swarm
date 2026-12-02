@@ -152,14 +152,15 @@ impl AttachPermit {
     /// [`AppError::WorkerClosing`] — a kill is closing the worker, from
     /// before this call or since; `handshake` was dropped unfinished (never
     /// polled, when the closing came first). Or the worker's fence is gone
-    /// (a broken invariant), which refuses the same way.
+    /// (a broken invariant), which refuses the same way: the closed
+    /// channel counts as a closing.
     pub async fn unless_closing<F: Future>(&self, handshake: F) -> Result<F::Output, AppError> {
         // The permit's attach count keeps the fence, and so the sender, in
         // the map until the permit drops. Should the channel close anyway,
-        // `wait_for` fails at once and that refuses too: the handshake is
-        // dropped after at most one poll, never run to completion unfenced.
+        // that refuses as a closing does: before the handshake is polled
+        // when it closed first, and otherwise once `wait_for` fails.
         let mut closing = self.closing.clone();
-        if *closing.borrow_and_update() > 0 {
+        if closing.is_closed() || *closing.borrow_and_update() > 0 {
             return Err(worker_closing(self.worker_id));
         }
         tokio::select! {
@@ -695,9 +696,8 @@ mod tests {
         assert!(registry.fences.is_empty());
     }
 
-    /// A permit whose worker's fence is gone refuses a handshake that does
-    /// not finish on its first poll, never running it to completion
-    /// unfenced. The permit's attach count keeps the fence,
+    /// A permit whose worker's fence is gone refuses the handshake and
+    /// drops it unpolled. The permit's attach count keeps the fence,
     /// so only a broken invariant (forced here) can remove it.
     #[tokio::test(start_paused = true)]
     async fn test_unless_closing_fails_closed_when_the_fence_is_gone() {
@@ -720,6 +720,28 @@ mod tests {
             1,
             "the handshake was dropped"
         );
+    }
+
+    /// A permit whose worker's fence is gone refuses even a handshake that
+    /// would finish on its first poll, and never polls it.
+    #[tokio::test(start_paused = true)]
+    async fn test_unless_closing_never_polls_a_ready_handshake_when_the_fence_is_gone() {
+        let registry = AgentSessionRegistry::new();
+        let worker_id = Uuid::new_v4();
+        let ran = Arc::new(AtomicUsize::new(0));
+        let permit = registry.begin_attach(worker_id).unwrap();
+        drop(registry.fences.remove(&worker_id));
+
+        let handshake = {
+            let ran = Arc::clone(&ran);
+            async move {
+                ran.fetch_add(1, Ordering::SeqCst);
+            }
+        };
+        let outcome = permit.unless_closing(handshake).await;
+
+        assert_matches!(outcome, Err(AppError::WorkerClosing { id }) if id == worker_id.to_string());
+        assert_eq!(ran.load(Ordering::SeqCst), 0, "the handshake never ran");
     }
 
     /// On a worker already closing, `unless_closing` refuses without
