@@ -166,7 +166,7 @@ The count starts at the 10,000 capacity. The averaged latency is exposed via `gp
 
 ### Vite + Rolldown
 
-The frontend builds with Vite 8.4.1 using the Rolldown bundler. The React Compiler runs inside `@vitejs/plugin-react` (`react({ compiler: true })`) as the Oxc port, `oxc-transform-react`: its native binding, or its WASI binding where the native one cannot load (Windows Smart App Control). No Babel is involved:
+The frontend builds with Vite 8.4.1 using the Rolldown bundler. The React Compiler runs inside `@vitejs/plugin-react` (`react({ compiler: true })`) as the Oxc port, `oxc-transform-react`: its native binding, or its WASI binding where the native one cannot load (on Windows, an Application Control policy such as Smart App Control). No Babel is involved:
 
 ```ts
 build: {

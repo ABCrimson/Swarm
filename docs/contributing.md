@@ -48,7 +48,7 @@ targets    = [
 The repo is one virtual Cargo workspace: run `cargo` from the repository root, not from `src-tauri`.
 
 > [!WARNING]
-> On a Windows host with Smart App Control in enforce mode, freshly compiled build scripts and test binaries are blocked (`os error 4551`). `cargo fmt` still works; run `clippy` and `test` in WSL. See [`AGENTS.md`](../AGENTS.md#ways-to-hurt-yourself).
+> On Windows, an Application Control policy can block freshly compiled build scripts and test binaries (`os error 4551`). Smart App Control in enforce mode is one source; a hash policy can block them while Smart App Control's enforce flag reads 0. `cargo fmt` still works; if you see 4551, run `cargo check`, `clippy`, `test` and `build` in WSL. A `PATH` longer than 8191 characters breaks native test fixtures and `pnpm` scripts in other ways. See [`AGENTS.md`](../AGENTS.md#ways-to-hurt-yourself).
 
 ### First-Time Setup
 
