@@ -165,6 +165,11 @@
     margin: 3px;
   }
 
+  /* Where both bars meet WebKit paints a neutral grey square of its own; the scroller's ground shows instead. */
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
   /* Without a floor WebKit shrinks the thumb with the content: 3 px at the end of a 1,010-line file, a stray dash too small to grab. */
   ::-webkit-scrollbar-thumb:vertical {
     min-height: 1.5rem;

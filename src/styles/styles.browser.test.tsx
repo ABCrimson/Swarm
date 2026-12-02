@@ -430,4 +430,10 @@ describe("house scrollbar", () => {
     expect(thumbRun(at, h, (y) => [w - 3, y])[0]).toBe(3);
     expect(thumbRun(at, w, (x) => [x, h - 3])[0]).toBe(3);
   });
+
+  it("paints the corner between the two fallback bars in the scroller's ground", async () => {
+    if (CSS.supports("scrollbar-color", "red transparent")) return;
+    const { at, w, h } = await fallbackBars("start");
+    expect(at(w - 3, h - 3)).toBe(at(10, 10));
+  });
 });
