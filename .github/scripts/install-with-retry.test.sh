@@ -12,7 +12,10 @@
 # is waited for and, if never released, fails with the lock as the reason; a
 # failing `dpkg --configure -a` fails the step; a lock error in the output is
 # named as one; as root (ELEVATE set empty) `kill` and `dpkg` run without sudo,
-# and otherwise through the ELEVATE prefix with one SIGKILL call.
+# and otherwise through the ELEVATE prefix with one SIGKILL call; SIGINT or
+# SIGTERM mid-attempt kills what the attempt started and exits 130 or 143, and
+# a second signal during that cleanup neither cuts it short nor changes the
+# exit code.
 #
 # Usage: bash .github/scripts/install-with-retry.test.sh   (from the repo root)
 #        SCRIPT_UNDER_TEST=<file> bash ...   tests another copy of the script
@@ -28,10 +31,17 @@ mkdir "$work/bin"
 cat >"$work/bin/sudo" <<'STUB'
 #!/usr/bin/env bash
 # Records its arguments; with SUDO_DENY set it then fails, as sudo without a
-# password would. Otherwise runs `kill` through bash's builtin (the PATH has no
-# privilege to add) and anything else (dpkg) as the stub on PATH.
+# password would. With SUDO_GATE set, a `kill -STOP` (the first step of ending
+# an attempt) creates $SUDO_GATE.entered and holds the script there until
+# $SUDO_GATE.go exists, for at most 10 s. Otherwise runs `kill` through bash's
+# builtin (the PATH has no privilege to add) and anything else (dpkg) as the
+# stub on PATH.
 printf '%s\n' "$*" >>"$STUB_LOG"
 if [[ -n ${SUDO_DENY:-} ]]; then exit 1; fi
+if [[ -n ${SUDO_GATE:-} && $1 == kill && $2 == -STOP ]]; then
+  : >"$SUDO_GATE.entered"
+  for ((i = 0; i < 200; i++)); do [[ -e $SUDO_GATE.go ]] && break; sleep 0.05; done
+fi
 if [[ $1 == kill ]]; then exec bash -c 'kill "$@"' _ "${@:2}"; fi
 exec "$@"
 STUB
@@ -89,6 +99,16 @@ exit 0
 STUB
 chmod +x "$work/install"
 
+# Runs its arguments in a new session with INT and TERM at their defaults.
+cat >"$work/fresh-session" <<'STUB'
+#!/usr/bin/env perl
+use POSIX ();
+POSIX::setsid();
+$SIG{$_} = "DEFAULT" for qw(INT TERM);
+exec @ARGV or die "exec: $!\n";
+STUB
+chmod +x "$work/fresh-session"
+
 # run <name> [VAR=value...]: runs the script with the stubs first on PATH and
 # short windows; sets $code and $took (seconds), leaves the output in
 # $work/out, the sudo calls in $work/sudo.log, the dpkg calls in
@@ -97,23 +117,87 @@ chmod +x "$work/install"
 # one in $HOLD_LOCK. ELEVATE is sudo unless the case sets it, or sets
 # NO_ELEVATE=1 to leave it unset.
 run() {
+  start_case "$@"
+  local started=$SECONDS
+  env "${case_env[@]}" bash "$script" "$work/install" >"$work/out" 2>&1 || code=$?
+  took=$((SECONDS - started))
+}
+
+# start_case <name> [VAR=value...]: resets the per-case files, sets $code to 0
+# and case_env to the `env` arguments of the run.
+start_case() {
   case_no=$((case_no + 1))
   lockfile=${HOLD_LOCK:-$work/lock.$case_no}
   : >"$work/sudo.log"
   : >"$work/dpkg.log"
   rm -f "$work/count" "$work/leak" "$work/seen"
   : >"$work/leak"
-  local -a elevate=(ELEVATE=sudo)
-  if [[ -n ${NO_ELEVATE:-} ]]; then elevate=(-u ELEVATE); fi
+  case_env=(ELEVATE=sudo)
+  if [[ -n ${NO_ELEVATE:-} ]]; then case_env=(-u ELEVATE); fi
+  case_env+=(STUB_LOG="$work/sudo.log" STUB_DPKG_LOG="$work/dpkg.log"
+    STUB_COUNT="$work/count" STUB_LEAK="$work/leak" STUB_SEEN="$work/seen"
+    LEAK_LOCK="$lockfile" LOCK_FILES="$lockfile" PATH="$work/bin:$PATH"
+    POLL=0.2 STALL_WINDOW=2 DEADLINE=60 MIN_ATTEMPT=2 KILL_WAIT=3 CLEANUP_PAD=1
+    BACKOFF=0 LOCK_WAIT=3 "${@:2}")
   code=0
+}
+
+# wait_file <-e|-s> <file>: polls up to 10 s for `test <op> <file>`; fails if
+# it never holds.
+wait_file() {
+  local i
+  for ((i = 0; i < 200; i++)); do
+    test "$1" "$2" && return 0
+    sleep 0.05
+  done
+  return 1
+}
+
+# kill_session <sid>: SIGKILLs every process still in session <sid>.
+kill_session() {
+  local f line pid
+  local -a fld
+  for f in /proc/[0-9]*/stat; do
+    line=
+    { read -r line <"$f"; } 2>/dev/null || continue
+    read -ra fld <<<"${line##*) }"
+    pid=${f#/proc/}
+    if [[ ${fld[3]-} == "$1" ]]; then kill -KILL "${pid%/stat}" 2>/dev/null || true; fi
+  done
+}
+
+# run_signalled <name> <signal> [<second signal>] [VAR=value...]: runs the
+# script like `run` on an attempt that leaks a lock holder into a new session
+# and then stays silent, and sends <signal> to the script once the holder is
+# up. With a second signal, the stub sudo holds the script at the first
+# `kill -STOP` of its cleanup, the second signal is sent there, and only then
+# is the cleanup let go. The script runs in a session of its own with INT and
+# TERM at their defaults: a background job of a non-interactive shell starts
+# with INT ignored, which the script could not trap. Whatever a broken script
+# leaves in that session is killed afterwards.
+run_signalled() {
+  local name=$1 first=$2 second='' pid
+  shift 2
+  if [[ ${1-} == INT || ${1-} == TERM ]]; then
+    second=$1
+    shift
+  fi
+  start_case "$name" LEAK=1 SILENT_ATTEMPTS=1 STALL_WINDOW=30 "$@"
+  rm -f "$work/gate.entered" "$work/gate.go"
+  if [[ -n $second ]]; then case_env+=(SUDO_GATE="$work/gate"); fi
   local started=$SECONDS
-  env "${elevate[@]}" STUB_LOG="$work/sudo.log" STUB_DPKG_LOG="$work/dpkg.log" \
-    STUB_COUNT="$work/count" STUB_LEAK="$work/leak" STUB_SEEN="$work/seen" \
-    LEAK_LOCK="$lockfile" LOCK_FILES="$lockfile" PATH="$work/bin:$PATH" \
-    POLL=0.2 STALL_WINDOW=2 DEADLINE=60 MIN_ATTEMPT=2 KILL_WAIT=3 CLEANUP_PAD=1 \
-    BACKOFF=0 LOCK_WAIT=3 "${@:2}" \
-    bash "$script" "$work/install" >"$work/out" 2>&1 || code=$?
+  env "${case_env[@]}" "$work/fresh-session" bash "$script" "$work/install" >"$work/out" 2>&1 &
+  pid=$!
+  if wait_file -s "$work/leak"; then
+    kill "-$first" "$pid" 2>/dev/null || true
+    if [[ -n $second ]] && wait_file -e "$work/gate.entered"; then
+      kill "-$second" "$pid" 2>/dev/null || true
+      : >"$work/gate.go"
+    fi
+  fi
+  wait "$pid" || code=$?
   took=$((SECONDS - started))
+  kill_session "$pid"
 }
 
 check() {
@@ -304,6 +388,28 @@ bash "$script" >"$work/out" 2>&1 || code=$?
 ok=no
 if ((code == 2)) && out_has '^usage:'; then ok=yes; fi
 check "no command is a usage error" "$ok"
+
+# 12
+# cleaned_up: one attempt ran, the leaked holder is gone and the cleanup reached
+# its single SIGKILL call.
+cleaned_up() {
+  [[ $(calls) == 1 ]] && leak_gone && [[ $(grep -c '^kill -KILL ' "$work/sudo.log") == 1 ]]
+}
+
+run_signalled sigint INT
+ok=no
+if ((code == 130)) && cleaned_up; then ok=yes; fi
+check "SIGINT mid-attempt kills what the attempt started and exits 130" "$ok"
+
+run_signalled sigterm TERM
+ok=no
+if ((code == 143)) && cleaned_up; then ok=yes; fi
+check "SIGTERM mid-attempt kills what the attempt started and exits 143" "$ok"
+
+run_signalled second-signal INT TERM
+ok=no
+if ((code == 130)) && [[ -e $work/gate.entered ]] && cleaned_up; then ok=yes; fi
+check "a SIGTERM during the cleanup after a SIGINT neither cuts the cleanup short nor changes the exit code" "$ok"
 
 if ((failures)); then
   echo "$failures check(s) failed"

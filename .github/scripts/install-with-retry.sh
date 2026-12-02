@@ -393,9 +393,13 @@ need_budget() {
   fi
 }
 
-# A cancelled job must not leave the attempt running.
+# A cancelled job must not leave the attempt running. The Actions runner
+# cancels a step with SIGINT and sends SIGTERM 7.5 s later if it is still
+# running, so the cleanup ignores both: a second signal that ended the script
+# between the freeze and the kill would leave the tracked set stopped and alive.
+# The exit code is the first signal's.
 on_signal() { # on_signal <exit code>: 130 after SIGINT, 143 after SIGTERM
-  trap - INT TERM
+  trap '' INT TERM
   if ((active)); then end_attempt; fi
   exit "$1"
 }
