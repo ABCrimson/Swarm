@@ -25,8 +25,6 @@ strictPeerDependencies: true
 # resolves, and keeps those for versions it still resolves (pnpm 12.24.0, #18444).
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
-  - "knip@6.50.0"
-  - "globster@1.0.0"
   - "node@28.0.0-nightly20261202ccf9d2d2f9"
   - "react@19.3.0-canary-7d301100-20261202"
   - "react-dom@19.3.0-canary-7d301100-20261202"
@@ -40,8 +38,6 @@ minimumReleaseAgeExclude:
   - "@typescript/typescript-linux-x64@7.1.0-dev.20261202.1"
   - "@typescript/typescript-win32-arm64@7.1.0-dev.20261202.1"
   - "@typescript/typescript-win32-x64@7.1.0-dev.20261202.1"
-  - "vite@8.4.1"
-  - "@testing-library/user-event@14.6.14"
   - "@vitejs/plugin-react@6.3.1"
   - "@playwright/test@1.66.0-alpha-2026-12-02"
   - "playwright-core@1.66.0-alpha-2026-12-02"
