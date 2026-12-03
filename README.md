@@ -204,7 +204,7 @@ The commands a change must pass are listed in [AGENTS.md](AGENTS.md#gates), the 
 | App | 0.14.1 | `package.json` |
 | pnpm | 12.26.0 | `package.json` `packageManager` |
 | Node.js | 28.0.0-nightly20261202ccf9d2d2f9 | `package.json` `devEngines.runtime` |
-| Rust toolchain | nightly-2026-12-02 (rustc 1.102.0-nightly; `rust-version` 1.101, edition 2024) | `rust-toolchain.toml`, `Cargo.toml` |
+| Rust toolchain | nightly-2026-12-03 (rustc 1.102.0-nightly; `rust-version` 1.101, edition 2024) | `rust-toolchain.toml`, `Cargo.toml` |
 | Tauri | 3.0.0-alpha.6 (`tauri`, `tauri-runtime-wry`) | `Cargo.toml` |
 | React | 19.3.0-canary-7d301100-20261202 | `package.json` |
 | TypeScript | 7.1.0-dev.20261202.1 | `package.json` |
