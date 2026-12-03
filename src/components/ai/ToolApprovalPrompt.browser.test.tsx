@@ -691,8 +691,24 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       () => userEvent.click(page.getByRole("option", { name: "Go To Workers" })),
     ],
   ] as const) {
-    it(`answers nothing from ${label} and then a click on Allow Once when the call armed under the command palette`, async () => {
+    it(`answers nothing from ${label} and then a click on Allow Once when the call is armed under the command palette`, async () => {
       const pane = mount(330);
+      // A real press first: the frame starts without focus, and the palette's
+      // focus() on its input would then fire a window focus event that restarts the arming.
+      await userEvent.click(pane, { position: { x: 5, y: 5 } });
+      // The call arms before the palette opens over it, not after arriving
+      // under it: every frame that paints under the palette's full-window
+      // backdrop-filter is slow in WebKit on Linux (Playwright's WebKit 27.2
+      // in ubuntu:26.10, 16 ms without the filter): 50 to 66 ms at 4 CPUs,
+      // 150 to 180 ms at 1 CPU and 600 to 800 ms at a 0.3 CPU quota. The
+      // arming waits two such frames and its 500 ms, so in PR 96's End-to-End
+      // job a call that arrived under the palette was still unarmed after
+      // 2 s, as in one of these two cases in each of 3 runs at a 0.25 CPU
+      // quota. The press meets the same state either way: an armed call
+      // under the open palette.
+      void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
+      await prompt("read_file");
+      await expect.element(allowOnce).toBeEnabled();
       // The real palette: a Radix dialog over the whole window, which fires neither cancel nor close.
       const paletteHost = document.createElement("div");
       document.body.append(paletteHost);
@@ -705,13 +721,13 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
         await expect
           .element(page.getByRole("dialog", { name: "SWARM Command Palette" }))
           .toBeVisible();
-        void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
         // The open palette hides the page from the accessibility tree, so the button is found by its text.
         const allowUnder = () =>
           [...pane.querySelectorAll("button")].find(
             (button) => button.textContent === "Allow Once",
           );
-        await expect.poll(() => allowUnder()?.disabled, { timeout: 2000 }).toBe(false);
+        // Opening the palette restarts nothing: the call is still armed under it.
+        expect(allowUnder()?.disabled).toBe(false);
 
         await close();
         const closedAt = performance.now();
