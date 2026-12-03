@@ -701,10 +701,11 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       // backdrop-filter is slow in WebKit on Linux (Playwright's WebKit 27.2
       // in ubuntu:26.10, 16 ms without the filter): 50 to 66 ms at 4 CPUs,
       // 150 to 180 ms at 1 CPU and 600 to 800 ms at a 0.3 CPU quota. The
-      // arming waits two such frames and its 500 ms, so in PR 96's End-to-End
-      // job a call that arrived under the palette was still unarmed after
-      // 2 s, as in one of these two cases in each of 3 runs at a 0.25 CPU
-      // quota. The press meets the same state either way: an armed call
+      // arming waits two such frames and its 500 ms, so under heavy load a
+      // call that arrives under the palette can stay unarmed past a 2 s
+      // poll: one of these two cases failed that way in each of 3 runs at a
+      // 0.25 CPU quota, and PR 96's End-to-End job failed the same
+      // assertion. The press meets the same state either way: an armed call
       // under the open palette.
       void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
       await prompt("read_file");
