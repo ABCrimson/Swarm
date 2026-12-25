@@ -107,6 +107,16 @@ export function formatMb(v: number): string {
 }
 
 /**
+ * Formats a percentage to one decimal: the measured values are raw floats.
+ *
+ * @param v - Percentage, 0-100.
+ * @returns e.g. `"12.3%"`.
+ */
+export function formatPercent(v: number): string {
+  return `${v.toFixed(1)}%`;
+}
+
+/**
  * Formats a token count with a `k` suffix from 1000 up.
  *
  * @param v - Raw token count.
