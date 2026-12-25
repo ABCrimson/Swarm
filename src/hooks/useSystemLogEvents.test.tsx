@@ -7,7 +7,7 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useSystemLogEvents } from "#hooks/useSystemLogEvents";
+import { pullStartupNotices, useSystemLogEvents } from "#hooks/useSystemLogEvents";
 import { startupNotices } from "#lib/tauri";
 import { useLogStore } from "#store/logs";
 import type { LooseHandler } from "#test/mock-types";
@@ -85,6 +85,7 @@ describe("useSystemLogEvents", () => {
   it("pulls the startup notices into the store", async () => {
     vi.mocked(startupNotices).mockResolvedValueOnce([GIT_NOTICE]);
     renderHook(() => useSystemLogEvents());
+    void pullStartupNotices();
 
     await waitFor(() => expect(useLogStore.getState().entries).toHaveLength(1));
     expect(useLogStore.getState().entries[0]).toMatchObject({
@@ -107,6 +108,7 @@ describe("useSystemLogEvents", () => {
       },
     ]);
     renderHook(() => useSystemLogEvents());
+    void pullStartupNotices();
 
     await waitFor(() => expect(useLogStore.getState().entries).toHaveLength(2));
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
@@ -121,6 +123,7 @@ describe("useSystemLogEvents", () => {
       const pull = Promise.withResolvers<(typeof GIT_NOTICE)[]>();
       vi.mocked(startupNotices).mockReturnValueOnce(pull.promise);
       renderHook(() => useSystemLogEvents());
+      void pullStartupNotices();
       const live = () => registered.get("system_log")?.({ payload: GIT_NOTICE });
 
       if (order === "before") live();
@@ -143,6 +146,7 @@ describe("useSystemLogEvents", () => {
     const failure = new Error("offline");
     vi.mocked(startupNotices).mockRejectedValueOnce(failure);
     renderHook(() => useSystemLogEvents());
+    void pullStartupNotices();
 
     await waitFor(() =>
       expect(error).toHaveBeenCalledWith(

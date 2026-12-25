@@ -33,39 +33,42 @@ function record({ timestamp, level, message, target }: EventPayload<"system_log"
 
 /**
  * Global `system_log` subscription: every backend log envelope becomes a
- * `backend` entry in the Logs page's store. `system_log` events are never
- * replayed, so the hook also pulls the backend's startup notices once (e.g.
- * the worktree-isolation probe's warning when git is missing or too old),
- * after it subscribes: a notice is stored before its event is emitted, so
- * none falls between the two. An error-level notice (saved sessions that
- * could not be read) is shown as a toast too.
+ * `backend` entry in the Logs page's store.
  *
- * `#lib/event-bus` and `#lib/tauri` have already validated the payloads
- * against the backend's `SystemLogPayload`; this hook only maps the level.
+ * `#lib/event-bus` has already validated the payload against the backend's
+ * `SystemLogPayload`; this hook only maps the level.
  *
  * Must be called exactly once at the app root level, alongside
  * `useWorkerEvents`.
  */
 export function useSystemLogEvents(): void {
-  useEffect(() => {
-    const off = onEvent("system_log", ({ payload }) => record(payload));
-    startupNotices().then(
-      (notices) => {
-        for (const notice of notices) {
-          record(notice);
-          // Work may be missing (sessions the backend could not read), so an
-          // error also shows outside the Logs page; a repeat replaces it.
-          if (notice.level === "error") {
-            toast.error(escapeForDisplay(notice.message), {
-              id: `startup-notice-${notice.target}`,
-            });
-          }
+  useEffect(() => onEvent("system_log", ({ payload }) => record(payload)), []);
+}
+
+/**
+ * Pulls the backend's startup notices once (e.g. the worktree-isolation
+ * probe's warning when git is missing or too old), because `system_log`
+ * events are never replayed. App calls it after `connectEventBus()`
+ * resolves: a notice is stored before its event is emitted, so with the
+ * backend subscription in place none falls between the two. An error-level
+ * notice (saved sessions that could not be read) is shown as a toast too.
+ */
+export function pullStartupNotices(): Promise<void> {
+  return startupNotices().then(
+    (notices) => {
+      for (const notice of notices) {
+        record(notice);
+        // Work may be missing (sessions the backend could not read), so an
+        // error also shows outside the Logs page; a repeat replaces it.
+        if (notice.level === "error") {
+          toast.error(escapeForDisplay(notice.message), {
+            id: `startup-notice-${notice.target}`,
+          });
         }
-      },
-      (err: unknown) => {
-        console.error("useSystemLogEvents: could not read the startup notices", err);
-      },
-    );
-    return off;
-  }, []);
+      }
+    },
+    (err: unknown) => {
+      console.error("useSystemLogEvents: could not read the startup notices", err);
+    },
+  );
 }
