@@ -1,0 +1,286 @@
+// Every sentence the recorder says about the log. Its own words are Title
+// Case; commands, paths and what a worker said keep theirs and stay apart
+// from them, so a page can set them in mono. Everything that comes from the
+// log passes through the display escaper here and nowhere else.
+
+import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
+import { pluralize } from "#lib/format";
+import type { LaneAt } from "#lib/recorder/as-of";
+import { clock, clockSeconds, DAY_MS, day, elapsed } from "#lib/recorder/clock";
+import type { Need } from "#lib/recorder/digest";
+import { titled } from "#lib/recorder/marks";
+import { type Action, describeCall } from "#lib/recorder/payload";
+import type { Lane, Moment, PermissionRequest, Recording } from "#lib/recorder/recording";
+
+/** A sentence, and what it quotes from the log. */
+export interface Line {
+  readonly words: string;
+  readonly quote: string | null;
+  /** Whether the quote is a command, a path or an id, and not prose. */
+  readonly code: boolean;
+}
+
+const line = (words: string, quote: string | null = null, code = false): Line => ({
+  words,
+  quote,
+  code,
+});
+
+/** A line as one string, for a title, a label or the live region. */
+export function spoken({ words, quote }: Line): string {
+  return quote === null ? words : `${words} ${quote}`;
+}
+
+const MONEY = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const COMPACT = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
+export function dollars(amount: number): string {
+  return MONEY.format(amount);
+}
+
+export function tokens(amount: number): string {
+  return `${COMPACT.format(amount)} Tokens`;
+}
+
+const PROVIDERS: Readonly<Record<string, string>> = { claude_code: "Claude Code", codex: "Codex" };
+
+export function providerName(provider: string): string {
+  return PROVIDERS[provider] ?? titled(provider);
+}
+
+/** What runs a lane, for a person. */
+export function runsOn(lane: Lane): string {
+  if (lane.kind === "terminal") return "Plain Terminal";
+  if (lane.kind === "chat") return "Chat";
+  return lane.provider === null ? "An Unnamed Agent" : providerName(lane.provider);
+}
+
+/** A worker's name; the start of its id while its spawn is not loaded. */
+export function workerName(recording: Recording, id: string | null): string {
+  if (id === null) return "Swarm";
+  return escapeForDisplay(recording.lanes.get(id)?.name ?? `Worker ${id.slice(0, 8)}`);
+}
+
+/** A time on the page: with its date when `spread` milliseconds are in view and that is over a day. */
+export function stamp(at: number, spread: number, seconds = false): string {
+  const time = seconds ? clockSeconds(at) : clock(at);
+  return spread > DAY_MS ? `${day(at)}, ${time}` : time;
+}
+
+/** A past time as seen from `at`: the clock says which one it was for a day, then it needs its date. */
+export function since(past: number, at: number, seconds = false): string {
+  return stamp(past, at - past, seconds);
+}
+
+/** What a tool call does, its object made safe to show. */
+export function callLine(name: string, input: unknown, root: string | null): Line {
+  const { verb, object }: Action = describeCall(name, input, root);
+  const shown = verb === "Editing" || verb === "Reading";
+  return line(
+    verb,
+    object === "" ? null : shown ? escapePathForDisplay(object) : escapeForDisplay(object),
+    verb !== "Subagent",
+  );
+}
+
+const TO_DO: Readonly<Record<string, string>> = {
+  Editing: "To Edit",
+  Reading: "To Read",
+  Running: "To Run",
+  Fetching: "To Fetch",
+  "Searching For": "To Search For",
+  Subagent: "To Start A Subagent:",
+  Using: "To Use",
+};
+
+/** What a request asks for: "To Run" and the command. */
+export function askLine(recording: Recording, request: PermissionRequest): Line {
+  const root = recording.lanes.get(request.worker)?.root ?? null;
+  const call = callLine(request.tool, request.input, root);
+  return { ...call, words: TO_DO[call.words] ?? "To Use" };
+}
+
+function turnLength(recording: Recording, id: string): string | null {
+  const turn = recording.turns.get(id);
+  return turn?.startKnown && turn.end !== null ? elapsed(turn.end - turn.start) : null;
+}
+
+/** What happened, without the worker's name. */
+export function tell(recording: Recording, moment: Moment): Line {
+  const lane = moment.worker === null ? undefined : recording.lanes.get(moment.worker);
+  switch (moment.kind) {
+    case "spawned":
+      return line(lane === undefined ? "Started" : `Started ${asWhat(lane)}`);
+    case "chat":
+      return line("Started A Chat Turn");
+    case "running":
+      return line("Started A Turn");
+    case "finished": {
+      const length = turnLength(recording, moment.turn);
+      return line(length === null ? "Finished A Turn" : `Finished A Turn In ${length}`);
+    }
+    case "failed": {
+      const error = recording.turns.get(moment.turn)?.error ?? null;
+      return line("Turn Failed", error === null ? null : escapeForDisplay(error));
+    }
+    case "interrupted":
+      return line("Turn Interrupted");
+    case "cut":
+      return line("Turn Cut Off With Its Process");
+    case "silent":
+      return line("Went Silent In The Middle Of A Turn");
+    case "asked": {
+      const request = recording.requests.get(moment.seq);
+      if (request === undefined) return line("Asked You");
+      const asked = askLine(recording, request);
+      return { ...asked, words: `Asked You ${asked.words}` };
+    }
+    case "refused": {
+      const asked = callLine(moment.tool, moment.input, lane?.root ?? null);
+      return { ...asked, words: `Was Refused, ${TO_DO[asked.words] ?? "To Use"}` };
+    }
+    case "subagents":
+      return line(`Sent Out ${pluralize("Subagent", moment.calls.length)}`);
+    case "commit":
+      return line("Committed", escapeForDisplay(moment.sha.slice(0, 8)), true);
+    case "shipStarted":
+      return line("Started To Ship");
+    case "shipped": {
+      const ref = recording.ships.get(moment.ship)?.pushedRef ?? null;
+      return line(ref === null ? "Shipped" : "Shipped To", ref && escapeForDisplay(ref), true);
+    }
+    case "shipFailed": {
+      const message = recording.ships.get(moment.ship)?.error?.message ?? null;
+      return line("Could Not Ship", message && escapeForDisplay(message));
+    }
+    case "message": {
+      const to = moment.to === null ? "Everyone" : workerName(recording, moment.to);
+      return line(`Sent ${to} A Message`, moment.topic && escapeForDisplay(moment.topic), true);
+    }
+    case "killed":
+      return line(`Killed${byWhom(recording, moment.by, moment.worker)}`);
+    case "exited":
+      return line("Stopped By Itself");
+    case "state":
+      return line("Changed State To", titled(moment.state));
+    case "input":
+      return line("Was Given Input", moment.text && escapeForDisplay(moment.text), true);
+    case "file":
+      return line("Wrote", escapePathForDisplay(moment.path), true);
+    case "called":
+    case "result": {
+      const calls = recording.turns.get(moment.turn)?.calls;
+      const call = calls?.find(({ id }) => id === moment.call);
+      if (call === undefined) return line("Used A Tool");
+      const said = callLine(call.name, call.input, lane?.root ?? null);
+      return moment.kind === "called" ? said : { ...said, words: `Done ${said.words}` };
+    }
+    case "other":
+      return line("Recorded", escapeForDisplay(moment.type), true);
+  }
+}
+
+function asWhat(lane: Lane): string {
+  if (lane.kind === "terminal") return "As A Plain Terminal";
+  return lane.kind === "chat" ? "As A Chat" : `On ${runsOn(lane)}`;
+}
+
+/** " By Night Desk" when another worker did it; the log names no person. */
+function byWhom(recording: Recording, by: string | null, worker: string | null): string {
+  return by === null || by === worker ? "" : ` By ${workerName(recording, by)}`;
+}
+
+/** What a lane header says; `short` where name and state share one line. */
+export function stateLine(
+  recording: Recording,
+  lane: LaneAt,
+  at: number,
+  { short = false }: { readonly short?: boolean } = {},
+): Line {
+  const when = (past: number) => since(past, at);
+  switch (lane.state) {
+    case "notStarted":
+      return line(short ? "Not Yet" : "Not Started Yet");
+    case "unknown":
+      return line("Not Loaded");
+    case "working": {
+      const lasted = `Working ${elapsed(at - lane.since)}`;
+      if (lane.call === null || short) return line(lasted);
+      return callLine(lane.call.name, lane.call.input, lane.lane.root);
+    }
+    case "waiting":
+      return line(`${short ? "Waiting" : "Waiting On You"} ${elapsed(at - lane.since)}`);
+    case "silent":
+      return line(`${short ? "Silent" : "Silent Mid-Turn"} Since ${when(lane.since)}`);
+    case "idle":
+      return line(at - lane.since < 60_000 ? "Just Finished" : `Idle ${elapsed(at - lane.since)}`);
+    case "lastHeard":
+      return line(`${short ? "Heard" : "Last Heard"} ${when(lane.since)}`);
+    case "terminal":
+      return line("Terminal Open");
+    case "ended": {
+      const { how, by } = lane.end;
+      const actor = short ? "" : byWhom(recording, by, lane.lane.id);
+      const what = how === "killed" ? "Killed" : "Exited";
+      return line(short ? `${what} ${when(lane.since)}` : `${what} At ${when(lane.since)}${actor}`);
+    }
+  }
+}
+
+/** What a worker had cost: dollars where its provider reports a price, tokens where it reports only those. */
+export function costOf({ lane, dollars: spent, tokens: used }: LaneAt): string | null {
+  if (spent > 0) return dollars(spent);
+  return lane.priced !== true && used > 0 ? tokens(used) : null;
+}
+
+/** A need besides a waiting request, worker first. */
+export function needLine(recording: Recording, { kind, moment }: Need): string {
+  const name = workerName(recording, moment.worker);
+  switch (kind) {
+    case "shipFailed": {
+      const ship = moment.kind === "shipFailed" ? recording.ships.get(moment.ship) : undefined;
+      return ship?.commit === null || ship === undefined
+        ? `${name} Could Not Ship`
+        : `${name} Could Not Push Its Branch`;
+    }
+    case "silent":
+      return `${name} Went Silent Mid-Turn`;
+    case "exited":
+      return `${name} Stopped By Itself`;
+    case "killedWithWork":
+      return `${name} Was Killed, Its Work Is Kept`;
+    case "turnFailed":
+      return `${name} Stopped At A Failed Turn`;
+  }
+}
+
+const REMEDIES: Readonly<Record<string, string>> = {
+  fetchAndRebase: "Fetch And Rebase, Then Ship Again",
+  reAuthenticate: "Sign In To The Git Host Again, Then Ship Again",
+  configureIdentity: "Set Git's User Name And Email, Then Ship Again",
+};
+
+/** What the ship error's `remedy` id (`ShipRemedy`, `git/ship/error.rs`) asks for; an id this build does not know is shown as it is. */
+export function remedyWords(remedy: string): string {
+  return REMEDIES[remedy] ?? titled(remedy.replaceAll(/([a-z])([A-Z])/g, "$1 $2"));
+}
+
+/** How a request ended, and what the log leaves out. */
+export function answerWords(request: PermissionRequest, waiting: boolean): string {
+  if (waiting) return "Nobody Has Answered Yet";
+  const took = request.end === null ? null : elapsed(request.end - request.at);
+  switch (request.outcome) {
+    case "allowed":
+      return `Allowed. The Answer Itself Is Not Recorded; Its Result Arrived ${took} Later`;
+    case "denied":
+      return `You Denied It Within ${took}`;
+    case "timedOut":
+      return `Nobody Answered, So It Was Denied After ${took}`;
+    case "abandoned":
+      return "The Turn Ended Before An Answer Was Recorded";
+    case "unclear":
+      return `It Ended With An Error After ${took}; The Log Does Not Say Who Decided`;
+    case "waiting":
+      return "No Answer Is Recorded, And It No Longer Waits";
+  }
+}

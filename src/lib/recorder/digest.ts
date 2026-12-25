@@ -95,7 +95,7 @@ const RANK: Readonly<Record<NeedKind, number>> = {
   turnFailed: 4,
 };
 
-interface Need {
+export interface Need {
   readonly kind: NeedKind;
   readonly moment: Moment;
 }
@@ -156,11 +156,12 @@ export function needs(
 
 /**
  * The same recording for some of its workers: their lanes, marks, files and
- * money, and the quiet between their own events. The log and its causes stay
+ * money, from their first event to their last, and the quiet between them. The log and its causes stay
  * whole, so a thread still reaches a worker that is not shown.
  */
 export function narrow(recording: Recording, workers: ReadonlySet<string>): Recording {
   const quiet: Stretch[] = [];
+  let from: number | null = null;
   let last: { readonly seq: number; readonly at: number } | null = null;
   for (const event of recording.log) {
     const subject = subjectOf(event);
@@ -171,6 +172,7 @@ export function narrow(recording: Recording, workers: ReadonlySet<string>): Reco
     const at = Math.max(last?.at ?? 0, event.ts);
     const before = last;
     last = { seq: event.seq, at };
+    from ??= at;
     if (before === null || at - before.at <= FOLD_AFTER_MS) continue;
     // History that is not loaded may hold anything: no quiet is claimed across it.
     if (recording.tears.some(({ toSeq }) => toSeq > before.seq && toSeq <= event.seq)) continue;
@@ -197,8 +199,12 @@ export function narrow(recording: Recording, workers: ReadonlySet<string>): Reco
       dollars += cost;
       return { seq, at, dollars };
     });
+  const [start, end] = [from ?? recording.from, last?.at ?? recording.to];
   return {
     ...recording,
+    from: start,
+    to: end,
+    tears: recording.tears.filter((tear) => tear.from >= start && tear.to <= end),
     lanes,
     moments: recording.moments.filter(within),
     quiet,

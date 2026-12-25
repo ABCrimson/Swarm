@@ -55,7 +55,7 @@ type LaneState =
   | { readonly state: "terminal"; readonly since: number }
   | { readonly state: "ended"; readonly since: number; readonly end: LaneEnd };
 
-type LaneAt = LaneState & {
+export type LaneAt = LaneState & {
   readonly lane: Lane;
   /** What it had cost by then. Zero is not a price where {@link Lane.priced} is not true. */
   readonly dollars: number;

@@ -116,6 +116,8 @@ describe("narrow", () => {
     expect(part.quiet.length).toBeGreaterThan(0);
     expect(part.quiet).toContainEqual(expect.objectContaining({ from: nightTime("00:31:09.030") }));
     const lone = narrow(recording, new Set([workers["Soak Test"]]));
+    const lane = recording.lanes.get(workers["Soak Test"]);
+    expect([lone.from, lone.to]).toEqual([lane?.first, lane?.last]);
     expect(lone.quiet.map(({ from, to }) => [from, to])).toEqual([
       [nightTime("22:13:46"), nightTime("00:24:12")],
     ]);
