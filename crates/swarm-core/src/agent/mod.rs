@@ -30,8 +30,8 @@
 //! provider, one [`registry::AgentSessionRegistry`] and one
 //! [`scheduler::AgentScheduler`], which both shells (the desktop app and
 //! `swarmd`) share. `agent_spawn`/`agent_probe` pick the adapter by
-//! [`adapter::ProviderId`]; every other agent command reaches the live
-//! session through the registry by worker id.
+//! [`adapter::ProviderId`]; the commands that act on a live session reach
+//! it through the registry by worker id.
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
