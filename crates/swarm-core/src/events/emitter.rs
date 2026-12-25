@@ -57,6 +57,7 @@ use crate::worker::handle::WorkerState;
 ///     name: "agent-1".to_string(),
 ///     pid: Some(42),
 ///     isolation: None,
+///     windows_build: None,
 /// });
 /// let json = serde_json::to_string(&event).unwrap();
 /// assert!(json.contains("\"type\":\"worker_spawned\""));
@@ -223,6 +224,11 @@ pub struct WorkerSpawnedPayload {
     /// older persisted rows without it still deserialize.
     #[serde(default)]
     pub isolation: Option<String>,
+    /// Build number of the Windows whose ConPTY runs the worker (see
+    /// [`crate::worker::pty::windows_build`]); `None` on every other
+    /// system, and on a row persisted before the field existed.
+    #[serde(default)]
+    pub windows_build: Option<u32>,
 }
 
 /// Payload for the `worker_killed` event.
@@ -1152,6 +1158,7 @@ mod tests {
             name: "test-worker".to_string(),
             pid: Some(42),
             isolation: Some("worktree".to_string()),
+            windows_build: Some(26_300),
         });
         let json = serde_json::to_string(&event).expect("serialize");
         let deserialized: SwarmEvent = serde_json::from_str(&json).expect("deserialize");
@@ -1159,6 +1166,7 @@ mod tests {
             assert_eq!(p.name, "test-worker");
             assert_eq!(p.pid, Some(42));
             assert_eq!(p.isolation.as_deref(), Some("worktree"));
+            assert_eq!(p.windows_build, Some(26_300));
         } else {
             panic!("expected WorkerSpawned variant");
         }
@@ -1288,6 +1296,7 @@ mod tests {
             name: "test".to_string(),
             pid: None,
             isolation: Some("none".to_string()),
+            windows_build: None,
         });
         let json = serde_json::to_string(&event).expect("serialize");
         assert!(json.contains("\"type\":\"worker_spawned\""));
@@ -1295,14 +1304,15 @@ mod tests {
     }
 
     #[test]
-    fn test_worker_spawned_isolation_field_absent_deserializes_as_none() {
-        // Backward compatibility: a persisted row from before this
-        // field existed has no `isolation` key at all — it must still
-        // deserialize rather than fail replay.
+    fn test_worker_spawned_later_fields_absent_deserialize_as_none() {
+        // Backward compatibility: a persisted row from before
+        // `isolation` or `windowsBuild` existed has no such key at all —
+        // it must still deserialize rather than fail replay.
         let json =
             r#"{"workerId":"00000000-0000-0000-0000-000000000000","name":"legacy","pid":null}"#;
         let payload: WorkerSpawnedPayload = serde_json::from_str(json).expect("deserialize");
         assert_eq!(payload.isolation, None);
+        assert_eq!(payload.windows_build, None);
     }
 
     #[test]
@@ -1541,9 +1551,11 @@ mod tests {
             name: "test".to_string(),
             pid: Some(100),
             isolation: None,
+            windows_build: Some(26_300),
         });
         let json = serde_json::to_string(&event).expect("serialize");
         assert!(json.contains("\"workerId\""));
+        assert!(json.contains("\"windowsBuild\":26300"));
     }
 
     // ── Provenance ───────────────────────────────────────────────────
@@ -1924,6 +1936,7 @@ mod tests {
                 name: "w".to_string(),
                 pid: Some(1),
                 isolation: None,
+                windows_build: None,
             }),
             SwarmEvent::WorkerKilled(WorkerKilledPayload { worker_id: id }),
             SwarmEvent::WorkerOutput(WorkerOutputPayload {

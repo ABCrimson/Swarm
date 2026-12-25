@@ -57,8 +57,8 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::sync::Weak;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::{LazyLock, Weak};
 use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
@@ -87,6 +87,24 @@ const COALESCE_MAX: usize = 64 * 1024;
 
 /// How often the exit watcher polls the shell between wake-ups.
 const EXIT_POLL: Duration = Duration::from_millis(250);
+
+/// The build number of the Windows this process runs on (`26300`), `None`
+/// on every other system. Read once per process.
+///
+/// It goes out with every worker because the worker's terminal must know
+/// that its PTY is a ConPTY, and of which build: ConPTY reprints the screen
+/// after a resize, which xterm.js accounts for in its scrollback, and builds
+/// before 21376 do not reflow wrapped lines. A client cannot tell by itself,
+/// since a browser may run on another system than the daemon.
+pub fn windows_build() -> Option<u32> {
+    static BUILD: LazyLock<Option<u32>> = LazyLock::new(|| {
+        if !cfg!(windows) {
+            return None;
+        }
+        sysinfo::System::kernel_version().ok()?.parse().ok()
+    });
+    *BUILD
+}
 
 /// Every handle a freshly spawned PTY worker owns.
 pub struct PtySpawn {
@@ -550,6 +568,13 @@ mod tests {
 
     use super::*;
     use crate::events::WorkerKilledPayload;
+
+    #[test]
+    fn test_windows_build_is_known_exactly_on_windows() {
+        assert_eq!(windows_build().is_some(), cfg!(windows));
+        // 17763 is the first build with ConPTY.
+        assert!(windows_build().is_none_or(|build| build >= 17_763));
+    }
 
     const BOX_DRAWING: &str = "─│┌"; // 3 bytes each
     const EMOJI: &str = "🦀"; // 4 bytes
