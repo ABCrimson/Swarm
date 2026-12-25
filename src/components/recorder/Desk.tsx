@@ -56,6 +56,9 @@ export function Desk({
   );
 }
 
+/** The heading balances its lines, which would otherwise break inside a date. */
+const unbroken = (words: string): string => words.replaceAll(" ", "\u00a0");
+
 /** The sums at the playhead. They are of what is loaded, and say from when that is where it is not all. */
 export function Totals({ deck }: { readonly deck: Deck }): React.ReactElement {
   const swarm = useSwarmAt(deck, "desk");
@@ -73,8 +76,8 @@ export function Totals({ deck }: { readonly deck: Deck }): React.ReactElement {
   }
   const unpriced = names(started.filter((lane) => lane.priced === false));
   const spread = recording.to - log.from;
-  const start = stamp(log.from, spread);
-  const by = stamp(swarm.at, spread);
+  const start = unbroken(stamp(log.from, spread));
+  const by = unbroken(stamp(swarm.at, spread));
   // The heading, when there is one, has said the time.
   const counted = priced.length > 0 ? "Since Then" : `Since ${start}`;
   return (

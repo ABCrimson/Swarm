@@ -124,6 +124,75 @@ test.describe("Recorder", () => {
     await expect(page.getByRole("group", { name: "Approve read_file" })).toBeVisible();
   });
 
+  test("stops saying that a worker waits once you allowed it, though its result is far off", async ({
+    page,
+  }) => {
+    const log = nightLog();
+    // The night, moved so that the question is an hour old: the silence counts from the answer, not from there.
+    const asked = log.find(({ seq }) => seq === night.seqOf("stillWaiting"));
+    if (asked === undefined) throw new Error("the night ends with a question");
+    const by = Date.now() - 60 * MINUTE - asked.ts;
+    const old = log.map((event) => ({ ...event, ts: event.ts + by }));
+    const { workerId } = asked.payload;
+    const { main } = await openRecorder(page, old);
+    const brief = main.getByRole("region", { name: "What Needs You" });
+    await expect(brief.getByRole("heading")).toHaveText("Search Index Is Waiting On You");
+    // The window that was open all along holds the chat with the question.
+    await emitEvents(
+      page,
+      old.filter(
+        ({ payload: { workerId: of }, type }) => of === workerId && type.startsWith("agent_"),
+      ),
+    );
+    await expect(brief.getByRole("heading")).toHaveText("Search Index Is Waiting On You");
+
+    await brief.getByRole("button", { name: "Open Search Index" }).click();
+    const panel = page.getByRole("complementary", { name: "Worker Details" });
+    const request = panel.getByRole("group", { name: /^Permission Request/ }).last();
+    await request.getByRole("button", { name: "Allow" }).click();
+    await expect(request.getByText("Allowed", { exact: true })).toBeVisible();
+
+    await new SwarmApp(page).goTo("Recorder");
+    await expect(brief).toContainText("Nothing Is Waiting On You");
+    await expect(brief).not.toContainText("Search Index");
+    await expect(main.getByText("Nobody Waiting, 1 Working", { exact: true })).toBeVisible();
+    const lane = main.getByRole("button", { name: /^Search Index/ });
+    await expect(lane).toHaveAttribute("title", /Running pnpm migrate/);
+  });
+
+  test("fits a phone's window, with and without a worker that waits", async ({ page }) => {
+    await page.setViewportSize({ width: 420, height: 860 });
+    const log = nightLog();
+    const { main } = await openRecorder(page, log);
+    const surface = main.getByRole("region", { name: "Recorder", exact: true });
+    await page.getByRole("button", { name: "Collapse Sidebar" }).click();
+    const past = () =>
+      surface.evaluate((element) =>
+        Math.max(
+          ...[
+            element,
+            ...element.querySelectorAll(
+              ".rec-headline button, .rec-digest, .rec-grip, .rec-dock button",
+            ),
+          ].map((each) => each.getBoundingClientRect().right),
+        ),
+      );
+    await expect.poll(past).toBeLessThanOrEqual(420);
+    const { workerId } =
+      log.findLast(({ seq }) => seq === night.seqOf("stillWaiting"))?.payload ?? {};
+    await emitEvents(
+      page,
+      log.filter(
+        ({ payload: { workerId: of }, type }) => of === workerId && type.startsWith("agent_"),
+      ),
+    );
+    await expect(page.getByRole("button", { name: "1 Worker Needs Approval" })).toBeVisible();
+    await expect.poll(past).toBeLessThanOrEqual(420);
+    // What the button to the palette holds stays inside it, however narrow it gets.
+    const search = page.getByRole("button", { name: /^Search Or Run A Command/ });
+    expect(await search.evaluate((each) => each.scrollWidth - each.clientWidth)).toBe(0);
+  });
+
   test("steps by keyboard, drags into a fold and lists the same moments", async ({ page }) => {
     const { main } = await openRecorder(page, nightLog());
     const grip = main.getByRole("slider", { name: "Playhead" });

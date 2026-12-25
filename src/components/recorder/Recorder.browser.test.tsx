@@ -709,6 +709,69 @@ describe("a low box with three columns", () => {
   });
 });
 
+describe("a question in the log and one in a chat", () => {
+  it("both fit in a low box, the second in a smaller size", async () => {
+    await mount(804, 692, { asking: [night.workers["CSV Importer"]] });
+    await expect.element(page.getByText("CSV Importer Asks You In Its Chat")).toBeVisible();
+    const sizes = Array.from(host?.querySelectorAll(".rec-headline h2") ?? [], (heading) =>
+      Number.parseFloat(getComputedStyle(heading).fontSize),
+    );
+    expect(sizes).toHaveLength(2);
+    expect(sizes[1]).toBeLessThan(sizes[0] ?? 0);
+    const scroller = host?.querySelector(".rec-page");
+    expect(scroller?.scrollHeight).toBe(scroller?.clientHeight);
+  });
+});
+
+describe("the totals of nights loaded in part", () => {
+  /** How many lines each stamp in the heading is on. */
+  const stampLines = (): number[] => {
+    const heading = host?.querySelector(".rec-totals h2");
+    return Array.from(heading?.childNodes ?? [])
+      .flatMap((node) =>
+        Array.from(
+          (node.textContent ?? "").matchAll(/[A-Z][a-z]{2}\s\d+,\s\d\d:\d\d/g),
+          (match) => {
+            const range = document.createRange();
+            range.setStart(node, match.index);
+            range.setEnd(node, match.index + match[0].length);
+            return range;
+          },
+        ),
+      )
+      .map((range) => new Set(Array.from(range.getClientRects(), ({ top }) => top)).size);
+  };
+
+  it.each([
+    [804, 692],
+    [880, 692],
+    [960, 692],
+    [1160, 820],
+    [1660, 1000],
+  ])("are whole, and break no date, at %i by %i", async (width, height) => {
+    await mount(width, height, { source: logOf(fourNights()), live: null });
+    await expect.poll(stampLines).toHaveLength(2);
+    expect(stampLines()).toEqual([1, 1]);
+    const last = host?.querySelector(".rec-totals p:last-child");
+    expect(last?.textContent).toMatch(/Written Since Then$/);
+    expect(last?.getBoundingClientRect().bottom).toBeLessThanOrEqual(height);
+    const scroller = host?.querySelector(".rec-page");
+    expect(scroller?.scrollHeight).toBe(scroller?.clientHeight);
+  });
+});
+
+describe("the bar of a narrow box", () => {
+  it.each([
+    ["As Loaded: 1 Waiting, 0 Working", longNight()],
+    ["As Loaded: 0 Waiting, 0 Working", nightBefore(0)],
+  ])("has the room to say %s", async (words, events) => {
+    await mount(364, 780, { source: logOf(events), live: null });
+    const counts = page.getByText(words, { exact: true });
+    await expect.element(counts).toBeVisible();
+    expect(counts.element().scrollWidth).toBe(counts.element().clientWidth);
+  });
+});
+
 describe("a box that is made lower", () => {
   it("sets the strip into the height that is left, and does not scroll", async () => {
     await mount(1160, 900);

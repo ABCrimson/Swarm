@@ -44,7 +44,8 @@ export function AppShell({ children }: AppShellProps): React.ReactElement {
           <Sidebar />
         </div>
 
-        <div className="grid min-w-0 grid-rows-[auto_1fr_auto]">
+        {/* An `auto` column would be as wide as the top bar's content asks for, past a narrow window's edge. */}
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr_auto]">
           <div className="transition-opacity delay-100 duration-250 ease-out-cubic starting:opacity-0">
             <TopBar />
           </div>

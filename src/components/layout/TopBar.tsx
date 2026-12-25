@@ -51,7 +51,7 @@ export function TopBar(): React.ReactElement {
         aria-haspopup="dialog"
         aria-expanded={paletteOpen}
         onClick={() => setPaletteOpen(true)}
-        className="flex h-8 w-70 min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border bg-surface-0 pr-1.5 pl-2.5 text-fg-muted text-sm transition-colors duration-150 hover:border-border-2 hover:text-fg"
+        className="@container flex h-8 w-70 min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border bg-surface-0 pr-1.5 pl-2.5 text-fg-muted text-sm transition-colors duration-150 hover:border-border-2 hover:text-fg"
       >
         <svg
           viewBox="0 0 24 24"
@@ -66,8 +66,11 @@ export function TopBar(): React.ReactElement {
           <circle cx="11" cy="11" r="7" />
           <path d="m20 20-4-4" />
         </svg>
-        <span className="min-w-0 flex-1 truncate text-left">Search Or Run A Command</span>
-        <kbd className="shrink-0 rounded-md border border-border px-1.5 py-0.5 font-mono text-fg-dim text-xs">
+        {/* Beside the approval button a narrow window leaves room for the icon alone. */}
+        <span className="@max-[8rem]:sr-only min-w-0 flex-1 truncate text-left">
+          Search Or Run A Command
+        </span>
+        <kbd className="@max-[8rem]:hidden shrink-0 rounded-md border border-border px-1.5 py-0.5 font-mono text-fg-dim text-xs">
           {formatBinding(commandPalette)}
         </kbd>
       </button>

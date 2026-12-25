@@ -325,6 +325,12 @@
     }
   }
 
+  /* What a chat asks beside a request of the log is the second of two headlines. */
+  .rec-headline ~ .rec-headline h2 {
+    font-size: var(--text-lg);
+    line-height: var(--text-lg--line-height);
+  }
+
   .rec-needs {
     display: flex;
     flex-wrap: wrap;
@@ -1413,6 +1419,16 @@
     .rec-desk li:nth-child(5):not(.rec-chain *, .rec-inside *) {
       display: none;
     }
+
+    /* With history that is not loaded the heading has three lines. */
+    .rec-totals strong {
+      font-size: var(--text-xl);
+      line-height: 1.3;
+    }
+
+    .rec-totals p:last-child {
+      margin-top: 2px;
+    }
   }
 
   @container recorder (640px <= width < 880px) and (height < 740px) {
@@ -1693,6 +1709,22 @@
       white-space: nowrap;
       font-size: var(--text-xs);
       color: var(--color-fg-muted);
+    }
+  }
+
+  /* A phone's window beside the collapsed sidebar: the counts keep their one line. */
+  @container recorder (width < 400px) {
+    .rec-bar {
+      gap: 6px;
+      padding-inline: 10px;
+
+      > .rec-btn {
+        padding-inline: 8px;
+      }
+
+      .rec-play {
+        gap: 4px;
+      }
     }
   }
 
