@@ -478,7 +478,8 @@ mod tests {
 
     use super::*;
     use crate::agent::adapter::{
-        BoxFuture, ExitSummary, PermissionDecision, PermissionId, SessionKey, TurnId, TurnInput,
+        AgentSessionSnapshot, BoxFuture, ExitSummary, PermissionDecision, PermissionId, SessionKey,
+        TurnId, TurnInput,
     };
     use crate::agent::scheduler::{
         AgentScheduler, AgentSchedulerConfig, AgentTurnRequest, TurnPriority,
@@ -517,6 +518,11 @@ mod tests {
         fn session_key(&self) -> &SessionKey {
             &self.key
         }
+
+        fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+            None
+        }
+
         fn send_turn(&self, _turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
             Box::pin(async { Ok("t".to_string()) })
         }
@@ -1026,6 +1032,10 @@ mod tests {
     impl AgentSession for GatedSession {
         fn session_key(&self) -> &SessionKey {
             &self.key
+        }
+
+        fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+            None
         }
 
         fn send_turn(&self, turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {

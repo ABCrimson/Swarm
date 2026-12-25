@@ -1118,6 +1118,11 @@ mod tests {
         fn session_key(&self) -> &crate::agent::SessionKey {
             &self.key
         }
+
+        fn snapshot(&self) -> Option<crate::agent::AgentSessionSnapshot> {
+            None
+        }
+
         fn send_turn(
             &self,
             _turn: TurnInput,

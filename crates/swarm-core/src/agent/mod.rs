@@ -23,6 +23,9 @@
 //! - [`registry`] — live `Arc<dyn AgentSession>` handles keyed by
 //!   worker id, the counterpart to
 //!   [`crate::worker::registry::WorkerRegistry`] for provider sessions
+//! - `snapshot` — what a session keeps to answer
+//!   [`adapter::AgentSession::snapshot`]: the facts it announced and its
+//!   open questions
 //!
 //! ## Wiring
 //!
@@ -49,11 +52,12 @@ pub mod claude_code;
 pub mod codex;
 pub mod registry;
 pub mod scheduler;
+mod snapshot;
 
 pub use adapter::{
-    AgentAdapter, AgentSession, AgentSpawnSpec, AgentTurnStatus, BoxFuture, CancelGranularity,
-    Capabilities, ExitSummary, PermissionDecision, PermissionId, ProbeReport, ProviderId,
-    SessionKey, TrustTier, TurnId, TurnInput,
+    AgentAdapter, AgentSession, AgentSessionSnapshot, AgentSpawnSpec, AgentTurnStatus, BoxFuture,
+    CancelGranularity, Capabilities, ExitSummary, OpenPermission, OpenTurn, PermissionDecision,
+    PermissionId, ProbeReport, ProviderId, SessionKey, TrustTier, TurnId, TurnInput,
 };
 pub use claude_code::{ClaudeCodeAdapter, ClaudeCodeSession};
 pub use codex::{CodexAdapter, CodexSession};

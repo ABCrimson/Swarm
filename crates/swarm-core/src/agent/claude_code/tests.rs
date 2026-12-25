@@ -21,9 +21,10 @@ use super::wire::{
 use super::*;
 use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::CancelGranularity;
-use crate::agent::adapter::TrustTier;
+use crate::agent::adapter::{AgentSessionSnapshot, TrustTier};
 use crate::agent::strip_ansi;
 use crate::orchestration::{EventLog, OrchestrationEngine};
+use crate::test_support::wait_for;
 
 // ── Harness ──────────────────────────────────────────────────────────
 
@@ -902,6 +903,130 @@ async fn cancel_denies_the_open_ask_with_interrupt() {
     assert_eq!(settled[0]["error"], TURN_CANCELLED);
     assert_eq!(harness.recorder.count("agent_session_exited"), 0);
     session.shutdown().await.expect("shutdown");
+}
+
+// ── Snapshot ─────────────────────────────────────────────────────────
+
+fn snapshot(session: &dyn AgentSession) -> AgentSessionSnapshot {
+    session.snapshot().expect("a live session")
+}
+
+/// Idle, during a turn, with an open question, after its answer: each
+/// snapshot says exactly what the events said, and the question carries
+/// the seq of its own event.
+#[tokio::test]
+async fn a_snapshot_follows_a_turn_and_its_question() {
+    let harness = Harness::new();
+    let session = harness.spawn("interactive_permission.mjs").await;
+    let idle = snapshot(session.as_ref());
+    // The writer thread delivers the event; `spawn` does not wait for that.
+    harness.recorder.wait_for("agent_session_started", 1).await;
+    let started = harness.recorder.payloads("agent_session_started").remove(0);
+    assert_eq!(idle.session_key, started["sessionKey"].as_str().unwrap());
+    assert_eq!(idle.model, started["model"].as_str().unwrap());
+    assert_eq!(idle.cwd, started["cwd"].as_str().unwrap());
+    assert_eq!(
+        serde_json::to_value(&idle.capabilities).unwrap(),
+        started["capabilities"]
+    );
+    assert_eq!(idle.trust_tier, TrustTier::Standard);
+    assert_eq!((idle.turn, idle.open_permissions), (None, Vec::new()));
+
+    let turn = send(session.as_ref(), "Write probe1.txt").await;
+    let ask = pending_ask(&harness.recorder).await;
+    // The seq is stored once the writer has acknowledged the event.
+    let asking = wait_for("the question's seq", || {
+        session
+            .snapshot()
+            .filter(|now| now.open_permissions.iter().any(|open| open.seq.is_some()))
+    })
+    .await;
+    let running = asking.turn.expect("a turn runs");
+    assert_eq!(
+        (running.turn_id.as_str(), running.cancelling),
+        (turn.as_str(), false)
+    );
+    assert!(running.started_at_ms >= idle.started_at_ms);
+    let [open] = &asking.open_permissions[..] else {
+        panic!("one question: {:?}", asking.open_permissions);
+    };
+    assert_eq!(open.request_id, ask["requestId"].as_str().unwrap());
+    assert_eq!(
+        (open.turn_id.as_str(), open.tool.as_str()),
+        (turn.as_str(), "Write")
+    );
+    assert_eq!((&open.input, open.input_truncated), (&ask["input"], false));
+    assert_eq!(open.message.as_deref(), ask["message"].as_str());
+    let allowed_for = open.expires_at_ms.expect("Claude Code's asks run out") - open.asked_at_ms;
+    assert_eq!(
+        u128::try_from(allowed_for).unwrap(),
+        PERMISSION_DECISION_TIMEOUT.as_millis()
+    );
+
+    session
+        .respond_permission(open.request_id.clone(), PermissionDecision::Allow)
+        .await
+        .expect("answered");
+    assert_eq!(snapshot(session.as_ref()).open_permissions, Vec::new());
+    harness.recorder.wait_for("agent_turn_settled", 1).await;
+    assert_eq!(snapshot(session.as_ref()).turn, None);
+
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(
+        session.snapshot(),
+        None,
+        "a session that ended lists nothing"
+    );
+}
+
+/// A stop takes the question with it, and is on the list while it runs.
+#[tokio::test]
+async fn a_cancelled_turn_lists_no_question_and_says_it_is_cancelling() {
+    let harness = Harness::new();
+    let session = harness.spawn("cancel_during_ask.mjs").await;
+    let turn = send(session.as_ref(), "Write cancelled.txt").await;
+    pending_ask(&harness.recorder).await;
+    session.cancel(turn).await.expect("cancel");
+    let after = snapshot(session.as_ref());
+    assert_eq!((after.turn, after.open_permissions), (None, Vec::new()));
+    session.shutdown().await.expect("shutdown");
+
+    let session = harness.spawn("hang_mid_turn.mjs").await;
+    let turn = send(session.as_ref(), "start something long").await;
+    let seen = wait_for("the cancel on the list", || {
+        session
+            .snapshot()
+            .filter(|now| now.turn.as_ref().is_some_and(|turn| turn.cancelling))
+    });
+    tokio::select! {
+        biased;
+        _ = session.cancel(turn) => panic!("the cancel returned before the list named it"),
+        _ = seen => {}
+    }
+    session.shutdown().await.expect("shutdown");
+}
+
+/// A session-wide fallback is the model from then on; the CLI's own
+/// `"local"` one, which reports nothing, changes nothing.
+#[tokio::test]
+async fn a_snapshot_names_the_model_a_refusal_fallback_left() {
+    let harness = Harness::new();
+    let session = harness.spawn("model_refusal_fallback.mjs").await;
+    send(session.as_ref(), "hi").await;
+    harness.recorder.wait_for("agent_turn_settled", 1).await;
+    assert_eq!(snapshot(session.as_ref()).model, "model-c");
+    session.shutdown().await.expect("shutdown");
+}
+
+/// The CLI died by itself: nobody took the session out of the registry, and
+/// it must not be listed as alive.
+#[tokio::test]
+async fn a_session_whose_process_died_lists_nothing() {
+    let harness = Harness::new();
+    let session = harness.spawn("crash_with_stderr.mjs").await;
+    send(session.as_ref(), "hi").await;
+    harness.recorder.wait_for("agent_session_exited", 1).await;
+    assert_eq!(session.snapshot(), None);
 }
 
 /// With no receipt after the interrupt, cancel falls back to a kill,

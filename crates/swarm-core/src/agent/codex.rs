@@ -133,8 +133,9 @@ use self::teardown::{abandon_on_drop, teardown};
 use self::tier::{codex_capabilities, parse_trust_tier, requested_model};
 
 use crate::agent::adapter::{
-    AgentAdapter, AgentSession, AgentSpawnSpec, BoxFuture, Capabilities, ExitSummary,
-    PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey, TurnId, TurnInput,
+    AgentAdapter, AgentSession, AgentSessionSnapshot, AgentSpawnSpec, BoxFuture, Capabilities,
+    ExitSummary, PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey, TurnId,
+    TurnInput,
 };
 use crate::error::AppError;
 use crate::events::{AgentSessionStartedPayload, EventSink, SwarmEvent};
@@ -619,6 +620,10 @@ impl AgentSession for CodexSession {
     /// The Codex thread id — what `thread/resume` takes back.
     fn session_key(&self) -> &SessionKey {
         &self.thread_id
+    }
+
+    fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+        None
     }
 
     /// Sends `turn/start` and returns the acknowledged turn's id. The slot

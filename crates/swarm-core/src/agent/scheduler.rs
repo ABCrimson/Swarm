@@ -1036,7 +1036,8 @@ mod tests {
 mod execute_turn_tests {
     use super::*;
     use crate::agent::{
-        AgentSession, BoxFuture, ExitSummary, PermissionDecision, PermissionId, SessionKey, TurnId,
+        AgentSession, AgentSessionSnapshot, BoxFuture, ExitSummary, PermissionDecision,
+        PermissionId, SessionKey, TurnId,
     };
 
     /// An `AgentSession` whose `send_turn` accepts or rejects on demand
@@ -1063,6 +1064,11 @@ mod execute_turn_tests {
         fn session_key(&self) -> &SessionKey {
             &self.key
         }
+
+        fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+            None
+        }
+
         fn send_turn(&self, _turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
             let reject = self.reject;
             Box::pin(async move {

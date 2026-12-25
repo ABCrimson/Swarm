@@ -143,12 +143,15 @@ use self::tier::{
 };
 use self::wire::{ControlResponse, SignIn};
 use crate::agent::adapter::{
-    AgentAdapter, AgentSession, AgentSpawnSpec, BoxFuture, Capabilities, ExitSummary,
-    PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey, TurnId, TurnInput,
+    AgentAdapter, AgentSession, AgentSessionSnapshot, AgentSpawnSpec, BoxFuture, Capabilities,
+    ExitSummary, OpenTurn, PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey,
+    TurnId, TurnInput,
 };
 use crate::agent::child_leases::ChildLeases;
+use crate::agent::snapshot::SessionFacts;
+use crate::clock;
 use crate::error::AppError;
-use crate::events::{AgentSessionStartedPayload, EventSink, SwarmEvent};
+use crate::events::{EventSink, SwarmEvent};
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -743,18 +746,29 @@ impl ClaudeCodeAdapter {
         // future could leak it.
         let child = DropGuard::dismiss(child);
         let fresh = spec.resume.is_none();
-        let session_key = spec
-            .resume
-            .clone()
-            .unwrap_or_else(|| spec.worker_id.to_string());
+        let facts = SessionFacts {
+            worker_id: spec.worker_id,
+            provider: ProviderId::ClaudeCode,
+            session_key: spec
+                .resume
+                .clone()
+                .unwrap_or_else(|| spec.worker_id.to_string()),
+            model: init.resolve_model(&requested_model),
+            trust_tier: tier,
+            cwd: spec.cwd,
+            capabilities: claude_code_capabilities(),
+            started_at_ms: clock::unix_millis(),
+        };
+        let announced = facts.started();
         let shared = Arc::new(Shared {
             worker_id: spec.worker_id,
             sink: self.sink.clone(),
-            session_key: session_key.clone(),
+            facts,
             state: parking_lot::Mutex::new(Inner {
                 turn: None,
                 lifecycle: None,
                 cost_baseline: fresh.then_some(0.0),
+                model_now: None,
                 asks: HashMap::new(),
                 control_waiters: HashMap::new(),
                 child: Some(child),
@@ -775,16 +789,7 @@ impl ClaudeCodeAdapter {
             drain_signal,
         ));
 
-        self.sink.emit(SwarmEvent::AgentSessionStarted(
-            AgentSessionStartedPayload {
-                worker_id: spec.worker_id,
-                provider: ProviderId::ClaudeCode,
-                session_key,
-                model: init.resolve_model(&requested_model),
-                cwd: spec.cwd,
-                capabilities: claude_code_capabilities(),
-            },
-        ));
+        self.sink.emit(SwarmEvent::AgentSessionStarted(announced));
 
         Ok(ClaudeCodeSession { shared })
     }
@@ -872,7 +877,29 @@ impl ClaudeCodeSession {
 
 impl AgentSession for ClaudeCodeSession {
     fn session_key(&self) -> &SessionKey {
-        &self.shared.session_key
+        &self.shared.facts.session_key
+    }
+
+    fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+        let mut inner = self.shared.state.lock();
+        if inner.closing {
+            return None;
+        }
+        let turn = inner.turn.as_ref().map(|turn| OpenTurn {
+            turn_id: turn.id.clone(),
+            started_at_ms: turn.started_at_ms,
+            cancelling: turn.cancelling,
+        });
+        let open = inner
+            .asks
+            .values_mut()
+            .map(|ask| ask.open.listed())
+            .collect();
+        Some(
+            self.shared
+                .facts
+                .snapshot(inner.model_now.as_deref(), turn, open),
+        )
     }
 
     fn send_turn(&self, turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {

@@ -253,6 +253,74 @@ pub struct ProbeReport {
     pub detail: Option<String>,
 }
 
+/// The turn a session runs now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenTurn {
+    /// The id every event of the turn carries.
+    pub turn_id: TurnId,
+    /// When the session accepted the turn, Unix ms.
+    pub started_at_ms: i64,
+    /// [`AgentSession::cancel`] was called for it and it has not settled yet.
+    pub cancelling: bool,
+}
+
+/// A question the provider is blocked on until
+/// [`AgentSession::respond_permission`] answers it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenPermission {
+    /// What `agent_permission_respond` takes back.
+    pub request_id: PermissionId,
+    /// The seq of its `agent_permission_request` event; `None` until the
+    /// writer has acknowledged it, and for good when persisting it failed.
+    pub seq: Option<u64>,
+    /// The turn that asks. For a Codex sub-agent, the sub-agent's own.
+    pub turn_id: TurnId,
+    /// The tool, as the event names it.
+    pub tool: String,
+    /// The event's input, or a part of it (see `input_truncated`).
+    pub input: serde_json::Value,
+    /// `input` was cut to 64 KiB of JSON. Allow runs the whole input the
+    /// session holds, so a client reads the event at `seq` before offering it.
+    pub input_truncated: bool,
+    /// The provider's own words, when it sent any.
+    pub message: Option<String>,
+    /// When the provider asked, Unix ms.
+    pub asked_at_ms: i64,
+    /// When the session denies it unanswered; `None` when it never does.
+    pub expires_at_ms: Option<i64>,
+}
+
+/// One live session, as [`AgentSession::snapshot`] reports it: what its
+/// `agent_session_started` said, and where it stands now.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSessionSnapshot {
+    /// The worker the session belongs to.
+    pub worker_id: Uuid,
+    /// The provider that runs it.
+    pub provider: ProviderId,
+    /// See [`AgentSession::session_key`].
+    pub session_key: SessionKey,
+    /// The model that answers now: a session-wide change
+    /// (`agent_model_changed`, scope `session`) is in it, a change for one
+    /// turn is not.
+    pub model: String,
+    /// The tier it was spawned with.
+    pub trust_tier: TrustTier,
+    /// Its working directory.
+    pub cwd: String,
+    /// What its provider can do.
+    pub capabilities: Capabilities,
+    /// When the session was announced, Unix ms.
+    pub started_at_ms: i64,
+    /// The running turn; `None` when idle.
+    pub turn: Option<OpenTurn>,
+    /// Every question open now, oldest first.
+    pub open_permissions: Vec<OpenPermission>,
+}
+
 /// Everything [`AgentAdapter::spawn`] needs to start one session.
 ///
 /// `resume` is `Some` to rehydrate an existing conversation
@@ -389,7 +457,8 @@ pub trait AgentAdapter: Send + Sync {
 /// Session state has three owners and no mirroring: an `AgentSession`
 /// impl stores only what it needs to keep the child process and the
 /// protocol state alive (stdin writer, pending permissions, current
-/// turn) — it never mirrors the conversation transcript. The
+/// turn) and to answer [`Self::snapshot`] (the facts it announced) — it
+/// never mirrors the conversation transcript. The
 /// transcript lives in the provider CLI's own memory (recoverable via
 /// [`Self::session_key`] + `resume`) and, normalized, in the ordered
 /// event log (`agent_block` rows) — never a third copy in this struct.
@@ -434,6 +503,13 @@ pub trait AgentSession: Send + Sync {
     /// This session's provider-native identifier (see [`SessionKey`]'s
     /// doc). Stable for the session's lifetime.
     fn session_key(&self) -> &SessionKey;
+
+    /// Where the session stands now, for a client that attaches late.
+    /// Synchronous: it reads the session's own state under its lock and
+    /// never waits for the provider. `None` once the session has begun to
+    /// close, which includes a process that ended by itself: the registry
+    /// still holds such a session, and nothing can be asked of it.
+    fn snapshot(&self) -> Option<AgentSessionSnapshot>;
 
     /// Sends one turn and returns its [`TurnId`] once the provider has
     /// accepted it (not once it has *completed* — completion is
@@ -626,6 +702,10 @@ mod tests {
     impl AgentSession for MockAgentSession {
         fn session_key(&self) -> &SessionKey {
             &self.session_key
+        }
+
+        fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+            None
         }
 
         fn send_turn(&self, turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
