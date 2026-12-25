@@ -216,7 +216,7 @@ function WorkerGraphInner({
   // store, so a repeat occurrence's count never waits on a relayout.
   const [manualEdges, setManualEdges] = useState<readonly ProvenanceFlowEdge[]>([]);
   // L arms a focused node as annotation source; Enter/Space on another node draws the edge; Escape cancels.
-  const [linkSource, setLinkSource] = useState<string | null>(null);
+  const [armedSource, setLinkSource] = useState<string | null>(null);
   const initialFitDone = useRef(false);
 
   const { fitView } = useReactFlow<WorkerFlowNode, ProvenanceFlowEdge>();
@@ -224,7 +224,15 @@ function WorkerGraphInner({
   // Measured edges come from the provenance store, filtered to workers
   // still on the canvas (an edge whose endpoint departed drops from the
   // graph but stays in the store — still findable via CausalityPanel).
-  const measuredEdges = toFlowEdges(selectVisibleEdges(provenanceEdges, new Set(workerIds)), names);
+  const live = new Set(workerIds);
+  const measuredEdges = toFlowEdges(selectVisibleEdges(provenanceEdges, live), names);
+  // The same rule for annotations: xyflow draws nothing for an edge with a
+  // missing end, so the legend, the hint and the export must not count it.
+  const visibleManualEdges = manualEdges.filter(
+    (edge) => live.has(edge.source) && live.has(edge.target),
+  );
+  // An armed source that departed is no longer armed.
+  const linkSource = armedSource !== null && live.has(armedSource) ? armedSource : null;
 
   // Layout: only measured edges feed ELK's crossing minimization; manual
   // annotations never did.
@@ -257,13 +265,13 @@ function WorkerGraphInner({
     };
   });
 
-  const edges = [...measuredEdges, ...manualEdges].map((edge) => ({
+  const edges = [...measuredEdges, ...visibleManualEdges].map((edge) => ({
     ...edge,
     selected: selectedEdgeIds.has(edge.id),
   }));
   const overlayOpen = isLayouting || layoutError !== null;
   const presentKinds = new Set<GraphEdgeKind>(edges.flatMap((e) => (e.data ? [e.data.kind] : [])));
-  const selectedManualIds = manualEdges
+  const selectedManualIds = visibleManualEdges
     .filter((edge) => selectedEdgeIds.has(edge.id))
     .map((edge) => edge.id);
 
@@ -388,7 +396,7 @@ function WorkerGraphInner({
         openDetail(id);
         return;
       }
-      if (linkSource !== id && workerIds.includes(linkSource)) {
+      if (linkSource !== id) {
         onConnect({ source: linkSource, target: id, sourceHandle: null, targetHandle: null });
       }
       setLinkSource(null);
@@ -413,14 +421,13 @@ function WorkerGraphInner({
         position: node.position,
         data: { label: names[node.id] ?? node.id, index: node.data.index },
       })),
-      manualEdges,
+      visibleManualEdges,
     );
 
   // Imports apply to what is live: saved positions for workers still
   // running, and annotation edges whose two ends are both on the canvas.
   // Nothing is fabricated for a worker that is not running.
   const importWorkflow = (workflow: WorkflowDefinition): string => {
-    const live = new Set(workerIds);
     const placed = workflow.nodes.filter((node) => live.has(node.id));
     const annotations = workflow.edges.filter(
       (edge) => live.has(edge.source) && live.has(edge.target),

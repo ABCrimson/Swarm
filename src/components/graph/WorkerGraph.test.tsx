@@ -501,6 +501,49 @@ describe("WorkerGraph — interactions", () => {
     expect(nodeFor("w-b")).toBeInTheDocument();
   });
 
+  it("an annotation whose worker left counts as absent: no legend row, and the empty hint is back", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("isTauri", true);
+    vi.mocked(save).mockResolvedValueOnce("/out/wf.json");
+    await renderWith(
+      createWorker({ id: "w-a", name: "Alpha" }),
+      createWorker({ id: "w-b", name: "Beta" }),
+    );
+    nodeFor("w-a").focus();
+    await user.keyboard("l");
+    nodeFor("w-b").focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Manual")).toBeInTheDocument();
+
+    act(() => useWorkerStore.getState().removeWorker("w-b"));
+    await waitForLayoutSettled();
+
+    expect(screen.queryByText("Manual")).not.toBeInTheDocument();
+    expect(screen.getByText("No Measured Causality Yet")).toBeInTheDocument();
+    // The export holds no edge to a node missing from the file.
+    await user.click(screen.getByRole("button", { name: "Export Workflow" }));
+    await waitFor(() => expect(writeTextFile).toHaveBeenCalled());
+    expect(JSON.parse(vi.mocked(writeTextFile).mock.calls[0]?.[1] as string).edges).toEqual([]);
+  });
+
+  it("disarms a link whose source worker left: Enter on another node opens its details", async () => {
+    const user = userEvent.setup();
+    await renderWith(
+      createWorker({ id: "w-a", name: "Alpha" }),
+      createWorker({ id: "w-b", name: "Beta" }),
+    );
+    nodeFor("w-a").focus();
+    await user.keyboard("l");
+    expect(screen.getByText(/Linking From Alpha/)).toBeInTheDocument();
+
+    act(() => useWorkerStore.getState().removeWorker("w-a"));
+
+    expect(screen.queryByText(/Linking From/)).not.toBeInTheDocument();
+    nodeFor("w-b").focus();
+    await user.keyboard("{Enter}");
+    expect(getDefaultStore().get(selectedWorkerIdAtom)).toBe("w-b");
+  });
+
   it("cancels an armed link on Escape and draws nothing", async () => {
     const user = userEvent.setup();
     await renderWith(
