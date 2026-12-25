@@ -9,6 +9,8 @@ import type { SessionTemplate } from "#store/types";
 
 interface TemplateSelectorProps {
   readonly onSelect: (template: SessionTemplate) => void;
+  /** Asked for from a user template's Delete button; built-in templates have none. */
+  readonly onDelete: (template: SessionTemplate) => void;
   readonly onClose: () => void;
 }
 
@@ -38,7 +40,11 @@ const sectionHeadingClass = "mb-3 font-display text-md font-semibold tracking-ti
  * workers, so a build without `localAiChat` (the swarmd web page) shows every template that has
  * workers disabled, with the reason.
  */
-export function TemplateSelector({ onSelect, onClose }: TemplateSelectorProps): React.ReactElement {
+export function TemplateSelector({
+  onSelect,
+  onDelete,
+  onClose,
+}: TemplateSelectorProps): React.ReactElement {
   const spawnReasonId = useId();
   const unavailableReasonId = hasCapability("localAiChat") ? undefined : spawnReasonId;
   return (
@@ -92,7 +98,11 @@ export function TemplateSelector({ onSelect, onClose }: TemplateSelectorProps): 
             </p>
           }
         >
-          <UserTemplates onSelect={onSelect} unavailableReasonId={unavailableReasonId} />
+          <UserTemplates
+            onSelect={onSelect}
+            onDelete={onDelete}
+            unavailableReasonId={unavailableReasonId}
+          />
         </Reveal>
       ) : (
         <section aria-label="Your Templates">
@@ -106,9 +116,11 @@ export function TemplateSelector({ onSelect, onClose }: TemplateSelectorProps): 
 
 function UserTemplates({
   onSelect,
+  onDelete,
   unavailableReasonId,
 }: {
   readonly onSelect: (template: SessionTemplate) => void;
+  readonly onDelete: (template: SessionTemplate) => void;
   readonly unavailableReasonId: string | undefined;
 }): React.ReactElement | null {
   // The cached read, swapped for a fresh one whenever a template is saved
@@ -132,13 +144,32 @@ function UserTemplates({
       <h3 className={sectionHeadingClass}>Your Templates</h3>
       <div className="grid grid-cols-2 gap-3">
         {templates.map((template, index) => (
-          <TemplateCard
-            key={template.id}
-            template={template}
-            index={index + BUILT_IN_TEMPLATES.length}
-            onSelect={onSelect}
-            unavailableReasonId={unavailableReasonId}
-          />
+          // `grid` stretches the card to its row's height, as a direct grid item is.
+          <div key={template.id} className="relative grid">
+            <TemplateCard
+              template={template}
+              index={index + BUILT_IN_TEMPLATES.length}
+              onSelect={onSelect}
+              unavailableReasonId={unavailableReasonId}
+              className="pr-12"
+            />
+            <button
+              type="button"
+              onClick={() => onDelete(template)}
+              aria-label={`Delete Template "${escapeForDisplay(template.name)}"`}
+              className="absolute top-3 right-3 grid size-7 cursor-pointer place-items-center rounded-md text-fg-dim transition-colors hover:bg-border/50 hover:text-rose"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5M7 7v3.5M9 7v3.5"
+                  stroke="currentColor"
+                  strokeWidth="1.25"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          </div>
         ))}
       </div>
     </section>
@@ -150,12 +181,15 @@ function TemplateCard({
   index,
   onSelect,
   unavailableReasonId,
+  className = "",
 }: {
   readonly template: SessionTemplate;
   readonly index: number;
   readonly onSelect: (template: SessionTemplate) => void;
   /** Set when applying cannot work here; the element with this id says why. */
   readonly unavailableReasonId: string | undefined;
+  /** Extra utilities, e.g. room at the right for a button laid over the card. */
+  readonly className?: string;
 }): React.ReactElement {
   const unavailable = unavailableReasonId != null && template.workerConfigs.length > 0;
   return (
@@ -164,7 +198,7 @@ function TemplateCard({
       disabled={unavailable}
       aria-describedby={unavailable ? unavailableReasonId : undefined}
       onClick={() => onSelect(template)}
-      className={`cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 rounded-lg border border-[oklch(0.26_0.04_220/0.5)] bg-[oklch(0.16_0.03_220/0.6)] p-4 text-left enabled:hover:border-border-3 enabled:hover:bg-surface-3/60 backdrop-blur-[8px] ${CARD_MOTION_CLASS}`}
+      className={`cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 rounded-lg border border-[oklch(0.26_0.04_220/0.5)] bg-[oklch(0.16_0.03_220/0.6)] p-4 text-left enabled:hover:border-border-3 enabled:hover:bg-surface-3/60 backdrop-blur-[8px] ${CARD_MOTION_CLASS} ${className}`}
       style={{ "--i": Math.min(index, MAX_STAGGERED) }}
     >
       <span className="mb-1 block text-sm font-semibold text-[oklch(0.88_0.04_220)] font-display">

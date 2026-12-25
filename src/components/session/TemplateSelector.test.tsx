@@ -43,11 +43,12 @@ async function renderSelector(result: UserTemplatesResult) {
   // One promise for every call, like the real cached resource.
   mockResource.mockReturnValue(Promise.resolve(result));
   const onSelect = vi.fn();
+  const onDelete = vi.fn();
   const onClose = vi.fn();
   await act(async () => {
-    render(<TemplateSelector onSelect={onSelect} onClose={onClose} />);
+    render(<TemplateSelector onSelect={onSelect} onDelete={onDelete} onClose={onClose} />);
   });
-  return { onSelect, onClose };
+  return { onSelect, onDelete, onClose };
 }
 
 describe("TemplateSelector", () => {
@@ -56,7 +57,7 @@ describe("TemplateSelector", () => {
     vi.unstubAllGlobals();
     const onSelect = vi.fn();
     await act(async () => {
-      render(<TemplateSelector onSelect={onSelect} onClose={vi.fn()} />);
+      render(<TemplateSelector onSelect={onSelect} onDelete={vi.fn()} onClose={vi.fn()} />);
     });
 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -69,7 +70,7 @@ describe("TemplateSelector", () => {
   it("shows the desktop-only reason and never reads the store in the browser build", async () => {
     web.on = true;
     await act(async () => {
-      render(<TemplateSelector onSelect={vi.fn()} onClose={vi.fn()} />);
+      render(<TemplateSelector onSelect={vi.fn()} onDelete={vi.fn()} onClose={vi.fn()} />);
     });
 
     const yours = screen.getByRole("region", { name: "Your Templates" });
@@ -85,9 +86,25 @@ describe("TemplateSelector", () => {
     expect(within(builtIns).getAllByRole("button")).toHaveLength(BUILT_IN_TEMPLATES.length);
 
     const yours = await screen.findByRole("region", { name: "Your Templates" });
-    await user.click(within(yours).getByRole("button", { name: /My Review Crew/ }));
+    await user.click(within(yours).getByRole("button", { name: /^My Review Crew/ }));
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(USER_TEMPLATE);
     expect(within(yours).getByText("2 Workers")).toBeInTheDocument();
+  });
+
+  it("asks to delete a user template from its own button, without selecting it", async () => {
+    const user = userEvent.setup();
+    const { onSelect, onDelete } = await renderSelector({
+      templates: [USER_TEMPLATE],
+      failed: false,
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: 'Delete Template "My Review Crew"' }),
+    );
+
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith(USER_TEMPLATE);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("button", { name: /^Delete Template/ })).toHaveLength(1);
   });
 
   it("says so when the user's templates cannot be read, instead of silently showing only the built-ins", async () => {
@@ -117,7 +134,7 @@ describe("TemplateSelector", () => {
       invalidateUserTemplates();
     });
 
-    expect(await screen.findByRole("button", { name: /My Review Crew/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^My Review Crew/ })).toBeInTheDocument();
   });
 
   it("closes from its labelled close button", async () => {
