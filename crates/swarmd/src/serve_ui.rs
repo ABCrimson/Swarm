@@ -67,8 +67,8 @@ use crate::AppState;
 ///   renderer, the theme and cell dimensions). Style attributes stay
 ///   restricted. Without this, toasts render unstyled and the terminal
 ///   loses its themed scrollbar.
-/// - Images and fonts may also be `data:` URIs (Vite inlines small assets,
-///   a font among them).
+/// - Images may also be `data:` URIs, because Vite inlines small assets. Fonts
+///   load from this origin only: `vite.config.ts` never inlines one.
 /// - `connect-src 'self'` covers the page's own `ws:`/`wss:` connection back
 ///   to this daemon, and nothing else: no other host, and no
 ///   `api.anthropic.com` (the browser build has no webview-direct AI chat;
@@ -77,7 +77,7 @@ use crate::AppState;
 ///   another page (clickjacking).
 /// - `object-src`, `base-uri` and `form-action` are locked down as well.
 pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
-style-src-elem 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; \
+style-src-elem 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; \
 connect-src 'self'; worker-src 'self' blob:; \
 object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 

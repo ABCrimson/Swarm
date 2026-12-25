@@ -30,6 +30,19 @@ test.describe("Stylesheet cascade", () => {
     expect(layerOrder.at(-1)).toBe("utilities");
   });
 
+  test("every font face loads from a file of this origin", async ({ app, page }) => {
+    // Both CSPs say `font-src 'self'`; Vite would inline a font under 4 KiB as a `data:` URI, which they block.
+    await expect(app.nav).toBeVisible();
+    const sources = await page.evaluate(() =>
+      [...document.styleSheets]
+        .flatMap((sheet) => [...sheet.cssRules])
+        .filter((rule) => rule instanceof CSSFontFaceRule)
+        .map((rule) => rule.style.getPropertyValue("src")),
+    );
+    expect(sources.length).toBeGreaterThan(0);
+    expect(sources.filter((src) => src.includes("data:"))).toEqual([]);
+  });
+
   test("component and utility padding is applied", async ({ app, page }) => {
     // Tailwind utilities on the nav list itself (`px-2.5 py-3`).
     await expect(app.nav).toHaveCSS("padding-left", "10px");
