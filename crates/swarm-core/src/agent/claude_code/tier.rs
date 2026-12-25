@@ -317,9 +317,10 @@ pub(super) fn build_claude_flags(
         // MCP servers and no claude.ai connectors. `--strict-mcp-config`
         // still allows the CLI's built-in servers (`claude --help`,
         // 2.1.358); the artifacts one is turned off by `enableArtifact`
-        // in the inline settings. A repo's `.claude/settings.json` would otherwise run its `apiKeyHelper`
-        // and apply its `env` during the handshake, before any approval
-        // (2.1.296), and its `.claude/agents` would load. The inline
+        // in the inline settings. A repo's `.claude/settings.json` would
+        // otherwise run its `apiKeyHelper` and apply its `env` during the
+        // handshake, before any approval (2.1.296), and its
+        // `.claude/agents` would load. The inline
         // settings below are the only settings the session has. The same
         // gate also keeps the repo's `CLAUDE.md`, `.claude/rules` and
         // `.claude/skills` out of a worker's context: the 2.1.296 CLI
