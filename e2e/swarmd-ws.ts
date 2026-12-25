@@ -90,10 +90,11 @@ const CLOSE_UNAUTHORIZED = 4401;
 /** `METRICS_INTERVAL` in `crates/swarm-core/src/metrics.rs`: the daemon's heartbeat period. */
 const METRICS_INTERVAL_MS = 500;
 
-/** No workers, no sessions: what `list_*` returns on a daemon with an empty registry. */
+/** No workers, no sessions, no startup notices: a daemon with an empty registry and a clean start. */
 const FRESH_BACKEND: Readonly<Record<string, unknown>> = {
   list_workers: [],
   list_sessions: [],
+  startup_notices: [],
 };
 
 /** One accepted socket. */

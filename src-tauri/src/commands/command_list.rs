@@ -54,6 +54,7 @@ macro_rules! command_list {
                 get_metrics,
                 // Ordered event log
                 events_since,
+                startup_notices,
                 // Message bus
                 bus_send,
                 bus_list_channels,

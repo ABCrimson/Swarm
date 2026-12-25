@@ -22,6 +22,7 @@ import {
   setAgentConcurrency,
   setMaxWorkers,
   spawnWorker,
+  startupNotices,
   validateRepoRoot,
 } from "#lib/tauri";
 
@@ -307,6 +308,35 @@ describe("listSessions", () => {
     const sessions = await listSessions();
 
     expect(sessions).toEqual([]);
+    expect(tauriInvoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("startupNotices", () => {
+  const NOTICE = {
+    level: "warn",
+    message: "Git Unavailable",
+    target: "swarm_core::git",
+    timestamp: 1_700_000_000_000,
+  };
+
+  it("returns the backend's notices", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce([NOTICE]);
+
+    await expect(startupNotices()).resolves.toEqual([NOTICE]);
+    expect(vi.mocked(tauriInvoke).mock.lastCall?.[0]).toBe("startup_notices");
+  });
+
+  it("rejects a malformed notice", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce([{ level: "warn" }]);
+
+    await expect(startupNotices()).rejects.toThrow(/Unexpected Shape/);
+  });
+
+  it("returns an empty list without invoking IPC when there is no Tauri bridge", async () => {
+    disableTauri();
+
+    await expect(startupNotices()).resolves.toEqual([]);
     expect(tauriInvoke).not.toHaveBeenCalled();
   });
 });

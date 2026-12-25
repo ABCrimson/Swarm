@@ -42,6 +42,12 @@ pub const EVENT_LOG_FILE: &str = "swarm-events.db";
 /// commands' deny lists name the same file.
 pub const DAEMON_TOKEN_FILE: &str = "daemon-token";
 
+/// What the runtime found wrong while it started, oldest first. No client is
+/// connected that early and `system_log` events are never replayed, so
+/// each notice is also kept here, where the `startup_notices` command
+/// serves it to every client that attaches later.
+pub type StartupNotices = Arc<parking_lot::Mutex<Vec<SystemLogPayload>>>;
+
 /// Inputs to [`Runtime::start`].
 pub struct RuntimeConfig {
     /// Resolved data directory (event log, config, sessions, the
@@ -107,6 +113,8 @@ pub struct Runtime {
     pub agent_session_registry: AgentSessionRegistry,
     /// The agent-turn scheduler (`Arc`-wrapped, as above).
     pub scheduler: Arc<AgentScheduler>,
+    /// Problems found during start (see [`StartupNotices`]).
+    pub startup_notices: StartupNotices,
     /// Stops the background metrics loop; [`Self::shutdown`] cancels it.
     pub metrics_cancel: CancellationToken,
 }
@@ -178,7 +186,13 @@ impl Runtime {
             tracing::warn!(error = %e, "ignoring persisted max_workers");
         }
 
-        spawn_git_startup(&paths, sink.clone());
+        let startup_notices = StartupNotices::default();
+        spawn_git_startup(
+            &paths,
+            sink.clone(),
+            Arc::clone(&startup_notices),
+            git::probe_capability,
+        );
         spawn_secret_migration(&paths);
 
         let metrics_cancel = CancellationToken::new();
@@ -223,6 +237,7 @@ impl Runtime {
             codex_adapter,
             agent_session_registry,
             scheduler,
+            startup_notices,
             metrics_cancel,
         })
     }
@@ -334,18 +349,26 @@ fn read_u64(paths: &Paths, key: &str) -> Option<u64> {
 
 /// Probes `git` and prunes stale worktree entries of the configured
 /// default repository, off the startup path (both shell out to `git`).
-/// A missing or too-old `git` is reported on the event stream too, since
-/// isolated spawns will fail until it is fixed. A concurrent spawn is
+/// A missing or too-old `git` is kept in `notices` and reported on the
+/// event stream too, since isolated spawns will fail until it is fixed; the
+/// notice is stored before its event is emitted, so a client that
+/// subscribes and then pulls `startup_notices` gets it from at least one of
+/// the two. A concurrent spawn is
 /// safe: `git worktree add` locks a new worktree against `prune` while
 /// it initializes it. An add killed before git can clean up (`taskkill /F`
 /// on Windows, or the `SIGKILL` after the grace on Unix) leaves that lock
 /// behind, which no `prune` clears; `git::worktree::add` unlocks and
 /// prunes its own timed-out entry.
-fn spawn_git_startup(paths: &Paths, sink: EventSink) {
+fn spawn_git_startup(
+    paths: &Paths,
+    sink: EventSink,
+    notices: StartupNotices,
+    probe: impl FnOnce() -> GitCapability + Send + 'static,
+) {
     let default_repo_root = crate::config::read_value(paths, "default_repo_root")
         .and_then(|v| v.as_str().map(str::to_owned));
     tokio::task::spawn_blocking(move || {
-        match git::probe_capability() {
+        match probe() {
             GitCapability::Available {
                 version: (major, minor, patch),
             } => {
@@ -353,14 +376,16 @@ fn spawn_git_startup(paths: &Paths, sink: EventSink) {
             }
             GitCapability::Unavailable { reason } => {
                 tracing::warn!(%reason, "git worktree isolation unavailable");
-                sink.emit(SwarmEvent::SystemLog(SystemLogPayload {
+                let notice = SystemLogPayload {
                     level: "warn".to_owned(),
                     message: format!(
                         "Git Unavailable — Isolated Spawns Will Fail Until Git Is Installed Or Upgraded: {reason}"
                     ),
                     target: "swarm_core::git".to_owned(),
                     timestamp: crate::clock::unix_millis(),
-                }));
+                };
+                notices.lock().push(notice.clone());
+                sink.emit(SwarmEvent::SystemLog(notice));
             }
         }
 
@@ -627,6 +652,45 @@ mod tests {
         .unwrap();
         assert_eq!(key, Some(serde_json::json!("sk-ant-legacy")));
         drop(runtime);
+    }
+
+    /// A failed git probe stays readable through `startup_notices` after its
+    /// ephemeral event is gone, and is already there when the event goes out.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_an_unavailable_git_is_kept_as_a_startup_notice() {
+        let (dir, _cleanup) = temp_dir("runtime-git-notice");
+        let (events_tx, events) = std::sync::mpsc::channel();
+        let runtime = Runtime::start(config(&dir, "swarmd"), move |event| {
+            let _ = events_tx.send(event.event.clone());
+        })
+        .unwrap();
+        spawn_git_startup(
+            &runtime.paths,
+            runtime.sink.clone(),
+            Arc::clone(&runtime.startup_notices),
+            || GitCapability::Unavailable {
+                reason: "stub git".to_owned(),
+            },
+        );
+
+        let live = loop {
+            match events.recv_timeout(Duration::from_secs(10)).unwrap() {
+                SwarmEvent::SystemLog(log) if log.message.ends_with("stub git") => break log,
+                _ => {}
+            }
+        };
+        assert_eq!(live.level, "warn");
+        let kept = crate::commands::Registry::new()
+            .dispatch_remote(
+                "startup_notices",
+                crate::commands::Ctx::from_runtime(&runtime),
+                serde_json::Value::Null,
+            )
+            .await
+            .unwrap();
+        let live = serde_json::to_value(live).unwrap();
+        // The host's own probe can add a notice where git is missing.
+        assert!(kept.as_array().unwrap().contains(&live), "{kept}");
     }
 
     /// A persisted `max_workers` is restored at start, and one outside the

@@ -16,6 +16,7 @@ use crate::events::EventSink;
 use crate::git::RepoLocks;
 use crate::metrics::SharedSystem;
 use crate::orchestration::{DomainEvent, EventLog, OrchestrationEngine};
+use crate::runtime::StartupNotices;
 use crate::session::SessionManager;
 use crate::worker::registry::WorkerRegistry;
 
@@ -95,6 +96,7 @@ fn test_ctx_with_adapters(
             AgentSchedulerConfig::default(),
             |_req| async {},
         )),
+        startup_notices: StartupNotices::default(),
         engine,
         sink,
     }

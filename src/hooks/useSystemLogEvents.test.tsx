@@ -1,11 +1,13 @@
 // ── useSystemLogEvents ──────────────────────────────
 //
-// Backend system_log envelopes (e.g. the worktree-isolation startup
-// probe) reach the Logs page's store; the bus has already validated them.
+// Backend system_log envelopes and the pulled startup notices (e.g. the
+// worktree-isolation probe) reach the Logs page's store, each once; the
+// bus and the command wrapper have already validated them.
 
-import { renderHook } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSystemLogEvents } from "#hooks/useSystemLogEvents";
+import { startupNotices } from "#lib/tauri";
 import { useLogStore } from "#store/logs";
 import type { LooseHandler } from "#test/mock-types";
 
@@ -19,6 +21,15 @@ vi.mock(import("#lib/event-bus"), () => ({
     return () => registered.delete(type);
   }),
 }));
+
+vi.mock(import("#lib/tauri"), () => ({ startupNotices: vi.fn(async () => []) }));
+
+const GIT_NOTICE = {
+  level: "warn",
+  message: "Git Unavailable — Isolated Spawns Will Fail Until Git Is Installed Or Upgraded: x",
+  target: "swarm_core::git",
+  timestamp: 1_700_000_000_000,
+};
 
 function resetStore(): void {
   useLogStore.getState().clear();
@@ -67,6 +78,59 @@ describe("useSystemLogEvents", () => {
     const entries = useLogStore.getState().entries;
     expect(entries).toHaveLength(1);
     expect(entries[0]?.level).toBe("info");
+  });
+
+  it("pulls the startup notices into the store", async () => {
+    vi.mocked(startupNotices).mockResolvedValueOnce([GIT_NOTICE]);
+    renderHook(() => useSystemLogEvents());
+
+    await waitFor(() => expect(useLogStore.getState().entries).toHaveLength(1));
+    expect(useLogStore.getState().entries[0]).toMatchObject({
+      timestamp: GIT_NOTICE.timestamp,
+      level: "warn",
+      source: "backend",
+      message: GIT_NOTICE.message,
+      metadata: { target: "swarm_core::git" },
+    });
+  });
+
+  it.each(["before", "after"])(
+    "shows a notice once when its live event arrives %s the pull",
+    async (order) => {
+      const pull = Promise.withResolvers<(typeof GIT_NOTICE)[]>();
+      vi.mocked(startupNotices).mockReturnValueOnce(pull.promise);
+      renderHook(() => useSystemLogEvents());
+      const live = () => registered.get("system_log")?.({ payload: GIT_NOTICE });
+
+      if (order === "before") live();
+      // The second notice marks the pull as processed.
+      pull.resolve([GIT_NOTICE, { ...GIT_NOTICE, message: "Another Notice" }]);
+      await waitFor(() =>
+        expect(useLogStore.getState().entries.at(-1)?.message).toBe("Another Notice"),
+      );
+      if (order === "after") live();
+
+      expect(useLogStore.getState().entries.map((e) => e.message)).toEqual([
+        GIT_NOTICE.message,
+        "Another Notice",
+      ]);
+    },
+  );
+
+  it("logs a rejected pull and keeps the live subscription", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = new Error("offline");
+    vi.mocked(startupNotices).mockRejectedValueOnce(failure);
+    renderHook(() => useSystemLogEvents());
+
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith(
+        "useSystemLogEvents: could not read the startup notices",
+        failure,
+      ),
+    );
+    registered.get("system_log")?.({ payload: GIT_NOTICE });
+    expect(useLogStore.getState().entries).toHaveLength(1);
   });
 
   it("unsubscribes on unmount", () => {
