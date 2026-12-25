@@ -55,10 +55,13 @@
 //! `result` settles the in-flight turn when it echoes that turn's id, or
 //! when it echoes nothing while the turn is running (a zeroed crash
 //! result); anything else belongs to work SWARM did not start and is
-//! dropped. Background tasks are switched off for the child
-//! (`DISABLE_BACKGROUND_TASKS_ENV`) so subagents run inside the turn
-//! that launched them; their frames carry a `parent_tool_use_id` and are
-//! kept out of the top-level transcript.
+//! dropped. What would start a later turn is switched off for the child:
+//! background tasks (`DISABLE_BACKGROUND_TASKS_ENV`) and scheduled
+//! prompts (`DISABLE_CRON_ENV`) by environment, `Monitor` and
+//! `ScheduleWakeup` by the deny list, and workflows and messages from
+//! other sessions by the inline settings. Subagents therefore run inside
+//! the turn that launched them; their frames carry a
+//! `parent_tool_use_id` and are kept out of the top-level transcript.
 //!
 //! ## Permissions: trust tier at spawn, human in the loop mid-turn
 //!
@@ -75,7 +78,8 @@
 //! list, and (Restricted only) `--restricted` at spawn. Every tier's deny
 //! list refuses the CLI's worktree tools (`EnterWorktree`, `ExitWorktree`)
 //! and any Agent call that sets `isolation` (`Agent(isolation:*)`), so a
-//! worker's only checkout is the worktree SWARM gave it. Everything the
+//! worker's only checkout is the worktree SWARM gave it, and the tools
+//! that reach other sessions (`SendMessage`, `ListAgents`). Everything the
 //! tier neither allows nor denies is asked of the host:
 //! `--permission-prompt-tool stdio` makes the CLI send a `can_use_tool`
 //! control request and block until it is answered. The session surfaces
@@ -214,6 +218,11 @@ const MAX_TURNS_PER_TURN: &str = "50";
 /// launched it.
 const DISABLE_BACKGROUND_TASKS_ENV: &str = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
 
+/// Switches off scheduled prompts (the Cron tools and `/loop`) for the
+/// child: one that fires while the session is idle starts a turn SWARM
+/// did not send. It also stops the scheduled tasks a `--resume` restores.
+const DISABLE_CRON_ENV: &str = "CLAUDE_CODE_DISABLE_CRON";
+
 /// Settlement error for a turn [`AgentSession::cancel`] interrupted.
 const TURN_CANCELLED: &str = "Turn Cancelled";
 
@@ -256,7 +265,8 @@ pub enum ClaudeCodeTrustTier {
     /// `--permission-mode dontAsk` (anything not pre-approved is denied
     /// without asking), and a deny list for the tools that write
     /// (`Write`, `Edit`, `NotebookEdit`, the worktree tools,
-    /// `DesignSync`) or send data out (`WebSearch`, `PushNotification`).
+    /// `DesignSync`) or send data out (`WebSearch`, `PushNotification`,
+    /// `SendMessage`).
     Restricted,
     /// `--permission-mode manual`, the CLI's default mode, pinned by the
     /// flag: reads run, anything that needs approval (commands with side

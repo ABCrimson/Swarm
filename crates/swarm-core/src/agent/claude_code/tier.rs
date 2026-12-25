@@ -12,7 +12,9 @@ use super::ClaudeCodeAdapter;
 #[cfg(doc)]
 use crate::agent::adapter::{AgentAdapter, AgentSpawnSpec};
 
-use super::{ClaudeCodeTrustTier, DISABLE_BACKGROUND_TASKS_ENV, MAX_TURNS_PER_TURN};
+use super::{
+    ClaudeCodeTrustTier, DISABLE_BACKGROUND_TASKS_ENV, DISABLE_CRON_ENV, MAX_TURNS_PER_TURN,
+};
 use crate::agent::adapter::{CancelGranularity, Capabilities};
 use crate::error::AppError;
 
@@ -86,6 +88,16 @@ pub(super) fn accepted_permission_modes(tier: ClaudeCodeTrustTier) -> &'static [
 /// not measured here (it needs a model turn); the fixtures prove the
 /// argv and the report path only.
 ///
+/// Every tier also denies `SendMessage` and `ListAgents`: they reach the
+/// operator's other Claude Code sessions, and `SendMessage` can resume a
+/// finished subagent in the background, a turn SWARM did not start. The
+/// cost is that a worker starts a new Agent instead of continuing a
+/// finished one. `ScheduleWakeup` and `Monitor` start later turns too:
+/// [`DISABLE_CRON_ENV`] leaves `ScheduleWakeup` listed and
+/// [`DISABLE_BACKGROUND_TASKS_ENV`] leaves `Monitor` listed (2.1.358).
+/// Restricted needs no `Monitor` entry, because `--restricted` and the
+/// `Bash` deny remove that tool.
+///
 /// Restricted adds the tools that write or reach out: under
 /// `--restricted` the `Bash` and `PowerShell` entries are redundant (the
 /// flag removes both) and stay as a second fence; `Write`, `Edit` and
@@ -112,6 +124,9 @@ pub(super) fn deny_list(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
             "EnterWorktree",
             "ExitWorktree",
             "Agent(isolation:*)",
+            "SendMessage",
+            "ListAgents",
+            "ScheduleWakeup",
             "DesignSync",
             "WebSearch",
             "PushNotification",
@@ -120,6 +135,10 @@ pub(super) fn deny_list(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
             "EnterWorktree",
             "ExitWorktree",
             "Agent(isolation:*)",
+            "SendMessage",
+            "ListAgents",
+            "ScheduleWakeup",
+            "Monitor",
             "Bash(rm -rf*)",
             "Bash(git push --force*)",
             "Bash(git push -f*)",
@@ -146,6 +165,15 @@ pub(super) fn deny_list(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
 /// `disableBypassPermissionsMode` and `disableAutoMode` refuse the two
 /// modes that skip the human (measured on 2.1.296: with them,
 /// `--permission-mode auto` came back as `default`).
+///
+/// `crossSessionInbound: "refuse"` makes SWARM a worker's only sender:
+/// without it another Claude Code session on the machine can start a turn
+/// in an idle worker or add text to a running one. `disableWorkflows`
+/// removes the `Workflow` tool: a workflow runs in the background and
+/// returns its result in a later turn, which SWARM would drop.
+/// `enableArtifact: false` keeps publishing to claude.ai off whatever the
+/// CLI's default under `-p` is; no other settings source can turn it back
+/// on.
 pub(super) fn inline_settings_json(tier: ClaudeCodeTrustTier, repo_deny: &[String]) -> String {
     let deny: Vec<&str> = deny_list(tier)
         .iter()
@@ -154,6 +182,9 @@ pub(super) fn inline_settings_json(tier: ClaudeCodeTrustTier, repo_deny: &[Strin
         .collect();
     serde_json::json!({
         "disableAllHooks": true,
+        "crossSessionInbound": "refuse",
+        "disableWorkflows": true,
+        "enableArtifact": false,
         "permissions": {
             "deny": deny,
             "disableBypassPermissionsMode": "disable",
@@ -276,9 +307,11 @@ pub(super) fn build_claude_flags(
         model,
         "--max-turns",
         MAX_TURNS_PER_TURN,
-        // Condition A: no user, local or project settings and no MCP
-        // servers (claude.ai connectors included). A repo's
-        // `.claude/settings.json` would otherwise run its `apiKeyHelper`
+        // Condition A: no user, local or project settings, no configured
+        // MCP servers and no claude.ai connectors. `--strict-mcp-config`
+        // still allows the CLI's built-in servers (`claude --help`,
+        // 2.1.358); the artifacts one is turned off by `enableArtifact`
+        // in the inline settings. A repo's `.claude/settings.json` would otherwise run its `apiKeyHelper`
         // and apply its `env` during the handshake, before any approval
         // (2.1.296), and its `.claude/agents` would load. The inline
         // settings below are the only settings the session has. The same
@@ -340,5 +373,7 @@ pub(super) fn probe_flags() -> Vec<String> {
 
 /// Environment additions for every `claude` child this adapter starts.
 pub(super) fn child_env() -> HashMap<String, String> {
-    HashMap::from([(DISABLE_BACKGROUND_TASKS_ENV.to_owned(), "1".to_owned())])
+    [DISABLE_BACKGROUND_TASKS_ENV, DISABLE_CRON_ENV]
+        .map(|name| (name.to_owned(), "1".to_owned()))
+        .into()
 }

@@ -1675,6 +1675,9 @@ fn settings_are_inline_json_with_the_tier_deny_list_never_a_path() {
             let parsed: Value = serde_json::from_str(settings).expect("valid JSON");
             assert_eq!(parsed["permissions"]["deny"], json!(deny_list(tier)));
             assert_eq!(parsed["disableAllHooks"], json!(true));
+            assert_eq!(parsed["crossSessionInbound"], json!("refuse"));
+            assert_eq!(parsed["disableWorkflows"], json!(true));
+            assert_eq!(parsed["enableArtifact"], json!(false));
             assert_eq!(
                 parsed["permissions"]["disableBypassPermissionsMode"],
                 json!("disable")
@@ -1763,16 +1766,18 @@ fn the_probe_never_persists_a_session_or_loads_user_config() {
     assert!(argv.iter().any(|arg| arg == "--strict-mcp-config"));
 }
 
-/// Background tasks stay off in every child, so a subagent runs inside
-/// the turn that launched it (module doc, "Turn ownership").
+/// Background tasks and scheduled prompts stay off in every child, so a
+/// subagent runs inside the turn that launched it and no prompt fires
+/// later (module doc, "Turn ownership").
 #[test]
-fn every_child_runs_with_background_tasks_disabled() {
+fn every_child_runs_without_background_or_scheduled_turns() {
     let env = child_env();
-    assert_eq!(
-        env.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")
-            .map(String::as_str),
-        Some("1")
-    );
+    for name in [
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+        "CLAUDE_CODE_DISABLE_CRON",
+    ] {
+        assert_eq!(env.get(name).map(String::as_str), Some("1"), "{name}");
+    }
 }
 
 #[test]
@@ -1883,6 +1888,9 @@ fn every_trust_tier_pins_its_literal_mode_and_deny_list() {
             "EnterWorktree",
             "ExitWorktree",
             "Agent(isolation:*)",
+            "SendMessage",
+            "ListAgents",
+            "ScheduleWakeup",
             "DesignSync",
             "WebSearch",
             "PushNotification",
@@ -1892,6 +1900,10 @@ fn every_trust_tier_pins_its_literal_mode_and_deny_list() {
         "EnterWorktree",
         "ExitWorktree",
         "Agent(isolation:*)",
+        "SendMessage",
+        "ListAgents",
+        "ScheduleWakeup",
+        "Monitor",
         "Bash(rm -rf*)",
         "Bash(git push --force*)",
         "Bash(git push -f*)",

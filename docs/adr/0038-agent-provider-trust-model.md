@@ -45,11 +45,21 @@ one, because the reported length cannot be trusted (a symlink to `/proc/self/pag
 regular file of length 0 and then yields zeros without end). A longer, unreadable, non-UTF-8 or
 non-object file contributes no entries and is logged. A leading BOM is dropped.
 
-**Deny lists.** Every tier denies `EnterWorktree`, `ExitWorktree` and `Agent(isolation:*)` (the Agent tool's `isolation` parameter gives a subagent its own branch and checkout, or with `remote` a cloud sandbox). Restricted also denies
+**Deny lists.** Every tier denies `EnterWorktree`, `ExitWorktree` and `Agent(isolation:*)` (the Agent tool's `isolation` parameter gives a subagent its own branch and checkout, or with `remote` a cloud sandbox). Every tier also 
+`SendMessage` and `ListAgents`, which reach the operator's other Claude Code sessions
+(`SendMessage` can also resume a finished subagent in the background, so a worker starts a new Agent
+instead), and `ScheduleWakeup`; Standard and WriteEnabled deny `Monitor`, which Restricted never has.
+`ScheduleWakeup` and `Monitor` start turns SWARM did not send, as do the background tasks and scheduled
+prompts that `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` and `CLAUDE_CODE_DISABLE_CRON=1` turn off in every
+child. Restricted also denies
 `PowerShell` (the flag removes it; the entry is a second fence, like `Bash`), `DesignSync` (writes to
 claude.ai design projects), `WebSearch` and `PushNotification` (send data out), so "Restricted" means
 no writes and no outbound side effects. The inline settings also set `disableBypassPermissionsMode`
-and `disableAutoMode` to `"disable"` (with them `--permission-mode auto` came back as `default`).
+and `disableAutoMode` to `"disable"` (with them `--permission-mode auto` came back as `default`),
+`crossSessionInbound` to `"refuse"` (no other session on the machine can message a worker;
+`--restricted` opens no inbox since 2.1.290), `disableWorkflows` to `true` (a workflow's result arrives
+in a later turn) and `enableArtifact` to `false` (the CLI's built-in artifacts server stays off, which
+`--strict-mcp-config` alone does not promise).
 
 **The Bash patterns are a convenience fence.** Standard and WriteEnabled still deny `Bash(rm -rf*)`,
 `Bash(git push --force*)`, `Bash(git push -f*)`, `Bash(git reset --hard*)` and `Bash(sudo*)`, but shell

@@ -49,7 +49,8 @@ Rewrite the adapter for the control protocol of 2.1.28x (oldest supported CLI: `
 - **Turn ownership.** Each prompt is written with the SWARM turn id as its `uuid`, which the CLI
   echoes (`command_lifecycle`, `user_message_uuid`). Frames of turns SWARM did not start (a
   background-task notice, a scheduled wake-up, a resumed session's leftovers) are dropped, and
-  background tasks are switched off for the child. Subagent frames carry `parent_tool_use_id` and are
+  background tasks, scheduled prompts and the tools that start later turns are switched off for the
+  child ([ADR-0038](0038-agent-provider-trust-model.md)). Subagent frames carry `parent_tool_use_id` and are
   kept out of the transcript.
 - **Teardown** runs once, in its own task: an idle session closes stdin and lets the CLI exit (3 s
   grace), a busy one is killed, and an in-flight turn gets a synthesised settlement.
