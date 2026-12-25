@@ -189,7 +189,8 @@ export function narrow(recording: Recording, workers: ReadonlySet<string>): Reco
       (subject !== null && workers.has(subject)) ||
       (event.originWorker !== undefined && workers.has(event.originWorker));
     if (!shown) continue;
-    const at = Math.max(last?.at ?? 0, event.ts);
+    // The time the marks carry: held still over the whole log, not over these workers' part of it.
+    const at = recording.log.timeOf(event.seq);
     const before = last;
     last = { seq: event.seq, at };
     from ??= at;

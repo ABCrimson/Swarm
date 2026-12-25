@@ -179,6 +179,20 @@ describe("narrow", () => {
     ]);
   });
 
+  it("holds time still over the whole log, as the marks do, when the clock is set back", () => {
+    const spawn = (seq: number, minute: number, workerId: string): DomainEvent => ({
+      seq,
+      ts: minute * 60_000,
+      type: "worker_spawned",
+      payload: { workerId, name: workerId },
+    });
+    const log = [spawn(1, 0, "a"), spawn(2, 100, "b"), spawn(3, 40, "a"), spawn(4, 41, "a")];
+    const { to, moments, quiet } = narrow(foldLog(log), new Set(["a"]));
+    expect(to).toBe(100 * 60_000);
+    expect(moments.at(-1)?.at).toBe(to);
+    expect(quiet.map((gap) => [gap.from, gap.to])).toEqual([[0, to]]);
+  });
+
   it("still follows a cause to a worker that is not shown", () => {
     const killed = part.moments.find(({ kind }) => kind === "killed");
     if (killed === undefined) throw new Error("no kill");
