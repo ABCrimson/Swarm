@@ -65,8 +65,9 @@ function toRecord(entry: FrecencyEntry): { frequency: number; lastUsed: number }
  *
  * The open/close shortcut is registered in a layout effect, so it is
  * live before the first paint — a Ctrl+K pressed the moment the window
- * appears is never lost. (The graph/list toggle shortcut belongs to the
- * Workers page, the only place it applies.)
+ * appears is never lost. It opens nothing while a native modal dialog is
+ * open. (The graph/list toggle shortcut belongs to the Workers page, the
+ * only place it applies.)
  */
 export function CommandPalette(): React.ReactElement {
   const store = useStore();
@@ -77,6 +78,9 @@ export function CommandPalette(): React.ReactElement {
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
     if (!matchesBinding(e, keybindings.commandPalette)) return;
     e.preventDefault();
+    // A native modal makes the rest of the page inert, so a palette opened
+    // under it could be neither seen nor used; closing still works.
+    if (!open && document.querySelector("dialog[open]")) return;
     setOpen((prev) => !prev);
   });
   useLayoutEffect(() => {

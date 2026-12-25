@@ -130,6 +130,21 @@ describe("CommandPalette", () => {
     expect(store.get(commandPaletteOpenAtom)).toBe(false);
   });
 
+  it("does not open under a native modal dialog, but still closes", () => {
+    render(
+      <>
+        <CommandPalette />
+        <dialog open />
+      </>,
+    );
+    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+    expect(store.get(commandPaletteOpenAtom)).toBe(false);
+
+    act(() => store.set(commandPaletteOpenAtom, true));
+    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+    expect(store.get(commandPaletteOpenAtom)).toBe(false);
+  });
+
   it("leaves the graph/list shortcut to the Workers page (one press, one toggle)", () => {
     render(<CommandPalette />);
     fireEvent.keyDown(document, { key: "G", ctrlKey: true, shiftKey: true });
