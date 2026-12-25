@@ -219,8 +219,9 @@ fn bring_forward(window: &impl Raise) -> tauri::Result<()> {
 const LOG_FILE: &str = "swarm-desktop.log";
 
 /// A release log larger than this is moved to `swarm-desktop.log.1`
-/// (replacing the previous one) when the app starts, so the two files
-/// together stay bounded.
+/// (replacing the previous one) when the app starts. The size is checked
+/// only then, so at most two files are kept, but one session's log can
+/// grow past this.
 const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Installs the global `tracing` subscriber, which also receives the `log`

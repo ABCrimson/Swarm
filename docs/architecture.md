@@ -530,7 +530,7 @@ with a `StoreError` object.
 - `lib.rs` installs the process's one Tokio runtime (threads named `swarm-tokio`) as Tauri's async runtime
   and builds `tauri::Builder::default().runtime(Wry::default())` with the plugins `fs`, `dialog`,
   `opener` (link-click handling off), `updater`, `notification`, `window-state` and the app's own `swarm-lifecycle`. Release builds log JSON at
-  `info` to `swarm-desktop.log` in the app log directory (rotated past 8 MiB); `RUST_LOG` overrides.
+  `info` to `swarm-desktop.log` in the app log directory (moved to `.log.1` at the next start once past 8 MiB); `RUST_LOG` overrides.
 - In bundled builds only (`!tauri::is_dev()`), `single-instance` is the first plugin: a second launch hands over
   to the running instance, which shows, unminimizes and focuses `main` (`focus_main`), and exits 0. Dev
   builds leave it out because the instance is keyed by the bundle identifier the installed app shares, so a
