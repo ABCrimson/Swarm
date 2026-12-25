@@ -212,6 +212,7 @@ fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
         // would leave the slot running until the process exits (Condition B).
         method::TURN_COMPLETED => match TurnNotification::deserialize(params) {
             Ok(TurnNotification { thread_id, turn }) => {
+                end_questions(shared, &turn.id);
                 if shared.is_own_thread(&thread_id) {
                     settle(shared, turn);
                 }
@@ -224,10 +225,12 @@ fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
                 );
                 // Only this path builds a tree, to read the two ids loosely.
                 let params: Value = serde_json::from_str(params.get()).unwrap_or_default();
-                if let (Some(thread_id), Some(turn_id)) = (
-                    params.get("threadId").and_then(Value::as_str),
-                    params.pointer("/turn/id").and_then(Value::as_str),
-                ) && shared.is_own_thread(thread_id)
+                let Some(turn_id) = params.pointer("/turn/id").and_then(Value::as_str) else {
+                    return;
+                };
+                end_questions(shared, turn_id);
+                if let Some(thread_id) = params.get("threadId").and_then(Value::as_str)
+                    && shared.is_own_thread(thread_id)
                 {
                     settle(
                         shared,
@@ -450,6 +453,17 @@ fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: Block
     }));
 }
 
+/// Drops the unanswered questions of a turn that completed, on whichever
+/// thread it ran: a sub-agent's question names the sub-agent's own turn, and
+/// Codex sets no deadline that would end it.
+fn end_questions(shared: &Shared, turn_id: &str) {
+    shared
+        .state
+        .lock()
+        .approvals
+        .retain(|_, approval| approval.open.turn_id() != turn_id);
+}
+
 /// Settles a turn from its `turn/completed`. A completion that overtook
 /// the `turn/start` acknowledgement (slot still `Starting`) settles now
 /// and leaves the slot for the acknowledgement to clear; a duplicate or a
@@ -467,11 +481,6 @@ fn settle(shared: &Shared, turn: Turn) {
             return;
         }
     }
-    // Its own unanswered questions end with it. A sub-agent's names another
-    // turn and stays open.
-    inner
-        .approvals
-        .retain(|_, approval| approval.open.turn_id() != turn.id);
 
     let reported = turn.error.as_ref().map(TurnError::describe);
     let stashed = inner

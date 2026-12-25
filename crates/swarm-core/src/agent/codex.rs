@@ -70,8 +70,9 @@
 //!    [`CodexSession::respond_permission`]. Every other server request is
 //!    answered with JSON-RPC `-32601` — a request is never left unanswered,
 //!    because the server blocks the turn until it gets a reply. A turn
-//!    that settles takes its own unanswered questions along; a sub-agent's
-//!    names another turn and can still be answered.
+//!    that completes takes its own unanswered questions along, on whichever
+//!    thread it ran: a sub-agent's question names the sub-agent's turn, so
+//!    it outlives this session's turn and not its own.
 //! 5. **Cancel** sends `turn/interrupt`; the turn settles `interrupted`
 //!    and the thread stays open for the next turn. A refusal
 //!    (`no active turn to interrupt`) races a turn finishing on its own,

@@ -2436,6 +2436,40 @@ async fn an_input_too_long_for_the_list_is_flagged_and_whole_in_its_event() {
     session.shutdown().await.expect("shutdown");
 }
 
+/// A sub-agent's turn that ended asks nothing more, also when its completion
+/// cannot be read; the session's own turn runs on with its question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sub_agents_question_ends_with_the_sub_agents_turn() {
+    let h = Harness::new("sub_agents_settle.script");
+    let session = h.spawn().await;
+    let turn = session.send_turn(go()).await.expect("turn");
+    let events = h
+        .wait_until("the message after both completions", |events| {
+            events
+                .iter()
+                .any(|event| matches!(event, SwarmEvent::AgentBlock(_)))
+        })
+        .await;
+    assert_eq!(permission_requests(&events).len(), 3);
+    assert!(settlements(&events).is_empty(), "no turn of this session");
+
+    let now = session.snapshot().expect("still live");
+    let open: Vec<&str> = now
+        .open_permissions
+        .iter()
+        .map(|open| open.request_id.as_str())
+        .collect();
+    assert_eq!(open, ["11"]);
+    assert_eq!(now.turn.expect("the turn runs on").turn_id, turn);
+
+    session
+        .respond_permission("11".to_string(), PermissionDecision::Deny)
+        .await
+        .expect("answered");
+    session.await_turn_completion(turn).await.expect("await");
+    session.shutdown().await.expect("shutdown");
+}
+
 /// A settled turn takes its own open question along; a sub-agent's, whose
 /// turn is another, stays open and can still be answered.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
