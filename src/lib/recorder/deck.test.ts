@@ -64,6 +64,10 @@ describe("who asks in a chat", () => {
     deck = asked([desk, waiting]);
     expect(state().asking).toEqual([desk]);
     expect(counts(deck)).toMatch(/^2 Waiting On You, /);
+    // A mark selected at the present is a place in the log, which does not hold the chat's question.
+    const { present } = state();
+    const mark = { at: present.now, seq: recording.moments.at(-1)?.seq ?? -1 };
+    expect(countWords(swarmAt(state(), mark))).toMatch(/^1 Waiting On You, /);
     deck.end();
     expect(state().said).toMatch(/2 Waiting On You, /);
     deck.goTo(nightTime("06:50:00"));
@@ -80,7 +84,7 @@ describe("who asks in a chat", () => {
     expect(state().asking).toEqual([desk]);
   });
 
-  it("is nobody whose Claude Code request has run out: the chat shows it until its turn settles", () => {
+  it("is nobody whose Claude Code request is recorded as denied: the chat shows it until its turn settles", () => {
     const row = (seq: number, type: string, more: object) => ({
       seq,
       ts: seq * 1000,
@@ -97,33 +101,37 @@ describe("who asks in a chat", () => {
     ];
     const at = (now: number, ...more: ReturnType<typeof row>[]) =>
       asked(["a"], { recording: foldLog([...rows, ...more], now), now }).store.getState().asking;
-    // In the log it waits for ten minutes, and then no more.
+    // In the log it waits for ten minutes. Then only the chat holds it: no denial is recorded.
     expect(at(5000)).toEqual([]);
-    expect(at(2000 + 10 * 60_000)).toEqual([]);
-    const denied = { toolUseId: "c", content: "No Decision Arrived In Time", isError: true };
-    expect(
-      at(
-        20_000,
-        row(3, "agent_tool_call", { turnId: "t", toolUseId: "c", name: "Bash", input: {} }),
-        row(4, "agent_tool_result", { turnId: "t", ...denied }),
-      ),
-    ).toEqual([]);
-    // The chat keeps it beside a later one that was answered.
-    const later = { turnId: "t", toolUseId: "d", name: "Read", input: {} };
-    expect(
-      at(
-        2000 + 10 * 60_000,
-        row(3, "agent_tool_call", later),
-        row(4, "agent_permission_request", { ...later, requestId: "s", tool: "Read" }),
-        row(5, "agent_tool_result", { ...later, content: "Done", isError: false }),
-      ),
-    ).toEqual([]);
+    expect(at(2000 + 10 * 60_000)).toEqual(["a"]);
+    const denial = [
+      row(3, "agent_tool_call", { turnId: "t", toolUseId: "c", name: "Bash", input: {} }),
+      row(4, "agent_tool_result", {
+        turnId: "t",
+        toolUseId: "c",
+        content: "No Decision Arrived In Time",
+        isError: true,
+      }),
+    ];
+    expect(at(20_000, ...denial)).toEqual([]);
+    // With the turn over the chat has let go of it, so what it asks now is another question.
+    const over = row(5, "agent_turn_settled", { turnId: "t", status: "ok" });
+    expect(at(20_000, ...denial, over)).toEqual(["a"]);
     // Another one can lie in a gap after it, and once its agent is gone the chat is the webview's.
     const fold = new LogFold();
     fold.append(rows);
     const torn = fold.snapshot(2000 + 10 * 60_000, { torn: true });
     expect(asked(["a"], { recording: torn, now: torn.now }).store.getState().asking).toEqual(["a"]);
     expect(at(2000 + 10 * 60_000, row(3, "agent_session_exited", { exitCode: 0 }))).toEqual(["a"]);
+  });
+});
+
+describe("the counts in short", () => {
+  it("are numbers alone where they are only of what is loaded", () => {
+    const none = { waiting: 0, working: 2, unread: true, unanswered: false };
+    expect(countWords(none, true)).toBe("As Loaded: 0 Waiting, 2 Working");
+    expect(countWords(none)).toBe("As Loaded: None Waiting, 2 Working");
+    expect(countWords({ ...none, unread: false }, true)).toBe("Nobody Waiting, 2 Working");
   });
 });
 

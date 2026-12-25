@@ -2,7 +2,9 @@
 
 import { describe, expect, it } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
-import { digest, named, narrow, needs } from "#lib/recorder/digest";
+import { asOf } from "#lib/recorder/as-of";
+import { answered, digest, named, narrow, needs } from "#lib/recorder/digest";
+import { turnReach, waitEnd } from "#lib/recorder/layout";
 import { foldLog, LogFold } from "#lib/recorder/recording";
 import { foldsOf } from "#lib/recorder/scale";
 import { thread } from "#lib/recorder/thread";
@@ -46,6 +48,117 @@ describe("digest", () => {
     expect(morning.unfinished.map(({ seq }) => seq)).toEqual([night.seqOf("codexInterrupted")]);
     expect(morning.shipped).toEqual([]);
     expect(morning.to).toBe(recording.now);
+  });
+});
+
+describe("answered", () => {
+  const W = "a";
+  const MINUTE = 60_000;
+  const log = (provider: string, input: object, call = true) =>
+    foldLog(
+      [
+        ["worker_spawned", { name: "Probe" }],
+        ["agent_session_started", { provider, sessionKey: "s", capabilities: {} }],
+        ["agent_tool_call", { turnId: "t", toolUseId: call ? "c" : "other", name: "Bash", input }],
+        [
+          "agent_permission_request",
+          {
+            turnId: "t",
+            requestId: "r",
+            tool: "Bash",
+            input: { ...input, ...(!call && { more: 1 }) },
+          },
+        ],
+      ].map(([type, payload], i) => ({
+        seq: i + 1,
+        ts: i * 1000,
+        type: String(type),
+        payload: { workerId: W, ...(payload as object) },
+      })),
+      60 * MINUTE,
+    );
+  const waits = (of: ReturnType<typeof log>, at: number) =>
+    needs(of, { at, live: new Set([W]) }).waiting.length;
+
+  it("ends a wait when the chat has answered it, long before the log shows a result", () => {
+    const asked = log("codex", {});
+    expect(waits(asked, 5 * MINUTE)).toBe(1);
+    const known = answered(asked, [new Map([[4, 2 * MINUTE]])]);
+    expect(waits(known, 5 * MINUTE)).toBe(0);
+    expect(waits(known, MINUTE)).toBe(1);
+  });
+
+  it("keeps a wait that the clock alone has run out, while its chat holds it open", () => {
+    const asked = log("claude_code", {});
+    expect(waits(asked, 60 * MINUTE)).toBe(0);
+    const known = answered(asked, [new Map([[4, null]])]);
+    expect(waits(known, 60 * MINUTE)).toBe(1);
+    expect(known.moments.map(({ kind }) => kind)).not.toContain("silent");
+  });
+
+  it("counts the silence of the turn from the answer, not from the question", () => {
+    for (const provider of ["codex", "claude_code"]) {
+      const known = answered(log(provider, {}), [new Map([[4, 50 * MINUTE]])]);
+      const others = (minute: number) =>
+        needs(known, { at: minute * MINUTE, live: new Set([W]) }).others.map(({ kind }) => kind);
+      expect(asOf(known, { at: 60 * MINUTE }).working).toBe(1);
+      expect(others(60)).toEqual([]);
+      expect(others(66)).toEqual(["silent"]);
+      // The bar and the wait on the strip end there too.
+      const [turn, [request], lane] = [
+        known.turns.get("t"),
+        known.requests.values().toArray(),
+        known.lanes.get(W),
+      ];
+      if (turn === undefined || request === undefined || lane === undefined) {
+        throw new Error("the log has a turn that asks");
+      }
+      const present = { now: 60 * MINUTE, waiting: new Set<number>() };
+      expect(turnReach(turn, present)).toEqual({ end: 60 * MINUTE, frayed: false });
+      expect(waitEnd(request, lane, present)).toBe(50 * MINUTE);
+    }
+    // Once the silence has lasted since the answer, the mark the log has of it stands.
+    const long = answered(log("claude_code", {}), [new Map([[4, 2 * MINUTE]])]);
+    expect(long.moments.map(({ kind }) => kind)).toContain("silent");
+  });
+
+  it("settles a sub-agent's question that outlived a turn of its worker", () => {
+    const child = { threadId: "child", turnId: "u", itemId: "i", command: "ls" };
+    const asked = foldLog(
+      [
+        ["worker_spawned", { name: "Probe" }],
+        ["agent_session_started", { provider: "codex", sessionKey: "own", capabilities: {} }],
+        ["agent_tool_call", { turnId: "t", toolUseId: "c", name: "Bash", input: {} }],
+        [
+          "agent_permission_request",
+          { turnId: "u", requestId: "r", tool: "commandExecution", input: child },
+        ],
+        ["agent_turn_settled", { turnId: "t", status: "ok" }],
+      ].map(([type, payload], i) => ({
+        seq: i + 1,
+        ts: i * MINUTE,
+        type: String(type),
+        payload: { workerId: W, ...(payload as object) },
+      })),
+      10 * MINUTE,
+    );
+    const of = (chats: Parameters<typeof answered>[1]) => {
+      const { unanswered, others } = needs(answered(asked, chats), { live: new Set([W]) });
+      return [unanswered, others.map(({ kind }) => kind)];
+    };
+    expect(of([new Map([[4, null]])])).toEqual([true, ["unanswered"]]);
+    expect(of([new Map([[4, 6 * MINUTE]])])).toEqual([false, []]);
+    // Until then nobody knew.
+    const known = answered(asked, [new Map([[4, 6 * MINUTE]])]);
+    expect(asOf(known, { at: 5 * MINUTE }).unanswered).toBe(true);
+  });
+
+  it("changes nothing where the chats know no more than the log", () => {
+    const asked = log("claude_code", {}, false);
+    // A subagent's call is not in the log, and neither is its denial.
+    expect(answered(asked, [new Map([[4, null]])])).toBe(asked);
+    expect(answered(asked, [new Map([[99, 1]])])).toBe(asked);
+    expect(answered(asked, [])).toBe(asked);
   });
 });
 

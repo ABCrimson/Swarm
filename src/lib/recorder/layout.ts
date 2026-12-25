@@ -189,7 +189,7 @@ export function spotsOn(
 export function waitEnd(request: PermissionRequest, lane: Lane, { now, waiting }: Present): number {
   if (request.end !== null) return request.end;
   if (waiting.has(request.seq)) return now;
-  return Math.min(request.expires ?? now, Math.max(request.at, lane.last) + SILENT_AFTER_MS, now);
+  return Math.min(request.expires ?? Math.max(request.at, lane.last) + SILENT_AFTER_MS, now);
 }
 
 /** How far a turn's bar reaches, and whether it frays out there for want of a recorded end. */

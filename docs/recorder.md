@@ -25,16 +25,16 @@ one of them without breaking a type.
   cause.
 - **No event records the answer to a permission request.** The result of the tool call it held up is the
   first sign of one. A Claude Code request older than ten minutes is not waiting, because the adapter
-  denies it then (`PERMISSION_DECISION_TIMEOUT`).
+  denies it then (`PERMISSION_DECISION_TIMEOUT`), unless a chat still holds it open.
 - **A Codex sub-agent leaves only its permission requests.** The adapter drops the items and turns of other
   threads and passes their approval requests on, so such a request names a turn that no other event names
   (`agent/codex/reader.rs`). It must not open a turn in the fold, or the worker reads as waiting for good. It
   waits until the worker's own thread reports the sub-agent as over (`collabAgentToolCall`,
   `subAgentActivity`) or is gone itself. When a turn of the worker ends first, nothing tells whether the
   sub-agent still waits: the request stops counting as waiting and stays among the needs as "No Answer Is
-  Recorded" until the worker's next turn. Until the sub-agent is reported as over or the worker is gone, the
-  brief says no more than "Nothing Is Known To Be Waiting On You", and the counts "None Known"
-  (`SwarmAt.unanswered`).
+  Recorded" until the worker's next turn. Until the sub-agent is reported as over, the request is answered in
+  this window's chat or the worker is gone, the brief says no more than "Nothing Is Known To Be Waiting On You",
+  and the counts "None Known" (`SwarmAt.unanswered`).
 - **A crash records nothing.** A worker unheard for 15 minutes in the middle of a turn is drawn as silent,
   not as working or failed. A worker runs one turn at a time, so a turn still open when its next one begins
   has lost its end (`lost`): it is neither silent nor running.
@@ -48,8 +48,14 @@ one of them without breaking a type.
   behind the shell's Needs Approval marks (`useWaitingWorkers`) as `asking`. One that does not wait in the log is
   named as asking in its chat, and at the present, never at a playhead in the past, it counts as waiting
   (`swarmAt`).
+- **The chat knows of an answer before the log does.** An approved command can run for an hour before its result
+  is recorded, and the result of a sub-agent's never is. The page passes what became of each request in this
+  window's chats (`AgentTranscript.asks`), and `answered` ends the wait there, and counts the silence of its turn
+  from there. It also keeps a Claude Code request that is open in the chat waiting past its ten minutes while no
+  denial is recorded: the adapter's timer can stand still while the machine sleeps (macOS, Linux). An answer given
+  in another window, or before a reload, is not known here.
 - **The shell's marks and the Recorder still differ in two cases.** A reload empties an agent's chat but not the
-  log. And a Claude Code request that its adapter has denied after ten minutes counts in the chat until its turn
+  log. And a Claude Code request whose denial after ten minutes is recorded counts in the chat until its turn
   settles, but not here (`ranOut`). Open Worker goes to the chat only when the chat holds the request.
 - **A shell that exits does not end the worker's agent session.** `worker_state: error` says only that the
   worker's terminal is gone. An agent's turns and requests go on after it, until `agent_session_exited` or
@@ -133,8 +139,8 @@ more is an absence. Do not reduce this to `visibilitychange`.
 changes at 640 and 880 pixels of its own width, by container queries, so it works beside something else. From
 880 on there are three columns under the strip; below 1000 the last one gives width to the middle one, and
 below 1180 the buttons of the details stand under their title.
-`workers` narrows it to some workers, `names` names those whose spawn is not loaded, and `source` gives it
-another log. Its box needs a height: the container is sized by its parent, not by its content.
+`workers` narrows it to some workers, `names` names those whose spawn is not loaded, `asking` and `asks` bring
+what the chats know, and `source` gives it another log. Its box needs a height: the container is sized by its parent, not by its content.
 
 What is pressed can take itself off the page (a row that selects, a stretch that opens). `Recorder` then gives
 the focus to the details or to the strip, because on `document.body` the strip's keys are dead.

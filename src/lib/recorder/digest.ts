@@ -8,6 +8,7 @@ import {
   type Moment,
   type PermissionRequest,
   type Recording,
+  SILENT_AFTER_MS,
   type Stretch,
   subjectOf,
   tornIn,
@@ -154,7 +155,8 @@ function needOf(recording: Recording, moment: Moment, lane: Lane): NeedKind | nu
     case "asked": {
       // The person's next prompt, a new turn, is the sign that they have been there.
       const request = recording.requests.get(moment.seq);
-      const open = request?.outcome === "unanswered" && lane.ends.length === 0;
+      const open =
+        request?.outcome === "unanswered" && request.expires === null && lane.ends.length === 0;
       return open && lane.turns.at(-1)?.endSeq === request.endSeq ? "unanswered" : null;
     }
     default:
@@ -218,6 +220,53 @@ export function needs(
         b.moment.seq - a.moment.seq,
     ),
   };
+}
+
+/**
+ * The recording with what the chats know of its requests: each one's seq, and
+ * when it was answered, or null while it is open; the same object when that
+ * changes nothing. The log holds no answer, only the result that can follow
+ * long after it, or never does for a sub-agent's request. Its turn goes on from
+ * the answer, so that is when the turn was last heard of. And by the clock an
+ * open Claude Code request has run out when the machine slept meanwhile,
+ * although its adapter's timer stood still: its denial would have come back as
+ * the result of the call, so where that is known and missing, the request waits on.
+ */
+export function answered(
+  recording: Recording,
+  chats: readonly ReadonlyMap<number, number | null>[],
+): Recording {
+  const requests = new Map(recording.requests);
+  const turns = new Map(recording.turns);
+  const workers = new Set<string>();
+  /** The turns that are not silent, whatever the log says: held by an open request, or answered lately. */
+  const awake = new Set<string | null>();
+  for (const [seq, at] of chats.flatMap((asks) => [...asks])) {
+    const request = requests.get(seq);
+    if (request?.outcome !== "waiting" && request?.outcome !== "unanswered") continue;
+    if (at === null && (request.expires === null || request.call === null)) continue;
+    const until = at === null ? null : Math.max(request.at, at);
+    requests.set(seq, { ...request, expires: until });
+    workers.add(request.worker);
+    if (until === null || recording.now - until <= SILENT_AFTER_MS) awake.add(request.turn);
+    const turn = turns.get(request.turn ?? "");
+    if (turn?.outcome === "open" && until !== null && until > turn.last) {
+      turns.set(turn.id, { ...turn, last: until });
+    }
+  }
+  if (workers.size === 0) return recording;
+  const lanes = new Map(recording.lanes);
+  for (const id of workers) {
+    const lane = lanes.get(id);
+    if (lane === undefined) continue;
+    lanes.set(id, {
+      ...lane,
+      requests: lane.requests.map((request) => requests.get(request.seq) ?? request),
+      turns: lane.turns.map((turn) => turns.get(turn.id) ?? turn),
+    });
+  }
+  const moments = recording.moments.filter((m) => m.kind !== "silent" || !awake.has(m.turn));
+  return { ...recording, requests, turns, lanes, moments };
 }
 
 /**

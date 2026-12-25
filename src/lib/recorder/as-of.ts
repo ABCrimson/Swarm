@@ -126,7 +126,9 @@ function laneState(
 
   const heardSeq = lane.heard[search(lane.heard.length, (i) => (lane.heard[i] ?? seq) <= seq) - 1];
   const heard = heardSeq === undefined ? lane.first : recording.log.timeOf(heardSeq);
-  const quiet = at - heard > SILENT_AFTER_MS;
+  // An answer in a chat is no event, but the turn goes on from it (`answered`).
+  const awake = turn?.outcome === "open" && turn.last <= at ? Math.max(heard, turn.last) : heard;
+  const quiet = at - awake > SILENT_AFTER_MS;
   const torn = recording.tears.some(
     (tear) =>
       tear.fromSeq >= (heardSeq ?? -1) &&
@@ -241,6 +243,13 @@ export function asOf(recording: Recording, point: Point, live: LiveWorkers = nul
       if (state.state === "working") working += 1;
       // One that is gone by the end of the log leaves nothing to know there.
       const gone = live !== null && !live.has(lane.id) && at >= recording.to;
+      // The exit is only its shell's where the start of an agent may not be loaded.
+      const shellOnly = state.state === "ended" && state.end.how === "exited";
+      if (shellOnly && !gone) {
+        unread ||=
+          (lane.kind === "unknown" && (earlier || torn)) ||
+          mayAskInGap(recording, lane, state, seq, at);
+      }
       if (state.state !== "waiting" && state.state !== "ended" && !gone) {
         unread ||=
           state.state === "unknown" ||
@@ -251,7 +260,11 @@ export function asOf(recording: Recording, point: Point, live: LiveWorkers = nul
       unanswered ||=
         !gone &&
         lane.requests.some(
-          ({ outcome, endSeq }) => outcome === "unanswered" && endSeq !== null && endSeq <= seq,
+          ({ outcome, endSeq, expires }) =>
+            outcome === "unanswered" &&
+            endSeq !== null &&
+            endSeq <= seq &&
+            (expires === null || at < expires),
         );
       const money = lane.money[countTo(lane.money, seq) - 1];
       const atLeast =

@@ -111,20 +111,21 @@ function presentOf({ recording, live, now, left, asking = [] }: DeckInput) {
   return {
     needs: needed,
     present: { now, waiting },
-    asking: asking.filter((id) => !counted.has(id) && !ranOut(recording, id, now)),
+    asking: asking.filter((id) => !counted.has(id) && !ranOut(recording, id)),
   };
 }
 
 /**
- * Whether a worker's chat still shows a Claude Code request that nobody answered
- * in time: its adapter has denied it, and the chat lets go of it with the turn.
+ * Whether a worker's chat still shows a Claude Code request that its adapter is
+ * recorded to have denied, because nobody answered in time: the chat lets go of
+ * it with the turn. The clock alone does not prove a denial: the adapter's
+ * timer can stand still while the machine sleeps.
  */
-function ranOut(recording: Recording, worker: string, now: number): boolean {
+function ranOut(recording: Recording, worker: string): boolean {
   const requests = recording.lanes.get(worker)?.requests ?? [];
   return requests.some(
-    ({ seq, turn, outcome, expires }) =>
-      expires !== null &&
-      (outcome === "timedOut" || (outcome === "waiting" && expires <= now)) &&
+    ({ seq, turn, outcome }) =>
+      outcome === "timedOut" &&
       recording.turns.get(turn ?? "")?.outcome === "open" &&
       !tornAfter(recording, seq),
   );
@@ -786,7 +787,11 @@ function headWords(swarm: SwarmAt, scale: Scale, atNow: boolean): string {
   return `${atNow ? `Now, ${time}` : time}. ${countWords(swarm)}`;
 }
 
-/** Who waits and who works; only as far as is loaded where that leaves a worker's state open. */
+/**
+ * Who waits and who works; only as far as is loaded where that leaves a worker's
+ * state open. The short form is one line in the bar of a phone's window, where
+ * "None" beside "As Loaded" is a word too long.
+ */
 export function countWords(
   {
     waiting,
@@ -796,7 +801,7 @@ export function countWords(
   }: Pick<SwarmAt, "waiting" | "working" | "unread" | "unanswered">,
   short = false,
 ): string {
-  const nobody = unread ? "None" : unanswered ? "None Known" : "Nobody";
+  const nobody = unread ? (short ? "0" : "None") : unanswered ? "None Known" : "Nobody";
   const words =
     waiting > 0
       ? `${waiting} Waiting${short ? "" : " On You"}, ${working} Working`

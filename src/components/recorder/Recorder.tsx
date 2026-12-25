@@ -19,7 +19,7 @@ import { type Absence, lastAbsence, onAbsence } from "#lib/recorder/absence";
 import type { LiveWorkers } from "#lib/recorder/as-of";
 import { clock, DAY_MS, day } from "#lib/recorder/clock";
 import { Deck, type DeckInput } from "#lib/recorder/deck";
-import { named, narrow, newestStretch } from "#lib/recorder/digest";
+import { answered, named, narrow, newestStretch } from "#lib/recorder/digest";
 import { appLog, type FeedState, type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
 import { stageOf } from "#lib/recorder/layout";
 import type { Moment, Recording } from "#lib/recorder/recording";
@@ -32,6 +32,7 @@ const WIDE_FROM = 880;
 const STAGE_MIN = 280;
 
 const NOBODY: readonly string[] = [];
+const NO_ASKS: readonly ReadonlyMap<number, number | null>[] = [];
 
 interface RecorderProps {
   /** The workers to show; without it all of them. */
@@ -42,6 +43,8 @@ interface RecorderProps {
   readonly live: LiveWorkers;
   /** The workers whose chat asks for an approval: the log does not hold every such question. */
   readonly asking?: readonly string[];
+  /** What the chats know of the requests in the log, by seq: when each was answered, or null while it is open. */
+  readonly asks?: readonly ReadonlyMap<number, number | null>[];
   /** The log to read; without it the app's. */
   readonly source?: LogSource;
   readonly title?: string;
@@ -60,6 +63,7 @@ export function Recorder({
   names,
   live,
   asking = NOBODY,
+  asks = NO_ASKS,
   source = appLog,
   title = "Recorder",
   onOpenWorker,
@@ -69,7 +73,8 @@ export function Recorder({
   const absence = useSyncExternalStore(onAbsence, lastAbsence);
   const retriedRef = useRef(false);
   const { recording: read } = state;
-  const whole = read === null || names === undefined ? read : named(read, names);
+  const known = read === null ? null : answered(read, asks);
+  const whole = known === null || names === undefined ? known : named(known, names);
   const recording = whole === null || workers === undefined ? whole : narrow(whole, workers);
   // The others are not this recorder's to speak of.
   const present = live === null || workers === undefined ? live : live.intersection(workers);

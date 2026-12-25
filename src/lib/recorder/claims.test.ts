@@ -185,6 +185,21 @@ describe("that nothing waits", () => {
       "Nobody Waiting, 0 Working",
     ],
     [
+      "a worker of which only its shell's exit is",
+      [shell],
+      { before: true },
+      NO_REQUEST,
+      "As Loaded: None Waiting, 0 Working",
+    ],
+    [
+      "a gap a worker's shell exited after",
+      [spawned, shell],
+      { within: 1 },
+      NO_LOADED,
+      "As Loaded: None Waiting, 0 Working",
+    ],
+    ["a plain terminal that exited", [spawned, shell], ALL, NOTHING, "Nobody Waiting, 0 Working"],
+    [
       "a gap before the worker began",
       [["session_created", { workerId: B }], spawned, codex, call],
       { within: 1 },
@@ -224,6 +239,14 @@ describe("that nothing waits", () => {
     // Ten minutes after the gap its adapter has denied whatever was asked in it.
     expect(counted(recording, START + 12 * MINUTE)).toBe("As Loaded: None Waiting, 1 Working");
     expect(counted(recording, START + 13 * MINUTE)).toBe("Nobody Waiting, 1 Working");
+  });
+
+  it("is said flatly of a playhead that comes before what is not known", () => {
+    // Before the gap, and before the end of the turn a sub-agent asked in.
+    const torn = read([spawned, codex, call, call], { within: 3 });
+    expect(counted(torn, START + 2 * MINUTE)).toBe("Nobody Waiting, 1 Working");
+    const asked = read([spawned, codex, call, childAsk, settled()], ALL);
+    expect(counted(asked, START + 3 * MINUTE - 1)).toBe("Nobody Waiting, 1 Working");
   });
 
   it("is not kept open by a worker that is gone, whose sub-agent asked", () => {

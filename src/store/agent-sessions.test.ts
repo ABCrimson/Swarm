@@ -57,6 +57,11 @@ describe("waitingApprovals", () => {
     expect(waiting()).toBe(2);
     store().setPermissionState(W, "r1", "allow", "answering");
     expect(waiting()).toBe(1);
+    const asks = store().transcripts.get(W)?.asks;
+    expect(asks?.get(1)).toBeGreaterThan(0);
+    expect(asks?.get(2)).toBeNull();
+    store().applyEvent(settle(3, "t1"));
+    expect(store().transcripts.get(W)?.asks.has(2)).toBe(false);
   });
 
   it("drops the settled turn's questions and keeps another turn's", () => {

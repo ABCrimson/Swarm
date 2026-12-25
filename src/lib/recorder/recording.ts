@@ -106,7 +106,10 @@ export interface Turn {
   /** When it began, as far as is known; before `at` once the settlement gave its length. */
   readonly start: number;
   readonly startKnown: boolean;
-  /** Its last event: for a chat turn, the last one that names it as the cause. */
+  /**
+   * Its last event: for a chat turn, the last one that names it as the cause.
+   * An answer in a chat, which is no event, moves only `last` (`answered`).
+   */
   readonly lastSeq: number;
   readonly last: number;
   readonly end: number | null;
@@ -149,7 +152,10 @@ export interface PermissionRequest {
   /** An upper bound on the wait: an allowed command's end includes its own run. */
   readonly end: number | null;
   readonly endSeq: number | null;
-  /** When the adapter answers by itself; null when it waits for as long as it takes. */
+  /**
+   * When the wait ends without an event: its adapter answers by itself, or a
+   * person did in a chat (`answered`). Null when neither is known.
+   */
   readonly expires: number | null;
 }
 
@@ -451,7 +457,8 @@ export function partlyLoaded({ earlier, lanes, tears }: Recording, turn: Turn): 
 
 /**
  * Whether `request` was still waiting after event `seq`, at the time `at`. A
- * wait with no recorded end is over once its adapter has answered by itself.
+ * wait with no recorded end is over once its adapter, or a person in the chat,
+ * has answered.
  */
 export function isWaiting(request: PermissionRequest, seq: number, at: number): boolean {
   return (

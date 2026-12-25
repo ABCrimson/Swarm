@@ -1,6 +1,7 @@
 import { useSetAtom } from "jotai";
 import { useShallow } from "zustand/react/shallow";
 import { Recorder as Surface } from "#components/recorder/Recorder";
+import { useChatAsks } from "#hooks/useChatAsks";
 import { useNavigate } from "#hooks/useNavigate";
 import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
 import { detailPanelOpenAtom, detailTabAtom, selectedWorkerIdAtom } from "#store/ui";
@@ -13,6 +14,7 @@ export function Recorder(): React.ReactElement {
   const setDetailOpen = useSetAtom(detailPanelOpenAtom);
   const setDetailTab = useSetAtom(detailTabAtom);
   const waiting = useWaitingWorkers();
+  const asks = useChatAsks();
   const listed = useWorkerStore((state) => state.listed);
   // Compared shallowly: a chunk of terminal output replaces a worker, not an id.
   const ids = useWorkerStore(useShallow((state) => [...state.workers.keys()]));
@@ -31,6 +33,7 @@ export function Recorder(): React.ReactElement {
         )
       }
       asking={waiting}
+      asks={asks}
       onOpenWorker={(id) => {
         select(id);
         setDetailOpen(true);

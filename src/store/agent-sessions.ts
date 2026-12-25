@@ -110,6 +110,12 @@ export interface AgentTranscript {
    */
   readonly waitingApprovals: number;
   /**
+   * What became here of each permission request that waited, by the seq of its
+   * event: when it was answered, or null while it is open. No event records an
+   * answer, so the Recorder asks this.
+   */
+  readonly asks: ReadonlyMap<number, number | null>;
+  /**
    * The turn currently producing events — what Cancel targets.
    * `agent_send_turn` returns no turn id, but a session runs its turns
    * strictly in order, so the latest event's `turnId` is the running one. A
@@ -139,6 +145,7 @@ const EMPTY_TRANSCRIPT: AgentTranscript = {
   streaming: new Map(),
   pendingTurns: 0,
   waitingApprovals: 0,
+  asks: new Map(),
   currentTurnId: null,
   cancelRequestedFor: null,
   unmappedBubbles: [],
@@ -328,6 +335,7 @@ function reduce(
           ? "pending"
           : "report";
       t.items.push({ id, kind: "permission", payload: request, state });
+      if (state === "pending") t.asks.set(event.seq, null);
       recountWaiting(t);
       return;
     }
@@ -347,7 +355,9 @@ function reduce(
           (item.state === "pending" || item.state === "answering"),
       );
       for (const item of unanswered) {
-        if (item.kind === "permission") item.state = "expired";
+        if (item.kind !== "permission") continue;
+        item.state = "expired";
+        t.asks.delete(Number(item.id));
       }
       recountWaiting(t);
       t.pendingTurns = Math.max(0, t.pendingTurns - 1);
@@ -467,6 +477,8 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         );
         if (item?.kind !== "permission" || (from !== undefined && item.state !== from)) return;
         item.state = state;
+        const answered = state === "allow" || state === "deny";
+        t.asks.set(Number(item.id), answered ? Date.now() : null);
         recountWaiting(t);
         moved = true;
       });
