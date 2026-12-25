@@ -1,0 +1,135 @@
+// What a question asks for, whole: the text a person reads before Allow. It
+// comes from the loaded recording, or, for a question the server lists and the
+// loaded log does not hold, from the log by the event's own seq. Pure but for
+// the reader that is passed in.
+
+import type { DomainEvent } from "#lib/event-bus";
+import { type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
+import { fields, text } from "#lib/recorder/payload";
+import type { PermissionRequest, Recording } from "#lib/recorder/recording";
+
+/** The whole input; Codex's patch joins it as `changes`. */
+export type Evidence = Readonly<Record<string, unknown>>;
+
+/** Codex's request for a patch. It names only an item: what it would write is in that item's own call. */
+const PATCH = "fileChange";
+
+function evidence(input: unknown): Evidence {
+  return typeof input === "object" && input !== null ? { ...input } : { input };
+}
+
+/** The request with the changes of its call; null when the call says none, so that nobody allows a patch unseen. */
+function patchEvidence(input: unknown, call: unknown): Evidence | null {
+  const { changes } = fields(call);
+  if (!Array.isArray(changes) || changes.length === 0) return null;
+  return { ...evidence(input), changes };
+}
+
+/** The evidence as far as `recording` holds all of it; null when the log must be read. */
+export function recordedEvidence(
+  request: PermissionRequest,
+  recording: Recording | null,
+): Evidence | null {
+  // A question made from the server's list may be cut at 64 KiB.
+  const known = recording?.requests.get(request.seq);
+  if (recording === null || known === undefined) return null;
+  const { tool, input, worker } = known;
+  if (tool !== PATCH) return evidence(input);
+  const item = text(fields(input).itemId);
+  const turns = recording.lanes.get(worker)?.turns ?? [];
+  const call = turns.flatMap(({ calls }) => calls).findLast(({ id }) => id === item);
+  return patchEvidence(input, call?.input);
+}
+
+function isCall({ type, payload }: DomainEvent, worker: string, item: string | null): boolean {
+  const { workerId, toolUseId } = fields(payload);
+  return type === "agent_tool_call" && workerId === worker && toolUseId === item;
+}
+
+/** The evidence read from the log. Rejects, in words a person can read, when any part is not there. */
+export async function readEvidence(
+  request: PermissionRequest,
+  read: LogSource["read"],
+): Promise<Evidence> {
+  const { seq, worker, requestId } = request;
+  const [event] = (await read(seq - 1, 1)).events;
+  const asked = fields(event?.payload);
+  if (
+    event?.seq !== seq ||
+    event.type !== "agent_permission_request" ||
+    asked.workerId !== worker ||
+    asked.requestId !== requestId
+  ) {
+    throw new Error("The Log Does Not Hold This Request");
+  }
+  if (asked.tool !== PATCH) return evidence(asked.input);
+  const item = text(fields(asked.input).itemId);
+  const { events } = await read(Math.max(0, seq - 1 - PAGE_EVENTS), PAGE_EVENTS);
+  const call = events.findLast((one) => isCall(one, worker, item));
+  const whole = patchEvidence(asked.input, fields(call?.payload).input);
+  if (whole === null) throw new Error("The Log Does Not Hold The Patch");
+  return whole;
+}
+
+/** Codex's fields that only say which request it is, and its reason, which the card says in words of its own. */
+const CODEX_NAMES = new Set([
+  "approvalId",
+  "itemId",
+  "reason",
+  "startedAtMs",
+  "threadId",
+  "turnId",
+]);
+
+/**
+ * Whether a field beside a command or a patch may be left out of the lines. The
+ * card says a directory and a description. Another tool's field may bear one of
+ * Codex's names and change what runs, so those count only in a request of
+ * Codex's. Its `kind` is left out only for a command: `writeStdin` types into a
+ * terminal that already runs.
+ */
+function saidElsewhere(name: string, value: unknown, codex: boolean): boolean {
+  if (name === "cwd" || name === "description") return text(value) !== null;
+  return codex && (CODEX_NAMES.has(name) || (name === "kind" && value === "command"));
+}
+
+export interface Exact {
+  readonly what: "Command" | "Patch" | "Request";
+  /** As recorded: spell the invisible where it is drawn. */
+  readonly lines: readonly string[];
+}
+
+const linesOf = (value: string): string[] => value.replace(/\n$/, "").split("\n");
+const shown = (value: unknown): string =>
+  typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value));
+
+/** Whether every change names its file; any other list is shown field by field. */
+function isPatch(changes: unknown): changes is readonly unknown[] {
+  return Array.isArray(changes) && changes.every((change) => text(fields(change).path) !== null);
+}
+
+function changeLines(change: unknown): string[] {
+  const { path, diff, kind } = fields(change);
+  const { type, move_path } = fields(kind);
+  const verb = text(type) ?? "change";
+  const moved = text(move_path) === null ? "" : `, Moved To ${shown(move_path)}`;
+  const name = `${verb.slice(0, 1).toUpperCase()}${verb.slice(1)} ${shown(path)}${moved}`;
+  return [name, ...linesOf(shown(diff ?? ""))];
+}
+
+/** Everything that would run or be written, in one text whose last line is the last thing to read. */
+export function exactOf(all: Evidence): Exact {
+  const { command, changes, itemId } = fields(all);
+  const codex = text(itemId) !== null;
+  const typed = text(command);
+  const patch = codex && isPatch(changes) ? changes : null;
+  const first = typed !== null ? "command" : patch !== null ? "changes" : null;
+  const rest = Object.entries(all).flatMap(([name, value]) =>
+    value == null || (first !== null && (name === first || saidElsewhere(name, value, codex)))
+      ? []
+      : linesOf(`${name}: ${shown(value)}`),
+  );
+  if (typed !== null) return { what: "Command", lines: [...linesOf(typed), ...rest] };
+  if (patch !== null) return { what: "Patch", lines: [...patch.flatMap(changeLines), ...rest] };
+  return { what: "Request", lines: rest };
+}

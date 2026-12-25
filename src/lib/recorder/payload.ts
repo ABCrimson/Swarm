@@ -73,6 +73,9 @@ interface Payload {
   readonly url?: unknown;
   readonly description?: unknown;
   readonly changes?: unknown;
+  readonly diff?: unknown;
+  readonly type?: unknown;
+  readonly move_path?: unknown;
 }
 
 const NOTHING: Payload = {};

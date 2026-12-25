@@ -1,0 +1,269 @@
+import { describe, expect, it, vi } from "vitest";
+import type { DomainEvent } from "#lib/event-bus";
+import type { PermissionRequest } from "#lib/recorder/recording";
+import { exactOf, readEvidence, recordedEvidence } from "#lib/thread/ask";
+import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
+
+const recording = threadRecording();
+const BACKFILL = 494_568;
+
+function requestAt(seq: number): PermissionRequest {
+  const request = recording.requests.get(seq);
+  if (request === undefined) throw new Error(`The fixture has no request ${seq}`);
+  return request;
+}
+
+const { id: worker } = THREADS["search-index"];
+const PATCH_SEQ = 600_001;
+const call: DomainEvent = {
+  seq: 600_000,
+  ts: NOW,
+  type: "agent_tool_call",
+  payload: {
+    workerId: worker,
+    turnId: "7128e3e7-3296-79e5-8ad0-9b0b7587d2fa",
+    toolUseId: "call_patch",
+    name: "fileChange",
+    input: {
+      changes: [
+        {
+          path: "/w/src/a.ts",
+          kind: { type: "update", move_path: null },
+          diff: "@@ -1 +1 @@\n-a\n+b\n",
+        },
+        { path: "/w/old.ts", kind: { type: "delete" }, diff: "" },
+      ],
+    },
+  },
+};
+const asksToPatch: DomainEvent = {
+  seq: PATCH_SEQ,
+  ts: NOW,
+  type: "agent_permission_request",
+  payload: {
+    workerId: worker,
+    turnId: "7128e3e7-3296-79e5-8ad0-9b0b7587d2fa",
+    requestId: "1",
+    tool: "fileChange",
+    input: { itemId: "call_patch", threadId: "t", turnId: "u", grantRoot: "/srv" },
+  },
+};
+const PATCH = [
+  "Update /w/src/a.ts",
+  "@@ -1 +1 @@",
+  "-a",
+  "+b",
+  "Delete /w/old.ts",
+  "",
+  "grantRoot: /srv",
+];
+
+/** The log as `events_since` reads it. */
+const reader = (events: readonly DomainEvent[]) =>
+  vi.fn(async (after: number, limit: number) => ({
+    events: events.filter(({ seq }) => seq > after).slice(0, limit),
+    through: null,
+  }));
+
+describe("exactOf", () => {
+  it("is the command as it was sent, one line for each of its own", () => {
+    const { what, lines } = exactOf(recordedEvidence(requestAt(BACKFILL), recording) ?? {});
+    expect(what).toBe("Command");
+    expect(lines).toHaveLength(17);
+    expect(lines[0]).toBe("set -euo pipefail");
+    expect(exactOf({ command: "/bin/bash -lc 'pnpm migrate'" }).lines).toEqual([
+      "/bin/bash -lc 'pnpm migrate'",
+    ]);
+  });
+
+  it("adds every other field that changes what runs, and none that only names the request", () => {
+    const { lines } = exactOf({
+      command: "curl example.com",
+      description: "Fetch",
+      itemId: "call_1",
+      environmentId: null,
+      dangerouslyDisableSandbox: true,
+      additionalPermissions: { network: { enabled: true } },
+    });
+    expect(lines).toEqual([
+      "curl example.com",
+      "dangerouslyDisableSandbox: true",
+      "additionalPermissions: {",
+      '  "network": {',
+      '    "enabled": true',
+      "  }",
+      "}",
+    ]);
+  });
+
+  it("leaves nothing out of a request it does not know", () => {
+    expect(exactOf({ url: "https://example.com", reason: "Docs" })).toEqual({
+      what: "Request",
+      lines: ["url: https://example.com", "reason: Docs"],
+    });
+  });
+
+  it("says when Codex asks for something else than to run the command", () => {
+    const codex = { command: "y", itemId: "call_1", threadId: "t", reason: "Why" };
+    expect(exactOf({ ...codex, kind: "command" }).lines).toEqual(["y"]);
+    expect(exactOf({ ...codex, kind: "writeStdin" }).lines).toEqual(["y", "kind: writeStdin"]);
+  });
+
+  it("does not take another tool's fields for Codex's names of a request", () => {
+    const input = { command: "delete", kind: "Secret", threadId: "7", reason: "x", changes: ["a"] };
+    expect(exactOf(input).lines).toEqual([
+      "delete",
+      "kind: Secret",
+      "threadId: 7",
+      "reason: x",
+      "changes: [",
+      '  "a"',
+      "]",
+    ]);
+  });
+
+  it("shows a directory or a description that is no text, which the card cannot say", () => {
+    expect(exactOf({ command: "ls", cwd: ["/srv"], description: 7 }).lines).toEqual([
+      "ls",
+      "cwd: [",
+      '  "/srv"',
+      "]",
+      "description: 7",
+    ]);
+  });
+
+  it("takes nothing for a patch but Codex's own, whose every change names its file", () => {
+    const changes = [{ path: "/w/a", content: "x" }];
+    expect(exactOf({ changes })).toEqual({
+      what: "Request",
+      lines: ["changes: [", "  {", '    "path": "/w/a",', '    "content": "x"', "  }", "]"],
+    });
+    expect(exactOf({ itemId: "call_1", changes: ["rm"] }).what).toBe("Request");
+  });
+
+  it("leaves out no changes that stand beside a command, and says where a file goes", () => {
+    const kind = { type: "update", move_path: "/w/b" };
+    const changes = [{ path: "/w/a", kind, diff: "" }];
+    expect(exactOf({ itemId: "call_1", changes }).lines).toEqual([
+      "Update /w/a, Moved To /w/b",
+      "",
+    ]);
+    const { what, lines } = exactOf({ itemId: "call_1", command: "ls", changes: ["a"] });
+    expect(what).toBe("Command");
+    expect(lines).toEqual(["ls", "changes: [", '  "a"', "]"]);
+  });
+
+  it("shows a change whose diff is no text as it was recorded", () => {
+    const changes = [{ path: "/w/a", kind: { type: "add" }, diff: { lines: 2 } }];
+    expect(exactOf({ itemId: "call_1", changes }).lines).toEqual([
+      "Add /w/a",
+      "{",
+      '  "lines": 2',
+      "}",
+    ]);
+  });
+});
+
+describe("the evidence", () => {
+  it("takes a patch from the call that the request names", () => {
+    const later = threadRecording([call, asksToPatch], NOW + 1);
+    const request = later.requests.get(PATCH_SEQ);
+    expect(request && exactOf(recordedEvidence(request, later) ?? {})).toEqual({
+      what: "Patch",
+      lines: PATCH,
+    });
+  });
+
+  it("is not whole until that call is loaded", () => {
+    const later = threadRecording([asksToPatch], NOW + 1);
+    const request = later.requests.get(PATCH_SEQ);
+    expect(request && recordedEvidence(request, later)).toBeNull();
+  });
+
+  it.each([
+    ["the call holds no changes", {}, "call_patch"],
+    ["its changes are none", { changes: [] }, "call_patch"],
+    ["the request names no call", { changes: [{ path: "/w/a", diff: "+a" }] }, null],
+  ])("is not whole when %s", async (_name, written, itemId) => {
+    const ids = { workerId: worker, turnId: "7128e3e7-3296-79e5-8ad0-9b0b7587d2fa" };
+    const tool = "fileChange";
+    const log: DomainEvent[] = [
+      { ...call, payload: { ...ids, toolUseId: "call_patch", name: tool, input: written } },
+      { ...asksToPatch, payload: { ...ids, requestId: "1", tool, input: { itemId } } },
+    ];
+    const later = threadRecording(log, NOW + 1);
+    const request = later.requests.get(PATCH_SEQ);
+    if (request === undefined) throw new Error("The request was not recorded");
+    expect(recordedEvidence(request, later)).toBeNull();
+    await expect(readEvidence(request, reader(log))).rejects.toThrow(
+      "The Log Does Not Hold The Patch",
+    );
+  });
+
+  it("does not take the server's cut copy for the request", () => {
+    const listed = { ...requestAt(BACKFILL), seq: 777_777 };
+    expect(recordedEvidence(listed, recording)).toBeNull();
+    expect(recordedEvidence(listed, null)).toBeNull();
+    const cut = { ...requestAt(BACKFILL), input: { command: "set -e" } };
+    expect(exactOf(recordedEvidence(cut, recording) ?? {}).lines).toHaveLength(17);
+  });
+
+  it("reads the patch from this worker's call, not from what else bears its id", async () => {
+    const input = { changes: [{ path: "/w/else", kind: { type: "add" }, diff: "no" }] };
+    const names = { toolUseId: "call_patch", name: "fileChange", input };
+    const log: DomainEvent[] = [
+      call,
+      { ...call, seq: call.seq + 1, payload: { ...names, workerId: "w-other" } },
+      {
+        ...call,
+        seq: call.seq + 2,
+        type: "agent_tool_result",
+        payload: { ...names, workerId: worker },
+      },
+      { ...asksToPatch, seq: call.seq + 3 },
+    ];
+    const request = { ...requestAt(BACKFILL), seq: call.seq + 3, worker, requestId: "1" };
+    expect(exactOf(await readEvidence(request, reader(log))).lines).toEqual(PATCH);
+  });
+
+  it.each([
+    ["the event is a later one", { seq: PATCH_SEQ + 1 }],
+    ["the event is no request", { type: "agent_block" }],
+    ["another worker asked", { payload: { workerId: "w-other", requestId: "1", tool: "Bash" } }],
+  ])("refuses when %s", async (_name, other) => {
+    const request = { ...requestAt(BACKFILL), seq: PATCH_SEQ, worker, requestId: "1" };
+    const log = [call, { ...asksToPatch, ...other }];
+    await expect(readEvidence(request, reader(log))).rejects.toThrow(
+      "The Log Does Not Hold This Request",
+    );
+  });
+
+  it("reads one event by its seq, and the patch from the 5,000 before it", async () => {
+    const read = reader([...threadEvents, call, asksToPatch]);
+    const whole = await readEvidence(
+      { ...requestAt(BACKFILL), input: { command: "set -e" } },
+      read,
+    );
+    expect(exactOf(whole).lines).toHaveLength(17);
+    expect(read.mock.calls).toEqual([[BACKFILL - 1, 1]]);
+    const patch = {
+      ...requestAt(BACKFILL),
+      seq: PATCH_SEQ,
+      worker,
+      requestId: "1",
+      tool: "fileChange",
+    };
+    expect(exactOf(await readEvidence(patch, read)).lines).toEqual(PATCH);
+    expect(read.mock.lastCall).toEqual([PATCH_SEQ - 5001, 5000]);
+  });
+
+  it.each([
+    ["another event stands there", { seq: 494_000 }],
+    ["Codex counted to the same id again", { requestId: "0" }],
+  ])("refuses when %s", async (_name, other) => {
+    const request = { ...requestAt(BACKFILL), ...other };
+    await expect(readEvidence(request, reader(threadEvents))).rejects.toThrow(
+      "The Log Does Not Hold This Request",
+    );
+  });
+});
