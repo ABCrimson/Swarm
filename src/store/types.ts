@@ -228,9 +228,10 @@ export type CumulativeUsage = z.infer<typeof CumulativeUsageSchema>;
 // Mirror Rust's `swarm_core::git::ship` types
 // (`crates/swarm-core/src/git/ship/`) and, for `ship_context`, the
 // `swarm_core::git::causal` types (`crates/swarm-core/src/git/causal.rs`)
-// exactly: `ShipError`
-// is a documented divergence from the rest of the IPC surface's
-// `Result<T, String>` convention — it serializes as a structured
+// field for field, except that `PushOutcomeSchema` leaves out the `remote`
+// and `remoteRef` the backend also sends. `ShipError` is a documented
+// divergence from the rest of the IPC surface's `Result<T, String>`
+// convention — it serializes as a structured
 // `{ kind, message, remedy, output }` object so the UI can branch on `kind`.
 
 /** Zod schema mirroring Rust's `ShipErrorKind` (camelCased variant names). */
@@ -261,8 +262,10 @@ export type ShipRemedy = z.infer<typeof ShipRemedySchema>;
 
 /**
  * Zod schema for a typed ship failure. Every ship command
- * (`git_stage_commit`, `git_push`, `ship_compare_url`) rejects with
- * this shape rather than a bare string on error — see
+ * (`git_ship_preflight`, `git_stage_commit`, `git_push`,
+ * `ship_compare_url`, `ship_context`) can reject with this shape;
+ * arguments that do not deserialize, a panicked task, and an event log
+ * `ship_context` cannot read reject with a plain string instead. See
  * `#lib/tauri`'s `ShipCommandError`, which wraps a parsed instance of
  * this in a real `Error` subclass so callers can `catch` normally
  * while still reading `.shipError.kind`. `message` is one Title Case
