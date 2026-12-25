@@ -332,6 +332,31 @@ describe("command palette list", () => {
     expect(getComputedStyle(list, "::after").content).toBe("none");
     expect(getComputedStyle(list).maskImage).toContain("linear-gradient");
   });
+
+  it("scrolls the active item clear of the bottom fade", () => {
+    const palette = probe("div", "swarm-cmdk");
+    palette.textContent = "";
+    const list = document.createElement("div");
+    list.setAttribute("data-command-list", "");
+    palette.append(list);
+    for (let i = 1; i <= 20; i++) {
+      const item = document.createElement("div");
+      item.setAttribute("data-command-item", "");
+      // The library skips rendering rows off screen and reserves a height its
+      // root sets; there is no root here, so every row is laid out.
+      item.style.contentVisibility = "visible";
+      item.textContent = `Command ${i}`;
+      list.append(item);
+    }
+    expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+    const active = list.children.item(14);
+    expect(active).not.toBeNull();
+
+    active?.scrollIntoView({ block: "nearest" });
+
+    const itemBottom = active?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY;
+    expect(list.getBoundingClientRect().bottom - itemBottom).toBeGreaterThanOrEqual(24);
+  });
 });
 
 describe("house scrollbar", () => {
