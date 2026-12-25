@@ -352,8 +352,9 @@ fn read_u64(paths: &Paths, key: &str) -> Option<u64> {
 }
 
 /// The startup notice for sessions that `load` could not restore, or `None`
-/// when it restored all of them. It names only the kept file, which sits
-/// beside `sessions.json` in the data directory.
+/// when it restored all of them. A kept file is given by name only, since it
+/// sits beside `sessions.json` in the data directory; a load error is quoted
+/// as it is, with the path it failed on.
 fn sessions_notice(loaded: &Result<LoadReport, AppError>) -> Option<SystemLogPayload> {
     let message = match loaded {
         Err(e) => format!("Saved Sessions Could Not Be Loaded: {e}"),
@@ -362,17 +363,18 @@ fn sessions_notice(loaded: &Result<LoadReport, AppError>) -> Option<SystemLogPay
                 .as_deref()
                 .and_then(std::path::Path::file_name)
                 .map(std::ffi::OsStr::display);
+            let lost = if *skipped == 1 {
+                "1 Saved Session Could Not Be Read And Was Skipped".to_owned()
+            } else {
+                format!("{skipped} Saved Sessions Could Not Be Read And Were Skipped")
+            };
             match (skipped, kept_as) {
                 (0, None) => return None,
                 (0, Some(name)) => {
                     format!("Saved Sessions Could Not Be Read — The Old File Was Kept As {name}")
                 }
-                (skipped, Some(name)) => format!(
-                    "{skipped} Saved Sessions Could Not Be Read And Were Skipped — A Copy Was Kept As {name}"
-                ),
-                (skipped, None) => format!(
-                    "{skipped} Saved Sessions Could Not Be Read And Were Skipped — No Copy Could Be Kept"
-                ),
+                (_, Some(name)) => format!("{lost} — A Copy Was Kept As {name}"),
+                (_, None) => format!("{lost} — No Copy Could Be Kept"),
             }
         }
     };
@@ -740,6 +742,14 @@ mod tests {
             }))
             .unwrap(),
             "2 Saved Sessions Could Not Be Read And Were Skipped — No Copy Could Be Kept"
+        );
+        assert_eq!(
+            message(Ok(LoadReport {
+                kept_as: None,
+                skipped: 1,
+            }))
+            .unwrap(),
+            "1 Saved Session Could Not Be Read And Was Skipped — No Copy Could Be Kept"
         );
         assert_eq!(
             message(Err(AppError::Io(std::io::Error::other("held")))).unwrap(),
