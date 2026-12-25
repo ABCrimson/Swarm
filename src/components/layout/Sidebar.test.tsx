@@ -17,6 +17,7 @@ const PAGES = [
   "Tools",
   "Workspace",
   "Settings",
+  "Threads",
 ] as const;
 
 function renderSidebar(page: PageId = "dashboard") {
@@ -92,6 +93,19 @@ describe("Sidebar", () => {
       "aria-current",
       "page",
     );
+  });
+
+  it("takes the focus along when the page changes elsewhere, and only from the page that is left", () => {
+    const { store } = renderSidebar("logs");
+    const button = (name: string) => screen.getByRole("button", { name });
+
+    act(() => button("Logs").focus());
+    act(() => store.set(currentPageAtom, "metrics"));
+    expect(button("Metrics")).toHaveFocus();
+
+    act(() => button("Tools").focus());
+    act(() => store.set(currentPageAtom, "workers"));
+    expect(button("Tools")).toHaveFocus();
   });
 
   it("moves focus with Arrow keys, Home and End, wrapping at the ends", async () => {

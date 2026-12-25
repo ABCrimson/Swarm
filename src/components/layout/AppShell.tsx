@@ -22,7 +22,8 @@ interface AppShellProps {
  * the first time it renders. No JS runs for it, it never flashes the
  * final state first, and the global reduced-motion override in
  * animations.css zeroes its durations and delays, so it becomes an
- * instant change.
+ * instant change. A frame that comes back from `display: none` would play it
+ * again, so shell.css, which arrives with the threads, ends it for `data-entrance`.
  */
 export function AppShell({ children }: AppShellProps): React.ReactElement {
   const sidebarIcons = useAtomValue(sidebarIconsAtom);
@@ -40,18 +41,25 @@ export function AppShell({ children }: AppShellProps): React.ReactElement {
         data-sidebar-collapsed={sidebarIcons || undefined}
         className="grid h-screen w-screen grid-cols-[220px_1fr] grid-rows-1 overflow-hidden text-fg transition-[grid-template-columns] duration-250 ease-in-out data-sidebar-collapsed:grid-cols-[56px_1fr]"
       >
-        <div className="row-span-full transition-[opacity,translate] duration-250 ease-out-cubic starting:-translate-x-2 starting:opacity-0">
+        <div
+          data-entrance=""
+          className="row-span-full transition-[opacity,translate] duration-250 ease-out-cubic starting:-translate-x-2 starting:opacity-0"
+        >
           <Sidebar />
         </div>
 
         {/* An `auto` column would be as wide as the top bar's content asks for, past a narrow window's edge. */}
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr_auto]">
-          <div className="transition-opacity delay-100 duration-250 ease-out-cubic starting:opacity-0">
+          <div
+            data-entrance=""
+            className="transition-opacity delay-100 duration-250 ease-out-cubic starting:opacity-0"
+          >
             <TopBar />
           </div>
 
           <main
             id="main-content"
+            data-entrance=""
             className="relative overflow-hidden transition-opacity delay-250 duration-250 ease-out-cubic starting:opacity-0"
           >
             {children}

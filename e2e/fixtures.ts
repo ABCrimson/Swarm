@@ -11,8 +11,10 @@ export const SIDEBAR_PAGES = [
   "Tools",
   "Workspace",
   "Settings",
+  "Threads",
 ] as const;
-export type SidebarPage = (typeof SIDEBAR_PAGES)[number];
+/** Every page of the classic view: Threads is a frame of its own and has no heading in its `<main>`. */
+export type SidebarPage = Exclude<(typeof SIDEBAR_PAGES)[number], "Threads">;
 
 /**
  * The frontend shell as the specs drive it: landmarks, navigation and the

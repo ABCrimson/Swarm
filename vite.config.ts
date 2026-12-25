@@ -124,7 +124,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       port: 1420,
       strictPort: true,
       // boot.ts loads the app through `import("./main.tsx")` and PageHost
-      // lazy-loads every page; unbundled dev (the default) pre-transforms only static imports, so a
+      // lazy-loads every page and App the thread shell; unbundled dev (the default) pre-transforms only static imports, so a
       // cold server would transform each of these on first request. Pages are
       // named one by one: a `*.tsx` glob also matches the colocated
       // `*.test.tsx` files and pulls vitest and Testing Library into the dev
@@ -141,6 +141,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           "./src/pages/Tools.tsx",
           "./src/pages/Workspace.tsx",
           "./src/pages/Settings.tsx",
+          "./src/components/shell/ThreadShell.tsx",
         ],
       },
       watch: {

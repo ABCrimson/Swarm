@@ -2,8 +2,8 @@ import { useAtomValue } from "jotai";
 import { Activity, lazy, Suspense, useState, ViewTransition } from "react";
 import { ErrorBoundary } from "#components/ui/ErrorBoundary";
 import { Spinner } from "#components/ui/Spinner";
-import { NAVIGATE_TRANSITION, type PageId } from "#hooks/useNavigate";
-import { currentPageAtom } from "#store/ui";
+import { NAVIGATE_TRANSITION } from "#hooks/useNavigate";
+import { type ClassicPage, classicPageAtom } from "#store/ui";
 
 // ── Lazy-loaded pages (one chunk each) ───────────────
 const PAGES = {
@@ -16,10 +16,10 @@ const PAGES = {
   tools: lazy(() => import("#pages/Tools").then((m) => ({ default: m.Tools }))),
   workspace: lazy(() => import("#pages/Workspace").then((m) => ({ default: m.Workspace }))),
   settings: lazy(() => import("#pages/Settings").then((m) => ({ default: m.Settings }))),
-} as const satisfies Record<PageId, React.ComponentType>;
+} as const satisfies Record<ClassicPage, React.ComponentType>;
 
-/** Every page id, in sidebar order. */
-const PAGE_IDS = Object.keys(PAGES) as PageId[];
+/** Every page of the classic view, in sidebar order. */
+const PAGE_IDS = Object.keys(PAGES) as ClassicPage[];
 
 /**
  * Only navigations tagged with {@link NAVIGATE_TRANSITION} (see
@@ -54,8 +54,8 @@ function PageFallback(): React.ReactElement {
  * takes the others down.
  */
 export function PageHost(): React.ReactElement {
-  const currentPage = useAtomValue(currentPageAtom);
-  const [visited, setVisited] = useState<ReadonlySet<PageId>>(() => new Set([currentPage]));
+  const currentPage = useAtomValue(classicPageAtom);
+  const [visited, setVisited] = useState<ReadonlySet<ClassicPage>>(() => new Set([currentPage]));
 
   // Adjusting state while rendering (React's documented pattern for
   // state derived from a changed input): record the page before the

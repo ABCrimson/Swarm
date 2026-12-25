@@ -1,12 +1,19 @@
 /*
  * The thread shell. It loads with the shell's own chunk, never with the first
  * screen, and the classic view stands in the same document: every rule here is
- * under `[data-frame]`, `.tile` or a class of the shell.
+ * under `[data-frame]`, `.tile` or a class of the shell. The one exception ends
+ * the classic view's entrance.
  *
  * Colours, faces and the one shadow are roles of tokens.css, which names them
  * again under `:root[data-shell]`. Text is 11, 12, 13, 14, 16 or 20 px, in mono
  * too, on lines of whole pixels. Radii are 4, 6, 8 and 12, distances steps of 4.
  */
+
+/* Hidden behind the threads, the classic view would begin its entrance again each time it
+   comes back (AppShell). Outside the layers, to stand over the utilities that play it. */
+[data-entrance] {
+  transition: none;
+}
 
 @layer components {
   /* ── Frame ─────────────────────────────────────── */
@@ -51,6 +58,13 @@
     :where(:focus-visible) {
       border-radius: 4px;
     }
+  }
+
+  /* The rail and the tile on one ground, with no line between them. */
+  .shell {
+    display: flex;
+    height: 100dvh;
+    overflow: clip;
   }
 
   /* ── Marks ─────────────────────────────────────── */
@@ -119,6 +133,98 @@
       &:nth-child(4) {
         animation-delay: 0.75s;
       }
+    }
+  }
+
+  /* ── Rail ──────────────────────────────────────── */
+  .rail {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    width: 264px;
+    min-height: 0;
+  }
+
+  .rail-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: 48px;
+    padding: 0 8px 0 4px;
+  }
+
+  .brand,
+  .rail-link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  .brand {
+    height: 32px;
+    margin-inline-end: auto;
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 600;
+  }
+
+  /* The mark's lines begin 2 px inside its box, on the axis of the text below. */
+  .brand .icon {
+    margin-inline-start: -2px;
+  }
+
+  .rail-foot {
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: 40px;
+    margin-top: auto;
+    padding: 0 8px 0 4px;
+  }
+
+  .rail-link {
+    height: 28px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 20px;
+  }
+
+  .brand:hover,
+  .rail-link:hover {
+    background-color: var(--color-surface-1);
+    color: var(--color-fg-bright);
+  }
+
+  /* ── Tile ──────────────────────────────────────── */
+  .tile {
+    container: tile / inline-size;
+    position: relative;
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-width: 0;
+    height: 100%;
+
+    > h1 {
+      width: min(100% - 80px, 920px);
+      margin: 12dvh auto 0;
+      padding-inline-start: 236px;
+      color: var(--color-fg);
+      font-size: 20px;
+      line-height: 28px;
+      font-weight: 600;
+      text-wrap: balance;
+    }
+  }
+
+  @container tile (width < 880px) {
+    .tile > h1 {
+      width: auto;
+      margin: 48px 24px 0 48px;
+      padding: 0;
     }
   }
 
@@ -218,6 +324,31 @@
   /* 44 px to press, and as much drawn as before: the rest is a clear border. A `background`
      shorthand on one of these would undo the clip and paint it. */
   @media (width < 760px) {
+    .rail {
+      width: 100%;
+    }
+
+    /* One of the two is on screen; the other is not drawn, so Tab cannot reach it. */
+    [data-depth="rail"] > .tile,
+    [data-depth="thread"] > .rail {
+      display: none;
+    }
+
+    .rail-head {
+      height: 52px;
+      padding-inline: 12px;
+    }
+
+    .rail-foot {
+      height: 48px;
+      padding-inline: 12px;
+    }
+
+    .brand,
+    .rail-link {
+      height: 44px;
+    }
+
     .quiet,
     .button,
     .button.tall {

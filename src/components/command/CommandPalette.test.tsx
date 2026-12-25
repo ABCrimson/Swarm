@@ -17,6 +17,7 @@ import { killWorker } from "#lib/tauri";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
 import { frecencyAtom } from "#store/frecency";
 import {
+  colorThemeAtom,
   commandPaletteOpenAtom,
   currentPageAtom,
   detailPanelOpenAtom,
@@ -41,6 +42,7 @@ beforeEach(() => {
   web.on = false;
   store.set(commandPaletteOpenAtom, false);
   store.set(currentPageAtom, "dashboard");
+  store.set(colorThemeAtom, "system");
   store.set(graphViewAtom, "graph");
   store.set(selectedWorkerIdAtom, null);
   store.set(detailPanelOpenAtom, false);
@@ -201,6 +203,28 @@ describe("CommandPalette", () => {
     await vi.waitFor(() => expect(store.get(currentPageAtom)).toBe("workers"));
     expect(store.get(selectedWorkerIdAtom)).toBe("w-1");
     expect(store.get(detailPanelOpenAtom)).toBe(true);
+    expect(store.get(commandPaletteOpenAtom)).toBe(false);
+  });
+
+  it("Go To Threads leaves the classic view for the threads", async () => {
+    const user = userEvent.setup();
+    render(<CommandPalette />);
+    act(() => store.set(commandPaletteOpenAtom, true));
+
+    await user.click(await screen.findByRole("option", { name: "Go To Threads" }));
+
+    await vi.waitFor(() => expect(store.get(currentPageAtom)).toBe("threads"));
+    expect(store.get(commandPaletteOpenAtom)).toBe(false);
+  });
+
+  it("Theme: Light sets the color theme", async () => {
+    const user = userEvent.setup();
+    render(<CommandPalette />);
+    act(() => store.set(commandPaletteOpenAtom, true));
+
+    await user.click(await screen.findByRole("option", { name: "Theme: Light" }));
+
+    await vi.waitFor(() => expect(store.get(colorThemeAtom)).toBe("light"));
     expect(store.get(commandPaletteOpenAtom)).toBe(false);
   });
 

@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useAtomValue } from "jotai";
+import { Activity, lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { toast } from "sonner";
 import { CommandPalette } from "#components/command/CommandPalette";
 import { AppShell } from "#components/layout/AppShell";
 import { PageHost } from "#components/layout/PageHost";
 import { PerformanceOverlay } from "#components/metrics/PerformanceOverlay";
+import { Button } from "#components/ui/Button";
 import { ErrorBoundary } from "#components/ui/ErrorBoundary";
 import { SwarmToaster } from "#components/ui/Toast";
 import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
@@ -11,6 +13,7 @@ import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import { useAlerts } from "#hooks/useAlerts";
 import { useAutoSnapshot } from "#hooks/useAutoSnapshot";
 import { useMetrics } from "#hooks/useMetrics";
+import { useNavigate } from "#hooks/useNavigate";
 import { useProvenanceEvents } from "#hooks/useProvenanceEvents";
 import { useSessionEvents } from "#hooks/useSessionEvents";
 import { useSettingsBridge } from "#hooks/useSettingsBridge";
@@ -24,6 +27,7 @@ import { watchAbsence } from "#lib/recorder/absence";
 import { validateStoreData } from "#lib/store-integrity";
 import { listen } from "#lib/tauri";
 import { DaemonAuthError, REFUSED_CHANNEL } from "#lib/transport";
+import { classicPageAtom, currentPageAtom } from "#store/ui";
 
 /** Runs the auto-snapshot loop; mounted only once startup has gone idle. */
 function DeferredAutoSnapshot(): null {
@@ -31,10 +35,69 @@ function DeferredAutoSnapshot(): null {
   return null;
 }
 
+const ThreadShell = lazy(() =>
+  import("#components/shell/ThreadShell").then((m) => ({ default: m.ThreadShell })),
+);
+
+/**
+ * The two frames, one on screen. The other keeps its state and runs no effects.
+ * The boundary stands around both and is always there: one that mounts with the
+ * threads would show its fallback at once, whatever the navigation. Every way
+ * into the threads is a transition, which keeps the frame that is on screen
+ * until the other can be drawn.
+ */
+function Frames(): React.ReactElement {
+  const threads = useAtomValue(currentPageAtom) === "threads";
+  const classicPage = useAtomValue(classicPageAtom);
+  const navigate = useNavigate();
+  const [visited, setVisited] = useState(threads);
+  if (threads && !visited) setVisited(true);
+  // What was pressed is hidden with its frame, where `<Activity>` writes the
+  // style. ThreadShell takes the focus itself; its fallback cannot.
+  useLayoutEffect(() => {
+    if (!visited) return;
+    const at = document.activeElement;
+    if (at && at !== document.body && !at.closest('[style*="display: none"]')) return;
+    document
+      .querySelector<HTMLElement>(
+        threads ? "[data-way-back]" : 'nav[aria-label="Page Navigation"] [aria-current="page"]',
+      )
+      ?.focus();
+  }, [threads, visited]);
+  return (
+    <Suspense fallback={null}>
+      <Activity mode={threads ? "hidden" : "visible"}>
+        <AppShell>
+          <PageHost />
+        </AppShell>
+      </Activity>
+      {visited && (
+        <Activity mode={threads ? "visible" : "hidden"}>
+          <ErrorBoundary
+            wayOut={
+              <Button
+                variant="secondary"
+                size="sm"
+                data-way-back=""
+                onClick={() => navigate(classicPage)}
+              >
+                Classic View
+              </Button>
+            }
+          >
+            <ThreadShell />
+          </ErrorBoundary>
+        </Activity>
+      )}
+    </Suspense>
+  );
+}
+
 /**
  * Root component: connects the event bus, starts the app-wide
  * subscriptions (worker/session/provenance/log events, metrics, alerts,
- * settings), and renders the shell around the page host.
+ * settings), and renders the two frames. The subscriptions and what may open
+ * over either frame stay here, because a hidden frame runs no effects.
  *
  * Deferred until the first idle period: the auto-snapshot loop and the
  * persisted-store integrity check, so neither competes with startup.
@@ -112,9 +175,7 @@ export function App(): React.ReactElement {
   return (
     <>
       <ErrorBoundary>
-        <AppShell>
-          <PageHost />
-        </AppShell>
+        <Frames />
         <PerformanceOverlay />
         <CommandPalette />
         <KillWorkerDialog />
