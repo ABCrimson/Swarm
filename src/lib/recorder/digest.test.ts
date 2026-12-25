@@ -6,7 +6,7 @@ import { asOf } from "#lib/recorder/as-of";
 import { answered, digest, named, narrow, needs } from "#lib/recorder/digest";
 import { turnReach, waitEnd } from "#lib/recorder/layout";
 import { markOf } from "#lib/recorder/marks";
-import { foldLog, LogFold } from "#lib/recorder/recording";
+import { foldLog, LogFold, waitedUntil } from "#lib/recorder/recording";
 import { foldsOf } from "#lib/recorder/scale";
 import { thread } from "#lib/recorder/thread";
 import { needLine } from "#lib/recorder/words";
@@ -159,6 +159,7 @@ describe("answered", () => {
     provider: string,
     after: readonly (readonly [minute: number, type: string, payload: object])[],
     request: object = { turnId: "t", tool: "Bash", input: {} },
+    chats: Parameters<typeof answered>[1] = [new Map([[4, 3 * MINUTE]])],
   ) =>
     answered(
       foldLog(
@@ -176,7 +177,7 @@ describe("answered", () => {
         })),
         after.length === 0 ? 60 * MINUTE : 0,
       ),
-      [new Map([[4, 3 * MINUTE]])],
+      chats,
     );
   const result = { turnId: "t", toolUseId: "c", content: "Done", isError: false };
   const cancelled = { turnId: "t", status: "error", error: "Turn Cancelled" };
@@ -232,6 +233,54 @@ describe("answered", () => {
       expect(markOf(known, moment, present).label).toBe("Waited 2 min");
     },
   );
+
+  /** A sub-agent asks at minute 1, its worker's turn settles at 5, and `after` follows. */
+  const outlived = (after: Parameters<typeof settledLater>[1], chat: number | null) => {
+    const rows = [[5, "agent_turn_settled", { turnId: "t", status: "ok" }] as const, ...after];
+    const known = answered({ ...settledLater("codex", rows, child, []), now: 80 * MINUTE }, [
+      new Map(chat === null ? [] : [[4, chat]]),
+    ]);
+    const [request, lane, moment] = [
+      known.requests.get(4),
+      known.lanes.get(W),
+      known.moments.find(({ kind }) => kind === "asked"),
+    ];
+    if (request === undefined || lane === undefined || moment === undefined) {
+      throw new Error("the log holds a request");
+    }
+    const present = { now: known.now, waiting: new Set<number>() };
+    return {
+      until: waitedUntil(request),
+      end: waitEnd(request, lane, present),
+      label: markOf(known, moment, present).label,
+    };
+  };
+  const over = [
+    70,
+    "agent_block",
+    {
+      turnId: "later",
+      blockIndex: 0,
+      kind: "subAgentActivity",
+      content: { type: "subAgentActivity", id: "a", agentThreadId: "child", kind: "completed" },
+    },
+  ] as const;
+
+  it("ends the wait of a sub-agent that outlived its worker's turn at the answer, not at that turn's end", () => {
+    const waited = { until: 61 * MINUTE, end: 61 * MINUTE, label: "Waited 1 h" };
+    expect(outlived([], 61 * MINUTE)).toEqual(waited);
+    expect(outlived([over], 61 * MINUTE)).toEqual(waited);
+  });
+
+  it("gives no length to the wait of a sub-agent whose answer nobody knows, until it is reported over", () => {
+    expect(outlived([], null)).toEqual({ until: null, end: 5 * MINUTE, label: "Asked You" });
+    // No answer can have come later than that.
+    expect(outlived([over], null)).toEqual({
+      until: 70 * MINUTE,
+      end: 70 * MINUTE,
+      label: "Waited 1 h 9 min",
+    });
+  });
 
   it("knows after the result, too, that a request was open past its ten minutes and until when", () => {
     const asked = settledLater("claude_code", [[60, "agent_tool_result", result]]);

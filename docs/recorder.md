@@ -52,9 +52,10 @@ one of them without breaking a type.
   is recorded, and the result of a sub-agent's never is. The page passes what became of each request in this
   window's chats (`AgentTranscript.asks`), and `answered` ends the wait there, and counts the silence of its turn
   from there. That holds for a playhead in the past too, and after the result: ask `waitedUntil` when a wait
-  ended, because `end` is when its result came. It also keeps a Claude Code request that is open in the chat waiting past its ten minutes while no
-  denial is recorded: the adapter's timer can stand still while the machine sleeps (macOS, Linux). An answer given
-  in another window, or before a reload, is not known here.
+  ended, because `end` is when its result came, or, for a sub-agent's request that is `unanswered`, when its
+  worker's turn ended, which says nothing of the wait. It also keeps a Claude Code request that is open in the
+  chat waiting past its ten minutes while no denial is recorded: the adapter's timer can stand still while the
+  machine sleeps (macOS, Linux). An answer given in another window, or before a reload, is not known here.
 - **The shell's marks and the Recorder still differ in two cases.** A reload empties an agent's chat but not the
   log. And a Claude Code request whose denial after ten minutes is recorded counts in the chat until its turn
   settles, but not here (`ranOut`). The denial of a Claude Code sub-agent's request is never in the log, so that one

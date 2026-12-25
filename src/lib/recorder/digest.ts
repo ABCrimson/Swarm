@@ -252,8 +252,9 @@ export function answered(
     const open = request.outcome === "waiting" || request.outcome === "unanswered";
     if (at === null && (!open || request.expires === null || request.call === null)) continue;
     const until = at === null ? null : Math.max(request.at, at);
-    const answeredAt =
-      until === null ? null : Math.min(until, request.end ?? Number.POSITIVE_INFINITY);
+    // The answer came before what followed from it, but a sub-agent's can come long after its worker's turn.
+    const bound = request.outcome === "unanswered" ? null : request.end;
+    const answeredAt = until === null ? null : Math.min(until, bound ?? Number.POSITIVE_INFINITY);
     requests.set(seq, { ...request, expires: until, answeredAt });
     workers.add(request.worker);
     if (!open) continue;

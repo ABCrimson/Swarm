@@ -186,12 +186,17 @@ export function spotsOn(
   });
 }
 
-/** When a wait ends on the strip. One the log never closes ends when its worker is presumed gone. */
+/**
+ * When a wait ends on the strip. One whose end nobody knows is drawn to where
+ * it stops counting as waiting: the end of its worker's turn, or when its
+ * worker is presumed gone.
+ */
 export function waitEnd(request: PermissionRequest, lane: Lane, { now, waiting }: Present): number {
   const until = waitedUntil(request);
   if (until !== null) return Math.min(until, now);
   if (waiting.has(request.seq)) return now;
-  return Math.min(request.expires ?? Math.max(request.at, lane.last) + SILENT_AFTER_MS, now);
+  const presumed = request.end ?? request.expires;
+  return Math.min(presumed ?? Math.max(request.at, lane.last) + SILENT_AFTER_MS, now);
 }
 
 /** How far a turn's bar reaches, and whether it frays out there for want of a recorded end. */

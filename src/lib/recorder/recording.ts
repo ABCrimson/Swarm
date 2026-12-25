@@ -149,7 +149,10 @@ export interface PermissionRequest {
   readonly input: unknown;
   readonly reason: string | null;
   readonly outcome: RequestOutcome;
-  /** An upper bound on the wait: an allowed command's end includes its own run. */
+  /**
+   * An upper bound on the wait: an allowed command's end includes its own run.
+   * For an `unanswered` request it is none, only the end of its worker's turn.
+   */
   readonly end: number | null;
   readonly endSeq: number | null;
   /**
@@ -472,10 +475,11 @@ export function isWaiting(request: PermissionRequest, seq: number, at: number): 
 
 /**
  * When the wait ended, as far as is known: at the answer, else at the first
- * sign of one in the log. Null when neither is known.
+ * sign of one in the log. Null when neither is known, as for a sub-agent's
+ * request that outlived its worker's turn.
  */
-export function waitedUntil({ answeredAt, end }: PermissionRequest): number | null {
-  return answeredAt ?? end;
+export function waitedUntil({ answeredAt, end, outcome }: PermissionRequest): number | null {
+  return answeredAt ?? (outcome === "unanswered" ? null : end);
 }
 
 // ── The fold ────────────────────────────────────────
@@ -1224,13 +1228,16 @@ class Folding {
     }
   }
 
-  /** What asked is gone. A request that had stopped counting as waiting before keeps that time. */
+  /**
+   * What asked is gone, and the wait with it. A request that had stopped
+   * counting as waiting before keeps the seq from which it did.
+   */
   #gone(lane: LaneDraft, seq: number, endSeq: number, end: number): void {
     lane.loose.delete(seq);
     lane.touch();
     const request = this.#requests.get(seq);
     if (request?.outcome === "unanswered") {
-      this.#requests.set(seq, { ...request, outcome: "abandoned" });
+      this.#requests.set(seq, { ...request, outcome: "abandoned", end });
     } else this.#answer(seq, "abandoned", endSeq, end);
   }
 
