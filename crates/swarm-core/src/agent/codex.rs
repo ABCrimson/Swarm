@@ -137,7 +137,6 @@ use crate::agent::adapter::{
     AgentAdapter, AgentSession, AgentSpawnSpec, BoxFuture, Capabilities, ExitSummary,
     PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey, TurnId, TurnInput,
 };
-use crate::agent::{drained_stderr_snippet, stderr_snippet};
 use crate::error::AppError;
 use crate::events::{AgentSessionStartedPayload, EventSink, SwarmEvent};
 use crate::worker::proc::PipedHandle;
@@ -550,7 +549,7 @@ impl AgentAdapter for CodexAdapter {
                 return Err(AppError::Ai(format!(
                     "codex did not finish its startup handshake within {:?} ({})",
                     timeouts.handshake,
-                    stderr_snippet(shared.stderr_tail.bytes())
+                    shared.close_detail().await
                 )));
             }
         };
@@ -582,7 +581,7 @@ impl AgentAdapter for CodexAdapter {
             teardown(&shared).await;
             return Err(AppError::Ai(format!(
                 "codex exited during startup ({})",
-                stderr_snippet(shared.stderr_tail.bytes())
+                shared.close_detail().await
             )));
         }
         Ok(Box::new(CodexSession { shared, thread_id }))
@@ -645,10 +644,7 @@ impl AgentSession for CodexSession {
                     // this error is the only place the cause can surface; the
                     // write-once `teardown_cause` is never consumed, so it is
                     // still there when teardown has already run.
-                    let detail = match shared.teardown_cause.get() {
-                        Some(cause) => cause.clone(),
-                        None => drained_stderr_snippet(&shared.stderr_tail).await,
-                    };
+                    let detail = shared.close_detail().await;
                     return Err(AppError::Ipc(format!(
                         "codex session closed before acknowledging the turn ({detail})"
                     )));

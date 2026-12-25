@@ -57,6 +57,7 @@
  *   IGNORE_STDIN_EOF              keep running after stdin closes (a hung server)
  *   ON_STDIN_EOF <line>           keep running after stdin closes and write
  *                                 <line> then (repeatable: lines queue up)
+ *   STDERR <text>                 write <text> and a newline to stderr
  *   HANG                          never continue
  *   EXIT <code>                   exit now
  *
@@ -337,6 +338,9 @@ const directives = {
   },
   IGNORE_STDIN_EOF() {
     state.exitOnEof = false;
+  },
+  STDERR(text) {
+    writeSync(2, `${text}\n`);
   },
   async HANG() {
     await hang();

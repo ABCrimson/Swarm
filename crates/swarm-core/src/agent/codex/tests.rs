@@ -922,6 +922,45 @@ async fn a_handshake_timeout_kills_and_reaps_the_child() {
     assert!(h.events().is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_framer_error_before_the_initialize_answer_names_its_cause() {
+    let h = Harness::with_timeouts(
+        "oversized_before_initialize.script",
+        Timeouts {
+            graceful_exit: Duration::from_millis(200),
+            ..test_timeouts()
+        },
+    );
+    let error = h
+        .adapter
+        .spawn(h.spec(None, None, None))
+        .await
+        .err()
+        .expect("the framer error closes the session before the answer");
+    assert_matches!(
+        &error,
+        AppError::Ai(m)
+            if m.starts_with("codex exited before answering initialize (NDJSON Line Exceeded "),
+        "{error}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_death_during_initialize_reports_its_stderr() {
+    let h = Harness::new("stderr_then_exit.script");
+    let error = h
+        .adapter
+        .spawn(h.spec(None, None, None))
+        .await
+        .err()
+        .expect("the server exits before it answers");
+    assert_matches!(
+        &error,
+        AppError::Ai(m) if m.contains("Stderr: boom at startup"),
+        "{error}"
+    );
+}
+
 /// The fake's pid, once its `{"fake":"started"}` entry is recorded.
 async fn recorded_pid(h: &Harness) -> u32 {
     let deadline = Instant::now() + WAIT;
