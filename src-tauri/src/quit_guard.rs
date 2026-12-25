@@ -12,19 +12,24 @@
 //! builds that default menu and swaps the predefined Quit for a plain item
 //! with the same label and the CmdOrCtrl+Q accelerator, whose event
 //! ([`on_menu_event`]) takes the same decision as a close and, when it
-//! passes, exits through `AppHandle::exit(0)` and the cleanup hook. The
-//! Dock's Quit, logout and shutdown still send `terminate:` to `NSApp`
-//! directly (tao's app delegate implements no
+//! passes, quits the same way. The Dock's Quit, logout and shutdown still
+//! send `terminate:` to `NSApp` directly (tao's app delegate implements no
 //! `applicationShouldTerminate:`), so they are not guarded. Windows and
-//! Linux get no app menu, as before.
+//! Linux get no app menu.
 //!
 //! `Ctx.registry.count()` counts every registered worker, idle terminal
 //! shells included, so the dialog says how many workers will be stopped,
-//! never that agents are running. "Quit" exits with code 0, a programmatic
-//! exit that passes the guard (as does the startup failure's exit 1 and a
-//! restart, whose `ExitRequested` carries a code); "Keep Running" changes
-//! nothing. Wired from the `App::run` callback and the builder's menu
-//! hooks in [`crate::run`].
+//! never that agents are running. "Quit" closes the main window, whose
+//! requests now pass the guard, so the window is gone before the exit
+//! teardown (`crate::lifecycle`) blocks the main thread; with no window it
+//! falls back to `AppHandle::exit(0)`. An exit that carries a code (that
+//! fallback, the startup failure's exit 1, a restart) passes the guard.
+//! "Keep Running" changes nothing. Wired from the `App::run` callback and
+//! the builder's menu hooks in [`crate::run`].
+//!
+//! An exit that closed no window (a coded one, or `terminate:`) reaches
+//! `RunEvent::Exit` with the window still on screen, so it is hidden there,
+//! before the teardown.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -114,7 +119,8 @@ pub(crate) fn body(workers: usize) -> String {
 }
 
 /// The `App::run` callback's part: guards a close of the main window and
-/// every exit request.
+/// every exit request, and hides what is still on screen once the event
+/// loop ends.
 pub(crate) fn on_run_event<R: tauri::Runtime>(app: &AppHandle<R>, event: &RunEvent) {
     match event {
         RunEvent::WindowEvent {
@@ -129,6 +135,16 @@ pub(crate) fn on_run_event<R: tauri::Runtime>(app: &AppHandle<R>, event: &RunEve
                 api.prevent_exit()
             });
         }
+        // After the plugins' own handlers (window-state has saved) and
+        // before the cleanup hook. Linux hides through the event loop's
+        // queue, which may not run again, so there it is best effort.
+        RunEvent::Exit => {
+            for (label, window) in app.webview_windows() {
+                if let Err(error) = window.hide() {
+                    tracing::warn!(%error, label, "failed to hide a window before the exit teardown");
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -139,14 +155,25 @@ fn quit_item_request(id: &MenuId) -> Option<QuitRequest> {
     (id == QUIT_ITEM).then_some(QuitRequest::QuitItem)
 }
 
-/// The builder's menu event handler: the app menu's Quit exits with code 0
-/// once the guard lets it, which runs the cleanup hook like any other
-/// exit. Every other menu event is left alone.
+/// Quits once the guard has let it: closes the main window, so it does not
+/// stay on screen, unresponsive, while the exit teardown runs. The close
+/// and the code-less exit request that follow pass the guard.
+fn quit<R: tauri::Runtime>(app: &AppHandle<R>) {
+    if let Some(main) = app.get_webview_window(MAIN_WINDOW)
+        && main.close().is_ok()
+    {
+        return;
+    }
+    app.exit(0);
+}
+
+/// The builder's menu event handler: the app menu's Quit quits once the
+/// guard lets it. Every other menu event is left alone.
 pub(crate) fn on_menu_event<R: tauri::Runtime>(app: &AppHandle<R>, event: &MenuEvent) {
     if let Some(request) = quit_item_request(event.id())
         && guard(app, request, || {})
     {
-        app.exit(0);
+        quit(app);
     }
 }
 
@@ -229,18 +256,24 @@ fn confirm<R: tauri::Runtime>(app: &AppHandle<R>, workers: usize) {
     };
     let main = app.get_webview_window(MAIN_WINDOW);
     let handle = app.clone();
-    question.show(app, main.as_ref(), move |quit| {
+    question.show(app, main.as_ref(), move |accepted| {
         if let Some(state) = handle.try_state::<QuitGuard>() {
-            state.answer(quit);
+            state.answer(accepted);
         }
-        if quit {
-            handle.exit(0);
+        if accepted {
+            quit(&handle);
         }
     });
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use parking_lot::Mutex;
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+
     use super::*;
 
     const USER_EXIT: QuitRequest = QuitRequest::Exit { code: None };
@@ -267,8 +300,47 @@ mod tests {
         );
     }
 
-    /// `AppHandle::exit` (the startup failure's exit(1), the confirmed
-    /// quit's exit(0)) and `restart` carry a code and are never prompted.
+    /// A confirmed quit closes the main window and exits because the last
+    /// window is gone, so no window is left when the teardown runs. An
+    /// `exit(0)` here would panic: the mock runtime does not implement it.
+    #[test]
+    fn a_confirmed_quit_closes_the_main_window() {
+        let app = mock_builder().build(mock_context(noop_assets())).unwrap();
+        WebviewWindowBuilder::new(&app, MAIN_WINDOW, WebviewUrl::default())
+            .build()
+            .unwrap();
+        let state = QuitGuard::default();
+        state.answer(true);
+        app.manage(state);
+
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&requests);
+        app.run_return(move |app, event| {
+            on_run_event(app, &event);
+            match event {
+                RunEvent::Ready => quit(app),
+                RunEvent::WindowEvent {
+                    label,
+                    event: WindowEvent::CloseRequested { .. },
+                    ..
+                } => seen.lock().push(format!("close {label}")),
+                RunEvent::ExitRequested { code, .. } => seen.lock().push(format!("exit {code:?}")),
+                RunEvent::Exit => {
+                    let windows = app.webview_windows().len();
+                    seen.lock().push(format!("exiting with {windows} windows"));
+                }
+                _ => {}
+            }
+        });
+
+        assert_eq!(
+            *requests.lock(),
+            ["close main", "exit None", "exiting with 0 windows"]
+        );
+    }
+
+    /// `AppHandle::exit` (the startup failure's exit(1), a quit with no
+    /// main window) and `restart` carry a code and are never prompted.
     #[test]
     fn a_programmatic_exit_never_prompts() {
         let guard = QuitGuard::default();

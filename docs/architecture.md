@@ -553,8 +553,10 @@ with a `StoreError` object.
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
   (`RunEvent::ExitRequested` with no code) and, on macOS, Cmd+Q / the app menu's Quit are held and a native
   dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"; `registry.count()` counts idle
-  shells too, so it never says agents are running). "Quit" exits 0 through the cleanup hook; "Keep Running"
-  changes nothing. Exits that carry a code (`exit`, `restart`, the startup failure) pass. On macOS the menu
+  shells too, so it never says agents are running). "Quit" closes `main`, so no window freezes on screen while
+  the cleanup hook blocks the main thread; `exit(0)` is the fallback with no window. "Keep Running"
+  changes nothing. Exits that carry a code (`exit`, `restart`, the startup failure) pass. A window still open
+  at `RunEvent::Exit` is hidden before the hook (best effort on Linux, where hiding goes through the event loop). On macOS the menu
   is Tauri's default with the predefined Quit swapped for a plain `swarm-quit` item (same label,
   CmdOrCtrl+Q); if the default has no Quit, the app logs a warning once at startup. The Dock's Quit, logout and
   shutdown send `terminate:` straight to `NSApp` (tao implements no `applicationShouldTerminate:`), so
