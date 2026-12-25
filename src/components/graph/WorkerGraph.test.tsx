@@ -33,6 +33,7 @@ import {
   withoutRemovedEdges,
 } from "#components/graph/WorkerGraph";
 import type { WorkerFlowNode } from "#components/graph/WorkerNode";
+import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
 import type { DomainEvent } from "#lib/event-bus";
 import { useProvenanceStore } from "#store/provenance";
 import type { Worker } from "#store/types";
@@ -324,10 +325,11 @@ describe("WorkerGraph — interactions", () => {
     await waitForLayoutSettled();
   }
 
-  it("context-menu Kill reaches the kill IPC and drops the node only once the backend confirms", async () => {
+  it("context-menu Kill asks, then reaches the kill IPC and drops the node only once the backend confirms", async () => {
     const user = userEvent.setup();
     const { promise, resolve } = Promise.withResolvers<void>();
     ipc.killWorker.mockReturnValueOnce(promise);
+    render(<KillWorkerDialog />);
     await renderWith(
       createWorker({ id: "w-a", name: "Alpha" }),
       createWorker({ id: "w-b", name: "Beta" }),
@@ -336,8 +338,12 @@ describe("WorkerGraph — interactions", () => {
     fireEvent.contextMenu(nodeFor("w-a"));
     await user.click(screen.getByRole("menuitem", { name: "Kill" }));
 
-    expect(ipc.killWorker).toHaveBeenCalledWith("w-a");
+    expect(ipc.killWorker).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Kill Worker" }));
+
+    await waitFor(() => expect(ipc.killWorker).toHaveBeenCalledWith("w-a"));
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(useWorkerStore.getState().workers.has("w-a")).toBe(true); // still in flight
     await act(async () => resolve());
     expect(useWorkerStore.getState().workers.has("w-a")).toBe(false);

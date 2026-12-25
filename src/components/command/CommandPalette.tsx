@@ -5,6 +5,7 @@ import { useEffectEvent, useLayoutEffect, useState } from "react";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import type { PageId } from "#hooks/useNavigate";
+import { useRequestKill } from "#hooks/useRequestKill";
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { matchesBinding } from "#lib/keybindings";
@@ -51,7 +52,7 @@ function toRecord(entry: FrecencyEntry): { frequency: number; lastUsed: number }
  * Global command palette (the remappable Command Palette binding,
  * Ctrl+K by default) built on `modern-cmdk`: navigation, worker spawn
  * (a real backend spawn under the first free `Worker N` name) and kill
- * (a real backend kill, confirmed from a toast first), the graph/list
+ * (a real backend kill, asked first through `useRequestKill`), the graph/list
  * view toggle and session snapshots.
  *
  * Ranking uses `modern-cmdk`'s own frecency engine, persisted through
@@ -147,6 +148,7 @@ function PaletteBody({
 }): React.ReactElement {
   const setPage = useSetAtom(currentPageAtom);
   const setSidebarCollapsed = useSetAtom(sidebarCollapsedAtom);
+  const requestKill = useRequestKill();
   const [graphView, setGraphView] = useAtom(graphViewAtom);
   // Only what the list renders: ids and names are plain values, so `useShallow`
   // keeps the palette still while `worker_output` chunks replace the Map.
@@ -179,19 +181,6 @@ function PaletteBody({
     } catch (err) {
       toast.error(`Kill Failed: ${escapeForDisplay(errorMessage(err))}`);
     }
-  };
-
-  // Killing is destructive and a palette selection is one keystroke, so
-  // it only asks: the kill runs from the confirmation toast's action.
-  const confirmKill = (id: string, name: string) => {
-    toast.warning(`Kill ${name}?`, {
-      id: `kill:${id}`,
-      description: "This Stops Its Terminal Process",
-      // Long enough to reach the action from the keyboard (Alt+T focuses toasts).
-      duration: 10_000,
-      action: { label: "Kill", onClick: () => void kill(id) },
-      cancel: { label: "Keep", onClick: () => {} },
-    });
   };
 
   const snapshot = async () => {
@@ -252,7 +241,7 @@ function PaletteBody({
         label: `Kill ${name}`,
         group: "Workers",
         keywords: ["remove", "stop", "terminate"],
-        action: () => confirmKill(id, name),
+        action: () => requestKill(id, () => void kill(id)),
       };
     }),
     {

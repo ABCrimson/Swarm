@@ -8,6 +8,7 @@ import { useShallow } from "zustand/react/shallow";
 import { Badge, stateLabels } from "#components/ui/Badge";
 import { CodeText } from "#components/ui/CodeText";
 import { Pill } from "#components/ui/Pill";
+import { useRequestKill } from "#hooks/useRequestKill";
 import { useWorker } from "#hooks/useWorker";
 import { stripAnsi } from "#lib/ansi";
 import { walkCausalityChain } from "#lib/causality-walk";
@@ -155,11 +156,13 @@ function ChevronIcon(): React.ReactElement {
  * branch/worktree, the Related Workers list (`#lib/lineage`), an
  * escape-stripped output preview (`outputPreview`) — and Pause, Resume and Kill,
  * `useWorker`'s IPC actions: each runs as a transition there, so the
- * optimistic state holds while the backend call is in flight.
+ * optimistic state holds while the backend call is in flight. Kill asks
+ * first, through `useRequestKill`.
  */
 export function WorkerDetail({ worker }: WorkerDetailProps): React.ReactElement {
   const setDetailOpen = useSetAtom(detailPanelOpenAtom);
   const { pause, resume, kill, optimisticState } = useWorker(worker.id);
+  const requestKill = useRequestKill();
   // Most recent measured edge (either endpoint) involving this worker —
   // the CausalityPanel walk's starting seq. `null` when this worker has
   // no measured causality at all, in which case "View Causality" is
@@ -420,9 +423,10 @@ export function WorkerDetail({ worker }: WorkerDetailProps): React.ReactElement 
         )}
       </div>
 
-      {/* Actions — a uniform-width group; Kill is the danger tone. Each
-          is a transition inside useWorker, so its optimistic state holds
-          while the IPC call is in flight. */}
+      {/* Actions — a uniform-width group; Kill is the danger tone, stands
+          apart from Resume and asks first. Each is a transition inside
+          useWorker, so its optimistic state holds while the IPC call is in
+          flight. */}
       <div className="flex gap-2 border-t border-border p-4">
         <Pill
           interactive
@@ -444,7 +448,13 @@ export function WorkerDetail({ worker }: WorkerDetailProps): React.ReactElement 
         >
           Resume
         </Pill>
-        <Pill interactive tone="danger" size="md" onClick={kill} className="flex-1">
+        <Pill
+          interactive
+          tone="danger"
+          size="md"
+          onClick={() => requestKill(worker.id, kill)}
+          className="ml-3 flex-1"
+        >
           Kill
         </Pill>
       </div>

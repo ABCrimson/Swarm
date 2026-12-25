@@ -746,7 +746,8 @@ area, status bar) over the particle background; its entrance is pure CSS (`@star
 The Workers page is the centre: a graph/list switch (`WorkerGraph`, XYFlow with ELK layout in
 `workers/elk.worker.ts`), a detail panel with three tabs (`WorkerDetail`, `WorkerAIPanel`, `ShipPanel`),
 `WorkerTerminal` (xterm.js with the WebGL addon), `SpawnWorkerDialog` (a native modal `<dialog>` with
-probed provider status and trust-tier copy), and `CausalityPanel`. `WorkerDetail` also lists Related Workers
+probed provider status and trust-tier copy), and `CausalityPanel`. The panel, the graph's menu and the
+palette kill a worker only through `useRequestKill`, which asks in the app root's `KillWorkerDialog`. `WorkerDetail` also lists Related Workers
 (Spawned By, Spawned, Caused By, from the provenance edges and a backward causality walk in
 `src/lib/lineage.ts`) as a labelled list of buttons in one sub-list per relation, so the cause chain is reachable as text and by keyboard.
 The settings API key field, the spawn dialog's saved project root and the workspace file tree read keyed module-level promise caches with `use()`, under a

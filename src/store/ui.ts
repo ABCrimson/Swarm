@@ -55,6 +55,16 @@ export const graphViewAtom = atom<"graph" | "list">("graph");
  */
 export const causalityInspectorAtom = atom<{ readonly startSeq: number } | null>(null);
 
+/**
+ * The kill waiting for the user's answer in `KillWorkerDialog`, or `null`:
+ * the worker it ends and the asking surface's own kill, run on a yes. Set it
+ * through `useRequestKill`, which knows when no question is needed.
+ */
+export const killRequestAtom = atom<{
+  readonly workerId: string;
+  readonly run: () => void;
+} | null>(null);
+
 // ── Backend cap sync (ephemeral) ────────────────────
 
 /**
