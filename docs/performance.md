@@ -133,7 +133,7 @@ The particle system runs a three-stage GPU pipeline:
 2. **Render:** Instanced billboard quads with additive blending (`src-alpha + one`). Triangle-strip topology, 4 vertices per particle.
 3. **Post-process:** The scene renders into one intermediate texture, then:
    - Dual-Kawase bloom (4-level mip chain: threshold, downsample, upsample)
-   - One final pass onto the canvas that adds the bloom, applies the chromatic aberration (per-channel radial UV offset) and the vignette (smoothstep edge darkening), so no full-resolution texture besides the scene is held
+   - One final pass onto the canvas that adds the bloom, applies the chromatic aberration (a radial offset of the red and blue channels, at most 2 px per axis, at the corners) and the vignette (smoothstep edge darkening), so no full-resolution texture besides the scene is held
 
 Draw and post-processing share one command encoder and one queue submit per frame; each simulation step has its own submit because its clock write must land before its dispatch.
 

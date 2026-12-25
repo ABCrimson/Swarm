@@ -99,7 +99,7 @@ fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
 // ── Final Pass: Bloom Composite + Chromatic Aberration + Vignette ──
 const FINAL_WGSL = /* wgsl */ `
 struct FinalParams {
-  intensity: f32,
+  offsetScale: vec2f,
 }
 
 @group(0) @binding(0) var sceneTex: texture_2d<f32>;
@@ -116,10 +116,10 @@ fn composite(uv: vec2f) -> vec3f {
 @fragment
 fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
   // Chromatic aberration: red and blue shift radially in opposite
-  // directions by (uv - 0.5) × dist² × intensity, a shift of
-  // dist³ × intensity in UV units.
+  // directions, growing with the cube of the distance from the centre.
+  // offsetScale turns the shift at a corner into a fixed pixel count.
   let toCenter = uv - vec2f(0.5);
-  let offset = toCenter * (dot(toCenter, toCenter) * params.intensity);
+  let offset = toCenter * dot(toCenter, toCenter) * params.offsetScale;
   let color = vec3f(
     composite(uv + offset).r,
     composite(uv).g,
@@ -138,8 +138,12 @@ fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
 // ── Bloom mip levels ────────────────────────────────
 const BLOOM_MIP_COUNT = 4;
 
-/** Radial chromatic-aberration strength: the red/blue offset is (uv - 0.5) × dist² × intensity. */
-const CA_INTENSITY = 2.0;
+/**
+ * Red/blue shift at a corner, in backing pixels per axis. The shader's
+ * (uv - 0.5) × dist² is 0.25 per axis there, hence the factor 4 where the
+ * uniform is written.
+ */
+const CA_CORNER_PX = 2;
 
 /** Bind groups that sample the scene texture, rebuilt only when that texture changes. */
 interface InputBindGroups {
@@ -278,7 +282,10 @@ export async function createPostProcessPipeline(
   const texelBuffers = mips.map((mip, i) =>
     uniform(Float32Array.of(1 / mip.width, 1 / mip.height), `bloom-texel-${i}`),
   );
-  const finalBuffer = uniform(Float32Array.of(CA_INTENSITY), "final-params");
+  const finalBuffer = uniform(
+    Float32Array.of((4 * CA_CORNER_PX) / width, (4 * CA_CORNER_PX) / height),
+    "final-params",
+  );
 
   const blurBindGroup = (label: string, source: GPUTextureView, texel: GPUBuffer): GPUBindGroup =>
     device.createBindGroup({
