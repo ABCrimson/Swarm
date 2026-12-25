@@ -105,6 +105,22 @@ describe("ModelSelector", () => {
     expect(isOpen()).toBe(false);
   });
 
+  it("marks each model's cost tier from its output price", async () => {
+    render(<ModelSelector />);
+    await openWithKeyboard();
+
+    for (const [name, mark] of [
+      [/Claude Fable/, "$$$$"],
+      [/Claude Mythos/, "$$$$"],
+      [/Claude Opus/, "$$$"],
+      [/Claude Sonnet/, "$$"],
+      [/Claude Haiku/, "$"],
+    ] as const) {
+      const option = screen.getByRole("option", { name });
+      expect(within(option).getByText(mark, { exact: true })).toBeInTheDocument();
+    }
+  });
+
   it("shows the Glasswing badge and capability chips as Pills", async () => {
     render(<ModelSelector />);
     await openWithKeyboard();

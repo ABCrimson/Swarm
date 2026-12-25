@@ -64,7 +64,7 @@ const MODEL_CAPABILITIES = {
 
 /** A `$`…`$$$$` cost indicator derived from the catalog's output price. */
 function costIndicator(model: ModelInfo): string {
-  if (model.outputPerMTok >= 50) return "$$$$";
+  if (model.outputPerMTok >= 40) return "$$$$";
   if (model.outputPerMTok >= 20) return "$$$";
   if (model.outputPerMTok >= 10) return "$$";
   return "$";
