@@ -4,6 +4,8 @@ import ELK from "elkjs/lib/elk-api.js";
 import type { RefObject } from "react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+type ElkEngine = InstanceType<typeof ELK>;
+
 /** What layout needs of a node: its id (every node is laid out at the same fixed size). */
 export interface LayoutNode {
   readonly id: string;
@@ -89,6 +91,11 @@ function clearWatchdog(watchdog: RefObject<ReturnType<typeof setTimeout> | null>
  * watchdog covers the remaining failure mode — a worker that neither
  * errors nor ever responds — by racing `.layout()` against a timer; the
  * timer is always cleared (success, any failure path, or unmount).
+ *
+ * elkjs never restarts a worker, so an engine that failed or timed out is
+ * disposed of, and `runLayout()` constructs the engine whenever there is
+ * none: a retry (or the next topology change) gets a fresh worker.
+ *
  * Overlapping layouts are serialized by a run token: only the most recent
  * `runLayout()` may commit state, clear the watchdog, or stamp an error —
  * a superseded run's late settlement is ignored outright.
@@ -114,7 +121,7 @@ export function useElkLayout(
   const [isLayouting, setIsLayouting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const elkRef = useRef<InstanceType<typeof ELK> | null>(null);
+  const elkRef = useRef<ElkEngine | null>(null);
   const watchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Monotonic run token: each runLayout() claims a new id, and a settlement
   // whose id is no longer current belongs to a superseded run — it must not
@@ -125,25 +132,33 @@ export function useElkLayout(
   // independently by per-message id).
   const runIdRef = useRef(0);
 
-  // Construct the ELK driver (and its single, non-nested worker) once on
-  // mount; terminate it on unmount.
-  //
-  // StrictMode replays effects (mount -> cleanup -> mount). The cleanup
-  // terminates the first engine mid-layout and invalidates its run, and
-  // resets `isLayouting`; the replayed auto-layout effect below then runs
-  // layout again on the fresh engine (it fires on every mount, not only
-  // on fingerprint changes), so no spinner is left stuck.
-  useEffect(() => {
+  /**
+   * Terminates the engine, if any, and invalidates its in-flight run: a
+   * response already queued in elkjs's PromisedWorker still settles after
+   * terminate(), and must not commit into a later run's (or a remounted
+   * hook's) state. The watchdog goes too, or it would fire later and stomp
+   * a worker failure's error with a misleading timeout one.
+   */
+  const disposeEngine = (): void => {
+    elkRef.current?.terminateWorker();
+    elkRef.current = null;
+    clearWatchdog(watchdogRef);
+    runIdRef.current += 1;
+  };
+
+  /** An ELK driver over its own single, non-nested worker. */
+  const createEngine = (): ElkEngine => {
+    // A failure only disposes of the engine; the next runLayout() builds the
+    // new one. Rebuilding here would loop on a script that never loads.
     const handleWorkerFailure = (): void => {
-      // A worker crash/unreadable message makes the in-flight `.layout()`
-      // moot — without this, the watchdog would still fire later and
-      // stomp this (correct) error with a misleading timeout one.
-      clearWatchdog(watchdogRef);
+      // A late event from an engine already replaced says nothing about the current run.
+      if (elkRef.current !== elk) return;
+      disposeEngine();
       setError(LAYOUT_ENGINE_ERROR);
       setIsLayouting(false);
     };
 
-    const elk = new ELK({
+    const elk: ElkEngine = new ELK({
       workerFactory: () => {
         const worker = new Worker(new URL("../workers/elk.worker.ts", import.meta.url), {
           type: "module",
@@ -153,24 +168,25 @@ export function useElkLayout(
         return worker;
       },
     });
-    elkRef.current = elk;
+    return elk;
+  };
 
-    return () => {
-      elk.terminateWorker();
-      elkRef.current = null;
-      clearWatchdog(watchdogRef);
-      // Invalidate any in-flight settlement from the terminated engine: a
-      // response already queued in elkjs's PromisedWorker still settles
-      // after terminate(), and must not commit into the replayed mount's
-      // (or post-unmount) state.
-      runIdRef.current += 1;
-      setIsLayouting(false);
-    };
-  }, []);
+  // Dispose of the engine on unmount; runLayout() constructs it.
+  //
+  // StrictMode replays effects (mount -> cleanup -> mount). The cleanup
+  // terminates the first engine mid-layout and invalidates its run, and
+  // resets `isLayouting`; the replayed auto-layout effect below then runs
+  // layout again on a fresh engine (it fires on every mount, not only
+  // on fingerprint changes), so no spinner is left stuck.
+  const onUnmount = useEffectEvent((): void => {
+    disposeEngine();
+    setIsLayouting(false);
+  });
+  useEffect(() => () => onUnmount(), []);
 
   const runLayout = (): void => {
+    elkRef.current ??= createEngine();
     const elk = elkRef.current;
-    if (!elk) return;
 
     setIsLayouting(true);
     setError(null);
@@ -212,9 +228,14 @@ export function useElkLayout(
       })
       .catch((err: unknown) => {
         if (runId !== runIdRef.current) return;
-        clearWatchdog(watchdogRef);
         const timedOut = err instanceof Error && err.message === "elk-layout-watchdog-timeout";
-        if (!timedOut) console.error("[elk] Layout failed:", err);
+        if (timedOut) {
+          // The worker is presumed hung, so it cannot serve a retry.
+          disposeEngine();
+        } else {
+          clearWatchdog(watchdogRef);
+          console.error("[elk] Layout failed:", err);
+        }
         setError(timedOut ? LAYOUT_TIMEOUT_ERROR : LAYOUT_RUN_ERROR);
         setIsLayouting(false);
       });
@@ -227,6 +248,7 @@ export function useElkLayout(
   const fingerprint = topologyFingerprint(nodes, edges);
 
   // Auto-layout on mount and whenever the topology changes.
+  // biome-ignore lint/nursery/useReactCompiler: starting a layout in the worker is the effect; `isLayouting` marks its start, and nothing rendered can derive it.
   useEffect(() => onTopologyChange(fingerprint), [fingerprint]);
 
   return { positions, isLayouting, error, runLayout };

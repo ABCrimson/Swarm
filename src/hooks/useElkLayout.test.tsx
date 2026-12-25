@@ -11,6 +11,24 @@ const nodes: Node[] = [
 ];
 const edges: Edge[] = [{ id: "e-a-b", source: "a", target: "b" }];
 
+/** ids of `cmd: "layout"` requests posted to `worker`, in send order. */
+function layoutRequestIds(worker: MockWorker): number[] {
+  return worker.postMessage.mock.calls
+    .map(([msg]) => msg)
+    .filter((msg) => msg.cmd === "layout")
+    .map((msg) => msg.id);
+}
+
+/** Asserts a retry replaced the failed engine: a terminated first worker, and a second that got one layout. */
+function expectReplacedEngine(): void {
+  expect(MockWorker.instances).toHaveLength(2);
+  const [first, second] = MockWorker.instances;
+  if (!(first && second)) throw new Error("No Replacement Worker");
+  expect(first.terminate).toHaveBeenCalledTimes(1);
+  expect(second.terminate).not.toHaveBeenCalled();
+  expect(layoutRequestIds(second)).toHaveLength(1);
+}
+
 describe("useElkLayout", () => {
   beforeEach(() => {
     MockWorker.reset();
@@ -50,7 +68,7 @@ describe("useElkLayout", () => {
     expect(result.current.isLayouting).toBe(false);
   });
 
-  it("clears the error and resumes layouting when runLayout is retried", () => {
+  it("clears the error and lays out on a fresh worker when runLayout is retried", () => {
     const { result } = renderHook(() => useElkLayout(nodes, edges));
     const worker = MockWorker.instances.at(-1);
 
@@ -65,6 +83,28 @@ describe("useElkLayout", () => {
 
     expect(result.current.error).toBeNull();
     expect(result.current.isLayouting).toBe(true);
+    expectReplacedEngine();
+  });
+
+  it("ignores a late failure of the replaced worker while the retry is running", () => {
+    const { result } = renderHook(() => useElkLayout(nodes, edges));
+    const worker = MockWorker.instances.at(-1);
+    act(() => worker?.onerror?.(new ErrorEvent("error", { message: "boom" })));
+    act(() => result.current.runLayout());
+
+    act(() => worker?.onerror?.(new ErrorEvent("error", { message: "late" })));
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.isLayouting).toBe(true);
+    expectReplacedEngine();
+  });
+
+  it("constructs no worker in the failure handler itself (a script that never loads must not loop)", () => {
+    renderHook(() => useElkLayout(nodes, edges));
+
+    act(() => MockWorker.instances.at(-1)?.onerror?.(new ErrorEvent("error")));
+
+    expect(MockWorker.instances).toHaveLength(1);
   });
 
   it("terminates the worker on unmount", () => {
@@ -99,6 +139,20 @@ describe("useElkLayout", () => {
 
       expect(result.current.error).toBe("Layout Engine Timed Out");
       expect(result.current.isLayouting).toBe(false);
+    });
+
+    it("lays out on a fresh worker when runLayout is retried after a timeout", async () => {
+      const { result } = renderHook(() => useElkLayout(nodes, edges));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(result.current.error).toBe("Layout Engine Timed Out");
+
+      act(() => result.current.runLayout());
+
+      expect(result.current.error).toBeNull();
+      expect(result.current.isLayouting).toBe(true);
+      expectReplacedEngine();
     });
 
     it("does not fire the watchdog before the 10s deadline", async () => {
@@ -162,7 +216,7 @@ describe("useElkLayout", () => {
     // -> mount). When a worker topology already exists at mount time, the
     // auto-layout effect fires runLayout() on the FIRST pass, arming the
     // watchdog and starting a layout call on the first engine. The
-    // construction effect's cleanup then terminates that engine's worker
+    // unmount effect's cleanup then terminates that engine's worker
     // and clears the watchdog mid-flight. The replayed auto-layout effect
     // must lay out again on the fresh engine: the effect fires on every
     // mount, because a guard that skips an "unchanged" topology would
@@ -230,14 +284,6 @@ describe("useElkLayout", () => {
     });
 
     const nodesWithC: Node[] = [...nodes, { id: "c", position: { x: 0, y: 0 }, data: {} }];
-
-    /** ids of `cmd: "layout"` requests posted to `worker`, in send order. */
-    function layoutRequestIds(worker: MockWorker): number[] {
-      return worker.postMessage.mock.calls
-        .map(([msg]) => msg as { id: number; cmd?: string })
-        .filter((msg) => msg.cmd === "layout")
-        .map((msg) => msg.id);
-    }
 
     /** Delivers an elkjs-protocol response and flushes PromisedWorker's setTimeout(0) deferral. */
     async function deliver(worker: MockWorker, data: Record<string, unknown>): Promise<void> {
