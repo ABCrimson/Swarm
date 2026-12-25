@@ -1,0 +1,139 @@
+import type { Page } from "@playwright/test";
+import { recordedNight } from "#test/recorded-night";
+import { expect, SwarmApp, test } from "./fixtures.ts";
+import { type DomainEventFrame, emitEvents, installTauriIpc } from "./tauri-ipc.ts";
+
+// The Recorder in the desktop bundle, over the IPC fixture with a log behind
+// `events_since`: what the page does with the app around it (the store's
+// worker list, the event bus, navigation, the record of the last absence).
+// The strip itself is covered by `Recorder.browser.test.tsx`.
+
+const night = recordedNight();
+const MINUTE = 60_000;
+
+/** The night, moved so that it ended a minute ago. */
+function nightLog(): DomainEventFrame[] {
+  const by = Date.now() - MINUTE - (night.events.at(-1)?.ts ?? 0);
+  return night.events.map(({ payload, ts, ...event }) => ({
+    ...event,
+    ts: ts + by,
+    payload: { ...(payload as object) },
+  }));
+}
+
+/** `list_workers` for the workers of the night that were never killed or seen to exit. */
+const LIVE = (["Night Desk", "CSV Importer", "Search Index"] as const).map((name) => ({
+  id: night.workers[name],
+  name,
+  state: "running",
+  pid: 4000,
+  startedAt: 1_762_761_600,
+  worktreePath: null,
+  branch: null,
+}));
+
+async function openRecorder(page: Page, log: readonly DomainEventFrame[]): Promise<SwarmApp> {
+  await installTauriIpc(page, { replies: { list_workers: LIVE }, log });
+  const app = new SwarmApp(page);
+  await app.open();
+  await app.goTo("Recorder");
+  return app;
+}
+
+test.describe("Recorder", () => {
+  test("names who waits on you, says what the time away held, and opens the worker", async ({
+    page,
+  }) => {
+    const log = nightLog();
+    // The window was last in view 40 minutes before the end of the night.
+    const left = (log.at(-1)?.ts ?? 0) - 40 * MINUTE;
+    await page.addInitScript((seen) => {
+      localStorage.setItem("swarm.recorder.absence", JSON.stringify({ seen }));
+    }, left);
+    const { main } = await openRecorder(page, log);
+
+    const brief = main.getByRole("region", { name: "What Needs You" });
+    await expect(brief.getByRole("heading")).toHaveText("Search Index Is Waiting On You");
+    await expect(brief).toContainText("You Were Away 41 min.");
+    await brief.getByRole("button", { name: "Open Search Index" }).click();
+    await expect(new SwarmApp(page).heading("Workers")).toBeVisible();
+    await expect(page.getByRole("complementary").filter({ hasText: "Search Index" })).toBeVisible();
+  });
+
+  test("steps by keyboard, drags into a fold and lists the same moments", async ({ page }) => {
+    const { main } = await openRecorder(page, nightLog());
+    const grip = main.getByRole("slider", { name: "Playhead" });
+    await expect(grip).toHaveText("Now");
+    await grip.press("w");
+    const details = main.getByRole("region", { name: /^Search Index: Asked You/ });
+    await expect(details).toBeVisible();
+    await grip.press("Escape");
+    await expect(details).toHaveCount(0);
+
+    const strip = await main.getByRole("group", { name: "Recording" }).boundingBox();
+    const tab = await main
+      .getByRole("button", { name: "1 h 50 min Of Quiet, Folded" })
+      .boundingBox();
+    if (strip === null || tab === null) throw new Error("the strip is not laid out");
+    const y = strip.y + strip.height / 2;
+    await page.mouse.move(tab.x + 200, y);
+    await page.mouse.down();
+    await page.mouse.move(tab.x + tab.width / 2, y, { steps: 6 });
+    await page.mouse.up();
+    await expect(grip).toHaveText(/, Quiet 1 h 50 min$/);
+
+    await main.getByRole("button", { name: "List" }).click();
+    const rows = main.getByRole("table").getByRole("row");
+    await expect(rows.filter({ hasText: "1 h 50 min Of Quiet" })).toHaveCount(1);
+  });
+
+  test("follows the live log: an answered request no longer waits", async ({ page }) => {
+    const log = nightLog();
+    const { main } = await openRecorder(page, log);
+    const brief = main.getByRole("region", { name: "What Needs You" });
+    await expect(brief.getByRole("heading")).toHaveText("Search Index Is Waiting On You");
+    // The call the request holds up is the last one before it.
+    const call = log.findLast(
+      ({ seq, type }) => type === "agent_tool_call" && seq < night.seqOf("stillWaiting"),
+    );
+    const { workerId, turnId, toolUseId } = call?.payload ?? {};
+    expect(workerId).toBe(night.workers["Search Index"]);
+    await emitEvents(page, [
+      {
+        seq: (log.at(-1)?.seq ?? 0) + 1,
+        ts: Date.now(),
+        type: "agent_tool_result",
+        payload: { workerId, turnId, toolUseId, content: "Migrated", isError: false },
+      },
+    ]);
+    await expect(brief).toContainText("Nothing Is Waiting On You");
+  });
+
+  test("shows the newest events first, finds a cause before them, and loads the rest", async ({
+    page,
+  }) => {
+    const desk = night.workers["Night Desk"];
+    const at = (seq: number) => Date.now() - (6000 - seq) * 1000;
+    const event = (seq: number, type: string, payload: object = {}): DomainEventFrame => ({
+      seq,
+      ts: at(seq),
+      type,
+      payload: { workerId: desk, ...payload },
+    });
+    const log = [
+      event(1, "worker_spawned", { name: "Night Desk" }),
+      event(2, "agent_turn_started", { model: "claude-opus-5-6", requestId: "r" }),
+      ...Array.from({ length: 5100 }, (_, i) => event(i + 3, "worker_state", { state: "running" })),
+      { ...event(5200, "worker_killed"), causeSeq: 2 },
+    ];
+    const { main } = await openRecorder(page, log);
+    await expect(main.getByText(/^History Before .* Is Not Loaded$/)).toBeVisible();
+    await main.getByRole("slider", { name: "Playhead" }).press("ArrowLeft");
+    const chain = main.getByRole("list", { name: "Why It Happened" });
+    await expect(chain.getByRole("listitem").first()).toContainText("Agent Turn Started");
+
+    await main.getByRole("button", { name: "Load Up To 5,000 Earlier Events" }).click();
+    await expect(main.getByText(/^History Before .* Is Not Loaded$/)).toHaveCount(0);
+    await expect(chain.getByRole("button", { name: /^Chat Turn/ })).toBeVisible();
+  });
+});

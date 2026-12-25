@@ -4,5 +4,5 @@
     "tsBuildInfoFile": "node_modules/.cache/tsc/e2e.tsbuildinfo",
     "lib": ["esnext", "DOM"]
   },
-  "include": ["e2e"]
+  "include": ["e2e", "src/vite-env.d.ts"]
 }
