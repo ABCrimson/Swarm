@@ -577,7 +577,8 @@ export class Deck {
     const list = lane !== null ? (marks.get(lane) ?? []) : (walk?.list ?? recording.moments);
     const chosen = picked === null ? -1 : list.findIndex((m) => keyOf(m) === keyOf(picked));
     const after = ({ at, seq }: Moment) => (head.seq === null ? at > head.at : seq > head.seq);
-    const before = ({ at, seq }: Moment) => (head.seq === null ? at < head.at : seq < head.seq);
+    // What happened at the playhead's own time lies behind it: at the present that is the newest mark.
+    const before = ({ at, seq }: Moment) => (head.seq === null ? at <= head.at : seq < head.seq);
     const from =
       direction === 1
         ? search(list.length, (i) => {

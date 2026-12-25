@@ -143,6 +143,13 @@ describe("stepping", () => {
     expect(seen.length).toBeGreaterThanOrEqual(recording.moments.length - 1);
   });
 
+  it("goes back from the present to a mark that was recorded just now", () => {
+    const last = recording.moments.at(-1);
+    deck = new Deck({ ...input, now: last?.at ?? 0 }, { from: null });
+    deck.step(-1);
+    expect(state().picked).toBe(last);
+  });
+
   it("keeps to a lane, after End too, until Escape", () => {
     deck.moveLane(1);
     expect(state().lane).toBe(night.workers["Night Desk"]);
