@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * Stand-in for the `claude` CLI in ClaudeCodeAdapter's unit tests
- * (crates/swarm-core/src/agent/claude_code/tests.rs) and in the worker
- * commands' handshake tests (crates/swarm-core/src/commands/agent.rs),
- * which play the `"held"` initialize mode and repeat HELD_MARKER and
- * RELEASE_MARKER as Rust constants, so the two change together:
+ * Stand-in for the `claude` CLI in swarm-core's tests: the adapter's
+ * (crates/swarm-core/src/agent/claude_code/tests.rs and
+ * instructions/tests.rs beside it) and the worker commands'
+ * (crates/swarm-core/src/commands/agent.rs). They repeat the names of the
+ * files it writes and waits for (`swarm-fake-claude*`) as Rust literals,
+ * so grep crates/ for `swarm-fake-claude` before renaming one:
  *
  *   node fake_claude_cli.mjs <scenario.mjs> <claude flags...>
  *
