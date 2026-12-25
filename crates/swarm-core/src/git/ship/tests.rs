@@ -346,6 +346,7 @@ fn test_primary_checkout_guard_fires_before_any_mutation() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: should never land"),
+        |_| {},
     )
     .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::PrimaryCheckout);
@@ -384,6 +385,7 @@ fn test_full_ship_cycle_advances_a_real_bare_remote() {
             co_authored_by: Some("SWARM <noreply@example.com>".to_owned()),
             ..request(StagingMode::All, "feat: add feature file")
         },
+        |_| {},
     )
     .unwrap();
     assert_eq!(skipped_paths(&outcome.skipped), [".env"]);
@@ -465,6 +467,7 @@ fn test_secret_and_size_guard_neither_file_is_committed() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "chore: add safe file"),
+        |_| {},
     )
     .unwrap();
 
@@ -494,6 +497,7 @@ fn test_staged_mode_denies_an_oversized_index_blob_whose_working_copy_shrank() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::Staged, "feat: staged"),
+        |_| {},
     )
     .unwrap();
 
@@ -526,6 +530,7 @@ fn test_staged_mode_commits_a_small_index_blob_whose_working_copy_grew() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::Staged, "feat: staged"),
+        |_| {},
     )
     .unwrap();
 
@@ -562,6 +567,7 @@ fn test_staged_mode_never_commits_an_oversized_non_utf8_name() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::Staged, "feat: staged"),
+        |_| {},
     )
     .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::Unknown);
@@ -590,6 +596,7 @@ fn test_all_mode_unstages_a_pre_staged_secret() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: work"),
+        |_| {},
     )
     .unwrap();
 
@@ -612,6 +619,7 @@ fn test_all_mode_with_only_a_pre_staged_secret_commits_nothing() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: nothing real"),
+        |_| {},
     )
     .unwrap_err();
 
@@ -642,6 +650,7 @@ fn test_staged_mode_unstages_and_omits_denied_secret_from_the_commit() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::Staged, "chore: staged mode commit"),
+        |_| {},
     )
     .unwrap();
 
@@ -668,6 +677,7 @@ fn test_names_with_spaces_and_non_ascii_ship_and_are_deny_checked() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: awkward names"),
+        |_| {},
     )
     .unwrap();
 
@@ -706,6 +716,7 @@ fn test_status_output_over_8_kb_ships_every_file_and_denies_the_last() {
             &RepoLocks::new(),
             id,
             &request(mode, "feat: generated components"),
+            |_| {},
         )
         .unwrap();
         assert_eq!(
@@ -736,6 +747,7 @@ fn test_glob_shaped_survivor_does_not_stage_a_denied_file_it_matches() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: routes"),
+        |_| {},
     )
     .unwrap();
 
@@ -759,6 +771,7 @@ fn test_untracked_claude_settings_json_is_skipped() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "chore: add safe file"),
+        |_| {},
     )
     .unwrap();
 
@@ -843,6 +856,7 @@ fn test_tracked_claude_settings_json_is_not_skipped() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "chore: update settings + safe file"),
+        |_| {},
     )
     .unwrap();
 
@@ -868,6 +882,7 @@ fn test_unresolved_merge_conflicts_are_refused() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: merge"),
+        |_| {},
     )
     .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::Unknown);
@@ -903,6 +918,7 @@ fn test_degenerate_seq_range_omits_the_trailer_entirely() {
             seq_to: 0,
             ..request(StagingMode::All, "feat: unknown range")
         },
+        |_| {},
     )
     .unwrap();
     assert!(!commit_message(&worktree, &outcome.sha).contains("Swarm-Seq-Range"));
@@ -927,6 +943,7 @@ fn test_trailers_merge_into_an_existing_trailer_block() {
             seq_to: 12,
             co_authored_by: Some("SWARM <noreply@example.com>".to_owned()),
         },
+        |_| {},
     )
     .unwrap();
 
@@ -951,6 +968,7 @@ fn test_commit_keeps_hash_lines_under_a_strip_cleanup_config() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "# Summary\n\nbody\n"),
+        |_| {},
     )
     .unwrap();
     assert_eq!(
@@ -975,6 +993,7 @@ fn test_co_authored_by_with_embedded_newline_is_dropped_not_injected() {
             co_authored_by: Some("Evil <evil@example.com>\nSwarm-Seq-Range: 999..999".to_owned()),
             ..request(StagingMode::All, "feat: co-author injection attempt")
         },
+        |_| {},
     )
     .unwrap();
     let message = commit_message(&worktree, &outcome.sha);
@@ -1098,6 +1117,7 @@ fn test_preview_diff_stat_matches_the_commit() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: stats"),
+        |_| {},
     )
     .unwrap();
 
@@ -1148,6 +1168,7 @@ fn ship_as_previewed(registry: &WorkerRegistry, id: WorkerId, mode: StagingMode)
         &RepoLocks::new(),
         id,
         &request(mode, "feat: ship"),
+        |_| {},
     )
     .unwrap();
     assert_eq!(preview.skipped, outcome.skipped, "{mode:?}");
@@ -1563,6 +1584,7 @@ fn test_staged_mode_preflight_and_commit_cover_the_index_alone() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::Staged, "feat: index only"),
+        |_| {},
     )
     .unwrap();
     assert!(outcome.skipped.is_empty(), "{:?}", outcome.skipped);
@@ -1612,6 +1634,7 @@ fn test_commit_refuses_a_detached_head() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: nowhere to land"),
+        |_| {},
     )
     .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::InvalidBranch);
@@ -1794,6 +1817,7 @@ fn test_commit_rejected_by_a_hook_outputs_its_text_redacted() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: blocked"),
+        |_| {},
     )
     .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::HookFailed);

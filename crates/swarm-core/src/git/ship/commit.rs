@@ -300,6 +300,11 @@ fn still_staged(paths: &[&str]) -> ShipError {
 ///    index aborts the commit.
 /// 6. `git commit`, hooks and all.
 ///
+/// `on_staged` is called at most once, with the number of skipped files,
+/// when staging has ended: just before `git commit` runs (its hooks can
+/// take minutes), or before the empty index of step 5 is returned. A
+/// failure without that call happened while staging.
+///
 /// Each mutating call (`restore`, `add`, `commit`) runs under
 /// `repo_locks` — per-repo serialization with one retry when git
 /// reports lock contention; read-only queries don't take the lock.
@@ -324,6 +329,7 @@ pub fn stage_and_commit(
     repo_locks: &RepoLocks,
     id: WorkerId,
     request: &CommitRequest,
+    on_staged: impl FnOnce(usize),
 ) -> Result<CommitOutcome, ShipError> {
     let info = worktree_info_for_worker(registry, id)?;
     let wt = info.worktree_path.as_path();
@@ -406,6 +412,7 @@ pub fn stage_and_commit(
     let after = StatusSnapshot::read(wt)?;
     let staged_now = after.classify().staged;
     if staged_now.is_empty() {
+        on_staged(skipped.len());
         return Err(ShipError::new(
             ShipErrorKind::NothingToCommit,
             "Every Changed File Was Skipped, Or There Are No Changes — Review The Skipped Files, Then Refresh Preflight.",
@@ -425,6 +432,7 @@ pub fn stage_and_commit(
         return Err(still_staged(&paths));
     }
 
+    on_staged(skipped.len());
     let output = mutate(
         repo_locks,
         repo_root,

@@ -297,7 +297,9 @@ struct StageCommitArgs {
 /// `git_stage_commit { workerId, shipId, message, mode, finalStep }` →
 /// `CommitOutcome`. Stages per `mode` (deny list enforced), commits with
 /// the `Swarm-Seq-Range` and configured `Co-Authored-By` trailers, and
-/// emits `commit_created` naming the branch the commit landed on. Errors
+/// emits `commit_created` naming the branch the commit landed on. The
+/// staging step ends before the commit step starts, and a failure is
+/// reported on the step it happened in. Errors
 /// are `ShipError` objects, or a plain string when the arguments do not
 /// deserialize or the task panics; the module doc says which failures
 /// settle.
@@ -335,7 +337,8 @@ pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let registry = ctx.registry.clone();
     let repo_locks = ctx.repo_locks.clone();
     let paths = ctx.paths.clone();
-    let result = tokio::task::spawn_blocking(move || {
+    let blocking_sink = ctx.sink.clone();
+    let (staged, result) = tokio::task::spawn_blocking(move || {
         let request = CommitRequest {
             message,
             mode,
@@ -343,18 +346,28 @@ pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
             seq_to,
             co_authored_by: configured_co_author(&paths),
         };
-        git::ship::stage_and_commit(&registry, &repo_locks, id, &request)
+        let reporter = ShipReporter {
+            sink: &blocking_sink,
+            ship_id,
+            worker_id: id,
+        };
+        let mut staged = false;
+        let result = git::ship::stage_and_commit(&registry, &repo_locks, id, &request, |skipped| {
+            staged = true;
+            reporter.progress(
+                "staging",
+                ShipStepStatus::Ok,
+                Some(format!("{skipped} File(s) Skipped")),
+            );
+            reporter.progress("commit", ShipStepStatus::Running, None);
+        });
+        (staged, result)
     })
     .await
     .map_err(|e| task_panicked("git_stage_commit", &e))?;
 
     match result {
         Ok(outcome) => {
-            reporter.progress(
-                "staging",
-                ShipStepStatus::Ok,
-                Some(format!("{} File(s) Skipped", outcome.skipped.len())),
-            );
             reporter.progress("commit", ShipStepStatus::Ok, Some(outcome.sha.clone()));
             sink.emit(SwarmEvent::CommitCreated(CommitCreatedPayload {
                 worker_id: id,
@@ -372,7 +385,7 @@ pub async fn git_stage_commit(ctx: Ctx, args: Value) -> Result<Value, Value> {
             reporter.progress("commit", ShipStepStatus::Error, Some(error.message.clone()));
             Err(err_value(&error))
         }
-        Err(error) => Err(reporter.fail("commit", error)),
+        Err(error) => Err(reporter.fail(if staged { "commit" } else { "staging" }, error)),
     }
 }
 
@@ -580,7 +593,7 @@ mod tests {
     use super::*;
     use crate::commands::test_support::test_ctx;
     use crate::events::Provenance;
-    use crate::git::test_support::{TempRepo, git_in, write_file};
+    use crate::git::test_support::{TempRepo, git_in, install_hook, write_file};
     use crate::orchestration::DomainEvent;
     use crate::worker::handle::{WorkerHandle, WorkerState};
 
@@ -1010,8 +1023,20 @@ mod tests {
         assert_eq!(ctx.registry.push_record(&id), None);
     }
 
+    /// The `ship_progress` rows in `events`, in order.
+    fn progress_rows(events: &[SwarmEvent]) -> Vec<(&str, ShipStepStatus)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                SwarmEvent::ShipProgress(p) => Some((p.step.as_str(), p.status)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// `nothingToCommit` is the one failure that settles nothing: the
-    /// client recovers by pushing commits that already exist.
+    /// client recovers by pushing commits that already exist. The staging
+    /// row is closed first, so it does not spin through that push.
     #[tokio::test]
     async fn test_git_stage_commit_nothing_to_commit_settles_nothing() {
         let (ctx, _dir, events) = test_ctx();
@@ -1032,8 +1057,86 @@ mod tests {
         assert_eq!(err["kind"], "nothingToCommit");
 
         let emitted = ship_events(&ctx, &events).await;
-        assert!(has_progress(&emitted, "commit", ShipStepStatus::Error));
+        assert_eq!(
+            progress_rows(&emitted),
+            [
+                ("staging", ShipStepStatus::Running),
+                ("staging", ShipStepStatus::Ok),
+                ("commit", ShipStepStatus::Running),
+                ("commit", ShipStepStatus::Error),
+            ]
+        );
         assert!(receipts(&emitted).is_empty(), "{emitted:?}");
+    }
+
+    /// A commit hook runs under the commit step, and its failure is that
+    /// step's: staging has ended by then.
+    #[tokio::test]
+    async fn test_git_stage_commit_reports_a_failed_hook_on_the_commit_step() {
+        let (ctx, _dir, events) = test_ctx();
+        let repo = TempRepo::new("cmd-hook");
+        let branch = "swarm/cmd-hook-abcd1234";
+        let worktree = repo.add_worktree("wt", branch);
+        let id = register_worker(&ctx, &repo, &worktree, branch);
+        install_hook(&repo, "pre-commit", "#!/bin/sh\nexit 1\n");
+        write_file(&worktree, "a.txt", "a");
+
+        let err = git_stage_commit(
+            ctx.clone(),
+            serde_json::json!({
+                "workerId": id.to_string(), "shipId": Uuid::new_v4().to_string(),
+                "message": "feat: a", "mode": "all", "finalStep": true
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err["kind"], "hookFailed");
+
+        let emitted = ship_events(&ctx, &events).await;
+        assert_eq!(
+            progress_rows(&emitted),
+            [
+                ("staging", ShipStepStatus::Running),
+                ("staging", ShipStepStatus::Ok),
+                ("commit", ShipStepStatus::Running),
+                ("commit", ShipStepStatus::Error),
+            ]
+        );
+        assert_eq!(receipts(&emitted).len(), 1, "{emitted:?}");
+    }
+
+    /// A refusal before anything is staged is the staging step's failure,
+    /// and the commit step never starts.
+    #[tokio::test]
+    async fn test_git_stage_commit_reports_a_detached_head_on_the_staging_step() {
+        let (ctx, _dir, events) = test_ctx();
+        let repo = TempRepo::new("cmd-detached");
+        let branch = "swarm/cmd-detached-abcd1234";
+        let worktree = repo.add_worktree("wt", branch);
+        let id = register_worker(&ctx, &repo, &worktree, branch);
+        git_in(&worktree, &["checkout", "--detach"]);
+        write_file(&worktree, "a.txt", "a");
+
+        let err = git_stage_commit(
+            ctx.clone(),
+            serde_json::json!({
+                "workerId": id.to_string(), "shipId": Uuid::new_v4().to_string(),
+                "message": "feat: a", "mode": "all", "finalStep": true
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err["kind"], "invalidBranch");
+
+        let emitted = ship_events(&ctx, &events).await;
+        assert_eq!(
+            progress_rows(&emitted),
+            [
+                ("staging", ShipStepStatus::Running),
+                ("staging", ShipStepStatus::Error),
+            ]
+        );
+        assert_eq!(receipts(&emitted).len(), 1, "{emitted:?}");
     }
 
     /// `commit_created` names the branch the commit landed on: an agent

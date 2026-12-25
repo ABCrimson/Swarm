@@ -616,7 +616,7 @@ Stages changed files (per `mode`) and commits, appending a `Swarm-Seq-Range: <se
 
 In `mode: "staged"`, the deny list is **enforced**, not just previewed: any denied path already in the index is unstaged via `git restore --staged` (under the same per-repo serialization as every other mutation) before the commit runs; if the unstage itself fails, the commit is hard-aborted with a truthful error rather than risk committing the secret anyway.
 
-Emits `ship_progress` for the `"staging"` then `"commit"` step, `commit_created` on success, and the terminal `ship_settled` receipt -- **except** when the failure is `nothingToCommit`, which is not automatically terminal (see [`git_push`](#git_push) below): the frontend may recover by pushing an already-committed, unpushed change instead of treating this as the end of the ship attempt.
+Emits `ship_progress` for the `"staging"` then `"commit"` step (staging ends `ok`, with the skipped-file count, before the commit and its hooks start; a failure before that is reported on `"staging"`), `commit_created` on success, and the terminal `ship_settled` receipt -- **except** when the failure is `nothingToCommit`, which is not automatically terminal (see [`git_push`](#git_push) below): the frontend may recover by pushing an already-committed, unpushed change instead of treating this as the end of the ship attempt.
 
 **Parameters:**
 
@@ -672,7 +672,7 @@ const outcome = await invoke("git_stage_commit", {
 console.log("Committed:", outcome.sha, "skipped:", outcome.skipped);
 ```
 
-**Emits:** `ship_progress` (`step: "staging"`, then `step: "commit"`), `commit_created` with payload `{ workerId, sha, branch, seqFrom, seqTo }` (`branch` is the branch checked out when the commit was made, resolved live, never the branch recorded at spawn), and (conditionally, see above) `ship_settled`.
+**Emits:** `ship_progress` (`step: "staging"`, `running` then `ok`, then `step: "commit"`, `running` then `ok`; a failure is an `error` row on the step it happened in), `commit_created` with payload `{ workerId, sha, branch, seqFrom, seqTo }` (`branch` is the branch checked out when the commit was made, resolved live, never the branch recorded at spawn), and (conditionally, see above) `ship_settled`.
 
 ---
 
