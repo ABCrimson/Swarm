@@ -455,7 +455,8 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     );
     const { args } = await prompt("write_file");
     args.focus();
-    await userEvent.keyboard("{End}");
+    // Set, not pressed: a slow Chromium still scrolls for an End key after Show All has grown the list, to its new end.
+    args.scrollTop = args.scrollHeight;
     await userEvent.keyboard("{Tab}");
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("button", { name: "Show Less" })).toHaveFocus();
