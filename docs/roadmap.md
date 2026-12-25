@@ -1,6 +1,6 @@
 # Roadmap
 
-> The next ten major releases of SWARM Orchestrator and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions of 2026-12-01.
+> The next ten major releases of SWARM Orchestrator and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions since.
 
 ---
 
@@ -9,7 +9,7 @@
 - [How To Read This](#how-to-read-this)
 - [The Ten Majors At A Glance](#the-ten-majors-at-a-glance)
 - [Minor Releases Before 0.15.0](#minor-releases-before-0150)
-- [0.15.0 Durable Spine](#0150-durable-spine)
+- [0.15.0 Thread Shell And Durable Spine](#0150-thread-shell-and-durable-spine)
 - [Minor Releases Before 0.16.0](#minor-releases-before-0160)
 - [0.16.0 Recoverable Jobs](#0160-recoverable-jobs)
 - [Minor Releases Before 0.17.0](#minor-releases-before-0170)
@@ -54,18 +54,18 @@
 
 | # | Version | Name | The Outcome You Get | Size | Depends On |
 |---|---------|------|---------------------|------|------------|
-| 1 | 0.15.0 | Durable Spine | A command happens exactly once or visibly fails, survives a crash or restart, and reaches every client within bounded time and bytes. | XL | 0.14.1 |
-| 2 | 0.16.0 | Recoverable Jobs | A job you submit survives a crash or restart, resumes from durable state, and never repeats an external effect blindly. | L (estimate) | 1 |
+| 1 | 0.15.0 | Thread Shell And Durable Spine | You work in threads: who needs you, what each agent did and why, one to four side by side, answered and shipped from one window. Under it, a command happens exactly once or visibly fails, survives a crash or restart, and reaches every client within bounded time and bytes. | XL (estimate) | 0.14.1 |
+| 2 | 0.16.0 | Recoverable Jobs | A job you submit survives a crash or restart, resumes from durable state, and never repeats an external effect blindly; a thread can be reopened after its process has gone. | XL (estimate) | 1 |
 | 3 | 0.17.0 | Governed Organization | Agents drive Swarm through scoped tools, managers split work into child assignments, and a reviewer other than the author accepts the exact tree. | XL (estimate) | 1, 2 |
-| 4 | 0.18.0 | Review And Ship | You see, comment on, rewind and ship each worker's changes as a pull request, with every hunk tied to the event log, and agents from the ACP Registry run as workers. | XL (estimate) | 1, 3 |
+| 4 | 0.18.0 | Review And Ship | You comment on, rewind and ship each worker's changes as a pull request, with every hunk tied to the event log, and agents from the ACP Registry run as workers. | XL (estimate) | 1, 3 |
 | 5 | 0.19.0 | Accountable Operations | You see what every attempt costs, every resource is bounded, and the job, review and cost views stay usable at 30-40 workers. | XL (estimate) | 2, 3, 4 |
 | 6 | 1.0.0 | Release Evidence | Signed, notarized installers with attestations you can verify, scoped remote access, and safe updates. | XL (estimate) | 1-5 |
 | 7 | 1.1.0 | Measured Value | Published measurements of single-agent versus governed runs on a fixed task corpus, from a developer pilot. | L (estimate) | 2-6 |
-| 8 | 1.2.0 | The Agent Surface | Full provider fidelity in the conversation: composer, plan mode, attachments, one chat model on the log. | XL | 1, 3 |
+| 8 | 1.2.0 | The Agent Surface | Full provider fidelity in the conversation: mentions, commands, plan mode, attachments, one chat model on the log. | XL | 1, 3 |
 | 9 | 1.3.0 | Causal Record | Agent blame per hunk, provenance-gated merge, fork from any moment, and a swarm-wide time-travel timeline. | XL | 4, 6, 8 |
 | 10 | 1.4.0 | Scale What Wins | A cross-provider team lead where the 1.1.0 measurements show a win, scheduled prompts across repositories, and more machines, including a PWA served by `swarmd`. | XL (estimate) | 4, 7, 8 |
 
-Rows 1, 8 and 9 take their epics' planned sizes; rows 2 to 7 and row 10 are the maintainer's estimates.
+Rows 8 and 9 take their epics' planned sizes, and so does the back half of row 1; the front half of row 1, rows 2 to 7 and row 10 are the maintainer's estimates.
 
 ---
 
@@ -75,13 +75,30 @@ Rows 1, 8 and 9 take their epics' planned sizes; rows 2 to 7 and row 10 are the 
 
 ---
 
-## 0.15.0 Durable Spine
+## 0.15.0 Thread Shell And Durable Spine
 
 ### Outcome
+
+You work in threads instead of pages. A rail says which agent needs you and lets you answer there; a thread shows what was asked, what was done, what it cost and why; the same window holds its changes, its terminal and its ship. One to four threads stand side by side, in a dark and a light theme.
 
 A command happens exactly once or visibly fails, survives a crash or restart, and reaches every client within bounded time and bytes. Today a reconnecting `swarmd` client replays every persisted event after its last seq however far behind it is (module doc of `crates/swarmd/src/ws.rs`), a ship attempt ends in a receipt (`ship_settled`) and an agent turn in `agent_turn_settled`, while other commands carry no command id or durable receipt, there is no effect outbox, and killing a worker signals only its shell ([Known Gaps](architecture.md#known-gaps)).
 
 ### Scope
+
+**The front half, the thread shell.** It is built first, because it reads the log that exists and needs no schema change.
+
+- A session snapshot on attach: the read-only `list_agent_sessions` command gives a client that connects late each agent's provider, model, trust tier, running turn and open questions with their deadline. Without it a reload hides Allow while Claude Code counts down to its own denial. (M)
+- A rail of threads by who needs you, with every request answerable in place under one arming rule; one to four thread tiles; Home, which says what happened while you were away. The Dashboard and Workers pages, the sidebar, the top bar and the status bar go; Metrics and Logs become Diagnostics; the Flight Recorder, Sessions, Tools, Workspace, Settings and the swarm graph are full views.
+- The spine: each thread's own log beside its transcript, one mark an event, with the recorded cause of any step one key away.
+- The honest log: `agent_turn_requested`, `agent_turn_dispatched` and `agent_permission_resolved` events, a cancelled turn told from a failed one, the trust tier on the session, and the cause on every agent event. Whether the log also keeps the text of the messages you type is still the owner's decision.
+- Reads for one thread: `worker_events` newest first within a byte budget, and a read-only diff of a worktree against its base commit. Whether the browser build shows that diff too is still the owner's decision. (Forward from 0.18.0. W3.4 in part.)
+- Complete Markdown in answers, through one renderer for untrusted text. (Forward from 1.2.0. W4.4.)
+- Semantic color tokens with a dark and a light theme and an answer to `prefers-contrast`. (Forward from 0.19.0. W4.8, but for the Windows overlay icon.)
+- Needs You, Working, Finished and Quiet as sections, a count in the title of every client, and desktop notifications for a question, an end and a failure. (Forward from 0.19.0. W4.2 in part.)
+- A visible queue of messages held by the window, Stop And Send, and drafts that survive a restart. (Forward from 1.2.0. W4.6 in part.)
+- Published budgets: the first screen, the switch to a thread, 200 threads in the rail, 13,000 items in a thread, idle CPU.
+
+**The back half, the durable spine.**
 
 This release is Wave 2, tasks W2-T00 to W2-T21 with W2-T01b.
 
@@ -97,9 +114,15 @@ This release is Wave 2, tasks W2-T00 to W2-T21 with W2-T01b.
 - Retention anchored on snapshots, with incremental vacuum; event logs created before the auto_vacuum pragma (0.14.0 and earlier) get one full VACUUM, skipped when free disk is under twice the file size. — W2.J (W2-T16)
 - Truthful provider status: exit cause and stderr tail on `agent_session_exited`; provider session and message ids on every turn event. — W2.K (W2-T01b, W2-T08)
 - Deferred into this release from Milestone 0: the ship guard across remounts and a second tab (durable receipts), and the cold-start event lost before the listener attaches (seq handshake; on the desktop a native `subscribe_events(afterSeq, channel)` command replays and registers under one lock and streams on a `tauri::ipc::Channel`, measured with the `tracing` feature before and after). — G5, G4 follow-ups
-- Not in this release: TLS, pairing and scoped tokens (1.0.0); resuming provider sessions after a restart; telemetry that leaves the machine.
+- Not in this release: TLS, pairing and scoped tokens (1.0.0); reopening a thread whose process has gone (0.16.0); parent links between Claude Code and Codex threads (0.17.0); telemetry that leaves the machine.
 
 ### Acceptance Evidence
+
+- A question asked before a reload is answered after it, over Tauri IPC and over `swarmd --serve-ui`, for Claude Code and for Codex.
+- Two presses of Allow 150 ms apart on a command longer than its box leave the request open, by pointer, Enter and key, in Chromium and WebKit.
+- A log written by 0.14.1 folds to the same threads before and after the upgrade.
+- Every budget of the front half is met on named hardware and published in `docs/performance.md`.
+- axe reports zero violations in every view in both themes, and a screen reader hears a thread start to need you once.
 
 Wave 2 design acceptance A1-A9, condensed:
 
@@ -122,6 +145,9 @@ Wave 2 design acceptance A1-A9, condensed:
 - Q12: Tauri 3 alpha bumps land in their own commit at the release open.
 - Unnumbered owner decision: CI runs or a WSL toolchain to prove Windows and macOS behavior in-release.
 - Risk: the projection fold adds latency to every event; the writer bench measures it before and after.
+- Open owner decision: whether the log keeps the text of typed messages. If it does, they rest there for its whole retention, with recognized credentials masked; masking knows patterns, not meaning.
+- Open owner decision: whether the browser build shows a worktree's diff, which sends file text to a remote client.
+- Risk: the front half's `agent_send_turn` is rewritten once by the command-identity work of the back half; its events keep their shape.
 
 ---
 
@@ -131,7 +157,7 @@ Wave 2 design acceptance A1-A9, condensed:
 - Tune the Wave 2 defaults (snapshot cadence, 30-day / 512 MiB retention, 1 MiB terminal ring) from measured numbers. — Wave 2 design section 13
 - Worktree upgrades: branch from the fetched remote tip, non-fatal submodule init, project setup scripts on worktree create, temporary branch names renamed under the repo lock, `.worktreeinclude` files copied on create (which trust tiers receive them is decided in that change, because such files usually hold secrets) (S each). — W3.9
 - `swarmd status`: bind address, the classes served, token file location and age, service state and version, read from local files and flags; no new route. (S)
-- A read-only Swarm MCP slice for Claude Code and Codex workers: fleet status (from `list_workers` and `get_metrics`) and read a worker (its `list_workers` entry and its persisted events, which the tool picks out of `events_since` pages by worker), generated from the command registry and limited to commands whose `RemotePolicy` is `Allowed` (`crates/swarm-core/src/commands/mod.rs`). It adds a surface and changes no stored log, wire frame or command contract: every tool calls a command that exists at this head and adds no event type or command, and what it returns is what an authenticated remote client may already read. Serving it to Codex workers amends [ADR-0038](adr/0038-agent-provider-trust-model.md)'s rule that a worker's private `CODEX_HOME` config has no `[mcp_servers]`; Claude workers run `--strict-mcp-config`, which takes the slice's config the same way. It ships behind the per-CLI byte budget file `crates/swarm-core/src/agent/instruction-budget.json`, extended with tool-list bytes before any tool ships. The in-band MCP shapes for each CLI are spiked against the installed CLI before the design is fixed, and the slice is accepted when a Claude worker and a Codex worker each call the status tool (fixture-driven adapter tests). Write tools, approvals and secret requests stay in 0.17.0. — W3.1
+- A read-only Swarm MCP slice for Claude Code and Codex workers: fleet status (from `list_workers` and `get_metrics`) and read a worker (its `list_workers` entry and its persisted events, read with `worker_events`), generated from the command registry and limited to commands whose `RemotePolicy` is `Allowed` (`crates/swarm-core/src/commands/mod.rs`). It adds a surface and changes no stored log, wire frame or command contract: every tool calls a command that 0.15.0 already has and adds no event type or command, and what it returns is what an authenticated remote client may already read. Serving it to Codex workers amends [ADR-0038](adr/0038-agent-provider-trust-model.md)'s rule that a worker's private `CODEX_HOME` config has no `[mcp_servers]`; Claude workers run `--strict-mcp-config`, which takes the slice's config the same way. It ships behind the per-CLI byte budget file `crates/swarm-core/src/agent/instruction-budget.json`, extended with tool-list bytes before any tool ships. The in-band MCP shapes for each CLI are spiked against the installed CLI before the design is fixed, and the slice is accepted when a Claude worker and a Codex worker each call the status tool (fixture-driven adapter tests). Write tools, approvals and secret requests stay in 0.17.0. — W3.1
 - A first-run Welcome page on commands that exist at this head: `agent_probe` once per provider reports each CLI's availability, version and sign-in state, `validate_repo_root` checks the chosen directory and `write_config` saves it as `default_repo_root`, and `agent_spawn` starts the first worker; no new command. (M)
 
 ---
@@ -149,11 +175,14 @@ One durable job from submission to completion: it survives a crash or restart, r
 - Leases with expiry and fencing tokens; capped backoff with jitter; restart reconcile that expires leases and resumes only authorized, unpaused jobs, never replaying shell commands. — M1
 - Crash and power-loss fixtures prove the event log's durability setting, not only process-crash recovery. — M1
 - One provider end to end: a vertical demo on deterministic stubs, then a small real-provider canary. — M1
+- Threads that outlive their processes: release an idle agent and reopen it with the same conversation, trust tier and worktree, inside a run and after a restart; title, pin, settle, snooze and seen marks kept by the server and the same on every client; Delete, which finds the worktree and a Codex home after a restart and never forces a worktree with unsaved work.
+- The server's queue of messages can be listed, reordered and taken back, over the outbox rows of 0.15.0. (Forward from 1.2.0. W4.6 in part.)
 
 ### Acceptance Evidence
 
 - Crash fixtures at every boundary (process killed before intent, after intent before effect, after effect before record) each recover to one consistent state.
 - The canary run's receipt binds the tree hash and the provider CLI version.
+- A thread released before a restart is reopened after it, answers from its earlier context, and takes its trust tier from the server's record, never from the client.
 
 ### Risks And Open Decisions
 
@@ -176,7 +205,7 @@ Agents drive Swarm through scoped tools, managers split work into child assignme
 
 ### Scope
 
-- Write tools on the read-only Swarm MCP slice (fleet status and read a worker, shipped before 0.16.0) so Claude Code and Codex workers can call Swarm: hand off, spawn, kill and ship through approvals; approvals move server-side so they also bind remote clients and agents; secret requests; per-worker read scopes. The tool list stays inside the per-CLI byte budget. — W3.1
+- Write tools on the read-only Swarm MCP slice (fleet status and read a worker, shipped before 0.16.0) so Claude Code and Codex workers can call Swarm: hand off, spawn, kill and ship through approvals; approvals move server-side so they also bind remote clients and agents; secret requests; per-worker read scopes. The tool list stays inside the per-CLI byte budget. The cause each tool call records is what fills a thread's family in the shell. — W3.1
 - The Anthropic API key is in the OS keychain at this head (`crates/swarm-core/src/secrets/`), with owner-only `swarm-secrets.json` as the fallback for a host with no keychain, such as a headless `swarmd`. This release proves it on the CI matrix. — W3.2 (Q6)
 - Persisted role assignments with the effective model, effort, tool and credential scopes of each. — M2
 - Manager plans create child assignments; the bus delivers and acknowledges; admission limits and cost reservations before launch; a pause contract. — M2
@@ -215,7 +244,7 @@ You see, comment on, rewind and ship each worker's changes as a pull request, wi
 ### Scope
 
 - Turn checkpoints as hidden refs, with a deny-list that keeps secrets out of checkpoint objects. — W3.3
-- Diff viewer with line comments that become composer context; each hunk links to the seq that wrote it. — W3.4
+- Line comments on the diff that become composer context, the diff of one turn from its checkpoints, and each hunk linked to the seq that wrote it (the read-only diff of a whole thread is 0.15.0). — W3.4
 - `swarm-forge` crate: GitHub first, reuse-or-create pull requests whose body carries the full Causal Record; the compare page stays as the fallback. Push destinations are immutable and PR creation binds to receipts (a push already binds its commit sha, and the compare receipt already comes from the recorded push). — W3.5, M4
 - PR watch reactor, started by agents through the `swarm_watch_pr` tool: failing checks, remarks and conflicts wake the worker within fixed caps. — W3.6
 - Rewind a worker's files to a checkpoint, never touching another worker's tree. — W3.7
@@ -257,7 +286,7 @@ You see, comment on, rewind and ship each worker's changes as a pull request, wi
 
 ### Outcome
 
-You see what every attempt costs, every resource is bounded, and the job, review and cost views stay usable at 30-40 workers. This release is M3 with W4.1, W4.2, W4.3, W4.8 and W4.9.
+You see what every attempt costs, every resource is bounded, and the job, review and cost views stay usable at 30-40 workers. This release is M3 with W4.1 and W4.9 and what is left of W4.2, W4.3 and W4.8.
 
 ### Scope
 
@@ -266,9 +295,9 @@ You see what every attempt costs, every resource is bounded, and the job, review
 - Disk and byte quotas, paged transcripts, retention and export; app-wide daemon limits; replay watermarks. — M3
 - Capability metadata authoritative at every control. — M3
 - Typed routes with deep links, and feature folders. — W4.1
-- Inbox and notifications: Needs You, Working and Done-Unread shelves; OS notifications that deep-link to the turn. — W4.2
-- Long conversations: transcript rows use `content-visibility: auto` at this head; JS virtualization only if a measured 5,000-row transcript still drops frames; a conversation-only mode hides tool rows but never a pending approval or a failed call. — W4.3
-- Theme tokens, a light variant and a contrast control, following a commissioned design direction that also names semantic tokens for the raw OKLCH literals still on the exception list (`pnpm check:raw-oklch` prints how many) and for a Windows overlay icon carrying the attention count (absent at this head; see [Known Gaps](architecture.md#known-gaps)). No static inline styles remain at this head: the inline styles in `src/components/` set only CSS custom properties for runtime values. — W4.8
+- An OS notification that opens the turn it is about. — W4.2
+- A conversation-only mode that hides tool rows but never a pending approval or a failed call. — W4.3
+- A Windows overlay icon carrying the attention count (absent at this head; see [Known Gaps](architecture.md#known-gaps)). — W4.8
 - Job overview, review queues, cost view and evidence inspector; accessibility and 30-40 worker layouts. — M3
 
 ### Acceptance Evidence
@@ -376,9 +405,8 @@ Full provider fidelity in the conversation: composer, plan mode, attachments, on
 
 ### Scope
 
-- Markdown pipeline. — W4.4
 - Keybinding engine. — W4.5
-- Composer: `@file` mentions, slash commands, image paste, queue and steer, permission-mode picker, context meter (Codex reports `last` usage and `modelContextWindow`; Claude needs the last request's usage from its assistant lines, because its result usage sums the turn's internal requests). — W4.6
+- Composer: `@file` mentions, slash commands, image paste, steer, permission-mode picker, effort, and a context figure for Claude Code (its result usage sums the turn's internal requests, so it needs the last request's usage from the assistant lines; Codex's figure is in 0.15.0). — W4.6
 - Provider contract: capabilities matrix, attachments, five-way permission decisions, steer, fresh session in the same worker and worktree (a persisted `session_reset` event), typed file-change / command / plan blocks, plan mode with structured questions, and Codex re-verified at the newest app-server at every bump: the checked-in schemas (0.180.0, 0.181.0-alpha.18) and the method-name drift test exist at this head, with `VERIFIED_CODEX_VERSION` 0.181.0-alpha.18. — W4.7
 - One chat model: retire the webview Anthropic chat into a Rust adapter and close its CSP opening. — W4.10
 - Import or fork existing Claude Code / Codex CLI sessions into a worker. — W4.11
@@ -489,7 +517,7 @@ Gate: the cross-provider team lead (W6.3) ships only if the 1.1.0 measurements s
 ## Sources
 
 - Repository at the v0.14.1 tag, read 2026-12-01: `package.json` (version 0.14.1), `Cargo.toml` (`[workspace.package]` version), `CHANGELOG.md` `[0.14.1]`, `.peak-modern-holds.json`, `docs/architecture.md` (Known Gaps), `docs/daemon.md`, `docs/e2e.md`, `docs/updater-keys.md`, `docs/adr/README.md` (ADRs 0001-0040), `docs/adr/0029-windows-daemon-logon-task.md`, `docs/adr/0038-agent-provider-trust-model.md`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `crates/swarmd/src/ws.rs` (module doc), `crates/swarm-core/src/config.rs`, `crates/swarm-core/src/agent/codex.rs` (module doc: verified against codex-cli 0.174.0-alpha.15).
-- Planning record (not in this repository): the Waves 2-8 roadmap (2026-10-10); the Wave 2 durable-spine design and plan (2026-10-10); three external reviews pasted by the owner (a design review, an audit and an implementation roadmap with milestones M0-M5, 2026-10-12); the integration log and reports G1-G7 and G9 (2026-10-13).
+- Planning record (not in this repository): the Waves 2-8 roadmap (2026-10-10); the Wave 2 durable-spine design and plan (2026-10-10); the thread shell's design brief, judgment and build outline (2026-12-25); three external reviews pasted by the owner (a design review, an audit and an implementation roadmap with milestones M0-M5, 2026-10-12); the integration log and reports G1-G7 and G9 (2026-10-13).
 - Owner decisions of 2026-12-01 (not in this repository): the ACP adapter and registry installer in 0.18.0; a read-only Swarm MCP slice as a minor behind a committed per-CLI byte budget; a PWA first for remote reach and no relay before pairing; repository instructions for Claude workers as a size-counted append; a commissioned light-theme design direction; a first-run Welcome page.
 - codex-cli 0.180.0 and 0.181.0-alpha.18 app-server schemas, checked in under `crates/swarm-core/tests/fixtures/codex/schema/` (the 0.163.0-alpha.5 schema of 2026-10-13, G2, first marked `sandbox` legacy).
 - Agent Client Protocol, fetched 2026-10-13: https://agentclientprotocol.com/overview/introduction, https://agentclientprotocol.com/get-started/registry, https://agentclientprotocol.com/get-started/agents, https://raw.githubusercontent.com/agentclientprotocol/registry/main/FORMAT.md ("Each binary distribution may include a `sha256` …").

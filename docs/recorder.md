@@ -106,7 +106,7 @@ one of them without breaking a type.
 - A stretch of more than five minutes in which no worker recorded anything folds, with its length on the
   crease. Pixels are therefore not proportional to time across a fold. Go through `Scale`, never through a
   factor.
-- `Recording`'s types are the seam for the server-side projection of [0.15.0](roadmap.md#0150-durable-spine):
+- `Recording`'s types are the seam for the server-side projection of [0.15.0](roadmap.md#0150-thread-shell-and-durable-spine):
   code that reads only them, and not the log, survives it.
 
 ## When You Were Away
