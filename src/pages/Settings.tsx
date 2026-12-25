@@ -845,6 +845,12 @@ export function Settings(): React.ReactElement {
               busy={maxWorkersSync.status === "pending"}
               feedback={capSyncFeedback(maxWorkersSync, "Workers")}
             />
+            <Toggle
+              checked={appSettings.terminalScreenReader}
+              onChange={(v) => patchSettings({ terminalScreenReader: v })}
+              label="Terminal Screen Reader Support"
+              description="Expose Worker Terminal Output To Screen Readers Such As NVDA And VoiceOver."
+            />
           </div>
         </SettingsSection>
 

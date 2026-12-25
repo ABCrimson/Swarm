@@ -63,4 +63,19 @@ describe("context-manager", () => {
       { role: "assistant", content: [{ type: "text", text: "yo" }] },
     ]);
   });
+
+  it("stripThinking drops an assistant message left with only a fallback marker", () => {
+    const fallback = {
+      type: "fallback",
+      from: { model: "claude-opus-5-6" },
+      to: { model: "claude-opus-5" },
+    } as const;
+
+    expect(
+      stripThinking([
+        { role: "user", content: "hi" },
+        { role: "assistant", content: [fallback, thinking] },
+      ]),
+    ).toEqual([{ role: "user", content: "hi" }]);
+  });
 });

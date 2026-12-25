@@ -272,7 +272,7 @@ export async function agentCancel(workerId: string, turnId: string): Promise<voi
 }
 
 /**
- * Checks whether `provider`'s CLI is installed and answers `--version`
+ * Checks whether `provider`'s CLI is installed, new enough and signed in
  * (Rust's `agent_probe`, bounded, never hangs). Resolves
  * `{ available: false, detail }` rather than throwing when the provider
  * is unusable or there is no backend transport; `detail` is a

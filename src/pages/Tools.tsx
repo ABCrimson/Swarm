@@ -28,7 +28,7 @@ export function Tools(): React.ReactElement {
   const contentRef = useRef<HTMLDivElement>(null);
   const pendingEditFocus = useRef<string | null>(null);
 
-  // saveTool commits after a microtask (mutate waits on hydration), so the saved tool's row renders after showList returns.
+  // saveTool commits asynchronously (it waits for the stored list and earlier changes), so the saved tool's row renders after showList returns.
   useEffect(() => {
     const name = pendingEditFocus.current;
     if (name === null || customTools.every((tool) => tool.name !== name)) return;
@@ -54,10 +54,11 @@ export function Tools(): React.ReactElement {
     (edit ?? content.querySelector<HTMLElement>("button"))?.focus();
   };
 
-  const handleDelete = (tool: CustomToolDef) => {
-    deleteTool(tool.id);
+  const handleDelete = async (tool: CustomToolDef): Promise<void> => {
+    // A refused delete has already told the user why.
+    if (!(await deleteTool(tool.id))) return;
     toast.success(`Deleted ${escapeForDisplay(tool.name)}`, {
-      action: { label: "Undo", onClick: () => saveTool(tool) },
+      action: { label: "Undo", onClick: () => void saveTool(tool) },
     });
   };
 
@@ -79,7 +80,7 @@ export function Tools(): React.ReactElement {
             takenNames={takenNamesFor(view.tool)}
             onSave={(tool) => {
               pendingEditFocus.current = tool.name;
-              saveTool(tool);
+              void saveTool(tool);
               showList(tool.name);
             }}
             onCancel={() => showList(view.tool?.name)}
@@ -88,7 +89,7 @@ export function Tools(): React.ReactElement {
           <ToolList
             customTools={customTools}
             onEdit={(tool) => showBuilder(tool)}
-            onDelete={handleDelete}
+            onDelete={(tool) => void handleDelete(tool)}
             onCreateNew={() => showBuilder()}
           />
         )}

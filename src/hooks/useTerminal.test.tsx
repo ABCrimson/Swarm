@@ -1,10 +1,12 @@
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
+import { createStore, Provider } from "jotai";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkerTerminal } from "#components/worker/WorkerTerminal";
 import type { DomainEvent } from "#lib/event-bus";
 import { openTerminalInput, resizeWorker } from "#lib/tauri";
 import type { Worker } from "#store/types";
+import { appSettingsAtom, DEFAULT_APP_SETTINGS, reducedMotionAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
 const bus = vi.hoisted(() => ({
@@ -15,7 +17,10 @@ const terminals = vi.hoisted(() => [] as FakeTerminal[]);
 interface FakeTerminal {
   readonly write: ReturnType<typeof vi.fn>;
   readonly dispose: ReturnType<typeof vi.fn>;
+  /** Live options, which the hook may assign after construction. */
   readonly options: Record<string, unknown>;
+  /** What the constructor was given. */
+  readonly initialOptions: Record<string, unknown>;
   typed: (data: string) => void;
   resized: (size: { rows: number; cols: number }) => void;
 }
@@ -32,8 +37,10 @@ vi.mock("@xterm/xterm", () => ({
     rows = 24;
     cols = 80;
     readonly options: Record<string, unknown>;
+    readonly initialOptions: Record<string, unknown>;
     constructor(options: Record<string, unknown>) {
       this.options = options;
+      this.initialOptions = { ...options };
       terminals.push(this);
     }
     onData(listener: (data: string) => void) {
@@ -67,6 +74,7 @@ const inputs = vi.hoisted(
     }[],
 );
 vi.mock(import("#lib/tauri"), () => ({
+  isTauri: () => false,
   openTerminalInput: vi.fn((workerId: string) => {
     const input = {
       workerId,
@@ -331,6 +339,65 @@ describe("useTerminal (via WorkerTerminal)", () => {
     const { getByRole } = render(<WorkerTerminal workerId="0123456789abcdef" />);
 
     expect(getByRole("region", { name: "Worker 01234567 Terminal" })).toBeInTheDocument();
+  });
+
+  it("blinks the cursor unless the user prefers reduced motion, and follows a change in place", () => {
+    addWorker("w1", "");
+    const store = createStore();
+    render(
+      <Provider store={store}>
+        <WorkerTerminal workerId="w1" />
+      </Provider>,
+    );
+    expect(terminals[0]?.options).toMatchObject({ cursorBlink: true });
+
+    act(() => store.set(reducedMotionAtom, true));
+    expect(terminals[0]?.options).toMatchObject({ cursorBlink: false });
+
+    act(() => store.set(reducedMotionAtom, false));
+    expect(terminals[0]?.options).toMatchObject({ cursorBlink: true });
+    expect(terminals).toHaveLength(1);
+  });
+
+  it("opens with a steady cursor when the user prefers reduced motion", () => {
+    addWorker("w1", "");
+    const store = createStore();
+    store.set(reducedMotionAtom, true);
+    render(
+      <Provider store={store}>
+        <WorkerTerminal workerId="w1" />
+      </Provider>,
+    );
+
+    expect(terminals[0]?.initialOptions).toMatchObject({ cursorBlink: false });
+  });
+
+  it("exposes output to screen readers only with the setting on, and follows a change in place", () => {
+    addWorker("w1", "");
+    const store = createStore();
+    render(
+      <Provider store={store}>
+        <WorkerTerminal workerId="w1" />
+      </Provider>,
+    );
+    expect(terminals[0]?.options).toMatchObject({ screenReaderMode: false });
+
+    act(() => store.set(appSettingsAtom, { ...DEFAULT_APP_SETTINGS, terminalScreenReader: true }));
+    expect(terminals[0]?.options).toMatchObject({ screenReaderMode: true });
+    expect(terminals).toHaveLength(1);
+  });
+
+  it("opens in screen reader mode when the setting is on", () => {
+    addWorker("w1", "");
+    const store = createStore();
+    store.set(appSettingsAtom, { ...DEFAULT_APP_SETTINGS, terminalScreenReader: true });
+    render(
+      <Provider store={store}>
+        <WorkerTerminal workerId="w1" />
+      </Provider>,
+    );
+
+    expect(terminals[0]?.initialOptions).toMatchObject({ screenReaderMode: true });
   });
 
   it("does not opt into xterm's proposed API", () => {

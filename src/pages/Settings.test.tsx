@@ -286,6 +286,19 @@ describe("Settings — switches and number fields", () => {
     expect(store.get(appSettingsAtom).updateCheckOnLaunch).toBe(true);
   });
 
+  it("turns terminal screen reader support on from its switch", async () => {
+    const user = userEvent.setup();
+    await renderPage(<Settings />);
+
+    const toggle = screen.getByRole("switch", { name: "Terminal Screen Reader Support" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+
+    await user.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(store.get(appSettingsAtom).terminalScreenReader).toBe(true);
+  });
+
   it("commits a number field once, clamped, on blur — never per keystroke", async () => {
     const user = userEvent.setup();
     await renderPage(<Settings />);

@@ -11,7 +11,6 @@ import { errorMessage } from "#lib/is-error";
 import { type NativeStore, settingsStore, snapshotsStore, templatesStore } from "#lib/lazy-store";
 import { isTauri } from "#lib/tauri";
 import { persistedSettings, removePersistedSetting } from "#store/persisted";
-import { SnapshotSchema } from "#store/types";
 
 /** Outcome of validating one persisted key (`key: "*"` when the file itself could not be read). */
 interface ValidationResult {
@@ -73,9 +72,12 @@ const TARGETS: readonly IntegrityTarget[] = [
     store: snapshotsStore,
     rules: () => [
       {
+        // `createSnapshot` (#lib/snapshots) keeps an invalid entry and
+        // leaves its id out of `snapshotIds`; only a non-array value is
+        // unrecoverable.
         label: "Session Snapshots",
         matches: (k) => k.startsWith("swarm:snapshots:"),
-        schema: z.array(SnapshotSchema),
+        schema: z.array(z.unknown()),
         reset: deleteFrom(snapshotsStore),
       },
     ],

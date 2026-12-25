@@ -120,10 +120,11 @@ export const themeAtom = atomWithSettings<ThemePrefs>(
 
 /**
  * Tunable app behavior. Every field is consumed live — see useAlerts
- * (cooldown, native notifications), useAutoSnapshot (interval), and
- * useSettingsBridge, which pushes the rest into the logs store (retention),
- * the ai store and backend agent concurrency (concurrent limit), and
- * message-history (LRU cap), and runs the update-on-launch check.
+ * (cooldown, native notifications), useAutoSnapshot (interval),
+ * useTerminal (screen reader support), and useSettingsBridge, which
+ * pushes the rest into the logs store (retention), the ai store and
+ * backend agent concurrency (concurrent limit), and message-history
+ * (LRU cap), and runs the update-on-launch check.
  */
 export interface AppSettings {
   /** Seconds between repeat alerts for the same metric. */
@@ -140,6 +141,8 @@ export interface AppSettings {
   readonly updateCheckOnLaunch: boolean;
   /** Also send native OS notifications when an alert fires. */
   readonly nativeAlertNotifications: boolean;
+  /** Expose terminal output to screen readers (xterm's `screenReaderMode`). */
+  readonly terminalScreenReader: boolean;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -150,6 +153,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   historyMaxWorkers: 50,
   updateCheckOnLaunch: false,
   nativeAlertNotifications: false,
+  terminalScreenReader: false,
 };
 
 /** Bounds of the Settings page's AI Concurrent Stream Limit field; the persisted value is clamped to them. */
@@ -182,6 +186,7 @@ const AppSettingsSchema = z.object({
   historyMaxWorkers: boundedInt(5, 200, DEFAULT_APP_SETTINGS.historyMaxWorkers),
   updateCheckOnLaunch: z.boolean().catch(DEFAULT_APP_SETTINGS.updateCheckOnLaunch),
   nativeAlertNotifications: z.boolean().catch(DEFAULT_APP_SETTINGS.nativeAlertNotifications),
+  terminalScreenReader: z.boolean().catch(DEFAULT_APP_SETTINGS.terminalScreenReader),
 });
 
 export const appSettingsAtom = atomWithSettings<AppSettings>(

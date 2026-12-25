@@ -164,7 +164,7 @@ Three independent layers decide whether a command call runs. Each is enforced in
 
 The webview chat's built-in tools in `src/lib/tools.ts` are a fourth gate in front of these commands. Every tool that acts on the machine (`run_command`, `spawn_worker`, `kill_worker`, `write_file`, `read_file`) waits for the user's answer inside its own `execute`, so no caller, the registry included, can run one unapproved; `get_metrics` and the user's custom tools (sandboxed Blob Workers with no backend side effect) are not gated. The prompt (`ToolApprovalPrompt`) offers **Allow Once**, **Allow For Session** and **Deny**:
 
-- A session grant covers exactly one call shape, keyed by tool, the worker whose turn made the call, and the exact argument (`run_command`: worker and command string; `read_file` and `write_file`: the path as given; `kill_worker`: the worker id; `spawn_worker`: the name). It lasts until the app reloads. Answering one pending call never releases another, and `write_file` never gets a session grant (the button is absent; each write is answered on its own).
+- A session grant covers exactly one call shape, keyed by tool, the worker whose turn made the call, and the exact arguments (`run_command`: worker and command string; `read_file`: the path as given and the line limit; `write_file`: the path as given; `kill_worker`: the worker id; `spawn_worker`: the name). It lasts until the app reloads. Answering one pending call never releases another, and `write_file` never gets a session grant (the button is absent; each write is answered on its own).
 - The prompt shows the oldest waiting call with every validated field escaped, and holds its buttons until the call can have been read; [ADR-0035](adr/0035-ai-tool-approval-and-fs-scope.md) records the rules.
 - Stopping a turn or killing its worker denies the turn's pending tool calls (aborting the turn is what denies them, so the Stop button, a queue Cancel and `worker_killed` all do), and a denial returns to the model as an error result (`The User Denied <tool>. It Was Not Run.`).
 
@@ -388,6 +388,8 @@ Sends input text to a worker's PTY stdin, then emits a stamped `worker_input` ev
 
 `data` is a `string` (UTF-8 encoded before the write), not an array of bytes. The callers are the terminal (`src/hooks/useTerminal.ts`, through `openTerminalInput` in `src/lib/tauri.ts`, which keeps one call in flight per worker, coalesces keystrokes typed meanwhile into the next call and splits a paste into calls of at most 65,536 UTF-16 code units) and the `run_command` AI tool (`src/lib/tools.ts`).
 
+To press Enter send `\r`, the byte a terminal sends: a Windows shell leaves a line that ends in `\n` at its prompt.
+
 **Parameters:**
 
 | Name           | Type     | Required | Description                     |
@@ -413,12 +415,12 @@ Sends input text to a worker's PTY stdin, then emits a stamped `worker_input` ev
 
 ```typescript
 // Terminal keystrokes (see openTerminalInput in src/lib/tauri.ts)
-await invoke("worker_input", { id: workerId, data: "ls\n", source: "terminal" });
+await invoke("worker_input", { id: workerId, data: "ls\r", source: "terminal" });
 
 // An AI tool call (see src/lib/tools.ts's run_command)
 await invoke("worker_input", {
   id: workerId,
-  data: "pnpm build\n",
+  data: "pnpm build\r",
   source: "tool",
   originWorker: callingWorkerId,
   causeSeq: turnSeq,
@@ -1055,7 +1057,7 @@ const turnSeq = await invoke<number>("agent_turn_started", {
 // runTurn keeps the seq in the turn's ToolProvenance; every tool call cites it as causeSeq:
 await invoke("worker_input", {
   id: workerId,
-  data: "pnpm build\n",
+  data: "pnpm build\r",
   source: "tool",
   originWorker: workerId,
   causeSeq: turnSeq,

@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { onEvent } from "#lib/event-bus";
 import { listWorkers, sessionRemoveWorker } from "#lib/tauri";
 import { useSessionStore } from "#store/sessions";
+import type { Worker } from "#store/types";
 import { selectedWorkerIdAtom } from "#store/ui";
 import { useWorkerAgentStore } from "#store/worker-agents";
 import { useWorkerStore } from "#store/workers";
@@ -15,7 +16,9 @@ import { useWorkerStore } from "#store/workers";
  * the backend is already running (`list_workers`), so a reload, a new
  * swarmd tab or a relaunch of the webview shows them instead of an
  * empty list. A worker killed while that list was in flight is not
- * brought back, and a worker live events already added is kept as is.
+ * brought back, a state or worktree change that lands meanwhile is
+ * applied over the list's older row, and a worker live events already
+ * added is kept as is.
  *
  * - `worker_spawned`   → `addWorker`
  * - `worker_output`    → `appendOutput`
@@ -41,6 +44,10 @@ export function useWorkerEvents(): void {
     } = useWorkerStore.getState();
     let hydrating = true;
     const killedWhileHydrating = new Set<string>();
+    const editsWhileHydrating = new Map<
+      string,
+      Partial<Pick<Worker, "state" | "worktreePath" | "branch">>
+    >();
 
     const offs = [
       onEvent("worker_spawned", ({ ts, payload }) => {
@@ -55,10 +62,22 @@ export function useWorkerEvents(): void {
         });
       }),
       onEvent("worker_output", ({ payload }) => appendOutput(payload.workerId, payload.data)),
-      onEvent("worker_state", ({ payload }) => updateState(payload.workerId, payload.state)),
-      onEvent("worktree_created", ({ payload }) =>
-        setWorktreeInfo(payload.workerId, payload.worktreePath, payload.branch),
-      ),
+      onEvent("worker_state", ({ payload: { workerId, state } }) => {
+        if (hydrating) {
+          editsWhileHydrating.set(workerId, { ...editsWhileHydrating.get(workerId), state });
+        }
+        updateState(workerId, state);
+      }),
+      onEvent("worktree_created", ({ payload: { workerId, worktreePath, branch } }) => {
+        if (hydrating) {
+          editsWhileHydrating.set(workerId, {
+            ...editsWhileHydrating.get(workerId),
+            worktreePath,
+            branch,
+          });
+        }
+        setWorktreeInfo(workerId, worktreePath, branch);
+      }),
       onEvent("worker_killed", ({ payload: { workerId } }) => {
         if (hydrating) killedWhileHydrating.add(workerId);
         // Its chat is gone with it: abort the turn so a call parked on approval is denied.
@@ -94,7 +113,12 @@ export function useWorkerEvents(): void {
     let unmounted = false;
     listWorkers()
       .then((workers) => {
-        if (!unmounted) addMissingWorkers(workers.filter((w) => !killedWhileHydrating.has(w.id)));
+        if (unmounted) return;
+        addMissingWorkers(
+          workers
+            .filter((w) => !killedWhileHydrating.has(w.id))
+            .map((w) => ({ ...w, ...editsWhileHydrating.get(w.id) })),
+        );
       })
       .catch((err: unknown) => console.error("useWorkerEvents: could not load workers", err))
       .finally(() => {
