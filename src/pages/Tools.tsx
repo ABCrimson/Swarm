@@ -13,6 +13,15 @@ import { useCustomToolsStore } from "#store/custom-tools";
 type View =
   { readonly mode: "list" } | { readonly mode: "build"; readonly tool?: CustomToolDef | undefined };
 
+/** Focuses the Edit button of the tool named `toolName`, or New Tool (the content's first button) without one. */
+function focusToolOrNew(content: HTMLElement | null, toolName: string | undefined): void {
+  const edit =
+    toolName === undefined
+      ? null
+      : content?.querySelector<HTMLElement>(`button[aria-label="Edit ${CSS.escape(toolName)}"]`);
+  (edit ?? content?.querySelector<HTMLElement>("button"))?.focus();
+}
+
 /**
  * Tools page for managing built-in and custom tool definitions: a list
  * of every tool, and a builder form with a live Anthropic JSON preview.
@@ -45,16 +54,13 @@ export function Tools(): React.ReactElement {
   };
   const showList = (toolName: string | undefined): void => {
     flushSync(() => setView({ mode: "list" }));
-    const content = contentRef.current;
-    if (!content) return;
-    const edit =
-      toolName === undefined
-        ? null
-        : content.querySelector<HTMLElement>(`button[aria-label="Edit ${CSS.escape(toolName)}"]`);
-    (edit ?? content.querySelector<HTMLElement>("button"))?.focus();
+    focusToolOrNew(contentRef.current, toolName);
   };
 
   const handleDelete = (tool: CustomToolDef) => {
+    // The pressed Delete button unmounts with its row, so focus moves to a neighbour that stays first.
+    const index = customTools.findIndex((t) => t.id === tool.id);
+    focusToolOrNew(contentRef.current, (customTools[index + 1] ?? customTools[index - 1])?.name);
     deleteTool(tool.id);
     toast.success(`Deleted ${escapeForDisplay(tool.name)}`, {
       action: { label: "Undo", onClick: () => saveTool(tool) },
