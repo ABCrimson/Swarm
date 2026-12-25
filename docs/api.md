@@ -1267,15 +1267,15 @@ Every live agent session, what each one is doing and what it is asking, and the 
 
 | Field | Type | Description |
 |-------|------|--------------|
-| `asOfSeq` | `number` | The log head read **before** the sessions were asked: each session is at least as new as the event with this seq. Apply events above it; an event at or below it may still arrive after this reply, because `swarmd` sends an `rpcResult` ahead of queued events |
+| `asOfSeq` | `number` | The log head read **before** the sessions were asked: each session is at least as new as the event with this seq. Apply events above it; an event at or below it may still arrive after this reply, because `swarmd` sends an `rpcResult` ahead of queued events. A session still being attached can be missing although its `agent_session_started` is at or below this seq, so a missing session is neither ended nor proof that none is starting: list again on the first event past this seq from a session you do not know |
 | `turns` | `{ limit, running, queued }` | The concurrency cap, the turns holding a slot and the turns waiting. A reading, not a subscription |
 | `sessions` | `AgentSessionSnapshot[]` | Oldest first. The fields of [`agent_session_started`](#type-tags), then `trustTier` (`"restricted"`, `"standard"`, `"write_enabled"`), `startedAtMs`, `turn` (`{ turnId, startedAtMs, cancelling }` or `null`) and `openPermissions` |
 
-`model` follows a session-wide `agent_model_changed` and not one for a single turn. A session whose process has ended, or whose worker is being killed, is not listed.
+`model` follows a session-wide `agent_model_changed` and not one for a single turn. A session whose worker is being killed is not listed. One whose process has ended leaves the list once its adapter has seen the end of the provider's output, which another process that inherited its stdout can delay; until then it is listed with the turn and the questions it had, and no answer reaches the provider.
 
 Each entry of `openPermissions` is a question [`agent_permission_respond`](#agent_permission_respond) can answer: `{ requestId, seq, turnId, tool, input, inputTruncated, message, askedAtMs, expiresAtMs }`. `expiresAtMs` is when Claude Code's session denies it unanswered; Codex waits for good (`null`). Two fields say that the entry is not the whole request:
 
-- **`inputTruncated: true`**: `input` was cut to 64 KiB of JSON (small fields first, then as much of a string as fits). Allow runs the input the session holds, not this one, so read the event before offering it: `events_since { afterSeq: seq - 1, limit: 1 }`.
+- **`inputTruncated: true`**: `input` was cut to 64 KiB of JSON (small fields first, then as much of a string as fits), or `message` to its first 4 KiB. Allow runs the input the session holds, not this one, so read the event, which has both whole, before offering it: `events_since { afterSeq: seq - 1, limit: 1 }`.
 - **`seq: null`**: the event is not in the log yet, or never will be (its write failed). Read the list again.
 
 A Codex `fileChange` request names only `input.itemId`; its paths and diff are on the earlier `agent_tool_call` with that `toolUseId`.

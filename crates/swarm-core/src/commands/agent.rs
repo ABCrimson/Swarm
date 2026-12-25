@@ -470,16 +470,20 @@ mod tests {
     use std::assert_matches;
     use std::mem::DropGuard;
     use std::path::{Path, PathBuf};
+    use std::sync::{Arc, OnceLock};
 
     use serde_json::json;
+    use tokio::sync::oneshot::error::TryRecvError;
     use tokio::task::JoinHandle;
 
     use super::*;
     use crate::agent::ClaudeCodeAdapter;
+    use crate::agent::adapter::{BoxFuture, ExitSummary};
     use crate::agent::child_leases::ChildLeases;
+    use crate::agent::listed_session;
     use crate::commands::test_support::{test_ctx, test_ctx_with_claude, test_ctx_with_codex};
     use crate::commands::worker::{kill_worker, spawn_worker};
-    use crate::events::EventSink;
+    use crate::events::{AgentSessionExitedPayload, EventSink};
     use crate::orchestration::DomainEvent;
     use crate::test_support::wait_for;
 
@@ -783,6 +787,89 @@ mod tests {
             .await
             .expect("killed");
         assert_eq!(list().await["sessions"], json!([]));
+    }
+
+    /// A session that emits an event while it is asked where it stands, and
+    /// answers once the log head has passed that event.
+    struct TalkingSession {
+        key: String,
+        listed: AgentSessionSnapshot,
+        sink: EventSink,
+        /// The seq of the event it emitted.
+        said_at: OnceLock<u64>,
+    }
+
+    impl AgentSession for TalkingSession {
+        fn session_key(&self) -> &String {
+            &self.key
+        }
+        fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+            let mut written = self.sink.emit_awaiting_seq(
+                SwarmEvent::AgentSessionExited(AgentSessionExitedPayload {
+                    worker_id: Uuid::nil(),
+                    exit_code: None,
+                    signal: None,
+                }),
+                Provenance::default(),
+            );
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            // The writer is its own thread, so waiting here cannot stop it.
+            let seq = loop {
+                match written.try_recv() {
+                    Ok(seq) => break seq,
+                    Err(error) => assert_eq!(error, TryRecvError::Empty),
+                }
+                assert!(std::time::Instant::now() < deadline, "never written");
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            self.said_at.set(seq).expect("asked once");
+            Some(self.listed.clone())
+        }
+        fn send_turn(&self, _: TurnInput) -> BoxFuture<'_, Result<String, AppError>> {
+            unreachable!("only listed")
+        }
+        fn await_turn_completion(&self, _: String) -> BoxFuture<'_, Result<(), AppError>> {
+            unreachable!("only listed")
+        }
+        fn cancel(&self, _: String) -> BoxFuture<'_, Result<(), AppError>> {
+            unreachable!("only listed")
+        }
+        fn respond_permission(
+            &self,
+            _: String,
+            _: PermissionDecision,
+        ) -> BoxFuture<'_, Result<(), AppError>> {
+            unreachable!("only listed")
+        }
+        fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+            unreachable!("only listed")
+        }
+    }
+
+    /// A client applies only the events past `asOfSeq`, so it must not cover
+    /// one that came while the sessions were being asked.
+    #[tokio::test]
+    async fn test_list_agent_sessions_reads_the_head_before_it_asks_a_session() {
+        let (ctx, _dir, _events) = test_ctx();
+        let id = Uuid::new_v4();
+        let session = Arc::new(TalkingSession {
+            key: id.to_string(),
+            listed: listed_session(id, 1),
+            sink: ctx.engine.sink(),
+            said_at: OnceLock::new(),
+        });
+        ctx.agent_session_registry
+            .begin_attach(id)
+            .unwrap()
+            .insert(Arc::clone(&session) as Arc<dyn AgentSession>)
+            .unwrap();
+
+        let list = list_agent_sessions(ctx.clone(), Value::Null).await.unwrap();
+
+        assert_eq!(list["sessions"][0]["workerId"], id.to_string());
+        let said_at = *session.said_at.get().expect("it was asked");
+        let as_of_seq = list["asOfSeq"].as_u64().expect("a seq");
+        assert!(as_of_seq < said_at, "{as_of_seq} covers event {said_at}");
     }
 
     #[test]

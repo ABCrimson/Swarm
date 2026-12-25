@@ -18,6 +18,10 @@ use crate::events::AgentSessionStartedPayload;
 /// whole file, and one list names every open question of every session.
 const INPUT_LIMIT: usize = 64 * 1024;
 
+/// The most a listed message may hold, in bytes of JSON. The provider's words
+/// are prose of any length, and one list names every open question.
+const MESSAGE_LIMIT: usize = 4 * 1024;
+
 /// What a session announced when it started; fixed for its lifetime.
 #[derive(Debug, Clone)]
 pub(super) struct SessionFacts {
@@ -153,6 +157,13 @@ pub(super) fn bounded_input(input: &Value) -> (Value, bool) {
     (cut, true)
 }
 
+/// The message as a list may carry it, and whether it was cut to
+/// [`MESSAGE_LIMIT`].
+pub(super) fn bounded_message(message: Option<&str>) -> (Option<String>, bool) {
+    let part = message.map(|text| cut_text(text, MESSAGE_LIMIT));
+    (part.map(str::to_owned), part != message)
+}
+
 /// Bytes of JSON `value` serializes to.
 fn json_len<T: Serialize + ?Sized>(value: &T) -> usize {
     serde_json::to_vec(value).map_or(usize::MAX, |json| json.len())
@@ -281,6 +292,16 @@ mod tests {
             assert_eq!(part["a"], input["a"]);
             assert_eq!(part.get("b").is_some(), room >= 2, "room {room}");
         }
+    }
+
+    #[test]
+    fn a_message_is_cut_only_past_its_limit() {
+        assert_eq!(bounded_message(None), (None, false));
+        // Two quotes and the text: exactly the limit.
+        let fits = "x".repeat(MESSAGE_LIMIT - 2);
+        assert_eq!(bounded_message(Some(&fits)), (Some(fits.clone()), false));
+        let long = format!("{fits}y");
+        assert_eq!(bounded_message(Some(&long)), (Some(fits), true));
     }
 
     #[test]

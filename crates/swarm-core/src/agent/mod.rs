@@ -66,6 +66,8 @@ pub use scheduler::{
     AgentScheduler, AgentSchedulerConfig, AgentTurnRequest, MAX_AGENT_CONCURRENCY,
     MIN_AGENT_CONCURRENCY, TurnPriority, TurnSlots,
 };
+#[cfg(test)]
+pub(crate) use snapshot::listed_session;
 
 /// Prefix of the synthesized settlement error for every ungraceful exit of
 /// a provider child (killed, crashed, or an NDJSON framer failure) —

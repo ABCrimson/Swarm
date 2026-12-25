@@ -281,10 +281,12 @@ pub struct OpenPermission {
     pub tool: String,
     /// The event's input, or a part of it (see `input_truncated`).
     pub input: serde_json::Value,
-    /// `input` was cut to 64 KiB of JSON. Allow runs the whole input the
-    /// session holds, so a client reads the event at `seq` before offering it.
+    /// `input` was cut to 64 KiB of JSON, or `message` to 4 KiB. Allow runs
+    /// the whole input the session holds, so a client reads the event at `seq`,
+    /// which has both whole, before offering it.
     pub input_truncated: bool,
-    /// The provider's own words, when it sent any.
+    /// The provider's own words, when it sent any, or the start of them (see
+    /// `input_truncated`).
     pub message: Option<String>,
     /// When the provider asked, Unix ms.
     pub asked_at_ms: i64,
@@ -507,8 +509,12 @@ pub trait AgentSession: Send + Sync {
     /// Where the session stands now, for a client that attaches late.
     /// Synchronous: it reads the session's own state under its lock and
     /// never waits for the provider. `None` once the session has begun to
-    /// close, which includes a process that ended by itself: the registry
-    /// still holds such a session, and nothing can be asked of it.
+    /// close. A process that ended by itself closes its session when the
+    /// adapter sees the end of its stdout, which another process that
+    /// inherited stdout can delay: until then the session answers here with
+    /// the turn and the questions it had, and no answer reaches the provider.
+    /// The registry still holds a closed session, and nothing can be asked of
+    /// it.
     fn snapshot(&self) -> Option<AgentSessionSnapshot>;
 
     /// Sends one turn and returns its [`TurnId`] once the provider has

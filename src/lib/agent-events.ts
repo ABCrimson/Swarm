@@ -254,7 +254,7 @@ export type OpenTurn = z.infer<typeof OpenTurnSchema>;
 /**
  * Mirrors Rust's `OpenPermission`: a question the provider is blocked on.
  * `seq` is its event's, `null` while the log has not acknowledged it. With
- * `inputTruncated`, `input` is a part of what the event holds.
+ * `inputTruncated`, `input` or `message` is a part of what the event holds.
  */
 export const OpenPermissionSchema = z.object({
   requestId: z.string(),

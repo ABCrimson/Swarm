@@ -106,7 +106,7 @@ export type AgentTranscriptItem =
       readonly state: PermissionState;
       /** The seq of its event, `null` while the log has not acknowledged it; absent when `id` is that seq (`askSeq`). */
       readonly seq?: number | null;
-      /** Whether `payload.input` is only a part of what the provider asks for, cut for the list. */
+      /** Whether `payload.input` or its `message` is only a part of what the provider sent, cut for the list. */
       readonly inputTruncated?: boolean;
       /** When the server denies it unanswered, Unix ms, as the list said; `null` when it never does. */
       readonly expiresAtMs?: number | null;

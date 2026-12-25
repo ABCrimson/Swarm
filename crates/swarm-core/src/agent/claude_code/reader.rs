@@ -23,7 +23,7 @@ use super::{
 use crate::agent::adapter::{
     AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnId,
 };
-use crate::agent::snapshot::{OpenAsk, bounded_input};
+use crate::agent::snapshot::{OpenAsk, bounded_input, bounded_message};
 use crate::clock;
 use crate::error::AppError;
 use crate::events::{
@@ -513,7 +513,9 @@ fn handle_control_request(shared: &Arc<Shared>, request: ControlRequestLine) {
 fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanUseTool) {
     let asked_at_ms = clock::unix_millis();
     // Before the lock: a large input takes a while to serialize.
-    let (listed_input, input_truncated) = bounded_input(&ask.input);
+    let (listed_input, input_cut) = bounded_input(&ask.input);
+    let message = ask.message();
+    let (listed_message, message_cut) = bounded_message(message.as_deref());
     let turn_id = {
         let mut guard = shared.state.lock();
         let inner = &mut *guard;
@@ -533,8 +535,8 @@ fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanU
                                 turn_id: turn.id.clone(),
                                 tool: ask.tool_name.clone(),
                                 input: listed_input,
-                                input_truncated,
-                                message: ask.message(),
+                                input_truncated: input_cut || message_cut,
+                                message: listed_message,
                                 asked_at_ms,
                                 expires_at_ms: i64::try_from(
                                     PERMISSION_DECISION_TIMEOUT.as_millis(),
@@ -592,7 +594,7 @@ fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanU
             worker_id: shared.worker_id,
             turn_id,
             request_id: request_id.clone(),
-            message: ask.message(),
+            message,
             tool: ask.tool_name,
             input: ask.input,
             // Pending: the human decides.

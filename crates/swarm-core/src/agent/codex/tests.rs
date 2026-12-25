@@ -105,7 +105,7 @@ fn worker_of(event: &SwarmEvent) -> Option<Uuid> {
 }
 
 struct Harness {
-    _engine: OrchestrationEngine,
+    engine: OrchestrationEngine,
     sink: EventSink,
     events: watch::Receiver<Vec<SwarmEvent>>,
     adapter: CodexAdapter,
@@ -170,7 +170,7 @@ impl Harness {
         let adapter = CodexAdapter::with_test_binary(sink.clone(), binary, prefix_args, timeouts)
             .with_private_homes(PrivateHomes::new(&scratch.data_dir(), None));
         Self {
-            _engine: engine,
+            engine,
             sink,
             events,
             adapter,
@@ -2377,6 +2377,7 @@ async fn a_snapshot_lists_each_question_with_its_events_seq() {
             (running.turn_id.as_str(), running.cancelling),
             (turn.as_str(), false)
         );
+        assert!(running.started_at_ms >= idle.started_at_ms);
         session
             .respond_permission(request_id.to_string(), PermissionDecision::Allow)
             .await
@@ -2388,6 +2389,51 @@ async fn a_snapshot_lists_each_question_with_its_events_seq() {
     assert_eq!((after.turn, after.open_permissions), (None, Vec::new()));
     session.shutdown().await.expect("shutdown");
     assert_eq!(session.snapshot(), None);
+}
+
+/// An input too long for a list is cut there and flagged; the event at the
+/// question's seq holds all of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_input_too_long_for_the_list_is_flagged_and_whole_in_its_event() {
+    let h = Harness::new("large_approval.script");
+    let mut events = h.engine.subscribe();
+    let session = h.spawn().await;
+    let turn = session.send_turn(go()).await.expect("turn");
+    let open = wait_for("the question's seq", || {
+        let mut asks = session.snapshot()?.open_permissions;
+        asks.pop().filter(|open| open.seq.is_some())
+    })
+    .await;
+
+    assert!(open.input_truncated, "a client must know");
+    let listed = serde_json::to_vec(&open.input).expect("JSON").len();
+    assert!(listed <= 64 * 1024, "{listed} bytes of input");
+    assert_eq!(
+        (&open.input["itemId"], &open.input["cwd"]),
+        (&json!("cmd-1"), &json!("/work"))
+    );
+    let command = "語".repeat(40_000);
+    let start = open.input["command"].as_str().expect("a start of it");
+    assert!(!start.is_empty() && start.len() < command.len() && command.starts_with(start));
+
+    let event = loop {
+        let event = events.recv().await.expect("the engine is alive");
+        if Some(event.seq) == open.seq {
+            break event;
+        }
+    };
+    let SwarmEvent::AgentPermissionRequest(asked) = &event.event else {
+        panic!("another event at the question's seq: {event:?}");
+    };
+    assert_eq!(asked.request_id, open.request_id);
+    assert_eq!(asked.input["command"], command);
+
+    session
+        .respond_permission(open.request_id, PermissionDecision::Deny)
+        .await
+        .expect("answered");
+    session.await_turn_completion(turn).await.expect("await");
+    session.shutdown().await.expect("shutdown");
 }
 
 /// A settled turn takes its own open question along; a sub-agent's, whose

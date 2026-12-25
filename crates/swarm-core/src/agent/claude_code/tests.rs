@@ -979,6 +979,66 @@ async fn a_snapshot_follows_a_turn_and_its_question() {
     );
 }
 
+/// What is too long for a list is cut there and flagged, be it the input or
+/// the message; the event at the question's seq holds all of it.
+#[tokio::test]
+async fn a_question_too_long_for_the_list_is_flagged_and_whole_in_the_log() {
+    let harness = Harness::persisted();
+    let session = harness.spawn("large_ask.mjs").await;
+    let log = EventLog::open(harness.db_path.as_ref().expect("a file")).expect("open the log");
+    for long in ["content", "message"] {
+        let turn = send(session.as_ref(), "Write big.txt").await;
+        let open = wait_for("the question's seq", || {
+            let mut asks = session.snapshot()?.open_permissions;
+            asks.pop().filter(|open| open.seq.is_some())
+        })
+        .await;
+        let seq = open.seq.expect("just seen");
+        let event = log.events_since(seq - 1, 1).expect("read").remove(0);
+        assert_eq!(event.seq, seq);
+        let whole = event.payload;
+        assert_eq!(whole["requestId"], open.request_id);
+        let whole_content = whole["input"]["content"].as_str().expect("the content");
+        let whole_message = whole["message"].as_str().expect("the message");
+
+        assert!(open.input_truncated, "{long}: a client must know");
+        let listed = serde_json::to_vec(&open.input).expect("JSON").len();
+        assert!(listed <= 64 * 1024, "{long}: {listed} bytes of input");
+        assert_eq!(open.input["file_path"], "/work/big.txt");
+        let content = open.input["content"].as_str().expect("a start of it");
+        let message = open.message.as_deref().expect("a start of it");
+        assert!(message.len() <= 4 * 1024, "{} bytes", message.len());
+        assert!(!content.is_empty() && whole_content.starts_with(content));
+        assert!(!message.is_empty() && whole_message.starts_with(message));
+        assert_eq!(
+            (whole_content == content, whole_message == message),
+            (long != "content", long != "message"),
+            "only the long one is cut"
+        );
+        assert_eq!(
+            whole_content.len(),
+            if long == "content" { 360_000 } else { 2 }
+        );
+        assert_eq!(
+            whole_message.len(),
+            if long == "message" { 36_000 } else { 7 }
+        );
+
+        session
+            .respond_permission(open.request_id, PermissionDecision::Deny)
+            .await
+            .expect("answered");
+        harness
+            .recorder
+            .wait_until("the turn's end", |events| {
+                !settled_for(events, &turn).is_empty()
+            })
+            .await;
+    }
+    drop(log);
+    session.shutdown().await.expect("shutdown");
+}
+
 /// A stop takes the question with it, and is on the list while it runs.
 #[tokio::test]
 async fn a_cancelled_turn_lists_no_question_and_says_it_is_cancelling() {
