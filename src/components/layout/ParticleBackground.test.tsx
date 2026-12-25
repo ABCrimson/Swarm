@@ -209,10 +209,10 @@ describe("ParticleBackground canvas", () => {
   let gpu: UseWebGPUResult;
   const system = { maxParticles: PARTICLE_CAPACITY, simUniformBuffer: {} } as ParticleSystem;
 
-  /** Runs every pending frame once per tick, 16 ms apart. */
-  function tick(count = 1): void {
+  /** Runs every pending frame once per tick, `interval` ms apart. */
+  function tick(count = 1, interval = 16): void {
     for (let i = 0; i < count; i++) {
-      clock += 16;
+      clock += interval;
       const pending = [...frames.values()];
       frames.clear();
       for (const callback of pending) callback(clock);
@@ -330,6 +330,25 @@ describe("ParticleBackground canvas", () => {
     expect(vi.mocked(device.queue.submit).mock.calls.length).toBe(
       vi.mocked(dispatchCompute).mock.calls.length + 1,
     );
+  });
+
+  it("draws and submits nothing on a frame with no simulation step due", async () => {
+    vi.mocked(createParticleSystem).mockResolvedValue(system);
+    render(<ParticleBackground />);
+    await act(async () => {});
+    tick(1);
+    vi.mocked(device.queue.submit).mockClear();
+    vi.mocked(renderParticles).mockClear();
+    vi.mocked(renderPostProcess).mockClear();
+
+    // 32 ms of a 250 Hz display: eight frames, two 16 ms steps.
+    tick(8, 4);
+
+    expect(renderParticles).toHaveBeenCalledTimes(2);
+    expect(renderPostProcess).toHaveBeenCalledTimes(2);
+    // One submit per step and one per drawn frame.
+    expect(device.queue.submit).toHaveBeenCalledTimes(4);
+    expect(frames.size).toBe(1);
   });
 
   it("survives a frame that throws", async () => {

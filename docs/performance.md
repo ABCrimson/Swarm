@@ -150,7 +150,7 @@ The renderer measures real GPU latency -- submit to `queue.onSubmittedWorkDone()
 | avg latency > 8ms | Reduce the drawn count by 20% | min 2,000 |
 | avg latency < 2ms | Increase the drawn count by 10% | max 10,000 (the buffer capacity) |
 
-The count starts at the 10,000 capacity. The averaged latency is exposed via `gpuFrameTimeAtom` for the performance overlay and the status bar. Simulation runs in fixed steps (at most 3 per frame), so a slow frame never inflates a step.
+The count starts at the 10,000 capacity. The averaged latency is exposed via `gpuFrameTimeAtom` for the performance overlay and the status bar. Simulation runs in fixed steps (at most 3 per frame), so a slow frame never inflates a step; a frame with no step due submits nothing, so a display above 60 Hz redraws only when the simulation advanced.
 
 ### Fallback
 

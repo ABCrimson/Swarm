@@ -104,6 +104,7 @@ interface PostProcessTargets {
  *   throwing frame can never stop it.
  * - Per frame the loop writes only the simulation clock (`time`) and runs
  *   fixed-size steps; everything else in the uniform belongs to the sync.
+ *   A frame with no step due (displays above 60 Hz) draws nothing.
  * - The adaptive count and the status bar's "GPU" readout use the real
  *   GPU latency: submit → `queue.onSubmittedWorkDone()`.
  */
@@ -236,6 +237,10 @@ function ParticleCanvas(): React.ReactElement {
       } else {
         backlogMs -= steps * STEP_MS;
       }
+      // Nothing moved since the last frame, and a WebGPU canvas keeps its
+      // presented image when getCurrentTexture is not called; a resize clears
+      // it until the next step, at most STEP_MS later.
+      if (steps === 0) return;
 
       try {
         const submitted = performance.now();
