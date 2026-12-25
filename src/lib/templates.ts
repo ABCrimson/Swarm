@@ -172,7 +172,7 @@ const invalidationListeners = new Set<() => void>();
 /**
  * The user templates as one cached promise, for a render-time `use()`
  * (`TemplateSelector`). Every call returns the same promise until
- * `saveUserTemplate` (or `invalidateUserTemplates`)
+ * `saveUserTemplate` or `deleteUserTemplate` (or `invalidateUserTemplates`)
  * drops it, so re-rendering or re-mounting never refetches, while the
  * first read after a write sees that write. A store failure resolves to
  * `{ failed: true }` instead of rejecting, so the UI can say so in place
@@ -219,7 +219,7 @@ let writeQueue: Promise<unknown> = Promise.resolve();
 /**
  * Runs `write` after every earlier template write has finished. Each
  * write is a read-modify-write of one array, so two overlapping writes
- * (a double-clicked Save) would otherwise both
+ * (a double-clicked Save, a delete during a save) would otherwise both
  * read the old list and the second would drop the first's change.
  */
 function serializeWrite(write: () => Promise<void>): Promise<void> {
@@ -233,6 +233,26 @@ export function saveUserTemplate(template: SessionTemplate): Promise<void> {
   return serializeWrite(async () => {
     const store = templatesStore;
     await store.set(USER_TEMPLATES_KEY, [...(await readStoredEntries(store)), template]);
+  });
+}
+
+/** Whether a stored entry, valid as a template or not, carries `id`. */
+function hasId(entry: unknown, id: string): boolean {
+  return typeof entry === "object" && entry !== null && "id" in entry && entry.id === id;
+}
+
+/**
+ * Removes the user template with `id` from the templates store. Entries that
+ * do not validate as templates stay, as `loadUserTemplates` leaves them.
+ */
+export function deleteUserTemplate(id: string): Promise<void> {
+  return serializeWrite(async () => {
+    const store = templatesStore;
+    const entries = await readStoredEntries(store);
+    await store.set(
+      USER_TEMPLATES_KEY,
+      entries.filter((entry) => !hasId(entry, id)),
+    );
   });
 }
 

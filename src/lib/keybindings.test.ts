@@ -54,6 +54,12 @@ describe("matchesBinding", () => {
     );
   });
 
+  it("tells dead keys apart by their physical letter (macOS Option+E and Option+N)", () => {
+    const optionE = keyEvent({ key: "Dead", code: "KeyE", altKey: true });
+    expect(matchesBinding(optionE, "alt+e")).toBe(true);
+    expect(matchesBinding(optionE, "alt+n")).toBe(false);
+  });
+
   it("never fires during an IME composition", () => {
     expect(
       matchesBinding(
@@ -95,6 +101,11 @@ describe("bindingFromEvent", () => {
 
   it("records the physical letter when the layout types a symbol (macOS Option+G types '©')", () => {
     expect(bindingFromEvent(keyEvent({ key: "©", code: "KeyG", altKey: true }))).toBe("alt+g");
+  });
+
+  it("records the physical letter of a dead key, and nothing for one on another key", () => {
+    expect(bindingFromEvent(keyEvent({ key: "Dead", code: "KeyE", altKey: true }))).toBe("alt+e");
+    expect(bindingFromEvent(keyEvent({ key: "Dead", code: "Backquote", altKey: true }))).toBeNull();
   });
 
   it("records the digit for Shift+digit, not the shifted symbol", () => {

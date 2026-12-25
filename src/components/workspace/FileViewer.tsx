@@ -22,8 +22,8 @@ interface FileViewerProps {
 /**
  * Read-only file viewer: a header with the file name, then the contents
  * with line numbers. JSON and JSONC files are syntax-highlighted, comments
- * included; the tokenizer is lossless, and the viewer still falls back to
- * plain text if its tokens ever failed to reproduce the text.
+ * included; the tokenizer is lossless, and `paintSpelled` still falls back
+ * to plain text if its tokens ever failed to reproduce the text.
  *
  * A notice takes the contents' place for a file that cannot be shown: an
  * alert for a failed read, a status for a binary or too-large file
@@ -154,7 +154,6 @@ function TextView({
   const lineCount = shown.split("\n").length;
   const gutter = Array.from({ length: lineCount }, (_, i) => i + 1).join("\n");
   const tokens = highlight && shown.length <= MAX_HIGHLIGHT_CHARS ? tokenizeJson(shown) : null;
-  const faithful = tokens !== null && tokens.map((t) => t.value).join("") === shown;
 
   return (
     // The pane clips overflow and the sticky gutter paints over anything drawn
@@ -175,13 +174,13 @@ function TextView({
           {gutter}
         </pre>
         <pre className="py-3 pr-4 pl-3 text-fg">
-          {faithful ? (
+          {tokens === null ? (
+            <CodeText text={spelled} />
+          ) : (
             paintSpelled(
               spelled,
               tokens.map((token) => (token.type === "whitespace" ? { value: token.value } : token)),
             )
-          ) : (
-            <CodeText text={spelled} />
           )}
         </pre>
       </section>

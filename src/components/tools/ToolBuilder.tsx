@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { HighlightedJson } from "#components/ai/HighlightedJson";
 import { Button } from "#components/ui/Button";
 import { Input } from "#components/ui/Input";
@@ -57,6 +57,8 @@ export function ToolBuilder({
   const [params, setParams] = useState<readonly ToolParam[]>(initialTool?.params ?? []);
   const [script, setScript] = useState(initialTool?.script ?? "// Tool execution script\n");
   const idPrefix = useId();
+  const paramsRef = useRef<HTMLDivElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
 
   const draft: CustomToolDef = {
     id: initialTool?.id ?? "",
@@ -70,6 +72,13 @@ export function ToolBuilder({
 
   const updateParam = (id: string, patch: Partial<Omit<ToolParam, "id">>) => {
     setParams((prev) => prev.map((param) => (param.id === id ? { ...param, ...patch } : param)));
+  };
+
+  // The pressed Remove button unmounts with its row, so focus moves first: to the next row's, the previous row's, or Add.
+  const removeParam = (id: string, index: number) => {
+    const removes = paramsRef.current?.querySelectorAll("button");
+    (removes?.[index + 1] ?? removes?.[index - 1] ?? addRef.current)?.focus();
+    setParams((prev) => prev.filter((param) => param.id !== id));
   };
 
   const save = () => {
@@ -126,6 +135,7 @@ export function ToolBuilder({
               Parameters
             </span>
             <Button
+              ref={addRef}
               variant="secondary"
               size="sm"
               onClick={() =>
@@ -139,7 +149,7 @@ export function ToolBuilder({
             </Button>
           </div>
 
-          <div className="flex flex-col gap-2">
+          <div ref={paramsRef} className="flex flex-col gap-2">
             {params.map((param, index) => {
               const error = issues.params.get(param.id);
               const errorId = `${idPrefix}-param-${param.id}-error`;
@@ -182,7 +192,7 @@ export function ToolBuilder({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => setParams((prev) => prev.filter((p) => p.id !== param.id))}
+                      onClick={() => removeParam(param.id, index)}
                       aria-label={`Remove ${rowLabel}`}
                     >
                       <svg

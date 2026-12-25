@@ -155,7 +155,7 @@ color: rgb(59, 130, 246);
 color: hsl(217, 91%, 60%);
 ```
 
-The raw-OKLCH gate is two Biome GritQL plugins, `biome-plugins/no-raw-oklch.grit` (TS/TSX) and `no-raw-oklch-css.grit` (CSS), wired in `biome.json` `plugins`. They skip tests, `tokens.css` and the consumers that need concrete colors (`useTerminal.ts`, `chart-theme.ts`, `particles.ts`, `postprocess.ts`, `syntax-highlight.ts`). The literals that predate the gate are known exceptions keyed on file and value, not line: delete an entry when its literal becomes a token, and never add one for new code. `pnpm check:raw-oklch` proves that the fixtures in `biome-plugins/fixtures/` still fail and that every exception still matches a literal; CI runs it.
+The raw-OKLCH gate is two Biome GritQL plugins, `biome-plugins/no-raw-oklch.grit` (TS/TSX) and `no-raw-oklch-css.grit` (CSS), wired in `biome.json` `plugins`. They skip tests, `tokens.css`, the consumers that need concrete colors (`useTerminal.ts`, `particles.ts`, `postprocess.ts`, `syntax-highlight.ts`) and `chart-theme.ts`, for the chart colors no token matches. The literals that predate the gate are known exceptions keyed on file and value, not line: delete an entry when its literal becomes a token, and never add one for new code. `pnpm check:raw-oklch` proves that the fixtures in `biome-plugins/fixtures/` still fail and that every exception still matches a literal; CI runs it.
 
 Every user-facing UI string is Title Case.
 

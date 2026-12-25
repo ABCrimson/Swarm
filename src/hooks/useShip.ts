@@ -35,7 +35,7 @@ import { errorMessage } from "#lib/is-error";
 import { CLAUDE_MODELS } from "#lib/models";
 import { composeShipBody, generateCausalProse } from "#lib/ship-causal";
 import { plainLead } from "#lib/ship-lead";
-import { generateCommitMessage } from "#lib/ship-message";
+import { generateCommitMessage, shippableCandidatePaths } from "#lib/ship-message";
 import {
   gitPush,
   gitShipPreflight,
@@ -77,6 +77,8 @@ export interface ShipSnapshot {
   readonly state: ShipState;
   readonly preflight: ShipPreflight | null;
   readonly message: string;
+  /** The last generated `message`; while the two are equal the user has not edited it, so a new preflight may regenerate it. */
+  readonly seededMessage: string;
   readonly mode: StagingMode;
   readonly progress: readonly ShipProgressRow[];
   readonly error: ShipError | null;
@@ -115,6 +117,8 @@ type ShipAction =
   | { readonly type: "proseStarted" }
   | { readonly type: "proseReady"; readonly prose: string }
   | { readonly type: "proseFailed"; readonly reason: string }
+  /** The stream was aborted because the flow was hidden or unmounted. */
+  | { readonly type: "proseCancelled" }
   | { readonly type: "proseEdited"; readonly prose: string }
   | { readonly type: "actionStarted" }
   | { readonly type: "progressReported"; readonly row: ShipProgressRow }
@@ -126,11 +130,12 @@ type ShipAction =
 
 type ShipDispatch = (action: ShipAction) => void;
 
-/** The state a worker's ship flow starts in (and returns to on `reset`, minus message/mode). */
+/** The state a worker's ship flow starts in (and returns to on `reset`, minus message/seededMessage/mode). */
 export const INITIAL_SHIP_SNAPSHOT: ShipSnapshot = {
   state: "idle",
   preflight: null,
   message: "",
+  seededMessage: "",
   mode: "all",
   progress: [],
   error: null,
@@ -141,6 +146,23 @@ export const INITIAL_SHIP_SNAPSHOT: ShipSnapshot = {
   aiProseState: "idle",
   aiProseError: null,
 };
+
+/**
+ * The commit message for a newly fetched preflight: regenerated for the
+ * snapshot's mode while the user has not edited it, or left it blank. An
+ * edit always stays. So does an unedited message once nothing is left to
+ * commit (a commit landed and its push failed): the compare page's title
+ * comes from it on the retry.
+ */
+function reseed(
+  { message, seededMessage, mode }: ShipSnapshot,
+  preflight: ShipPreflight,
+): Pick<ShipSnapshot, "message" | "seededMessage"> {
+  const keep = message !== seededMessage || shippableCandidatePaths(preflight, mode).length === 0;
+  if (message.trim() !== "" && keep) return { message, seededMessage };
+  const generated = generateCommitMessage(preflight, mode);
+  return { message: generated, seededMessage: generated };
+}
 
 /**
  * The ship state machine: idle → preflighting → previewing → running →
@@ -157,11 +179,7 @@ export function shipReducer(snapshot: ShipSnapshot, action: ShipAction): ShipSna
         ...snapshot,
         state: "previewing",
         preflight: action.preflight,
-        // Seed the deterministic message once; never overwrite an edit.
-        message:
-          snapshot.message.trim() !== ""
-            ? snapshot.message
-            : generateCommitMessage(action.preflight),
+        ...reseed(snapshot, action.preflight),
       };
     case "preflightFailed":
       return { ...snapshot, state: "failed", error: action.error };
@@ -170,7 +188,7 @@ export function shipReducer(snapshot: ShipSnapshot, action: ShipAction): ShipSna
       // stale — out-of-order responses must never show the other mode's
       // files (B3).
       return action.mode === snapshot.mode
-        ? { ...snapshot, preflight: action.preflight }
+        ? { ...snapshot, preflight: action.preflight, ...reseed(snapshot, action.preflight) }
         : snapshot;
     case "modeChanged":
       return { ...snapshot, mode: action.mode };
@@ -190,6 +208,10 @@ export function shipReducer(snapshot: ShipSnapshot, action: ShipAction): ShipSna
       // The previous prose (or `null`) stays: a failed regenerate never
       // wipes what the user already has.
       return { ...snapshot, aiProseState: "failed", aiProseError: action.reason };
+    case "proseCancelled":
+      // The previous prose stays. "idle", not "ready", so the preview's
+      // status region announces no summary for a run that produced none.
+      return { ...snapshot, aiProseState: "idle", aiProseError: null };
     case "proseEdited":
       return { ...snapshot, aiProse: action.prose };
     case "actionStarted":
@@ -205,6 +227,7 @@ export function shipReducer(snapshot: ShipSnapshot, action: ShipAction): ShipSna
       return {
         ...INITIAL_SHIP_SNAPSHOT,
         message: snapshot.message,
+        seededMessage: snapshot.seededMessage,
         mode: snapshot.mode,
       };
   }
@@ -216,16 +239,16 @@ export interface UseShipReturn extends ShipSnapshot {
   /** Changes the staging mode and, when a preview is already showing, refetches preflight for the new mode (B3: the skipped/diffStat preview must be accurate per mode). */
   readonly setMode: (mode: StagingMode) => void;
   readonly setAiProse: (prose: string) => void;
-  /** Runs preflight and (on success) seeds `message` with the deterministic template, moving to `"previewing"`, then loads the causal record. */
+  /** Runs preflight and (on success) seeds `message` with the deterministic template (or regenerates one the user has not edited), moving to `"previewing"`, then loads the causal record. */
   readonly runPreflight: () => Promise<void>;
   /** Refetches the causal record after a failed load. */
   readonly retryContext: () => Promise<void>;
-  /** Calls `generateCausalProse` against the current `context`/`preflight`, using the app's selected chat model. A no-op while either isn't loaded; the stream is aborted if the flow unmounts first. */
+  /** Calls `generateCausalProse` against the current `context`/`preflight`, using the app's selected chat model. A no-op while either isn't loaded; the stream is cancelled if the flow unmounts, or its tab or page is hidden, first. */
   readonly regenerateProse: () => Promise<void>;
   readonly commitOnly: () => Promise<void>;
   readonly commitAndPush: () => Promise<void>;
   readonly commitPushAndOpenCompare: () => Promise<void>;
-  /** Returns to `"idle"` and clears all transient state — keeps `message`/`mode`. */
+  /** Returns to `"idle"` and clears all transient state — keeps `message`/`mode`, and whether the message was edited. */
   readonly reset: () => void;
   /** `composeShipBody(context, preflight.diffStat, aiProse)` — `null` until both `context` and `preflight` are loaded. This is what `commitPushAndOpenCompare` sends as the compare URL's `body`. */
   readonly composedBody: string | null;
@@ -242,10 +265,13 @@ export function useShip(workerId: string): UseShipReturn {
   const selectedModel = useAtomValue(selectedModelAtom);
   const { state, preflight, message, mode, context, aiProse } = snapshot;
 
-  // One abort signal per mounted flow: a worker switch remounts the flow,
+  // One abort signal per visible flow. A worker switch remounts the flow,
   // and a prose stream still running for the old worker could only land
-  // in a discarded reducer while it keeps spending tokens. Created in the
-  // effect (not at render) so a Strict Mode re-mount gets a live signal.
+  // in a discarded reducer while it keeps spending tokens. Hiding the Ship
+  // tab or its page aborts too: `<Activity>` unmounts effects and keeps
+  // state, so `generateProse` reports that as a cancel, not a failure.
+  // Created in the effect (not at render) so a shown-again flow and a
+  // Strict Mode re-mount each get a live signal.
   const flowSignal = useRef<AbortSignal | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -344,8 +370,7 @@ const latestRefresh = new Map<string, symbol>();
  * flow shows "Awaiting Confirmation" and keeps waiting up to
  * `rpcDeadlineMs` of the final command (`reconcileUnconfirmed`). The
  * reconcile path also uses it as the grace for a receipt after a lost
- * call's terminal `ship_progress` row. Always passed explicitly rather
- * than relying on a default.
+ * call's terminal `ship_progress` row.
  */
 const SHIP_SETTLED_TIMEOUT_MS = 30_000;
 
@@ -459,7 +484,8 @@ async function fetchContext(
  * `aiProse` as it was — the body
  * then falls back to the deterministic Causal Record alone, never a
  * synthesized placeholder. `signal` aborts the stream when the flow
- * unmounts (see `useShip`).
+ * unmounts or is hidden (see `useShip`); that is a cancel, which returns
+ * `aiProseState` to `"idle"` with no error.
  */
 async function generateProse(
   input: Parameters<typeof generateCausalProse>[0],
@@ -471,6 +497,10 @@ async function generateProse(
   try {
     dispatch({ type: "proseReady", prose: await generateCausalProse(input, model, signal) });
   } catch (err) {
+    if (signal?.aborted) {
+      dispatch({ type: "proseCancelled" });
+      return;
+    }
     dispatch({ type: "proseFailed", reason: errorMessage(err) });
   }
 }

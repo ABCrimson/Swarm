@@ -1,17 +1,19 @@
 import { useAtom, useAtomValue } from "jotai";
+import { alertThresholdsAtom } from "#lib/alerts";
 import { pluralizeWorkers } from "#lib/format";
+import { type Severity, severityFor } from "#lib/severity";
 import { useAiStore } from "#store/ai";
 import { useSystemStore } from "#store/system";
 import { gpuFrameTimeAtom, themeAtom } from "#store/ui";
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
-/** Health label and dot color for a CPU load percentage. */
-function health(cpuPercent: number): { readonly label: string; readonly dot: string } {
-  if (cpuPercent > 80) return { label: "High Load", dot: "bg-rose" };
-  if (cpuPercent > 50) return { label: "Moderate", dot: "bg-amber" };
-  return { label: "Nominal", dot: "bg-lime" };
-}
+/** Health label and dot color per CPU severity. */
+const HEALTH: Readonly<Record<Severity, { readonly label: string; readonly dot: string }>> = {
+  good: { label: "Nominal", dot: "bg-lime" },
+  warning: { label: "Moderate", dot: "bg-amber" },
+  critical: { label: "High Load", dot: "bg-rose" },
+};
 
 /**
  * Status bar, the last row of the main column: system health, worker
@@ -30,7 +32,14 @@ export function StatusBar(): React.ReactElement {
   // Shared with Settings' "GPU Frame Time Overlay" toggle: one persisted setting.
   const [theme, setTheme] = useAtom(themeAtom);
   const showGpu = theme.gpuOverlay;
-  const { label, dot } = health(cpuPercent);
+  const thresholds = useAtomValue(alertThresholdsAtom);
+  const { label, dot } =
+    HEALTH[
+      severityFor(cpuPercent, {
+        warning: thresholds.cpuWarning,
+        critical: thresholds.cpuCritical,
+      })
+    ];
 
   return (
     <footer className="glass-panel flex h-7 shrink-0 items-center justify-between border-border border-t px-4 text-fg-muted text-xs">

@@ -5,7 +5,7 @@
 
 import { CartesianGrid, Legend, Line, LineChart, Tooltip, XAxis, YAxis } from "recharts";
 import { ChartPanel } from "#components/metrics/ChartPanel";
-import { formatTime, METRIC_COLOR } from "#lib/chart-theme";
+import { formatPercent, formatTime, METRIC_COLOR } from "#lib/chart-theme";
 import { lastN } from "#lib/chart-window";
 import { memPercent } from "#lib/memory";
 import { useSystemStore } from "#store/system";
@@ -65,6 +65,7 @@ export function MetricsChart(): React.ReactElement {
           type="monotone"
           dataKey="cpu"
           name="CPU %"
+          formatter={(value) => formatPercent(Number(value))}
           stroke={METRIC_COLOR.cpu}
           strokeWidth={2}
           dot={false}
@@ -75,6 +76,7 @@ export function MetricsChart(): React.ReactElement {
           type="monotone"
           dataKey="memoryPercent"
           name="Memory %"
+          formatter={(value) => formatPercent(Number(value))}
           stroke={METRIC_COLOR.memory}
           strokeWidth={2}
           dot={false}

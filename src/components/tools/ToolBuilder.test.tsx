@@ -58,6 +58,24 @@ describe("ToolBuilder", () => {
     expect(screen.getByRole("button", { name: "Save Tool" })).toBeDisabled();
   });
 
+  it("hands focus on as parameters are removed with the keyboard", async () => {
+    const { user } = renderBuilder();
+    const add = screen.getByRole("button", { name: "+ Add Parameter" });
+    for (const [index, name] of ["a", "b", "c"].entries()) {
+      await user.click(add);
+      await user.type(screen.getByLabelText(`Parameter ${index + 1} Name`), name);
+    }
+
+    screen.getByRole("button", { name: "Remove b" }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Remove c" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Remove a" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(add).toHaveFocus();
+    expect(screen.queryByRole("button", { name: /^Remove/ })).not.toBeInTheDocument();
+  });
+
   it("previews exactly the tool JSON that is sent, including an empty description", async () => {
     const { user } = renderBuilder();
     await user.type(screen.getByLabelText("Tool Name"), "lookup_docs");

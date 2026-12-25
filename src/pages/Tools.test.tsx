@@ -82,6 +82,33 @@ describe("Tools page focus management", () => {
     expect(deleteTool).toHaveBeenCalledExactlyOnceWith("t1");
     await deleteTool.mock.results[0]?.value;
     expect(success).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Delete my_tool" })).toHaveFocus();
+  });
+
+  it("hands focus to the next tool, then the previous one, then New Tool as tools are deleted", async () => {
+    useCustomToolsStore.setState({
+      customTools: ["a", "b", "c"].map((name) => ({
+        id: name,
+        name,
+        description: "",
+        params: [],
+        script: "",
+      })),
+    });
+    const user = userEvent.setup();
+    render(<Tools />);
+
+    for (const [name, next] of [
+      ["b", "Edit c"],
+      ["c", "Edit a"],
+      ["a", "New Tool"],
+    ] as const) {
+      screen.getByRole("button", { name: `Delete ${name}` }).focus();
+      await user.keyboard("{Enter}");
+      await act(() => customToolsReady());
+      expect(screen.queryByRole("button", { name: `Delete ${name}` })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: next })).toHaveFocus();
+    }
   });
 
   it("returns focus to the edited tool's Edit button on Cancel", async () => {

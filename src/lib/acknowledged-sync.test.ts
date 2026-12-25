@@ -15,7 +15,7 @@ vi.mock("sonner", () => ({
 /** Replies the tests resolve with; `undefined` is a reply with no value at all. */
 type R = number | null | undefined;
 
-/** A sync over a controllable call; `feedback` re-applies every shown value, as the bridge's effect does. */
+/** A sync over a controllable call; `feedback` re-applies every shown value, as settings-sync's store subscription does. */
 function harness(initial = 64, feedback = false) {
   let status: CapSync = { status: "idle" };
   let shown = initial;
@@ -31,7 +31,7 @@ function harness(initial = 64, feedback = false) {
     call,
     show: (v) => {
       shown = v;
-      if (feedback) sync.apply(v); // simulates useSettingsBridge's effect re-running on the shown value
+      if (feedback) sync.apply(v); // as settings-sync's store subscription re-applies the shown value
     },
     getStatus: () => status,
     setStatus: (s) => {

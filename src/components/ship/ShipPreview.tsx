@@ -77,22 +77,41 @@ interface FileRow {
   readonly reason: string | null;
 }
 
-/** Deduplicated union of `staged`/`unstaged`/`untracked` paths, annotated with each file's skip reason (if any). */
-function buildFileRows(preflight: ShipPreflight): FileRow[] {
+/**
+ * The deduplicated changed paths `mode` considers, annotated with each
+ * file's skip reason (if any): the index alone in `"staged"` mode, where the
+ * diff stat counts nothing else and preflight checks no other path against
+ * the deny list, so an untracked credential would be listed without its
+ * reason.
+ */
+function buildFileRows(preflight: ShipPreflight, mode: StagingMode): FileRow[] {
   const skipped = new Map(preflight.skipped.map((s) => [s.path, s.reason]));
-  const paths = new Set([...preflight.staged, ...preflight.unstaged, ...preflight.untracked]);
+  const paths = new Set(
+    mode === "staged"
+      ? preflight.staged
+      : [...preflight.staged, ...preflight.unstaged, ...preflight.untracked],
+  );
   return [...paths].map((path) => ({ path, reason: skipped.get(path) ?? null }));
 }
 
 /**
- * The literal argv sequence one *specific* action will run — never a
+ * The git steps one *specific* action runs, in order, without the options
+ * that only harden them (the paths go to `git add` on stdin; the push names
+ * the commit id, so the upstream is set by a separate command) — never a
  * blanket plan shared across all three buttons, so "Commit Only" never
  * shows a `git push` line it isn't about to execute.
  */
 function commandPlanFor(mode: StagingMode, includePush: boolean, includeCompare: boolean): string {
   const steps =
-    mode === "all" ? ["git add -- <files>", "git commit"] : ["git commit (Already-Staged Index)"];
-  if (includePush) steps.push("git push -u origin <branch>");
+    mode === "all"
+      ? ["git add (Every File Not Skipped)", "git commit"]
+      : ["git commit (Already-Staged Index)"];
+  if (includePush) {
+    steps.push(
+      "git push origin <commit>:refs/heads/<branch>",
+      "git branch --set-upstream-to=origin/<branch>",
+    );
+  }
   if (includeCompare) steps.push("Open Compare Page");
   return `Will Run: ${steps.join(", ")}`;
 }
@@ -246,7 +265,7 @@ function CausalRecordSection({
  * The confirm step of the ship flow: branch/base/remote summary,
  * ahead/behind, diff stat + per-file rows (including Skipped), the
  * editable commit message, and the three ship actions — each labeled
- * with its own literal command plan. Commit Only / Commit + Push are
+ * with its own abridged command plan. Commit Only / Commit + Push are
  * disabled until `preflight.canShip` and the message is non-empty; the
  * compare action additionally requires `preflight.hostSupportsCompare`
  * — a non-GitHub remote disables *only* that one action, since the
@@ -276,7 +295,7 @@ export function ShipPreview({
   // The summary streams from the webview straight to Anthropic.
   const canGenerateProse = hasCapability("localAiChat");
   const stagingId = useId();
-  const fileRows = buildFileRows(preflight);
+  const fileRows = buildFileRows(preflight, mode);
   const disabled = !preflight.canShip || message.trim() === "";
   const compareDisabled = disabled || !preflight.hostSupportsCompare;
 
@@ -362,7 +381,8 @@ export function ShipPreview({
         )}
       </div>
 
-      {preflight.staged.length > 0 && (
+      {/* Also while Already Staged is selected with an empty index (Ship Again keeps the mode), so All Changes can be picked again. */}
+      {(preflight.staged.length > 0 || mode === "staged") && (
         <div className={SECTION_CLASS}>
           <fieldset className="m-0 min-w-0 border-0 p-0">
             <legend className={`${LABEL_CLASS} mb-1.5 p-0`}>Staging Mode</legend>

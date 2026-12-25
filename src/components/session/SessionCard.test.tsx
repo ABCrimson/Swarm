@@ -23,6 +23,7 @@ function renderCard(overrides: Partial<React.ComponentProps<typeof SessionCard>>
   const props: React.ComponentProps<typeof SessionCard> = {
     session: createSession(),
     isActive: false,
+    now: Date.parse("2026-01-15T10:30:00.000Z"),
     onActivate: vi.fn(),
     onExport: vi.fn(),
     onCreateTemplate: vi.fn(),

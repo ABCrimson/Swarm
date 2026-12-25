@@ -1,7 +1,9 @@
 /*
- * Component classes for the shared primitives (Button, Input, Pill) and
- * the command palette's third-party markup. Everything else is styled
- * with Tailwind utilities in the component itself.
+ * Component classes for the shared primitives (Button, Input, Pill), the
+ * approval arguments' fade and the command palette's third-party markup.
+ * The logs and the graph have their own sheets (logs.css, graph.css), and
+ * tokens.css holds the base rules and the glass-panel utility; other
+ * components are styled with Tailwind utilities in the component itself.
  *
  * Focus is always an `outline` ring (inherited from the base
  * `:focus-visible` rule in tokens.css, or recolored here), never a

@@ -6,7 +6,7 @@ import { reducedMotionAtom, themeAtom } from "#store/ui";
 
 /** Delay before re-initializing after the device is lost. */
 export const RECOVERY_DELAY_MS = 1000;
-/** Device losses in a row after which the hook stops re-initializing. */
+/** Re-initializations in a row after device losses; the next loss gives up. */
 export const MAX_RECOVERIES = 3;
 /**
  * Most pixels the canvas backing store holds (1080p). A larger display is
