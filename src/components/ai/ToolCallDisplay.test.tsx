@@ -201,6 +201,27 @@ describe("ToolCallDisplay", () => {
 }`);
     });
 
+    it("expands and collapses a long result from the keyboard, focus staying on the button", async () => {
+      const user = userEvent.setup();
+      const long = "a".repeat(600);
+      const { container } = render(
+        <ToolCallDisplay name="read_file" input={{}} result={long} status="complete" />,
+      );
+      await user.click(screen.getByLabelText("Tool Call: read_file, Complete"));
+      const button = screen.getByRole("button", { name: "Show Full Result" });
+
+      button.focus();
+      await user.keyboard("{Enter}");
+      expect(blocks(container)[1]?.textContent).toBe(long);
+      expect(button).toHaveFocus();
+      expect(button).toHaveTextContent("Show Less");
+
+      await user.keyboard("{Enter}");
+      expect(blocks(container)[1]?.textContent).toBe(`${"a".repeat(200)}…`);
+      expect(button).toHaveFocus();
+      expect(button).toHaveTextContent("Show Full Result");
+    });
+
     it("escapes a collapsed result's preview and keeps an emoji that fits whole", () => {
       const long = `\u202E${"a".repeat(198)}\u{1F600}${"b".repeat(400)}`;
       const { container } = render(

@@ -811,6 +811,17 @@ describe("AgentChat", () => {
     expect(screen.queryByRole("button", { name: "Cancel Turn" })).not.toBeInTheDocument();
   });
 
+  it("hands focus from Cancel Turn to the message box when the turn settles", async () => {
+    render(<Harness />);
+    await submit("first");
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "working" });
+    screen.getByRole("button", { name: "Cancel Turn" }).focus();
+
+    fire("agent_turn_settled", { turnId: "t1", status: "ok", durationMs: 1 });
+
+    expect(screen.getByRole("textbox", { name: /^Message / })).toHaveFocus();
+  });
+
   it("marks the bubble of the turn that failed — the first of two queued — never the last", async () => {
     render(<Harness />);
     await submit("first");

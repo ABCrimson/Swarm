@@ -301,17 +301,19 @@ describe("AIChat", () => {
     expect(await screen.findByText("draft")).toBeInTheDocument();
   });
 
-  it("New Chat forgets the conversation", async () => {
+  it("New Chat forgets the conversation and leaves keyboard focus on the message box", async () => {
     const release = scriptReply("Answer");
     render(<AIChat workerId={W} />);
     await send("hi");
     await act(async () => release());
     await vi.waitFor(() => expect(isChatTurnRunning(W)).toBe(false));
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "New Chat" }));
+    screen.getByRole("button", { name: "New Chat" }).focus();
+    await userEvent.setup().keyboard("{Enter}");
 
     expect(screen.queryByText("Answer")).not.toBeInTheDocument();
     expect(screen.getByText("Send A Message To Start Chatting")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: /^Message Claude/ })).toHaveFocus();
   });
 
   it("returns focus to the message box after the last tool approval is answered from the keyboard", async () => {

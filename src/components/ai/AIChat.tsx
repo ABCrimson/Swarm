@@ -263,7 +263,14 @@ export function AIChat({ workerId }: AIChatProps): React.ReactElement {
           onDraftEmptyChange={setDraftEmpty}
         />
         {!busy && thread.messages.length > 0 && (
-          <Button variant="ghost" onClick={() => clearChat(workerId)}>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              clearChat(workerId);
+              // The button unmounts with the messages; keep focus in the chat.
+              inputRef.current?.focus();
+            }}
+          >
             New Chat
           </Button>
         )}

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
 import { CodeText } from "#components/ui/CodeText";
@@ -413,6 +413,41 @@ function TranscriptRow({
   }
 }
 
+/**
+ * Cancel for the running turn, mounted while one runs. The turn's settle
+ * unmounts it at any moment, which would drop its keyboard focus to <body>:
+ * a layout effect's cleanup runs before the button leaves the document, while
+ * it still has the focus to hand to the message box.
+ */
+function CancelTurnButton({
+  inputRef,
+  loading,
+  onCancel,
+}: {
+  readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  readonly loading: boolean;
+  readonly onCancel: () => void;
+}): React.ReactElement {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const el = button.current;
+    return () => {
+      if (el !== null && document.activeElement === el) inputRef.current?.focus();
+    };
+  }, [inputRef]);
+  return (
+    <Button
+      ref={button}
+      variant="danger"
+      loading={loading}
+      onClick={onCancel}
+      aria-label="Cancel Turn"
+    >
+      Cancel
+    </Button>
+  );
+}
+
 // ── Component ────────────────────────────────────────
 
 /**
@@ -521,14 +556,11 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
           onDraftEmptyChange={setDraftEmpty}
         />
         {busy && (
-          <Button
-            variant="danger"
+          <CancelTurnButton
+            inputRef={inputRef}
             loading={transcript.cancelRequestedFor !== null}
-            onClick={cancel}
-            aria-label="Cancel Turn"
-          >
-            Cancel
-          </Button>
+            onCancel={cancel}
+          />
         )}
         <Button type="submit" variant="primary" disabled={draftEmpty}>
           {busy ? (canInterrupt ? "Interrupt" : "Queue Next Turn") : "Send"}
