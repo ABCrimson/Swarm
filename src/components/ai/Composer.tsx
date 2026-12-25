@@ -5,10 +5,13 @@
  * rows, and WebKit, which sizes the box without it, cut its second line
  * through the glyphs under a scrollbar. Chromium draws the ellipsis only when
  * the textarea's own `text-overflow` is set as well as the placeholder's; a
- * draft wraps, so it is never cut by it.
+ * draft wraps, so it is never cut by it. `leading-5` keeps every line whole
+ * pixels tall: WebKit unpins a `column-reverse` transcript from its newest row
+ * when the scroller above the form has a fractional height of half a pixel or
+ * more.
  */
 const TEXTAREA =
-  "swarm-input h-auto max-h-40 min-h-10.5 flex-1 resize-none px-3.5 py-2.5 text-(length:--text-md) leading-normal [field-sizing:content] text-ellipsis placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap";
+  "swarm-input h-auto max-h-40 min-h-10.5 flex-1 resize-none px-3.5 py-2.5 text-(length:--text-md) leading-5 [field-sizing:content] text-ellipsis placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap";
 
 interface ComposerProps {
   readonly ref?: React.Ref<HTMLTextAreaElement>;

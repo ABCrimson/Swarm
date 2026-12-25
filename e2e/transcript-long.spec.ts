@@ -116,6 +116,32 @@ test.describe("Long transcripts", () => {
     await expect.poll(() => isRendered(first)).toBe(true);
   });
 
+  test("AgentChat stays pinned while a three-line draft is in the message box", async ({
+    page,
+  }) => {
+    await installTauriIpc(page);
+    const app = new SwarmApp(page);
+    await app.open();
+    const events = new EventLog();
+    await emitEvents(page, events.agentWorker());
+    const log = await openWorkerChat(app, AGENT_WORKER_NAME);
+    // The box grows with its draft and takes its height from the scroller.
+    await page.getByRole("textbox", { name: "Message Claude Code" }).fill("one\ntwo\nthree");
+
+    for (let start = 1; start <= ROWS; start += BATCH) {
+      await emitEvents(
+        page,
+        Array.from({ length: BATCH }, (_, i) =>
+          events.text(AGENT_WORKER, "turn-long", start + i, `Row ${start + i} of ${ROWS}.`),
+        ),
+      );
+      await expect(
+        log.getByText(`Row ${start + BATCH - 1} of ${ROWS}.`, { exact: true }),
+      ).toBeAttached();
+      await expectPinnedToEnd(log);
+    }
+  });
+
   test("a pending approval scrolled out of view by 200 rows is reachable from the keyboard and answerable", async ({
     page,
   }) => {
