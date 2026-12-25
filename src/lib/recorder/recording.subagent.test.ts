@@ -188,6 +188,12 @@ describe("a question of the worker's own thread", () => {
     const own = foldLog(log(ask(OWN, TURN, "cmd-1"), call("cmd-2"), settled()));
     expect(own.requests.get(1)).toMatchObject({ turn: TURN, subagent: null, outcome: "abandoned" });
     expect(own.moments[0]).toMatchObject({ kind: "asked", turn: TURN });
+    const after = foldLog(log(call("cmd-1"), ask(OWN, TURN, "cmd-1"), settled()));
+    expect(after.requests.get(2)).toMatchObject({
+      subagent: null,
+      call: "cmd-1",
+      outcome: "abandoned",
+    });
     const child = foldLog(log(ask(CHILD, CHILD_TURN), call(), settled()));
     expect(child.requests.get(1)).toMatchObject({ subagent: CHILD, outcome: "unanswered" });
     expect([...child.turns.keys()]).toEqual([TURN]);

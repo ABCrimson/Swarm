@@ -45,6 +45,7 @@ export function Brief({
   return (
     <section className="rec-brief" aria-label="What Needs You">
       <Headline deck={deck} onOpenWorker={onOpenWorker} />
+      <InChat deck={deck} onOpenWorker={onOpenWorker} />
       {needs.others.length > 0 && (
         <ul className="rec-needs">
           {others.map((need) => (
@@ -79,14 +80,17 @@ function Headline({
 }: {
   readonly deck: Deck;
   readonly onOpenWorker: (id: string) => void;
-}): React.ReactElement {
+}): React.ReactElement | null {
   const recording = useDeck(deck, (state) => state.recording);
   const needs = useDeck(deck, (state) => state.needs);
   const { now } = useDeck(deck, (state) => state.present);
   const live = useDeck(deck, (state) => state.live);
+  const inChat = useDeck(deck, (state) => state.asking.length > 0);
   const { waiting, unread } = needs;
   const [oldest] = waiting;
   if (oldest === undefined) {
+    // Who asks in a chat is named instead.
+    if (inChat) return null;
     return <p className="rec-calm">{calmWords(recording, needs)}</p>;
   }
   const { request } = oldest;
@@ -123,6 +127,37 @@ function Headline({
   );
 }
 
+/** Who asks in a chat for what the log does not count as waiting: a webview chat's approvals are never in it. */
+function InChat({
+  deck,
+  onOpenWorker,
+}: {
+  readonly deck: Deck;
+  readonly onOpenWorker: (id: string) => void;
+}): React.ReactElement | null {
+  const recording = useDeck(deck, (state) => state.recording);
+  const asking = useDeck(deck, (state) => state.asking);
+  const [first] = asking;
+  if (first === undefined) return null;
+  const name = workerName(recording, first);
+  const many = asking.length > 1;
+  const partly = recording.earlier || recording.tears.length > 0;
+  return (
+    <div className="rec-headline">
+      <h2>
+        <span className="rec-hatch" aria-hidden="true" />
+        {many ? `${asking.length} Workers Ask You In Their Chats` : `${name} Asks You In Its Chat`}
+      </h2>
+      <p>
+        The {partly && "Loaded "}Log Holds No Open Request Of {many ? "Theirs" : "Its Own"}
+      </p>
+      <div>
+        <OpenWorker name={name} onOpen={() => onOpenWorker(first)} />
+      </div>
+    </div>
+  );
+}
+
 function NeedButton({
   deck,
   need,
@@ -142,12 +177,11 @@ function NeedButton({
 }
 
 /** "Last Night" where that is what it was, else since when. */
-function sinceWords(from: number, to: number): string {
+function sinceWords(from: number, to: number, now: number): string {
   const evening = new Date(from).getHours() >= 17;
   const morning = new Date(to).getHours() < 12;
-  return evening && morning && day(from) !== day(to) && to - from < DAY_MS
-    ? "Last Night"
-    : `Since ${day(from)}, ${clock(from)}`;
+  const night = evening && morning && day(from) !== day(to) && to - from < DAY_MS;
+  return night && day(to) === day(now) ? "Last Night" : `Since ${day(from)}, ${clock(from)}`;
 }
 
 /** What to say of an absence in which nothing loaded happened; false when something did. */
@@ -167,6 +201,7 @@ function Digest({
   readonly absence: Absence | null;
 }): React.ReactElement {
   const recording = useDeck(deck, (state) => state.recording);
+  const { now } = useDeck(deck, (state) => state.present);
   const { earlier: partial } = recording;
   const loaded = recording.log.from;
   const nothing = absence !== null && nothingIn(recording, absence);
@@ -205,7 +240,7 @@ function Digest({
         ? `You Were Away ${elapsed(away.back - away.left)}. `
         : begun
           ? `Since ${day(loaded)}, ${clock(loaded)}, Where The Loaded History Begins. `
-          : `${sinceWords(from, recording.to)}. `}
+          : `${sinceWords(from, recording.to, now)}. `}
       {cut &&
         `Of That Only What Came After ${day(loaded)}, ${clock(loaded)} Is Loaded${sum.torn ? ". " : ": "}`}
       {sum.torn && "Part Of It Could Not Be Read: "}

@@ -31,6 +31,8 @@ const WIDE_FROM = 880;
 /** Until the strip is measured, and at the least; the stylesheet says the same of its box. */
 const STAGE_MIN = 280;
 
+const NOBODY: readonly string[] = [];
+
 interface RecorderProps {
   /** The workers to show; without it all of them. */
   readonly workers?: ReadonlySet<string>;
@@ -38,6 +40,8 @@ interface RecorderProps {
   readonly names?: ReadonlyMap<string, string>;
   /** Which workers exist now; null while that is not known. */
   readonly live: LiveWorkers;
+  /** The workers whose chat asks for an approval: the log does not hold every such question. */
+  readonly asking?: readonly string[];
   /** The log to read; without it the app's. */
   readonly source?: LogSource;
   readonly title?: string;
@@ -55,6 +59,7 @@ export function Recorder({
   workers,
   names,
   live,
+  asking = NOBODY,
   source = appLog,
   title = "Recorder",
   onOpenWorker,
@@ -107,6 +112,7 @@ export function Recorder({
       title={title}
       recording={recording}
       live={present}
+      asking={workers === undefined ? asking : asking.filter((id) => workers.has(id))}
       absence={absence}
       feed={state}
       source={source}
@@ -122,6 +128,7 @@ interface RecordedProps {
   readonly title: string;
   readonly recording: Recording;
   readonly live: LiveWorkers;
+  readonly asking: readonly string[];
   readonly absence: Absence | null;
   readonly feed: FeedState;
   readonly source: LogSource;
@@ -142,6 +149,7 @@ function Recorded({
   title,
   recording,
   live,
+  asking,
   absence,
   feed,
   source,
@@ -152,7 +160,7 @@ function Recorded({
 }: RecordedProps): React.ReactElement {
   const now = usePresent(recording.now);
   const left = absence?.left ?? null;
-  const input: DeckInput = { recording, now, live, left };
+  const input: DeckInput = { recording, now, live, asking, left };
   const [deck] = useState(() => new Deck(input, { from: opensAt(recording, left) }));
   const [listed, setListed] = useState<Listed | null>(null);
   const rootRef = useRef<HTMLElement>(null);
@@ -168,8 +176,8 @@ function Recorded({
   const wide = root.width === 0 || root.width >= WIDE_FROM;
 
   useLayoutEffect(() => {
-    deck.load({ recording, now, live, left });
-  }, [deck, recording, now, live, left]);
+    deck.load({ recording, now, live, asking, left });
+  }, [deck, recording, now, live, asking, left]);
   useLayoutEffect(() => deck.resize(strip.width), [deck, strip.width]);
   useEffect(() => () => deck.rest(), [deck]);
 

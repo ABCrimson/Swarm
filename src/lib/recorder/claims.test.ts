@@ -34,6 +34,19 @@ const session: Row = [
   "agent_session_started",
   { provider: "claude_code", sessionKey: "s", capabilities: { nativeCost: true } },
 ];
+const codex: Row = [
+  "agent_session_started",
+  { provider: "codex", sessionKey: "own", capabilities: { nativeCost: false } },
+];
+const childAsk: Row = [
+  "agent_permission_request",
+  {
+    turnId: "child-turn",
+    requestId: "r",
+    tool: "commandExecution",
+    input: { threadId: "child", turnId: "child-turn", itemId: "i", command: "ls" },
+  },
+];
 const call: Row = ["agent_tool_call", { turnId: "t", toolUseId: "c", name: "Bash", input: {} }];
 const ask: Row = [
   "agent_permission_request",
@@ -99,6 +112,7 @@ const FROM = `${day(START)}, ${clock(START)}`;
 const NO_REQUEST = `No Request Since ${FROM} Is Waiting On You; Earlier Ones Are Not Loaded`;
 const NO_LOADED = "No Loaded Request Is Waiting On You; Part Of The Log Could Not Be Read";
 const NOTHING = "Nothing Is Waiting On You";
+const NOT_KNOWN = "Nothing Is Known To Be Waiting On You";
 
 describe("that nothing waits", () => {
   const whole = [spawned, session, call, settled()];
@@ -128,10 +142,99 @@ describe("that nothing waits", () => {
       NO_LOADED,
       "As Loaded: None Waiting, 0 Working",
     ],
+    [
+      "a worker at work whose start is not",
+      [call],
+      { before: true },
+      NO_REQUEST,
+      "As Loaded: None Waiting, 1 Working",
+    ],
+    [
+      "a gap a Codex worker went on after",
+      [spawned, codex, call, call],
+      { within: 3 },
+      NO_LOADED,
+      "As Loaded: None Waiting, 1 Working",
+    ],
+    [
+      "a gap a Codex worker's turn ended after",
+      [spawned, codex, call, settled()],
+      { within: 3 },
+      NO_LOADED,
+      "As Loaded: None Waiting, 0 Working",
+    ],
+    [
+      "a gap an agent of an unknown provider went on after",
+      [spawned, call],
+      { within: 1 },
+      NO_LOADED,
+      "As Loaded: None Waiting, 1 Working",
+    ],
+    [
+      "a gap a Claude Code worker went on after",
+      [spawned, session, call, call],
+      { within: 3 },
+      NO_LOADED,
+      "As Loaded: None Waiting, 1 Working",
+    ],
+    [
+      "a gap the agent's end was read after",
+      [spawned, codex, call, agent],
+      { within: 3 },
+      NOTHING,
+      "Nobody Waiting, 0 Working",
+    ],
+    [
+      "a gap before the worker began",
+      [["session_created", { workerId: B }], spawned, codex, call],
+      { within: 1 },
+      NOTHING,
+      "Nobody Waiting, 1 Working",
+    ],
+    [
+      "a sub-agent's question without an answer",
+      [spawned, codex, call, childAsk, settled()],
+      ALL,
+      NOT_KNOWN,
+      "None Known Waiting, 0 Working",
+    ],
+    [
+      "the same, in the worker's next turn",
+      [spawned, codex, call, childAsk, settled(), ["agent_tool_call", { turnId: "u" }]],
+      ALL,
+      NOT_KNOWN,
+      "None Known Waiting, 1 Working",
+    ],
+    [
+      "the same, with the agent gone",
+      [spawned, codex, call, childAsk, settled(), agent],
+      ALL,
+      NOTHING,
+      "Nobody Waiting, 0 Working",
+    ],
   ])("is said as far as it is known: %s", (_, rows, lack, brief, counts) => {
     const recording = read(rows, lack);
     expect(calm(recording)).toBe(brief);
     expect(counted(recording)).toBe(counts);
+  });
+
+  it("is said of a gap that a Claude Code request in it cannot have outlasted", () => {
+    const rows = [spawned, session, call, ...Array.from({ length: 12 }, () => call)];
+    const recording = read(rows, { within: 3 });
+    // Ten minutes after the gap its adapter has denied whatever was asked in it.
+    expect(counted(recording, START + 12 * MINUTE)).toBe("As Loaded: None Waiting, 1 Working");
+    expect(counted(recording, START + 13 * MINUTE)).toBe("Nobody Waiting, 1 Working");
+  });
+
+  it("is not kept open by a worker that is gone, whose sub-agent asked", () => {
+    const recording = read([spawned, codex, call, childAsk, settled()], ALL);
+    expect(calm(recording, new Set())).toBe(NOTHING);
+    // While it was there, nobody knew either.
+    expect(counted(recording, START + 4 * MINUTE - 1, new Set())).toBe(
+      "1 Waiting On You, 0 Working",
+    );
+    const later = read([spawned, codex, call, childAsk, settled(), typed], ALL);
+    expect(counted(later, START + 4.5 * MINUTE, new Set())).toBe("None Known Waiting, 0 Working");
   });
 
   it("is not said of a worker that no loaded event names", () => {

@@ -129,6 +129,8 @@ export interface Needs {
   readonly others: readonly Need[];
   /** Whether more requests may wait than the loaded log holds. */
   readonly unread: boolean;
+  /** Whether a sub-agent's request has no recorded answer, so that it may still wait. */
+  readonly unanswered: boolean;
 }
 
 /** The need a mark still stands for at the end of the log, or null. */
@@ -182,7 +184,7 @@ export function needs(
     since = newestStretch(recording),
   }: { at?: number; live?: LiveWorkers; since?: number } = {},
 ): Needs {
-  const { lanes, unread } = asOf(recording, { at }, live);
+  const { lanes, unread, unanswered } = asOf(recording, { at }, live);
   const waiting = lanes.flatMap((lane) =>
     lane.state === "waiting" && lane.explains !== null
       ? [{ request: lane.request, moment: lane.explains }]
@@ -197,8 +199,17 @@ export function needs(
     }
     return kind === null ? [] : [{ kind, moment, older: moment.at < since }];
   });
+  // A turn that its worker's request held has no mark of its silence: only `live`
+  // tells that the worker is gone, and the wait with it.
+  for (const { state, explains } of lanes) {
+    if (state !== "silent" || explains?.kind !== "silent") continue;
+    const { turn, at: heard } = explains;
+    if (others.some(({ moment }) => moment.kind === "silent" && moment.turn === turn)) continue;
+    others.push({ kind: "silent", moment: explains, older: heard < since });
+  }
   return {
     unread,
+    unanswered,
     waiting: waiting.sort((a, b) => a.request.seq - b.request.seq),
     others: others.sort(
       (a, b) =>

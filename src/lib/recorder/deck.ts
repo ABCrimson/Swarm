@@ -55,6 +55,8 @@ export interface DeckState {
   readonly needs: Needs;
   readonly present: Present;
   readonly live: LiveWorkers;
+  /** The workers that ask in their chat for what the log does not count as waiting. */
+  readonly asking: readonly string[];
   readonly scale: Scale;
   /** Pixels of the strip left of the window; negative where the strip starts inside it. */
   readonly offset: number;
@@ -85,6 +87,8 @@ export interface DeckInput {
   readonly recording: Recording;
   readonly now: number;
   readonly live: LiveWorkers;
+  /** The workers whose chat asks for an approval, whether or not the log holds the request. */
+  readonly asking?: readonly string[];
   /** When the person last left; null when that is not known. */
   readonly left: number | null;
 }
@@ -100,10 +104,30 @@ interface Opening {
 const calm = (): boolean =>
   globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
-function presentOf({ recording, live, now, left }: DeckInput) {
+function presentOf({ recording, live, now, left, asking = [] }: DeckInput) {
   const needed = needs(recording, { at: now, live, ...(left !== null && { since: left }) });
   const waiting = new Set(needed.waiting.map(({ request }) => request.seq));
-  return { needs: needed, present: { now, waiting } };
+  const counted = new Set(needed.waiting.map(({ request }) => request.worker));
+  return {
+    needs: needed,
+    present: { now, waiting },
+    asking: asking.filter((id) => !counted.has(id) && !ranOut(recording, id, now)),
+  };
+}
+
+/**
+ * Whether a worker's chat still shows a Claude Code request that nobody answered
+ * in time: its adapter has denied it, and the chat lets go of it with the turn.
+ */
+function ranOut(recording: Recording, worker: string, now: number): boolean {
+  const requests = recording.lanes.get(worker)?.requests ?? [];
+  return requests.some(
+    ({ seq, turn, outcome, expires }) =>
+      expires !== null &&
+      (outcome === "timedOut" || (outcome === "waiting" && expires <= now)) &&
+      recording.turns.get(turn ?? "")?.outcome === "open" &&
+      !tornAfter(recording, seq),
+  );
 }
 
 function tapeOf(recording: Recording, now: number, open: Tape["open"]): Tape {
@@ -706,13 +730,29 @@ export class Deck {
   }
 
   #sayHead(): void {
-    const { recording, live, head, atNow, scale } = this.#state;
-    this.#say(headWords(asOf(recording, pointOf(head), live), scale, atNow));
+    const { head, atNow, scale } = this.#state;
+    this.#say(headWords(swarmAt(this.#state, head), scale, atNow));
   }
 }
 
-export function pointOf({ at, seq }: Head): { readonly at: number } | { readonly seq: number } {
+function pointOf({ at, seq }: Head): { readonly at: number } | { readonly seq: number } {
   return seq === null ? { at } : { seq };
+}
+
+/** The swarm with the playhead at `head`: at the present, those who ask in a chat count as waiting too. */
+export function swarmAt(
+  {
+    recording,
+    live,
+    asking,
+    present,
+  }: Pick<DeckState, "recording" | "live" | "asking" | "present">,
+  head: Head,
+): SwarmAt {
+  const swarm = asOf(recording, pointOf(head), live);
+  return head.seq === null && head.at >= present.now
+    ? { ...swarm, waiting: swarm.waiting + asking.length }
+    : swarm;
 }
 
 /** What the grip shows, and the fold it says it is in. */
@@ -748,10 +788,15 @@ function headWords(swarm: SwarmAt, scale: Scale, atNow: boolean): string {
 
 /** Who waits and who works; only as far as is loaded where that leaves a worker's state open. */
 export function countWords(
-  { waiting, working, unread }: Pick<SwarmAt, "waiting" | "working" | "unread">,
+  {
+    waiting,
+    working,
+    unread,
+    unanswered,
+  }: Pick<SwarmAt, "waiting" | "working" | "unread" | "unanswered">,
   short = false,
 ): string {
-  const nobody = unread ? "None" : "Nobody";
+  const nobody = unread ? "None" : unanswered ? "None Known" : "Nobody";
   const words =
     waiting > 0
       ? `${waiting} Waiting${short ? "" : " On You"}, ${working} Working`

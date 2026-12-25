@@ -73,6 +73,41 @@ describe("needs", () => {
     expect(needs(recording, { at, live: new Set() }).waiting).toEqual([]);
   });
 
+  it("names a worker that went while its own request held its turn", () => {
+    const crashed = foldLog([
+      row(1, "worker_spawned", { name: "Probe" }),
+      row(2, "agent_session_started", { provider: "codex", sessionKey: "s", capabilities: {} }),
+      row(3, "agent_tool_call", { turnId: "t", toolUseId: "c", name: "commandExecution" }),
+      row(4, "agent_permission_request", {
+        turnId: "t",
+        requestId: "r",
+        tool: "commandExecution",
+        input: { threadId: "s", turnId: "t", itemId: "c", command: "pnpm migrate" },
+      }),
+    ]);
+    const at = crashed.to + 8 * 3_600_000;
+    const gone = needs(crashed, { at, live: new Set() });
+    expect(gone.waiting).toEqual([]);
+    expect(gone.others.map((need) => needLine(crashed, need, crashed.to))).toEqual([
+      "Probe Went Silent Mid-Turn",
+    ]);
+    expect(gone.others).toMatchObject([{ kind: "silent", older: false, moment: { turn: "t" } }]);
+    expect(needs(crashed, { at, live: new Set(), since: at }).others[0]?.older).toBe(true);
+    const listed = needs(crashed, { at, live: new Set([A]) });
+    expect(listed.waiting).toHaveLength(1);
+    expect(listed.others).toEqual([]);
+  });
+
+  it("names a silent turn once, whether or not its worker is known to be gone", () => {
+    const at = recording.to + 60 * 60_000;
+    const later = foldLog(night.events, at);
+    const silent = (live: Set<string> | null) =>
+      needs(later, { at, live }).others.filter(({ kind }) => kind === "silent");
+    const turns = silent(new Set()).flatMap(({ moment }) => ("turn" in moment ? moment.turn : []));
+    expect(turns).toHaveLength(new Set(turns).size);
+    expect(turns.length).toBe(silent(null).length + 1);
+  });
+
   const A = "00000000-0000-4000-8000-00000000000a";
   const row = (seq: number, type: string, more: object): DomainEvent => ({
     seq,

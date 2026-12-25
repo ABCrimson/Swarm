@@ -30,6 +30,7 @@ export function Recorder(): React.ReactElement {
           }),
         )
       }
+      asking={waiting}
       onOpenWorker={(id) => {
         select(id);
         setDetailOpen(true);

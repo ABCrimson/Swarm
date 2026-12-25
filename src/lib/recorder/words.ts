@@ -290,7 +290,7 @@ export function costOf({
 }
 
 /** What the brief says when no loaded request waits: as much as what is loaded can tell. */
-export function calmWords(recording: Recording, { others, unread }: Needs): string {
+export function calmWords(recording: Recording, { unread, unanswered }: Needs): string {
   if (unread && recording.tears.length > 0) {
     return "No Loaded Request Is Waiting On You; Part Of The Log Could Not Be Read";
   }
@@ -298,9 +298,7 @@ export function calmWords(recording: Recording, { others, unread }: Needs): stri
     const { from } = recording.log;
     return `No Request Since ${day(from)}, ${clock(from)} Is Waiting On You; Earlier Ones Are Not Loaded`;
   }
-  return others.some(({ kind }) => kind === "unanswered")
-    ? "Nothing Is Known To Be Waiting On You"
-    : "Nothing Is Waiting On You";
+  return unanswered ? "Nothing Is Known To Be Waiting On You" : "Nothing Is Waiting On You";
 }
 
 /** A need besides a waiting request, worker first; one from before the time the brief is about, or from over a day ago, says its day. */

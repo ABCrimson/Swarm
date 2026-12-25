@@ -72,6 +72,9 @@ export function readInk(host: Element): Ink {
   const probe = document.createElement("i");
   // Forced colours have replaced the tokens themselves by system colours already.
   probe.style.setProperty("forced-color-adjust", "none");
+  // Under reduced motion every element has a transition of 0.01 ms, and a colour
+  // read as one starts is the colour before it.
+  probe.style.transitionProperty = "none";
   host.append(probe);
   const resolve = (value: string): string => {
     probe.style.color = value;

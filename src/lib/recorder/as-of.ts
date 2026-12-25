@@ -4,6 +4,7 @@
 // gone only as far as the caller knows.
 
 import {
+  CLAUDE_ASK_EXPIRES_MS,
   countTo,
   isWaiting,
   type Lane,
@@ -80,6 +81,8 @@ export interface SwarmAt {
   readonly working: number;
   /** Whether what is not loaded leaves open how some worker stood: the two counts are then of what is loaded. */
   readonly unread: boolean;
+  /** Whether a sub-agent asked something, before a turn of its worker ended, whose answer nothing records. */
+  readonly unanswered: boolean;
   /** Over every worker whose provider reports a price. */
   readonly dollars: number;
   /** How many different files had been written. */
@@ -193,6 +196,28 @@ function laneState(
 }
 
 /**
+ * Whether a request that a gap may hold can still wait, although its worker was
+ * heard of since: what a worker goes on doing answers neither its sub-agents'
+ * requests nor those of parallel calls. The end of its agent closes them all.
+ * Claude Code's end with their turn too, or when its adapter denies them.
+ */
+function mayAskInGap(
+  { tears }: Recording,
+  lane: Lane,
+  { state }: LaneState,
+  seq: number,
+  at: number,
+): boolean {
+  const claude = lane.provider === "claude_code";
+  if (claude && state !== "working") return false;
+  const closed = lane.agentExits.findLast((exit) => exit <= seq) ?? lane.spawn ?? -1;
+  return tears.some(
+    ({ toSeq, to }) =>
+      toSeq > closed && toSeq <= seq && (!claude || at - to < CLAUDE_ASK_EXPIRES_MS),
+  );
+}
+
+/**
  * The swarm at `point`. A time past the last event is allowed: with nothing
  * recorded since, waits grow and workers fall silent.
  */
@@ -207,18 +232,27 @@ export function asOf(recording: Recording, point: Point, live: LiveWorkers = nul
   // A worker nothing loaded names at all has no lane to say so.
   let unread =
     (earlier || torn) && (live === null || live.values().some((id) => !recording.lanes.has(id)));
+  let unanswered = false;
   const lanes = recording.lanes
     .values()
     .map((lane): LaneAt => {
       const state = laneState(recording, lane, seq, at, live);
       if (state.state === "waiting") waiting += 1;
-      else if (state.state === "working") working += 1;
-      else if (state.state !== "ended") {
-        const past = state.state === "unknown" || state.state === "unheard";
-        // One that is gone by the end of the log leaves nothing to know there.
-        const gone = live !== null && !live.has(lane.id) && at >= recording.to;
-        if ((past || (earlier && lane.spawn === null)) && !gone) unread = true;
+      if (state.state === "working") working += 1;
+      // One that is gone by the end of the log leaves nothing to know there.
+      const gone = live !== null && !live.has(lane.id) && at >= recording.to;
+      if (state.state !== "waiting" && state.state !== "ended" && !gone) {
+        unread ||=
+          state.state === "unknown" ||
+          state.state === "unheard" ||
+          (earlier && lane.spawn === null) ||
+          mayAskInGap(recording, lane, state, seq, at);
       }
+      unanswered ||=
+        !gone &&
+        lane.requests.some(
+          ({ outcome, endSeq }) => outcome === "unanswered" && endSeq !== null && endSeq <= seq,
+        );
       const money = lane.money[countTo(lane.money, seq) - 1];
       const atLeast =
         (recording.earlier && lane.spawn === null) ||
@@ -233,6 +267,7 @@ export function asOf(recording: Recording, point: Point, live: LiveWorkers = nul
     waiting,
     working,
     unread,
+    unanswered,
     dollars: spend[countTo(spend, seq) - 1]?.dollars ?? 0,
     files: files[countTo(files, seq) - 1]?.distinct ?? 0,
   };

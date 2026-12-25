@@ -190,7 +190,70 @@ describe("the headline", () => {
   });
 });
 
+describe("a worker that asks in its chat", () => {
+  const mount = (recording: Recording, asking: readonly (keyof typeof IDS)[]) => {
+    const live = new Set(Object.values(IDS));
+    const now = recording.now;
+    const deck = new Deck(
+      { recording, now, live, left: null, asking: asking.map((name) => IDS[name]) },
+      { from: null },
+    );
+    const onOpenWorker = vi.fn<(id: string) => void>();
+    render(
+      <Brief deck={deck} absence={null} room={4} onOpenWorker={onOpenWorker} onList={vi.fn()} />,
+    );
+    return onOpenWorker;
+  };
+  const headings = () => screen.getAllByRole("heading").map((heading) => heading.textContent);
+
+  it("is named where the log holds nothing that waits, and opened", () => {
+    const onOpenWorker = mount(read(turn), ["b"]);
+    expect(headings()).toEqual(["Desk Asks You In Its Chat"]);
+    expect(screen.queryByText(/Waiting On You/)).toBeNull();
+    expect(screen.getByText("The Log Holds No Open Request Of Its Own")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open Desk" }));
+    expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(IDS.b);
+  });
+
+  it("is named beside one that waits in the log, and that one only once", () => {
+    mount(read([...both, ask()]), ["a", "b"]);
+    expect(headings()).toEqual(["Probe Is Waiting On You", "Desk Asks You In Its Chat"]);
+  });
+
+  it("is counted with others, over as much of the log as is loaded", () => {
+    mount(read(turn, { before: true }), ["a", "b"]);
+    expect(headings()).toEqual(["2 Workers Ask You In Their Chats"]);
+    expect(screen.getByText("The Loaded Log Holds No Open Request Of Theirs")).toBeInTheDocument();
+  });
+});
+
 describe("the digest", () => {
+  it("calls only the night before today last night", () => {
+    const evening = new Date(2026, 11, 20, 22).getTime();
+    const rows = [spawned("a"), session(), call, settled()];
+    const recording = foldLog(
+      rows.map(([worker, type, payload], i) => ({
+        seq: i + 1,
+        ts: evening + i * 3 * 3_600_000,
+        type,
+        payload: { workerId: IDS[worker], ...payload },
+      })),
+    );
+    const said = (now: number) => {
+      const deck = new Deck({ recording, now, live: null, left: null }, { from: null });
+      const { container, unmount } = render(
+        <Brief deck={deck} absence={null} room={4} onOpenWorker={vi.fn()} onList={vi.fn()} />,
+      );
+      const words = container.querySelector(".rec-digest")?.textContent;
+      unmount();
+      return words;
+    };
+    expect(said(new Date(2026, 11, 21, 9).getTime())).toMatch(/^Last Night[.] 1 Turn Finished/);
+    expect(said(new Date(2026, 11, 25, 9).getTime())).toMatch(
+      /^Since Dec 20, 22:00[.] 1 Turn Finished/,
+    );
+  });
+
   it.each<[string, readonly Row[], Lack, Absence | null, string]>([
     ["a whole log", turn, {}, null, `Since ${FROM}. 1 Turn Finished. Claude Code Cost $2.00.`],
     [

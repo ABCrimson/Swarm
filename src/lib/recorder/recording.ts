@@ -51,7 +51,7 @@ export const SILENT_AFTER_MS = 15 * 60_000;
  * not waiting whatever the log lacks: a subagent's request, for one, holds up a
  * tool call that is never recorded.
  */
-const CLAUDE_ASK_EXPIRES_MS = 10 * 60_000;
+export const CLAUDE_ASK_EXPIRES_MS = 10 * 60_000;
 /**
  * What Codex's adapter calls the things it asks for (`agent/codex/reader.rs`).
  * They tell its requests from Claude Code's where no session start is loaded.

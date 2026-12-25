@@ -1,7 +1,9 @@
 import type { Page } from "@playwright/test";
 import { recordedNight } from "#test/recorded-night";
+import { routeAnthropic } from "./anthropic-stream.ts";
 import { expect, SwarmApp, test } from "./fixtures.ts";
 import { type DomainEventFrame, emitEvents, installTauriIpc } from "./tauri-ipc.ts";
+import { CHAT_WORKER_NAME, EventLog, openWorkerChat, sendChatMessage } from "./transcript.ts";
 
 // The Recorder in the desktop bundle, over the IPC fixture with a log behind
 // `events_since`: what the page does with the app around it (the store's
@@ -58,6 +60,68 @@ test.describe("Recorder", () => {
     await brief.getByRole("button", { name: "Open Search Index" }).click();
     await expect(new SwarmApp(page).heading("Workers")).toBeVisible();
     await expect(page.getByRole("complementary").filter({ hasText: "Search Index" })).toBeVisible();
+  });
+
+  // Every spec runs with reduced motion, which gives each element a transition: a
+  // colour read as that starts is the one before it, and the strip is then one near-black.
+  test("draws the turns of a lane apart from the bare lane", async ({ page }) => {
+    const { main } = await openRecorder(page, nightLog());
+    const lane = main.getByRole("button", { name: /^Night Desk/ });
+    const canvas = main.getByRole("group", { name: "Recording" }).locator("canvas").first();
+    /** How far apart the darkest and the brightest green along the middle of the lane are, of 255. */
+    const contrast = async () => {
+      const [row, strip] = [await lane.boundingBox(), await canvas.boundingBox()];
+      if (row === null || strip === null) return 0;
+      const share = (row.y + row.height / 2 - strip.y) / strip.height;
+      return canvas.evaluate((element, at) => {
+        if (!(element instanceof HTMLCanvasElement)) throw new Error("the strip is a canvas");
+        const { width, height } = element;
+        const line = element.getContext("2d")?.getImageData(0, Math.round(height * at), width, 1);
+        const greens = line?.data.filter((_, i) => i % 4 === 1) ?? [0];
+        return Math.max(...greens) - Math.min(...greens);
+      }, share);
+    };
+    await expect.poll(contrast).toBeGreaterThan(40);
+  });
+
+  test("names a worker whose webview chat asks, which the log does not hold", async ({ page }) => {
+    const spawned = { ...new EventLog().webviewWorker(), ts: Date.now() - MINUTE };
+    const { workerId } = spawned.payload;
+    await installTauriIpc(page, {
+      config: { anthropic_api_key: "sk-ant-e2e" },
+      replies: {
+        agent_turn_started: 2,
+        list_workers: [{ ...LIVE[0], id: workerId, name: CHAT_WORKER_NAME }],
+      },
+      log: [spawned],
+    });
+    await routeAnthropic(page);
+    const app = new SwarmApp(page);
+    await app.open();
+    await openWorkerChat(app, CHAT_WORKER_NAME);
+    await sendChatMessage(app, "Now read the file");
+    await expect(page.getByRole("group", { name: "Approve read_file" })).toBeVisible();
+
+    await app.goTo("Recorder");
+    const brief = app.main.getByRole("region", { name: "What Needs You" });
+    await expect(brief.getByRole("heading")).toHaveText("Chat Worker Asks You In Its Chat");
+    await expect(brief).not.toContainText("Waiting On You");
+    const counts = "1 Waiting On You, 0 Working";
+    await expect(app.main.getByText(counts, { exact: true })).toBeVisible();
+    const grip = app.main.getByRole("slider", { name: "Playhead" });
+    await expect(grip).toHaveAttribute("aria-valuetext", new RegExp(counts));
+    await grip.press("End");
+    await expect(app.main.getByRole("status")).toContainText(counts);
+
+    await page.setViewportSize({ width: 800, height: 800 });
+    await expect(app.main.getByText("1 Waiting, 0 Working", { exact: true })).toBeVisible();
+
+    await brief.getByRole("button", { name: "Open Chat Worker" }).click();
+    await expect(page.getByRole("tab", { name: "AI Chat" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.getByRole("group", { name: "Approve read_file" })).toBeVisible();
   });
 
   test("steps by keyboard, drags into a fold and lists the same moments", async ({ page }) => {

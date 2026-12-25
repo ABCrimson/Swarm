@@ -1,6 +1,6 @@
 import { useStore } from "zustand";
-import { asOf, type SwarmAt } from "#lib/recorder/as-of";
-import { type Deck, type DeckState, pointOf } from "#lib/recorder/deck";
+import type { SwarmAt } from "#lib/recorder/as-of";
+import { type Deck, type DeckState, swarmAt } from "#lib/recorder/deck";
 
 /** One value of the deck; the component renders again only when that value changes. */
 export function useDeck<T>(deck: Deck, select: (state: DeckState) => T): T {
@@ -11,6 +11,8 @@ export function useDeck<T>(deck: Deck, select: (state: DeckState) => T): T {
 export function useSwarmAt(deck: Deck, pace: "head" | "desk"): SwarmAt {
   const recording = useDeck(deck, (state) => state.recording);
   const live = useDeck(deck, (state) => state.live);
+  const asking = useDeck(deck, (state) => state.asking);
+  const present = useDeck(deck, (state) => state.present);
   const head = useDeck(deck, (state) => state[pace]);
-  return asOf(recording, pointOf(head), live);
+  return swarmAt({ recording, live, asking, present }, head);
 }

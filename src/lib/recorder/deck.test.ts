@@ -2,8 +2,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { day } from "#lib/recorder/clock";
-import { Deck, type DeckInput, gripWords } from "#lib/recorder/deck";
-import { foldLog } from "#lib/recorder/recording";
+import { countWords, Deck, type DeckInput, gripWords, swarmAt } from "#lib/recorder/deck";
+import { foldLog, LogFold } from "#lib/recorder/recording";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
 const night = recordedNight();
@@ -47,6 +47,83 @@ describe("opening", () => {
     expect(Deck.longer(state())).toBe(true);
     expect(scale.at(offset)).toBeGreaterThan(nightTime("06:00:00"));
     expect(scale.at(offset)).toBeLessThan(nightTime("06:20:00"));
+  });
+});
+
+describe("who asks in a chat", () => {
+  const desk = night.workers["Night Desk"];
+  const waiting = night.workers["Search Index"];
+  const asked = (asking: readonly string[], more: Partial<DeckInput> = {}) =>
+    new Deck({ ...input, asking, ...more }, { from: null });
+  const counts = (at: Deck, pace: "head" | "desk" = "head") => {
+    const now = at.store.getState();
+    return countWords(swarmAt(now, now[pace]));
+  };
+
+  it("counts as waiting at the present, once, and never at a playhead in the past", () => {
+    deck = asked([desk, waiting]);
+    expect(state().asking).toEqual([desk]);
+    expect(counts(deck)).toMatch(/^2 Waiting On You, /);
+    deck.end();
+    expect(state().said).toMatch(/2 Waiting On You, /);
+    deck.goTo(nightTime("06:50:00"));
+    expect(counts(deck)).toMatch(/^1 Waiting On You, /);
+    expect(counts(deck, "desk")).toMatch(/^1 Waiting On You, /);
+    expect(state().said).toMatch(/1 Waiting On You, /);
+  });
+
+  it("follows the chats", () => {
+    deck = asked([desk]);
+    deck.load(input);
+    expect(state().asking).toEqual([]);
+    deck.load({ ...input, asking: [desk] });
+    expect(state().asking).toEqual([desk]);
+  });
+
+  it("is nobody whose Claude Code request has run out: the chat shows it until its turn settles", () => {
+    const row = (seq: number, type: string, more: object) => ({
+      seq,
+      ts: seq * 1000,
+      type,
+      payload: { workerId: "a", ...more },
+    });
+    const rows = [
+      row(1, "agent_session_started", {
+        provider: "claude_code",
+        sessionKey: "s",
+        capabilities: {},
+      }),
+      row(2, "agent_permission_request", { turnId: "t", requestId: "r", tool: "Bash", input: {} }),
+    ];
+    const at = (now: number, ...more: ReturnType<typeof row>[]) =>
+      asked(["a"], { recording: foldLog([...rows, ...more], now), now }).store.getState().asking;
+    // In the log it waits for ten minutes, and then no more.
+    expect(at(5000)).toEqual([]);
+    expect(at(2000 + 10 * 60_000)).toEqual([]);
+    const denied = { toolUseId: "c", content: "No Decision Arrived In Time", isError: true };
+    expect(
+      at(
+        20_000,
+        row(3, "agent_tool_call", { turnId: "t", toolUseId: "c", name: "Bash", input: {} }),
+        row(4, "agent_tool_result", { turnId: "t", ...denied }),
+      ),
+    ).toEqual([]);
+    // The chat keeps it beside a later one that was answered.
+    const later = { turnId: "t", toolUseId: "d", name: "Read", input: {} };
+    expect(
+      at(
+        2000 + 10 * 60_000,
+        row(3, "agent_tool_call", later),
+        row(4, "agent_permission_request", { ...later, requestId: "s", tool: "Read" }),
+        row(5, "agent_tool_result", { ...later, content: "Done", isError: false }),
+      ),
+    ).toEqual([]);
+    // Another one can lie in a gap after it, and once its agent is gone the chat is the webview's.
+    const fold = new LogFold();
+    fold.append(rows);
+    const torn = fold.snapshot(2000 + 10 * 60_000, { torn: true });
+    expect(asked(["a"], { recording: torn, now: torn.now }).store.getState().asking).toEqual(["a"]);
+    expect(at(2000 + 10 * 60_000, row(3, "agent_session_exited", { exitCode: 0 }))).toEqual(["a"]);
   });
 });
 

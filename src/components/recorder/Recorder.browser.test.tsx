@@ -521,6 +521,19 @@ describe("some of the workers", () => {
     expect(host?.querySelector(".rec-calm")?.textContent).toBe("Nothing Is Waiting On You");
   });
 
+  it("speaks only of those whose chat asks", async () => {
+    const { workers } = night;
+    await mount(1100, 800, {
+      workers: new Set([workers["Docs Sweep"], workers["Invoice PDF"]]),
+      asking: [workers["Night Desk"], workers["Docs Sweep"]],
+    });
+    const brief = page.getByRole("region", { name: "What Needs You" });
+    await expect
+      .element(brief.getByRole("heading"))
+      .toHaveTextContent("Docs Sweep Asks You In Its Chat");
+    await expect.element(page.getByText("1 Waiting On You, 0 Working")).toBeVisible();
+  });
+
   it("does not say that nothing is recorded of one whose events are not loaded", async () => {
     await mount(1160, 820, {
       source: logOf(nightBefore(0)),
