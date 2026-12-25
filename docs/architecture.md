@@ -653,7 +653,8 @@ without a cast by the `--*` key that `src/react-css.d.ts` adds to React's `CSSPr
 `oklch(` literals remain where no token matches yet: the semantic tokens for them wait for the light-theme
 design direction, and the Biome GritQL plugins `biome-plugins/no-raw-oklch.grit` (TS/TSX) and
 `no-raw-oklch-css.grit` (CSS) fail `biome ci` on any new one. Their known exceptions are keyed on file and
-value (167 at this head); `pnpm check:raw-oklch` proves the fixtures still fail and no exception is stale.
+value; `pnpm check:raw-oklch` prints how many there are and proves the fixtures still fail and no exception
+is stale.
 The canvas, xterm, WebGPU, SVG-attribute and syntax-highlight consumers (`useTerminal.ts`,
 `chart-theme.ts`, `particles.ts`, `postprocess.ts`, `syntax-highlight.ts`) are outside the gate, because
 they need concrete colours, and `tokens.css` itself is too.
@@ -666,12 +667,13 @@ macOS 15.4 is the minimum system version (`bundle.macOS.minimumSystemVersion`). 
 installer skips the update without an EdgeUpdate registry path and installs over the old runtime
 when the user ignores a failed update, so that floor is not guaranteed there, while the MSI runs the
 update as a checked custom action and fails its install when the update fails. `Temporal`, which
-WebKit and WebView2 before 144 lack, is polyfilled at boot.
+Safari and WKWebView before 27.3, WebKitGTK before 2.54 and WebView2 before 144 lack, is polyfilled at
+boot.
 
 ### Boot
 
 `index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`
-([ADR-0031](adr/0031-temporal-polyfill-boot-entry.md)): WebKit-based webviews have no `Temporal`, so
+([ADR-0031](adr/0031-temporal-polyfill-boot-entry.md)): where the webview has no `Temporal`,
 `temporal-polyfill` is installed (as its own chunk) before any module that uses it evaluates.
 `main.tsx` preloads `swarm-settings.json` in the desktop shell and suspends on it with `use()`, so the
 first render already shows persisted settings, then renders `App`. `App` connects the event bus and mounts

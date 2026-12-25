@@ -42,6 +42,18 @@ function announce(message) {
   });
 }
 
+// From 48rem up the nav is one row that scrolls sideways, so the current
+// page's link can start out of view. Only the nav is scrolled:
+// scrollIntoView would also move the page off an anchor or a restored
+// position. Where the nav fits or wraps this does nothing.
+const nav = document.querySelector(".nav");
+const here = nav?.querySelector('[aria-current="page"]');
+if (here) {
+  const box = nav.getBoundingClientRect();
+  const link = here.getBoundingClientRect();
+  nav.scrollLeft += link.left + link.width / 2 - (box.left + box.width / 2);
+}
+
 // The contents list marks the section being read: the last heading whose top
 // is at or above the root's scroll-padding line, where an anchor jump puts its
 // target. It is computed from positions on every scroll or hash change (at

@@ -1,8 +1,9 @@
 // ── Time Formatting Helpers ─────────────────────────
 // Human-readable times on Temporal + Intl: no date library.
 // Spans are measured on the local wall clock (`Temporal.Now.timeZoneId()`),
-// so a calendar day is a day even across a DST change. WebKit has no
-// native Temporal; `src/boot.ts` installs the polyfill before any of this
+// so a calendar day is a day even across a DST change. Safari and WKWebView
+// before 27.3, WebKitGTK before 2.54 and WebView2 before 144 have no native
+// Temporal; `src/boot.ts` installs the polyfill before any of this
 // runs. The `Intl` formatters below are built at module load, so they get
 // epoch milliseconds or plain records, never Temporal objects.
 

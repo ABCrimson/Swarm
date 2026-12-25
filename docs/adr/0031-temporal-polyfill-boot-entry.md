@@ -34,3 +34,11 @@ of `swarmd --serve-ui`. `date-fns` was also in the tree for formatting.
 - Every new use of a recent platform API must be checked against WebKit, not only Chromium; the same
   question applies to `Intl.DurationFormat`, `Error.isError` and iterator helpers.
 - The app's first paint waits one extra module hop on engines without `Temporal`.
+
+## Amended 2026-12-25: current engines ship `Temporal`
+
+`Temporal` is native from Chromium 144, Safari 27.3 (WKWebView with it) and WebKitGTK 2.54, so an engine at
+or above those versions never fetches the polyfill chunk. The polyfill and the boot order stay, because the
+supported floors, WebKit 18.4 and Chromium 136 ([ADR-0037](0037-webkit-floor-and-macos-15-4.md)), are older:
+on an engine between a floor and those versions the unguarded calls would throw `ReferenceError` without
+the polyfill. Ubuntu 26.10, for one, packages WebKitGTK 2.52.6.

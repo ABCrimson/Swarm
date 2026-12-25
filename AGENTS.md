@@ -152,7 +152,8 @@ silently or misleadingly; know them before you debug anything else.
   `pnpm install --frozen-lockfile` skips resolution and passes; the first
   `pnpm install` after a dependency changes fails and names the package and
   the peer it wants.
-- **Temporal is missing in WKWebView and WebKitGTK.** `src/boot.ts` loads
+- **Temporal is missing in older supported webviews** (WKWebView before Safari
+  27.3, WebKitGTK before 2.54, WebView2 before 144). `src/boot.ts` loads
   `temporal-polyfill` before the app and only then imports `main.tsx`. Do not
   import app code from `index.html` or add an earlier entry. Other ES2026+
   APIs have the same gap on WebKit; check support before using one.

@@ -268,7 +268,7 @@ You see what every attempt costs, every resource is bounded, and the job, review
 - Typed routes with deep links, and feature folders. — W4.1
 - Inbox and notifications: Needs You, Working and Done-Unread shelves; OS notifications that deep-link to the turn. — W4.2
 - Long conversations: transcript rows use `content-visibility: auto` at this head; JS virtualization only if a measured 5,000-row transcript still drops frames; a conversation-only mode hides tool rows but never a pending approval or a failed call. — W4.3
-- Theme tokens, a light variant and a contrast control, following a commissioned design direction that also names semantic tokens for the raw OKLCH literals still on the exception list (167 at this head, `pnpm check:raw-oklch`) and for a Windows overlay icon carrying the attention count (absent at this head; see [Known Gaps](architecture.md#known-gaps)). No static inline styles remain at this head: the inline styles in `src/components/` set only CSS custom properties for runtime values. — W4.8
+- Theme tokens, a light variant and a contrast control, following a commissioned design direction that also names semantic tokens for the raw OKLCH literals still on the exception list (`pnpm check:raw-oklch` prints how many) and for a Windows overlay icon carrying the attention count (absent at this head; see [Known Gaps](architecture.md#known-gaps)). No static inline styles remain at this head: the inline styles in `src/components/` set only CSS custom properties for runtime values. — W4.8
 - Job overview, review queues, cost view and evidence inspector; accessibility and 30-40 worker layouts. — M3
 
 ### Acceptance Evidence

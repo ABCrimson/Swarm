@@ -39,7 +39,7 @@
 
 ### Boot
 
-`index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`. WebView2 144 or newer has `Temporal` and never fetches the polyfill chunk; an older WebView2 (the floor is 136), WKWebView and WebKitGTK load `temporal-polyfill` before the first app module evaluates.
+`index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`. WebView2 144, WKWebView with Safari 27.3 and WebKitGTK 2.54, or newer, have `Temporal` and never fetch the polyfill chunk; older ones (the floors are Chromium 136 and WebKit 18.4) load `temporal-polyfill` before the first app module evaluates.
 
 ### Long Lists
 
@@ -68,15 +68,15 @@ The desktop process builds one multi-threaded Tokio runtime (`install_async_runt
 
 ### Concurrency
 
-| Primitive | Version / Crate | Usage |
-|-----------|----------------|-------|
-| `DashMap` | 7.0.0-rc2 | Sharded concurrent map: worker registry, session manager, agent session registry, per-repository git locks |
-| `parking_lot::Mutex` | 0.13.0 | PTY child wrapping, the shared sysinfo `System`, the config file lock |
-| `parking_lot::RwLock` | 0.13.0 | System configuration (max workers, default shell), the message bus topic registry (bounded at 1024 topics) |
-| `tokio::sync::watch` | tokio 1.55.0 | The live agent-turn concurrency cap (`AgentScheduler`, default 3, changed at runtime); the dispatch loop starts a turn while its `JoinSet` holds fewer |
-| `tokio::sync::Semaphore` | tokio 1.55.0 | `swarmd` admission: authenticated WebSocket connections, upgrades still in their handshake, and 8 in-flight RPCs per connection |
-| `tokio::sync::mpsc` | tokio 1.55.0 | The scheduler's intake and the piped-process output channel (4096 capacity) |
-| `tokio::sync::broadcast` | tokio 1.55.0 | The orchestration engine's secondary fan-out of ordered events to subscribers (`OrchestrationEngine::subscribe`) |
+| Primitive | Crate | Usage |
+|-----------|-------|-------|
+| `DashMap` | `dashmap` | Sharded concurrent map: worker registry, session manager, agent session registry, per-repository git locks |
+| `parking_lot::Mutex` | `parking_lot` | PTY child wrapping, the shared sysinfo `System`, the config file lock |
+| `parking_lot::RwLock` | `parking_lot` | System configuration (max workers, default shell), the message bus topic registry (bounded at 1024 topics) |
+| `tokio::sync::watch` | `tokio` | The live agent-turn concurrency cap (`AgentScheduler`, default 3, changed at runtime); the dispatch loop starts a turn while its `JoinSet` holds fewer |
+| `tokio::sync::Semaphore` | `tokio` | `swarmd` admission: authenticated WebSocket connections, upgrades still in their handshake, and 8 in-flight RPCs per connection |
+| `tokio::sync::mpsc` | `tokio` | The scheduler's intake and the piped-process output channel (4096 capacity) |
+| `tokio::sync::broadcast` | `tokio` | The orchestration engine's secondary fan-out of ordered events to subscribers (`OrchestrationEngine::subscribe`) |
 
 `parking_lot` replaces `std::sync::Mutex`/`RwLock` everywhere (`clippy.toml` bans the std types): no poisoning and better behavior under contention. Worker metrics aggregate sequentially inside `spawn_blocking`; with a default registry cap of 64 workers, parallel dispatch would cost more than it saves.
 
@@ -170,7 +170,7 @@ The frontend builds with Vite 8.5 (beta) using the Rolldown bundler. The React C
 
 ```ts
 build: {
-  sourcemap: true,
+  sourcemap: mode === "web" || TAURI_ENV_DEBUG === "true",
   target: "esnext",
   modulePreload: { polyfill: false },
   rolldownOptions: {
@@ -181,7 +181,9 @@ build: {
 }
 ```
 
-`esnext` is safe because WebView2 is Chromium and WKWebView/WebKitGTK are current WebKit; the one engine gap, Temporal, is polyfilled at boot (`src/boot.ts`). The code also calls iterator helpers, `Error.isError` and `RegExp.escape` unguarded, so the WebKit floor is Safari 18.4: `bundle.macOS.minimumSystemVersion` is `15.4`, the oldest macOS that guarantees it. The Chromium floor is 136 (`RegExp.escape`): `bundle.windows.minimumWebview2Version` makes both Windows installers update an older WebView2. The NSIS installer skips the update without an EdgeUpdate registry path, and when an update fails it asks Abort, Retry or Ignore; only Ignore installs over the old runtime, so the NSIS path has no hard floor. The MSI runs the update as a checked custom action, so a failed update fails the MSI install (`vite.config.ts` states the reasoning).
+A release desktop build writes no source maps, because `tauri-codegen` embeds every file in `dist/` and a release webview has no inspector to read them; `pnpm build --sourcemap` turns them back on.
+
+`esnext` is safe because WebView2 is Chromium and WKWebView/WebKitGTK are current WebKit; the one engine gap, Temporal (missing in Safari/WKWebView before 27.3, WebKitGTK before 2.54 and WebView2 before 144), is polyfilled at boot (`src/boot.ts`). The code also calls iterator helpers, `Error.isError` and `RegExp.escape` unguarded, so the WebKit floor is Safari 18.4: `bundle.macOS.minimumSystemVersion` is `15.4`, the oldest macOS that guarantees it. The Chromium floor is 136 (`RegExp.escape`): `bundle.windows.minimumWebview2Version` makes both Windows installers update an older WebView2. The NSIS installer skips the update without an EdgeUpdate registry path, and when an update fails it asks Abort, Retry or Ignore; only Ignore installs over the old runtime, so the NSIS path has no hard floor. The MSI runs the update as a checked custom action, so a failed update fails the MSI install (`vite.config.ts` states the reasoning).
 
 Minification is Vite's default (Oxc). `pnpm build` writes `dist/` for the desktop bundle; `pnpm build:web` writes `dist-web/` for `swarmd --serve-ui`.
 
@@ -192,10 +194,13 @@ Vendor code is split into dedicated chunks by `rolldownOptions.output.codeSplitt
 | Chunk | Contents |
 |-------|----------|
 | `react-vendor` | `react`, `react-dom`, `scheduler` |
-| `graph` | `@xyflow/react`, `elkjs` |
-| `terminal` | `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-webgl` |
 | `state` | `zustand`, `immer`, `jotai` |
-| `charts` | `recharts`, `d3-*` |
+| `d3-shared` | `d3-color`, `d3-interpolate` (used by both `graph` and `charts`) |
+| `graph` | `@xyflow/react` with its other d3 modules (`d3-zoom`, `d3-selection`, `d3-drag`, `d3-transition`, `d3-dispatch`, `d3-ease`, `d3-timer`), `elkjs` |
+| `terminal` | `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-webgl` |
+| `charts` | `recharts` and its other `d3-*` |
+
+The order matters: a group also takes its modules' dependencies and the first match wins, so `state` and `d3-shared` come before `graph`, and only the lazy Workers page loads `graph`.
 
 `@anthropic-ai/sdk` has no vendor group. Only `src/lib/anthropic.ts` imports it, and every runtime importer of that module loads on demand: the lazily loaded Workers, Settings and Tools pages, and the `import("#lib/ai-chat")` in `useWorkerEvents`. Rolldown therefore places the SDK in chunks those pages load, off the startup path.
 

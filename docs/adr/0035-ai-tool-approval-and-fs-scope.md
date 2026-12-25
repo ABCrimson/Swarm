@@ -61,12 +61,11 @@ the parent and, when it exists, the target) and the scope and deny checks run on
 deny list is `swarm-config.json`, `swarm-secrets.json` and `daemon-token` (and names prefixed with them,
 such as `.daemon-token.<rand>` and `.corrupt-<ms>` backups) in the data directory, compared
 case-insensitively, every path under the data directory's `codex-home/` (the Codex workers' private
-homes; canonical prefix match), and the home credential stores `~/.ssh`, `~/.gnupg`, `~/.aws`,
-`~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.claude`, `~/.codex`, `~/.git-credentials`,
-`~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.cargo/credentials.toml`, `~/.cargo/credentials`,
-`~/.config/gcloud`, `~/AppData/Roaming/GitHub CLI` and `~/AppData/Roaming/gcloud`. On Windows a write is also
-refused for a file name with `:` (alternate data streams), a trailing `.` or space, or a reserved
-device name. Canonicalizing opens the path, which for a Windows UNC path contacts the server it names,
+homes; canonical prefix match), and the home credential stores in `DENIED_HOME_ENTRIES`
+([File System Commands](../api.md#file-system-commands) lists them). A write to the app's own state
+files (`DENIED_WRITE_DATA_FILE_PREFIXES`) is refused too. On Windows a write is also refused for a
+file name with `:` (alternate data streams), a trailing `.` or space, or a reserved device name.
+Canonicalizing opens the path, which for a Windows UNC path contacts the server it names,
 so a path on a share that holds no scope root, or in a device namespace, is refused before that.
 Otherwise the lexical form only chooses the error once canonicalization fails.
 
