@@ -315,7 +315,8 @@ export class Deck {
     const x = anchor ?? (headX >= 0 && headX <= width ? headX : width / 2);
     const at = scale.at(offset + x);
     const whole = this.#whole();
-    this.#fitted = scale.ppm * factor <= whole.ppm;
+    // Steps in and the same steps out multiply to 1 only nearly.
+    this.#fitted = scale.ppm * factor <= whole.ppm * 1.001;
     const next = this.#fitted ? whole : new Scale(scale.tape, scale.ppm * factor);
     this.#place(next, next.x(at) - x);
     this.#settle();
