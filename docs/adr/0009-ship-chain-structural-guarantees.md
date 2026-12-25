@@ -25,7 +25,7 @@ hold because the code cannot express the unsafe thing:
 - **Never `-A`.** Staging is an explicit path list, sent on stdin as `:(top,literal)` pathspecs with
   `--pathspec-from-file` and NUL separation, so `app/[slug]/page.tsx` never globs and a large change
   set never hits an argv limit.
-- **The primary-checkout guard fires twice.** Preflight reports it as one of eight non-fatal
+- **The primary-checkout guard fires twice.** Preflight reports it as one of nine non-fatal
   `blockers`. `stage_and_commit` and `push` do not trust that anyone read `canShip`: each runs
   `guard_not_primary_checkout` before touching anything, so a stale preflight or a caller that skips
   preflight can never mutate the repo's primary checkout.
@@ -45,8 +45,8 @@ hold because the code cannot express the unsafe thing:
   the worker registry (`PushRecord`: sha, remote, remote ref, `origin/<branch>`) by the push itself,
   independent of the event log; the compare page and its receipt read that record, never the caller or
   a live branch. The record is per worker, so interleaved ship attempts share the latest push.
-- **A push rejection never becomes a force-push.** The remedy for non-fast-forward is
-  fetch-and-rebase and ship again, an explicit second click.
+- **A push rejection never becomes a force-push.** The remedy for non-fast-forward is a
+  `git pull --rebase` the user runs in the worktree before shipping again.
 - **Receipts.** Mutating commands emit `ship_progress` steps and end an attempt with exactly one
   `ship_settled`, on failure or on the call the client marked `finalStep`. `nothingToCommit` settles
   nothing, because the client recovers by pushing commits that already exist.

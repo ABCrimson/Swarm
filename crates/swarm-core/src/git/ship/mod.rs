@@ -7,8 +7,8 @@
 //! The worktree feature ([`super::worktree`], driven by
 //! `worker::lifecycle`) owns worktree **creation**, **branch naming**
 //! and **removal**: every field of [`ShipWorktreeInfo`] except
-//! `last_shipped_seq` is set exactly once, at spawn, by
-//! `worker::lifecycle::do_spawn_worker`. Ship owns **commit** and
+//! `last_shipped_seq` and `last_shipped_commit` is set exactly once, at
+//! spawn, by `worker::lifecycle::do_spawn_worker`. Ship owns **commit** and
 //! **push**, and its `git_push` handler (`commands::git`) is the only
 //! writer of the worker's `last_shipped_seq`/`last_shipped_commit` (through
 //! [`WorkerRegistry::set_last_shipped`]). Ship never runs `git worktree
