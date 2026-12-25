@@ -43,3 +43,9 @@ See [architecture.md](../architecture.md#backend) and [Runtime Modes](../archite
 
 The webview's worktree link opens a worker's own worktree directory through it, by worker id,
 instead of through an opener path scope (see the 2026-10-14 amendment to [ADR-0030](0030-tauri-3-alpha-capability-scoped-fs.md)).
+
+## Amendment (2026-12-02): five store commands join `NATIVE_ONLY`
+
+`store_get`, `store_set`, `store_delete`, `store_entries` and `store_save` reach the webview's own store files by name
+([ADR-0026](0026-rust-owns-config-and-sessions.md)). `swarm_core::commands::NATIVE_ONLY` is the list; later
+additions are not repeated here.
