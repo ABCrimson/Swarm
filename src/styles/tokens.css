@@ -60,6 +60,7 @@
   --color-strip-edge: oklch(0.42 0.05 220);
   --color-strip-shade: oklch(0.05 0.02 220 / 0.72);
   --color-strip-light: oklch(0.88 0.05 215 / 0.3);
+  --color-strip-plate: oklch(from var(--color-strip) l c h / 0.88);
   --color-work: oklch(0.72 0.13 208);
   --color-work-soft: oklch(0.38 0.065 212);
   --color-wait-soft: oklch(0.38 0.085 70);

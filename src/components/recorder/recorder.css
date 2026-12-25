@@ -1392,7 +1392,12 @@
 
     .rec-head {
       --side: 16px;
+      display: block;
       padding: 14px var(--side) 8px;
+
+      .rec-tools {
+        margin: 6px 0 0;
+      }
     }
 
     .rec-brief {
@@ -1442,23 +1447,17 @@
       visibility: hidden;
     }
 
-    /* The name lies on the strip, over whatever is folded there. */
-    .rec-gutter .rec-lane {
-      text-shadow:
-        0 0 2px var(--color-strip),
-        0 0 4px var(--color-strip),
-        0 0 6px var(--color-strip);
-    }
-
+    /* The words lie on the strip, over whatever is folded there, on a plate of their own. */
     .rec-gutter .rec-lane {
       display: flex;
       align-items: baseline;
       width: auto;
-      max-width: 100%;
+      max-width: 68cqw;
       height: auto;
       min-height: 24px;
-      padding: 4px 10px 0;
-      background: none;
+      padding: 3px 8px 2px 10px;
+      border-radius: 0 0 6px;
+      background: var(--color-strip-plate);
       box-shadow: none;
       pointer-events: auto;
 
@@ -1469,6 +1468,12 @@
       .rec-lane-name {
         flex: none;
       }
+    }
+
+    .rec-crowd {
+      padding: 3px 8px 4px 10px;
+      border-radius: 0 6px 6px 0;
+      background: var(--color-strip-plate);
     }
 
     .rec-transport {
@@ -1657,6 +1662,7 @@
       --color-strip-edge: CanvasText;
       --color-strip-shade: Canvas;
       --color-strip-light: GrayText;
+      --color-strip-plate: Canvas;
       --color-work: CanvasText;
       --color-work-soft: GrayText;
       --color-amber: Highlight;
