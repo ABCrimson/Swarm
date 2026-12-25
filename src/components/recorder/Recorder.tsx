@@ -61,6 +61,7 @@ export function Recorder({
 }: RecorderProps): React.ReactElement {
   const { state, retry, loadEarlier } = useRecorderFeed(source);
   const absence = useSyncExternalStore(onAbsence, lastAbsence);
+  const retriedRef = useRef(false);
   const { recording: read } = state;
   const whole = read === null || names === undefined ? read : named(read, names);
   const recording = whole === null || workers === undefined ? whole : narrow(whole, workers);
@@ -72,6 +73,7 @@ export function Recorder({
         <BlankStrip
           title={title}
           state={blank === "ready" || blank === null ? "empty" : blank}
+          retriedRef={retriedRef}
           onSpawn={onSpawn}
           onRetry={retry}
         />
@@ -86,6 +88,7 @@ export function Recorder({
       absence={absence}
       feed={state}
       source={source}
+      retriedRef={retriedRef}
       onRetry={retry}
       onEarlier={loadEarlier}
       onOpenWorker={onOpenWorker}
@@ -100,6 +103,8 @@ interface RecordedProps {
   readonly absence: Absence | null;
   readonly feed: FeedState;
   readonly source: LogSource;
+  /** Whether this is what "Read It Again" brought. */
+  readonly retriedRef: React.RefObject<boolean>;
   readonly onRetry: () => void;
   readonly onEarlier: () => void;
   readonly onOpenWorker: (id: string) => void;
@@ -118,6 +123,7 @@ function Recorded({
   absence,
   feed,
   source,
+  retriedRef,
   onRetry,
   onEarlier,
   onOpenWorker,
@@ -170,6 +176,13 @@ function Recorded({
       detailsRef.current.focus({ preventScroll: true });
     } else toStrip();
   });
+
+  // "Read It Again" went with the strip that could not be read.
+  useLayoutEffect(() => {
+    if (!retriedRef.current) return;
+    retriedRef.current = false;
+    if (document.activeElement === document.body) gripRef.current?.focus({ preventScroll: true });
+  }, [retriedRef]);
 
   /** Escape lets go of what is selected, wherever in the recorder the focus is. */
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {

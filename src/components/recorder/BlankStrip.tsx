@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { RecorderTitle } from "#components/recorder/RecorderHead";
 import { Button } from "#components/ui/Button";
 
@@ -5,15 +6,25 @@ import { Button } from "#components/ui/Button";
 export function BlankStrip({
   title,
   state,
+  retriedRef,
   onSpawn,
   onRetry,
 }: {
   readonly title: string;
   readonly state: "loading" | "empty" | "failed";
+  /** Whether the log is being read again because the button here was pressed. */
+  readonly retriedRef: React.RefObject<boolean>;
   readonly onSpawn: () => void;
   readonly onRetry: () => void;
 }): React.ReactElement {
   const { heading, words } = BLANKS[state];
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  // The pressed button went with the state it stood in; the one that follows it takes the focus on.
+  useLayoutEffect(() => {
+    if (state === "loading" || !retriedRef.current) return;
+    retriedRef.current = false;
+    if (document.activeElement === document.body) buttonRef.current?.focus();
+  }, [state, retriedRef]);
   return (
     <>
       <RecorderTitle title={title} range="What Every Worker Did, As One Strip Of Time" />
@@ -23,12 +34,19 @@ export function BlankStrip({
           <p>{words}</p>
         </div>
         {state === "empty" && (
-          <Button size="sm" onClick={onSpawn}>
+          <Button ref={buttonRef} size="sm" onClick={onSpawn}>
             Spawn A Worker
           </Button>
         )}
         {state === "failed" && (
-          <Button size="sm" onClick={onRetry}>
+          <Button
+            ref={buttonRef}
+            size="sm"
+            onClick={() => {
+              retriedRef.current = true;
+              onRetry();
+            }}
+          >
             Read It Again
           </Button>
         )}
