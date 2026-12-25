@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { withAlpha, workerColor } from "#lib/theme";
+import { workerColor } from "#lib/theme";
 
 describe("workerColor", () => {
   it("starts at the accent: lightness 0.78, chroma 0.18, hue 205", () => {
@@ -24,32 +24,5 @@ describe("workerColor", () => {
 
   it("gives ten consecutive workers ten distinct colors", () => {
     expect(new Set(Array.from({ length: 10 }, (_, i) => workerColor(i))).size).toBe(10);
-  });
-});
-
-describe("withAlpha", () => {
-  it("sets the alpha through relative color syntax", () => {
-    expect(withAlpha("oklch(0.78 0.18 205)", 0.5)).toBe(
-      "oklch(from oklch(0.78 0.18 205) l c h / 0.5)",
-    );
-  });
-
-  it("replaces an existing alpha, whatever its notation", () => {
-    expect(withAlpha("oklch(0.7 0.1 200 / 50%)", 0.8)).toBe(
-      "oklch(from oklch(0.7 0.1 200 / 50%) l c h / 0.8)",
-    );
-  });
-
-  it("accepts any CSS color, including a custom property", () => {
-    expect(withAlpha("var(--accent)", 0.25)).toBe("oklch(from var(--accent) l c h / 0.25)");
-  });
-
-  it("clamps the alpha to 0–1", () => {
-    expect(withAlpha("oklch(0.78 0.18 205)", -0.5)).toBe(
-      "oklch(from oklch(0.78 0.18 205) l c h / 0)",
-    );
-    expect(withAlpha("oklch(0.78 0.18 205)", 1.5)).toBe(
-      "oklch(from oklch(0.78 0.18 205) l c h / 1)",
-    );
   });
 });

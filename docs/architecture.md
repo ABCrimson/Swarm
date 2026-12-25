@@ -758,12 +758,13 @@ The Workers page is the centre: a graph/list switch (`WorkerGraph`, XYFlow with 
 `workers/elk.worker.ts`), a detail panel with three tabs (`WorkerDetail`, `WorkerAIPanel`, `ShipPanel`),
 `WorkerTerminal` (xterm.js with the WebGL addon; its canvas is opaque to screen readers, so the Terminal
 Screen Reader Support setting turns on xterm's DOM mirror, `screenReaderMode`), `SpawnWorkerDialog` (a native modal `<dialog>` with
-probed provider status and trust-tier copy), and `CausalityPanel`. `WorkerDetail` also lists Related Workers
+probed provider status and trust-tier copy), and `CausalityPanel`. The panel, the graph's menu and the
+palette kill a worker only through `useRequestKill`, which asks in the app root's `KillWorkerDialog`. `WorkerDetail` also lists Related Workers
 (Spawned By, Spawned, Caused By, from the provenance edges and a backward causality walk in
 `src/lib/lineage.ts`) as a labelled list of buttons in one sub-list per relation, so the cause chain is reachable as text and by keyboard.
-The settings API key field, the spawn dialog's provider probes and the workspace file tree read keyed module-level promise caches with `use()`, under a
+The settings API key field, the spawn dialog's saved project root and the workspace file tree read keyed module-level promise caches with `use()`, under a
 Suspense boundary around only the reading field or row; `ui/Reveal` cross-fades that boundary with a
-`ViewTransition`. Other component groups: `ai/`,
+`ViewTransition`. The dialog's probe answers land in state instead, so its provider radios are never replaced and keep focus. Other component groups: `ai/`,
 `session/`, `metrics/`, `logs/`, `workspace/` (file tree and viewer, desktop only), `tools/` (custom
 tool builder), `ship/`, `ui/`.
 

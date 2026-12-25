@@ -1,6 +1,7 @@
 import "./graph.css";
 
 import type {
+  AriaLabelConfig,
   Connection,
   Dimensions,
   EdgeChangeset,
@@ -11,6 +12,7 @@ import type {
   NodeTypes,
   OnEdgesChange,
   OnNodesChange,
+  Viewport,
   XYPosition,
 } from "@xyflow/react";
 import {
@@ -21,13 +23,14 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useViewportStore,
 } from "@xyflow/react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { GraphContextMenu } from "#components/graph/GraphContextMenu";
-import { FIT_VIEW_PADDING, GraphControls } from "#components/graph/GraphControls";
-import { GraphLegend } from "#components/graph/GraphLegend";
+import { fitViewPadding, GraphControls, showsMiniMap } from "#components/graph/GraphControls";
+import { GraphLegend, legendClearance } from "#components/graph/GraphLegend";
 import type { GraphEdgeKind, ProvenanceFlowEdge } from "#components/graph/ProvenanceEdge";
 import { KIND_LABEL, KIND_STYLE, ProvenanceEdge } from "#components/graph/ProvenanceEdge";
 import type { WorkerFlowNode } from "#components/graph/WorkerNode";
@@ -38,12 +41,11 @@ import { EmptyState } from "#components/ui/EmptyState";
 import { Spinner } from "#components/ui/Spinner";
 import { useElkLayout } from "#hooks/useElkLayout";
 import { escapeForDisplay } from "#lib/display-escape";
-import { workerColor } from "#lib/theme";
 import type { WorkflowDefinition } from "#lib/workflow";
 import { exportWorkflow } from "#lib/workflow";
 import type { ProvenanceEdgeRecord } from "#store/provenance";
 import { selectVisibleEdges, useProvenanceStore } from "#store/provenance";
-import type { Worker } from "#store/types";
+import type { Worker, WorkerState } from "#store/types";
 import {
   causalityInspectorAtom,
   detailPanelOpenAtom,
@@ -54,6 +56,16 @@ import { useWorkerStore } from "#store/workers";
 
 const nodeTypes = { worker: WorkerNode } satisfies NodeTypes;
 const edgeTypes = { provenance: ProvenanceEdge } satisfies EdgeTypes;
+
+// What a screen reader hears on focus. xyflow's defaults say Delete removes a
+// node, which is false here (nodes and measured edges are not deletable), and
+// name neither what Enter opens nor the L shortcut.
+const ARIA_LABELS = {
+  "node.a11yDescription.default":
+    "Press Enter To Open The Worker's Details, Then Use The Arrow Keys To Move The Node. Press L To Start An Annotation, Then Enter On Another Worker To Draw It.",
+  "edge.a11yDescription.default":
+    "Press Enter To Open The Causality Trace Of A Measured Edge, Or To Select A Manual Annotation, Which Delete Removes.",
+} satisfies Partial<AriaLabelConfig>;
 
 const ORIGIN: XYPosition = { x: 0, y: 0 };
 const NO_EDGE_IDS: ReadonlySet<string> = new Set();
@@ -147,6 +159,20 @@ const selectNames = (s: { workers: ReadonlyMap<string, Worker> }): Record<string
 const selectNodeLabels = (s: { workers: ReadonlyMap<string, Worker> }): Record<string, string> =>
   Object.fromEntries(s.workers.values().map((w) => [w.id, nodeAriaLabel(w)]));
 
+/** State per worker id, for the minimap's fill (the nodes read their own). */
+const selectStates = (s: {
+  workers: ReadonlyMap<string, Worker>;
+}): Record<string, WorkerState | undefined> =>
+  Object.fromEntries(s.workers.values().map((w) => [w.id, w.state]));
+
+/** The minimap block's fill per state: the `--node-color` of the node itself (graph.css). */
+const STATE_COLOR: Record<WorkerState, string> = {
+  idle: "var(--color-border-3)",
+  running: "var(--color-plasma)",
+  paused: "var(--color-amber)",
+  error: "var(--color-rose)",
+};
+
 /**
  * Converts visible provenance-store edge records into xyflow edges.
  * Each record already collapsed repeated same-kind occurrences (see
@@ -192,11 +218,12 @@ function WorkerGraphInner({
   readonly onSpawnRequest?: (() => void) | undefined;
 }): React.ReactElement {
   // Graph-only projections with shallow equality: a PTY output chunk
-  // (which replaces the worker object) leaves both records unchanged, so
+  // (which replaces the worker object) leaves every record unchanged, so
   // the graph re-renders only when a worker is added, removed, renamed or
   // changes state/PID. Nodes read their own live fields (see WorkerNode).
   const names = useWorkerStore(useShallow(selectNames));
   const nodeLabels = useWorkerStore(useShallow(selectNodeLabels));
+  const states = useWorkerStore(useShallow(selectStates));
   const workerIds = Object.keys(nodeLabels);
 
   const provenanceEdges = useProvenanceStore((s) => s.edges);
@@ -216,15 +243,31 @@ function WorkerGraphInner({
   // store, so a repeat occurrence's count never waits on a relayout.
   const [manualEdges, setManualEdges] = useState<readonly ProvenanceFlowEdge[]>([]);
   // L arms a focused node as annotation source; Enter/Space on another node draws the edge; Escape cancels.
-  const [linkSource, setLinkSource] = useState<string | null>(null);
+  const [armedSource, setLinkSource] = useState<string | null>(null);
   const initialFitDone = useRef(false);
 
-  const { fitView } = useReactFlow<WorkerFlowNode, ProvenanceFlowEdge>();
+  // True once the user panned or zoomed: their view then stays put until they
+  // ask for a fit (Fit View, Reset Layout).
+  const userMoved = useRef(false);
+  const fittedSize = useRef("");
+  const savedViewport = useRef<Viewport | null>(null);
+
+  const { fitView, getViewport, setViewport } = useReactFlow<WorkerFlowNode, ProvenanceFlowEdge>();
+  const width = useViewportStore((s) => s.width);
+  const height = useViewportStore((s) => s.height);
 
   // Measured edges come from the provenance store, filtered to workers
   // still on the canvas (an edge whose endpoint departed drops from the
   // graph but stays in the store — still findable via CausalityPanel).
-  const measuredEdges = toFlowEdges(selectVisibleEdges(provenanceEdges, new Set(workerIds)), names);
+  const live = new Set(workerIds);
+  const measuredEdges = toFlowEdges(selectVisibleEdges(provenanceEdges, live), names);
+  // The same rule for annotations: xyflow draws nothing for an edge with a
+  // missing end, so the legend, the hint and the export must not count it.
+  const visibleManualEdges = manualEdges.filter(
+    (edge) => live.has(edge.source) && live.has(edge.target),
+  );
+  // An armed source that departed is no longer armed.
+  const linkSource = armedSource !== null && live.has(armedSource) ? armedSource : null;
 
   // Layout: only measured edges feed ELK's crossing minimization; manual
   // annotations never did.
@@ -257,28 +300,63 @@ function WorkerGraphInner({
     };
   });
 
-  const edges = [...measuredEdges, ...manualEdges].map((edge) => ({
+  const edges = [...measuredEdges, ...visibleManualEdges].map((edge) => ({
     ...edge,
     selected: selectedEdgeIds.has(edge.id),
   }));
   const overlayOpen = isLayouting || layoutError !== null;
   const presentKinds = new Set<GraphEdgeKind>(edges.flatMap((e) => (e.data ? [e.data.kind] : [])));
-  const selectedManualIds = manualEdges
+  const fitTop = legendClearance(presentKinds);
+  const selectedManualIds = visibleManualEdges
     .filter((edge) => selectedEdgeIds.has(edge.id))
     .map((edge) => edge.id);
 
-  // Fit the view once, after the first layout lands. The guard is consumed
-  // inside the rAF: while occluded, Chromium suppresses rAF and a topology
-  // change cancels the pending fit — leaving the guard unset lets the next
-  // layout completion schedule it again instead of losing it forever.
+  // A hidden <Activity> (the List tab, another page) runs xyflow's effect
+  // cleanups, which destroy its pan/zoom and reset its store, so the viewport
+  // is saved as the graph hides and put back once xyflow has rebuilt itself.
+  // The save is a layout effect: those run their cleanup before any passive one.
+  useLayoutEffect(
+    () => () => {
+      savedViewport.current = getViewport();
+    },
+    [getViewport],
+  );
   useEffect(() => {
+    if (savedViewport.current) void setViewport(savedViewport.current);
+  }, [setViewport]);
+
+  // Fit the view once per non-empty graph, after its first layout lands (with
+  // no worker left xyflow unmounts, so the next graph starts at the default
+  // viewport). The guard is consumed inside the rAF: while occluded, Chromium
+  // suppresses rAF and a topology change cancels the pending fit — leaving
+  // the guard unset lets the next layout completion schedule it again instead
+  // of losing it forever.
+  const isEmpty = workerIds.length === 0;
+  useEffect(() => {
+    if (isEmpty) {
+      initialFitDone.current = false;
+      userMoved.current = false;
+      return undefined;
+    }
     if (isLayouting || positions.size === 0 || initialFitDone.current) return undefined;
     const raf = requestAnimationFrame(() => {
       initialFitDone.current = true;
-      void fitView({ duration: reducedMotion ? 0 : 300, padding: FIT_VIEW_PADDING });
+      void fitView({ duration: reducedMotion ? 0 : 300, padding: fitViewPadding(width, fitTop) });
     });
     return () => cancelAnimationFrame(raf);
-  }, [isLayouting, positions, fitView, reducedMotion]);
+  }, [isEmpty, isLayouting, positions, fitView, reducedMotion, width, fitTop]);
+
+  // Refit when the pane changes size (the detail panel opens or closes, the
+  // window resizes), unless the user has moved the view. The compared size
+  // keeps a re-run without a new size from moving anything: showing a hidden
+  // <Activity> runs every effect again, and a new edge kind grows the legend.
+  useEffect(() => {
+    const size = `${width}x${height}`;
+    if (width === 0 || size === fittedSize.current) return;
+    fittedSize.current = size;
+    if (!initialFitDone.current || userMoved.current) return;
+    void fitView({ duration: reducedMotion ? 0 : 300, padding: fitViewPadding(width, fitTop) });
+  }, [width, height, fitView, reducedMotion, fitTop]);
 
   const onNodesChange: OnNodesChange<WorkerFlowNode> = (changes) => {
     setNodeUi((previous) => reduceNodeUi(previous, changes));
@@ -388,7 +466,7 @@ function WorkerGraphInner({
         openDetail(id);
         return;
       }
-      if (linkSource !== id && workerIds.includes(linkSource)) {
+      if (linkSource !== id) {
         onConnect({ source: linkSource, target: id, sourceHandle: null, targetHandle: null });
       }
       setLinkSource(null);
@@ -398,6 +476,7 @@ function WorkerGraphInner({
   };
 
   const resetLayout = (): void => {
+    userMoved.current = false;
     setNodeUi(
       (previous) =>
         new Map(previous.entries().map(([id, ui]) => [id, { ...ui, position: undefined }])),
@@ -413,14 +492,13 @@ function WorkerGraphInner({
         position: node.position,
         data: { label: names[node.id] ?? node.id, index: node.data.index },
       })),
-      manualEdges,
+      visibleManualEdges,
     );
 
   // Imports apply to what is live: saved positions for workers still
   // running, and annotation edges whose two ends are both on the canvas.
   // Nothing is fabricated for a worker that is not running.
   const importWorkflow = (workflow: WorkflowDefinition): string => {
-    const live = new Set(workerIds);
     const placed = workflow.nodes.filter((node) => live.has(node.id));
     const annotations = workflow.edges.filter(
       (edge) => live.has(edge.source) && live.has(edge.target),
@@ -431,19 +509,23 @@ function WorkerGraphInner({
         next.set(node.id, { ...next.get(node.id), position: node.position });
       return next;
     });
-    setManualEdges((current) => {
-      const known = new Set(current.map((edge) => edge.id));
-      return [
-        ...current,
-        ...annotations
-          .filter((edge) => !known.has(edge.id))
-          .map((edge) => manualEdge(edge.id, edge.source, edge.target)),
-      ];
+    // An id already on the canvas, or repeated within the file, is added once.
+    const known = new Set(manualEdges.map((edge) => edge.id));
+    const added = annotations.filter((edge) => {
+      if (known.has(edge.id)) return false;
+      known.add(edge.id);
+      return true;
     });
-    return `Placed ${placed.length} Of ${workflow.nodes.length} Nodes, Added ${annotations.length} Annotations`;
+    setManualEdges((current) => [
+      ...current,
+      ...added.map((edge) => manualEdge(edge.id, edge.source, edge.target)),
+    ]);
+    return `Placed ${placed.length} Of ${workflow.nodes.length} Nodes, Added ${added.length} ${
+      added.length === 1 ? "Annotation" : "Annotations"
+    }`;
   };
 
-  if (workerIds.length === 0) {
+  if (isEmpty) {
     return (
       <EmptyState
         title="No Workers Running"
@@ -510,6 +592,13 @@ function WorkerGraphInner({
         onNodeContextMenu={handleNodeContextMenu}
         onEdgeClick={handleEdgeClick}
         onKeyDown={handleKeyDown}
+        // Only a gesture reaches this; a fit or a zoom button does not.
+        onMoveStart={() => {
+          userMoved.current = true;
+        }}
+        // Below xyflow's default 0.5, where a fit in the narrow pane beside the
+        // detail panel already cuts a graph three nodes wide.
+        minZoom={0.2}
         // Focus leaving the graph disarms a pending link. (On the flow
         // wrapper, not the outer div: Biome rejects handlers on static elements.)
         onBlur={(e) => {
@@ -519,6 +608,7 @@ function WorkerGraphInner({
         // edges; this app has no reconnect, so selection keeps 12's stacking.
         elevateEdgesOnSelect={false}
         deleteKeyCode={causalityTarget ? null : ["Backspace", "Delete"]}
+        ariaLabelConfig={ARIA_LABELS}
         proOptions={{ hideAttribution: true }}
       >
         <Background gap={20} size={1} />
@@ -540,8 +630,22 @@ function WorkerGraphInner({
           </Panel>
         )}
 
-        <MiniMap<WorkerFlowNode> nodeColor={(node) => workerColor(node.data.index)} />
+        {showsMiniMap(width) && (
+          <MiniMap<WorkerFlowNode>
+            position="bottom-left"
+            width={160}
+            height={110}
+            nodeColor={(node) => STATE_COLOR[states[node.id] ?? "idle"]}
+          />
+        )}
         <GraphControls
+          fitTop={fitTop}
+          onUserMove={() => {
+            userMoved.current = true;
+          }}
+          onFitView={() => {
+            userMoved.current = false;
+          }}
           onResetLayout={resetLayout}
           onDeleteEdge={selectedManualIds.length > 0 ? deleteSelectedManualEdges : undefined}
           getWorkflow={getWorkflow}

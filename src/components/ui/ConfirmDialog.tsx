@@ -65,7 +65,7 @@ export function ConfirmDialog({
     >
       <h2
         id={titleId}
-        className="m-0 font-display font-semibold text-(length:--text-lg) text-fg-bright"
+        className="m-0 font-display font-semibold text-(length:--text-lg) text-fg-bright wrap-anywhere"
       >
         {title}
       </h2>

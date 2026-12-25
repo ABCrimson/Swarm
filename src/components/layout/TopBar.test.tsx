@@ -1,9 +1,10 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
 import { describe, expect, it } from "vitest";
 import { TopBar } from "#components/layout/TopBar";
 import { DEFAULT_KEYBINDINGS } from "#lib/keybindings";
-import { keybindingsAtom } from "#store/ui";
+import { commandPaletteOpenAtom, keybindingsAtom } from "#store/ui";
 
 function renderBar(store = createStore()) {
   render(
@@ -31,5 +32,16 @@ describe("TopBar", () => {
     renderBar(store);
 
     expect(screen.getByText("Ctrl+Shift+P", { selector: "kbd" })).toBeInTheDocument();
+  });
+
+  it("opens the command palette on a click", async () => {
+    const store = renderBar();
+    const button = screen.getByRole("button", { name: /^Search Or Run A Command/ });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+
+    await userEvent.click(button);
+
+    expect(store.get(commandPaletteOpenAtom)).toBe(true);
+    expect(button).toHaveAttribute("aria-expanded", "true");
   });
 });

@@ -133,7 +133,7 @@ The particle system runs a three-stage GPU pipeline:
 2. **Render:** Instanced billboard quads with additive blending (`src-alpha + one`). Triangle-strip topology, 4 vertices per particle.
 3. **Post-process:** The scene renders into one intermediate texture, then:
    - Dual-Kawase bloom (4-level mip chain: threshold, downsample, upsample)
-   - One final pass onto the canvas that adds the bloom, applies the chromatic aberration (per-channel radial UV offset) and the vignette (smoothstep edge darkening), so no full-resolution texture besides the scene is held
+   - One final pass onto the canvas that adds the bloom, applies the chromatic aberration (a radial offset of the red and blue channels, at most 2 px per axis, at the corners) and the vignette (smoothstep edge darkening), so no full-resolution texture besides the scene is held
 
 Draw and post-processing share one command encoder and one queue submit per frame; each simulation step has its own submit because its clock write must land before its dispatch.
 
@@ -150,7 +150,7 @@ The renderer measures real GPU latency -- submit to `queue.onSubmittedWorkDone()
 | avg latency > 8ms | Reduce the drawn count by 20% | min 2,000 |
 | avg latency < 2ms | Increase the drawn count by 10% | max 10,000 (the buffer capacity) |
 
-The count starts at the 10,000 capacity. The averaged latency is exposed via `gpuFrameTimeAtom` for the performance overlay and the status bar. Simulation runs in fixed steps (at most 3 per frame), so a slow frame never inflates a step.
+The count starts at the 10,000 capacity. The averaged latency is exposed via `gpuFrameTimeAtom` for the performance overlay and the status bar. Simulation runs in fixed steps (at most 3 per frame), so a slow frame never inflates a step; a frame with no step due submits nothing, so a display above 60 Hz redraws only when the simulation advanced.
 
 ### Fallback
 

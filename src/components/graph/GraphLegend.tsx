@@ -16,6 +16,17 @@ interface GraphLegendProps {
 /** Title Case group header separating measured facts from the user-drawn annotation kind — see the component doc for why this can't just be "one more row" visually. */
 const ANNOTATION_GROUP_LABEL = "Annotation";
 
+/**
+ * The room (px) a fit keeps free at the top of the pane so that no node ends up
+ * under the legend: 16 px below its bottom edge, and never less than 88 px. It is
+ * computed from the kinds, not measured, so a fit needs no rendered legend.
+ */
+export function legendClearance(presentKinds: ReadonlySet<GraphEdgeKind>): number {
+  const rows = MEASURED_KINDS.filter((kind) => presentKinds.has(kind)).length;
+  const annotationGroup = presentKinds.has("manual") ? 59 : 0;
+  return Math.max(88, Math.ceil(43 + 22.5 * rows + annotationGroup));
+}
+
 /** One swatch row: a static line in the kind's stroke and dash (the canvas pulse is not drawn here). */
 function LegendRow({ kind }: { readonly kind: GraphEdgeKind }): React.ReactElement {
   const { stroke, dash } = KIND_STYLE[kind];

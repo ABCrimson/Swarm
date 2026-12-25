@@ -108,10 +108,8 @@ export function useParticleSync({ device, system }: ParticleSyncConfig): void {
     };
 
     let pending: number | null = null;
-    // Not `??=`: the installed React Compiler (oxc-transform-react) leaves any component or hook that contains a logical assignment uncompiled.
     const schedule = (): void => {
-      if (pending !== null) return;
-      pending = requestAnimationFrame(() => {
+      pending ??= requestAnimationFrame(() => {
         pending = null;
         write();
       });

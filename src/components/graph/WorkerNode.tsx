@@ -4,7 +4,7 @@ import type { CSSProperties } from "react";
 import { Badge, stateLabels } from "#components/ui/Badge";
 import { Pill } from "#components/ui/Pill";
 import { escapeForDisplay } from "#lib/display-escape";
-import { withAlpha, workerColor } from "#lib/theme";
+import { workerColor } from "#lib/theme";
 import { useProvenanceStore } from "#store/provenance";
 import { useWorkerStore } from "#store/workers";
 
@@ -28,11 +28,13 @@ const handleStyle = (color: string): CSSProperties => ({ "--handle-color": color
  *
  * The node subscribes to its own worker's name/state/PID and file count
  * with primitive selectors, so a PTY output chunk (which replaces the
- * worker object) re-renders nothing here, and the graph itself never
- * re-renders for a state change. Keyboard focus and the accessible name
- * live on xyflow's node wrapper (see `WorkerGraph`'s `ariaLabel`); this
- * content is presentational. Glow and hover scale are CSS (`graph.css`),
- * off under reduced motion.
+ * worker object) re-renders nothing, here or in the graph. (A state or PID
+ * change does re-render the graph, whose node labels name both.) Keyboard
+ * focus and the accessible name live on xyflow's node wrapper (see
+ * `WorkerGraph`'s `ariaLabel`); this content is presentational. The border
+ * and glow take the state's colour in CSS (`graph.css`), which also turns the
+ * glow's pulse and the hover scale off under reduced motion; the worker's own
+ * colour marks its two handles.
  */
 export function WorkerNode({ data }: NodeProps<WorkerFlowNode>): React.ReactElement | null {
   const { workerId, index } = data;
@@ -47,15 +49,7 @@ export function WorkerNode({ data }: NodeProps<WorkerFlowNode>): React.ReactElem
   const color = workerColor(index);
 
   return (
-    <div
-      className="worker-node"
-      data-state={state}
-      style={{
-        "--node-border": withAlpha(color, 0.5),
-        "--node-glow": withAlpha(color, 0.3),
-        "--node-glow-far": withAlpha(color, 0.15),
-      }}
-    >
+    <div className="worker-node" data-state={state}>
       <Handle
         type="target"
         position={Position.Top}

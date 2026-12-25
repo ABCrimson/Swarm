@@ -781,8 +781,10 @@ export function Settings(): React.ReactElement {
               : "Not Saved Outside The Desktop App"
         }
       />
-      {/* Only the column's first group (inside the API-key form) sits on the header without a top pad. */}
-      <div className="flex flex-col divide-y divide-border px-7 pb-6 [&>:first-child>section]:pt-0">
+      {/* One ground under the whole column keeps its text off the particles. No backdrop-blur: it
+          would blur the full column again on every frame the particles draw. The first group
+          (inside the API-key form) takes its top pad from the ground. */}
+      <div className="mx-7 mb-6 flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-0/85 px-4 pt-4 [&>:first-child>section]:pt-0">
         {savedApiKey === null ? (
           <ApiKeyForm savedKey="" />
         ) : (
