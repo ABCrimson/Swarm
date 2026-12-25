@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SplitPane } from "#components/layout/SplitPane";
 import { paneSizesAtom } from "#store/ui";
 
@@ -19,12 +19,6 @@ function renderSplit(store = createStore(), direction: "horizontal" | "vertical"
   );
   return { store, grid, writes, divider: screen.getByRole("separator") };
 }
-
-beforeEach(() => {
-  // jsdom implements neither pointer capture method.
-  HTMLElement.prototype.setPointerCapture = vi.fn();
-  HTMLElement.prototype.releasePointerCapture = vi.fn();
-});
 
 describe("SplitPane", () => {
   it("lays out the panes from the persisted size", () => {

@@ -62,20 +62,13 @@ vi.mock(import("@xyflow/react"), async (importOriginal) => {
 vi.mock(import("#lib/tauri"), async (importOriginal) => ({ ...(await importOriginal()), ...ipc }));
 
 /**
- * jsdom has no layout engine, so a real `ResizeObserver` never fires and
- * `DOMMatrixReadOnly` (which XYFlow's own node-measurement path reaches
- * for once a resize entry arrives) doesn't exist either — feeding XYFlow
- * a synthetic resize entry to get past a no-op observer trades one
- * missing-API error for the next one. A no-op mock (matching this
- * codebase's established practice — see `ParticleBackground.test.tsx`'s
- * documented decision to stop short of the same wall) means XYFlow never
- * considers a node "measured" and never paints an edge `<path>` at all —
- * so this file asserts on OUR OWN render-time computations (the legend's
- * kind rows, the empty-causality hint, the provenance store's edge
- * count, the edges posted to the ELK layout worker) rather than XYFlow's
- * internal `.react-flow__edge` DOM output,
- * which would be vacuously zero here regardless of what WorkerGraph
- * computed.
+ * jsdom has no `ResizeObserver` and no layout, so this no-op stands in:
+ * XYFlow never considers a node "measured" and never paints an edge
+ * `<path>` at all — so this file asserts on OUR OWN render-time computations
+ * (the legend's kind rows, the empty-causality hint, the provenance store's
+ * edge count, the edges posted to the ELK layout worker) rather than XYFlow's
+ * internal `.react-flow__edge` DOM output, which would be vacuously zero here
+ * regardless of what WorkerGraph computed.
  */
 class MockResizeObserver {
   observe(): void {}
