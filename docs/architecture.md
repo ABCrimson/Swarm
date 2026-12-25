@@ -578,7 +578,8 @@ from Tauri core only `core:event:allow-listen`, `core:event:allow-unlisten` and
 (pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (40 of the 44; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:default`, and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
 `write-file` with **no static path scope** (only what the user picks in a dialog), `fs:deny-default` and
 a deny list (app data, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.claude`,
-`.codex`, `.git-credentials`, `.netrc`); opener `openUrl` for `https://*/*/*/compare/*` and no
+`.codex`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, `.cargo/credentials.toml`,
+`.cargo/credentials`, `.config/gcloud`, `AppData/Roaming/GitHub CLI`, `AppData/Roaming/gcloud`); opener `openUrl` for `https://*/*/*/compare/*` and no
 `openPath` grant: a worker's worktree folder opens through the native `open_worker_directory`, by
 worker id, so no file an agent writes under the worktrees can be opened from the webview. **CSP:** `default-src 'self'; script-src 'self'; style-src 'self'
 'unsafe-inline'; img-src 'self'; connect-src ipc: http://ipc.localhost https://api.anthropic.com;

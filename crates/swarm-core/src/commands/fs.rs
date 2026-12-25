@@ -32,13 +32,13 @@
 //! lower-case with leading dots ignored); every path under the data
 //! directory's `codex-home/`, the Codex workers' private homes (each
 //! holds a copy of the operator's `auth.json`); and the credential stores
-//! under `~`: the capability's fs:scope deny list
-//! (`.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`,
-//! `.config/gh`, `.claude`, `.codex`, `.git-credentials`, `.netrc`), plus
-//! `AppData/Roaming/GitHub CLI` (gh on Windows), `.npmrc`, `.pypirc`,
-//! `.cargo/credentials.toml`, `.cargo/credentials`, `.config/gcloud` and
-//! `AppData/Roaming/gcloud` (gcloud on Windows). A hard link to a secret
-//! is not detected.
+//! under `~` that the desktop capability's fs:scope denies the webview too
+//! ([`DENIED_HOME_ENTRIES`]): `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`,
+//! `.docker`, `.config/gh`, `.claude`, `.codex`, `.git-credentials`,
+//! `.netrc`, `AppData/Roaming/GitHub CLI` (gh on Windows), `.npmrc`,
+//! `.pypirc`, `.cargo/credentials.toml`, `.cargo/credentials`,
+//! `.config/gcloud` and `AppData/Roaming/gcloud` (gcloud on Windows). A
+//! hard link to a secret is not detected.
 
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -78,11 +78,10 @@ const DENIED_WRITE_DATA_FILE_PREFIXES: [&str; 6] = [
     crate::stores::StoreFile::Templates.file_name(),
 ];
 
-/// Home-relative directories and files that hold credentials: the
-/// fs:scope deny list in `src-tauri/capabilities/default.json` plus
-/// stores that list does not cover (gh's and gcloud's Windows config
-/// dirs, npm, PyPI, Cargo, gcloud on Linux and macOS).
-const DENIED_HOME_ENTRIES: [&str; 18] = [
+/// Home-relative directories and files that hold credentials. The fs:scope
+/// deny list in `src-tauri/capabilities/default.json` holds the same home
+/// entries, and a test of the desktop shell checks that it has every one.
+pub const DENIED_HOME_ENTRIES: [&str; 18] = [
     ".ssh",
     ".gnupg",
     ".aws",

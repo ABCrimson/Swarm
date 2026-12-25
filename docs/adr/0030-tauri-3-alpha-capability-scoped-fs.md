@@ -33,7 +33,9 @@ tests:
   its contents) for the rest of the session. They never create directories, delete or rename.
   `fs:deny-default` is set, and a `fs:scope` deny list covers the app data directory (`$APPDATA/**`)
   and credential stores under `$HOME` (`.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`,
-  `.config/gh`, `.claude`, `.codex`, `.git-credentials`, `.netrc`).
+  `.config/gh`, `.claude`, `.codex`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`,
+  `.cargo/credentials.toml`, `.cargo/credentials`, `.config/gcloud`, `AppData/Roaming/GitHub CLI`,
+  `AppData/Roaming/gcloud`).
 - `tauri-plugin-shell` is removed in favour of `tauri-plugin-opener`, scoped to exactly two things:
   `openUrl` for `https://*/*/*/compare/*` and `openPath` for `$HOME/.swarm/worktrees/**`. The plugin's
   injected link-click handler stays off.
