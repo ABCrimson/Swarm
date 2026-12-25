@@ -229,6 +229,27 @@ export function parseContent(raw: string): ParsedSegment[] {
   return segments;
 }
 
+/**
+ * One spelled and highlighted code line. Its props are strings, so the React
+ * Compiler returns the cached line while they are unchanged: a streamed delta
+ * tokenises again only the lines whose text changed.
+ */
+function CodeLine({
+  text,
+  language,
+}: {
+  readonly text: string;
+  readonly language: string | undefined;
+}): React.ReactElement {
+  const spelled = spellInvisibleInCode(text);
+  return (
+    <span>
+      {paintSpelled(spelled, highlightCodeLine(spelled.text, language))}
+      {"\n"}
+    </span>
+  );
+}
+
 function CodeBlock({ segment }: { readonly segment: ParsedSegment }): React.ReactElement {
   const lines: { readonly key: number; readonly text: string }[] = [];
   let offset = segment.start;
@@ -244,15 +265,9 @@ function CodeBlock({ segment }: { readonly segment: ParsedSegment }): React.Reac
     >
       {segment.language && <span className={LANG_LABEL}>{escapeForDisplay(segment.language)}</span>}
       <code>
-        {lines.map((line) => {
-          const spelled = spellInvisibleInCode(line.text);
-          return (
-            <span key={line.key}>
-              {paintSpelled(spelled, highlightCodeLine(spelled.text, segment.language))}
-              {"\n"}
-            </span>
-          );
-        })}
+        {lines.map((line) => (
+          <CodeLine key={line.key} text={line.text} language={segment.language} />
+        ))}
       </code>
     </pre>
   );
