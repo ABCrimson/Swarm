@@ -3,8 +3,9 @@
 // one box on Detail, AI Chat and Ship, so a tab switch neither moves the tabs
 // nor resizes the graph, and at the smallest window (800 px,
 // src-tauri/tauri.conf.json) it leaves the graph at least two fifths of the
-// row. The ELK layout runs in the test-only worker fake, and `#lib/tauri` is
-// mocked in spy mode, as in WorkerGraph's suite.
+// row and the AI Chat toolbar still names the model. The ELK layout runs in
+// the test-only worker fake, and `#lib/tauri` is mocked in spy mode, as in
+// WorkerGraph's suite.
 
 import "#test/browser-styles";
 import { getDefaultStore } from "jotai";
@@ -94,4 +95,19 @@ it("leaves the graph two fifths of the row at the smallest window", async () => 
   expect(detail?.width).toBeLessThanOrEqual((800 - SIDEBAR) * 0.6);
   expect(chat).toEqual(detail);
   expect(ship).toEqual(detail);
+});
+
+it("still names the chat's model at the smallest window", async () => {
+  await panelBoxes(800);
+  await page.getByRole("tab", { name: "AI Chat" }).click();
+
+  const label = () =>
+    page
+      .getByRole("complementary", { name: "Worker Details" })
+      .element()
+      .querySelector('[aria-haspopup="listbox"] .truncate');
+  await expect.poll(() => label()?.clientWidth).toBeGreaterThanOrEqual(60);
+  await expect
+    .element(page.getByRole("button", { name: "Inject Instruction", exact: true }))
+    .toBeVisible();
 });
