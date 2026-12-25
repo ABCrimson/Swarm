@@ -12,6 +12,7 @@ import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import {
   type AgentTranscriptItem,
+  type PermissionItem,
   type PermissionState,
   useAgentSessionStore,
   useAgentTranscript,
@@ -47,6 +48,8 @@ function permissionLabel(state: PermissionState, subclass: string | null | undef
       return "Denied";
     case "expired":
       return "Expired Unanswered";
+    case "gone":
+      return "No Longer Open";
   }
 }
 
@@ -57,6 +60,7 @@ const PERMISSION_TONE: Readonly<Record<PermissionState, PillTone>> = {
   allow: "success",
   deny: "danger",
   expired: "neutral",
+  gone: "neutral",
 };
 
 /** A tool input as a record for `ToolCallDisplay`; a non-object input is wrapped, not dropped. */
@@ -150,7 +154,7 @@ const PERMISSION_PENDING = `${PERMISSION} border-[oklch(0.55_0.15_75)] bg-[oklch
 
 const PERMISSION_QUIET = `${PERMISSION} border-border bg-surface-2/60`;
 
-/** The row's frame agrees with its pill: red only for a denial, quiet once allowed or expired. */
+/** The row's frame agrees with its pill: red only for a denial, quiet once allowed or no longer waiting. */
 const PERMISSION_FRAME: Readonly<Record<PermissionState, string>> = {
   report: PERMISSION_DENIED,
   pending: PERMISSION_PENDING,
@@ -158,6 +162,7 @@ const PERMISSION_FRAME: Readonly<Record<PermissionState, string>> = {
   allow: PERMISSION_QUIET,
   deny: PERMISSION_DENIED,
   expired: PERMISSION_QUIET,
+  gone: PERMISSION_QUIET,
 };
 
 const PERMISSION_HEADER = "flex items-center gap-2";
@@ -256,7 +261,7 @@ function PermissionRow({
 }: {
   readonly workerId: string;
   readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
-  readonly item: Extract<AgentTranscriptItem, { kind: "permission" }>;
+  readonly item: PermissionItem;
 }): React.ReactElement {
   const { payload, state } = item;
   const waiting = state === "pending" || state === "answering";
