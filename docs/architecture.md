@@ -644,7 +644,8 @@ without a cast by the `--*` key that `src/react-css.d.ts` adds to React's `CSSPr
 `oklch(` literals remain where no token matches yet: the semantic tokens for them wait for the light-theme
 design direction, and the Biome GritQL plugins `biome-plugins/no-raw-oklch.grit` (TS/TSX) and
 `no-raw-oklch-css.grit` (CSS) fail `biome ci` on any new one. Their known exceptions are keyed on file and
-value (167 at this head); `pnpm check:raw-oklch` proves the fixtures still fail and no exception is stale.
+value; `pnpm check:raw-oklch` prints how many there are and proves the fixtures still fail and no exception
+is stale.
 The canvas, xterm, WebGPU, SVG-attribute and syntax-highlight consumers (`useTerminal.ts`,
 `chart-theme.ts`, `particles.ts`, `postprocess.ts`, `syntax-highlight.ts`) are outside the gate, because
 they need concrete colours, and `tokens.css` itself is too.
