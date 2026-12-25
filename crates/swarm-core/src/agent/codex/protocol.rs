@@ -4,7 +4,7 @@
 //! Transcribed from the schema codex-cli 0.156.1 generates
 //! (`codex app-server generate-json-schema`) and re-checked at
 //! [`VERIFIED_CODEX_VERSION`]: that release's schema and the stable npm
-//! `latest`'s (0.172.0 on 2026-12-01) are checked in under
+//! `latest`'s (0.180.0 on 2026-12-25) are checked in under
 //! `tests/fixtures/codex/schema/<version>/`,
 //! a test fails when a name in [`method`] or [`OPTED_OUT_NOTIFICATIONS`] is
 //! missing from the newest one, and the handshake was run against a live
@@ -26,7 +26,7 @@ use serde_json::value::RawValue;
 
 /// The codex-cli release these shapes were verified against: the newest
 /// schema snapshot under `tests/fixtures/codex/schema/`.
-pub const VERIFIED_CODEX_VERSION: &str = "0.174.0-alpha.15";
+pub const VERIFIED_CODEX_VERSION: &str = "0.181.0-alpha.18";
 
 /// Method names, grouped by direction.
 pub mod method {
@@ -338,7 +338,9 @@ impl SandboxMode {
 
 /// `approvalsReviewer` values this adapter sends. `auto_review` and
 /// `guardian_subagent` route approvals to Codex's own reviewer, bypassing
-/// SWARM, so they cannot be built.
+/// SWARM, so they cannot be built. Codex may default an eligible OpenAI
+/// session to `auto_review` when the field is absent, so `user` is always
+/// sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalsReviewer {

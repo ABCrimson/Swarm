@@ -18,7 +18,8 @@
 //! load: with a fresh home, `skills/list` returned the operator's user
 //! skills. And the empty `mcpServerStatus/list` of a private home was
 //! measured without an `auth.json` in it (that one again on 0.172.0 and
-//! 0.174.0-alpha.15, 2026-12-01).
+//! 0.174.0-alpha.15, 2026-12-01, and on 0.180.0 and 0.181.0-alpha.18,
+//! 2026-12-25).
 //!
 //! The home outlives the session: Codex keeps the worker's threads there,
 //! and `thread/resume` finds them only in the home that started them.
@@ -51,16 +52,17 @@ const AUTH_STAGING_FILE: &str = "auth.json.swarm-staging";
 
 /// The whole `config.toml` of a private home, rewritten at every spawn.
 /// It has no `[mcp_servers]` table and no plugins, and its `[features]`
-/// table turns off eight features that codex-cli 0.168.0-alpha.1, 0.172.0
-/// and 0.174.0-alpha.15 all list as `stable`: `apps` (the built-in
+/// table turns off eight features that codex-cli 0.168.0-alpha.1, 0.172.0,
+/// 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 all list as `stable`: `apps` (the built-in
 /// `codex_apps` connectors), `remote_plugin`, `computer_use` (`cua_repl`),
 /// `browser_use`, `browser_use_external`, `browser_use_full_cdp_access`,
 /// `in_app_browser` and `skill_mcp_dependency_install`. With `CODEX_HOME`
 /// at an empty directory, `codex features list` reads all eight `true` on
-/// all three builds. At a home holding only this file it reads all eight
-/// `false` on 0.172.0 and 0.174.0-alpha.15; on 0.168.0-alpha.1 the same
-/// reading was taken with only the first five keys, which left the three
-/// browser keys `true` (all 2026-12-01). Which tools each of the eight
+/// all five builds. At a home holding only this file it reads all eight
+/// `false` on 0.172.0, 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18; on
+/// 0.168.0-alpha.1 the same reading was taken with only the first five keys,
+/// which left the three browser keys `true` (0.180.0 and 0.181.0-alpha.18 on
+/// 2026-12-25, the others on 2026-12-01). Which tools each of the eight
 /// grants a worker is not measured. Every other key keeps Codex's default.
 const SWARM_CONFIG: &str = "\
 # Written by Swarm Orchestrator at every spawn of this Codex worker; edits are overwritten.

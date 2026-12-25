@@ -71,7 +71,7 @@ Rows 1, 8 and 9 take their epics' planned sizes; rows 2 to 7 and row 10 are the 
 
 ## Minor Releases Before 0.15.0
 
-- Codex adapter watch: the app-server schema marks `sandbox` in `ThreadStartResponse`, `ThreadResumeResponse` and `ThreadForkResponse` as legacy in favor of `activePermissionProfile` (the newest checked-in schema, codex-cli 0.174.0-alpha.15, read 2026-12-01); the adapter moves when it is removed. — G2 watch item
+- Codex adapter watch: the app-server schema marks `sandbox` in `ThreadStartResponse`, `ThreadResumeResponse` and `ThreadForkResponse` as legacy in favor of `activePermissionProfile` (the newest checked-in schema, codex-cli 0.181.0-alpha.18, read 2026-12-25); the adapter moves when it is removed. — G2 watch item
 
 ---
 
@@ -379,7 +379,7 @@ Full provider fidelity in the conversation: composer, plan mode, attachments, on
 - Markdown pipeline. — W4.4
 - Keybinding engine. — W4.5
 - Composer: `@file` mentions, slash commands, image paste, queue and steer, permission-mode picker, context meter (Codex reports `last` usage and `modelContextWindow`; Claude needs the last request's usage from its assistant lines, because its result usage sums the turn's internal requests). — W4.6
-- Provider contract: capabilities matrix, attachments, five-way permission decisions, steer, fresh session in the same worker and worktree (a persisted `session_reset` event), typed file-change / command / plan blocks, plan mode with structured questions, and Codex re-verified at the newest app-server at every bump: the checked-in schemas (0.172.0, 0.174.0-alpha.15) and the method-name drift test exist at this head, with `VERIFIED_CODEX_VERSION` 0.174.0-alpha.15. — W4.7
+- Provider contract: capabilities matrix, attachments, five-way permission decisions, steer, fresh session in the same worker and worktree (a persisted `session_reset` event), typed file-change / command / plan blocks, plan mode with structured questions, and Codex re-verified at the newest app-server at every bump: the checked-in schemas (0.180.0, 0.181.0-alpha.18) and the method-name drift test exist at this head, with `VERIFIED_CODEX_VERSION` 0.181.0-alpha.18. — W4.7
 - One chat model: retire the webview Anthropic chat into a Rust adapter and close its CSP opening. — W4.10
 - Import or fork existing Claude Code / Codex CLI sessions into a worker. — W4.11
 - MCP Apps rendering in a sandboxed frame. — W4.12
@@ -491,5 +491,5 @@ Gate: the cross-provider team lead (W6.3) ships only if the 1.1.0 measurements s
 - Repository at the v0.14.1 tag, read 2026-12-01: `package.json` (version 0.14.1), `Cargo.toml` (`[workspace.package]` version), `CHANGELOG.md` `[0.14.1]`, `.peak-modern-holds.json`, `docs/architecture.md` (Known Gaps), `docs/daemon.md`, `docs/e2e.md`, `docs/updater-keys.md`, `docs/adr/README.md` (ADRs 0001-0040), `docs/adr/0029-windows-daemon-logon-task.md`, `docs/adr/0038-agent-provider-trust-model.md`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `crates/swarmd/src/ws.rs` (module doc), `crates/swarm-core/src/config.rs`, `crates/swarm-core/src/agent/codex.rs` (module doc: verified against codex-cli 0.174.0-alpha.15).
 - Planning record (not in this repository): the Waves 2-8 roadmap (2026-10-10); the Wave 2 durable-spine design and plan (2026-10-10); three external reviews pasted by the owner (a design review, an audit and an implementation roadmap with milestones M0-M5, 2026-10-12); the integration log and reports G1-G7 and G9 (2026-10-13).
 - Owner decisions of 2026-12-01 (not in this repository): the ACP adapter and registry installer in 0.18.0; a read-only Swarm MCP slice as a minor behind a committed per-CLI byte budget; a PWA first for remote reach and no relay before pairing; repository instructions for Claude workers as a size-counted append; a commissioned light-theme design direction; a first-run Welcome page.
-- codex-cli 0.172.0 and 0.174.0-alpha.15 app-server schemas, checked in under `crates/swarm-core/tests/fixtures/codex/schema/` (the 0.163.0-alpha.5 schema of 2026-10-13, G2, first marked `sandbox` legacy).
+- codex-cli 0.180.0 and 0.181.0-alpha.18 app-server schemas, checked in under `crates/swarm-core/tests/fixtures/codex/schema/` (the 0.163.0-alpha.5 schema of 2026-10-13, G2, first marked `sandbox` legacy).
 - Agent Client Protocol, fetched 2026-10-13: https://agentclientprotocol.com/overview/introduction, https://agentclientprotocol.com/get-started/registry, https://agentclientprotocol.com/get-started/agents, https://raw.githubusercontent.com/agentclientprotocol/registry/main/FORMAT.md ("Each binary distribution may include a `sha256` …").
