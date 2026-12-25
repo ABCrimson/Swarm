@@ -23,12 +23,13 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useViewportStore,
 } from "@xyflow/react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { GraphContextMenu } from "#components/graph/GraphContextMenu";
-import { FIT_VIEW_PADDING, GraphControls } from "#components/graph/GraphControls";
+import { fitViewPadding, GraphControls, showsMiniMap } from "#components/graph/GraphControls";
 import { GraphLegend } from "#components/graph/GraphLegend";
 import type { GraphEdgeKind, ProvenanceFlowEdge } from "#components/graph/ProvenanceEdge";
 import { KIND_LABEL, KIND_STYLE, ProvenanceEdge } from "#components/graph/ProvenanceEdge";
@@ -231,9 +232,14 @@ function WorkerGraphInner({
   const [armedSource, setLinkSource] = useState<string | null>(null);
   const initialFitDone = useRef(false);
 
+  // True once the user panned or zoomed: their view then stays put until they
+  // ask for a fit (Fit View, Reset Layout).
+  const userMoved = useRef(false);
+  const fittedWidth = useRef(0);
   const savedViewport = useRef<Viewport | null>(null);
 
   const { fitView, getViewport, setViewport } = useReactFlow<WorkerFlowNode, ProvenanceFlowEdge>();
+  const width = useViewportStore((s) => s.width);
 
   // Measured edges come from the provenance store, filtered to workers
   // still on the canvas (an edge whose endpoint departed drops from the
@@ -313,15 +319,27 @@ function WorkerGraphInner({
   useEffect(() => {
     if (isEmpty) {
       initialFitDone.current = false;
+      userMoved.current = false;
       return undefined;
     }
     if (isLayouting || positions.size === 0 || initialFitDone.current) return undefined;
     const raf = requestAnimationFrame(() => {
       initialFitDone.current = true;
-      void fitView({ duration: reducedMotion ? 0 : 300, padding: FIT_VIEW_PADDING });
+      void fitView({ duration: reducedMotion ? 0 : 300, padding: fitViewPadding(width) });
     });
     return () => cancelAnimationFrame(raf);
-  }, [isEmpty, isLayouting, positions, fitView, reducedMotion]);
+  }, [isEmpty, isLayouting, positions, fitView, reducedMotion, width]);
+
+  // Refit when the pane changes width (the detail panel opens or closes, the
+  // window resizes), unless the user has moved the view. The compared width
+  // keeps a re-run without a new width from moving anything: showing a hidden
+  // <Activity> runs every effect again.
+  useEffect(() => {
+    if (width === 0 || width === fittedWidth.current) return;
+    fittedWidth.current = width;
+    if (!initialFitDone.current || userMoved.current) return;
+    void fitView({ duration: reducedMotion ? 0 : 300, padding: fitViewPadding(width) });
+  }, [width, fitView, reducedMotion]);
 
   const onNodesChange: OnNodesChange<WorkerFlowNode> = (changes) => {
     setNodeUi((previous) => reduceNodeUi(previous, changes));
@@ -441,6 +459,7 @@ function WorkerGraphInner({
   };
 
   const resetLayout = (): void => {
+    userMoved.current = false;
     setNodeUi(
       (previous) =>
         new Map(previous.entries().map(([id, ui]) => [id, { ...ui, position: undefined }])),
@@ -556,6 +575,13 @@ function WorkerGraphInner({
         onNodeContextMenu={handleNodeContextMenu}
         onEdgeClick={handleEdgeClick}
         onKeyDown={handleKeyDown}
+        // Only a gesture reaches this; a fit or a zoom button does not.
+        onMoveStart={() => {
+          userMoved.current = true;
+        }}
+        // Below xyflow's default 0.5, so that a fit shows the whole graph in
+        // the narrow pane beside the detail panel.
+        minZoom={0.2}
         // Focus leaving the graph disarms a pending link. (On the flow
         // wrapper, not the outer div: Biome rejects handlers on static elements.)
         onBlur={(e) => {
@@ -587,8 +613,21 @@ function WorkerGraphInner({
           </Panel>
         )}
 
-        <MiniMap<WorkerFlowNode> nodeColor={(node) => workerColor(node.data.index)} />
+        {showsMiniMap(width) && (
+          <MiniMap<WorkerFlowNode>
+            position="bottom-left"
+            width={160}
+            height={110}
+            nodeColor={(node) => workerColor(node.data.index)}
+          />
+        )}
         <GraphControls
+          onUserMove={() => {
+            userMoved.current = true;
+          }}
+          onFitView={() => {
+            userMoved.current = false;
+          }}
           onResetLayout={resetLayout}
           onDeleteEdge={selectedManualIds.length > 0 ? deleteSelectedManualEdges : undefined}
           getWorkflow={getWorkflow}

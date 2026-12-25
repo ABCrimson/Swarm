@@ -1,10 +1,12 @@
-// WorkerGraph's node context menu in real Chromium and WebKit (vitest.config.ts,
-// project `browser`): the engine owns the top layer, focus and the popover's
-// light dismiss. Two request rules are proven here. Each right-click is its
-// own request, so one at the same point of the same node as the open menu's
-// still mounts a fresh menu and moves focus to its first item. A right-press
-// whose gesture is cancelled before its release (`openContextMenu` in
-// `#lib/context-menu`) leaves no menu mounted.
+// WorkerGraph in real Chromium and WebKit (vitest.config.ts, project
+// `browser`), with the app's styles: when the view is fitted and refitted,
+// that a fitted graph is under no overlay, and the node context menu. For the
+// menu the engine owns the top layer, focus and the popover's light dismiss,
+// and two request rules are proven. Each right-click is its own request, so
+// one at the same point of the same node as the open menu's still mounts a
+// fresh menu and moves focus to its first item. A right-press whose gesture
+// is cancelled before its release (`openContextMenu` in `#lib/context-menu`)
+// leaves no menu mounted.
 //
 // The first right-click is a real one; the requests after it are
 // `contextmenu` events dispatched on the node. The open menu sits below and
@@ -21,6 +23,7 @@
 // SessionCard's suite: it sits in an import cycle the browser mocker's
 // `importOriginal` never settles on.
 
+import "#test/browser-styles";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -62,7 +65,9 @@ afterEach(() => {
   host?.remove();
   root = undefined;
   host = undefined;
-  for (const id of ["w-a", "w-b"]) useWorkerStore.getState().removeWorker(id);
+  for (const id of [...useWorkerStore.getState().workers.keys()]) {
+    useWorkerStore.getState().removeWorker(id);
+  }
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
@@ -120,6 +125,108 @@ describe("WorkerGraph viewport (real browser)", () => {
 
     await expect.poll(() => document.querySelector('[data-id="w-b"]')).not.toBeNull();
     await expect.poll(() => viewport().isIdentity).toBe(false);
+  });
+});
+
+describe("WorkerGraph fit and overlays (real browser)", () => {
+  const paneWidth = (width: number): void => {
+    if (host === undefined) throw new Error("No Host");
+    host.style.inlineSize = `${width}px`;
+  };
+
+  /** Every node and overlay as a viewport rectangle. */
+  const rects = (selector: string): DOMRect[] =>
+    [...document.querySelectorAll(selector)].map((element) => element.getBoundingClientRect());
+
+  const overlap = (a: DOMRect, b: DOMRect): boolean =>
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+  /** What a fitted graph must satisfy: every node inside the pane and under no overlay. */
+  const covered = (): boolean => {
+    const [pane] = rects(".react-flow");
+    const nodes = rects(".react-flow__node");
+    if (pane === undefined || nodes.length === 0) return true;
+    const overlays = rects('.react-flow__minimap, [aria-label="Graph Controls"]');
+    return nodes.some(
+      (node) =>
+        node.left < pane.left ||
+        node.right > pane.right ||
+        node.top < pane.top ||
+        node.bottom > pane.bottom ||
+        overlays.some((overlay) => overlap(node, overlay)),
+    );
+  };
+
+  const scale = (): number =>
+    new DOMMatrixReadOnly(
+      getComputedStyle(document.querySelector(".react-flow__viewport") ?? document.body).transform,
+    ).a;
+
+  /** Resolves once the pan/zoom animation has left the scale unchanged for a while. */
+  const settled = async (): Promise<number> => {
+    let last = Number.NaN;
+    await expect
+      .poll(
+        () => {
+          const before = last;
+          last = scale();
+          return last === before;
+        },
+        { interval: 350, timeout: 10_000 },
+      )
+      .toBe(true);
+    return last;
+  };
+
+  beforeEach(() => {
+    for (const [i, id] of ["w-b", "w-c", "w-d", "w-e", "w-f"].entries()) {
+      useWorkerStore.getState().addWorker({
+        id,
+        name: `Worker ${i}`,
+        state: "running",
+        startedAt: new Date().toISOString(),
+      });
+    }
+  });
+
+  it("keeps the minimap and the buttons apart, and both off the fitted nodes", async () => {
+    mount();
+    await nodeA();
+    await expect.poll(covered).toBe(false);
+
+    const [miniMap] = rects(".react-flow__minimap");
+    const [controls] = rects('[aria-label="Graph Controls"]');
+    if (!(miniMap && controls)) throw new Error("No Overlays");
+    expect(overlap(miniMap, controls)).toBe(false);
+  });
+
+  it("refits when the pane narrows, and drops the minimap where there is no room for it", async () => {
+    mount();
+    await nodeA();
+    await expect.poll(covered).toBe(false);
+
+    paneWidth(300);
+
+    await expect.poll(() => document.querySelector(".react-flow__minimap")).toBeNull();
+    await expect.poll(covered).toBe(false);
+  });
+
+  it("leaves the view alone after Zoom In, until Fit View hands it back", async () => {
+    mount();
+    await nodeA();
+    await expect.poll(covered).toBe(false);
+    const fitted = await settled();
+    await userEvent.click(page.getByRole("button", { name: "Zoom In (+)" }));
+    const zoomed = await settled();
+    expect(zoomed).toBeCloseTo(fitted * 1.2, 2);
+
+    paneWidth(500);
+    expect(await settled()).toBe(zoomed);
+
+    await userEvent.click(page.getByRole("button", { name: "Fit View (0)" }));
+    await expect.poll(covered).toBe(false);
+    paneWidth(300);
+    await expect.poll(covered).toBe(false);
   });
 });
 

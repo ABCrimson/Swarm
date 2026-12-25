@@ -1,6 +1,7 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
-import { useReactFlow } from "@xyflow/react";
+import type { FitViewOptions } from "@xyflow/react";
+import { useReactFlow, useViewportStore } from "@xyflow/react";
 import { useAtomValue } from "jotai";
 import { useEffect, useEffectEvent } from "react";
 import { toast } from "sonner";
@@ -11,17 +12,31 @@ import type { WorkflowDefinition } from "#lib/workflow";
 import { parseWorkflow } from "#lib/workflow";
 import { causalityInspectorAtom, reducedMotionAtom } from "#store/ui";
 
+/** True when the graph pane is wide enough to spare a corner for the minimap. */
+export function showsMiniMap(width: number): boolean {
+  return width >= 640;
+}
+
 /**
- * The graph's fit margin. xyflow 12 read the number 0.2 as
- * `floor((viewport - viewport / (1 + 0.2)) / 2)` per side, which is 1/12 of
- * the viewport, i.e. `floor(viewport / 12)`; 13 reads numbers as pixels and "N%"
- * as `floor(viewport * N * 0.01)` (@xyflow/system parsePadding). "8.3334%" gives
- * exactly `floor(viewport / 12)` per side for every viewport side below about
- * 119,000 px; "8.333%" would fall 1 px short at every multiple of 12.
+ * The room a fit leaves around the nodes in a pane of `width` px, so that no
+ * node ends up under an overlay: the edge legend above, the button column on
+ * the right, and the minimap (or, without it, the "No Measured Causality Yet"
+ * hint) below.
  */
-export const FIT_VIEW_PADDING = "8.3334%";
+export function fitViewPadding(width: number) {
+  return {
+    top: "88px",
+    right: "72px",
+    bottom: showsMiniMap(width) ? "136px" : "56px",
+    left: "24px",
+  } satisfies FitViewOptions["padding"];
+}
 
 interface GraphControlsProps {
+  /** The user zoomed: the view is theirs, so nothing may refit it on its own. */
+  readonly onUserMove: () => void;
+  /** The user asked for a fit, which hands the view back to automatic refits. */
+  readonly onFitView: () => void;
   readonly onResetLayout: () => void;
   /** Present while a manual edge is selected. */
   readonly onDeleteEdge?: (() => void) | undefined;
@@ -68,20 +83,31 @@ function isTypingTarget(target: EventTarget | null): boolean {
  * `swarmd`-served browser page).
  */
 export function GraphControls({
+  onUserMove,
+  onFitView,
   onResetLayout,
   onDeleteEdge,
   getWorkflow,
   onImport,
 }: GraphControlsProps): React.ReactElement {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const width = useViewportStore((s) => s.width);
   const causalityOpen = useAtomValue(causalityInspectorAtom) !== null;
   const reducedMotion = useAtomValue(reducedMotionAtom);
   const filesAvailable = hasCapability("workspaceBrowsing") && isTauri();
 
-  const handleZoomIn = (): void => void zoomIn({ duration: reducedMotion ? 0 : 200 });
-  const handleZoomOut = (): void => void zoomOut({ duration: reducedMotion ? 0 : 200 });
-  const handleFitView = (): void =>
-    void fitView({ duration: reducedMotion ? 0 : 300, padding: FIT_VIEW_PADDING });
+  const handleZoomIn = (): void => {
+    onUserMove();
+    void zoomIn({ duration: reducedMotion ? 0 : 200 });
+  };
+  const handleZoomOut = (): void => {
+    onUserMove();
+    void zoomOut({ duration: reducedMotion ? 0 : 200 });
+  };
+  const handleFitView = (): void => {
+    onFitView();
+    void fitView({ duration: reducedMotion ? 0 : 300, padding: fitViewPadding(width) });
+  };
 
   const handleExport = async (): Promise<void> => {
     try {

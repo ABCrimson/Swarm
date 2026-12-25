@@ -21,7 +21,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { createStore, Provider } from "jotai";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FIT_VIEW_PADDING, GraphControls } from "#components/graph/GraphControls";
+import { fitViewPadding, GraphControls, showsMiniMap } from "#components/graph/GraphControls";
 import type { WorkflowDefinition } from "#lib/workflow";
 import { causalityInspectorAtom } from "#store/ui";
 
@@ -52,17 +52,34 @@ const WORKFLOW: WorkflowDefinition = {
 
 function renderControls(onImport = vi.fn(() => "Placed 1 Of 1 Nodes, Added 0 Annotations")) {
   const store = createStore();
+  const onUserMove = vi.fn();
+  const onFitView = vi.fn();
   render(
     <Provider store={store}>
       <ReactFlowProvider>
         <div className="react-flow">
-          <GraphControls onResetLayout={vi.fn()} getWorkflow={() => WORKFLOW} onImport={onImport} />
+          <GraphControls
+            onUserMove={onUserMove}
+            onFitView={onFitView}
+            onResetLayout={vi.fn()}
+            getWorkflow={() => WORKFLOW}
+            onImport={onImport}
+          />
         </div>
       </ReactFlowProvider>
     </Provider>,
   );
-  return { store, onImport };
+  return { store, onImport, onUserMove, onFitView };
 }
+
+describe("fitViewPadding", () => {
+  it("reserves the bottom for the minimap exactly where the minimap shows", () => {
+    expect(showsMiniMap(640)).toBe(true);
+    expect(fitViewPadding(640).bottom).toBe("136px");
+    expect(showsMiniMap(639)).toBe(false);
+    expect(fitViewPadding(639).bottom).toBe("56px");
+  });
+});
 
 describe("GraphControls — zoom-key gating", () => {
   it("responds to +/-/0 when the causality inspector is closed", async () => {
@@ -75,7 +92,22 @@ describe("GraphControls — zoom-key gating", () => {
     expect(zoomIn).toHaveBeenCalledTimes(1);
     expect(zoomOut).toHaveBeenCalledTimes(1);
     expect(fitView).toHaveBeenCalledTimes(1);
-    expect(fitView).toHaveBeenCalledWith({ duration: 300, padding: FIT_VIEW_PADDING });
+    // No ReactFlow measures a pane here, so the store's width is still 0.
+    expect(fitView).toHaveBeenCalledWith({ duration: 300, padding: fitViewPadding(0) });
+  });
+
+  it("reports a zoom as the user's move and a fit as giving the view back", async () => {
+    const user = userEvent.setup();
+    const { onUserMove, onFitView } = renderControls();
+
+    await user.click(screen.getByRole("button", { name: "Zoom In (+)" }));
+    await user.click(screen.getByRole("button", { name: "Zoom Out (-)" }));
+    expect(onUserMove).toHaveBeenCalledTimes(2);
+    expect(onFitView).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Fit View (0)" }));
+    expect(onUserMove).toHaveBeenCalledTimes(2);
+    expect(onFitView).toHaveBeenCalledTimes(1);
   });
 
   it("ignores +/-/0 entirely while the causality inspector is open", async () => {

@@ -25,6 +25,7 @@ import { getDefaultStore } from "jotai";
 import { Activity, Profiler } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fitViewPadding } from "#components/graph/GraphControls";
 import {
   reduceNodeUi,
   toFlowEdges,
@@ -47,7 +48,11 @@ const ipc = vi.hoisted(() => ({
 }));
 // Keeps the flow instance WorkerGraph itself uses, so a test can drive xyflow's
 // own delete path (jsdom paints no edge to click).
-const flow = vi.hoisted(() => ({ current: undefined as ReactFlowInstance | undefined }));
+const flow = vi.hoisted(() => ({
+  current: undefined as ReactFlowInstance | undefined,
+  /** Stands in for xyflow's fitView, which has no measured node to fit here. */
+  fitView: vi.fn(async () => true),
+}));
 vi.mock(import("@xyflow/react"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -55,7 +60,7 @@ vi.mock(import("@xyflow/react"), async (importOriginal) => {
     useReactFlow: ((...args: Parameters<typeof actual.useReactFlow>) => {
       const instance = actual.useReactFlow(...args);
       flow.current = instance;
-      return instance;
+      return { ...instance, fitView: flow.fitView };
     }) as never,
   };
 });
@@ -617,6 +622,49 @@ describe("WorkerGraph — interactions", () => {
     await waitForLayoutSettled();
 
     expect(transform()).toBe(panned);
+  });
+
+  // The zoom buttons' side of this rule is proven in the browser suite: with no
+  // layout, d3-zoom's animated zoom interpolates to NaN.
+  describe("refit on a width change", () => {
+    /** Gives every element this layout width; xyflow reads the pane's from `offsetWidth`. */
+    function layOut(width: number): void {
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(width);
+    }
+
+    function resizePane(width: number): void {
+      layOut(width);
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+    }
+
+    async function renderFitted(): Promise<void> {
+      layOut(1000);
+      await renderWith(createWorker({ id: "w-a", name: "Alpha" }));
+      await waitFor(() => expect(flow.fitView).toHaveBeenCalledTimes(1));
+      flow.fitView.mockClear();
+    }
+
+    it("fits the graph into the new width", async () => {
+      await renderFitted();
+
+      resizePane(520);
+
+      expect(flow.fitView).toHaveBeenCalledTimes(1);
+      expect(flow.fitView).toHaveBeenCalledWith({ duration: 300, padding: fitViewPadding(520) });
+    });
+
+    it("leaves a view the user moved with the wheel alone", async () => {
+      await renderFitted();
+      const pane = document.querySelector(".react-flow__renderer");
+      if (pane === null) throw new Error("No Pane");
+
+      fireEvent.wheel(pane, { deltaY: -100 });
+      resizePane(520);
+
+      expect(flow.fitView).not.toHaveBeenCalled();
+    });
   });
 
   it("a PTY output chunk re-renders nothing in the graph", async () => {
