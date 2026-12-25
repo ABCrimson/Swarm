@@ -23,7 +23,6 @@
 
 import * as z from "zod";
 import type { ChatTool } from "#lib/anthropic";
-import { zodToTool } from "#lib/anthropic";
 import {
   customToolInputSchema,
   customToolToAnthropic,
@@ -33,6 +32,7 @@ import {
 import { errorMessage } from "#lib/is-error";
 import type { ProvenanceArgs } from "#lib/tauri";
 import { invoke, killWorker, workerInput } from "#lib/tauri";
+import { zodToTool } from "#lib/tool-schema";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
 import { useCustomToolsStore } from "#store/custom-tools";
 

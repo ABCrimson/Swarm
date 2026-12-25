@@ -14,9 +14,9 @@ import {
   streamMessage,
   toolUseBlocks,
   withoutThinking,
-  zodToTool,
 } from "#lib/anthropic";
 import { CLAUDE_MODELS } from "#lib/models";
+import { zodToTool } from "#lib/tool-schema";
 import { useAiStore } from "#store/ai";
 
 vi.mock(import("#lib/tauri"), () => ({ readConfig: vi.fn() }));
@@ -791,22 +791,5 @@ describe("withoutThinking", () => {
 
     expect(withoutThinking([FALLBACK, thinking, text])).toEqual([FALLBACK, text]);
     expect(withoutThinking([FALLBACK, thinking])).toEqual([]);
-  });
-});
-
-describe("zodToTool", () => {
-  it("emits an object input schema without the $schema dialect marker", () => {
-    const tool = zodToTool("echo", "Echo text.", z.object({ text: z.string() }));
-
-    expect(tool).toEqual({
-      name: "echo",
-      description: "Echo text.",
-      input_schema: {
-        type: "object",
-        properties: { text: { type: "string" } },
-        required: ["text"],
-        additionalProperties: false,
-      },
-    });
   });
 });

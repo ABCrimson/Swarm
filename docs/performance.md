@@ -197,7 +197,7 @@ Vendor code is split into dedicated chunks by `rolldownOptions.output.codeSplitt
 | `state` | `zustand`, `immer`, `jotai` |
 | `charts` | `recharts`, `d3-*` |
 
-`@anthropic-ai/sdk` has no vendor group. Only `src/lib/anthropic.ts` imports it, and every runtime importer of that module loads on demand: the lazily loaded Workers, Settings and Tools pages, and the `import("#lib/ai-chat")` in `useWorkerEvents`. Rolldown therefore places the SDK in chunks those pages load, off the startup path.
+`@anthropic-ai/sdk` has no vendor group. Only `src/lib/anthropic.ts` imports it at runtime, with an `import()` that runs on the first webview request that has an API key, so Rolldown gives the SDK its own chunk and no page loads it: the swarmd web build, which has no webview chat, never downloads it. A static import of the SDK, there or in a module a page imports, would put it back in that page's chunks. `zodToTool` lives in `src/lib/tool-schema.ts` so that the Tools page needs neither the SDK nor the API client.
 
 There is no animation library to split: transitions are CSS (`@starting-style`, `transition-discrete`, `details-content:`, and the `--ease-spring` `linear()` token in `src/styles/tokens.css`).
 
