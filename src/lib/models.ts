@@ -97,7 +97,8 @@ export interface ModelInfo {
   /**
    * May ignore a `system` message placed right after a tool result, as
    * untrusted text, so the user's mid-turn input goes to it as a text
-   * block after the last `tool_result`. Only Haiku 5.5 needs this.
+   * block after the last `tool_result`. Anthropic documents this for
+   * Haiku 5.5 and Sonnet 5.5; of this catalog, only Haiku 5.5 needs it.
    */
   readonly injectAsUserText?: true;
   /** Access gate required beyond a valid API key, if any (Mythos 5.2 → Anthropic verification programs; `glasswing` is a persisted legacy key). */

@@ -834,8 +834,8 @@ export class WsTransport implements Transport {
   /**
    * A connect the reconnect loop starts (the backoff timer, a wake). No
    * caller awaits it, so a refused token goes to {@link REFUSED_CHANNEL};
-   * after any other failure `close`'s handler has already armed the next
-   * attempt.
+   * after any other failure the `close` handler, or `abandon` for a
+   * handshake that timed out, arms the next attempt.
    */
   private reconnect(): void {
     this.connect().catch((err: unknown) => {
