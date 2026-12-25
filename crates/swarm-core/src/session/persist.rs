@@ -55,6 +55,9 @@ fn io_at(path: &Path, e: io::Error) -> AppError {
     AppError::Io(io::Error::new(e.kind(), format!("{}: {e}", path.display())))
 }
 
+/// The file's top-level JSON object.
+type Root = Map<String, Value>;
+
 /// What [`load`] could not restore; the default when it restored everything.
 #[derive(Debug, Default)]
 pub struct LoadReport {
@@ -68,14 +71,14 @@ pub struct LoadReport {
 
 /// The file's top-level object, and where a malformed file was moved (it
 /// then reads as empty). The object is `None` when there is no file yet.
-fn read_root(path: &Path) -> Result<(Option<Map<String, Value>>, Option<PathBuf>), AppError> {
+fn read_root(path: &Path) -> Result<(Option<Root>, Option<PathBuf>), AppError> {
     let malformed = || {
         let aside = state_file::quarantine(path).map_err(|e| io_at(path, e))?;
         tracing::warn!(
             moved_to = %aside.display(),
             "sessions.json was malformed; moved it aside and started with no sessions"
         );
-        Ok((Some(Map::new()), Some(aside)))
+        Ok((Some(Root::new()), Some(aside)))
     };
     match state_file::read_object(path).map_err(|e| io_at(path, e))? {
         StoredObject::Missing => Ok((None, None)),
@@ -261,7 +264,10 @@ mod tests {
 
         let restored = SessionManager::new();
         load(&paths, &restored).unwrap();
-        assert!(restored.get_session(&id).unwrap().worker_ids.is_empty());
+        assert_eq!(
+            restored.get_session(&id).unwrap().worker_ids,
+            [] as [Uuid; 0]
+        );
         save(&paths, &restored).unwrap();
         let root: Value =
             serde_json::from_str(&fs::read_to_string(sessions_path(&paths)).unwrap()).unwrap();
