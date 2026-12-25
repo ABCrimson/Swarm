@@ -101,8 +101,8 @@ export interface AgentTranscript {
   /**
    * The turn currently producing events — what Cancel targets.
    * `agent_send_turn` returns no turn id, but a session runs its turns
-   * strictly in order, so the latest output event's `turnId` is the running
-   * one. A permission request sets it only when no turn has an id yet.
+   * strictly in order, so the latest event's `turnId` is the running one. A
+   * sub-agent's permission request never sets it (`isSubAgentRequest`).
    */
   readonly currentTurnId: string | null;
   /**
@@ -214,10 +214,28 @@ function mapTurn(t: TranscriptDraft, turnId: string): void {
   if (bubbleId) t.turnBubbles.set(turnId, bubbleId);
 }
 
+/**
+ * Whether Codex forwarded this request for a sub-agent, whose thread shares the
+ * session's connection. Its turn is not one of this session's: no output or
+ * settle arrives for it, and Cancel cannot stop it.
+ */
+function isSubAgentRequest(
+  { input }: AgentPermissionRequestPayload,
+  session: AgentSessionStartedPayload | undefined,
+): boolean {
+  return (
+    session?.provider === "codex" &&
+    typeof input === "object" &&
+    input !== null &&
+    "threadId" in input &&
+    input.threadId !== session.sessionKey
+  );
+}
+
 function reduce(
   t: TranscriptDraft,
   event: AgentTranscriptEvent,
-  interactivePermissions: boolean,
+  session: AgentSessionStartedPayload | undefined,
 ): void {
   const id = `${event.seq}`;
   switch (event.type) {
@@ -270,18 +288,19 @@ function reduce(
     }
     case "agent_permission_request": {
       const request = event.payload;
-      // A turn's first event can be a request, and that turn must be
-      // cancellable. A turn already running keeps its id: Codex forwards a
-      // sub-agent's request with the sub-agent's own turn id, which Cancel
-      // cannot stop.
-      t.currentTurnId ??= request.turnId;
-      mapTurn(t, request.turnId);
+      // A turn's first event can be a request, and that turn must be cancellable.
+      if (!isSubAgentRequest(request, session)) {
+        t.currentTurnId = request.turnId;
+        mapTurn(t, request.turnId);
+      }
       // A request that carries a suggested decision reports one the
       // provider already made (a Claude Code denial, classified or not);
       // one without it, from a session with interactive permissions, is a
       // question the provider is blocked on until it is answered.
       const state: PermissionState =
-        interactivePermissions && request.suggestedDecision == null ? "pending" : "report";
+        session?.capabilities.interactivePermissions && request.suggestedDecision == null
+          ? "pending"
+          : "report";
       t.items.push({ id, kind: "permission", payload: request, state });
       return;
     }
@@ -350,8 +369,7 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
     applyEvent(event) {
       set((s) => {
         const { workerId } = event.payload;
-        const interactive = s.sessions.get(workerId)?.capabilities.interactivePermissions ?? false;
-        reduce(transcriptOf(s.transcripts, workerId), event, interactive);
+        reduce(transcriptOf(s.transcripts, workerId), event, s.sessions.get(workerId));
       });
     },
 

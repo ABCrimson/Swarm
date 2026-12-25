@@ -811,11 +811,51 @@ describe("AgentChat", () => {
       turnId: "child",
       requestId: "req-child",
       tool: "commandExecution",
-      input: { command: "ls" },
+      input: { threadId: "child-thread", command: "ls" },
     });
     await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
 
     expect(agentCancel).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "t1");
+  });
+
+  it("stays idle when a sub-agent asks after the session's turn settled", async () => {
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+    await submit("first");
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "working" });
+    fire("agent_turn_settled", { turnId: "t1", status: "ok", durationMs: 1 });
+
+    fire("agent_permission_request", {
+      turnId: "child",
+      requestId: "req-child",
+      tool: "commandExecution",
+      input: { threadId: "child-thread", command: "ls" },
+    });
+
+    expect(screen.getByRole("button", { name: "Allow" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel Turn" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Working…")).not.toBeInTheDocument();
+  });
+
+  it("holds a Cancel for a queued message whose turn a sub-agent's request came before", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+    await submit("first");
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "working" });
+    await submit("second");
+    fire("agent_permission_request", {
+      turnId: "child",
+      requestId: "req-child",
+      tool: "commandExecution",
+      input: { threadId: "child-thread", command: "ls" },
+    });
+    fire("agent_turn_settled", { turnId: "t1", status: "ok", durationMs: 1 });
+
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+    fire("agent_turn_delta", { turnId: "t2", blockIndex: 0, kind: "text", text: "two" });
+
+    expect(agentCancel).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "t2");
   });
 
   it("offers Cancel Turn for a running turn this window did not send", async () => {
