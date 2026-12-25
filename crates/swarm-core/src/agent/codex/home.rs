@@ -53,8 +53,9 @@ const AUTH_STAGING_FILE: &str = "auth.json.swarm-staging";
 /// The whole `config.toml` of a private home, rewritten at every spawn.
 /// It has no `[mcp_servers]` table and no plugins, and its `[features]`
 /// table turns off eight features that codex-cli 0.168.0-alpha.1, 0.172.0,
-/// 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 all list as `stable`: `apps` (the built-in
-/// `codex_apps` connectors), `remote_plugin`, `computer_use` (`cua_repl`),
+/// 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 all list as `stable`:
+/// `apps` (the built-in `codex_apps` connectors), `remote_plugin`,
+/// `computer_use` (`cua_repl`),
 /// `browser_use`, `browser_use_external`, `browser_use_full_cdp_access`,
 /// `in_app_browser` and `skill_mcp_dependency_install`. With `CODEX_HOME`
 /// at an empty directory, `codex features list` reads all eight `true` on
