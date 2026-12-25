@@ -1,6 +1,6 @@
 import { isTauri, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
-import { getLastSeq } from "#lib/event-bus";
+import { getLastSeq } from "#lib/event-cursor";
 import { isError } from "#lib/is-error";
 
 /**
