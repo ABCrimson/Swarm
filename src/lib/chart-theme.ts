@@ -9,8 +9,9 @@
  * The one exception is the tick labels' colour: Recharts paints a tick in
  * its axis stroke, so tokens.css sets it (fg-dim) for every chart.
  *
- * Colours are OKLCH literals, not `var(--…)` tokens: most of them land in
- * SVG presentation attributes, where custom properties do not resolve.
+ * Colours are the theme's tokens (`var(--color-…)`, which resolves in the SVG
+ * presentation attributes Recharts writes too); an OKLCH literal stays only
+ * where no token matches.
  *
  * @module chart-theme
  */
@@ -18,21 +19,21 @@
 import type { RechartsTheme } from "recharts";
 
 /** Default series colour (plasma) — Recharts' fallback for a series with no explicit colour. */
-const SERIES_DEFAULT = "oklch(0.78 0.18 205)";
+const SERIES_DEFAULT = "var(--color-plasma)";
 
 /** Neutral grey series colour (free memory, the "other" model bucket, the low queue priority). */
 export const SERIES_NEUTRAL = "oklch(0.6 0.03 220)";
 
 /** AI queue priority colours: the theme's rose, amber and plasma, plus neutral grey. */
 export const PRIORITY_COLOR = {
-  critical: "oklch(0.72 0.2 10)",
-  high: "oklch(0.82 0.19 70)",
+  critical: "var(--color-rose)",
+  high: "var(--color-amber)",
   normal: SERIES_DEFAULT,
   low: SERIES_NEUTRAL,
 } as const;
 
-/** The gap stroke between stacked bar segments: the theme's surface-0 (`--color-surface-0`). */
-export const BAR_SEGMENT_STROKE = "oklch(0.08 0.02 220)";
+/** The gap stroke between stacked bar segments: the theme's surface-0. */
+export const BAR_SEGMENT_STROKE = "var(--color-surface-0)";
 
 /**
  * One colour per system/AI metric, the same on every chart it appears
@@ -42,11 +43,11 @@ export const BAR_SEGMENT_STROKE = "oklch(0.08 0.02 220)";
 export const METRIC_COLOR = {
   cpu: SERIES_DEFAULT,
   memory: "oklch(0.72 0.2 290)",
-  workers: "oklch(0.82 0.18 140)",
-  queueDepth: "oklch(0.82 0.19 70)",
+  workers: "var(--color-lime)",
+  queueDepth: "var(--color-amber)",
   activeStreams: SERIES_DEFAULT,
   tokensPerMin: "oklch(0.72 0.2 290)",
-  reqPerMin: "oklch(0.82 0.18 140)",
+  reqPerMin: "var(--color-lime)",
 } as const;
 
 /**
@@ -61,14 +62,14 @@ export const CHART_THEME: RechartsTheme = {
   },
   graphicalItems: [{ stroke: SERIES_DEFAULT, fill: SERIES_DEFAULT }],
   grid: { stroke: "oklch(0.3 0.05 220 / 0.3)", strokeDasharray: "3 3" },
-  axis: { stroke: "oklch(0.22 0.04 220)" },
-  cursor: { stroke: "oklch(0.35 0.06 220)", fill: "oklch(0.35 0.06 220 / 0.15)" },
+  axis: { stroke: "var(--color-border)" },
+  cursor: { stroke: "var(--color-border-3)", fill: "oklch(0.35 0.06 220 / 0.15)" },
   tooltip: {
     contentStyle: {
       background: "oklch(0.1 0.02 220)",
-      border: "1px solid oklch(0.22 0.04 220)",
+      border: "1px solid var(--color-border)",
       borderRadius: 6,
-      color: "oklch(0.82 0.04 220)",
+      color: "var(--color-fg)",
       fontSize: 12,
       fontFamily: "var(--font-mono)",
       backdropFilter: "blur(8px)",

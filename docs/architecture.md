@@ -647,9 +647,9 @@ without a cast by the `--*` key that `src/react-css.d.ts` adds to React's `CSSPr
 design direction, and the Biome GritQL plugins `biome-plugins/no-raw-oklch.grit` (TS/TSX) and
 `no-raw-oklch-css.grit` (CSS) fail `biome ci` on any new one. Their known exceptions are keyed on file and
 value (167 at this head); `pnpm check:raw-oklch` proves the fixtures still fail and no exception is stale.
-The canvas, xterm, WebGPU, SVG-attribute and syntax-highlight consumers (`useTerminal.ts`,
-`chart-theme.ts`, `particles.ts`, `postprocess.ts`, `syntax-highlight.ts`) are outside the gate, because
-they need concrete colours, and `tokens.css` itself is too.
+The canvas, xterm, WebGPU and syntax-highlight consumers (`useTerminal.ts`, `particles.ts`,
+`postprocess.ts`, `syntax-highlight.ts`) are outside the gate, because they need concrete colours;
+`chart-theme.ts` is, for the chart colours no token matches; and `tokens.css` itself is too.
 
 The bundle targets `esnext` and calls recent APIs (iterator helpers, `Error.isError`, `RegExp.escape`)
 unguarded, so the webview must be WebKit 18.4 or Chromium 136 class or newer: WebView2 (Chromium) on

@@ -7,8 +7,10 @@
 // (`#test/browser-styles`) and reads the computed `font-feature-settings` on an
 // axis tick and on the tooltip, which `defaultIndex` keeps open, and the
 // computed `fill` of every tick label, which Recharts writes inline in the axis
-// stroke and tokens.css overrides. It also hovers the system chart, whose
-// tooltip must round the raw floats the backend measures.
+// stroke and tokens.css overrides. It also reads a series' computed stroke,
+// whose token Recharts writes into the SVG presentation attribute, and hovers
+// the system chart, whose tooltip must round the raw floats the backend
+// measures.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -18,6 +20,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished } from "vite
 import { userEvent } from "vitest/browser";
 import { ChartPanel } from "#components/metrics/ChartPanel";
 import { MetricsChart } from "#components/metrics/MetricsChart";
+import { METRIC_COLOR } from "#lib/chart-theme";
 import { ensureTemporal } from "#lib/polyfills";
 import { useSystemStore } from "#store/system";
 
@@ -47,7 +50,7 @@ const CPU_CHART = (
       <XAxis dataKey="time" />
       <YAxis />
       <Tooltip defaultIndex={1} />
-      <Line dataKey="cpu" isAnimationActive={false} />
+      <Line dataKey="cpu" stroke={METRIC_COLOR.cpu} isAnimationActive={false} />
     </LineChart>
   </ChartPanel>
 );
@@ -96,6 +99,23 @@ describe("chart mono text", () => {
     for (const tick of chart.querySelectorAll(".recharts-cartesian-axis-tick-value")) {
       expect(getComputedStyle(tick).fill).toBe(fgDim);
     }
+  });
+});
+
+describe("chart series colour", () => {
+  it("resolves a token written into the stroke presentation attribute", async () => {
+    const chart = mount();
+    await expect.poll(() => chart.querySelector(".recharts-line-curve")).not.toBeNull();
+    const line = chart.querySelector(".recharts-line-curve");
+    const reference = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    reference.style.stroke = "var(--color-plasma)";
+    chart.querySelector("svg")?.append(reference);
+    const plasma = getComputedStyle(reference).stroke;
+    reference.remove();
+
+    expect(line?.getAttribute("stroke")).toBe("var(--color-plasma)");
+    expect(plasma).not.toBe("none");
+    expect(line && getComputedStyle(line).stroke).toBe(plasma);
   });
 });
 
