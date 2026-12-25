@@ -1,0 +1,62 @@
+import { StatusMark } from "#components/thread/StatusMark";
+import { escapeForDisplay } from "#lib/display-escape";
+import { clock, elapsed } from "#lib/recorder/clock";
+import type { StatusKind } from "#lib/thread/status";
+import type { ThreadRow } from "#lib/thread/threads";
+
+/** How loud a row is: whose turn it is. The states that are not here rest. */
+const TONES: Partial<Record<StatusKind, "bright" | "mid">> = {
+  needs_you: "bright",
+  failed: "bright",
+  limited: "bright",
+  finished: "bright",
+  working: "mid",
+  waiting: "mid",
+  queued: "mid",
+};
+
+/** How long a state has lasted. A silent thread gives the time it was last heard, because a length would read as work. */
+function age({ kind, since }: ThreadRow["status"], now: number): string {
+  return kind === "silent" ? clock(since) : elapsed(now - since);
+}
+
+/** One thread on one line: its mark, its title and its age. */
+export function RailRow({
+  row,
+  now,
+  current,
+  tabbable,
+  unread,
+  onOpen,
+}: {
+  readonly row: ThreadRow;
+  readonly now: number;
+  readonly current: boolean;
+  /** The rail is one Tab stop: true for one row. */
+  readonly tabbable: boolean;
+  /** The log is not read, and only it knows this thread's state. */
+  readonly unread: boolean;
+  readonly onOpen: (id: string) => void;
+}): React.ReactElement {
+  const { id, family, status } = row;
+  const title = escapeForDisplay(row.title);
+  return (
+    <li>
+      <button
+        type="button"
+        className="row"
+        data-thread={id}
+        data-tone={unread ? undefined : TONES[family]}
+        aria-current={current ? "page" : undefined}
+        tabIndex={tabbable ? 0 : -1}
+        onClick={() => onOpen(id)}
+      >
+        {!unread && <StatusMark kind={family} />}
+        <span className="row-title" dir="auto" title={title}>
+          {title}
+        </span>
+        <span className="row-age">{unread ? "Not Read Yet" : age(status, now)}</span>
+      </button>
+    </li>
+  );
+}

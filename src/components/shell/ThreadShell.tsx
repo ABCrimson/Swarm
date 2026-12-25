@@ -7,10 +7,15 @@ import "@fontsource/ibm-plex-sans-arabic/arabic-500.css";
 import "@fontsource/ibm-plex-sans-hebrew/hebrew-400.css";
 import "@fontsource/ibm-plex-sans-hebrew/hebrew-500.css";
 import "#styles/shell.css";
-import { useAtomValue } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { useLayoutEffect, useRef } from "react";
+import { Home } from "#components/home/Home";
+import { focusRail, Rail } from "#components/shell/Rail";
 import { useColorTheme } from "#hooks/useColorTheme";
 import { useNavigate } from "#hooks/useNavigate";
+import { useThreads } from "#hooks/useThreads";
+import { escapeForDisplay } from "#lib/display-escape";
+import { reduceTiles, tilesAtom } from "#store/places";
 import { classicPageAtom } from "#store/ui";
 
 /**
@@ -20,42 +25,69 @@ import { classicPageAtom } from "#store/ui";
  */
 export function ThreadShell(): React.ReactElement {
   useColorTheme();
+  const threads = useThreads();
   const classicPage = useAtomValue(classicPageAtom);
   const navigate = useNavigate();
-  const railRef = useRef<HTMLElement>(null);
+  const [tiles, setTiles] = useAtom(tilesAtom);
+  const place = tiles.open[tiles.focus];
+  const focused = place?.kind === "thread" ? place.id : null;
+  const open = (id: string): void =>
+    setTiles((was) => reduceTiles(was, { do: "open", place: { kind: "thread", id } }));
+  const frameRef = useRef<HTMLDivElement>(null);
+  /** Whether a control of the frame has the focus, for as long as nobody takes it away on purpose. */
+  const heldRef = useRef(false);
 
   // What was pressed on the way in is hidden with its frame, where `<Activity>`
-  // writes the style. A dialog or a toast over both frames keeps its focus.
+  // writes the style, and what was pressed to open a thread may leave with the
+  // tile. A dialog or a toast over both frames keeps its focus.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs again whenever another place is open
   useLayoutEffect(() => {
     const at = document.activeElement;
     if (at && at !== document.body && !at.closest('[style*="display: none"]')) return;
-    // One selector for both would find whichever stands first.
-    const target =
-      railRef.current?.querySelector<HTMLElement>('[tabindex="0"]') ??
-      railRef.current?.querySelector("button");
-    target?.focus();
-  }, []);
+    focusRail(frameRef.current?.querySelector(".rail"));
+  }, [focused]);
+
+  // A thread whose state changes gets a new row in another section, or leaves
+  // the list of who needs you: the focus that its old row had goes to the rail,
+  // whose Tab stop is the row that had it last.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs again whenever a row may have moved
+  useLayoutEffect(() => {
+    if (heldRef.current && document.activeElement === document.body) {
+      focusRail(frameRef.current?.querySelector(".rail"), { preventScroll: true });
+    }
+  }, [threads.order]);
 
   return (
-    <div data-frame="threads" data-depth="rail" className="shell">
-      <nav ref={railRef} className="rail" aria-label="Threads">
-        <div className="rail-head">
-          <button type="button" className="brand" aria-current="page">
-            <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M5 2.5h8.5M2.5 5.25h5M4 8h8M8.5 10.75h5M2.5 13.5H11" />
-            </svg>
-            Swarm
-          </button>
-        </div>
-        <div className="rail-foot">
-          <button type="button" className="rail-link" onClick={() => navigate(classicPage)}>
-            Classic View
-          </button>
-        </div>
-      </nav>
-      <main className="tile">
-        <h1>Nothing Is Open</h1>
-      </main>
+    // biome-ignore lint/a11y/noStaticElementInteractions: it only hears where the focus is
+    <div
+      ref={frameRef}
+      data-frame="threads"
+      data-depth={focused === null ? "rail" : "thread"}
+      className="shell"
+      onFocus={() => {
+        heldRef.current = true;
+      }}
+      onBlur={({ target }) => {
+        // A window that is left keeps its focused element, and React hears no blur of one it removes.
+        heldRef.current = document.activeElement === target;
+      }}
+    >
+      <Rail
+        threads={threads}
+        focused={focused}
+        onOpen={open}
+        onHome={() => setTiles((was) => reduceTiles(was, { do: "open", place: { kind: "home" } }))}
+        onClassic={() => navigate(classicPage)}
+      />
+      {focused === null ? (
+        <Home threads={threads} onOpen={open} />
+      ) : (
+        <main className="tile" data-tile={focused}>
+          <h1 dir="auto">
+            {escapeForDisplay(threads.rows.get(focused)?.title ?? focused.slice(0, 8))}
+          </h1>
+        </main>
+      )}
     </div>
   );
 }

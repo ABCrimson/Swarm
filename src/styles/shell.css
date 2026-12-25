@@ -176,12 +176,128 @@
     margin-inline-start: -2px;
   }
 
+  .rail-list {
+    flex: 1;
+    min-height: 0;
+    padding: 0 4px 24px;
+    overflow: hidden auto;
+    /* A row that a key reached stands clear of the fade. */
+    scroll-padding-block: 24px;
+
+    section + section {
+      margin-top: 20px;
+    }
+
+    h2 {
+      height: 24px;
+      padding: 0 8px;
+      color: var(--color-fg-muted);
+      font-size: 12px;
+      line-height: 24px;
+    }
+  }
+
+  /* What goes on below its edge fades out there. Without anything to scroll
+     the timeline is inactive, and with it the mask. Never the `animation`
+     shorthand: the minifier writes the timeline into it, where no engine takes
+     one, and the whole rule is lost. */
+  @supports (animation-timeline: scroll()) {
+    .rail-list {
+      mask-image: linear-gradient(to top, transparent, black var(--rail-more));
+      animation-name: rail-more;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: scroll(self);
+    }
+  }
+
+  /* What the log has to say of itself, above the rows. */
+  .rail-note {
+    padding: 4px 8px 12px;
+    color: var(--color-fg-muted);
+    font-size: 13px;
+    line-height: 20px;
+
+    &[role="alert"] {
+      color: var(--color-fg);
+    }
+
+    p {
+      margin-bottom: 8px;
+    }
+  }
+
+  /* One thread on one line, in the rail and in the list of who needs you. */
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    height: 32px;
+    padding: 0 8px;
+    border-radius: 6px;
+    color: var(--color-fg-muted);
+    font-size: 13px;
+    line-height: 20px;
+    text-align: start;
+    cursor: pointer;
+
+    /* Before the log is read a row has no mark; its title stands where it will stay. */
+    &:not(:has(.mark)) {
+      padding-inline-start: 30px;
+    }
+
+    &[data-tone="mid"] {
+      color: var(--color-fg);
+    }
+
+    &[data-tone="bright"],
+    &[aria-current] {
+      color: var(--color-fg-bright);
+    }
+
+    &:hover {
+      background-color: var(--color-surface-1);
+    }
+
+    &[aria-current] {
+      background-color: var(--color-surface-2);
+    }
+
+    /* Inside the row: the list would cut a ring around it. */
+    &:focus-visible {
+      border-radius: 6px;
+      outline-offset: -2px;
+    }
+  }
+
+  .row-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    [data-tone="bright"] > & {
+      font-weight: 500;
+    }
+  }
+
+  .row-age {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+
+    [data-tone="bright"] > & {
+      color: var(--color-fg);
+    }
+  }
+
   .rail-foot {
     display: flex;
     flex: none;
     align-items: center;
     height: 40px;
-    margin-top: auto;
     padding: 0 8px 0 4px;
   }
 
@@ -220,11 +336,61 @@
     }
   }
 
+  /* Nothing is open: the same axis as an open thread's title, and the rows on it. */
+  .home {
+    flex: 1;
+    min-height: 0;
+    padding: 12dvh 40px 48px;
+    overflow: hidden auto;
+
+    > * {
+      width: min(100%, 920px);
+      margin-inline: auto;
+      padding-inline-start: 236px;
+    }
+
+    > h1 {
+      color: var(--color-fg);
+      font-size: 20px;
+      line-height: 28px;
+      font-weight: 600;
+    }
+
+    > p {
+      margin-top: 8px;
+      color: var(--color-fg-muted);
+    }
+
+    /* The marks stand on the axis, not the edge that a row shows under the pointer. */
+    > ul {
+      margin-top: 20px;
+      padding-inline: 228px 36px;
+    }
+
+    .row-title {
+      font-size: 14px;
+    }
+  }
+
   @container tile (width < 880px) {
     .tile > h1 {
       width: auto;
       margin: 48px 24px 0 48px;
       padding: 0;
+    }
+
+    .home {
+      padding: 48px 24px 40px 48px;
+
+      > * {
+        padding-inline-start: 0;
+      }
+
+      > ul {
+        width: calc(100% + 8px);
+        margin-inline-start: -8px;
+        padding: 0;
+      }
     }
   }
 
@@ -339,6 +505,14 @@
       padding-inline: 12px;
     }
 
+    .rail-list {
+      padding-inline: 8px;
+    }
+
+    .row {
+      height: 44px;
+    }
+
     .rail-foot {
       height: 48px;
       padding-inline: 12px;
@@ -414,6 +588,28 @@
     .quiet {
       border: 0;
     }
+
+    .row[aria-current]:not(:focus-visible) {
+      outline: 1px solid;
+      outline-offset: -1px;
+    }
+  }
+}
+
+@property --rail-more {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@keyframes rail-more {
+  from,
+  90% {
+    --rail-more: 16px;
+  }
+
+  to {
+    --rail-more: 0;
   }
 }
 
