@@ -22,7 +22,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactFlowInstance } from "@xyflow/react";
 import { EdgeChangeset, MarkerType, NodeChangeset } from "@xyflow/react";
 import { getDefaultStore } from "jotai";
-import { Profiler } from "react";
+import { Activity, Profiler } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -593,6 +593,30 @@ describe("WorkerGraph — interactions", () => {
     expect(getDefaultStore().get(selectedWorkerIdAtom)).toBe("w-b");
     expect(getDefaultStore().get(detailPanelOpenAtom)).toBe(true);
     outside.remove();
+  });
+
+  it("keeps the pan and zoom while hidden in an <Activity> (the List tab, another page)", async () => {
+    act(() => useWorkerStore.getState().addWorker(createWorker({ id: "w-a", name: "Alpha" })));
+    const graph = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <WorkerGraph />
+      </Activity>
+    );
+    const { rerender } = render(graph("visible"));
+    await waitForLayoutSettled();
+    const transform = () =>
+      document.querySelector<HTMLElement>(".react-flow__viewport")?.style.transform;
+    await act(async () => {
+      await flow.current?.setViewport({ x: 120, y: 80, zoom: 0.6 });
+    });
+    const panned = transform();
+    expect(panned).toContain("scale(0.6)");
+
+    rerender(graph("hidden"));
+    rerender(graph("visible"));
+    await waitForLayoutSettled();
+
+    expect(transform()).toBe(panned);
   });
 
   it("a PTY output chunk re-renders nothing in the graph", async () => {

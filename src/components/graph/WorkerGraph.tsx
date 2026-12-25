@@ -12,6 +12,7 @@ import type {
   NodeTypes,
   OnEdgesChange,
   OnNodesChange,
+  Viewport,
   XYPosition,
 } from "@xyflow/react";
 import {
@@ -24,7 +25,7 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { GraphContextMenu } from "#components/graph/GraphContextMenu";
 import { FIT_VIEW_PADDING, GraphControls } from "#components/graph/GraphControls";
@@ -230,7 +231,9 @@ function WorkerGraphInner({
   const [armedSource, setLinkSource] = useState<string | null>(null);
   const initialFitDone = useRef(false);
 
-  const { fitView } = useReactFlow<WorkerFlowNode, ProvenanceFlowEdge>();
+  const savedViewport = useRef<Viewport | null>(null);
+
+  const { fitView, getViewport, setViewport } = useReactFlow<WorkerFlowNode, ProvenanceFlowEdge>();
 
   // Measured edges come from the provenance store, filtered to workers
   // still on the canvas (an edge whose endpoint departed drops from the
@@ -286,18 +289,39 @@ function WorkerGraphInner({
     .filter((edge) => selectedEdgeIds.has(edge.id))
     .map((edge) => edge.id);
 
-  // Fit the view once, after the first layout lands. The guard is consumed
-  // inside the rAF: while occluded, Chromium suppresses rAF and a topology
-  // change cancels the pending fit — leaving the guard unset lets the next
-  // layout completion schedule it again instead of losing it forever.
+  // A hidden <Activity> (the List tab, another page) runs xyflow's effect
+  // cleanups, which destroy its pan/zoom and reset its store, so the viewport
+  // is saved as the graph hides and put back once xyflow has rebuilt itself.
+  // The save is a layout effect: those run their cleanup before any passive one.
+  useLayoutEffect(
+    () => () => {
+      savedViewport.current = getViewport();
+    },
+    [getViewport],
+  );
   useEffect(() => {
+    if (savedViewport.current) void setViewport(savedViewport.current);
+  }, [setViewport]);
+
+  // Fit the view once per non-empty graph, after its first layout lands (with
+  // no worker left xyflow unmounts, so the next graph starts at the default
+  // viewport). The guard is consumed inside the rAF: while occluded, Chromium
+  // suppresses rAF and a topology change cancels the pending fit — leaving
+  // the guard unset lets the next layout completion schedule it again instead
+  // of losing it forever.
+  const isEmpty = workerIds.length === 0;
+  useEffect(() => {
+    if (isEmpty) {
+      initialFitDone.current = false;
+      return undefined;
+    }
     if (isLayouting || positions.size === 0 || initialFitDone.current) return undefined;
     const raf = requestAnimationFrame(() => {
       initialFitDone.current = true;
       void fitView({ duration: reducedMotion ? 0 : 300, padding: FIT_VIEW_PADDING });
     });
     return () => cancelAnimationFrame(raf);
-  }, [isLayouting, positions, fitView, reducedMotion]);
+  }, [isEmpty, isLayouting, positions, fitView, reducedMotion]);
 
   const onNodesChange: OnNodesChange<WorkerFlowNode> = (changes) => {
     setNodeUi((previous) => reduceNodeUi(previous, changes));
@@ -465,7 +489,7 @@ function WorkerGraphInner({
     }`;
   };
 
-  if (workerIds.length === 0) {
+  if (isEmpty) {
     return (
       <EmptyState
         title="No Workers Running"

@@ -62,7 +62,7 @@ afterEach(() => {
   host?.remove();
   root = undefined;
   host = undefined;
-  useWorkerStore.getState().removeWorker("w-a");
+  for (const id of ["w-a", "w-b"]) useWorkerStore.getState().removeWorker(id);
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
@@ -94,6 +94,34 @@ function requestMenu(node: HTMLElement, point: { x: number; y: number }, buttons
     }),
   );
 }
+
+describe("WorkerGraph viewport (real browser)", () => {
+  /** The viewport's pan and zoom as a matrix (engines spell an untouched one differently). */
+  const viewport = (): DOMMatrixReadOnly => {
+    const element = document.querySelector(".react-flow__viewport");
+    if (element === null) throw new Error("No Viewport");
+    return new DOMMatrixReadOnly(getComputedStyle(element).transform);
+  };
+
+  it("fits the graph again when the last worker left and a new one arrives", async () => {
+    mount();
+    await nodeA();
+    // The first graph's own fit, or its removal would leave that one pending.
+    await expect.poll(() => viewport().isIdentity).toBe(false);
+    useWorkerStore.getState().removeWorker("w-a");
+    await expect.element(page.getByText("No Workers Running")).toBeInTheDocument();
+
+    useWorkerStore.getState().addWorker({
+      id: "w-b",
+      name: "Beta",
+      state: "running",
+      startedAt: new Date().toISOString(),
+    });
+
+    await expect.poll(() => document.querySelector('[data-id="w-b"]')).not.toBeNull();
+    await expect.poll(() => viewport().isIdentity).toBe(false);
+  });
+});
 
 describe("WorkerGraph node context menu (real browser)", () => {
   for (const held of [false, true]) {
