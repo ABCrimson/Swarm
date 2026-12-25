@@ -28,7 +28,9 @@
  *
  * Usage:
  *   node fake_codex_app_server.mjs --version
- *   node fake_codex_app_server.mjs [--logged-out] login status
+ *   node fake_codex_app_server.mjs [--logged-out | --keyring] login status
+ *        [-c cli_auth_credentials_store=file]
+ *        (--keyring: signed in, unless -c limits the check to the file store)
  *   node fake_codex_app_server.mjs --script <file> [--record <file>] app-server
  *
  * Script format — one entry per line; blank lines and `#` comments are
@@ -98,6 +100,8 @@ const { values: options, positionals } = parseArgs({
   options: {
     version: { type: "boolean", default: false },
     "logged-out": { type: "boolean", default: false },
+    keyring: { type: "boolean", default: false },
+    config: { type: "string", short: "c", multiple: true, default: [] },
     script: { type: "string" },
     record: { type: "string" },
   },
@@ -109,8 +113,11 @@ if (options.version) {
 }
 if (positionals[0] === "login" && positionals[1] === "status") {
   console.error("WARNING: proceeding, even though we could not create PATH aliases: test");
-  console.error(options["logged-out"] ? "Not logged in" : "Logged in using ChatGPT");
-  process.exit(options["logged-out"] ? 1 : 0);
+  const loggedOut =
+    options["logged-out"] ||
+    (options.keyring && options.config.includes("cli_auth_credentials_store=file"));
+  console.error(loggedOut ? "Not logged in" : "Logged in using ChatGPT");
+  process.exit(loggedOut ? 1 : 0);
 }
 if (positionals[0] !== "app-server" || options.script === undefined) {
   console.error("usage: fake_codex_app_server.mjs --script <file> [--record <file>] app-server");

@@ -2703,6 +2703,26 @@ async fn probe_reports_version_and_sign_in_state() {
         "{report:?}"
     );
 
+    let keyring = Harness::build(
+        "node",
+        vec![
+            fixture("fake_codex_app_server.mjs"),
+            "--keyring".to_string(),
+        ],
+        test_timeouts(),
+        Scratch::new(),
+    );
+    let report = keyring.adapter.probe().await.expect("probe");
+    assert!(!report.available, "{report:?}");
+    assert_eq!(report.version.as_deref(), Some("codex-cli 0.156.1"));
+    assert!(
+        report
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.contains("OS Keyring")),
+        "{report:?}"
+    );
+
     let (events_tx, _events) = watch::channel(Vec::<SwarmEvent>::new());
     let engine = OrchestrationEngine::start(EventLog::open_in_memory().unwrap(), None, move |e| {
         events_tx.send_modify(|events| events.push(e.event.clone()));

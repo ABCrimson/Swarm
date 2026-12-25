@@ -342,7 +342,14 @@ impl AgentAdapter for CodexAdapter {
     /// exits non-zero; when `login status` cannot run or times out, the CLI
     /// counts as available with a "Sign-In State Unknown" detail. Otherwise the
     /// login line (for example `Logged in using ChatGPT`) is the detail; no
-    /// credential is read.
+    /// credential is reported.
+    ///
+    /// The login check is limited to the file store
+    /// (`-c cli_auth_credentials_store=file`), which still honours
+    /// `CODEX_ACCESS_TOKEN`: a worker gets a copy of `auth.json` only, and
+    /// Codex keys its OS-keyring entry by `CODEX_HOME`, so a worker's private
+    /// home cannot read the operator's. When that check exits non-zero, a
+    /// plain `login status` tells a keyring login from none, for the detail.
     async fn probe(&self) -> Result<ProbeReport, AppError> {
         let binary = &self.binary;
         let prefix = &self.extra_prefix_args;
@@ -358,7 +365,12 @@ impl AgentAdapter for CodexAdapter {
         };
         let (version, login) = tokio::join!(
             run_cli(&program, prefix, &["--version"], limit),
-            run_cli(&program, prefix, &["login", "status"], limit),
+            run_cli(
+                &program,
+                prefix,
+                &["login", "status", "-c", "cli_auth_credentials_store=file"],
+                limit,
+            ),
         );
         let version = match version {
             Ok(output) if output.status.success() => first_line(&output),
@@ -410,11 +422,21 @@ impl AgentAdapter for CodexAdapter {
                 version,
                 detail: first_line(&output),
             },
-            Ok(_) => ProbeReport {
-                available: false,
-                version,
-                detail: Some("Not Signed In — Run `codex login` In A Terminal".to_string()),
-            },
+            Ok(_) => {
+                let any_store = run_cli(&program, prefix, &["login", "status"], limit).await;
+                let detail = if any_store.is_ok_and(|output| output.status.success()) {
+                    "Signed In Through The OS Keyring, Which Workers Cannot Read — Set \
+                     `cli_auth_credentials_store = \"file\"` In Codex's config.toml, Then Run \
+                     `codex login`"
+                } else {
+                    "Not Signed In — Run `codex login` In A Terminal"
+                };
+                ProbeReport {
+                    available: false,
+                    version,
+                    detail: Some(detail.to_string()),
+                }
+            }
             Err(ProbeFailure::Spawn(error)) => ProbeReport {
                 available: true,
                 version,

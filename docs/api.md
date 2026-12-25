@@ -1184,7 +1184,7 @@ Shuts down `workerId`'s attached agent session (idempotent) and removes it from 
 
 ### `agent_probe`
 
-Checks whether `provider`'s CLI is installed, new enough and signed in, without starting a session. Claude Code: a throwaway `initialize` handshake in the temp directory, bounded by 15 s, requiring `claude` 2.1.318 or newer (a CLI whose version is missing or unreadable is refused too). Codex: `codex --version` and `codex login status`, each bounded by 5 s. Never touches or reports a credential.
+Checks whether `provider`'s CLI is installed, new enough and signed in, without starting a session. Claude Code: a throwaway `initialize` handshake in the temp directory, bounded by 15 s, requiring `claude` 2.1.318 or newer (a CLI whose version is missing or unreadable is refused too). Codex: `codex --version` and `codex login status -c cli_auth_credentials_store=file`, run at the same time and each bounded by 5 s. The login check looks at the file login (`auth.json`) and `CODEX_ACCESS_TOKEN` only, because a worker's private `CODEX_HOME` cannot read an OS-keyring login; when it finds none, a plain `codex login status`, bounded by another 5 s, tells a keyring login from no login. Never reports a credential.
 
 **Parameters:**
 
@@ -1198,7 +1198,7 @@ Checks whether `provider`'s CLI is installed, new enough and signed in, without 
 { available: boolean; version: string | null; detail: string | null }
 ```
 
-An unusable provider is reported with `available: false` and a `detail` (and its `version` when the CLI answered one, `null` otherwise), never as an error; `detail` is human-readable (`Claude Code CLI Not Found On PATH: ...` (also when no absolute `PATH` entry holds the binary), `Claude Code 2.1.318 Or Newer Required`, `Claude Code CLI Not Signed In`, `Not Signed In — Run \`codex login\` In A Terminal`, `... Probe Timed Out`). The Claude Code probe runs in a fresh private directory it removes afterwards and loads no settings file. A usable provider reports the sign-in as it observed it (Claude Code: `Signed In (<the CLI's own plan name>)`, `Signed In`, `Using An API Key (<source>)`, `Signed In With A Token (<source>)` or `Signed In Via <provider>`; Codex: its own `login status` line, or `Sign-In State Unknown: ...` when that status call cannot start, cannot be read or does not answer).
+An unusable provider is reported with `available: false` and a `detail` (and its `version` when the CLI answered one, `null` otherwise), never as an error; `detail` is human-readable (`Claude Code CLI Not Found On PATH: ...` (also when no absolute `PATH` entry holds the binary), `Claude Code 2.1.318 Or Newer Required`, `Claude Code CLI Not Signed In`, `Not Signed In — Run \`codex login\` In A Terminal`, `Signed In Through The OS Keyring, Which Workers Cannot Read — ...` (Codex, with the config change that fixes it), `... Probe Timed Out`). The Claude Code probe runs in a fresh private directory it removes afterwards and loads no settings file. A usable provider reports the sign-in as it observed it (Claude Code: `Signed In (<the CLI's own plan name>)`, `Signed In`, `Using An API Key (<source>)`, `Signed In With A Token (<source>)` or `Signed In Via <provider>`; Codex: its own `login status` line, or `Sign-In State Unknown: ...` when that status call cannot start, cannot be read or does not answer).
 
 **Errors:** a provider with no adapter rejects with `Provider Not Supported By The Backend: <name>.`; an unknown provider string fails argument parsing.
 
