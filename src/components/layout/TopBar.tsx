@@ -61,12 +61,12 @@ export function TopBar(): React.ReactElement {
           strokeLinecap="round"
           strokeLinejoin="round"
           aria-hidden="true"
-          className="size-3.5 shrink-0"
+          className="@max-[8rem]:ml-[calc(50cqw-9px)] size-3.5 shrink-0"
         >
           <circle cx="11" cy="11" r="7" />
           <path d="m20 20-4-4" />
         </svg>
-        {/* Beside the approval button a narrow window leaves room for the icon alone. */}
+        {/* Beside the approval button a narrow window leaves room for the icon alone, in the middle. */}
         <span className="@max-[8rem]:sr-only min-w-0 flex-1 truncate text-left">
           Search Or Run A Command
         </span>

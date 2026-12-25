@@ -124,7 +124,7 @@ test.describe("Recorder", () => {
     await expect(page.getByRole("group", { name: "Approve read_file" })).toBeVisible();
   });
 
-  test("stops saying that a worker waits once you allowed it, though its result is far off", async ({
+  test("stops saying that a worker waits once you allowed it, before its result and after", async ({
     page,
   }) => {
     const log = nightLog();
@@ -158,6 +158,35 @@ test.describe("Recorder", () => {
     await expect(main.getByText("Nobody Waiting, 1 Working", { exact: true })).toBeVisible();
     const lane = main.getByRole("button", { name: /^Search Index/ });
     await expect(lane).toHaveAttribute("title", /Running pnpm migrate/);
+
+    // The result comes 30 minutes after the answer. The time between was no wait, then or now.
+    const { payload: call } =
+      old.findLast(
+        ({ seq, type, payload: { workerId: of } }) =>
+          seq < asked.seq && type === "agent_tool_call" && of === workerId,
+      ) ?? {};
+    if (call === undefined) throw new Error("the question is about a call");
+    const { turnId, toolUseId } = call;
+    await emitEvents(page, [
+      {
+        seq: (old.at(-1)?.seq ?? 0) + 1,
+        ts: Date.now() + 30 * MINUTE,
+        type: "agent_tool_result",
+        payload: { workerId, turnId, toolUseId, content: "Migrated", isError: false },
+      },
+    ]);
+    const grip = main.getByRole("slider", { name: "Playhead" });
+    await expect(grip).toHaveAttribute("aria-valuetext", /Nobody Waiting, 1 Working/);
+    await grip.press("End");
+    for (let minute = 0; minute < 10; minute++) await grip.press("Shift+ArrowLeft");
+    await expect(grip).toHaveAttribute("aria-valuetext", /Nobody Waiting/);
+    await expect(lane).not.toHaveAttribute("title", /Waiting On You/);
+    await main.getByRole("button", { name: "List", exact: true }).click();
+    const row = main
+      .getByRole("row")
+      .filter({ hasText: "Search Index" })
+      .filter({ hasText: "Waited" });
+    await expect(row.first()).toContainText(/Waited (59 min|1 h)/);
   });
 
   test("fits a phone's window, with and without a worker that waits", async ({ page }) => {
@@ -165,7 +194,18 @@ test.describe("Recorder", () => {
     const log = nightLog();
     const { main } = await openRecorder(page, log);
     const surface = main.getByRole("region", { name: "Recorder", exact: true });
-    await page.getByRole("button", { name: "Collapse Sidebar" }).click();
+    // The sidebar is its icons here, although nobody collapsed it.
+    await expect(page.getByRole("button", { name: /^(Collapse|Expand) Sidebar$/ })).toHaveCount(0);
+    const [time, back] = [
+      surface.locator(".rec-bar time"),
+      surface.locator(".rec-dock").getByRole("button", { name: "Previous Mark" }),
+    ];
+    /** How far the time and the counts under it reach under the button beside them. */
+    const under = async () => {
+      const [words, button] = [await time.locator("..").boundingBox(), await back.boundingBox()];
+      return (words?.x ?? 0) + (words?.width ?? 0) - (button?.x ?? 0);
+    };
+    await expect.poll(under).toBeLessThanOrEqual(0);
     const past = () =>
       surface.evaluate((element) =>
         Math.max(
@@ -191,6 +231,14 @@ test.describe("Recorder", () => {
     // What the button to the palette holds stays inside it, however narrow it gets.
     const search = page.getByRole("button", { name: /^Search Or Run A Command/ });
     expect(await search.evaluate((each) => each.scrollWidth - each.clientWidth)).toBe(0);
+    const [box, icon] = [await search.boundingBox(), await search.locator("svg").boundingBox()];
+    const middle = (of: typeof box) => (of?.x ?? 0) + (of?.width ?? 0) / 2;
+    expect(Math.abs(middle(box) - middle(icon))).toBeLessThan(1);
+    await expect.poll(under).toBeLessThanOrEqual(0);
+
+    // A wide window has the sidebar as it was left.
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(page.getByRole("button", { name: "Collapse Sidebar" })).toBeVisible();
   });
 
   test("steps by keyboard, drags into a fold and lists the same moments", async ({ page }) => {

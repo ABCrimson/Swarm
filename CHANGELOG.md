@@ -107,6 +107,7 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 
 ### Fixed
 
+- **The browser build has room for its pages in a narrow window.** Below 640 px the sidebar shows its icons alone, and the choice made for a wide window stands when there is room again. Beside the 220 px sidebar a page had 200 px of a 420 px window, where the top bar ran past the window's edge.
 - **Every bundled font is allowed by the desktop app's content security policy.** Vite inlined JetBrains Mono's smallest Cyrillic file (under 4 KiB) as a `data:` URI, which `font-src 'self'` blocks, so four Cyrillic letters (U+04AE, U+04AF, U+04E8, U+04E9) fell back to another font in the desktop app. Fonts are no longer inlined, and `swarmd`'s policy for the browser build drops the `data:` font source it allowed for this.
 - **The command palette list has one fade.** The list fades out at its bottom edge only; modern-cmdk's own fading-edge blocks are switched off, which lightened the list up to a hard edge just above that fade, a band under the last items, and left 16 px of blank space above the first group heading.
 - **The metrics charts' axis labels can be read.** Every tick label is painted in fg-dim, 5.2:1 or more on any surface. Recharts paints a tick in its axis stroke, so the labels were the colour of the axis line, 1.21:1, and could hardly be seen; the axis line keeps its colour.

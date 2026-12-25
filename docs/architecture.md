@@ -758,7 +758,7 @@ immer.
 `PageHost` renders the nine pages (`dashboard`, `workers`, `recorder`, `sessions`, `metrics`, `logs`, `tools`,
 `workspace`, `settings`) as lazy chunks, each kept mounted in an `<Activity>` once visited; navigation
 through `useNavigate` animates with a `ViewTransition`. `AppShell` is a CSS grid (sidebar, top bar, page
-area, status bar) over the particle background; its entrance is pure CSS (`@starting-style`). The
+area, status bar; below 640 px the sidebar is its icons, whatever `sidebarCollapsedAtom` says) over the particle background; its entrance is pure CSS (`@starting-style`). The
 `CommandPalette` (`modern-cmdk`) is frecency-ranked.
 
 The Workers page is the centre: a graph/list switch (`WorkerGraph`, XYFlow with ELK layout in

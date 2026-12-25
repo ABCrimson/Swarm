@@ -51,6 +51,8 @@ it("returns focus to the button when Escape closes the palette it opened", async
 });
 
 it("stays closed when Enter runs a command, though focus is back on the button by the key's release", async () => {
+  // A narrow window has no such command.
+  await page.viewport(1280, 800);
   const button = await openFromButton();
   const store = getDefaultStore();
   onTestFinished(() => store.set(sidebarCollapsedAtom, false));
