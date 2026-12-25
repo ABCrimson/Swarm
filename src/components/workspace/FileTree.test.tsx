@@ -193,6 +193,48 @@ describe("FileTree", () => {
     expect(screen.queryByText("main.ts")).not.toBeInTheDocument();
   });
 
+  it("lists a folder again on each expand and keeps the folders open below it", async () => {
+    const src = [dir("lib"), file("main.ts")];
+    vi.mocked(readDir).mockImplementation(async (path) => {
+      if (path === "/proj") return [dir("src")];
+      return path === "/proj/src" ? [...src] : [file("util.ts")];
+    });
+    await renderTree("/proj");
+    const row = (name: string) => screen.findByRole("treeitem", { name: new RegExp(name) });
+    fireEvent.click(await row("src"));
+    fireEvent.click(await row("lib"));
+    await row("util.ts");
+
+    src.push(file("new.ts"));
+    fireEvent.click(await row("src"));
+    fireEvent.click(await row("src"));
+
+    expect(await row("new.ts")).toBeInTheDocument();
+    expect(await row("lib")).toHaveAttribute("aria-expanded", "true");
+    expect(await row("util.ts")).toHaveAttribute("aria-level", "3");
+  });
+
+  it("keeps a symlinked folder open when its parent is listed again", async () => {
+    vi.mocked(readDir).mockImplementation(async (path) => {
+      if (path === "/proj") return [dir("src")];
+      return path === "/proj/src" ? [link("shared")] : [file("util.ts")];
+    });
+    await renderTree("/proj");
+    fireEvent.click(await screen.findByRole("treeitem", { name: /src/ }));
+    fireEvent.click(await screen.findByRole("treeitem", { name: /shared/ }));
+    await screen.findByText("util.ts");
+
+    fireEvent.click(screen.getByRole("treeitem", { name: /src/ }));
+    await act(async () => fireEvent.click(screen.getByRole("treeitem", { name: /src/ })));
+
+    expect(readDir).toHaveBeenCalledTimes(4);
+    expect(screen.getByRole("treeitem", { name: /shared/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByText("util.ts")).toBeInTheDocument();
+  });
+
   it("marks a folder whose listing failed", async () => {
     vi.mocked(readDir)
       .mockResolvedValueOnce([dir("secret")])

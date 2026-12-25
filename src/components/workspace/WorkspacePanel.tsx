@@ -19,6 +19,9 @@ const MAX_SIDEBAR_WIDTH = 480;
 /** Pixels one Arrow key press moves the resize handle. */
 const KEYBOARD_RESIZE_STEP = 16;
 
+const HEADER_BUTTON =
+  "flex size-6 cursor-pointer items-center justify-center rounded text-fg-muted hover:bg-surface-2 hover:text-fg";
+
 const clampWidth = (px: number): number =>
   Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, px));
 
@@ -32,6 +35,11 @@ const clampWidth = (px: number): number =>
  * survives page switches because the page host keeps visited pages
  * mounted.
  *
+ * Nothing watches the directory. Expanding a folder lists it again, and
+ * Refresh Files, or choosing a folder (the same one included), mounts the
+ * tree afresh with every folder collapsed. A refresh leaves the open file
+ * on screen.
+ *
  * The folder picker and the file reads are native (plugin-dialog and
  * plugin-fs), so a transport without workspace browsing (the
  * `pnpm build:web` page) gets a disabled Open Project button that says why.
@@ -41,6 +49,8 @@ const clampWidth = (px: number): number =>
  */
 export function WorkspacePanel(): React.ReactElement {
   const [rootPath, setRootPath] = useState<string | null>(null);
+  /** Part of the tree's key: a new value lists the same root again. */
+  const [treeVersion, setTreeVersion] = useState(0);
   const [selection, setSelection] = useState<FileSelection | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [loadingFile, startFileTransition] = useTransition();
@@ -66,6 +76,7 @@ export function WorkspacePanel(): React.ReactElement {
     }
     if (selected) {
       setRootPath(selected);
+      setTreeVersion((version) => version + 1);
       setSelection(null);
     }
   };
@@ -144,26 +155,44 @@ export function WorkspacePanel(): React.ReactElement {
           <h2 className="font-display font-semibold text-fg-muted text-md tracking-tight">
             Explorer
           </h2>
-          <button
-            type="button"
-            onClick={() => void handleOpenProject()}
-            aria-label="Change Project Directory"
-            title="Change Project Directory"
-            className="flex size-6 cursor-pointer items-center justify-center rounded text-fg-muted hover:bg-surface-2 hover:text-fg"
-          >
-            <svg width={14} height={14} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path
-                d="M2 8a6 6 0 0111.46-2.46M14 8a6 6 0 01-11.46 2.46"
-                stroke="currentColor"
-                strokeWidth={1.5}
-                strokeLinecap="round"
-              />
-            </svg>
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setTreeVersion((version) => version + 1)}
+              aria-label="Refresh Files"
+              title="Refresh Files"
+              className={HEADER_BUTTON}
+            >
+              <svg width={14} height={14} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M2 8a6 6 0 0111.46-2.46M14 8a6 6 0 01-11.46 2.46"
+                  stroke="currentColor"
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleOpenProject()}
+              aria-label="Change Project Directory"
+              title="Change Project Directory"
+              className={HEADER_BUTTON}
+            >
+              <svg width={14} height={14} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M2 12V4a1 1 0 011-1h3l1.5 2H13a1 1 0 011 1v6a1 1 0 01-1 1H3a1 1 0 01-1-1z"
+                  stroke="currentColor"
+                  strokeWidth={1.5}
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          </div>
         </div>
         <div className="min-h-0 flex-1">
           <FileTree
-            key={rootPath}
+            key={`${treeVersion}:${rootPath}`}
             rootPath={rootPath}
             onSelectFile={handleSelectFile}
             selectedPath={selection?.path}
