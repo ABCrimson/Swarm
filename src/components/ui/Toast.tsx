@@ -32,6 +32,9 @@ const TOASTER_CLASS = [
 /** The frosted-glass backdrop of every toast (`toastOptions.className`). */
 const TOAST_CLASS = "backdrop-blur-[12px] backdrop-saturate-150";
 
+/** A toast's button is 24 px high in Sonner's own CSS; in a window under 760 px wide it is 44 px, a finger's target. */
+const ACTION_CLASS = "max-[760px]:h-11!";
+
 /**
  * The app's single Sonner toaster, themed with the OKLCH palette above:
  * plain toasts use the surface colors, and success, error, warning and
@@ -51,7 +54,7 @@ export function SwarmToaster(): React.ReactElement {
       theme="dark"
       richColors
       className={TOASTER_CLASS}
-      toastOptions={{ className: TOAST_CLASS }}
+      toastOptions={{ className: TOAST_CLASS, classNames: { actionButton: ACTION_CLASS } }}
     />
   );
 }

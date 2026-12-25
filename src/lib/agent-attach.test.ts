@@ -22,6 +22,14 @@ const LIST: AgentSessionList = {
 };
 const listed = () => useAgentSessionStore.getState().listed;
 
+/** Presses the button of the toast as it is now, and gives the click it got. */
+function pressAction(): Event {
+  const { action } = vi.mocked(toast.error).mock.lastCall?.[1] ?? {};
+  const event = new MouseEvent("click", { cancelable: true });
+  (action as unknown as { readonly onClick: (event: Event) => void }).onClick(event);
+  return event;
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -80,11 +88,34 @@ describe("attachSessions", () => {
     expect(toast.dismiss).not.toHaveBeenCalled();
 
     vi.mocked(listAgentSessions).mockResolvedValue(LIST);
-    const { action } = vi.mocked(toast.error).mock.lastCall?.[1] ?? {};
-    (action as unknown as { readonly onClick: () => void }).onClick();
+    const event = pressAction();
+    // Sonner takes the toast down unless the press is prevented; here the read does that.
+    expect(event.defaultPrevented).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(listed()).toBe(true);
     expect(toast.dismiss).toHaveBeenCalledWith("agent-list-unread");
+  });
+
+  it("keeps the toast up, saying it is trying, while a Retry fails, and starts no second round", async () => {
+    vi.mocked(listAgentSessions).mockRejectedValue(new Error("busy"));
+    void attachSessions(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(7750);
+    pressAction();
+    expect(toast.error).toHaveBeenLastCalledWith(
+      "Running Agents Could Not Be Read",
+      expect.objectContaining({
+        id: "agent-list-unread",
+        action: { label: "Retrying…", onClick: expect.any(Function) },
+      }),
+    );
+    expect(pressAction().defaultPrevented).toBe(true);
+    await vi.advanceTimersByTimeAsync(7750);
+    expect(listAgentSessions).toHaveBeenCalledTimes(12);
+    expect(toast.dismiss).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenLastCalledWith(
+      "Running Agents Could Not Be Read",
+      expect.objectContaining({ action: { label: "Retry", onClick: expect.any(Function) } }),
+    );
   });
 
   it("stops when the page goes away while it waits", async () => {

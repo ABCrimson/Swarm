@@ -105,4 +105,17 @@ describe("the reason why Allow is held", () => {
     expect(retry.right).toBeLessThanOrEqual(edge.right);
     expect(row.element().scrollWidth).toBe(row.element().clientWidth);
   });
+
+  it.each([
+    [759, 44],
+    [760, 28],
+  ])("has a Retry a finger can hit in a window %i px wide", async (width, height) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(listAgentSessions).mockRejectedValue(new Error("closed"));
+    await page.viewport(width, 800);
+    mount(360);
+    const retry = page.getByRole("button", { name: "Retry" });
+    await expect.element(retry).toBeInTheDocument();
+    expect(retry.element().getBoundingClientRect().height).toBe(height);
+  });
 });

@@ -76,11 +76,29 @@ export async function attachSessions(signal: AbortSignal): Promise<void> {
       console.warn("agent-attach: the session list could not be read", err);
     }
   }
+  sayUnread(signal, false);
+}
+
+/**
+ * Shows the toast. Its button stays while another round runs (`retrying`), so
+ * the press keeps its focus and is seen to do something; the read takes the
+ * toast down.
+ */
+function sayUnread(signal: AbortSignal, retrying: boolean): void {
   toast.error("Running Agents Could Not Be Read", {
     id: UNREAD_TOAST,
     description: "An Agent May Be Waiting For An Answer That Is Not Shown Here.",
     duration: Number.POSITIVE_INFINITY,
-    action: { label: "Retry", onClick: () => void attachSessions(signal) },
+    action: {
+      label: retrying ? "Retrying…" : "Retry",
+      onClick: (event) => {
+        // Sonner removes the toast after an action that does not prevent it.
+        event.preventDefault();
+        if (retrying) return;
+        sayUnread(signal, true);
+        void attachSessions(signal);
+      },
+    },
   });
 }
 

@@ -295,7 +295,7 @@ function MissingPart({
 }): React.ReactElement {
   const failed = whole.kind === "failed";
   return (
-    <div className="flex flex-wrap items-end gap-2">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
       {/* The sentence is `shrink-0`, for the webview prompt's column; as a child of this row it would keep its one-line width and be cut. */}
       <div className="min-w-0">
         <p id={id} className={HOLD_REASON}>
@@ -306,6 +306,8 @@ function MissingPart({
         <PassingButton
           size="sm"
           variant="secondary"
+          // 44 px, a finger's target, in a window under 760 px wide.
+          className="max-[760px]:min-h-11"
           inputRef={inputRef}
           loading={!failed}
           onClick={() => failed && whole.retry()}
