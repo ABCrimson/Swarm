@@ -1584,6 +1584,25 @@ async fn probe_reports_an_outdated_cli_as_unavailable() {
     );
 }
 
+/// The floor fails closed: a CLI that refuses `get_binary_version`, or
+/// answers it with something that is not a version, may be older.
+#[tokio::test]
+async fn probe_reports_a_cli_without_a_readable_version_as_unavailable() {
+    for (scenario, version) in [
+        ("probe_no_version.mjs", None),
+        ("probe_unreadable_version.mjs", Some("x.y.z")),
+    ] {
+        let report = probe(scenario).await;
+        assert!(!report.available, "{scenario}: {report:?}");
+        assert_eq!(report.version.as_deref(), version, "{scenario}");
+        assert_eq!(
+            report.detail.as_deref(),
+            Some("Claude Code 2.1.318 Or Newer Required"),
+            "{scenario}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn probe_reports_a_missing_binary_as_unavailable() {
     let report = ClaudeCodeAdapter::with_test_binary(
@@ -2668,6 +2687,8 @@ fn an_ask_shows_its_reason_else_its_title_else_its_description() {
 #[test]
 fn helpers_parse_versions_classify_denials_and_strip_ansi() {
     assert_eq!(parse_version("2.1.318 (Claude Code)"), Some((2, 1, 318)));
+    assert_eq!(parse_version("2.1.317-beta.1"), Some((2, 1, 317)));
+    assert_eq!(parse_version("2.1.400-beta.1+b5"), Some((2, 1, 400)));
     assert_eq!(parse_version("2.1"), None);
     assert_eq!(parse_version("x.y.z"), None);
     assert_eq!(MIN_CLI_VERSION, (2, 1, 318));

@@ -44,6 +44,7 @@ const DEFAULTS = {
   /**
    * `get_binary_version` answer and `system/init.claude_code_version`:
    * the adapter's `MIN_CLI_VERSION`, so the default probe sits on the floor.
+   * `null` plays a CLI that does not know `get_binary_version`.
    */
   version: "2.1.318",
   /** `initialize` account; this is the signed-in (OAuth) shape. */
@@ -463,6 +464,9 @@ const handleControlRequest = ({ request_id: requestId, request }) => {
       if (config.recordInitialize) recordInitialize(request);
       return answerInitialize(requestId, config.initialize);
     case "get_binary_version":
+      if (config.version === null) {
+        return controlError(requestId, "Unsupported control request subtype: get_binary_version");
+      }
       return controlSuccess(requestId, {
         version: config.version,
         buildTime: "2026-09-23T02:22:43Z",

@@ -91,8 +91,8 @@ resolution: a probe resolves afresh, a spawn reuses it.
   Agent calls alone. The CLI refuses such a call itself, with no `can_use_tool` ask, and it appears in
   `result.permission_denials`. The fixtures prove the argv and that report path; the real CLI's refusal is
   not measured, because it needs a model turn.
-- The probe refuses any CLI older than 2.1.318 ("Claude Code 2.1.318 Or Newer Required"), the newest
-  release this boundary was measured on. Claude Code's `stable` channel (2.1.330 on
+- The probe refuses any CLI older than 2.1.318, and one whose version is missing or unreadable ("Claude
+  Code 2.1.318 Or Newer Required"); 2.1.318 is the newest release this boundary was measured on. Claude Code's `stable` channel (2.1.330 on
   2026-12-01, npm dist-tags) meets it. Measured 2026-11-04 on `claude` 2.1.318 with
   SWARM's exact probe, Standard, WriteEnabled and Restricted argv, in a directory with a planted
   `.claude/settings.json` (one run: an `apiKeyHelper` that writes a marker; one run: `env`

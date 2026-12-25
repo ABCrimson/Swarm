@@ -1184,7 +1184,7 @@ Shuts down `workerId`'s attached agent session (idempotent) and removes it from 
 
 ### `agent_probe`
 
-Checks whether `provider`'s CLI is installed, new enough and signed in, without starting a session. Claude Code: a throwaway `initialize` handshake in the temp directory, bounded by 15 s, requiring `claude` 2.1.318 or newer. Codex: `codex --version` and `codex login status`, each bounded by 5 s. Never touches or reports a credential.
+Checks whether `provider`'s CLI is installed, new enough and signed in, without starting a session. Claude Code: a throwaway `initialize` handshake in the temp directory, bounded by 15 s, requiring `claude` 2.1.318 or newer (a CLI whose version is missing or unreadable is refused too). Codex: `codex --version` and `codex login status`, each bounded by 5 s. Never touches or reports a credential.
 
 **Parameters:**
 

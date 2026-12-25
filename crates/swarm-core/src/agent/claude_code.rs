@@ -153,7 +153,9 @@ use crate::events::{AgentSessionStartedPayload, EventSink, SwarmEvent};
 /// the probe and tier argv, a planted repo `.claude/settings.json` ran no
 /// `apiKeyHelper`, applied no `env` and loaded no agents or skills). The
 /// newest flag it passes, `--permission-prompts`, arrived in 2.1.259.
-/// [`ClaudeCodeAdapter::probe`] reports anything older as unavailable.
+/// [`ClaudeCodeAdapter::probe`] reports anything older as unavailable, and
+/// so a CLI whose version is missing or unreadable: 2.1.110, for one,
+/// answers `get_binary_version` with an error.
 const MIN_CLI_VERSION: (u32, u32, u32) = (2, 1, 318);
 
 /// Bound on the `initialize` handshake that opens every session.
@@ -283,10 +285,13 @@ fn provider_label(provider: &str) -> &str {
     }
 }
 
-/// `"2.1.318"` or `"2.1.318 (Claude Code)"` -> `(2, 1, 318)`.
+/// `"2.1.318"` or `"2.1.318 (Claude Code)"` -> `(2, 1, 318)`. A
+/// pre-release or build suffix (`"2.1.400-beta.1+b5"`) is ignored.
 fn parse_version(raw: &str) -> Option<(u32, u32, u32)> {
     let mut parts = raw
         .split_whitespace()
+        .next()?
+        .split(['-', '+'])
         .next()?
         .split('.')
         .map(|part| part.parse::<u32>().ok());
@@ -628,8 +633,10 @@ impl ClaudeCodeAdapter {
                 return unavailable(None, "Claude Code CLI Probe Timed Out".to_owned());
             }
         };
-        if let Some(found) = version.as_deref().and_then(parse_version)
-            && found < MIN_CLI_VERSION
+        if version
+            .as_deref()
+            .and_then(parse_version)
+            .is_none_or(|found| found < MIN_CLI_VERSION)
         {
             let (major, minor, patch) = MIN_CLI_VERSION;
             return unavailable(
@@ -818,8 +825,9 @@ impl AgentAdapter for ClaudeCodeAdapter {
     /// Starts the CLI with the control protocol only, asks `initialize`
     /// (account and models) and `get_binary_version`, and stops it: no
     /// API call, no session on disk. `available` is `false` when the CLI
-    /// is missing, older than `MIN_CLI_VERSION`, or signed out; the
-    /// account's email is never kept.
+    /// is missing, older than `MIN_CLI_VERSION`, of a missing or
+    /// unreadable version, or signed out; the account's email is never
+    /// kept.
     async fn probe(&self) -> Result<ProbeReport, AppError> {
         Ok(self.run_probe().await)
     }

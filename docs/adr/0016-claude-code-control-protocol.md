@@ -34,8 +34,8 @@ Rewrite the adapter for the control protocol of 2.1.28x (oldest supported CLI: `
 - **Handshake.** Every session opens with the `initialize` control request and waits (30 s) for its
   `control_response`, which costs no API call and reports models, account and active permission mode.
   It fails closed on an unexpected permission mode. `probe` runs the same handshake plus
-  `get_binary_version` in a throwaway process (15 s bound) and reports a signed-out or outdated CLI as
-  unavailable; the account email is never kept.
+  `get_binary_version` in a throwaway process (15 s bound) and reports a signed-out or outdated CLI, or
+  one without a readable version, as unavailable; the account email is never kept.
 - **Interactive permissions.** `--permission-prompt-tool stdio` makes the CLI send a `can_use_tool`
   control request and block. The session surfaces it as a pending `agent_permission_request` (no
   suggested decision) and answers from `respond_permission`; an ask nobody answers is denied after
