@@ -40,13 +40,6 @@ const VIEW_TABS: ReadonlyArray<TabItem<ViewMode>> = [
   { id: "list", label: "List" },
 ];
 
-/** Detail panel width per tab: the chat and ship views need more room. */
-const DETAIL_WIDTH: Record<DetailTab, string> = {
-  detail: "w-80",
-  ai: "w-120",
-  ship: "w-105",
-};
-
 const DETAIL_TAB_CLASS =
   "flex-1 cursor-pointer px-3 py-2 text-sm font-medium text-fg-muted transition-colors hover:text-fg aria-selected:bg-plasma/12 aria-selected:text-plasma disabled:cursor-not-allowed disabled:text-fg-dim disabled:hover:text-fg-dim";
 
@@ -249,7 +242,9 @@ export function Workers(): React.ReactElement {
           <aside
             key={selectedWorker.id}
             aria-label="Worker Details"
-            className={`flex h-full shrink-0 flex-col overflow-hidden ${DETAIL_WIDTH[activeDetailTab]}`}
+            // One width for every tab: a panel that resized on a switch would
+            // slide the tabs from under the pointer and refit the graph.
+            className="flex h-full w-120 max-w-3/5 min-w-80 shrink-0 flex-col overflow-hidden"
           >
             <TabList
               label="Worker Panels"
