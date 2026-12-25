@@ -124,6 +124,17 @@ fn test_service_units_wait_for_a_graceful_shutdown() {
     position(&unit, &format!("\nTimeoutStopSec={STOP_WINDOW_SECS}\n"));
 }
 
+/// Workers, git and builds inherit the agent's resource policy, and only
+/// `Interactive` has no CPU or I/O limits. `Adaptive` runs as Background
+/// until an XPC client boosts the job, and swarmd has none.
+#[test]
+fn test_launchd_agent_is_not_background_throttled() {
+    position(
+        &read_script("dev.crimson.swarmd.plist"),
+        "<key>ProcessType</key>\n    <string>Interactive</string>",
+    );
+}
+
 /// SIGTERM must reach swarmd alone, so it stops its workers itself (provider
 /// session, shell, then worktree: ADR-0040); the default `control-group`
 /// would signal every worker at the same instant. `OOMPolicy=continue` keeps
