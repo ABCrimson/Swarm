@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
 import { digest, named, narrow, needs } from "#lib/recorder/digest";
 import { foldLog, LogFold } from "#lib/recorder/recording";
+import { foldsOf } from "#lib/recorder/scale";
 import { thread } from "#lib/recorder/thread";
+import { needLine } from "#lib/recorder/words";
 import { nightTime, recordedNight } from "#test/recorded-night";
 
 const night = recordedNight();
@@ -32,6 +34,7 @@ describe("digest", () => {
     expect(all.shipped.map(({ seq }) => seq)).toEqual([night.seqOf("shipped")]);
     expect(all.shipFailed.map(({ seq }) => seq)).toEqual([night.seqOf("pushRejected")]);
     expect(all.dollars).toBeCloseTo(recording.spend.at(-1)?.dollars ?? 0);
+    expect(all.priced).toEqual(["claude_code"]);
     expect(all.unpriced).toEqual(["codex"]);
   });
 
@@ -179,6 +182,90 @@ describe("needs", () => {
     expect(kinds(failedTurn, row(2, "agent_turn_settled", next))).toEqual([]);
   });
 
+  it.each(["claude_code", "codex"])(
+    "names a worker whose agent died in its turn: %s",
+    (provider) => {
+      const died = {
+        status: "error",
+        error: "Process Exited Without A Receipt (x)",
+        durationMs: 0,
+      };
+      const rows = [
+        row(1, "worker_spawned", { name: "Probe" }),
+        row(2, "agent_session_started", { provider, sessionKey: "s", capabilities: {} }),
+        row(3, "agent_tool_call", { turnId: "t", toolUseId: "c", name: "Bash", input: {} }),
+        row(4, "agent_turn_settled", { turnId: "t", ...died }),
+        row(5, "agent_session_exited", { exitCode: 1 }),
+      ];
+      const cut = needs(foldLog(rows)).others;
+      expect(cut).toMatchObject([{ kind: "turnFailed", moment: { kind: "cut", seq: 4 } }]);
+      // The same without a settlement: the session's end is all that tells it.
+      expect(needs(foldLog(rows.filter(({ seq }) => seq !== 4))).others).toMatchObject([
+        { kind: "turnFailed", moment: { kind: "cut", seq: 5 } },
+      ]);
+      expect(kinds(...rows, row(6, "worker_killed", {}))).toEqual([]);
+      const next = { turnId: "u", status: "ok", durationMs: 1 };
+      expect(kinds(...rows, row(6, "agent_turn_settled", next))).toEqual([]);
+    },
+  );
+
+  it.each(["claude_code", "codex"])(
+    "names a worker once its shell and its agent are gone: %s",
+    (provider) => {
+      const spawned = row(1, "worker_spawned", { name: "Probe" });
+      const session = (seq: number) =>
+        row(seq, "agent_session_started", { provider, sessionKey: "s", capabilities: {} });
+      const call = { turnId: "t", toolUseId: "c", name: "Bash", input: {} };
+      const turn = (error: string | null) => ({
+        turnId: "t",
+        status: error ? "error" : "ok",
+        error,
+      });
+      const shell = (seq: number) => row(seq, "worker_state", { state: "error" });
+      const agent = (seq: number) => row(seq, "agent_session_exited", { exitCode: 1 });
+      const orders = [
+        [
+          spawned,
+          session(2),
+          row(3, "agent_tool_call", call),
+          row(4, "agent_turn_settled", turn(null)),
+          shell(5),
+          agent(6),
+        ],
+        [
+          spawned,
+          session(2),
+          row(3, "agent_tool_call", call),
+          shell(4),
+          row(5, "agent_turn_settled", turn("Process Exited Without A Receipt (x)")),
+          agent(6),
+        ],
+        [spawned, shell(2), session(3), agent(4)],
+        [spawned, session(2), agent(3), shell(4)],
+      ];
+      for (const rows of orders) {
+        const folded = foldLog(rows);
+        expect(folded.lanes.get(A)?.ends).toHaveLength(1);
+        expect(needs(folded).others.map((need) => needLine(folded, need, folded.to))).toEqual([
+          "Probe Stopped By Itself",
+        ]);
+        const end = rows.length;
+        const again = foldLog([
+          ...rows,
+          session(end + 1),
+          row(end + 2, "agent_permission_request", {
+            turnId: "u",
+            requestId: "r",
+            tool: "Bash",
+            input: {},
+          }),
+        ]);
+        expect(needs(again)).toMatchObject({ waiting: [{}], others: [] });
+        expect(again.lanes.get(A)?.ends).toEqual([]);
+      }
+    },
+  );
+
   it("asks nothing about a worker killed with nothing to lose, or killed after its shell exited", () => {
     const exited = row(1, "worker_state", { state: "error" });
     expect(kinds(exited)).toEqual(["exited"]);
@@ -234,6 +321,34 @@ describe("narrow", () => {
     ]);
   });
 
+  it("keeps what could not be read before, between and after their events", () => {
+    const row = (seq: number, minute: number, workerId: string): DomainEvent => ({
+      seq,
+      ts: minute * 60_000,
+      type: "worker_input",
+      payload: { workerId, preview: "ls" },
+    });
+    const fold = new LogFold();
+    fold.append([row(1, 0, "b")]);
+    fold.append([row(5, 10, "b"), row(6, 20, "a"), row(7, 30, "b")], true);
+    fold.append([row(9, 40, "b"), row(10, 50, "a")], true);
+    const part = narrow(fold.snapshot(80 * 60_000, { torn: true }), new Set(["a"]));
+    const spans = foldsOf(part, 80 * 60_000).map(({ kind, from, to }) => [
+      kind,
+      from / 60_000,
+      to / 60_000,
+    ]);
+    expect([part.from, part.to]).toEqual([0, 50 * 60_000]);
+    expect(spans).toEqual([
+      ["tear", 0, 10],
+      ["quiet", 10, 20],
+      ["quiet", 20, 30],
+      ["tear", 30, 40],
+      ["quiet", 40, 50],
+      ["tear", 50, 80],
+    ]);
+  });
+
   it("claims no quiet across history that is not loaded", () => {
     const fold = new LogFold();
     const row = (seq: number, ts: number): DomainEvent => ({
@@ -247,6 +362,19 @@ describe("narrow", () => {
     fold.append([row(3, 7_200_000)]);
     const { quiet } = narrow(fold.snapshot(), new Set(["a"]));
     expect(quiet.map(({ fromSeq }) => fromSeq)).toEqual([2]);
+  });
+
+  it("does not begin a worker before its recorded start for the sake of a tear", () => {
+    const fold = new LogFold();
+    const spawn = (seq: number, workerId: string): DomainEvent => ({
+      seq,
+      ts: seq * 1000,
+      type: "worker_spawned",
+      payload: { workerId, name: workerId },
+    });
+    fold.append([spawn(1, "b")]);
+    fold.append([spawn(5, "a")], true);
+    expect(narrow(fold.snapshot(), new Set(["a"]))).toMatchObject({ from: 5000, tears: [] });
   });
 });
 

@@ -58,7 +58,7 @@ describe("asOf", () => {
   });
 
   it("tells apart events that share a time when asked by seq", () => {
-    expect(worker("Rate Limiter", seqOf("killed") - 1).state).toBe("idle");
+    expect(worker("Rate Limiter", seqOf("killed") - 1).state).toBe("agentGone");
     expect(worker("Rate Limiter", seqOf("killed")).state).toBe("ended");
   });
 

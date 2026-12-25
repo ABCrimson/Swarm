@@ -143,15 +143,16 @@ describe("answerWords", () => {
     ["denied", /^You Denied It Within 5 s$/],
     ["timedOut", /^Nobody Answered, So It Was Denied After 5 s$/],
     ["abandoned", /^The Turn Ended Before/],
+    ["unanswered", /^No Answer Is Recorded\. A Subagent Asked/],
     ["unclear", /After 5 s; The Log Does Not Say Who Decided$/],
     ["waiting", /^No Answer Is Recorded, And It No Longer Waits$/],
   ] as const)("says how a request ended: %s", (outcome, words) => {
-    expect(answerWords({ ...ended, outcome }, false)).toMatch(words);
+    expect(answerWords(recording, { ...ended, outcome }, false)).toMatch(words);
   });
 
   it("says that a request still waits", () => {
-    expect(answerWords({ ...request, outcome: "waiting", end: null }, true)).toBe(
-      "Nobody Has Answered Yet",
+    expect(answerWords(recording, { ...request, outcome: "waiting", end: null }, true)).toBe(
+      "No Answer Is Recorded Yet",
     );
   });
 });

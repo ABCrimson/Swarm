@@ -26,8 +26,16 @@ one of them without breaking a type.
 - **No event records the answer to a permission request.** The result of the tool call it held up is the
   first sign of one. A Claude Code request older than ten minutes is not waiting, because the adapter
   denies it then (`PERMISSION_DECISION_TIMEOUT`).
+- **A Codex sub-agent leaves only its permission requests.** The adapter drops the items and turns of other
+  threads and passes their approval requests on, so such a request names a turn that no other event names
+  (`agent/codex/reader.rs`). It must not open a turn in the fold, or the worker reads as waiting for good. It
+  waits until the worker's own thread reports the sub-agent as over (`collabAgentToolCall`,
+  `subAgentActivity`) or is gone itself. When a turn of the worker ends first, nothing tells whether the
+  sub-agent still waits: the request stops counting as waiting and stays among the needs as "No Answer Is
+  Recorded" until the worker's next turn.
 - **A crash records nothing.** A worker unheard for 15 minutes in the middle of a turn is drawn as silent,
-  not as working or failed.
+  not as working or failed. A worker runs one turn at a time, so a turn still open when its next one begins
+  has lost its end (`lost`): it is neither silent nor running.
 - **The log cannot say which workers exist now.** The page passes the ids of the worker store as `live`,
   and `null` until the backend's list has arrived. With `null` every request without a recorded end
   counts as waiting, so one left behind by a crash can be announced until the list is in; with the list, a
@@ -36,7 +44,7 @@ one of them without breaking a type.
   worker's terminal is gone. An agent's turns and requests go on after it, until `agent_session_exited` or
   `worker_killed`. The exit can also come first: a shell can die while its agent is still starting, and the
   agent's start can lie before what is loaded. So the agent's next event takes a recorded exit back
-  (`LaneDraft.runs`).
+  (`LaneDraft.runs`), and the worker has ended with the second of the two exits, whichever that is.
 - **The adapters record no cause.** A link in the details is either the log's own `causeSeq` or a join on an
   id both events carry (tool call, turn, ship), and it always says which. An inferred link must never be
   drawn like a recorded one.
@@ -62,6 +70,12 @@ one of them without breaking a type.
 - **Sums and names come from what is loaded.** While earlier events are not, the brief and the totals say from
   when they count, whether or not it is known when the person left, and a worker whose spawn is among them
   gets its name from the `names` prop.
+- **No sentence speaks for what is not loaded.** `Recording.earlier` says that the log goes further back, and
+  `Recording.tears` where a read failed; a gap that no later event closes yet ends in a tear with an infinite
+  `toSeq`. A count, a total or an empty state goes through them before it says "nothing", "nobody" or "all"
+  (`SwarmAt.unread`, `calmWords`, `countWords`, `partlyLoaded`), and a price is named only where a turn gave
+  one. `claims.test.ts` and `Brief.test.tsx` hold the sentences against a log loaded in part, one with a gap,
+  an absence outside the loaded part, and agents that died in each order. A new sentence needs its rows there.
 - A stretch of more than five minutes in which no worker recorded anything folds, with its length on the
   crease. Pixels are therefore not proportional to time across a fold. Go through `Scale`, never through a
   factor.

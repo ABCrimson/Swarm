@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Glyph } from "#components/recorder/Glyph";
 import { useDeck } from "#hooks/useDeck";
 import { pluralize } from "#lib/format";
-import { clock, day, elapsed } from "#lib/recorder/clock";
+import { elapsed } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
 import { keyOf, markOf } from "#lib/recorder/marks";
 import type { Moment, Recording } from "#lib/recorder/recording";
 import type { Fold } from "#lib/recorder/scale";
-import { dollars, spoken, stamp, tell, tokens, workerName } from "#lib/recorder/words";
+import { dollars, spanWords, spoken, stamp, tell, tokens, workerName } from "#lib/recorder/words";
 
 /** Rows drawn at once; the older ones follow on request, so ten nights do not lay out ten thousand rows. */
 const PAGE = 400;
@@ -41,6 +41,7 @@ export function ListView({
   const nearRef = useRef<HTMLTableRowElement>(null);
   const [opened] = useState(() => deck.store.getState().head.at);
   const spread = recording.to - recording.from;
+  const whole = !recording.earlier && recording.tears.length === 0;
   const all = (only ?? recording.moments).toSorted((a, b) => a.at - b.at || a.seq - b.seq);
   const first = Math.max(0, all.length - shown * PAGE);
   const moments = all.slice(first);
@@ -68,7 +69,7 @@ export function ListView({
     <section ref={ref} className="rec-list" aria-label="Recording, As A List" tabIndex={0}>
       <table>
         <caption className="sr-only">
-          Every Mark Of The Recording With Its Time, Worker, Length And Cost
+          Every {whole ? "" : "Loaded "}Mark Of The Recording With Its Time, Worker, Length And Cost
         </caption>
         <thead>
           <tr>
@@ -85,7 +86,7 @@ export function ListView({
               <td colSpan={6}>
                 {pluralize("Mark", only.length)} That Need You.{" "}
                 <button type="button" className="rec-btn" onClick={onAll}>
-                  Show Every Mark
+                  Show Every {whole ? "" : "Loaded "}Mark
                 </button>
               </td>
             </tr>
@@ -100,7 +101,8 @@ export function ListView({
           {first > 0 && (
             <tr className="rec-list-gap">
               <td colSpan={6}>
-                {pluralize("Earlier Mark", first)}{" "}
+                {pluralize("Earlier Mark", first)}
+                {!whole && " Loaded"}{" "}
                 <button type="button" className="rec-btn" onClick={onMore}>
                   Show {Math.min(PAGE, first)} More
                 </button>
@@ -126,8 +128,7 @@ export function ListView({
               <tr key={`fold:${row.key}`} className="rec-list-gap">
                 <td colSpan={6}>
                   {row.kind === "quiet" ? `${elapsed(row.to - row.from)} Of Quiet` : "Not Loaded"},{" "}
-                  {spread > 86_400_000 && `${day(row.from)}, `}
-                  {clock(row.from)} To {clock(row.to)}
+                  {spanWords(row.from, row.to, spread)}
                 </td>
               </tr>
             ),

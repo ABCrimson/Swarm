@@ -12,6 +12,7 @@ import {
   type Recording,
   SILENT_AFTER_MS,
 } from "#lib/recorder/recording";
+import { foldsOf } from "#lib/recorder/scale";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
 const night = recordedNight();
@@ -287,6 +288,44 @@ describe("a shell that exits under a running agent", () => {
     },
   );
 
+  describe.each(["claude_code", "codex"])("and the agent after it: %s", (provider) => {
+    const gone = { type: "agent_session_exited", payload: { workerId: A, exitCode: 1 } };
+    const died = settled({ status: "error", error: "Process Exited Without A Receipt (x)" });
+
+    it.each([
+      ["between turns", [call("c", "Bash"), result("c"), settled(), exit, gone], 7],
+      ["in the middle of a turn", [call("c", "Bash"), exit, died, gone], 6],
+      ["before its first turn", [gone], 4],
+    ])("ends the worker when both are gone, %s", (when, rows, seq) => {
+      const start =
+        when === "before its first turn" ? [exit, session(provider)] : [session(provider)];
+      const recording = foldLog(log(spawned, ...start, ...rows));
+      expect(recording.lanes.get(A)?.ends).toEqual([
+        { how: "exited", seq, at: seq * 1000, by: null },
+      ]);
+      expect(momentOf(recording, seq)?.kind).toBe("exited");
+    });
+
+    it("waits on an agent that is started again, and can then end again", () => {
+      const both = [spawned, session(provider), exit, gone];
+      expect(ends(...both, session(provider))).toEqual([]);
+      expect(ends(...both, session(provider), gone)).toMatchObject([{ how: "exited", seq: 6 }]);
+    });
+
+    it("does not make an exit of a kill", () => {
+      const killed = { type: "worker_killed", payload: { workerId: A } };
+      for (const rows of [
+        [exit, killed, gone],
+        [killed, exit, gone],
+        [gone, killed, exit],
+      ]) {
+        expect(ends(spawned, session(provider), ...rows)?.map(({ how }) => how)).toEqual([
+          "killed",
+        ]);
+      }
+    });
+  });
+
   it("does not bring back a worker that was killed", () => {
     const killed = { type: "worker_killed", payload: { workerId: A } };
     expect(ends(spawned, killed, session("codex"))).toMatchObject([{ how: "killed", seq: 2 }]);
@@ -296,6 +335,37 @@ describe("a shell that exits under a running agent", () => {
   it("is no sign that the agent is alive", () => {
     const { lanes } = foldLog(log(session("codex"), call("c", "Bash"), exit));
     expect(lanes.get(A)?.heard).toEqual([1, 2]);
+  });
+});
+
+describe("a turn that has no settlement", () => {
+  const next = [call("d", "Bash", {}, "u"), settled({}, "u")];
+
+  it("is marked where its agent or its worker went", () => {
+    for (const [type, kind] of [
+      ["agent_session_exited", "cut"],
+      ["worker_killed", "killed"],
+    ] as const) {
+      const { moments } = foldLog(log(call("c", "Bash"), { type, payload: { workerId: A } }));
+      expect(moments).toMatchObject([{ kind, seq: 2, turn: "t" }]);
+    }
+  });
+
+  it("is over once the next one begins: its end is lost, and it did not fall silent", () => {
+    const { turns, moments } = foldLog(log(call("c", "Bash"), ...next), 60 * MINUTE);
+    expect(turns.get("t")).toMatchObject({ outcome: "lost", end: null, last: 1000 });
+    expect(moments.map(({ kind }) => kind)).toEqual(["finished"]);
+  });
+
+  it("takes its question with it", () => {
+    const ask = {
+      type: "agent_permission_request",
+      payload: { workerId: A, turnId: "t", requestId: "r", tool: "Bash", input: {} },
+    };
+    expect(foldLog(log(ask, ...next)).requests.get(1)).toMatchObject({
+      outcome: "abandoned",
+      endSeq: 2,
+    });
   });
 });
 
@@ -398,6 +468,10 @@ describe("permission requests", () => {
       foldLog(log(session(provider), ask({}))).requests.get(2)?.expires;
     expect(expiry("claude_code")).toBe(2000 + 10 * MINUTE);
     expect(expiry("codex")).toBeNull();
+    // A session start that is not loaded is known by its tools' names.
+    expect(foldLog(log(ask({}))).requests.get(1)?.expires).toBe(1000 + 10 * MINUTE);
+    const codex = foldLog(log(ask({}, { tool: "commandExecution" })));
+    expect(codex.requests.get(1)?.expires).toBeNull();
   });
 });
 
@@ -476,6 +550,28 @@ describe("what the log cannot be trusted for", () => {
     const { quiet, tears } = fold.snapshot();
     expect(quiet).toEqual([]);
     expect(tears).toEqual([{ from: 1000, to: 60 * MINUTE, fromSeq: 1, toSeq: 9 }]);
+  });
+
+  it("marks one after the last event while that is what could not be read", () => {
+    const fold = new LogFold();
+    fold.append(log(call("c", "Read")));
+    const open = fold.snapshot(5000, { torn: true });
+    expect(open.tears).toEqual([
+      { from: 1000, to: 5000, fromSeq: 1, toSeq: Number.POSITIVE_INFINITY },
+    ]);
+    expect(foldsOf(open, 60 * MINUTE)).toEqual([
+      { kind: "tear", from: 1000, to: 60 * MINUTE, key: 1 },
+    ]);
+    expect(fold.snapshot(5000).tears).toEqual([]);
+  });
+
+  it("does not call a worker a plain terminal when an agent's start may be in what is not loaded", () => {
+    const fold = new LogFold();
+    fold.append(log({ type: "worker_spawned", payload: { workerId: A, name: "A" } }));
+    expect(fold.snapshot().lanes.get(A)?.kind).toBe("terminal");
+    expect(fold.snapshot(5000, { torn: true }).lanes.get(A)?.kind).toBe("unknown");
+    fold.append([{ seq: 9, ts: 9000, type: "worker_input", payload: { workerId: B } }], true);
+    expect(fold.snapshot().lanes.get(A)?.kind).toBe("unknown");
   });
 
   it("keeps an unknown type, and a known one it cannot read, as plain marks", () => {

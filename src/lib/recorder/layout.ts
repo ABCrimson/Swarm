@@ -428,7 +428,9 @@ export function clustersOf(
   }
   const lanes = [...recording.lanes.values()];
   return stretches.map((stretch) => {
-    const active = lanes.filter((lane) => lane.first <= stretch.to && lane.last >= stretch.from);
+    // One whose start is not loaded was there from before the first loaded event on.
+    const since = ({ first, spawn }: Lane) => (recording.earlier && spawn === null ? from : first);
+    const active = lanes.filter((lane) => since(lane) <= stretch.to && lane.last >= stretch.from);
     const waited = active.filter((lane) =>
       lane.requests.some(
         (request) => request.at <= stretch.to && waitEnd(request, lane, present) >= stretch.from,

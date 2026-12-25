@@ -2,11 +2,10 @@ import { Details, InsideTurn, turnOf } from "#components/recorder/Details";
 import { useDeck, useSwarmAt } from "#hooks/useDeck";
 import { escapePathForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
-import { clock } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
 import type { LogSource } from "#lib/recorder/feed";
 import { keyOf } from "#lib/recorder/marks";
-import { search } from "#lib/recorder/recording";
+import { search, tornIn } from "#lib/recorder/recording";
 import { dollars, providerName, since, spoken, stamp, tell, workerName } from "#lib/recorder/words";
 
 const FILES = 5;
@@ -17,7 +16,6 @@ const MOMENTS = 7;
 export function Desk({
   deck,
   source,
-  partial,
   wide,
   detailsRef,
   onOpenWorker,
@@ -25,8 +23,6 @@ export function Desk({
 }: {
   readonly deck: Deck;
   readonly source: LogSource;
-  /** Whether the log goes further back than what is loaded. */
-  readonly partial: boolean;
   /** Whether there is a third column. */
   readonly wide: boolean;
   readonly detailsRef: React.RefObject<HTMLElement | null>;
@@ -40,7 +36,7 @@ export function Desk({
   const inside = turn !== null && turn.calls.length > 0;
   return (
     <div className="rec-desk">
-      <Totals deck={deck} partial={partial} />
+      <Totals deck={deck} />
       {picked === null ? (
         <JustBefore deck={deck} />
       ) : (
@@ -60,31 +56,25 @@ export function Desk({
   );
 }
 
-export function Totals({
-  deck,
-  partial,
-}: {
-  readonly deck: Deck;
-  /** Whether the log goes further back than what is loaded: the sums then say from when they are. */
-  readonly partial: boolean;
-}): React.ReactElement {
+/** The sums at the playhead. They are of what is loaded, and say from when that is where it is not all. */
+export function Totals({ deck }: { readonly deck: Deck }): React.ReactElement {
   const swarm = useSwarmAt(deck, "desk");
   const recording = useDeck(deck, (state) => state.recording);
-  const started = [...recording.lanes.values()].filter(
-    ({ provider, turns }) => provider !== null && turns.length > 0,
-  );
-  const names = (known: boolean) => [
-    ...new Set(
-      started
-        .filter(({ priced }) => priced === known)
-        .flatMap(({ provider }) => (provider === null ? [] : [providerName(provider)])),
-    ),
+  const { earlier: partial, lanes, log } = recording;
+  const started = [...lanes.values()].filter(({ turns }) => turns.length > 0);
+  const names = (of: typeof started) => [
+    ...new Set(of.flatMap(({ provider }) => (provider === null ? [] : [providerName(provider)]))),
   ];
-  const [known, unpriced] = [names(true), names(false)];
+  const paid = swarm.lanes.filter((lane) => lane.dollars > 0).map(({ lane }) => lane);
+  const priced = names(paid);
   // Money whose session start is not loaded has no provider to name.
-  const priced = known.length === 0 && swarm.dollars > 0 ? ["Agents"] : known;
-  const { from } = recording.log;
-  const start = stamp(from, recording.to - from);
+  if (paid.some(({ provider }) => provider === null)) {
+    priced.push(priced.length > 0 ? "Other Agents" : "Agents");
+  }
+  const unpriced = names(started.filter((lane) => lane.priced === false));
+  const spread = recording.to - log.from;
+  const start = stamp(log.from, spread);
+  const by = stamp(swarm.at, spread);
   // The heading, when there is one, has said the time.
   const counted = priced.length > 0 ? "Since Then" : `Since ${start}`;
   return (
@@ -92,10 +82,15 @@ export function Totals({
       {priced.length > 0 && (
         <>
           <h2>
-            Spent On {priced.join(" And ")} {partial ? `From ${start} To` : "By"} {clock(swarm.at)}
+            Spent On {priced.join(" And ")} {partial ? `From ${start} To` : "By"} {by}
           </h2>
           <strong>{dollars(swarm.dollars)}</strong>
         </>
+      )}
+      {priced.length === 0 && started.some((lane) => lane.priced === true) && (
+        <p>
+          No Cost {partial ? "Loaded" : "Recorded"} By {by}
+        </p>
       )}
       {unpriced.length > 0 && (
         <p>
@@ -105,6 +100,7 @@ export function Totals({
       <p>
         {pluralize("File", swarm.files)} Written{partial && ` ${counted}`}
       </p>
+      {tornIn(recording, recording.from, swarm.at) && <p>Without What Could Not Be Read</p>}
     </section>
   );
 }
@@ -115,10 +111,14 @@ function JustBefore({ deck }: { readonly deck: Deck }): React.ReactElement {
   const { moments } = recording;
   const upTo = search(moments.length, (i) => (moments[i]?.at ?? at) <= at);
   const near = moments.slice(Math.max(0, upTo - MOMENTS), upTo).reverse();
+  const torn = tornIn(recording, near[0]?.at ?? recording.from, at);
   return (
     <section className="rec-moment" aria-labelledby="rec-before">
       <h2 id="rec-before">Just Before The Playhead</h2>
-      {near.length === 0 && <p>Nothing Is Recorded Before This</p>}
+      {torn && <p>What Came Right Before This Could Not Be Read</p>}
+      {near.length === 0 && !torn && (
+        <p>Nothing Is {recording.earlier ? "Loaded" : "Recorded"} Before This</p>
+      )}
       <ol className="rec-just">
         {near.map((moment) => {
           const line = tell(recording, moment);
@@ -159,7 +159,11 @@ function Files({ deck }: { readonly deck: Deck }): React.ReactElement {
   return (
     <section className="rec-files" aria-labelledby="rec-files">
       <h2 id="rec-files">Last Files Written</h2>
-      {last.size === 0 && <p>None Yet</p>}
+      {last.size === 0 && (
+        <p>
+          {recording.earlier || tornIn(recording, recording.from, at) ? "None Loaded" : "None Yet"}
+        </p>
+      )}
       <ol>
         {[...last].map(([path, when]) => {
           const shown = escapePathForDisplay(path);

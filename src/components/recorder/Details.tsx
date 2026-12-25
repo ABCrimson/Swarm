@@ -9,7 +9,16 @@ import { clock, clockSeconds, day, elapsed } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
 import type { LogSource } from "#lib/recorder/feed";
 import { keyOf, markOf, titled } from "#lib/recorder/marks";
-import { type Moment, type Recording, subjectOf, type Turn } from "#lib/recorder/recording";
+import {
+  type Moment,
+  partlyLoaded,
+  type Recording,
+  SILENT_AFTER_MS,
+  subjectOf,
+  type Turn,
+  tornAfter,
+  tornIn,
+} from "#lib/recorder/recording";
 import type { Step } from "#lib/recorder/thread";
 import {
   answerWords,
@@ -59,17 +68,14 @@ export function Details({
   const name = workerName(recording, worker);
   const line = tell(recording, moment);
   const turn = turnOf(recording, moment);
+  const spread = recording.to - recording.from;
   // As of the playhead the turn was still running, whatever is known of its end.
   const running =
-    moment.kind === "running" &&
-    turn !== null &&
-    from !== null &&
-    from >= turn.start &&
-    (turn.end === null || turn.end > from);
-  const title = running ? `This Turn, Still Running At ${clock(from)}` : line.words;
+    moment.kind === "running" && turn !== null && from !== null && ranAt(recording, turn, from);
+  const title = running ? `This Turn, Still Running At ${stamp(from, spread)}` : line.words;
   const said = lastSaid(turn, running ? from : (turn?.end ?? moment.at));
   const lane = worker === null ? undefined : recording.lanes.get(worker);
-  const spread = recording.to - recording.from;
+  const cutShort = turn !== null && tornIn(recording, turn.start, turn.end ?? recording.now);
   const close = () => {
     deck.clear();
     onDone();
@@ -128,12 +134,24 @@ export function Details({
       <Chain deck={deck} source={source} />
       {said !== null && (
         <div className="rec-said">
-          <h3>Last Thing It Said</h3>
+          <h3>Last Thing It Said{cutShort && " That Is Loaded"}</h3>
           <blockquote title={said}>{said}</blockquote>
         </div>
       )}
       {inside && turn !== null && turn.calls.length > 0 && <InsideTurn deck={deck} turn={turn} />}
     </section>
+  );
+}
+
+/** Whether `turn` is known to have been running at `at`: its end came later, or it had been heard of lately. */
+function ranAt(recording: Recording, turn: Turn, at: number): boolean {
+  if (at < turn.start) return false;
+  if (turn.end !== null) return turn.end > at;
+  if (turn.last >= at) return true;
+  return (
+    turn.outcome === "open" &&
+    at - turn.last <= SILENT_AFTER_MS &&
+    !tornIn(recording, turn.last, at)
   );
 }
 
@@ -161,7 +179,7 @@ function fieldsOf(
       if (quote !== null) fields.push(["Asked", <code key="asked">{quote}</code>]);
       if (request.reason !== null) fields.push(["Reason", escapeForDisplay(request.reason)]);
       const waiting = deck.store.getState().present.waiting.has(request.seq);
-      fields.push(["Answer", answerWords(request, waiting)]);
+      fields.push(["Answer", answerWords(recording, request, waiting)]);
     }
   } else if (
     moment.kind === "shipped" ||
@@ -190,15 +208,22 @@ function fieldsOf(
   if (turn !== null) {
     const calls = asOf === null ? turn.calls : turn.calls.filter(({ at }) => at <= asOf);
     const until = asOf ?? turn.end;
+    const partly = partlyLoaded(recording, turn);
     const length =
       until === null
-        ? "No End Is Recorded"
+        ? tornAfter(recording, turn.lastSeq)
+          ? "Its End Is Not Loaded"
+          : "No End Is Recorded"
         : `${elapsed(until - turn.start)}${turn.startKnown ? "" : " Or More, The Start Is Not Recorded"}`;
-    fields.push(["Turn", `${length}, ${pluralize("Tool Call", calls.length)}`]);
+    fields.push([
+      "Turn",
+      `${length}, ${pluralize(partly ? "Loaded Tool Call" : "Tool Call", calls.length)}`,
+    ]);
     if (asOf === null && turn.dollars !== null) fields.push(["Cost", dollars(turn.dollars)]);
     else if (asOf === null && turn.tokens !== null) fields.push(["Used", tokens(turn.tokens)]);
     const files = filesOf(recording, turn, asOf ?? turn.end ?? recording.to);
-    if (files.length > 0) fields.push(["Files", <FileNames key="files" paths={files} />]);
+    if (files.length > 0)
+      fields.push([partly ? "Files, As Loaded" : "Files", <FileNames key="files" paths={files} />]);
   }
   if (moment.kind === "chat") fields.push(["Prompt", "Prompts Are Not In The Log"]);
   return fields;
@@ -297,7 +322,10 @@ function Chain({
   if (before.length + after.length === 0 && missing === null) {
     return (
       <p className="rec-alone">
-        The Log Records No Cause For This Moment, And Nothing That Came Of It.
+        The Log Records No Cause For This Moment, And{" "}
+        {tornAfter(recording, moment.seq)
+          ? "What Came Of It May Be In What Could Not Be Read."
+          : "Nothing That Came Of It."}
       </p>
     );
   }
@@ -314,7 +342,7 @@ function Chain({
       {missing !== null &&
         causes?.rows.map((event) => (
           <li key={event.seq}>
-            <span className="rec-node" data-missing="" title="Before What Is Loaded On The Strip">
+            <span className="rec-node" data-missing="" title="Not Loaded On The Strip">
               <span>
                 <b>{titled(event.type)}</b>
                 <small>
@@ -352,9 +380,10 @@ export function InsideTurn({
 }): React.ReactElement {
   const recording = useDeck(deck, (state) => state.recording);
   const root = recording.lanes.get(turn.worker)?.root ?? null;
+  const heading = `Inside This Turn${partlyLoaded(recording, turn) ? ", As Loaded" : ""}`;
   return (
     <section className="rec-inside" aria-labelledby={`inside-${turn.id}`}>
-      <h2 id={`inside-${turn.id}`}>Inside This Turn</h2>
+      <h2 id={`inside-${turn.id}`}>{heading}</h2>
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a list that scrolls has to be reachable from the keyboard */}
       <ol tabIndex={0} aria-labelledby={`inside-${turn.id}`}>
         {turn.calls.map((call) => {

@@ -205,7 +205,7 @@ describe("stepping", () => {
     expect(state().picked?.seq).toBe(night.seqOf("stillWaiting"));
     deck.load({ ...input, live: new Set() });
     deck.nextWaiting();
-    expect(state().said).toBe("Nothing Is Waiting On You");
+    expect(state().said).toBe("No Loaded Request Is Waiting On You");
   });
 });
 

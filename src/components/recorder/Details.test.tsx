@@ -129,7 +129,7 @@ describe("the card of a moment", () => {
         expect.any(String),
         expect.stringMatching(/^Nobody Answered, So It Was Denied After 10 min$/),
       ],
-      ["pnpm migrate --database harbor_dev", "Nobody Has Answered Yet"],
+      ["pnpm migrate --database harbor_dev", "No Answer Is Recorded Yet"],
     ]);
   });
 

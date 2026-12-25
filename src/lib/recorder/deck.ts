@@ -19,7 +19,7 @@ import {
 } from "#lib/recorder/layout";
 import { keyOf } from "#lib/recorder/marks";
 import type { Lit } from "#lib/recorder/paint";
-import { type Moment, type Recording, search } from "#lib/recorder/recording";
+import { type Moment, type Recording, search, tornAfter } from "#lib/recorder/recording";
 import { fitScale, foldsOf, Scale, type Tape } from "#lib/recorder/scale";
 import { type Thread, thread } from "#lib/recorder/thread";
 import { spoken, stamp, stateLine, tell, workerName } from "#lib/recorder/words";
@@ -332,7 +332,7 @@ export class Deck {
     this.stretch(direction === 1 ? STRETCH : 1 / STRETCH);
     this.#say(
       this.#fitted
-        ? "All Of The Recording Is In View"
+        ? this.#allWords()
         : `${elapsed(this.#inView())} In View${direction === 1 ? ", Stretched" : ", Squeezed"}`,
     );
   }
@@ -346,7 +346,12 @@ export class Deck {
     this.#fitted = true;
     this.#place(this.#whole(), 0);
     this.#chooseRows();
-    if (announce) this.#say("All Of The Recording Is In View");
+    if (announce) this.#say(this.#allWords());
+  }
+
+  #allWords(): string {
+    const { earlier } = this.#state.recording;
+    return earlier ? "All That Is Loaded Is In View" : "All Of The Recording Is In View";
   }
 
   /** Fits a stretch into the window with `margin` of its width bare at each side. */
@@ -578,7 +583,7 @@ export class Deck {
   nextWaiting(): void {
     const list = this.#state.needs.waiting.map(({ moment }) => moment);
     if (list.length === 0) {
-      this.#say("Nothing Is Waiting On You");
+      this.#say("No Loaded Request Is Waiting On You");
       return;
     }
     this.walk("waiting", list);
@@ -605,7 +610,11 @@ export class Deck {
     const index = chosen === -1 ? from : chosen + direction;
     const moment = list[index];
     if (moment === undefined) {
-      this.#say(direction === 1 ? "No Later Mark" : "No Earlier Mark");
+      const more =
+        direction === 1
+          ? tornAfter(recording, recording.log.seqAt(recording.to))
+          : recording.earlier;
+      this.#say(`No ${direction === 1 ? "Later" : "Earlier"} Mark${more ? " Is Loaded" : ""}`);
       return;
     }
     this.#select(moment, lane === null && walk !== null ? { ...walk, index } : null);
@@ -731,14 +740,21 @@ export function gripWords({
 }
 
 /** The playhead's place and the swarm's state there in one sentence. */
-function headWords({ at, waiting, working }: SwarmAt, scale: Scale, atNow: boolean): string {
+function headWords(swarm: SwarmAt, scale: Scale, atNow: boolean): string {
   const { from, to } = scale.tape;
-  const time = stamp(at, Math.max(to - from, atNow ? 0 : DAY_MS + 1), true);
-  return `${atNow ? `Now, ${time}` : time}. ${countWords(waiting, working)}`;
+  const time = stamp(swarm.at, Math.max(to - from, atNow ? 0 : DAY_MS + 1), true);
+  return `${atNow ? `Now, ${time}` : time}. ${countWords(swarm)}`;
 }
 
-export function countWords(waiting: number, working: number, short = false): string {
-  return waiting > 0
-    ? `${waiting} Waiting${short ? "" : " On You"}, ${working} Working`
-    : `Nobody Waiting, ${working} Working`;
+/** Who waits and who works; only as far as is loaded where that leaves a worker's state open. */
+export function countWords(
+  { waiting, working, unread }: Pick<SwarmAt, "waiting" | "working" | "unread">,
+  short = false,
+): string {
+  const nobody = unread ? "None" : "Nobody";
+  const words =
+    waiting > 0
+      ? `${waiting} Waiting${short ? "" : " On You"}, ${working} Working`
+      : `${nobody} Waiting, ${working} Working`;
+  return unread ? `As Loaded: ${words}` : words;
 }

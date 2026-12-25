@@ -10,6 +10,7 @@ import {
   type Recording,
   type Stretch,
   subjectOf,
+  tornIn,
 } from "#lib/recorder/recording";
 
 /** The marks of an interval by what they say, each list in log order, so a count can be walked. */
@@ -24,10 +25,18 @@ export interface Digest {
   readonly commits: readonly Moment[];
   readonly shipped: readonly Moment[];
   readonly shipFailed: readonly Moment[];
-  /** What the settled turns of the interval cost, where their provider reports a price. */
+  /** What the settled turns of the interval cost, as far as they gave a cost. */
   readonly dollars: number;
+  /** Who gave one; null for a worker whose session start is not loaded. Empty when nobody did: the sum is then no price. */
+  readonly priced: readonly (string | null)[];
+  /** How many turns of a provider that reports prices ended without one. */
+  readonly uncosted: number;
   /** Providers that worked in the interval and report no price. */
   readonly unpriced: readonly string[];
+  /** Whether part of the log of the interval could not be read. */
+  readonly torn: boolean;
+  /** Whether a turn of the interval has no recorded end: a chat's, or one its worker went on from. */
+  readonly endless: boolean;
 }
 
 export function digest(
@@ -56,10 +65,12 @@ export function digest(
       }
     },
   );
-  const settled = recording.lanes
+  const turns = recording.lanes
     .values()
-    .flatMap((lane) => lane.turns)
-    .filter(({ end }) => end !== null && end >= from && end <= to);
+    .flatMap((lane) => lane.turns.map((turn) => ({ lane, turn })))
+    .toArray();
+  const settled = turns.filter(({ turn: { end } }) => end !== null && end >= from && end <= to);
+  const costed = settled.filter(({ turn }) => turn.dollars !== null);
   return {
     from,
     to: Math.min(to, recording.now),
@@ -69,7 +80,10 @@ export function digest(
     commits: by.commits ?? [],
     shipped: by.shipped ?? [],
     shipFailed: by.shipFailed ?? [],
-    dollars: settled.reduce((sum, { dollars }) => sum + (dollars ?? 0), 0),
+    dollars: costed.reduce((sum, { turn }) => sum + (turn.dollars ?? 0), 0),
+    priced: [...new Set(costed.map(({ lane }) => lane.provider))],
+    uncosted: settled.filter(({ lane, turn }) => lane.priced === true && turn.dollars === null)
+      .length,
     unpriced: [
       ...new Set(
         recording.lanes
@@ -82,17 +96,23 @@ export function digest(
           .filter((provider) => provider !== null),
       ),
     ],
+    torn: tornIn(recording, from, to),
+    endless: turns.some(
+      ({ turn: { outcome, start, last } }) =>
+        (outcome === "unrecorded" || outcome === "lost") && start <= to && last >= from,
+    ),
   };
 }
 
 /** Why a worker needs a person, worst first. */
-type NeedKind = "shipFailed" | "silent" | "exited" | "killedWithWork" | "turnFailed";
+type NeedKind = "shipFailed" | "silent" | "exited" | "killedWithWork" | "turnFailed" | "unanswered";
 const RANK: Readonly<Record<NeedKind, number>> = {
   shipFailed: 0,
   silent: 1,
   exited: 2,
   killedWithWork: 3,
   turnFailed: 4,
+  unanswered: 5,
 };
 
 export interface Need {
@@ -107,6 +127,8 @@ export interface Needs {
   readonly waiting: readonly { readonly request: PermissionRequest; readonly moment: Moment }[];
   /** What else needs a look: the time asked about before what is older, then worst first, then newest first. */
   readonly others: readonly Need[];
+  /** Whether more requests may wait than the loaded log holds. */
+  readonly unread: boolean;
 }
 
 /** The need a mark still stands for at the end of the log, or null. */
@@ -125,7 +147,14 @@ function needOf(recording: Recording, moment: Moment, lane: Lane): NeedKind | nu
     case "killed":
       return moment.kept ? "killedWithWork" : null;
     case "failed":
+    case "cut":
       return lane.ends.length === 0 && lane.turns.at(-1)?.id === moment.turn ? "turnFailed" : null;
+    case "asked": {
+      // The person's next prompt, a new turn, is the sign that they have been there.
+      const request = recording.requests.get(moment.seq);
+      const open = request?.outcome === "unanswered" && lane.ends.length === 0;
+      return open && lane.turns.at(-1)?.endSeq === request.endSeq ? "unanswered" : null;
+    }
     default:
       return null;
   }
@@ -153,7 +182,8 @@ export function needs(
     since = newestStretch(recording),
   }: { at?: number; live?: LiveWorkers; since?: number } = {},
 ): Needs {
-  const waiting = asOf(recording, { at }, live).lanes.flatMap((lane) =>
+  const { lanes, unread } = asOf(recording, { at }, live);
+  const waiting = lanes.flatMap((lane) =>
     lane.state === "waiting" && lane.explains !== null
       ? [{ request: lane.request, moment: lane.explains }]
       : [],
@@ -161,9 +191,14 @@ export function needs(
   const others = recording.moments.flatMap((moment): Need[] => {
     const lane = moment.worker === null ? undefined : recording.lanes.get(moment.worker);
     const kind = lane === undefined ? null : needOf(recording, moment, lane);
+    // Nobody is left to answer.
+    if (kind === "unanswered" && live !== null && lane !== undefined && !live.has(lane.id)) {
+      return [];
+    }
     return kind === null ? [] : [{ kind, moment, older: moment.at < since }];
   });
   return {
+    unread,
     waiting: waiting.sort((a, b) => a.request.seq - b.request.seq),
     others: others.sort(
       (a, b) =>
@@ -191,14 +226,33 @@ export function named(recording: Recording, names: ReadonlyMap<string, string>):
 
 /**
  * The same recording for some of its workers: their lanes, marks, files and
- * money, from their first event to their last, and the quiet between them. The
- * log and its causes stay whole, so a thread still reaches a worker that is not
- * shown.
+ * money, from their first event to their last, and the quiet between them. What
+ * could not be read may have been theirs, so it stays, before their first event
+ * too where that is not their start. The log and its causes stay whole, so a
+ * thread still reaches a worker that is not shown.
  */
 export function narrow(recording: Recording, workers: ReadonlySet<string>): Recording {
   const quiet: Stretch[] = [];
+  const lanes = new Map(recording.lanes.entries().filter(([id]) => workers.has(id)));
+  let tears = recording.tears;
   let from: number | null = null;
   let last: { readonly seq: number; readonly at: number } | null = null;
+  /** The time from `last` on in which they recorded nothing, up to `at` or to the end of the tears. */
+  const rest = (until: { readonly seq: number; readonly at: number } | null) => {
+    let before = last;
+    if (before === null) return;
+    const lay = (to: number, toSeq: number) => {
+      if (before !== null && to - before.at > FOLD_AFTER_MS) {
+        quiet.push({ from: before.at, to, fromSeq: before.seq, toSeq });
+      }
+    };
+    for (const tear of tears) {
+      if (tear.toSeq <= before.seq || (until !== null && tear.toSeq > until.seq)) continue;
+      lay(tear.from, tear.fromSeq);
+      before = { seq: tear.toSeq, at: tear.to };
+    }
+    if (until !== null) lay(until.at, until.seq);
+  };
   for (const event of recording.log) {
     const subject = subjectOf(event);
     const shown =
@@ -207,14 +261,18 @@ export function narrow(recording: Recording, workers: ReadonlySet<string>): Reco
     if (!shown) continue;
     // The time the marks carry: held still over the whole log, not over these workers' part of it.
     const at = recording.log.timeOf(event.seq);
-    const before = last;
-    last = { seq: event.seq, at };
-    from ??= at;
-    if (before === null || at - before.at <= FOLD_AFTER_MS) continue;
-    // History that is not loaded may hold anything: no quiet is claimed across it.
-    if (recording.tears.some(({ toSeq }) => toSeq > before.seq && toSeq <= event.seq)) continue;
-    quiet.push({ from: before.at, to: at, fromSeq: before.seq, toSeq: event.seq });
+    const here = { seq: event.seq, at };
+    if (from === null) {
+      const begun = lanes.values().every(({ spawn }) => spawn !== null);
+      const lead = begun ? undefined : tears.findLast(({ toSeq }) => toSeq <= event.seq);
+      tears = tears.filter((tear) => tear === lead || tear.toSeq > event.seq);
+      from = lead?.from ?? at;
+      if (lead !== undefined) last = { seq: lead.toSeq, at: lead.to };
+    }
+    rest(here);
+    last = here;
   }
+  rest(null);
   const within = ({ worker }: { readonly worker: string | null }) =>
     worker !== null && workers.has(worker);
   const written = new Set<string>();
@@ -223,7 +281,6 @@ export function narrow(recording: Recording, workers: ReadonlySet<string>): Reco
     return { ...write, distinct: written.size };
   });
   let dollars = 0;
-  const lanes = new Map(recording.lanes.entries().filter(([id]) => workers.has(id)));
   const spend = lanes
     .values()
     .flatMap(({ turns }) => turns)
@@ -241,7 +298,7 @@ export function narrow(recording: Recording, workers: ReadonlySet<string>): Reco
     ...recording,
     from: start,
     to: end,
-    tears: recording.tears.filter((tear) => tear.from >= start && tear.to <= end),
+    tears,
     lanes,
     moments: recording.moments.filter(within),
     quiet,

@@ -1,6 +1,6 @@
 import { useDeck } from "#hooks/useDeck";
 import { asOf } from "#lib/recorder/as-of";
-import { clock, day, elapsed } from "#lib/recorder/clock";
+import { day, elapsed } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
 import type { Hit, Present } from "#lib/recorder/layout";
 import type { Recording } from "#lib/recorder/recording";
@@ -8,6 +8,7 @@ import {
   askLine,
   callLine,
   costOf,
+  rangeWords,
   runsOn,
   spoken,
   stamp,
@@ -118,7 +119,7 @@ function cardFor(
     case "fold": {
       const { fold } = hit.segment;
       if (fold === null) return null;
-      const span = `${day(fold.from)}, ${clock(fold.from)} To ${clock(fold.to)}`;
+      const span = rangeWords(fold.from, fold.to);
       return fold.kind === "tear"
         ? { title: "Not Loaded", lines: [`${span}. The Log Could Not Be Read Here`] }
         : {

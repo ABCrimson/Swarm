@@ -2,22 +2,26 @@ import { useLayoutEffect, useRef } from "react";
 import { RecorderTitle } from "#components/recorder/RecorderHead";
 import { Button } from "#components/ui/Button";
 
-/** The strip with nothing on it: it is being read, there is nothing yet, or it could not be read. */
+/** The strip with nothing on it: it is being read, there is nothing yet, or what there may be is not loaded or could not be read. */
 export function BlankStrip({
   title,
   state,
+  note = null,
   retriedRef,
   onSpawn,
   onRetry,
 }: {
   readonly title: string;
-  readonly state: "loading" | "empty" | "failed";
+  readonly state: keyof typeof BLANKS;
+  /** The way to what is not loaded. */
+  readonly note?: React.ReactNode;
   /** Whether the log is being read again because the button here was pressed. */
   readonly retriedRef: React.RefObject<boolean>;
   readonly onSpawn: () => void;
   readonly onRetry: () => void;
 }): React.ReactElement {
   const { heading, words } = BLANKS[state];
+  const failed = state === "failed" || state === "torn";
   const buttonRef = useRef<HTMLButtonElement>(null);
   // The pressed button went with the state it stood in; the one that follows it takes the focus on.
   useLayoutEffect(() => {
@@ -29,24 +33,18 @@ export function BlankStrip({
     <>
       <RecorderTitle title={title} range="What Every Worker Did, As One Strip Of Time" />
       <div className="rec-blank" data-state={state} aria-busy={state === "loading"}>
-        <div role={state === "failed" ? "alert" : "status"}>
+        <div role={failed ? "alert" : "status"}>
           <h2>{heading}</h2>
           <p>{words}</p>
+          {note !== null && <p>{note}</p>}
         </div>
         {state === "empty" && (
           <Button ref={buttonRef} size="sm" onClick={onSpawn}>
             Spawn A Worker
           </Button>
         )}
-        {state === "failed" && (
-          <Button
-            ref={buttonRef}
-            size="sm"
-            onClick={() => {
-              retriedRef.current = true;
-              onRetry();
-            }}
-          >
+        {failed && (
+          <Button ref={buttonRef} size="sm" onClick={onRetry}>
             Read It Again
           </Button>
         )}
@@ -64,6 +62,14 @@ const BLANKS = {
     heading: "Nothing Recorded Yet",
     words:
       "Swarm Records What Every Worker Does, Even With This Window Closed. Spawn One And Its Lane Starts Here.",
+  },
+  unread: {
+    heading: "No Worker Is Loaded Yet",
+    words: "What Is Loaded Of The Log Names None That Belongs Here. Earlier Events May.",
+  },
+  torn: {
+    heading: "No Worker Is Loaded",
+    words: "Part Of The Log Could Not Be Read. Your Workers Are Not Affected.",
   },
   failed: {
     heading: "The Log Could Not Be Read",

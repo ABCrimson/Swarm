@@ -27,6 +27,9 @@ interface Payload {
   readonly requestId?: unknown;
   readonly tool?: unknown;
   readonly itemId?: unknown;
+  readonly threadId?: unknown;
+  readonly agentThreadId?: unknown;
+  readonly agentsStates?: unknown;
   readonly suggestedDecision?: unknown;
   readonly message?: unknown;
   readonly reason?: unknown;

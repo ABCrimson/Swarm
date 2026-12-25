@@ -1,5 +1,4 @@
 import { useDeck } from "#hooks/useDeck";
-import { clock, day } from "#lib/recorder/clock";
 import { Deck } from "#lib/recorder/deck";
 
 /** The heading every state of the recorder has. */
@@ -25,13 +24,6 @@ export function RecorderTitle({
       {children}
     </header>
   );
-}
-
-/** From when to when, naming the date once when it is one day. */
-export function rangeWords(session: string | null, from: number, to: number): string {
-  const one = day(from) === day(to);
-  const range = `${day(from)}${one ? "," : ""} ${clock(from)} To ${one ? "" : `${day(to)} `}${clock(to)}`;
-  return session === null ? range : `${session}, ${range}`;
 }
 
 /** How the strip is looked at: folded or open, how far stretched, as a strip or as a list. */

@@ -8,8 +8,16 @@ import { clock, DAY_MS, day, elapsed } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
 import { digest, type Need, newestStretch } from "#lib/recorder/digest";
 import { keyOf, markOf } from "#lib/recorder/marks";
-import type { Moment } from "#lib/recorder/recording";
-import { askLine, dollars, needLine, providerName, workerName } from "#lib/recorder/words";
+import { type Moment, type Recording, tornAfter, tornIn } from "#lib/recorder/recording";
+import {
+  askLine,
+  calmWords,
+  dollars,
+  needLine,
+  providerName,
+  since,
+  workerName,
+} from "#lib/recorder/words";
 
 /**
  * The first thing read on return: who waits on the person, what else needs
@@ -19,15 +27,12 @@ import { askLine, dollars, needLine, providerName, workerName } from "#lib/recor
 export function Brief({
   deck,
   absence,
-  partial,
   room,
   onOpenWorker,
   onList,
 }: {
   readonly deck: Deck;
   readonly absence: Absence | null;
-  /** Whether the log goes further back than what is loaded. */
-  readonly partial: boolean;
   /** How many needs get a line of their own. */
   readonly room: number;
   readonly onOpenWorker: (id: string) => void;
@@ -59,7 +64,7 @@ export function Brief({
           )}
         </ul>
       )}
-      <Digest deck={deck} absence={absence} partial={partial} />
+      <Digest deck={deck} absence={absence} />
     </section>
   );
 }
@@ -76,26 +81,35 @@ function Headline({
   readonly onOpenWorker: (id: string) => void;
 }): React.ReactElement {
   const recording = useDeck(deck, (state) => state.recording);
-  const { waiting } = useDeck(deck, (state) => state.needs);
+  const needs = useDeck(deck, (state) => state.needs);
   const { now } = useDeck(deck, (state) => state.present);
   const live = useDeck(deck, (state) => state.live);
+  const { waiting, unread } = needs;
   const [oldest] = waiting;
   if (oldest === undefined) {
-    return <p className="rec-calm">Nothing Is Waiting On You</p>;
+    return <p className="rec-calm">{calmWords(recording, needs)}</p>;
   }
   const { request } = oldest;
   const name = workerName(recording, request.worker);
   const ask = askLine(recording, request);
   const many = waiting.length > 1;
+  const who = request.subagent === null ? name : `${name}'s Subagent`;
+  // What followed may have answered it.
+  const torn = (seq: number) => tornAfter(recording, seq);
+  const verb = waiting.some((each) => torn(each.request.seq)) ? "Were" : "Are";
   return (
     <div className="rec-headline">
       <h2>
         <span className="rec-hatch" aria-hidden="true" />
-        {many ? `${waiting.length} Workers Are Waiting On You` : `${name} Is Waiting On You`}
+        {many
+          ? `${unread ? "At Least " : ""}${waiting.length} Workers ${verb} Waiting On You`
+          : `${who} ${torn(request.seq) ? "Was" : "Is"} Waiting On You`}
       </h2>
       <p>
-        {many && `${name} The Longest, `}For {elapsed(now - request.at)}, {ask.words}{" "}
-        {ask.quote !== null && <code>{ask.quote}</code>}
+        {many && `${name} The Longest${unread ? " Of These" : ""}, `}
+        {torn(request.seq) ? `Since ${since(request.at, now)}` : `For ${elapsed(now - request.at)}`}
+        , {ask.words} {ask.quote !== null && <code>{ask.quote}</code>}
+        {torn(request.seq) && ". What Followed Could Not Be Read"}
       </p>
       <div>
         {isLive(live, request.worker) && (
@@ -136,38 +150,47 @@ function sinceWords(from: number, to: number): string {
     : `Since ${day(from)}, ${clock(from)}`;
 }
 
+/** What to say of an absence in which nothing loaded happened; false when something did. */
+function nothingIn(recording: Recording, { left, back }: Absence): string | false {
+  if (recording.earlier && back < recording.log.from) return "Nothing Of That Is Loaded.";
+  if (left < recording.to && back >= recording.from) return false;
+  return tornIn(recording, left, back)
+    ? "What Was Recorded Then Could Not Be Read."
+    : "Nothing Was Recorded.";
+}
+
 function Digest({
   deck,
   absence,
-  partial,
 }: {
   readonly deck: Deck;
   readonly absence: Absence | null;
-  readonly partial: boolean;
 }): React.ReactElement {
   const recording = useDeck(deck, (state) => state.recording);
-  if (absence !== null && absence.left >= recording.to) {
+  const { earlier: partial } = recording;
+  const loaded = recording.log.from;
+  const nothing = absence !== null && nothingIn(recording, absence);
+  if (absence !== null && nothing !== false) {
     return (
       <p className="rec-digest">
-        You Were Away {elapsed(absence.back - absence.left)}. Nothing Was Recorded.
+        You Were Away {elapsed(absence.back - absence.left)}. {nothing}
       </p>
     );
   }
   const away = absence;
   const from = away?.left ?? newestStretch(recording);
   const sum = digest(recording, from, away?.back);
-  const known = new Set(
-    recording.lanes
-      .values()
-      .filter(({ priced: known, turns }) => known === true && turns.length > 0)
-      .map(({ provider }) => provider)
-      .filter((provider) => provider !== null)
-      .map(providerName),
-  );
+  const paid = sum.priced.filter((provider) => provider !== null).map(providerName);
   // Money whose session start is not loaded has no provider to name.
-  const priced = known.size === 0 && sum.dollars > 0 ? new Set(["Agents"]) : known;
+  if (paid.length < sum.priced.length) paid.push(paid.length > 0 ? "Other Agents" : "Agents");
+  const unpaid = [
+    sum.uncosted > 0 && `${pluralize("Turn", sum.uncosted)} Gave No Cost`,
+    sum.unpriced.length > 0 &&
+      `${sum.unpriced.map(providerName).join(" And ")} ${sum.unpriced.length === 1 ? "Reports" : "Report"} No Price`,
+  ]
+    .filter((words) => words !== false)
+    .join("; ");
   // The counts are of what is loaded, which can be the smaller part of the time away.
-  const loaded = recording.log.from;
   const cut = partial && away !== null && away.left < loaded;
   // Without a rest that sets the newest stretch apart, it can have begun before what is loaded.
   const begun = partial && away === null && from === recording.from;
@@ -183,8 +206,11 @@ function Digest({
         : begun
           ? `Since ${day(loaded)}, ${clock(loaded)}, Where The Loaded History Begins. `
           : `${sinceWords(from, recording.to)}. `}
-      {cut && `Of That Only What Came After ${day(loaded)}, ${clock(loaded)} Is Loaded: `}
-      {sum.finished.length + sum.unfinished.length === 0 && "No Turn Ended. "}
+      {cut &&
+        `Of That Only What Came After ${day(loaded)}, ${clock(loaded)} Is Loaded${sum.torn ? ". " : ": "}`}
+      {sum.torn && "Part Of It Could Not Be Read: "}
+      {sum.finished.length + sum.unfinished.length === 0 &&
+        (sum.torn || sum.endless ? "No Turn Is Known To Have Ended. " : "No Turn Ended. ")}
       {sum.finished.length > 0 && (
         <>
           {count("finished", sum.finished, pluralize("Turn", sum.finished.length))} Finished
@@ -233,14 +259,13 @@ function Digest({
           .{" "}
         </>
       )}
-      {priced.size > 0 && (
+      {paid.length > 0 && (
         <>
-          {[...priced].join(" And ")} Cost <b>{dollars(sum.dollars)}</b>
+          {paid.join(" And ")} Cost <b>{dollars(sum.dollars)}</b>
+          {unpaid === "" ? "." : "; "}
         </>
       )}
-      {sum.unpriced.length > 0 &&
-        `${priced.size > 0 ? "; " : ""}${sum.unpriced.map(providerName).join(" And ")} ${sum.unpriced.length === 1 ? "Reports" : "Report"} No Price`}
-      {(priced.size > 0 || sum.unpriced.length > 0) && "."}
+      {unpaid !== "" && `${unpaid}.`}
     </p>
   );
 }

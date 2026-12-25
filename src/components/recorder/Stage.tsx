@@ -24,9 +24,9 @@ import {
 } from "#lib/recorder/layout";
 import { keyOf } from "#lib/recorder/marks";
 import { paintSelection, paintStrip, type StripView, type Written } from "#lib/recorder/paint";
-import type { Moment, Recording } from "#lib/recorder/recording";
+import { type Moment, type Recording, tornIn } from "#lib/recorder/recording";
 import type { Fold, Scale } from "#lib/recorder/scale";
-import { dollars, stamp } from "#lib/recorder/words";
+import { dollars, spanWords, stamp } from "#lib/recorder/words";
 
 /** A press that travels less than this is a click. */
 const DRAG_FROM_PX = 4;
@@ -515,7 +515,8 @@ function Grip({
   const swarm = useSwarmAt(deck, "desk");
   const recording = useDeck(deck, (state) => state.recording);
   const { now } = useDeck(deck, (state) => state.present);
-  const said = `${clock(swarm.at)}, ${day(swarm.at)}, ${countWords(swarm.waiting, swarm.working)}, ${dollars(swarm.dollars)}`;
+  const missing = recording.earlier || tornIn(recording, recording.from, swarm.at);
+  const said = `${clock(swarm.at)}, ${day(swarm.at)}, ${countWords(swarm)}${swarm.dollars > 0 ? `, ${dollars(swarm.dollars)}${missing ? " As Loaded" : ""}` : ""}`;
   return (
     <div
       ref={ref}
@@ -550,7 +551,8 @@ function FoldTab({
   readonly onReload: () => void;
 }): React.ReactElement {
   const style = { transform: `translate(${left}px, ${GRIP_ROW + row * TAB_ROW}px)`, width };
-  const span = `${clock(fold.from)} To ${clock(fold.to)}`;
+  const spread = useDeck(deck, ({ recording }) => recording.to - recording.from);
+  const span = spanWords(fold.from, fold.to, spread);
   if (fold.kind === "tear") {
     return (
       <button
@@ -621,9 +623,10 @@ function LeftFlag({
 }): React.ReactElement | null {
   const left = useLeft(deck);
   const width = useDeck(deck, (state) => state.width);
+  const spread = useDeck(deck, ({ scale, offset }) => scale.at(offset + width) - scale.at(offset));
   if (left === null) return null;
   const { at, x } = left;
-  const words = `You Left ${clock(at)}`;
+  const words = `You Left ${stamp(at, spread)}`;
   const w = tabWidth(words);
   const room = x + w <= width && (x > grip.left + grip.width || x + w < grip.left);
   return (

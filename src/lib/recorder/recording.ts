@@ -10,9 +10,16 @@
 //   last event that cites it as its cause.
 // - No event records the answer to a permission request. The result of the
 //   tool call it held up is the first sign of one.
+// - A Codex sub-agent's items and turns are not recorded, only its permission
+//   requests: each names a turn no other event names. Such a request is the
+//   worker's, never a turn of its own, and nothing but the sub-agent's reported
+//   end says that it was answered.
 // - A crash records nothing. Its turns stay open and fall silent.
 // - A worker's shell can exit while its agent runs on: `worker_state` ends the
-//   shell, `agent_session_exited` the agent.
+//   shell, `agent_session_exited` the agent, and the worker is gone with the
+//   second of the two.
+// - A worker runs one turn at a time, so a turn still open when the next one
+//   begins has lost its end.
 // - Seqs are shared with events that are never persisted, so a hole in the
 //   seqs is not missing history. Only the feed can tell what was not read
 //   (`Recording.tears`).
@@ -45,6 +52,13 @@ export const SILENT_AFTER_MS = 15 * 60_000;
  * tool call that is never recorded.
  */
 const CLAUDE_ASK_EXPIRES_MS = 10 * 60_000;
+/**
+ * What Codex's adapter calls the things it asks for (`agent/codex/reader.rs`).
+ * They tell its requests from Claude Code's where no session start is loaded.
+ */
+const CODEX_ASKS = new Set(["commandExecution", "fileChange", "permissions"]);
+/** The states in which a Codex sub-agent asks for nothing more (`CollabAgentStatus`, `SubAgentActivityKind`). */
+const SUBAGENT_OVER = new Set(["completed", "errored", "interrupted", "shutdown", "notFound"]);
 /** A turn cut off this shortly before its worker was killed was cut off by the kill. */
 const KILL_TEARDOWN_MS = 10_000;
 
@@ -75,10 +89,12 @@ export interface ToolCall {
 }
 
 /**
- * How a turn ended. `open` has no settlement in the loaded log; `cut` lost its
- * process; `unrecorded` is a chat turn, whose end the log never holds.
+ * How a turn ended. `open` has no settlement in the loaded log and is its
+ * worker's last; `lost` has none either, and its worker went on to another;
+ * `cut` lost its process; `unrecorded` is a chat turn, whose end the log never
+ * holds.
  */
-type TurnOutcome = "open" | "finished" | "failed" | "interrupted" | "cut" | "unrecorded";
+type TurnOutcome = "open" | "lost" | "finished" | "failed" | "interrupted" | "cut" | "unrecorded";
 
 export interface Turn {
   readonly id: string;
@@ -107,17 +123,23 @@ export interface Turn {
 
 /**
  * How a request ended, inferred: `allowed` ran, `denied` and `timedOut` say so
- * in the tool result, `abandoned` outlived its turn or worker, and `unclear`
- * closed with an error that names no decision.
+ * in the tool result, `abandoned` outlived its turn, its sub-agent or its
+ * worker, and `unclear` closed with an error that names no decision.
+ * `unanswered` is a sub-agent's, asked before a turn of its worker ended:
+ * nothing tells whether it still waits.
  */
-type RequestOutcome = "waiting" | "allowed" | "denied" | "timedOut" | "abandoned" | "unclear";
+type RequestOutcome =
+  "waiting" | "allowed" | "denied" | "timedOut" | "abandoned" | "unclear" | "unanswered";
 
 /** A request that blocked an agent until a person answered. */
 export interface PermissionRequest {
   readonly seq: number;
   readonly at: number;
   readonly worker: string;
+  /** The turn of its worker it was asked in; null between turns. */
   readonly turn: string | null;
+  /** The thread of the Codex sub-agent that asked; null when the worker itself did, as far as is known. */
+  readonly subagent: string | null;
   /** The tool call it held up; null when the log does not hold one. */
   readonly call: string | null;
   readonly tool: string;
@@ -227,7 +249,7 @@ export interface Lane {
   readonly name: string | null;
   /** The seq of its spawn; null when that is not loaded. */
   readonly spawn: number | null;
-  /** `unknown` when neither its spawn nor any turn is loaded. */
+  /** `unknown` when no turn is loaded and an agent's start may be in what is not. */
   readonly kind: "agent" | "chat" | "terminal" | "unknown";
   readonly provider: string | null;
   readonly model: string | null;
@@ -240,13 +262,15 @@ export interface Lane {
   readonly turns: readonly Turn[];
   readonly requests: readonly PermissionRequest[];
   readonly ends: readonly LaneEnd[];
+  /** The seqs at which an agent session of it ended, whatever became of its shell. */
+  readonly agentExits: readonly number[];
   /** The seqs of what it did itself, unlike what was done to it. */
   readonly heard: readonly number[];
   /** Codex tokens are its threads' last running totals, never a sum of settlements. */
   readonly money: readonly Money[];
 }
 
-/** A stretch between two neighbouring events of the loaded log. */
+/** A stretch between two neighbouring events of the loaded log; `toSeq` is infinite for one that no event ends. */
 export interface Stretch {
   readonly from: number;
   readonly to: number;
@@ -275,6 +299,8 @@ export interface FileWrite {
  */
 export interface Recording {
   readonly log: LogView;
+  /** Whether the log goes back before what is loaded. */
+  readonly earlier: boolean;
   /** The time of the first and the last loaded event; both 0 when nothing is loaded. */
   readonly from: number;
   readonly to: number;
@@ -371,6 +397,33 @@ class LogView implements Iterable<DomainEvent> {
   }
 }
 
+/** Whether part of the log between two times could not be read. */
+export function tornIn({ tears }: Recording, from: number, to: number): boolean {
+  return tears.some((tear) => tear.from < to && tear.to > from);
+}
+
+/** Whether part of the log after the event `seq` could not be read. */
+export function tornAfter({ tears }: Recording, seq: number): boolean {
+  return (tears.at(-1)?.toSeq ?? -1) > seq;
+}
+
+/** Whether some of what a turn did may be missing: events before its first loaded one, or between two of them. */
+export function partlyLoaded({ earlier, lanes, tears }: Recording, turn: Turn): boolean {
+  const lane = lanes.get(turn.worker);
+  if (lane === undefined) return earlier || tears.length > 0;
+  const previous = lane.turns[lane.turns.findIndex(({ id }) => id === turn.id) - 1];
+  const after = previous?.lastSeq ?? lane.spawn;
+  return (
+    (earlier && after === null) ||
+    tears.some(
+      ({ fromSeq, toSeq, to }) =>
+        toSeq > (after ?? -1) &&
+        fromSeq < (turn.endSeq ?? Number.POSITIVE_INFINITY) &&
+        !(turn.startKnown && turn.start >= to),
+    )
+  );
+}
+
 /**
  * Whether `request` was still waiting after event `seq`, at the time `at`. A
  * wait with no recorded end is over once its adapter has answered by itself.
@@ -424,6 +477,13 @@ class TurnDraft {
     this.lane.touch();
   }
 
+  /** Its worker went on without it. It was last heard when it was. */
+  lose(): void {
+    this.data.outcome = "lost";
+    this.#published = null;
+    this.lane.touch();
+  }
+
   publish(): Turn {
     this.#published ??= {
       ...this.data,
@@ -451,6 +511,10 @@ class LaneDraft {
   kept = false;
   /** The provider thread its token total belongs to. */
   thread: string | null = null;
+  /** Whether its shell exited while its agent ran on. */
+  shellGone = false;
+  /** The requests that no turn of its own will answer for: a sub-agent's, and one whose turn is not known yet. */
+  readonly loose = new Set<number>();
   dollars = 0;
   /** Tokens of its threads before {@link thread}. */
   settledTokens = 0;
@@ -458,9 +522,11 @@ class LaneDraft {
   readonly turns: TurnDraft[] = [];
   readonly requests: number[] = [];
   readonly ends: LaneEnd[] = [];
+  readonly agentExits: number[] = [];
   readonly heard: number[] = [];
   readonly money: Money[] = [];
   #published: Lane | null = null;
+  #torn = -1;
 
   constructor(id: string, at: number) {
     this.id = id;
@@ -475,22 +541,28 @@ class LaneDraft {
   /** An agent runs: a shell exit recorded before that was known did not end the worker. */
   runs(): void {
     this.agent = true;
-    while (this.ends.at(-1)?.how === "exited") this.ends.pop();
+    while (this.ends.at(-1)?.how === "exited") {
+      this.ends.pop();
+      this.shellGone = true;
+    }
   }
 
-  #kind(): Lane["kind"] {
+  /** `torn` is the seq the last tear ends at. */
+  #kind(torn: number): Lane["kind"] {
     if (this.provider !== null) return "agent";
     if (this.chats) return "chat";
     if (this.turns.length > 0) return "agent";
-    return this.spawn === null ? "unknown" : "terminal";
+    return this.spawn === null || torn > this.spawn ? "unknown" : "terminal";
   }
 
-  publish(requests: ReadonlyMap<number, PermissionRequest>): Lane {
+  publish(requests: ReadonlyMap<number, PermissionRequest>, torn: number): Lane {
+    if (torn !== this.#torn) this.#published = null;
+    this.#torn = torn;
     this.#published ??= {
       id: this.id,
       name: this.name,
       spawn: this.spawn,
-      kind: this.#kind(),
+      kind: this.#kind(torn),
       provider: this.provider,
       model: this.model,
       priced: this.priced,
@@ -500,6 +572,7 @@ class LaneDraft {
       turns: this.turns.map((turn) => turn.publish()),
       requests: this.requests.flatMap((seq) => requests.get(seq) ?? []),
       ends: this.ends.slice(),
+      agentExits: this.agentExits.slice(),
       heard: this.heard.slice(),
       money: this.money.slice(),
     };
@@ -564,6 +637,14 @@ function turnOutcome(
   return error?.startsWith(CUT_OFF) ? "cut" : "failed";
 }
 
+/** What the feed knows to be missing around the loaded events. */
+interface Missing {
+  /** Whether what followed the last loaded event could not be read. */
+  readonly torn: boolean;
+  /** Whether the log goes back before the first one. */
+  readonly earlier: boolean;
+}
+
 /** Everything folded so far; {@link LogFold} replaces it whole when older events go in front. */
 class Folding {
   /** The seq of the last folded event; -1 before the first. */
@@ -601,23 +682,31 @@ class Folding {
     return this.#tears;
   }
 
-  snapshot(clock: number): Recording {
+  snapshot(clock: number, { torn, earlier }: Missing): Recording {
     const to = this.#times.at(-1) ?? 0;
     const now = Math.max(to, clock);
     const requests = new Map(this.#requests);
+    const tears = this.#tears.slice();
+    if (torn) {
+      tears.push({ from: to, to: now, fromSeq: this.lastSeq, toSeq: Number.POSITIVE_INFINITY });
+    }
+    const lastTear = tears.at(-1)?.toSeq ?? -1;
     return {
+      earlier,
       log: new LogView(this.#rows, this.#times),
       from: this.#times[0] ?? 0,
       to,
       now,
       session: this.#session,
-      moments: this.#momentsAt(now),
-      lanes: new Map(this.#lanes.entries().map(([id, lane]) => [id, lane.publish(requests)])),
+      moments: this.#momentsAt(now, tears),
+      lanes: new Map(
+        this.#lanes.entries().map(([id, lane]) => [id, lane.publish(requests, lastTear)]),
+      ),
       turns: new Map(this.#turns.entries().map(([id, turn]) => [id, turn.publish()])),
       requests,
       ships: new Map(this.#ships),
       quiet: this.#quiet.slice(),
-      tears: this.#tears.slice(),
+      tears,
       files: this.#files.slice(),
       spend: this.#spend.slice(),
       effects: new Map(this.#effects),
@@ -625,10 +714,13 @@ class Folding {
   }
 
   /** The recorded marks, and one where each open turn was last heard before it fell silent. */
-  #momentsAt(now: number): Moment[] {
+  #momentsAt(now: number, tears: readonly Stretch[]): Moment[] {
     this.silenceAt = Number.POSITIVE_INFINITY;
     const silent: Moment[] = [];
+    const torn = tears.at(-1)?.toSeq ?? -1;
     for (const { data, requests } of this.#open) {
+      // It can have gone on, and ended, in what could not be read.
+      if (torn > data.lastSeq) continue;
       // A request with an expiry is answered well before the turn counts as silent.
       const held = requests.some((seq) => {
         const request = this.#requests.get(seq);
@@ -714,13 +806,39 @@ class Folding {
     lane.runs();
     let turn = this.#turns.get(id);
     if (turn === undefined) {
+      const before = lane.turns.at(-1);
+      if (before !== undefined && this.#open.delete(before)) {
+        before.lose();
+        for (const request of before.requests) this.#giveUp(request, seq, at);
+      }
       turn = new TurnDraft(lane, id, "open", seq, at);
       this.#turns.set(id, turn);
       this.#open.add(turn);
       lane.turns.push(turn);
+      this.#claim(turn);
     }
     turn.touch(seq, at);
     return turn;
+  }
+
+  /** Gives a turn the requests that named it before its first event was loaded. */
+  #claim({ data, lane, requests }: TurnDraft): void {
+    for (const seq of lane.loose) {
+      const request = this.#requests.get(seq);
+      if (request === undefined) continue;
+      const { threadId, turnId } = fields(request.input);
+      if (turnId === data.id) {
+        lane.loose.delete(seq);
+        requests.push(seq);
+        this.#requests.set(seq, { ...request, turn: data.id, subagent: null });
+        this.#moments = this.#moments.map((moment) =>
+          moment.seq === seq && moment.kind === "asked" ? { ...moment, turn: data.id } : moment,
+        );
+      } else if (request.subagent === null && this.#tears.every((tear) => tear.fromSeq < seq)) {
+        // The worker's own turn would have ended in between, and nothing is missing.
+        this.#requests.set(seq, { ...request, subagent: text(threadId) });
+      }
+    }
   }
 
   /** Whether the event is understood; one that is not becomes a plain mark. */
@@ -773,6 +891,7 @@ class Folding {
         const cut = last?.outcome === "cut" && at - (last.end ?? 0) <= KILL_TEARDOWN_MS;
         const running = last !== undefined && last.outcome === "open";
         lane.ends.push({ how: "killed", seq, at, by: event.originWorker ?? null });
+        lane.shellGone = false;
         this.#close(lane, seq, at);
         return mark({ kind: "killed", kept: lane.kept, turn: cut || running ? last.id : null });
       }
@@ -782,9 +901,12 @@ class Folding {
         if (state !== "error") return mark({ kind: "state", state });
         // The state of a shell that ended on its own, a clean `exit` included. An
         // agent session outlives it, and can go on asking and settling.
-        if (!lane.agent) {
-          lane.ends.push({ how: "exited", seq, at, by: event.originWorker ?? null });
-          this.#close(lane, seq, at);
+        if (lane.ends.length === 0) {
+          if (lane.agent) lane.shellGone = true;
+          else {
+            lane.ends.push({ how: "exited", seq, at, by: event.originWorker ?? null });
+            this.#close(lane, seq, at);
+          }
         }
         return mark({ kind: "exited" });
       }
@@ -816,10 +938,17 @@ class Folding {
         }
         return true;
       }
-      case "agent_session_exited":
+      case "agent_session_exited": {
         lane.agent = false;
-        this.#close(lane, seq, at);
-        return true;
+        lane.agentExits.push(seq);
+        const cut = this.#close(lane, seq, at);
+        if (lane.shellGone) {
+          lane.shellGone = false;
+          lane.ends.push({ how: "exited", seq, at, by: null });
+          return mark({ kind: "exited" });
+        }
+        return cut === null || mark({ kind: "cut", turn: cut });
+      }
       case "agent_turn_started": {
         const turn = new TurnDraft(lane, chatTurnId(seq), "unrecorded", seq, at);
         this.#turns.set(turn.data.id, turn);
@@ -828,10 +957,16 @@ class Folding {
         lane.model ??= text(p.model);
         return mark({ kind: "chat", turn: turn.data.id });
       }
+      case "agent_permission_request": {
+        const id = text(p.turnId);
+        if (id === null) return false;
+        const own = this.#isOwn(lane, id, p);
+        lane.runs();
+        return this.#ask(lane, own ? this.#turn(lane, id, seq, at) : null, event, at);
+      }
       case "agent_block":
       case "agent_tool_call":
       case "agent_tool_result":
-      case "agent_permission_request":
       case "agent_turn_settled": {
         const id = text(p.turnId);
         return id !== null && this.#step(this.#turn(lane, id, seq, at), event, at);
@@ -850,6 +985,7 @@ class Folding {
       case "agent_block": {
         const words = p.kind === "text" ? wordsOf(p.content) : null;
         if (words !== null) turn.said.push({ seq, text: words });
+        this.#subagentsOver(lane, text(p.kind), p.content, seq, at);
         return true;
       }
       case "agent_tool_call": {
@@ -892,8 +1028,6 @@ class Folding {
         }
         return true;
       }
-      case "agent_permission_request":
-        return this.#ask(turn, event, at);
       case "agent_turn_settled":
         this.#settle(turn, event, at);
         return true;
@@ -920,34 +1054,47 @@ class Folding {
     this.#mark(event, at, detail, turn.lane.id);
   }
 
-  #ask(turn: TurnDraft, event: DomainEvent, at: number): boolean {
+  /** Whether the worker's own thread asks; a request that cannot be told yet is not said to. */
+  #isOwn(lane: LaneDraft, turnId: string, p: ReturnType<typeof fields>): boolean {
+    const thread = CODEX_ASKS.has(text(p.tool) ?? "") ? text(fields(p.input).threadId) : null;
+    if (thread === null || this.#turns.get(turnId)?.lane === lane) return true;
+    return thread === lane.thread;
+  }
+
+  /** `turn` is null when the worker's own thread is not known to ask. */
+  #ask(lane: LaneDraft, turn: TurnDraft | null, event: DomainEvent, at: number): boolean {
     const { seq } = event;
-    const { lane } = turn;
     const p = fields(event.payload);
     const tool = text(p.tool);
     if (tool === null) return false;
     const input = fields(p.input);
     const reason = text(input.reason) ?? text(p.message) ?? text(input.description);
+    const running = lane.turns.at(-1);
+    const during = turn ?? (running?.data.outcome === "open" ? running : null);
+    const turnId = during?.data.id ?? null;
     if (p.suggestedDecision === "deny") {
-      const detail = { kind: "refused", turn: turn.data.id, tool, input: p.input, reason } as const;
+      const detail = { kind: "refused", turn: turnId, tool, input: p.input, reason } as const;
       this.#mark(event, at, detail, lane.id);
       return true;
     }
     // Codex names the tool call; a Claude Code request is tied to its call only
     // by asking for the same tool with the same input.
-    const cited = text(input.itemId);
     const call =
-      cited ??
-      turn.calls.find(
-        ({ id, end, name, input: called }) =>
-          end === null && name === tool && !this.#heldUp.has(id) && sameValue(called, p.input),
-      )?.id ??
-      null;
+      turn === null
+        ? null
+        : (text(input.itemId) ??
+          turn.calls.find(
+            ({ id, end, name, input: called }) =>
+              end === null && name === tool && !this.#heldUp.has(id) && sameValue(called, p.input),
+          )?.id ??
+          null);
+    const known = lane.thread !== null || during !== null;
     this.#requests.set(seq, {
       seq,
       at,
       worker: lane.id,
-      turn: turn.data.id,
+      turn: turnId,
+      subagent: turn === null && known ? text(input.threadId) : null,
       call,
       tool,
       input: p.input,
@@ -955,12 +1102,17 @@ class Folding {
       outcome: "waiting",
       end: null,
       endSeq: null,
-      expires: lane.provider === "claude_code" ? at + CLAUDE_ASK_EXPIRES_MS : null,
+      expires:
+        (lane.provider ?? "claude_code") === "claude_code" && !CODEX_ASKS.has(tool)
+          ? at + CLAUDE_ASK_EXPIRES_MS
+          : null,
     });
     if (call !== null) this.#heldUp.set(call, seq);
+    if (turn === null) lane.loose.add(seq);
     lane.requests.push(seq);
-    turn.requests.push(seq);
-    this.#mark(event, at, { kind: "asked", turn: turn.data.id }, lane.id);
+    during?.requests.push(seq);
+    during?.touch(seq, at);
+    this.#mark(event, at, { kind: "asked", turn: turnId }, lane.id);
     return true;
   }
 
@@ -969,6 +1121,7 @@ class Folding {
     for (const seq of turn.requests) {
       const request = this.#requests.get(seq);
       if (request?.outcome !== "waiting" || request.call !== null) continue;
+      if (request.subagent !== null) continue;
       if (request.tool !== name || !sameValue(request.input, input)) continue;
       this.#requests.set(seq, { ...request, call });
       this.#heldUp.set(call, seq);
@@ -980,6 +1133,45 @@ class Folding {
     const request = this.#requests.get(seq);
     if (request?.outcome !== "waiting") return;
     this.#requests.set(seq, { ...request, outcome, end, endSeq });
+  }
+
+  /** A turn of its worker is over, and the request with it unless a sub-agent made it. */
+  #giveUp(seq: number, endSeq: number, end: number): void {
+    if (this.#requests.get(seq)?.subagent === null) this.#answer(seq, "abandoned", endSeq, end);
+  }
+
+  /** Closes the requests of the sub-agents that an item of the worker's own thread reports as over. */
+  #subagentsOver(
+    lane: LaneDraft,
+    kind: string | null,
+    content: unknown,
+    endSeq: number,
+    end: number,
+  ): void {
+    if (lane.loose.size === 0) return;
+    const item = fields(content);
+    const states = new Map(Object.entries(fields(item.agentsStates)));
+    for (const seq of lane.loose) {
+      const thread = text(fields(this.#requests.get(seq)?.input).threadId);
+      if (thread === null) continue;
+      const status =
+        kind === "collabAgentToolCall"
+          ? fields(states.get(thread)).status
+          : kind === "subAgentActivity" && item.agentThreadId === thread
+            ? item.kind
+            : null;
+      if (SUBAGENT_OVER.has(text(status) ?? "")) this.#gone(lane, seq, endSeq, end);
+    }
+  }
+
+  /** What asked is gone. A request that had stopped counting as waiting before keeps that time. */
+  #gone(lane: LaneDraft, seq: number, endSeq: number, end: number): void {
+    lane.loose.delete(seq);
+    lane.touch();
+    const request = this.#requests.get(seq);
+    if (request?.outcome === "unanswered") {
+      this.#requests.set(seq, { ...request, outcome: "abandoned" });
+    } else this.#answer(seq, "abandoned", endSeq, end);
   }
 
   #settle(turn: TurnDraft, event: DomainEvent, at: number): void {
@@ -1039,14 +1231,23 @@ class Folding {
     turn.data.end = at;
     turn.data.endSeq = seq;
     this.#open.delete(turn);
-    for (const request of turn.requests) this.#answer(request, "abandoned", seq, at);
+    for (const request of turn.requests) this.#giveUp(request, seq, at);
+    for (const request of turn.lane.loose) {
+      if (outcome === "cut") this.#gone(turn.lane, request, seq, at);
+      else this.#answer(request, "unanswered", seq, at);
+    }
   }
 
-  /** The worker or its agent is gone, and so is whatever it had open. */
-  #close(lane: LaneDraft, seq: number, at: number): void {
+  /** The worker or its agent is gone, and so is whatever it had open; the turn that cut off, if any. */
+  #close(lane: LaneDraft, seq: number, at: number): string | null {
+    let cut: string | null = null;
     for (const turn of lane.turns) {
-      if (turn.data.outcome === "open") this.#end(turn, "cut", seq, at);
+      if (turn.data.outcome !== "open") continue;
+      cut = turn.data.id;
+      this.#end(turn, "cut", seq, at);
     }
+    for (const request of lane.loose) this.#gone(lane, request, seq, at);
+    return cut;
   }
 
   #ship(lane: LaneDraft, event: DomainEvent, at: number): boolean {
@@ -1167,8 +1368,8 @@ export class LogFold {
   }
 
   /** The recording as it stands, `clock` being the newest time known from anywhere. */
-  snapshot(clock = 0): Recording {
-    return this.#folding.snapshot(clock);
+  snapshot(clock = 0, { torn = false, earlier = false }: Partial<Missing> = {}): Recording {
+    return this.#folding.snapshot(clock, { torn, earlier });
   }
 }
 

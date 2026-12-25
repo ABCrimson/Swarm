@@ -325,16 +325,16 @@ export class RecorderFeed {
       ({ floor, spread } = newest);
       await append(fold, newest.events, false, signal);
     }
+    let torn = false;
     const publish = (more: Partial<FeedState> = {}) => {
-      const recording = fold.snapshot(inbox.clock);
-      inbox.alarm = fold.silenceAt;
       const earlier = first !== null && first.seq <= floor ? first : null;
+      const recording = fold.snapshot(inbox.clock, { torn, earlier: earlier !== null });
+      inbox.alarm = fold.silenceAt;
       this.#set({ ...this.#state, status: "ready", recording, earlier, ...more });
     };
     publish();
 
     let checked = 0;
-    let torn = false;
     for (;;) {
       await inbox.woken;
       signal.throwIfAborted();

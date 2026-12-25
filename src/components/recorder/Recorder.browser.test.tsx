@@ -57,6 +57,21 @@ function longNight(): DomainEvent[] {
   ];
 }
 
+/** The night, and more than a page of events of Night Desk from `after` milliseconds past its end on. */
+function nightBefore(after: number): DomainEvent[] {
+  const end = EVENTS.at(-1)?.ts ?? 0;
+  const workerId = night.workers["Night Desk"];
+  return [
+    ...EVENTS,
+    ...Array.from({ length: PAGE_EVENTS + 200 }, (_, i) => ({
+      seq: LAST + 1 + i,
+      ts: end + after + i,
+      type: "worker_state",
+      payload: { workerId, state: "running" },
+    })),
+  ];
+}
+
 /** The night with another name for one of its workers. */
 function renamed(worker: keyof typeof night.workers, name: string): DomainEvent[] {
   return EVENTS.map((event) =>
@@ -300,14 +315,14 @@ describe("the keyboard", () => {
     const cluster = () => host?.querySelector(".rec-cluster");
     await expect.poll(cluster).toBeTruthy();
     (cluster() as HTMLElement).focus();
-    expect(said()).toBe("All Of The Recording Is In View");
+    expect(said()).toBe("All That Is Loaded Is In View");
     await userEvent.keyboard("{Enter}");
     await expect.element(grip()).toHaveFocus();
     expect(said()).toMatch(/^\w+ \d+, \d+ h.* In View$/);
     const more = page.getByRole("button", { name: /^And \d+ / }).element();
     (more as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
-    const every = page.getByRole("button", { name: "Show Every Mark" });
+    const every = page.getByRole("button", { name: "Show Every Loaded Mark" });
     await expect.element(every).toBeVisible();
     (every.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
@@ -470,6 +485,28 @@ describe("a log that grows", () => {
   });
 });
 
+describe("a gap in what is loaded", () => {
+  it("gives the focus on when its tab has had the log read again", async () => {
+    const good = logOf();
+    let failures = 0;
+    const read: LogSource["read"] = (...page) =>
+      failures-- > 0 ? Promise.reject(new Error("database is locked")) : good.read(...page);
+    await mount(1160, 820, { source: { ...good, read } });
+    await expect.element(grip()).toBeVisible();
+    failures = 1;
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const payload = { workerId: night.workers["Night Desk"], state: "running" };
+    say({ seq: LAST + 9, ts: Date.now(), type: "worker_state", payload });
+    const tab = page.getByRole("button", { name: "Not Loaded", exact: true });
+    await expect.element(tab).toBeVisible();
+    await expect.element(page.getByText(/^No Loaded Request|Was Waiting On You$/)).toBeVisible();
+    (tab.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(tab).not.toBeInTheDocument();
+    await expect.element(grip()).toHaveFocus();
+  });
+});
+
 describe("some of the workers", () => {
   it("shows their lanes and nobody else's", async () => {
     await mount(1160, 820, {
@@ -479,6 +516,19 @@ describe("some of the workers", () => {
     await expect
       .element(page.getByRole("heading", { name: "CSV Importer", level: 1 }))
       .toBeVisible();
+    await expect.poll(() => host?.querySelectorAll(".rec-lane").length).toBe(1);
+    // What waits elsewhere is not this one's to tell, and neither is that it might.
+    expect(host?.querySelector(".rec-calm")?.textContent).toBe("Nothing Is Waiting On You");
+  });
+
+  it("does not say that nothing is recorded of one whose events are not loaded", async () => {
+    await mount(1160, 820, {
+      source: logOf(nightBefore(0)),
+      workers: new Set([night.workers["CSV Importer"]]),
+    });
+    await expect.element(page.getByText("No Worker Is Loaded Yet")).toBeVisible();
+    await page.getByRole("button", { name: "Load Up To 5,000 Earlier Events" }).click();
+    await expect.element(grip()).toBeVisible();
     await expect.poll(() => host?.querySelectorAll(".rec-lane").length).toBe(1);
   });
 });
@@ -497,6 +547,47 @@ describe("a log whose starts are not loaded", () => {
     await expect.poll(lanes).toMatch(/Flaky Ledger Test/);
     const spent = page.getByRole("heading", { name: /^Spent On Agents By / });
     await expect.element(spent).toBeVisible();
+  });
+});
+
+describe("an agent that died before it gave a cost", () => {
+  it("has no price put on it", async () => {
+    const workerId = night.workers["Search Index"];
+    const rows = [
+      ["worker_spawned", { name: "Search Index" }],
+      [
+        "agent_session_started",
+        { provider: "claude_code", sessionKey: "s", capabilities: { nativeCost: true } },
+      ],
+      ["agent_tool_call", { turnId: "t", toolUseId: "c", name: "Bash", input: {} }],
+      [
+        "agent_turn_settled",
+        {
+          turnId: "t",
+          status: "error",
+          error: "Process Exited Without A Receipt (exit code: 1)",
+          costUsd: null,
+          durationMs: 0,
+        },
+      ],
+      ["agent_session_exited", { exitCode: 1 }],
+    ] as const;
+    const start = Date.now() - 60_000;
+    await mount(1160, 820, {
+      source: logOf(
+        rows.map(([type, payload], i) => ({
+          seq: i + 1,
+          ts: start + i * 1000,
+          type,
+          payload: { workerId, ...payload },
+        })),
+      ),
+    });
+    const digest = () => host?.querySelector(".rec-digest")?.textContent;
+    await expect.poll(digest).toMatch(/1 Turn Did Not Finish\. 1 Turn Gave No Cost\.$/);
+    expect(host?.textContent).not.toContain("$0.00");
+    const need = page.getByRole("button", { name: "Search Index Lost Its Agent Mid-Turn" });
+    await expect.element(need).toBeVisible();
   });
 });
 
@@ -598,7 +689,7 @@ describe("many nights", () => {
   it("keep it in view that the list is cut to what needs a person", async () => {
     await mount(1160, 700, { source: logOf(fourNights()), live: null });
     await page.getByRole("button", { name: /^And \d+ / }).click();
-    const every = page.getByRole("button", { name: "Show Every Mark" });
+    const every = page.getByRole("button", { name: "Show Every Loaded Mark" });
     await expect.element(every).toBeVisible();
     const list = host?.querySelector(".rec-list");
     // It opens at the playhead, which is at the end.
@@ -606,6 +697,27 @@ describe("many nights", () => {
     const [note, box] = [every.element().getBoundingClientRect(), list?.getBoundingClientRect()];
     expect(note.top).toBeGreaterThan(box?.top ?? Number.POSITIVE_INFINITY);
     expect(note.bottom).toBeLessThan(box?.bottom ?? 0);
+  });
+});
+
+describe("a request from before what is loaded", () => {
+  const brief = () => host?.querySelector(".rec-brief")?.textContent;
+
+  it("is not said to be missing, until the rest is loaded and names it", async () => {
+    await mount(1160, 820, { source: logOf(nightBefore(0)) });
+    await expect
+      .poll(() => host?.querySelector(".rec-calm")?.textContent)
+      .toMatch(/^No Request Since .* Is Waiting On You; Earlier Ones Are Not Loaded$/);
+    expect(brief()).not.toContain("Nothing Is Waiting On You");
+    expect(host?.querySelector(".rec-asof")?.textContent).toMatch(/As Loaded: None Waiting/);
+    await page.getByRole("button", { name: "Load Up To 5,000 Earlier Events" }).click();
+    await expect.poll(brief).toContain("Search Index Is Waiting On You");
+  });
+
+  it("is known not to exist once the log is loaded whole", async () => {
+    const answered = EVENTS.filter(({ seq }) => seq !== night.seqOf("stillWaiting"));
+    await mount(1160, 820, { source: logOf(answered) });
+    await expect.poll(brief).toContain("Nothing Is Waiting On You");
   });
 });
 
@@ -639,5 +751,24 @@ describe("a time away that began before what is loaded", () => {
     await expect.element(files).not.toBeInTheDocument();
     // The button went with the last of the history.
     await expect.element(grip()).toHaveFocus();
+  });
+
+  it("says that nothing of it is loaded when all of it is from before", async () => {
+    // The page of events after the night ends now, and the night an hour before that page.
+    const shift = 3_600_000 + PAGE_EVENTS + 200;
+    const events = nightBefore(3_600_000).map((event) => ({ ...event, ts: event.ts - shift }));
+    const [left, back] = [events[0]?.ts, events[EVENTS.length - 1]?.ts];
+    localStorage.setItem(
+      "swarm.recorder.absence",
+      JSON.stringify({ seen: Date.now(), left, back }),
+    );
+    watchAbsence()();
+    onTestFinished(() => localStorage.removeItem("swarm.recorder.absence"));
+    await mount(1160, 820, { source: logOf(events) });
+    const brief = () => host?.querySelector(".rec-digest")?.textContent;
+    await expect.poll(brief).toMatch(/Nothing Of That Is Loaded\.$/);
+    expect(brief()).not.toContain("No Turn Ended");
+    await page.getByRole("button", { name: "Load Up To 5,000 Earlier Events" }).click();
+    await expect.poll(brief).toContain("Finished");
   });
 });

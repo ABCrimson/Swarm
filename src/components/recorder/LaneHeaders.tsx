@@ -32,7 +32,7 @@ export function LaneHeaders({
         <h2>
           Swarm At <time>{stamp(swarm.at, spread, true)}</time>
         </h2>
-        <p>{countWords(swarm.waiting, swarm.working)}</p>
+        <p>{countWords(swarm)}</p>
       </div>
       {crowded ? (
         <p className="rec-crowd" style={{ "--ruler": `${ruler}px` }}>

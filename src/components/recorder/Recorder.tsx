@@ -8,7 +8,7 @@ import { Desk } from "#components/recorder/Desk";
 import { Dock } from "#components/recorder/Dock";
 import { LaneHeaders } from "#components/recorder/LaneHeaders";
 import { ListView } from "#components/recorder/ListView";
-import { RecorderTitle, RecorderTools, rangeWords } from "#components/recorder/RecorderHead";
+import { RecorderTitle, RecorderTools } from "#components/recorder/RecorderHead";
 import { Stage, useRuler } from "#components/recorder/Stage";
 import { Keys, Transport } from "#components/recorder/Transport";
 import { useDeck } from "#hooks/useDeck";
@@ -23,6 +23,7 @@ import { named, narrow, newestStretch } from "#lib/recorder/digest";
 import { appLog, type FeedState, type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
 import { stageOf } from "#lib/recorder/layout";
 import type { Moment, Recording } from "#lib/recorder/recording";
+import { rangeWords } from "#lib/recorder/words";
 
 /** The recorder's own width from which it has a gutter, and three columns under the strip. */
 const GUTTER_FROM = 640;
@@ -65,17 +66,38 @@ export function Recorder({
   const { recording: read } = state;
   const whole = read === null || names === undefined ? read : named(read, names);
   const recording = whole === null || workers === undefined ? whole : narrow(whole, workers);
-  const blank =
-    recording === null ? state.status : recording.lanes.size === 0 ? ("empty" as const) : null;
-  if (recording === null || blank !== null) {
+  // The others are not this recorder's to speak of.
+  const present = live === null || workers === undefined ? live : live.intersection(workers);
+  // The button that was pressed goes with the strip it stood on, and what follows takes the focus on.
+  const again = () => {
+    retriedRef.current = true;
+    retry();
+  };
+  if (recording === null || recording.lanes.size === 0) {
+    const blank =
+      recording === null
+        ? state.status === "failed"
+          ? "failed"
+          : "loading"
+        : recording.tears.length > 0
+          ? "torn"
+          : recording.earlier
+            ? "unread"
+            : "empty";
     return (
       <section className="rec" aria-label={title}>
         <BlankStrip
           title={title}
-          state={blank === "ready" || blank === null ? "empty" : blank}
+          state={blank}
+          note={
+            blank === "unread" &&
+            recording !== null && (
+              <History recording={recording} feed={state} onEarlier={loadEarlier} />
+            )
+          }
           retriedRef={retriedRef}
           onSpawn={onSpawn}
-          onRetry={retry}
+          onRetry={again}
         />
       </section>
     );
@@ -84,12 +106,12 @@ export function Recorder({
     <Recorded
       title={title}
       recording={recording}
-      live={live}
+      live={present}
       absence={absence}
       feed={state}
       source={source}
       retriedRef={retriedRef}
-      onRetry={retry}
+      onRetry={again}
       onEarlier={loadEarlier}
       onOpenWorker={onOpenWorker}
     />
@@ -103,7 +125,7 @@ interface RecordedProps {
   readonly absence: Absence | null;
   readonly feed: FeedState;
   readonly source: LogSource;
-  /** Whether this is what "Read It Again" brought. */
+  /** Whether this is what reading the log again brought: from "Read It Again", or from the tab of a tear. */
   readonly retriedRef: React.RefObject<boolean>;
   readonly onRetry: () => void;
   readonly onEarlier: () => void;
@@ -177,7 +199,7 @@ function Recorded({
     } else toStrip();
   });
 
-  // "Read It Again" went with the strip that could not be read.
+  // The button that had the log read again went with the strip it stood on.
   useLayoutEffect(() => {
     if (!retriedRef.current) return;
     retriedRef.current = false;
@@ -215,11 +237,10 @@ function Recorded({
       <div className="rec-page">
         <RecorderTitle
           title={title}
-          range={rangeWords(
-            shown.session === null ? null : escapeForDisplay(shown.session),
-            shown.from,
-            shown.to,
-          )}
+          range={[
+            ...(shown.session === null ? [] : [escapeForDisplay(shown.session)]),
+            rangeWords(shown.from, shown.to),
+          ].join(", ")}
           note={history}
         >
           <RecorderTools
@@ -231,7 +252,6 @@ function Recorded({
         <Brief
           deck={deck}
           absence={absence}
-          partial={earlier !== null}
           room={slim ? 3 : wide ? 4 : 3}
           onOpenWorker={onOpenWorker}
           onList={(only) => setListed({ only, pages: 1 })}
@@ -269,7 +289,6 @@ function Recorded({
           <Desk
             deck={deck}
             source={source}
-            partial={earlier !== null}
             wide={wide}
             detailsRef={detailsRef}
             onOpenWorker={onOpenWorker}
@@ -281,7 +300,6 @@ function Recorded({
         <Dock
           deck={deck}
           source={source}
-          partial={earlier !== null}
           layout={layout}
           stageRef={windowRef}
           detailsRef={detailsRef}

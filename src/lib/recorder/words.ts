@@ -7,10 +7,17 @@ import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import type { LaneAt } from "#lib/recorder/as-of";
 import { clock, clockSeconds, DAY_MS, day, elapsed } from "#lib/recorder/clock";
-import type { Need } from "#lib/recorder/digest";
+import type { Need, Needs } from "#lib/recorder/digest";
 import { titled } from "#lib/recorder/marks";
 import { type Action, describeCall } from "#lib/recorder/payload";
-import type { Lane, Moment, PermissionRequest, Recording } from "#lib/recorder/recording";
+import {
+  type Lane,
+  type Moment,
+  type PermissionRequest,
+  type Recording,
+  tornAfter,
+  tornIn,
+} from "#lib/recorder/recording";
 
 /** A sentence, and what it quotes from the log. */
 export interface Line {
@@ -38,8 +45,8 @@ export function dollars(amount: number): string {
   return MONEY.format(amount);
 }
 
-export function tokens(amount: number): string {
-  return `${COMPACT.format(amount)} Tokens`;
+export function tokens(amount: number, plus = ""): string {
+  return `${COMPACT.format(amount)}${plus} Tokens`;
 }
 
 const PROVIDERS: Readonly<Record<string, string>> = { claude_code: "Claude Code", codex: "Codex" };
@@ -52,6 +59,7 @@ export function providerName(provider: string): string {
 export function runsOn(lane: Lane): string {
   if (lane.kind === "terminal") return "Plain Terminal";
   if (lane.kind === "chat") return "Chat";
+  if (lane.kind === "unknown") return "What It Runs Is Not Loaded";
   return lane.provider === null ? "An Unnamed Agent" : providerName(lane.provider);
 }
 
@@ -70,6 +78,17 @@ export function stamp(at: number, spread: number, seconds = false): string {
 /** A past time as seen from `at`: the clock says which one it was for a day, then it needs its date. */
 export function since(past: number, at: number, seconds = false): string {
   return stamp(past, at - past, seconds);
+}
+
+/** From when to when, naming the date once when it is one day. */
+export function rangeWords(from: number, to: number): string {
+  const one = day(from) === day(to);
+  return `${day(from)}${one ? "," : ""} ${clock(from)} To ${one ? "" : `${day(to)} `}${clock(to)}`;
+}
+
+/** A stretch as seen with `spread` milliseconds in view: with its dates when that is over a day. */
+export function spanWords(from: number, to: number, spread: number): string {
+  return spread > DAY_MS ? rangeWords(from, to) : `${clock(from)} To ${clock(to)}`;
 }
 
 /** What a tool call does, its object made safe to show. */
@@ -110,7 +129,9 @@ export function tell(recording: Recording, moment: Moment): Line {
   const lane = moment.worker === null ? undefined : recording.lanes.get(moment.worker);
   switch (moment.kind) {
     case "spawned":
-      return line(lane === undefined ? "Started" : `Started ${asWhat(lane)}`);
+      return line(
+        lane === undefined || lane.kind === "unknown" ? "Started" : `Started ${asWhat(lane)}`,
+      );
     case "chat":
       return line("Started A Chat Turn");
     case "running":
@@ -133,7 +154,8 @@ export function tell(recording: Recording, moment: Moment): Line {
       const request = recording.requests.get(moment.seq);
       if (request === undefined) return line("Asked You");
       const asked = askLine(recording, request);
-      return { ...asked, words: `Asked You ${asked.words}` };
+      const who = request.subagent === null ? "" : "Its Subagent ";
+      return { ...asked, words: `${who}Asked You ${asked.words}` };
     }
     case "refused": {
       const asked = callLine(moment.tool, moment.input, lane?.root ?? null);
@@ -160,8 +182,7 @@ export function tell(recording: Recording, moment: Moment): Line {
     case "killed":
       return line(`Killed${byWhom(recording, moment.by, moment.worker)}`);
     case "exited":
-      // Of an agent's worker only the shell is known to have stopped.
-      return line(lane?.kind === "agent" ? "Its Shell Exited" : "Stopped By Itself");
+      return line(isShellOnly(lane, moment.seq) ? "Its Shell Exited" : "Stopped By Itself");
     case "state":
       return line("Changed State To", titled(moment.state));
     case "input":
@@ -179,6 +200,12 @@ export function tell(recording: Recording, moment: Moment): Line {
     case "other":
       return line("Recorded", escapeForDisplay(moment.type), true);
   }
+}
+
+/** Whether the exit at `seq` is known to be of the worker's shell and no more: its agent ran on, or may have. */
+export function isShellOnly(lane: Lane | undefined, seq: number): boolean {
+  if (lane === undefined || lane.kind === "unknown") return true;
+  return lane.kind === "agent" && lane.ends.every((end) => end.seq !== seq);
 }
 
 function asWhat(lane: Lane): string {
@@ -212,12 +239,21 @@ export function stateLine(
       if (lane.call === null || short) return line(lasted);
       return callLine(lane.call.name, lane.call.input, lane.lane.root);
     }
+    case "unheard":
+      return line(`${short ? "Not Loaded" : "Not Loaded Since"} ${when(lane.since)}`);
     case "waiting":
+      if (tornAfter(recording, lane.request.seq)) {
+        return line(`Asked ${short ? "" : "You At "}${when(lane.since)}`);
+      }
       return line(`${short ? "Waiting" : "Waiting On You"} ${elapsed(at - lane.since)}`);
     case "silent":
       return line(`${short ? "Silent" : "Silent Mid-Turn"} Since ${when(lane.since)}`);
     case "idle":
-      return line(at - lane.since < 60_000 ? "Just Finished" : `Idle ${elapsed(at - lane.since)}`);
+      if (at - lane.since >= 60_000) return line(`Idle ${elapsed(at - lane.since)}`);
+      if (lane.turn === null) return line("Just Started");
+      return line(lane.turn.outcome === "finished" ? "Just Finished" : "Just Stopped");
+    case "agentGone":
+      return line(`Agent Exited ${short ? "" : "At "}${when(lane.since)}`);
     case "lastHeard":
       return line(`${short ? "Heard" : "Last Heard"} ${when(lane.since)}`);
     case "terminal":
@@ -225,23 +261,50 @@ export function stateLine(
     case "ended": {
       const { how, by } = lane.end;
       const actor = short ? "" : byWhom(recording, by, lane.lane.id);
-      const what = how === "killed" ? "Killed" : "Exited";
+      const shell = lane.lane.kind === "unknown" && !short ? "Its Shell Exited" : "Exited";
+      const what = how === "killed" ? "Killed" : shell;
       return line(short ? `${what} ${when(lane.since)}` : `${what} At ${when(lane.since)}${actor}`);
     }
   }
 }
 
-/** What a worker had cost: dollars where its provider reports a price, tokens where it reports only those. */
-export function costOf({ lane, dollars: spent, tokens: used }: LaneAt): string | null {
-  if (spent > 0) return dollars(spent);
-  return lane.priced !== true && used > 0 ? tokens(used) : null;
+/**
+ * What a worker had cost: dollars where its provider reports a price, tokens
+ * where it reports only those; "$3.10+" where some of it may not be loaded.
+ */
+export function costOf({
+  lane,
+  dollars: spent,
+  tokens: used,
+  atLeast,
+}: Pick<LaneAt, "lane" | "dollars" | "tokens" | "atLeast">): string | null {
+  const plus = atLeast ? "+" : "";
+  if (spent > 0) return `${dollars(spent)}${plus}`;
+  return lane.priced !== true && used > 0 ? tokens(used, plus) : null;
+}
+
+/** What the brief says when no loaded request waits: as much as what is loaded can tell. */
+export function calmWords(recording: Recording, { others, unread }: Needs): string {
+  if (unread && recording.tears.length > 0) {
+    return "No Loaded Request Is Waiting On You; Part Of The Log Could Not Be Read";
+  }
+  if (unread) {
+    const { from } = recording.log;
+    return `No Request Since ${day(from)}, ${clock(from)} Is Waiting On You; Earlier Ones Are Not Loaded`;
+  }
+  return others.some(({ kind }) => kind === "unanswered")
+    ? "Nothing Is Known To Be Waiting On You"
+    : "Nothing Is Waiting On You";
 }
 
 /** A need besides a waiting request, worker first; one from before the time the brief is about, or from over a day ago, says its day. */
 export function needLine(recording: Recording, need: Need, now: number): string {
   const words = needWords(recording, need);
-  const { at } = need.moment;
-  return need.older || now - at > DAY_MS ? `${words}, ${day(at)}` : words;
+  const { at, seq } = need.moment;
+  const dated = need.older || now - at > DAY_MS ? `${words}, ${day(at)}` : words;
+  // What came of it since may be in there.
+  const open = need.kind === "shipFailed" || need.kind === "turnFailed";
+  return open && tornAfter(recording, seq) ? `${dated}, Then Not Loaded` : dated;
 }
 
 function needWords(recording: Recording, { kind, moment }: Need): string {
@@ -256,11 +319,17 @@ function needWords(recording: Recording, { kind, moment }: Need): string {
     case "silent":
       return `${name} Went Silent Mid-Turn`;
     case "exited":
-      return `${name} Stopped By Itself`;
+      return isShellOnly(recording.lanes.get(moment.worker ?? ""), moment.seq)
+        ? `${name}'s Shell Exited`
+        : `${name} Stopped By Itself`;
     case "killedWithWork":
       return `${name} Was Killed, Its Work Is Kept`;
     case "turnFailed":
-      return `${name} Stopped At A Failed Turn`;
+      return moment.kind === "cut"
+        ? `${name} Lost Its Agent Mid-Turn`
+        : `${name} Stopped At A Failed Turn`;
+    case "unanswered":
+      return `${name}'s Subagent Asked You, No Answer Is Recorded`;
   }
 }
 
@@ -275,9 +344,17 @@ export function remedyWords(remedy: string): string {
   return REMEDIES[remedy] ?? titled(remedy.replaceAll(/([a-z])([A-Z])/g, "$1 $2"));
 }
 
-/** How a request ended, and what the log leaves out. */
-export function answerWords(request: PermissionRequest, waiting: boolean): string {
-  if (waiting) return "Nobody Has Answered Yet";
+/** How a request ended, and what the log leaves out. No event of it is an answer, so none can be said to be missing. */
+export function answerWords(
+  recording: Recording,
+  request: PermissionRequest,
+  waiting: boolean,
+): string {
+  if (waiting) {
+    return tornAfter(recording, request.seq)
+      ? "No Answer Is Loaded; Part Of The Log After It Could Not Be Read"
+      : "No Answer Is Recorded Yet";
+  }
   const took = request.end === null ? null : elapsed(request.end - request.at);
   switch (request.outcome) {
     case "allowed":
@@ -287,7 +364,14 @@ export function answerWords(request: PermissionRequest, waiting: boolean): strin
     case "timedOut":
       return `Nobody Answered, So It Was Denied After ${took}`;
     case "abandoned":
-      return "The Turn Ended Before An Answer Was Recorded";
+      if (tornIn(recording, request.at, request.end ?? recording.to)) {
+        return "No Answer Is Loaded; Part Of The Log After It Could Not Be Read";
+      }
+      return request.subagent === null
+        ? "The Turn Ended Before An Answer Was Recorded"
+        : "Its Subagent Ended Before An Answer Was Recorded";
+    case "unanswered":
+      return "No Answer Is Recorded. A Subagent Asked, And The Log Does Not Say When One Ends";
     case "unclear":
       return `It Ended With An Error After ${took}; The Log Does Not Say Who Decided`;
     case "waiting":

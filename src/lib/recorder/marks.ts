@@ -4,7 +4,7 @@
 
 import { escapeForDisplay } from "#lib/display-escape";
 import { elapsed } from "#lib/recorder/clock";
-import type { Moment, Recording } from "#lib/recorder/recording";
+import { type Moment, type Recording, tornAfter } from "#lib/recorder/recording";
 
 /** The colour roles of a mark: the strip's inks and the stylesheet's `data-tone`. */
 export type Tone = "text" | "work" | "wait" | "fail" | "good" | "still";
@@ -120,7 +120,9 @@ export function markOf(
       const request = recording.requests.get(moment.seq);
       const lasted = (request?.end ?? moment.at) - moment.at;
       if (waiting.has(moment.seq)) {
-        const label = `Waiting On You ${elapsed(now - moment.at)}`;
+        const label = tornAfter(recording, moment.seq)
+          ? "Asked You"
+          : `Waiting On You ${elapsed(now - moment.at)}`;
         return { glyph: GLYPHS.asked, weight: WEIGHTS.waiting, label };
       }
       if (request?.outcome === "timedOut") {
@@ -143,7 +145,8 @@ export function markOf(
       return plain("other", titled(moment.type));
     case "exited": {
       const lane = moment.worker === null ? undefined : recording.lanes.get(moment.worker);
-      return plain("exited", lane?.kind === "agent" ? "Shell Exited" : LABELS.exited);
+      const ended = lane?.kind !== "unknown" && lane?.ends.some(({ seq }) => seq === moment.seq);
+      return plain("exited", ended || lane?.kind === "chat" ? LABELS.exited : "Shell Exited");
     }
     case "called":
       return plain("other", "Tool Call");

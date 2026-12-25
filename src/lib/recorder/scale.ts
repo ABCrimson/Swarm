@@ -21,7 +21,8 @@ export interface Fold {
 /**
  * The folds of a recording that is looked at `now`, in order. The time since
  * its last event is one of them once it is long enough: the strip ends at the
- * present, not at the last thing that happened.
+ * present, not at the last thing that happened. Where what followed that event
+ * could not be read, the tear reaches to the present in its place.
  */
 export function foldsOf(recording: Recording, now: number): Fold[] {
   const folds = [
@@ -30,9 +31,17 @@ export function foldsOf(recording: Recording, now: number): Fold[] {
     ),
     ...recording.tears.map(({ from, to, fromSeq: key }): Fold => ({ kind: "tear", from, to, key })),
   ].sort((a, b) => a.from - b.from);
-  if (now - recording.to > FOLD_AFTER_MS) {
-    const key = recording.log.seqAt(recording.to);
-    folds.push({ kind: "quiet", from: recording.to, to: now, key });
+  const last = folds.at(-1);
+  const tear = recording.tears.at(-1);
+  if (last !== undefined && tear?.toSeq === Number.POSITIVE_INFINITY) {
+    folds[folds.length - 1] = { ...last, to: Math.max(last.to, now) };
+    return folds;
+  }
+  const behind = tear !== undefined && tear.to > recording.to;
+  const from = behind ? tear.to : recording.to;
+  if (now - from > FOLD_AFTER_MS) {
+    const key = behind ? tear.toSeq : recording.log.seqAt(from);
+    folds.push({ kind: "quiet", from, to: now, key });
   }
   return folds;
 }

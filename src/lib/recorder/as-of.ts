@@ -26,8 +26,10 @@ export type LiveWorkers = ReadonlySet<string> | null;
 /** What a worker was doing, one state each. `since` is when that began. */
 type LaneState =
   | { readonly state: "notStarted" }
-  /** Before its first loaded event, with its spawn not loaded: it may have been running. */
+  /** Nothing loaded says what it was doing, or whether it was there: its start is not loaded either. */
   | { readonly state: "unknown" }
+  /** Not heard of since a part of the log that could not be read. */
+  | { readonly state: "unheard"; readonly since: number; readonly turn: Turn | null }
   | {
       readonly state: "working";
       readonly since: number;
@@ -49,6 +51,8 @@ type LaneState =
       readonly call: ToolCall | null;
     }
   | { readonly state: "idle"; readonly since: number; readonly turn: Turn | null }
+  /** Its agent session is over, and its shell is not known to be. */
+  | { readonly state: "agentGone"; readonly since: number; readonly turn: Turn | null }
   /** Between turns and unheard past {@link SILENT_AFTER_MS}. */
   | { readonly state: "lastHeard"; readonly since: number; readonly turn: Turn | null }
   /** A plain terminal: only its start and its end are in the log. */
@@ -60,6 +64,8 @@ export type LaneAt = LaneState & {
   /** What it had cost by then. Zero is not a price where {@link Lane.priced} is not true. */
   readonly dollars: number;
   readonly tokens: number;
+  /** Whether what it had cost before is not all loaded, so that the two are the least it can be. */
+  readonly atLeast: boolean;
   /** The moment that explains the state; null when the log holds none. */
   readonly explains: Moment | null;
 };
@@ -72,6 +78,8 @@ export interface SwarmAt {
   readonly lanes: readonly LaneAt[];
   readonly waiting: number;
   readonly working: number;
+  /** Whether what is not loaded leaves open how some worker stood: the two counts are then of what is loaded. */
+  readonly unread: boolean;
   /** Over every worker whose provider reports a price. */
   readonly dollars: number;
   /** How many different files had been written. */
@@ -116,26 +124,38 @@ function laneState(
   const heardSeq = lane.heard[search(lane.heard.length, (i) => (lane.heard[i] ?? seq) <= seq) - 1];
   const heard = heardSeq === undefined ? lane.first : recording.log.timeOf(heardSeq);
   const quiet = at - heard > SILENT_AFTER_MS;
+  const torn = recording.tears.some(
+    (tear) =>
+      tear.fromSeq >= (heardSeq ?? -1) &&
+      (tear.toSeq <= seq || (tear.fromSeq <= seq && tear.from < at)),
+  );
 
   // Nobody can answer a worker that no longer exists, but when it went is not
   // recorded: its request counts as waiting until the worker counts as silent.
   const gone = live !== null && !live.has(lane.id);
-  const request = gone && quiet ? undefined : lane.requests.find((r) => isWaiting(r, seq, at));
+  const request =
+    gone && (quiet || torn) ? undefined : lane.requests.find((r) => isWaiting(r, seq, at));
   if (request !== undefined) {
     const held = request.turn === null ? null : (recording.turns.get(request.turn) ?? null);
     const explains = momentOf(recording, request.seq);
     return { state: "waiting", since: request.at, turn: held, request, explains };
   }
 
+  // A turn heard of again later ran on through it.
+  if (torn && !(turn !== undefined && turn.lastSeq > seq)) {
+    const explains = turn === undefined ? spawned : turnStart(turn);
+    return { state: "unheard", since: heard, turn: turn ?? null, explains };
+  }
   if (turn?.outcome === "unrecorded") {
     if (at <= turn.last) {
       const explains = momentOf(recording, turn.seq);
       return { state: "working", since: turn.start, turn, call: null, explains };
     }
   } else if (turn !== undefined && (turn.endSeq === null || turn.endSeq > seq)) {
-    const call =
-      turn.calls.findLast((c) => c.seq <= seq && (c.endSeq === null || c.endSeq > seq)) ?? null;
-    if (!quiet) {
+    const call = torn
+      ? null
+      : (turn.calls.findLast((c) => c.seq <= seq && (c.endSeq === null || c.endSeq > seq)) ?? null);
+    if (!quiet || torn) {
       return { state: "working", since: turn.start, turn, call, explains: turnStart(turn) };
     }
     const { id, worker } = turn;
@@ -157,7 +177,17 @@ function laneState(
   const explains =
     turn === undefined ? spawned : (momentOf(recording, turn.endSeq ?? turn.lastSeq) ?? spawned);
   const settled = turn ?? null;
-  return quiet || lane.kind === "chat"
+  if (heardSeq !== undefined && lane.agentExits.includes(heardSeq)) {
+    return { state: "agentGone", since: heard, turn: settled, explains };
+  }
+  // No start of it is loaded and no turn: it can have been in one all along.
+  const vague =
+    (recording.earlier || recording.tears.length > 0) &&
+    turn === undefined &&
+    lane.spawn === null &&
+    lane.provider === null;
+  if (vague && heardSeq === undefined) return { state: "unknown", explains };
+  return quiet || vague || lane.kind === "chat"
     ? { state: "lastHeard", since: heard, turn: settled, explains }
     : { state: "idle", since: turn?.end ?? lane.first, turn: settled, explains };
 }
@@ -172,14 +202,28 @@ export function asOf(recording: Recording, point: Point, live: LiveWorkers = nul
   const at = "seq" in point ? log.timeOf(point.seq) : point.at;
   let waiting = 0;
   let working = 0;
+  const { earlier, tears } = recording;
+  const torn = tears.some(({ toSeq, from }) => toSeq <= seq || (toSeq > seq && from < at));
+  // A worker nothing loaded names at all has no lane to say so.
+  let unread =
+    (earlier || torn) && (live === null || live.values().some((id) => !recording.lanes.has(id)));
   const lanes = recording.lanes
     .values()
     .map((lane): LaneAt => {
       const state = laneState(recording, lane, seq, at, live);
       if (state.state === "waiting") waiting += 1;
       else if (state.state === "working") working += 1;
+      else if (state.state !== "ended") {
+        const past = state.state === "unknown" || state.state === "unheard";
+        // One that is gone by the end of the log leaves nothing to know there.
+        const gone = live !== null && !live.has(lane.id) && at >= recording.to;
+        if ((past || (earlier && lane.spawn === null)) && !gone) unread = true;
+      }
       const money = lane.money[countTo(lane.money, seq) - 1];
-      return { ...state, lane, dollars: money?.dollars ?? 0, tokens: money?.tokens ?? 0 };
+      const atLeast =
+        (recording.earlier && lane.spawn === null) ||
+        recording.tears.some(({ toSeq }) => toSeq > (lane.spawn ?? -1) && toSeq <= seq);
+      return { ...state, lane, dollars: money?.dollars ?? 0, tokens: money?.tokens ?? 0, atLeast };
     })
     .toArray();
   return {
@@ -188,6 +232,7 @@ export function asOf(recording: Recording, point: Point, live: LiveWorkers = nul
     lanes,
     waiting,
     working,
+    unread,
     dollars: spend[countTo(spend, seq) - 1]?.dollars ?? 0,
     files: files[countTo(files, seq) - 1]?.distinct ?? 0,
   };
