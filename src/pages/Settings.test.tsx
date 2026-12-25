@@ -604,6 +604,22 @@ describe("Settings — keybindings", () => {
     expect(toast.success).toHaveBeenCalledWith("Performance Overlay Bound To Alt+J");
   });
 
+  // fireEvent.click moves no focus, like a mouse click on a button in WebKit on macOS.
+  it("focuses the clicked chip, so clicking another one ends its capture", async () => {
+    await renderPage(<Settings />);
+    const overlay = screen.getByRole("button", { name: "Change Shortcut For Performance Overlay" });
+    const toggle = screen.getByRole("button", { name: "Change Shortcut For Graph / List Toggle" });
+    const binding = overlay.textContent;
+
+    fireEvent.click(overlay);
+    expect(overlay).toHaveFocus();
+    expect(overlay).toHaveTextContent("Press Keys…");
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveTextContent("Press Keys…");
+    expect(overlay.textContent).toBe(binding);
+  });
+
   it("rejects a binding another shortcut already uses", async () => {
     const user = userEvent.setup();
     await renderPage(<Settings />);

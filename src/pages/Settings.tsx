@@ -330,7 +330,11 @@ function KeybindingField({
     <SettingRow id={id} label={label} description={description}>
       <button
         type="button"
-        onClick={() => setListening(true)}
+        onClick={(e) => {
+          // WebKit on macOS does not focus a clicked button; without focus, onBlur never ends the capture.
+          e.currentTarget.focus();
+          setListening(true);
+        }}
         onBlur={() => setListening(false)}
         aria-label={`Change Shortcut For ${label}`}
         aria-describedby={`${id}-binding ${id}-description`}
