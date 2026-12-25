@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
 import { CodeText } from "#components/ui/CodeText";
 import { Pill, type PillTone } from "#components/ui/Pill";
+import { useArmed } from "#hooks/useArmed";
 import type { PermissionDecision } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
@@ -164,6 +165,70 @@ const FORM = "flex shrink-0 gap-2 border-t border-[oklch(0.20_0.03_220)] p-2.5";
 
 // ── Rows ─────────────────────────────────────────────
 
+/**
+ * Allow and Deny for a request the provider is waiting on. Mounted only while
+ * it waits, so every request starts unarmed (`useArmed`): a new row pushes the
+ * others up and puts its buttons where the last ones were, and a press aimed
+ * at those must not answer this one.
+ */
+function PermissionActions({
+  allowVariant,
+  allowHeld,
+  answering,
+  describedBy,
+  onAnswer,
+}: {
+  readonly allowVariant: "primary" | "secondary";
+  /** Allow stays off: a value is still cut, or a patch's own tool call has not arrived. */
+  readonly allowHeld: boolean;
+  /** An answer is in flight. */
+  readonly answering: boolean;
+  /** The id of the text saying why Allow is held. */
+  readonly describedBy: string | undefined;
+  readonly onAnswer: (decision: PermissionDecision, button: HTMLButtonElement) => void;
+}): React.ReactElement {
+  const { armed, armedNow } = useArmed();
+  // Whether the pointer press under way began while the request was unarmed:
+  // the click at pointerup goes to the button as it is then, so a slow press
+  // aimed at what was there before would answer the request once it arms.
+  const pressedUnarmed = useRef(false);
+  const press = (decision: PermissionDecision, event: React.MouseEvent<HTMLButtonElement>) => {
+    // Nothing answers while unarmed, even before the render that disables the buttons.
+    if (!armedNow.current) return;
+    // A pointer click has detail > 0; a key press has 0 and no pointerdown.
+    if (event.detail > 0 && pressedUnarmed.current) return;
+    onAnswer(decision, event.currentTarget);
+  };
+  return (
+    <div
+      className="flex gap-2"
+      onPointerDownCapture={() => {
+        pressedUnarmed.current = !armedNow.current;
+      }}
+    >
+      <Button
+        size="sm"
+        variant={allowVariant}
+        loading={answering}
+        disabled={!armed || allowHeld}
+        aria-describedby={describedBy}
+        onClick={(e) => press("allow", e)}
+      >
+        Allow
+      </Button>
+      <Button
+        size="sm"
+        variant="danger"
+        loading={answering}
+        disabled={!armed}
+        onClick={(e) => press("deny", e)}
+      >
+        Deny
+      </Button>
+    </div>
+  );
+}
+
 function PermissionRow({
   workerId,
   item,
@@ -235,26 +300,13 @@ function PermissionRow({
       )}
       {waiting && <ApprovalBlockedReason review={review} />}
       {waiting && (
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            variant={payload.suggestedDecision === "deny" ? "secondary" : "primary"}
-            loading={state === "answering"}
-            disabled={review.blocked || (isPatch && !patch)}
-            aria-describedby={review.blocked ? review.reasonId : undefined}
-            onClick={(e) => void answer("allow", e.currentTarget)}
-          >
-            Allow
-          </Button>
-          <Button
-            size="sm"
-            variant="danger"
-            loading={state === "answering"}
-            onClick={(e) => void answer("deny", e.currentTarget)}
-          >
-            Deny
-          </Button>
-        </div>
+        <PermissionActions
+          allowVariant={payload.suggestedDecision === "deny" ? "secondary" : "primary"}
+          allowHeld={review.blocked || (isPatch && !patch)}
+          answering={state === "answering"}
+          describedBy={review.blocked ? review.reasonId : undefined}
+          onAnswer={(decision, button) => void answer(decision, button)}
+        />
       )}
     </fieldset>
   );

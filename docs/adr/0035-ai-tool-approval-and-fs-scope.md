@@ -44,7 +44,9 @@ have no backend side effect and are not gated. Answers are Allow Once, Allow For
   `close()` call (a dialog's own button, or the backdrop fallback where `closedby` is missing) and
   its queued `close`, up to a frame later, is not covered), and fails closed (a frame or timer that
   never comes arms nothing); a pointer press that began before the call armed answers nothing when
-  it is released after.
+  it is released after. The agent permission row (Allow and Deny on a Claude Code or Codex request, in
+  `AgentChat`) arms the same way through the same hook (`src/hooks/useArmed.ts`): its transcript is
+  pinned to the newest row, so a new request's buttons land where the last one's were.
 - Once the call is armed, Deny is live, and Allow Once and Allow For Session stay off until each cut
   value has been expanded with Show All and the end of the arguments, with no value cut, has been on
   screen. The arguments scroll in a box above the buttons that shrinks with the pane, so without

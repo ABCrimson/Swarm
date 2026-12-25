@@ -141,7 +141,9 @@ test.describe("Long transcripts", () => {
     const allow = approval.getByRole("button", { name: "Allow" });
     await expect.poll(() => isRendered(allow)).toBe(false);
     // Tab from the transcript reaches the oldest row's first control, and
-    // focusing it renders the skipped row and scrolls it into view.
+    // focusing it renders the skipped row and scrolls it into view. A request
+    // arms 500 ms after it appears, and Tab skips a disabled button.
+    await expect(allow).toBeEnabled();
     await log.focus();
     await page.keyboard.press("Tab");
     await expect(allow).toBeFocused();

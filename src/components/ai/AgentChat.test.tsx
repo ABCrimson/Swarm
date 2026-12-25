@@ -2,12 +2,14 @@
 // by #hooks/useAgentSessionEvents): live deltas, tool calls, permission
 // reports vs. interactive requests answered over agent_permission_respond,
 // settled receipts, queued-turn accounting, and a transcript that
-// outlives the component.
+// outlives the component. A permission request's buttons arm 500 ms after its
+// first paint (two animation frames, then a `setTimeout`), all of which these
+// tests fake (`arm()` moves past them).
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentChat } from "#components/ai/AgentChat";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import type { Capabilities, ProviderId } from "#lib/agent-events";
@@ -85,12 +87,33 @@ async function submit(text: string): Promise<void> {
   await user.click(screen.getByRole("button", { name: /^(Send|Queue Next Turn|Interrupt)$/ }));
 }
 
+/** How long a shown permission request answers nothing. */
+const ARMING_DELAY_MS = 500;
+
+/** Moves the clock past the shown request's two frames and its arming delay. */
+function arm(): void {
+  act(() => {
+    vi.advanceTimersToNextFrame();
+    vi.advanceTimersToNextFrame();
+  });
+  act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+}
+
 beforeEach(() => {
+  // Only the timers and frames the arming runs on; the clock also follows real time.
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
+    shouldAdvanceTime: true,
+  });
   registered.clear();
   useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
   vi.mocked(agentSendTurn).mockReset().mockResolvedValue(undefined);
   vi.mocked(agentCancel).mockReset().mockResolvedValue(undefined);
   vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("AgentChat", () => {
@@ -310,6 +333,7 @@ describe("AgentChat", () => {
       input: { file_path: "notes.md" },
       message: "Claude wants to write notes.md",
     });
+    arm();
     await user.click(screen.getByRole("button", { name: "Deny" }));
 
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "ctl-3", "deny");
@@ -330,11 +354,56 @@ describe("AgentChat", () => {
 
     const request = screen.getByRole("group", { name: "Permission Request: commandExecution" });
     expect(request).toHaveTextContent("Permission Requested");
+    arm();
     await user.click(screen.getByRole("button", { name: "Allow" }));
 
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req-7", "allow");
     expect(await screen.findByText("Allowed")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Deny" })).not.toBeInTheDocument();
+  });
+
+  it("answers nothing the moment a request appears, and takes the answer once it has been on screen", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("claude_code", { interactivePermissions: true });
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "req-arm",
+      tool: "Bash",
+      input: { command: "ls" },
+    });
+
+    const allow = screen.getByRole("button", { name: "Allow" });
+    expect(allow).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+    fireEvent.click(allow);
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+
+    arm();
+    await user.click(allow);
+    expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req-arm", "allow");
+  });
+
+  it("ignores a press that began before the request armed and ended after", () => {
+    render(<Harness />);
+    startSession("claude_code", { interactivePermissions: true });
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "req-press",
+      tool: "Bash",
+      input: { command: "ls" },
+    });
+    const allow = screen.getByRole("button", { name: "Allow" });
+
+    fireEvent.pointerDown(allow);
+    arm();
+    expect(allow).toBeEnabled();
+    fireEvent.click(allow, { detail: 1 });
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(allow);
+    fireEvent.click(allow, { detail: 1 });
+    expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req-press", "allow");
   });
 
   it("returns keyboard focus to the message input after a keyboard answer", async () => {
@@ -354,6 +423,7 @@ describe("AgentChat", () => {
       input: { itemId: "patch-f" },
     });
 
+    arm();
     screen.getByRole("button", { name: "Allow" }).focus();
     await user.keyboard("{Enter}");
 
@@ -428,6 +498,7 @@ describe("AgentChat", () => {
       input: { itemId: "patch-11" },
     });
 
+    arm();
     expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Show All" }));
     expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
@@ -445,6 +516,7 @@ describe("AgentChat", () => {
 
     const request = screen.getByRole("group", { name: "Permission Request: fileChange" });
     expect(request).toHaveTextContent("(Not Received Yet)");
+    arm();
     expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
 
     fire("agent_tool_call", {
@@ -471,6 +543,7 @@ describe("AgentChat", () => {
       input: {},
     });
 
+    arm();
     await user.click(screen.getByRole("button", { name: "Deny" }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Deny" })).not.toHaveAttribute("aria-disabled"),
@@ -500,6 +573,7 @@ describe("AgentChat", () => {
       input: { itemId: "patch-r" },
     });
 
+    arm();
     await user.click(screen.getByRole("button", { name: "Allow" }));
     fire("agent_turn_settled", { turnId: "t1", status: "ok", durationMs: 1 });
     await act(async () => {
@@ -724,6 +798,7 @@ describe("AgentChat", () => {
       tool: "fileChange",
       input: {},
     });
+    arm();
     await user.click(screen.getByRole("button", { name: "Deny" }));
     await vi.waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
