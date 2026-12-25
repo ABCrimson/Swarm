@@ -20,6 +20,7 @@ import { executeTool, grantToolCallForSession, resetToolApprovals } from "#lib/t
 
 const TARGET = "11111111-2222-4333-8444-555555555555";
 const CALLER = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+const MULTI_LINE = "echo a\necho b\r\necho c";
 
 beforeEach(() => {
   resetToolApprovals();
@@ -29,6 +30,7 @@ beforeEach(() => {
   grantToolCallForSession("kill_worker", { workerId: TARGET });
   grantToolCallForSession("run_command", { workerId: TARGET, command: "pnpm build" }, CALLER);
   grantToolCallForSession("run_command", { workerId: TARGET, command: "ls" });
+  grantToolCallForSession("run_command", { workerId: TARGET, command: MULTI_LINE });
 });
 
 describe("kill_worker", () => {
@@ -73,10 +75,22 @@ describe("run_command", () => {
     );
 
     expect(result).toEqual({ success: true, data: { sent: "pnpm build" } });
-    expect(workerInput).toHaveBeenCalledExactlyOnceWith(TARGET, "pnpm build\n", "tool", {
+    expect(workerInput).toHaveBeenCalledExactlyOnceWith(TARGET, "pnpm build\r", "tool", {
       originWorker: CALLER,
       causeSeq: 7,
     });
+  });
+
+  it("types every line break inside a command as Enter", async () => {
+    const result = await executeTool("run_command", { workerId: TARGET, command: MULTI_LINE });
+
+    expect(result).toEqual({ success: true, data: { sent: MULTI_LINE } });
+    expect(workerInput).toHaveBeenCalledExactlyOnceWith(
+      TARGET,
+      "echo a\recho b\recho c\r",
+      "tool",
+      undefined,
+    );
   });
 
   it.each([

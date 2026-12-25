@@ -391,6 +391,8 @@ Sends input text to a worker's PTY stdin, then emits a stamped `worker_input` ev
 
 `data` is a `string` (UTF-8 encoded before the write), not an array of bytes. The callers are the terminal (`src/hooks/useTerminal.ts`, through `openTerminalInput` in `src/lib/tauri.ts`, which keeps one call in flight per worker, coalesces keystrokes typed meanwhile into the next call and splits a paste into calls of at most 65,536 UTF-16 code units) and the `run_command` AI tool (`src/lib/tools.ts`).
 
+To press Enter send `\r`, the byte a terminal sends: a Windows shell leaves a line that ends in `\n` at its prompt.
+
 **Parameters:**
 
 | Name           | Type     | Required | Description                     |
@@ -416,12 +418,12 @@ Sends input text to a worker's PTY stdin, then emits a stamped `worker_input` ev
 
 ```typescript
 // Terminal keystrokes (see openTerminalInput in src/lib/tauri.ts)
-await invoke("worker_input", { id: workerId, data: "ls\n", source: "terminal" });
+await invoke("worker_input", { id: workerId, data: "ls\r", source: "terminal" });
 
 // An AI tool call (see src/lib/tools.ts's run_command)
 await invoke("worker_input", {
   id: workerId,
-  data: "pnpm build\n",
+  data: "pnpm build\r",
   source: "tool",
   originWorker: callingWorkerId,
   causeSeq: turnSeq,
@@ -1058,7 +1060,7 @@ const turnSeq = await invoke<number>("agent_turn_started", {
 // runTurn keeps the seq in the turn's ToolProvenance; every tool call cites it as causeSeq:
 await invoke("worker_input", {
   id: workerId,
-  data: "pnpm build\n",
+  data: "pnpm build\r",
   source: "tool",
   originWorker: workerId,
   causeSeq: turnSeq,
