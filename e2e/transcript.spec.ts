@@ -90,7 +90,8 @@ test.describe("Transcript fixture", () => {
 
   // The body's fade needs a start style (`starting:opacity-0`): a closed card's content is skipped
   // (`content-visibility`), so on Chromium the body would otherwise read 1 from its first frame.
-  // The card must be scrolled into view first, because an off-screen row is skipped entirely.
+  // The card is pressed as a person would, which scrolls to it and holds it there: the chat stays at
+  // its newest message, and a row out of view is skipped, so WebKit leaves its fade where it began.
   for (const reducedMotion of ["no-preference", "reduce"] as const) {
     test(`a tool card's body ${reducedMotion === "reduce" ? "appears at once" : "fades in"} as it opens (${reducedMotion})`, async ({
       page,
@@ -104,31 +105,22 @@ test.describe("Transcript fixture", () => {
       await emitEvents(page, new EventLog().turn(AGENT_WORKER, "turn-1", 1));
 
       const card = log.getByLabel("Tool Call: Read, Complete", { exact: true });
-      await card.scrollIntoViewIfNeeded();
-      await expect(card).toBeVisible();
-      const samples = await card.evaluate(async (element) => {
-        const body = element.nextElementSibling;
-        if (!(element instanceof HTMLElement && body instanceof HTMLElement)) {
-          throw new Error("the tool card has no body");
-        }
-        const seen: number[] = [];
-        element.click();
-        for (let frame = 0; frame < 12; frame += 1) {
-          await new Promise((resolve) => requestAnimationFrame(resolve));
-          seen.push(Number(getComputedStyle(body).opacity));
+      const body = card.locator("xpath=following-sibling::*[1]");
+      const fades = await body.evaluateHandle((element) => {
+        const seen: string[] = [];
+        for (const type of ["transitionrun", "transitionend"] as const) {
+          element.addEventListener(type, (event) => {
+            if (event.target === element && event.propertyName === "opacity") seen.push(type);
+          });
         }
         return seen;
       });
 
-      if (reducedMotion === "reduce") {
-        expect(samples[0]).toBe(1);
-      } else {
-        // The opened body starts from its @starting-style opacity 0; the fade then climbs through (0, 1).
-        expect(
-          samples.some((opacity) => opacity > 0 && opacity < 1),
-          `opacity per frame: ${samples}`,
-        ).toBe(true);
-      }
+      await card.click();
+      await expect(body).toBeInViewport();
+      await expect(body).toHaveCSS("opacity", "1");
+      const expected = reducedMotion === "reduce" ? [] : ["transitionrun", "transitionend"];
+      await expect.poll(() => fades.jsonValue()).toEqual(expected);
     });
   }
 });
