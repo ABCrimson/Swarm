@@ -34,7 +34,18 @@ export function Composer({
   onDraftEmptyChange,
 }: ComposerProps): React.ReactElement {
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+    // WebKit on macOS before the fix for bug 311717 fires compositionend before
+    // the keydown of the Enter that confirms an input-method conversion, so
+    // isComposing is already false there; keyCode 229 still marks a key the
+    // input method handled. Drop the check when the WebKit floor passes that fix.
+    if (
+      e.key !== "Enter" ||
+      e.shiftKey ||
+      e.nativeEvent.isComposing ||
+      e.nativeEvent.keyCode === 229
+    ) {
+      return;
+    }
     e.preventDefault();
     // requestSubmit() without a submitter ignores a disabled Send button, so the caller's rule is checked here.
     if (canSend) e.currentTarget.form?.requestSubmit();
