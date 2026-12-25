@@ -10,6 +10,7 @@ import { errorMessage } from "#lib/is-error";
 import { matchesBinding } from "#lib/keybindings";
 import { createSnapshot } from "#lib/snapshots";
 import { hasCapability, killWorker } from "#lib/tauri";
+import { nextWorkerName } from "#lib/worker-name";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
 import { type FrecencyEntry, frecencyAtom } from "#store/frecency";
 import { useSessionStore } from "#store/sessions";
@@ -44,14 +45,6 @@ function toRecord(entry: FrecencyEntry): { frequency: number; lastUsed: number }
     frequency: entry.uses,
     lastUsed: Temporal.Instant.from(entry.lastUsed).epochMilliseconds,
   };
-}
-
-/** The first `Worker N` no current worker is named — never reuses a live worker's name after a kill. */
-function nextWorkerName(names: Iterable<string | undefined>): string {
-  const taken = new Set(names);
-  let n = 1;
-  while (taken.has(`Worker ${n}`)) n++;
-  return `Worker ${n}`;
 }
 
 /**

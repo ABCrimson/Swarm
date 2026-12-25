@@ -18,6 +18,8 @@ import {
   validateRepoRoot,
   writeConfig,
 } from "#lib/tauri";
+import { nextWorkerName } from "#lib/worker-name";
+import { useWorkerStore } from "#store/workers";
 
 /** Where a new worker's chat runs: the webview's own Claude client, or an attached agent CLI. */
 type SpawnProvider = "webview_anthropic" | "claude_code" | "codex";
@@ -109,6 +111,15 @@ function openReads(): {
 } {
   const probes = { claude_code: probeReason("claude_code"), codex: probeReason("codex") };
   return { probes, savedRoot: readSavedRoot() };
+}
+
+/**
+ * Ref callback that makes `showModal()` focus this field. React's `autoFocus`
+ * calls `focus()` while the dialog is still closed and leaves no attribute, so
+ * the dialog would then focus its first control, the header's close button.
+ */
+function focusOnOpen(input: HTMLInputElement | null): void {
+  input?.setAttribute("autofocus", "");
 }
 
 /** The working-directory path, with the full path as its tooltip. */
@@ -297,6 +308,8 @@ const FOOTER_CLASS = "flex shrink-0 justify-end gap-2 border-t border-border px-
  * return; Escape and backdrop clicks close it via `closedby="any"`, and
  * a press-and-release backdrop test where the engine lacks `closedby`).
  *
+ * - Name: starts as the first free `Worker N`, selected so typing replaces
+ *   it; a blank field spawns under that default.
  * - Provider: Webview Anthropic, Claude Code or Codex. Webview Anthropic
  *   is the default where the build has the `localAiChat` capability;
  *   elsewhere (the swarmd web page) it is disabled with the reason shown
@@ -329,6 +342,15 @@ export function SpawnWorkerDialog({
   // The webview's own Claude client exists only in the desktop app, so a
   // build without `localAiChat` (the swarmd web page) starts on an agent CLI.
   const webviewReason = hasCapability("localAiChat") ? null : DESKTOP_ONLY_REASON;
+  const [defaultName] = useState(() =>
+    nextWorkerName(
+      useWorkerStore
+        .getState()
+        .workers.values()
+        .map((worker) => worker.name),
+    ),
+  );
+  const [name, setName] = useState(defaultName);
   const [provider, setProvider] = useState<SpawnProvider>(
     webviewReason === null ? "webview_anthropic" : "claude_code",
   );
@@ -372,7 +394,10 @@ export function SpawnWorkerDialog({
     const reason = isAgentProvider(provider) ? await reads.probes[provider] : webviewReason;
     if (reason != null) return `${PROVIDER_LABELS[provider]} Unavailable: ${reason}`;
     const projectRoot = pickedRoot !== undefined ? pickedRoot : (await reads.savedRoot).root;
-    const options = { name: "Worker", ...(projectRoot ? { repoRoot: projectRoot } : {}) };
+    const options = {
+      name: name.trim() || defaultName,
+      ...(projectRoot ? { repoRoot: projectRoot } : {}),
+    };
     try {
       const id = isAgentProvider(provider)
         ? await agentSpawn(options, provider, modelAliases[provider].trim() || undefined, trustTier)
@@ -509,8 +534,24 @@ export function SpawnWorkerDialog({
         </div>
 
         <div className={BODY_CLASS}>
+          <div className={FIELD_GROUP_CLASS}>
+            <label htmlFor={`${titleId}-name`} className={FIELD_LABEL_CLASS}>
+              Name
+            </label>
+            <input
+              ref={focusOnOpen}
+              id={`${titleId}-name`}
+              className="swarm-input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onFocus={(e) => e.currentTarget.select()}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </div>
+
           <fieldset className={FIELDSET_CLASS}>
-            <legend className={FIELD_LABEL_CLASS}>Provider</legend>
+            <legend className={`${FIELD_LABEL_CLASS} mb-2`}>Provider</legend>
             <div className={SEGMENTED_GROUP_CLASS}>
               {ALL_PROVIDERS.map((p) => {
                 const reason = providerReason(p);
@@ -568,7 +609,7 @@ export function SpawnWorkerDialog({
               </div>
 
               <fieldset className={FIELDSET_CLASS}>
-                <legend className={FIELD_LABEL_CLASS}>Trust Tier</legend>
+                <legend className={`${FIELD_LABEL_CLASS} mb-2`}>Trust Tier</legend>
                 <div className="flex flex-col gap-1.5">
                   {TrustTierSchema.options.map((tier) => {
                     const info = TRUST_TIER_INFO[agent][tier];

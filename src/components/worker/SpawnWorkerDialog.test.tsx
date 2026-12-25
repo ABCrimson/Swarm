@@ -39,6 +39,7 @@ import {
   spawnWorker,
   validateRepoRoot,
 } from "#lib/tauri";
+import { useWorkerStore } from "#store/workers";
 
 const AVAILABLE: ProbeReport = { available: true, version: "1.0.0", detail: null };
 
@@ -61,6 +62,7 @@ async function waitForSavedRoot(): Promise<void> {
 describe("SpawnWorkerDialog", () => {
   beforeEach(() => {
     web.on = false;
+    useWorkerStore.setState(useWorkerStore.getInitialState(), true);
     getPersistedRepoRootMock.mockReset().mockResolvedValue(null);
     vi.mocked(agentProbe).mockReset().mockResolvedValue(AVAILABLE);
     vi.mocked(agentSpawn).mockReset().mockResolvedValue("11111111-2222-3333-8444-555555555555");
@@ -220,9 +222,65 @@ describe("SpawnWorkerDialog", () => {
     await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
 
     await waitFor(() => expect(spawnWorker).toHaveBeenCalledTimes(1));
-    expect(spawnWorker).toHaveBeenCalledWith({ name: "Worker" });
+    expect(spawnWorker).toHaveBeenCalledWith({ name: "Worker 1" });
     expect(agentSpawn).not.toHaveBeenCalled();
     expect(onSpawned).toHaveBeenCalledWith("22222222-3333-4444-8555-666666666666");
+  });
+
+  it("spawns under the typed name, trimmed, for a webview worker and for an agent", async () => {
+    const user = userEvent.setup();
+    const { unmount } = await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
+    await user.clear(screen.getByLabelText("Name"));
+    await user.type(screen.getByLabelText("Name"), "  Lint Fixer ");
+    await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
+    await waitFor(() => expect(spawnWorker).toHaveBeenCalledWith({ name: "Lint Fixer" }));
+    unmount();
+
+    await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
+    await user.click(screen.getByRole("radio", { name: "Claude Code" }));
+    await user.clear(screen.getByLabelText("Name"));
+    await user.type(screen.getByLabelText("Name"), " API Refactor");
+    await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
+    await waitFor(() =>
+      expect(agentSpawn).toHaveBeenCalledWith(
+        { name: "API Refactor" },
+        "claude_code",
+        "sonnet",
+        "standard",
+      ),
+    );
+  });
+
+  it("suggests the first free Worker N and falls back to it when the name is blank", async () => {
+    useWorkerStore.getState().addWorker({
+      id: "w-1",
+      name: "Worker 1",
+      state: "running",
+      startedAt: new Date(0).toISOString(),
+    });
+    const user = userEvent.setup();
+    await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
+    const name = screen.getByLabelText("Name");
+    expect(name).toHaveValue("Worker 2");
+
+    await user.clear(name);
+    await user.type(name, "   ");
+    await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
+
+    await waitFor(() => expect(spawnWorker).toHaveBeenCalledWith({ name: "Worker 2" }));
+  });
+
+  it("keeps the typed name after a failed spawn", async () => {
+    vi.mocked(spawnWorker).mockRejectedValue(new Error("boom"));
+    const user = userEvent.setup();
+    await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
+    await user.clear(screen.getByLabelText("Name"));
+    await user.type(screen.getByLabelText("Name"), "Lint Fixer");
+
+    await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
+
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText("Name")).toHaveValue("Lint Fixer");
   });
 
   it("submits via agentSpawn with the provider/model/trust-tier shape when Claude Code is selected", async () => {
@@ -241,7 +299,7 @@ describe("SpawnWorkerDialog", () => {
 
     await waitFor(() => expect(agentSpawn).toHaveBeenCalledTimes(1));
     expect(agentSpawn).toHaveBeenCalledWith(
-      { name: "Worker" },
+      { name: "Worker 1" },
       "claude_code",
       "opus",
       "write_enabled",
@@ -263,7 +321,12 @@ describe("SpawnWorkerDialog", () => {
     await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
 
     await waitFor(() => expect(agentSpawn).toHaveBeenCalledTimes(1));
-    expect(agentSpawn).toHaveBeenCalledWith({ name: "Worker" }, "codex", "gpt-5-codex", "standard");
+    expect(agentSpawn).toHaveBeenCalledWith(
+      { name: "Worker 1" },
+      "codex",
+      "gpt-5-codex",
+      "standard",
+    );
     expect(spawnWorker).not.toHaveBeenCalled();
   });
 
@@ -279,7 +342,7 @@ describe("SpawnWorkerDialog", () => {
 
     await waitFor(() =>
       expect(agentSpawn).toHaveBeenCalledWith(
-        { name: "Worker" },
+        { name: "Worker 1" },
         "codex",
         undefined,
         "write_enabled",
@@ -427,7 +490,7 @@ describe("SpawnWorkerDialog", () => {
     await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
 
     await waitFor(() => expect(spawnWorker).toHaveBeenCalledTimes(1));
-    expect(spawnWorker).toHaveBeenCalledWith({ name: "Worker", repoRoot: "/repo/root" });
+    expect(spawnWorker).toHaveBeenCalledWith({ name: "Worker 1", repoRoot: "/repo/root" });
   });
 
   it("shows a spawn failure inline rather than guessing a cause, and does not close the dialog", async () => {
