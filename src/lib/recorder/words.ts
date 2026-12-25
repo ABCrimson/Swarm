@@ -160,7 +160,8 @@ export function tell(recording: Recording, moment: Moment): Line {
     case "killed":
       return line(`Killed${byWhom(recording, moment.by, moment.worker)}`);
     case "exited":
-      return line("Stopped By Itself");
+      // Of an agent's worker only the shell is known to have stopped.
+      return line(lane?.kind === "agent" ? "Its Shell Exited" : "Stopped By Itself");
     case "state":
       return line("Changed State To", titled(moment.state));
     case "input":

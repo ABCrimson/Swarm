@@ -141,6 +141,10 @@ export function markOf(
       return plain("state", titled(moment.state));
     case "other":
       return plain("other", titled(moment.type));
+    case "exited": {
+      const lane = moment.worker === null ? undefined : recording.lanes.get(moment.worker);
+      return plain("exited", lane?.kind === "agent" ? "Shell Exited" : LABELS.exited);
+    }
     case "called":
       return plain("other", "Tool Call");
     case "result":

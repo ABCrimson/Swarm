@@ -254,6 +254,32 @@ describe("turns", () => {
   });
 });
 
+describe("a shell that exits under a running agent", () => {
+  const exit = { type: "worker_state", payload: { workerId: A, state: "error" } };
+
+  it.each(["claude_code", "codex"])("leaves the turn to its own settlement: %s", (provider) => {
+    const { turns, lanes, spend, moments } = foldLog(
+      log(session(provider), call("c", "Bash"), exit, result("c"), settled({ costUsd: 3 })),
+    );
+    expect(turns.get("t")).toMatchObject({ outcome: "finished", dollars: 3 });
+    expect(spend.at(-1)?.dollars).toBe(3);
+    expect(lanes.get(A)?.ends).toEqual([]);
+    expect(moments.map(({ kind }) => kind)).toEqual(["exited", "finished"]);
+  });
+
+  it("is the end of a worker without an agent, and of one whose agent has exited", () => {
+    const gone = { type: "agent_session_exited", payload: { workerId: A } };
+    expect(foldLog(log(exit)).lanes.get(A)?.ends).toMatchObject([{ how: "exited", seq: 1 }]);
+    const { lanes } = foldLog(log(session("codex"), gone, exit));
+    expect(lanes.get(A)?.ends).toMatchObject([{ how: "exited", seq: 3 }]);
+  });
+
+  it("is no sign that the agent is alive", () => {
+    const { lanes } = foldLog(log(session("codex"), call("c", "Bash"), exit));
+    expect(lanes.get(A)?.heard).toEqual([1, 2]);
+  });
+});
+
 describe("a turn that falls silent", () => {
   const events = log(call("c", "Bash"));
 

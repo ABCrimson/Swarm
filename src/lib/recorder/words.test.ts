@@ -94,6 +94,18 @@ describe("tell, for events the night does not have", () => {
     expect(lines(["worker_killed", {}])).toEqual(["Killed"]);
   });
 
+  it("says which part of a worker exited: an agent outlives its shell", () => {
+    const exit = ["worker_state", { state: "error" }] as const;
+    expect(lines(exit)).toEqual(["Stopped By Itself"]);
+    const started = { provider: "codex", sessionKey: "s", capabilities: {} };
+    const agent = log(["agent_session_started", started], exit);
+    const [moment] = agent.moments;
+    if (moment === undefined) throw new Error("no exit");
+    expect(spoken(tell(agent, moment))).toBe("Its Shell Exited");
+    const present = { now: agent.to, waiting: new Set<number>() };
+    expect(markOf(agent, moment, present).label).toBe("Shell Exited");
+  });
+
   it("keeps a failure that names no reason whole", () => {
     expect(
       lines(

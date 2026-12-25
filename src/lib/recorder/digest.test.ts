@@ -79,6 +79,62 @@ describe("needs", () => {
   });
   const kinds = (...rows: DomainEvent[]) => needs(foldLog(rows)).others.map(({ kind }) => kind);
 
+  it("still names a request of an agent whose shell has exited", () => {
+    const start = (provider: string) =>
+      row(1, "agent_session_started", { provider, sessionKey: "s", capabilities: {} });
+    const ask = (seq: number) =>
+      row(seq, "agent_permission_request", {
+        turnId: "t",
+        requestId: "r",
+        tool: "Bash",
+        input: {},
+      });
+    const exit = (seq: number) => row(seq, "worker_state", { state: "error" });
+    for (const provider of ["claude_code", "codex"]) {
+      for (const rows of [
+        [ask(2), exit(3)],
+        [exit(2), ask(3)],
+      ]) {
+        const { waiting, others } = needs(foldLog([start(provider), ...rows]));
+        expect(waiting).toHaveLength(1);
+        expect(others).toEqual([]);
+      }
+    }
+  });
+
+  it("puts what happened since the person left before what is older, whatever its kind", () => {
+    const HOUR = 3_600_000;
+    const by = (workerId: string, seq: number, hours: number, type: string, more: object) => ({
+      ...row(seq, type, { workerId, ...more }),
+      ts: hours * HOUR,
+    });
+    // Two nights, each with an "Invoice PDF" that could not ship; the second also has a crash.
+    const log = [
+      by("a", 1, 1, "worker_spawned", { name: "Invoice PDF" }),
+      by("a", 2, 1, "ship_settled", { shipId: "a", status: "error" }),
+      by("b", 3, 25, "worker_spawned", { name: "Invoice PDF" }),
+      by("b", 4, 25, "ship_settled", { shipId: "b", status: "error" }),
+      by("c", 5, 25.5, "worker_state", { state: "error" }),
+    ];
+    const list = (since?: number) =>
+      needs(foldLog(log), since === undefined ? {} : { since }).others.map((need) => [
+        need.moment.seq,
+        need.older,
+      ]);
+    // Without a time that the person left, the newest night is what is new.
+    expect(list()).toEqual([
+      [4, false],
+      [5, false],
+      [2, true],
+    ]);
+    expect(list(0)).toEqual([
+      [4, false],
+      [2, false],
+      [5, false],
+    ]);
+    expect(list(26 * HOUR).map(([, older]) => older)).toEqual([true, true, true]);
+  });
+
   it("lets go of a failure once a later attempt made it good", () => {
     const failedShip = row(1, "ship_settled", { shipId: "a", status: "error" });
     expect(kinds(failedShip)).toEqual(["shipFailed"]);

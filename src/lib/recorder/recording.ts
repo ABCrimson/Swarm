@@ -11,6 +11,8 @@
 // - No event records the answer to a permission request. The result of the
 //   tool call it held up is the first sign of one.
 // - A crash records nothing. Its turns stay open and fall silent.
+// - A worker's shell can exit while its agent runs on: `worker_state` ends the
+//   shell, `agent_session_exited` the agent.
 // - Seqs are shared with events that are never persisted, so a hole in the
 //   seqs is not missing history. Only the feed can tell what was not read
 //   (`Recording.tears`).
@@ -203,7 +205,7 @@ export type Moment = MomentDetail & {
   readonly by: string | null;
 };
 
-/** How and when a worker stopped. One that exited stays registered and can still be killed. */
+/** How and when a worker stopped: killed, or its shell exited with no agent running. One that exited stays registered and can still be killed. */
 export interface LaneEnd {
   readonly how: "killed" | "exited";
   readonly seq: number;
@@ -444,6 +446,8 @@ class LaneDraft {
   thread: string | null = null;
   dollars = 0;
   /** Tokens of its threads before {@link thread}. */
+  /** Whether an agent session runs: it is a process of its own, which its worker's shell can go before. */
+  agent = false;
   settledTokens = 0;
   threadTokens = 0;
   readonly turns: TurnDraft[] = [];
@@ -500,6 +504,7 @@ const DONE_TO_IT = new Set([
   "session_worker_removed",
   "worktree_created",
   "worktree_removed",
+  "worker_state",
   "ship_progress",
   "ship_settled",
   "commit_created",
@@ -700,6 +705,7 @@ class Folding {
       turn = new TurnDraft(lane, id, "open", seq, at);
       this.#turns.set(id, turn);
       this.#open.add(turn);
+    lane.agent = true;
       lane.turns.push(turn);
     }
     turn.touch(seq, at);
@@ -763,9 +769,12 @@ class Folding {
         const state = text(p.state);
         if (state === null) return false;
         if (state !== "error") return mark({ kind: "state", state });
-        // The only state a shell that ends on its own is given, a clean `exit` included.
-        lane.ends.push({ how: "exited", seq, at, by: event.originWorker ?? null });
-        this.#close(lane, seq, at);
+        // The state of a shell that ended on its own, a clean `exit` included. An
+        // agent session outlives it, and can go on asking and settling.
+        if (!lane.agent) {
+          lane.ends.push({ how: "exited", seq, at, by: event.originWorker ?? null });
+          this.#close(lane, seq, at);
+        }
         return mark({ kind: "exited" });
       }
       case "worker_input":
@@ -787,6 +796,7 @@ class Folding {
         lane.root ??= text(p.cwd);
         const { nativeCost } = fields(p.capabilities);
         lane.priced = typeof nativeCost === "boolean" ? nativeCost : null;
+        lane.agent = true;
         const thread = text(p.sessionKey);
         if (thread !== lane.thread) {
           lane.settledTokens += lane.threadTokens;
@@ -801,6 +811,7 @@ class Folding {
       case "agent_turn_started": {
         const turn = new TurnDraft(lane, chatTurnId(seq), "unrecorded", seq, at);
         this.#turns.set(turn.data.id, turn);
+        lane.agent = false;
         lane.turns.push(turn);
         lane.chats = true;
         lane.model ??= text(p.model);
