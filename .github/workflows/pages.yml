@@ -50,6 +50,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # Node goes first: pnpm/action-setup bootstraps pnpm with `npm ci`, and
+      # the container has no npm but the one in this Node.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
       # No caches anywhere in this job: its output is deployed, so it must
       # not restore anything another workflow could have written. That rules
       # out pnpm/setup (the one-step setup ci.yml uses): v3 restores its
@@ -57,11 +64,6 @@ jobs:
       # `cache` input says. pnpm/action-setup restores nothing; release.yml's
       # signing job uses the same pair for the same reason.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: package.json
-          package-manager-cache: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
