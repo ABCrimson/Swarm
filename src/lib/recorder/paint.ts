@@ -5,7 +5,10 @@
 
 import { clock, clockSeconds, DAY_MS, day, nextStep, onStep } from "#lib/recorder/clock";
 import {
+  type Edge,
   FOOT,
+  PAD_LEFT,
+  PAD_RIGHT,
   type Present,
   type Row,
   type Spot,
@@ -112,6 +115,8 @@ export interface StripView {
   readonly ruler: number;
   readonly rows: readonly Row[];
   readonly spots: readonly Spot[];
+  /** The times beside the folds. */
+  readonly edges: readonly Edge[];
   /** Whether history before the strip's start exists and is not loaded. */
   readonly torn: boolean;
   readonly ink: Ink;
@@ -158,8 +163,8 @@ class Pen {
     this.bottom = view.height - FOOT;
     this.from = scale.at(offset - 40);
     this.to = scale.at(offset + width + 40);
-    this.start = Math.max(-20, this.x(scale.tape.from) - 12);
-    this.end = Math.min(width + 20, this.x(scale.tape.to) + 12);
+    this.start = Math.max(-20, this.x(scale.tape.from) - PAD_LEFT);
+    this.end = Math.min(width + 20, this.x(scale.tape.to) + PAD_RIGHT);
     // With thin lanes a deep dip would throw a bar into its neighbour's lane.
     const depth = (rows[0]?.h ?? 40) < 16 ? 0.024 : 0.07;
     this.pleats = scale.segments.flatMap(({ fold, crease, ...segment }): Pleat[] => {
@@ -529,7 +534,7 @@ class Room {
   }
 }
 
-/** Where a mark's words were written, by the mark's {@link keyOf}. */
+/** Where words were written on the lanes: a mark's by its {@link keyOf}, a tool call's by its seq. */
 export type Written = ReadonlyMap<string, Words>;
 
 interface Words {
@@ -551,8 +556,9 @@ export function paintStrip(ctx: Context, view: StripView): Written {
   for (const [i, row] of rows.entries()) {
     if (row.h < 9) continue;
     // Lit for as long as the worker is known to have been there.
-    const a = Math.max(pen.start, pen.x(row.lane.first) - 12);
-    const b = Math.min(pen.end, pen.x(row.lane.ends.at(-1)?.at ?? view.present.now) + 12);
+    const ended = row.lane.ends.at(-1);
+    const a = Math.max(pen.start, pen.x(row.lane.first) - PAD_LEFT);
+    const b = ended === undefined ? pen.end : Math.min(pen.end, pen.x(ended.at) + PAD_LEFT);
     if (b > a) {
       ctx.fillStyle = ink.stripLit;
       pen.band(a, b, row.y + 1, row.y + row.h);
@@ -673,6 +679,7 @@ function paintWords(pen: Pen): Written {
       const w = shown.length * advance;
       if (!room.free(x, x + w)) continue;
       room.take(x, x + w);
+      written.set(`call:${call.seq}`, { lane: row.lane.id, left: x, width: w });
       ctx.fillText(shown, x, y);
     }
   }
@@ -680,35 +687,23 @@ function paintWords(pen: Pen): Written {
 }
 
 function paintRuler(pen: Pen): void {
-  const { ctx, pleats, top } = pen;
-  const { ink, scale, width, sans } = pen.view;
+  const { ctx, top } = pen;
+  const { ink, scale, width, sans, edges, present } = pen.view;
   const { major, minor } = ticksFor(scale.ppm);
-  const lines = [new Room(width), new Room(width)] as const;
-  const bases = [top - 9, top - 20] as const;
+  const line = new Room(width);
+  const now = pen.x(present.now);
   ctx.textBaseline = "alphabetic";
-  // The times at both edges of a fold are never dropped: one that would meet
-  // its neighbour stands a line higher.
+  /** Words on a ground of their own: the stem of "You Left" and the playhead's line pass behind the canvas. */
+  const plate = (words: string, left: number, w: number, y: number, tone = ink.textStrong) => {
+    ctx.fillStyle = ink.void;
+    ctx.fillRect(left - 2, y - 10, w + 4, 13);
+    ctx.fillStyle = tone;
+    ctx.fillText(words, left, y);
+  };
   ctx.font = `600 11px ${sans}`;
-  ctx.fillStyle = ink.textStrong;
-  const wide = pleats.filter(({ x0, x1 }) => x1 - x0 >= 20);
-  for (const [i, { from, to, x0, x1 }] of wide.entries()) {
-    for (const [at, right] of [
-      [from, false],
-      [to, true],
-    ] as const) {
-      const words = clock(at);
-      const w = ctx.measureText(words).width;
-      // Beside the fold. Between two that are close both times reach a little
-      // over their own fold, where nothing else is written.
-      const beyond = right ? wide[i + 1]?.x0 : wide[i - 1]?.x1;
-      const between = beyond === undefined ? width : Math.abs(beyond - (right ? x1 : x0));
-      const over = Math.min(16, (x1 - x0) / 2, Math.max(0, w + 4 - between / 2));
-      const left = right ? x1 + 1 - over : x0 - w - 1 + over;
-      if (left < 0 || left + w > width) continue;
-      const line = lines[0].free(left, left + w, 4) ? 0 : 1;
-      lines[line].take(left, left + w);
-      ctx.fillText(words, left, bases[line]);
-    }
+  for (const { words, left, width: w, lifted } of edges) {
+    if (!lifted) line.take(left, left + w);
+    plate(words, left, w, top - (lifted ? 23 : 9));
   }
   for (const { fold, crease, from: start, to: end } of scale.segments) {
     if (fold !== null && crease > 0.02) continue;
@@ -728,10 +723,11 @@ function paintRuler(pen: Pen): void {
       const words = midnight || major >= DAY_MS / 2 ? day(at) : time;
       ctx.font = `${midnight ? 600 : 500} 11px ${sans}`;
       const w = ctx.measureText(words).width;
-      if (!lines[0].free(x - w / 2, x + w / 2, 8)) continue;
-      lines[0].take(x - w / 2, x + w / 2);
-      ctx.fillStyle = midnight ? ink.textStrong : ink.textSoft;
-      ctx.fillText(words, x - w / 2, bases[0]);
+      // The playhead rests at the present: the last label makes way for its line.
+      const left = x + w / 2 > now - 4 && x - w / 2 < now + 4 ? now - 6 - w : x - w / 2;
+      if (!line.free(left, left + w, 8)) continue;
+      line.take(left, left + w);
+      plate(words, left, w, top - 9, midnight ? ink.textStrong : ink.textSoft);
     }
   }
 }
@@ -827,13 +823,13 @@ function nameFor(
   written: Written,
 ): { readonly words: string; readonly left: number; readonly y: number } {
   const { ctx } = pen;
-  const { ink, width, sans, recording, present } = pen.view;
+  const { ink, sans, recording, present } = pen.view;
   const words = markOf(recording, moment, present).label;
   ctx.font = `600 11px ${sans}`;
   ctx.textBaseline = "alphabetic";
   const w = ctx.measureText(words).width;
   const y = row.cy - row.radius - 5;
-  const left = x + 8 + w > width - 2 ? x - 8 - w : x + 8;
+  const left = x + 8 + w > Math.min(pen.view.width, pen.end) - 2 ? x - 8 - w : x + 8;
   ctx.fillStyle = ink.strip;
   for (const old of written.values()) {
     const own = old.left <= x + 12 && old.left + old.width >= x - 12;

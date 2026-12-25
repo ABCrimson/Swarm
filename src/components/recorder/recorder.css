@@ -419,11 +419,16 @@
 
   .rec-line {
     position: absolute;
-    inset: 20px auto 3px -1px;
+    inset: var(--ruler) auto 3px -1px;
     width: 2px;
     background: var(--color-fg-bright);
     pointer-events: none;
     will-change: transform;
+
+    &[data-ruler] {
+      inset: 20px auto auto -1px;
+      height: calc(var(--ruler) - 20px);
+    }
   }
 
   .rec-grip,
@@ -456,6 +461,8 @@
   }
 
   .rec-tab {
+    /* The playhead's line passes behind it. */
+    z-index: 1;
     border-radius: 5px;
     background: var(--color-surface-3);
     background-clip: padding-box;
@@ -474,7 +481,7 @@
       color: var(--color-fg);
     }
 
-    /* The grip is over it and says what it said. It stays a Tab stop. */
+    /* The playhead is in its fold, and the grip says what it said. It stays a Tab stop. */
     &[data-covered]:not(:focus-visible) {
       opacity: 0;
     }
@@ -485,23 +492,22 @@
   }
 
   .rec-left {
-    padding: 0 7px;
-    border-left: 1.5px solid var(--color-fg-muted);
+    padding: 0 8.5px;
     color: var(--color-fg-muted);
     cursor: pointer;
-
-    &::after {
-      content: "";
-      position: absolute;
-      inset: 0 auto auto -1.5px;
-      height: var(--ruler);
-      border-left: 1.5px solid var(--color-fg-muted);
-      pointer-events: none;
-    }
 
     &:hover {
       color: var(--color-fg-bright);
     }
+  }
+
+  .rec-stem {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 1.5px;
+    height: var(--ruler);
+    background: var(--color-fg-muted);
+    pointer-events: none;
   }
 
   .rec-cluster {

@@ -9,7 +9,14 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import { asOf, type LiveWorkers, type SwarmAt } from "#lib/recorder/as-of";
 import { DAY_MS, elapsed } from "#lib/recorder/clock";
 import { type Needs, needs } from "#lib/recorder/digest";
-import { lanesIn, type MarksByLane, marksByLane, type Present } from "#lib/recorder/layout";
+import {
+  lanesIn,
+  type MarksByLane,
+  marksByLane,
+  PAD_LEFT,
+  PAD_RIGHT,
+  type Present,
+} from "#lib/recorder/layout";
 import { keyOf } from "#lib/recorder/marks";
 import type { Lit } from "#lib/recorder/paint";
 import { type Moment, type Recording, search } from "#lib/recorder/recording";
@@ -17,9 +24,6 @@ import { fitScale, foldsOf, Scale, type Tape } from "#lib/recorder/scale";
 import { type Thread, thread } from "#lib/recorder/thread";
 import { spoken, stamp, stateLine, tell, workerName } from "#lib/recorder/words";
 
-/** Bare room past each end of the strip when all of it is in view: the grip hangs over the right one. */
-const PAD_LEFT = 14;
-const PAD_RIGHT = 40;
 /** Playing covers this much recorded time a second, and a fold in this long. */
 const PLAY_MS_PER_S = 5 * 60_000;
 const FOLD_PLAY_S = 0.6;

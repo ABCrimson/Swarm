@@ -2,7 +2,7 @@
 // the folds and the grip among them. Pure, so what is drawn, what a pointer
 // hits and what a test asks are one answer.
 
-import { DAY_MS } from "#lib/recorder/clock";
+import { clock, DAY_MS } from "#lib/recorder/clock";
 import { type Mark, markOf } from "#lib/recorder/marks";
 import {
   type Lane,
@@ -15,9 +15,19 @@ import {
 } from "#lib/recorder/recording";
 import type { Fold, Scale, Segment } from "#lib/recorder/scale";
 
-/** The ruler: a row of tabs, then the times. Tabs that would collide stand on two rows. */
+/**
+ * The ruler: a row for the grip and the flag, a row of tabs while a fold is in
+ * view, then the times. Tabs that would collide stand on two rows, and edge
+ * times on two lines of a higher row. All of it follows from the view and none
+ * of it from the playhead, so a drag never moves the strip.
+ */
+export const GRIP_ROW = 24;
 export const TAB_ROW = 24;
 const TIME_ROW = 28;
+const TIME_ROW_LIFTED = 40;
+/** The strip's surface past its first and its last instant; the grip hangs over the right one. */
+export const PAD_LEFT = 14;
+export const PAD_RIGHT = 40;
 /** The strip's margin above its first lane, where the scale is notched in, and below its last. */
 const LIP = 8;
 export const FOOT = 9;
@@ -25,6 +35,8 @@ export const FOOT = 9;
 export const CROWD_BELOW = 14;
 const LANE_MAX = 60;
 const LANE_SLIM = 58;
+/** Lanes of a fixed height that would make a page of more boxes than this are a crowd too. */
+const SLIM_BOXES = 3;
 /** Room for a cluster's words under its lanes. */
 const CROWD_FOOT = 40;
 /** Quiet this long separates one night's work from the next. */
@@ -107,25 +119,26 @@ export interface Stage {
   readonly crowded: boolean;
 }
 
-/** Sets the lanes into `height` pixels; `slim` gives each a fixed height and lets the page scroll. */
+/**
+ * Sets the lanes into `height` pixels. `slim` gives each a fixed height and lets
+ * the page scroll; `height` is then the box the page scrolls in.
+ */
 export function stageOf(
   recording: Recording,
   ids: readonly string[],
-  { height, stacked, slim }: { height: number; stacked: boolean; slim: boolean },
+  { height, ruler, slim }: { height: number; ruler: number; slim: boolean },
 ): Stage {
-  const ruler = TIME_ROW + TAB_ROW * (stacked ? 2 : 1);
   const lanes = ids.flatMap((id) => recording.lanes.get(id) ?? []);
-  const room = height - ruler - LIP - FOOT;
+  const room = (slim ? height / 2 : height) - ruler - LIP - FOOT;
   const even = room / Math.max(1, lanes.length);
-  const crowded = !slim && even < CROWD_BELOW;
-  const h = slim
-    ? LANE_SLIM
-    : Math.min(LANE_MAX, crowded ? (room - CROWD_FOOT) / lanes.length : even);
+  const crowded = slim ? lanes.length * LANE_SLIM > height * SLIM_BOXES : even < CROWD_BELOW;
+  const fair = crowded ? (room - CROWD_FOOT) / lanes.length : even;
+  const h = slim && !crowded ? LANE_SLIM : Math.min(LANE_MAX, fair);
   const bar = Math.max(3, Math.min(17, h * 0.38));
   const roomy = !slim && h >= 31;
   const rows = lanes.map((lane, i): Row => {
     const y = ruler + LIP + i * h;
-    const low = slim || roomy;
+    const low = roomy || (slim && !crowded);
     return {
       lane,
       y,
@@ -243,7 +256,7 @@ export function hitAt(
   return row === undefined ? null : { on: "lane", row };
 }
 
-// ── The ruler's first row ───────────────────────────
+// ── The ruler ───────────────────────────────────────
 
 const GAP = 4;
 
@@ -286,34 +299,101 @@ export function placeTabs(
   return taken.flat().sort((a, b) => a.fold.from - b.fold.from);
 }
 
+/** Where the grip stands for a playhead at `x`: over its line, or at the end the line is past. */
+export function placeGrip(x: number, w: number, width: number): number {
+  return Math.max(0, Math.min(width - w, x - w / 2));
+}
+
+/** The clock time at one side of a fold. */
+export interface Edge {
+  readonly words: string;
+  readonly left: number;
+  readonly width: number;
+  /** Whether it stands a line higher, because its neighbour has the lower one. */
+  readonly lifted: boolean;
+}
+
+/** The digits' widths in the ruler's bold type, 0 to 9; they are not all alike, and only so do two times that fit share a line. */
+const DIGITS = [7.7, 3.9, 6.4, 6.6, 7.1, 6.8, 7, 5.9, 6.9, 7];
+const COLON = 2.7;
+/** From a fold to its times: a playhead that rests on the edge stands between the two. */
+const EDGE_GAP = 6;
+/** How far a time may reach over its own fold, where nothing else is written. */
+const EDGE_OVER = 16;
+/** A narrower fold stands in a view of days, where its times would say nothing. */
+const EDGES_FROM = 20;
+
+function timeWidth(words: string): number {
+  return Array.from(words, (sign) => DIGITS[Number(sign)] ?? COLON).reduce((a, b) => a + b, 0);
+}
+
 /**
- * Where the grip stands for a playhead at `x`. It gives way to the tabs beside
- * it as far as it can and still touch its line; a tab it cannot clear, and the
- * one whose fold it is in, are left out for that moment, never half covered.
+ * The times at both edges of the folds in view. Two that would meet between
+ * their folds each move a little over their own one, and when that is not
+ * enough the one whose own tab is above it is lifted to a second line, so that a
+ * tab and the time right under it speak of the same fold.
  */
-export function placeGrip(
-  x: number,
-  w: number,
+export function placeEdges(
+  scale: Scale,
+  offset: number,
   width: number,
   tabs: readonly Tab[],
-  inside: number | null,
-): { readonly left: number; readonly hides: ReadonlySet<number> } {
-  const others = tabs.filter(({ row, fold }) => row === 0 && fold.key !== inside);
-  const clear = (left: number) =>
-    others.every((tab) => left >= tab.left + tab.width + GAP || left + w <= tab.left - GAP);
-  const held = (left: number) => Math.max(0, Math.min(width - w, left));
-  const middle = held(x - w / 2);
-  const beside = others
-    .flatMap((tab) => [tab.left - GAP - w, tab.left + tab.width + GAP])
-    .filter((left) => left <= x - 6 && left + w >= x + 6 && left === held(left))
-    .sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle));
-  const left = [middle, ...beside].find(clear) ?? middle;
-  const covered = others.filter(
-    (tab) => left < tab.left + tab.width + GAP && left + w > tab.left - GAP,
+): Edge[] {
+  const folds = scale.segments.filter(
+    ({ fold, crease, x0, x1 }) =>
+      fold !== null && crease > 0.02 && x1 - x0 >= EDGES_FROM && x1 > offset && x0 < offset + width,
   );
-  const hides = new Set(covered.map(({ fold }) => fold.key));
-  if (inside !== null) hides.add(inside);
-  return { left, hides };
+  const edges: Edge[] = [];
+  /** A time beside its fold, `shift` pixels over it. */
+  const place = (fold: Segment, side: "from" | "to", shift = 0, lifted = false) => {
+    const words = clock(fold[side]);
+    const w = timeWidth(words);
+    const beside = side === "from" ? fold.x0 - EDGE_GAP - w + shift : fold.x1 + EDGE_GAP - shift;
+    const left = beside - offset;
+    if (left >= 0 && left + w <= width) edges.push({ words, left, width: w, lifted });
+  };
+  for (const [i, fold] of folds.entries()) {
+    const last = folds[i - 1];
+    if (last === undefined) {
+      place(fold, "from");
+      continue;
+    }
+    const need = timeWidth(clock(last.to)) + timeWidth(clock(fold.from)) + 2 * EDGE_GAP + GAP;
+    const short = Math.max(0, need - (fold.x0 - last.x1)) / 2;
+    const over = Math.min(EDGE_OVER, (last.x1 - last.x0) / 2, (fold.x1 - fold.x0) / 2) + EDGE_GAP;
+    const lift = short > over;
+    const earlier = ownTab(tabs, last) > ownTab(tabs, fold);
+    place(last, "to", Math.min(over, short), lift && earlier);
+    place(fold, "from", Math.min(over, short), lift && !earlier);
+  }
+  const end = folds.at(-1);
+  if (end !== undefined) place(end, "to");
+  return edges;
+}
+
+/** The row a fold's tab stands on: the second one is right above the times. */
+function ownTab(tabs: readonly Tab[], { fold }: Segment): number {
+  return tabs.find((tab) => tab.fold.key === fold?.key)?.row ?? -1;
+}
+
+/** What stands over the strip as it is pulled now, and how much height that takes. */
+export interface Ruler {
+  readonly tabs: readonly Tab[];
+  readonly edges: readonly Edge[];
+  readonly height: number;
+}
+
+export function rulerOf(
+  scale: Scale,
+  offset: number,
+  width: number,
+  wordsFor: (fold: Fold) => string,
+): Ruler {
+  const tabs = placeTabs(scale, offset, width, wordsFor);
+  const edges = placeEdges(scale, offset, width, tabs);
+  const rows = Math.max(0, ...tabs.map(({ row }) => row + 1));
+  const times = edges.some(({ lifted }) => lifted) ? TIME_ROW_LIFTED : TIME_ROW;
+  return { tabs, edges, height: GRIP_ROW + rows * TAB_ROW + times };
 }
 
 /**

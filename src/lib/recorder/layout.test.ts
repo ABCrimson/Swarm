@@ -1,14 +1,17 @@
 // Where lanes, spots, tabs and the grip go, and what a pointer is on.
 
 import { describe, expect, it } from "vitest";
+import { clock } from "#lib/recorder/clock";
 import {
   clustersOf,
   hitAt,
   lanesIn,
   marksByLane,
   type Present,
+  placeEdges,
   placeGrip,
   placeTabs,
+  rulerOf,
   type Spot,
   spotsOn,
   stageOf,
@@ -27,7 +30,7 @@ const folds = foldsOf(recording, recording.to);
 const tape = { from: recording.from, to: recording.to, folds, open: new Map() };
 const scale = fitScale(tape, tape.from, tape.to, 900);
 const ids = [...recording.lanes.keys()];
-const wide = { height: 409, stacked: false, slim: false };
+const wide = { height: 409, ruler: 76, slim: false };
 const stage = stageOf(recording, ids, wide);
 const marks = marksByLane(recording);
 const spots: Spot[] = stage.rows.flatMap((row) =>
@@ -59,12 +62,19 @@ describe("stageOf", () => {
     }
   });
 
-  it("is crowded when a lane has no room for a name, and never in a slim window", () => {
+  it("is crowded when a lane has no room for a name", () => {
     const many = Array.from({ length: 5 }, () => ids).flat();
     expect(stageOf(recording, many, wide).crowded).toBe(true);
-    const slim = stageOf(recording, many, { ...wide, slim: true });
-    expect(slim.crowded).toBe(false);
-    expect(slim.height).toBeGreaterThan(wide.height);
+  });
+
+  it("lets a slim window scroll through its lanes, up to a few boxes of them", () => {
+    const slim = { height: 780, ruler: 76, slim: true };
+    const some = stageOf(recording, ids, slim);
+    expect(some.crowded).toBe(false);
+    expect(some.rows.every(({ h }) => h === 58)).toBe(true);
+    const many = stageOf(recording, Array.from({ length: 5 }, () => ids).flat(), slim);
+    expect(many.crowded).toBe(true);
+    expect(many.height).toBeLessThan(slim.height);
   });
 });
 
@@ -181,22 +191,72 @@ describe("tabs and the grip", () => {
     expect(placeTabs(scale, 0, 900, () => "x".repeat(130)).length).toBeLessThanOrEqual(2);
   });
 
-  it("leaves out the tab the grip covers, never half of it", () => {
-    for (let x = 0; x <= 900; x += 3) {
-      const { left, hides } = placeGrip(x, 74, 900, tabs, null);
+  it("keeps the grip over its line and inside the window", () => {
+    expect(placeGrip(450, 74, 900)).toBe(413);
+    for (const x of [-500, 0, 899, 5000]) {
+      const left = placeGrip(x, 74, 900);
       expect(left).toBeGreaterThanOrEqual(0);
       expect(left + 74).toBeLessThanOrEqual(900);
-      for (const tab of tabs) {
-        if (tab.row === 0 && !hides.has(tab.fold.key))
-          expect(apart(tab, { left, width: 74 })).toBe(true);
+    }
+  });
+});
+
+describe("the times beside the folds", () => {
+  const words = () => "1 h 50 min";
+  const placed = (width: number) => {
+    const fitted = fitScale(tape, tape.from, tape.to, width);
+    const tabs = placeTabs(fitted, 0, width, words);
+    return { fitted, tabs, edges: placeEdges(fitted, 0, width, tabs) };
+  };
+
+  it("are all there, in order and apart", () => {
+    for (const width of [1500, 900, 480, 330]) {
+      const { edges } = placed(width);
+      expect(edges.map(({ words: time }) => time)).toEqual(
+        folds.flatMap(({ from, to }) => [clock(from), clock(to)]),
+      );
+      for (const lifted of [true, false]) {
+        const line = edges.filter((edge) => edge.lifted === lifted);
+        for (const [i, edge] of line.entries()) {
+          const next = line[i + 1];
+          if (next !== undefined) expect(edge.left + edge.width).toBeLessThan(next.left);
+        }
       }
     }
   });
 
-  it("hides the tab of the fold the playhead is in", () => {
-    const [tab] = tabs;
-    if (tab === undefined) throw new Error("the night has a fold");
-    expect(placeGrip(tab.left, 74, 900, tabs, tab.fold.key).hides).toContain(tab.fold.key);
+  it("leave a playhead that rests on the edge six pixels, where there is room for that", () => {
+    const { fitted, edges } = placed(1500);
+    const [before, after] = edges;
+    const [fold] = folds;
+    if (!(before && after && fold)) throw new Error("the night has a fold");
+    expect(fitted.x(fold.from) - (before.left + before.width)).toBeCloseTo(6);
+    expect(after.left - fitted.x(fold.to)).toBeCloseTo(6);
+  });
+
+  it("stand on one line while they have room, and make the ruler higher when they do not", () => {
+    expect(placed(1500).edges.some(({ lifted }) => lifted)).toBe(false);
+    expect(placed(330).edges.filter(({ lifted }) => lifted)).toHaveLength(1);
+    const height = (width: number) =>
+      rulerOf(fitScale(tape, tape.from, tape.to, width), 0, width, words).height;
+    expect(height(1500)).toBe(76);
+    expect(height(330)).toBe(112);
+  });
+
+  it("lifts the time of the fold whose tab is right above it", () => {
+    const { tabs, edges } = placed(330);
+    const lower = tabs.find(({ row }) => row === 1);
+    const lifted = edges.find((edge) => edge.lifted);
+    if (lower === undefined || lifted === undefined) throw new Error("nothing is stacked");
+    expect([clock(lower.fold.from), clock(lower.fold.to)]).toContain(lifted.words);
+  });
+});
+
+describe("rulerOf", () => {
+  it("has no row of tabs where no fold is in view", () => {
+    const close = fitScale(tape, nightTime("22:30:00"), nightTime("22:50:00"), 900);
+    const offset = close.x(nightTime("22:30:00"));
+    expect(rulerOf(close, offset, 900, () => "x")).toMatchObject({ tabs: [], height: 52 });
   });
 });
 

@@ -9,10 +9,12 @@ import { countWords, Deck, gripWords } from "#lib/recorder/deck";
 import {
   CROWD_BELOW,
   clustersOf,
+  GRIP_ROW,
   type Hit,
   hitAt,
   placeGrip,
-  placeTabs,
+  type Ruler,
+  rulerOf,
   type Spot,
   type Stage as StageLayout,
   spotsOn,
@@ -34,12 +36,12 @@ function foldWords({ kind, from, to }: Fold): string {
   return kind === "tear" ? "Not Loaded" : elapsed(to - from);
 }
 
-/** The folds' tabs for the strip as it is pulled now; whether they stack decides the ruler's height. */
-export function useTabs(deck: Deck): readonly Tab[] {
+/** The ruler for the strip as it is pulled now. */
+export function useRuler(deck: Deck): Ruler {
   const scale = useDeck(deck, (state) => state.scale);
   const offset = useDeck(deck, (state) => state.offset);
   const width = useDeck(deck, (state) => state.width);
-  return placeTabs(scale, offset, width, foldWords);
+  return rulerOf(scale, offset, width, foldWords);
 }
 
 /**
@@ -79,7 +81,7 @@ function pinchOf(fingers: ReadonlyMap<number, number>): Pinch | null {
 export function Stage({
   deck,
   layout,
-  tabs,
+  ruler: { tabs, edges },
   slim,
   torn,
   gripRef,
@@ -89,7 +91,7 @@ export function Stage({
 }: {
   readonly deck: Deck;
   readonly layout: StageLayout;
-  readonly tabs: readonly Tab[];
+  readonly ruler: Ruler;
   readonly slim: boolean;
   /** Whether history before the strip's start is not loaded. */
   readonly torn: boolean;
@@ -136,6 +138,7 @@ export function Stage({
           ruler,
           rows,
           spots,
+          edges,
           torn,
           ink,
           sans: '"DM Sans Variable", system-ui, sans-serif',
@@ -329,6 +332,8 @@ export function Stage({
       onPointerLeave={() => setPointed(null)}
       onKeyDown={onKeyDown}
     >
+      <LeftStem deck={deck} />
+      <HeadStem deck={deck} />
       <canvas ref={baseRef} aria-hidden="true" tabIndex={-1} />
       <canvas
         ref={overRef}
@@ -427,7 +432,7 @@ function sized(
   return ctx;
 }
 
-/** The line, its grip, the dark side, and the folds' tabs that make way for the grip. */
+/** The line, its grip, the dark side, and the folds' tabs, of which the grip speaks for the one it is in. */
 function Playhead({
   deck,
   tabs,
@@ -451,7 +456,7 @@ function Playhead({
   const x = scale.x(head.at) - offset;
   const w = Math.max(70, tabWidth(words));
   const seen = x >= -1 && x <= width + 1;
-  const grip = placeGrip(x, w, width, seen ? tabs : [], inside);
+  const left = placeGrip(x, w, width);
   return (
     <>
       <div
@@ -465,7 +470,7 @@ function Playhead({
         ref={gripRef}
         keysId={keysId}
         words={words}
-        left={seen ? grip.left : x < 0 ? 0 : width - w}
+        left={left}
         width={w}
         away={!seen}
       />
@@ -475,11 +480,11 @@ function Playhead({
           deck={deck}
           tab={tab}
           open={(scale.tape.open.get(tab.fold.key) ?? 0) > 0.5}
-          hidden={grip.hides.has(tab.fold.key)}
+          hidden={tab.fold.key === inside}
           onReload={onReload}
         />
       ))}
-      <LeftFlag deck={deck} tabs={tabs} grip={{ left: grip.left, width: seen ? w : 0 }} />
+      <LeftFlag deck={deck} grip={{ left, width: w }} />
     </>
   );
 }
@@ -539,7 +544,7 @@ function FoldTab({
   readonly hidden: boolean;
   readonly onReload: () => void;
 }): React.ReactElement {
-  const style = { transform: `translate(${left}px, ${row * TAB_ROW}px)`, width };
+  const style = { transform: `translate(${left}px, ${GRIP_ROW + row * TAB_ROW}px)`, width };
   const span = `${clock(fold.from)} To ${clock(fold.to)}`;
   if (fold.kind === "tear") {
     return (
@@ -572,27 +577,50 @@ function FoldTab({
   );
 }
 
-/** Where the person left, while its words have room between the tabs. */
+/** When the person left and where that is in the window; null while it is not in it. */
+function useLeft(deck: Deck): { readonly at: number; readonly x: number } | null {
+  const at = useDeck(deck, (state) => state.left);
+  const x = useDeck(deck, ({ scale, offset }) => (at === null ? -1 : scale.x(at) - offset));
+  const width = useDeck(deck, (state) => state.width);
+  const from = useDeck(deck, ({ scale }) => scale.tape.from);
+  return at === null || at <= from || x < 0 || x > width ? null : { at, x };
+}
+
+/** The line under the flag. It stands before the canvas, so the ruler's words lie over it. */
+function LeftStem({ deck }: { readonly deck: Deck }): React.ReactElement | null {
+  const left = useLeft(deck);
+  return left && <i className="rec-stem" style={{ transform: `translateX(${left.x}px)` }} />;
+}
+
+/** The playhead's line across the ruler: behind its words, as {@link LeftStem} is. */
+function HeadStem({ deck }: { readonly deck: Deck }): React.ReactElement {
+  const width = useDeck(deck, (state) => state.width);
+  const x = useDeck(deck, ({ scale, offset, head }) => scale.x(head.at) - offset);
+  return (
+    <i
+      className="rec-line"
+      data-ruler=""
+      hidden={x < -1 || x > width + 1}
+      style={{ transform: `translateX(${x}px)` }}
+    />
+  );
+}
+
+/** Where the person left, in words while the grip leaves them room. */
 function LeftFlag({
   deck,
-  tabs,
   grip,
 }: {
   readonly deck: Deck;
-  readonly tabs: readonly Tab[];
   readonly grip: { readonly left: number; readonly width: number };
 }): React.ReactElement | null {
-  const left = useDeck(deck, (state) => state.left);
-  const x = useDeck(deck, ({ scale, offset }) => (left === null ? -1 : scale.x(left) - offset));
+  const left = useLeft(deck);
   const width = useDeck(deck, (state) => state.width);
-  const from = useDeck(deck, ({ scale }) => scale.tape.from);
-  if (left === null || left <= from || x < 0 || x > width) return null;
-  const words = `You Left ${clock(left)}`;
+  if (left === null) return null;
+  const { at, x } = left;
+  const words = `You Left ${clock(at)}`;
   const w = tabWidth(words);
-  const others = [...tabs.filter(({ row }) => row === 0), grip];
-  const room =
-    x + w <= width &&
-    others.every((tab) => tab.width === 0 || x > tab.left + tab.width || x + w < tab.left);
+  const room = x + w <= width && (x > grip.left + grip.width || x + w < grip.left);
   return (
     <button
       type="button"
@@ -600,7 +628,7 @@ function LeftFlag({
       style={{ transform: `translateX(${x}px)` }}
       aria-label={words}
       title={words}
-      onClick={() => deck.goTo(left)}
+      onClick={() => deck.goTo(at)}
     >
       {room && words}
     </button>

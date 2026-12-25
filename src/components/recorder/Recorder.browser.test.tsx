@@ -142,12 +142,38 @@ describe("the pointer", () => {
     await mount(1160, 820);
     await expect.element(grip()).toBeVisible();
     const x = foldX();
-    sweep([[x, 70]]);
+    sweep([[x, 120]]);
     await expect.poll(said).toBe("1 h 50 min Of Quiet, Opened");
     const tab = page.getByRole("button", { name: /1 h 50 min/ }).first();
     await expect.element(tab).toHaveAttribute("aria-pressed", "false");
     await tab.click();
     await expect.poll(said).toBe("1 h 50 min Of Quiet, Folded");
+  });
+});
+
+describe("the folds' tabs", () => {
+  const covered = () =>
+    Array.from(host?.querySelectorAll(".rec-tab[data-covered]") ?? [], (tab) => tab.textContent);
+
+  it("make way for the grip only while the playhead is inside their fold", async () => {
+    await mount(1160, 820);
+    await expect.element(grip()).toHaveTextContent("Now");
+    // At both of these the grip is as close to a tab as it gets without being in its fold.
+    for (const need of ["CSV Importer Went Silent", "Soak Test Stopped"]) {
+      await page.getByRole("button", { name: need, exact: false }).first().click();
+      await expect.poll(said).toMatch(need.split(" ")[0] ?? need);
+      expect(covered()).toEqual([]);
+      const { bottom } = grip().element().getBoundingClientRect();
+      for (const tab of host?.querySelectorAll(".rec-tab") ?? []) {
+        expect(tab.getBoundingClientRect().top).toBeGreaterThanOrEqual(bottom);
+      }
+    }
+    const x = foldX();
+    sweep([
+      [x - 200, 150],
+      [x, 150],
+    ]);
+    await expect.poll(covered).toEqual(["1 h 50 min"]);
   });
 });
 

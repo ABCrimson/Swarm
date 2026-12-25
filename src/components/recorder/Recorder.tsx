@@ -9,7 +9,7 @@ import { Dock } from "#components/recorder/Dock";
 import { LaneHeaders } from "#components/recorder/LaneHeaders";
 import { ListView } from "#components/recorder/ListView";
 import { RecorderTitle, RecorderTools, rangeWords } from "#components/recorder/RecorderHead";
-import { Stage, useTabs } from "#components/recorder/Stage";
+import { Stage, useRuler } from "#components/recorder/Stage";
 import { Keys, Transport } from "#components/recorder/Transport";
 import { useDeck } from "#hooks/useDeck";
 import { usePresent } from "#hooks/usePresent";
@@ -141,9 +141,12 @@ function Recorded({
 
   const rows = useDeck(deck, (state) => state.rows);
   const shown = useDeck(deck, (state) => state.recording);
-  const tabs = useTabs(deck);
-  const stacked = tabs.some(({ row }) => row === 1);
-  const layout = stageOf(shown, rows, { height: Math.max(STAGE_MIN, strip.height), stacked, slim });
+  const ruler = useRuler(deck);
+  const layout = stageOf(shown, rows, {
+    height: slim ? root.height : Math.max(STAGE_MIN, strip.height),
+    ruler: ruler.height,
+    slim,
+  });
   const { earlier } = feed;
   const history =
     earlier === null ? null : <History recording={shown} feed={feed} onEarlier={onEarlier} />;
@@ -181,7 +184,7 @@ function Recorded({
               <Stage
                 deck={deck}
                 layout={layout}
-                tabs={tabs}
+                ruler={ruler}
                 slim={slim}
                 torn={earlier !== null}
                 gripRef={gripRef}
