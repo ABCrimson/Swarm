@@ -42,17 +42,17 @@ import {
 
 const AVAILABLE: ProbeReport = { available: true, version: "1.0.0", detail: null };
 
-/** Renders inside an awaited act(), so the rows that read the probes and the saved root through `use()` reveal. */
+/** Renders inside an awaited act(), so the rows that read the saved root through `use()` reveal and settled probes land. */
 async function renderDialog(ui: React.ReactElement) {
   return act(async () => render(ui));
 }
 
-async function waitForProbeSettled(): Promise<void> {
-  // Callers leave the project-root load at its `null` default (no
-  // persisted root), so the "Loading…" placeholder clears once effects
-  // flush — a stable signal that both open-effects (probe + root load)
-  // have settled before assertions run. Tests that load or reject a root
-  // wait on the root text or the alert instead.
+/**
+ * Waits until the saved project root has been read: `Loading…` is that
+ * row's placeholder. It says nothing about the probes, so a test that needs
+ * a probe's answer waits for the radio or the Unavailable note.
+ */
+async function waitForSavedRoot(): Promise<void> {
   await waitFor(() => {
     expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
   });
@@ -69,7 +69,7 @@ describe("SpawnWorkerDialog", () => {
 
   it("opens as a modal dialog labelled by its title", async () => {
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     const dialog = screen.getByRole("dialog", { name: "Spawn Worker" });
     expect(dialog.tagName).toBe("DIALOG");
@@ -120,7 +120,7 @@ describe("SpawnWorkerDialog", () => {
     vi.mocked(openFolderPicker).mockResolvedValue("/not/a/repo");
     vi.mocked(validateRepoRoot).mockRejectedValueOnce("not inside a repository");
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("button", { name: "Choose…" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -138,7 +138,7 @@ describe("SpawnWorkerDialog", () => {
     const user = userEvent.setup();
     vi.mocked(openFolderPicker).mockRejectedValueOnce(new Error("dialog unavailable"));
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("button", { name: "Choose…" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -150,7 +150,7 @@ describe("SpawnWorkerDialog", () => {
   it("hides the Claude Code fields until that provider is selected, then hides them again on switch-back", async () => {
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     expect(screen.queryByLabelText("Model Alias")).not.toBeInTheDocument();
 
@@ -186,7 +186,7 @@ describe("SpawnWorkerDialog", () => {
     });
 
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     const claudeRadio = await screen.findByRole("radio", { name: "Claude Code" });
     await waitFor(() => expect(claudeRadio).toBeDisabled());
@@ -215,7 +215,7 @@ describe("SpawnWorkerDialog", () => {
     const user = userEvent.setup();
     const onSpawned = vi.fn();
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} onSpawned={onSpawned} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
 
@@ -228,7 +228,7 @@ describe("SpawnWorkerDialog", () => {
   it("submits via agentSpawn with the provider/model/trust-tier shape when Claude Code is selected", async () => {
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("radio", { name: "Claude Code" }));
 
@@ -252,7 +252,7 @@ describe("SpawnWorkerDialog", () => {
   it('submits via agentSpawn with provider "codex" when Codex is selected', async () => {
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("radio", { name: "Codex" }));
 
@@ -270,7 +270,7 @@ describe("SpawnWorkerDialog", () => {
   it("leaves the Codex model blank by default so Codex runs its own configured default", async () => {
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("radio", { name: "Codex" }));
     expect(screen.getByLabelText("Model Alias")).toHaveValue("");
@@ -291,7 +291,7 @@ describe("SpawnWorkerDialog", () => {
     const onClose = vi.fn();
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={onClose} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
 
@@ -309,7 +309,7 @@ describe("SpawnWorkerDialog", () => {
     );
 
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     const codexRadio = await screen.findByRole("radio", { name: "Codex" });
     await waitFor(() => expect(codexRadio).toBeDisabled());
@@ -325,7 +325,7 @@ describe("SpawnWorkerDialog", () => {
         <SpawnWorkerDialog onClose={vi.fn()} />
       </StrictMode>,
     );
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     expect(vi.mocked(agentProbe).mock.calls).toStrictEqual([["claude_code"], ["codex"]]);
     expect(getPersistedRepoRootMock).toHaveBeenCalledTimes(1);
@@ -397,6 +397,25 @@ describe("SpawnWorkerDialog", () => {
     expect(document.activeElement).toBe(spawnButton);
   });
 
+  it("keeps focus on a provider radio, the same node, through every probe answer", async () => {
+    const claude = Promise.withResolvers<ProbeReport>();
+    const codex = Promise.withResolvers<ProbeReport>();
+    vi.mocked(agentProbe).mockImplementation((provider) =>
+      provider === "claude_code" ? claude.promise : codex.promise,
+    );
+    await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
+    const radio = screen.getByRole("radio", { name: "Webview Anthropic" });
+    act(() => radio.focus());
+
+    await act(async () => codex.resolve(AVAILABLE));
+    expect(radio).toHaveFocus();
+    expect(screen.getByRole("radio", { name: "Webview Anthropic" })).toBe(radio);
+
+    await act(async () => claude.resolve(AVAILABLE));
+    expect(radio).toHaveFocus();
+    expect(screen.getByRole("radio", { name: "Webview Anthropic" })).toBe(radio);
+  });
+
   it("includes repoRoot in the spawn options once a project root has loaded", async () => {
     getPersistedRepoRootMock.mockResolvedValue("/repo/root");
     vi.mocked(validateRepoRoot).mockResolvedValue("/repo/root");
@@ -416,7 +435,7 @@ describe("SpawnWorkerDialog", () => {
     const onClose = vi.fn();
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={onClose} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
 
@@ -444,7 +463,7 @@ describe("SpawnWorkerDialog", () => {
     const onSpawned = vi.fn();
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={onClose} onSpawned={onSpawned} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
 
@@ -464,7 +483,7 @@ describe("SpawnWorkerDialog", () => {
     const onSpawned = vi.fn();
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={onClose} onSpawned={onSpawned} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
     await user.click(screen.getByRole("radio", { name: "Claude Code" }));
 
     await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
@@ -481,7 +500,7 @@ describe("SpawnWorkerDialog", () => {
     );
 
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await waitFor(() => expect(screen.getByRole("radio", { name: "Codex" })).toBeDisabled());
     const notes = screen.getAllByText(/Unavailable —/).map((note) => note.textContent);
@@ -493,7 +512,7 @@ describe("SpawnWorkerDialog", () => {
     vi.mocked(spawnWorker).mockRejectedValue(new Error("exit 1:\u202E\nfake"));
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
 
@@ -509,7 +528,7 @@ describe("SpawnWorkerDialog", () => {
     );
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} onSpawned={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
     await user.click(screen.getByRole("radio", { name: "Claude Code" }));
 
     await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
@@ -524,7 +543,7 @@ describe("SpawnWorkerDialog", () => {
   it("closes on a backdrop click, where `closedby` is missing", async () => {
     const onClose = vi.fn();
     await renderDialog(<SpawnWorkerDialog onClose={onClose} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
     const dialog = screen.getByRole("dialog", { name: "Spawn Worker" });
 
     // A backdrop click is pressed and released on the dialog at a point
@@ -543,7 +562,7 @@ describe("SpawnWorkerDialog", () => {
     const onClose = vi.fn();
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={onClose} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
     await user.click(screen.getByRole("radio", { name: "Claude Code" }));
     const dialog = screen.getByRole("dialog", { name: "Spawn Worker" });
 
@@ -565,7 +584,7 @@ describe("SpawnWorkerDialog", () => {
     const onClose = vi.fn();
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={onClose} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
@@ -580,7 +599,7 @@ describe("SpawnWorkerDialog", () => {
     const onClose = vi.fn();
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={onClose} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
 
@@ -609,7 +628,7 @@ describe("SpawnWorkerDialog", () => {
     const onClose = vi.fn();
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={onClose} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await user.click(screen.getByRole("button", { name: "Close Spawn Worker Dialog" }));
 
@@ -620,7 +639,7 @@ describe("SpawnWorkerDialog", () => {
     web.on = true;
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     const webview = screen.getByRole("radio", { name: "Webview Anthropic" });
     expect(webview).toBeDisabled();
@@ -640,7 +659,7 @@ describe("SpawnWorkerDialog", () => {
     vi.mocked(agentProbe).mockResolvedValue({ available: false, version: null, detail: "Missing" });
     const user = userEvent.setup();
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
     await waitFor(() => expect(screen.getByRole("radio", { name: "Claude Code" })).toBeDisabled());
 
     await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
@@ -665,7 +684,7 @@ describe("SpawnWorkerDialog", () => {
 
   it("on desktop keeps Webview Anthropic selected by default and the folder picker enabled", async () => {
     await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     expect(screen.getByRole("radio", { name: "Webview Anthropic" })).toBeChecked();
     expect(screen.getByRole("button", { name: "Choose…" })).toBeEnabled();
@@ -674,7 +693,7 @@ describe("SpawnWorkerDialog", () => {
   it("closes on Escape", async () => {
     const onClose = vi.fn();
     await renderDialog(<SpawnWorkerDialog onClose={onClose} />);
-    await waitForProbeSettled();
+    await waitForSavedRoot();
 
     await act(async () => {
       const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true });

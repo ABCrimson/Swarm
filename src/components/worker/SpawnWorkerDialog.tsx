@@ -1,5 +1,5 @@
 import { open as openFolderPicker } from "@tauri-apps/plugin-dialog";
-import { Suspense, use, useActionState, useId, useRef, useState } from "react";
+import { use, useActionState, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
 import { isOutside, showModalOnMount } from "#components/ui/dialog";
@@ -31,16 +31,6 @@ const ALL_PROVIDERS = ["webview_anthropic", ...AGENT_PROVIDERS] as const;
 
 /** Why an agent provider cannot be used: `null` = available, a string = the reason. */
 type ProbeReasons = Readonly<Partial<Record<AgentProvider, string | null>>>;
-
-/**
- * The probe answers so far. `next` settles when one more probe answers,
- * so the provider rows fill in as each probe lands; it is `null` once
- * every probe has answered.
- */
-interface ProbeAnswers {
-  readonly reasons: ProbeReasons;
-  readonly next: Promise<ProbeAnswers> | null;
-}
 
 /**
  * Reads in flight, keyed by what they read (a provider's probe, the saved
@@ -75,20 +65,6 @@ function probeReason(p: AgentProvider): Promise<string | null> {
             : `${PROVIDER_LABELS[p]} CLI Not Available`,
       (err: unknown) => `Probe Failed: ${escapeForDisplay(errorMessage(err))}`,
     ),
-  );
-}
-
-/** The answers to `probes` beyond `known`, one more each time a probe settles. */
-function probeAnswers(
-  probes: Readonly<Record<AgentProvider, Promise<string | null>>>,
-  known: ProbeReasons = {},
-): Promise<ProbeAnswers> {
-  const waiting = AGENT_PROVIDERS.filter((p) => !Object.hasOwn(known, p));
-  return Promise.race(waiting.map((p) => probes[p].then((reason) => [p, reason] as const))).then(
-    ([p, reason]) => {
-      const reasons = { ...known, [p]: reason };
-      return { reasons, next: waiting.length > 1 ? probeAnswers(probes, reasons) : null };
-    },
   );
 }
 
@@ -129,44 +105,10 @@ function readSavedRoot(): Promise<SavedRoot> {
 /** What the dialog reads as it opens, pinned for that open. */
 function openReads(): {
   readonly probes: Readonly<Record<AgentProvider, Promise<string | null>>>;
-  readonly answers: Promise<ProbeAnswers>;
   readonly savedRoot: Promise<SavedRoot>;
 } {
   const probes = { claude_code: probeReason("claude_code"), codex: probeReason("codex") };
-  return { probes, answers: probeAnswers(probes), savedRoot: readSavedRoot() };
-}
-
-/**
- * Renders `render(reasons)` with the probe answers so far: each step
- * suspends on the next answer and keeps showing the previous one meanwhile.
- */
-function WithProbeAnswers({
-  answers,
-  render,
-}: {
-  readonly answers: Promise<ProbeAnswers>;
-  readonly render: (reasons: ProbeReasons) => React.ReactNode;
-}): React.ReactNode {
-  const { reasons, next } = use(answers);
-  const shown = render(reasons);
-  if (next === null) return shown;
-  return (
-    <Suspense fallback={shown}>
-      <WithProbeAnswers answers={next} render={render} />
-    </Suspense>
-  );
-}
-
-/** The probe-dependent `render` under its own boundary: before any probe answers, every agent provider counts as probing. */
-function probeBoundary(
-  answers: Promise<ProbeAnswers>,
-  render: (reasons: ProbeReasons) => React.ReactNode,
-): React.ReactElement {
-  return (
-    <Reveal fallback={render({})}>
-      <WithProbeAnswers answers={answers} render={render} />
-    </Reveal>
-  );
+  return { probes, savedRoot: readSavedRoot() };
 }
 
 /** The working-directory path, with the full path as its tooltip. */
@@ -394,9 +336,25 @@ export function SpawnWorkerDialog({
     ...DEFAULT_MODEL_ALIAS,
   });
   const [trustTier, setTrustTier] = useState<TrustTier>("standard");
-  // The probes and the saved-root read, started once per open and read
-  // with `use()` by the rows that show them, each under its own boundary.
+  // The probes and the saved-root read, started once per open. Only the
+  // saved root is read with `use()`, by the rows that show it, each under
+  // its own boundary.
   const [reads] = useState(openReads);
+  // The probe answers land in state, one at a time, and not through `use()`:
+  // a boundary around the provider radios would replace them on every
+  // answer, and a keyboard user on one would lose focus to the page body.
+  const [reasons, setReasons] = useState<ProbeReasons>({});
+  useEffect(() => {
+    let ignore = false;
+    for (const p of AGENT_PROVIDERS) {
+      void reads.probes[p].then((reason) => {
+        if (!ignore) setReasons((prev) => ({ ...prev, [p]: reason }));
+      });
+    }
+    return () => {
+      ignore = true;
+    };
+  }, [reads]);
   // A root chosen with the folder picker; undefined = none yet, so the saved one shows.
   const [pickedRoot, setPickedRoot] = useState<string | undefined>(undefined);
   // Project-root problems shown in the dialog itself: a modal's top layer
@@ -405,7 +363,7 @@ export function SpawnWorkerDialog({
   const [notice, setNotice] = useState<string | null | undefined>(undefined);
 
   /** Why `p` cannot be used given the probe answers so far: undefined = probing, null = available, string = the reason. */
-  function providerReason(p: SpawnProvider, reasons: ProbeReasons): string | null | undefined {
+  function providerReason(p: SpawnProvider): string | null | undefined {
     return isAgentProvider(p) ? reasons[p] : webviewReason;
   }
 
@@ -553,45 +511,41 @@ export function SpawnWorkerDialog({
         <div className={BODY_CLASS}>
           <fieldset className={FIELDSET_CLASS}>
             <legend className={FIELD_LABEL_CLASS}>Provider</legend>
-            {probeBoundary(reads.answers, (reasons) => (
-              <>
-                <div className={SEGMENTED_GROUP_CLASS}>
-                  {ALL_PROVIDERS.map((p) => {
-                    const reason = providerReason(p, reasons);
-                    const disabled = reason != null;
-                    return (
-                      <label
-                        key={p}
-                        className={`relative ${segmentClass(provider === p, disabled)} has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-plasma forced-colors:has-checked:outline-2 forced-colors:has-checked:outline-[Highlight]`}
-                        title={reason ?? undefined}
-                      >
-                        <input
-                          type="radio"
-                          name="provider"
-                          value={p}
-                          checked={provider === p}
-                          disabled={disabled}
-                          onChange={() => setProvider(p)}
-                          className="sr-only"
-                        />
-                        {PROVIDER_LABELS[p]}
-                      </label>
-                    );
-                  })}
-                </div>
-                {Map.groupBy(
-                  ALL_PROVIDERS.filter((p) => providerReason(p, reasons) != null),
-                  (p) => String(providerReason(p, reasons)),
-                )
-                  .entries()
-                  .map(([reason, ps]) => (
-                    <span key={reason} className={UNAVAILABLE_NOTE_CLASS}>
-                      {ps.map((p) => PROVIDER_LABELS[p]).join(" And ")} Unavailable — {reason}
-                    </span>
-                  ))
-                  .toArray()}
-              </>
-            ))}
+            <div className={SEGMENTED_GROUP_CLASS}>
+              {ALL_PROVIDERS.map((p) => {
+                const reason = providerReason(p);
+                const disabled = reason != null;
+                return (
+                  <label
+                    key={p}
+                    className={`relative ${segmentClass(provider === p, disabled)} has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-plasma forced-colors:has-checked:outline-2 forced-colors:has-checked:outline-[Highlight]`}
+                    title={reason ?? undefined}
+                  >
+                    <input
+                      type="radio"
+                      name="provider"
+                      value={p}
+                      checked={provider === p}
+                      disabled={disabled}
+                      onChange={() => setProvider(p)}
+                      className="sr-only"
+                    />
+                    {PROVIDER_LABELS[p]}
+                  </label>
+                );
+              })}
+            </div>
+            {Map.groupBy(
+              ALL_PROVIDERS.filter((p) => providerReason(p) != null),
+              (p) => String(providerReason(p)),
+            )
+              .entries()
+              .map(([reason, ps]) => (
+                <span key={reason} className={UNAVAILABLE_NOTE_CLASS}>
+                  {ps.map((p) => PROVIDER_LABELS[p]).join(" And ")} Unavailable — {reason}
+                </span>
+              ))
+              .toArray()}
           </fieldset>
 
           {agent && (
@@ -691,7 +645,7 @@ export function SpawnWorkerDialog({
           <Button variant="ghost" size="sm" onClick={requestDismiss} disabled={isSpawning}>
             Cancel
           </Button>
-          {/* Outside the probe boundary, so the button node (and focus on it) survives every probe answer; an unavailable provider is refused by the action. */}
+          {/* Never disabled by a probe answer, which would drop focus from it; an unavailable provider is refused by the action. */}
           <Button
             type="submit"
             variant="primary"
