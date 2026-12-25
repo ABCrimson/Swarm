@@ -30,6 +30,7 @@ use crate::lock::{LockError, SingleInstanceLock};
 use crate::metrics::SharedSystem;
 use crate::orchestration::{DomainEvent, EventLog, OrchestrationEngine};
 use crate::session::SessionManager;
+use crate::session::persist::LoadReport;
 use crate::worker::registry::WorkerRegistry;
 
 /// Filename of the SQLite event log under [`Paths::data_dir`] — the one
@@ -177,16 +178,19 @@ impl Runtime {
         let shared_system = SharedSystem::new().map_err(RuntimeStartError::Metrics)?;
         let router = Router::new(message_bus.clone(), sink.clone());
 
-        if let Err(e) = crate::session::persist::load(&paths, &session_manager) {
+        let startup_notices = StartupNotices::default();
+        let sessions = crate::session::persist::load(&paths, &session_manager);
+        if let Err(e) = &sessions {
             tracing::warn!(error = %e, "failed to load persisted sessions");
         }
+        // Kept only, never emitted: no client is listening yet.
+        startup_notices.lock().extend(sessions_notice(&sessions));
         if let Some(max) = read_u64(&paths, "max_workers")
             && let Err(e) = registry.set_max_workers(usize::try_from(max).unwrap_or(usize::MAX))
         {
             tracing::warn!(error = %e, "ignoring persisted max_workers");
         }
 
-        let startup_notices = StartupNotices::default();
         spawn_git_startup(
             &paths,
             sink.clone(),
@@ -345,6 +349,39 @@ pub fn raise_open_file_limit(target: u64) -> std::io::Result<Option<u64>> {
 /// integer.
 fn read_u64(paths: &Paths, key: &str) -> Option<u64> {
     crate::config::read_value(paths, key).and_then(|v| v.as_u64())
+}
+
+/// The startup notice for sessions that `load` could not restore, or `None`
+/// when it restored all of them. It names only the kept file, which sits
+/// beside `sessions.json` in the data directory.
+fn sessions_notice(loaded: &Result<LoadReport, AppError>) -> Option<SystemLogPayload> {
+    let message = match loaded {
+        Err(e) => format!("Saved Sessions Could Not Be Loaded: {e}"),
+        Ok(LoadReport { kept_as, skipped }) => {
+            let kept_as = kept_as
+                .as_deref()
+                .and_then(std::path::Path::file_name)
+                .map(std::ffi::OsStr::display);
+            match (skipped, kept_as) {
+                (0, None) => return None,
+                (0, Some(name)) => {
+                    format!("Saved Sessions Could Not Be Read — The Old File Was Kept As {name}")
+                }
+                (skipped, Some(name)) => format!(
+                    "{skipped} Saved Sessions Could Not Be Read And Were Skipped — A Copy Was Kept As {name}"
+                ),
+                (skipped, None) => format!(
+                    "{skipped} Saved Sessions Could Not Be Read And Were Skipped — No Copy Could Be Kept"
+                ),
+            }
+        }
+    };
+    Some(SystemLogPayload {
+        level: "error".to_owned(),
+        message,
+        target: "swarm_core::session".to_owned(),
+        timestamp: crate::clock::unix_millis(),
+    })
 }
 
 /// Probes `git` and prunes stale worktree entries of the configured
@@ -652,6 +689,65 @@ mod tests {
         .unwrap();
         assert_eq!(key, Some(serde_json::json!("sk-ant-legacy")));
         drop(runtime);
+    }
+
+    /// A truncated `sessions.json` leaves a startup notice that names the
+    /// file it was set aside as.
+    #[tokio::test]
+    async fn test_a_damaged_sessions_file_is_kept_as_a_startup_notice() {
+        let (dir, _cleanup) = temp_dir("runtime-sessions-notice");
+        std::fs::write(dir.join("sessions.json"), r#"{"sessions": [{"id": "#).unwrap();
+        let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+
+        let kept = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .find(|name| name.starts_with("sessions.json.corrupt-"))
+            .unwrap();
+        let notices = runtime.startup_notices.lock();
+        // The host's own git probe can add a notice where git is missing.
+        let [notice] = notices
+            .iter()
+            .filter(|notice| notice.target == "swarm_core::session")
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("expected one sessions notice: {notices:?}");
+        };
+        assert_eq!(notice.level, "error");
+        assert_eq!(
+            notice.message,
+            format!("Saved Sessions Could Not Be Read — The Old File Was Kept As {kept}")
+        );
+    }
+
+    /// Each way a load falls short has its own message; a clean one has none.
+    #[test]
+    fn test_sessions_notice_says_what_was_lost_and_where_it_is_kept() {
+        let message = |loaded| sessions_notice(&loaded).map(|notice| notice.message);
+        assert_eq!(message(Ok(LoadReport::default())), None);
+        assert_eq!(
+            message(Ok(LoadReport {
+                kept_as: Some("/data/sessions.json.corrupt-7".into()),
+                skipped: 2,
+            }))
+            .unwrap(),
+            "2 Saved Sessions Could Not Be Read And Were Skipped — A Copy Was Kept As sessions.json.corrupt-7"
+        );
+        assert_eq!(
+            message(Ok(LoadReport {
+                kept_as: None,
+                skipped: 2,
+            }))
+            .unwrap(),
+            "2 Saved Sessions Could Not Be Read And Were Skipped — No Copy Could Be Kept"
+        );
+        assert_eq!(
+            message(Err(AppError::Io(std::io::Error::other("held")))).unwrap(),
+            format!(
+                "Saved Sessions Could Not Be Loaded: {}",
+                AppError::Io(std::io::Error::other("held"))
+            )
+        );
     }
 
     /// A failed git probe stays readable through `startup_notices` after its

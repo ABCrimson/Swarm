@@ -827,6 +827,8 @@ if (context.turns.length === 0) {
 
 Sessions are named groups of workers. The set lives in memory and is saved to `<data-dir>/sessions.json` after every mutation (`session::persist`). Unlike the event log, this save is best effort: a failed write (or a panicked save task) is logged and reported as an ephemeral error-level `system_log` event (target `swarm_core::session`, message starting "Sessions Could Not Be Saved — Changes Will Be Lost On Restart:"), and never turns an already-applied, already-emitted mutation into an error.
 
+At startup a file that is not a JSON object with a `sessions` array is moved to `sessions.json.corrupt-<unix ms>` and the app starts with no sessions; a single entry that does not parse is skipped, after the whole file is copied to a name of the same form; a file that cannot be read stays as it is, and saves are refused until it can be. Each case leaves an error-level [startup notice](#startup_notices) (target `swarm_core::session`) that names the kept file or the error, which `useSystemLogEvents` shows on the Logs page and as a toast.
+
 ### `create_session`
 
 Creates a new session with the given name and configuration.

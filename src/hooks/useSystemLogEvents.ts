@@ -1,5 +1,7 @@
 import { useEffect } from "react";
+import { toast } from "sonner";
 import * as z from "zod";
+import { escapeForDisplay } from "#lib/display-escape";
 import { onEvent } from "#lib/event-bus";
 import type { EventPayload } from "#lib/event-payloads";
 import { startupNotices } from "#lib/tauri";
@@ -35,7 +37,8 @@ function record({ timestamp, level, message, target }: EventPayload<"system_log"
  * replayed, so the hook also pulls the backend's startup notices once (e.g.
  * the worktree-isolation probe's warning when git is missing or too old),
  * after it subscribes: a notice is stored before its event is emitted, so
- * none falls between the two.
+ * none falls between the two. An error-level notice (saved sessions that
+ * could not be read) is shown as a toast too.
  *
  * `#lib/event-bus` and `#lib/tauri` have already validated the payloads
  * against the backend's `SystemLogPayload`; this hook only maps the level.
@@ -48,7 +51,16 @@ export function useSystemLogEvents(): void {
     const off = onEvent("system_log", ({ payload }) => record(payload));
     startupNotices().then(
       (notices) => {
-        for (const notice of notices) record(notice);
+        for (const notice of notices) {
+          record(notice);
+          // Work may be missing (sessions the backend could not read), so an
+          // error also shows outside the Logs page; a repeat replaces it.
+          if (notice.level === "error") {
+            toast.error(escapeForDisplay(notice.message), {
+              id: `startup-notice-${notice.target}`,
+            });
+          }
+        }
       },
       (err: unknown) => {
         console.error("useSystemLogEvents: could not read the startup notices", err);

@@ -5,6 +5,7 @@
 // bus and the command wrapper have already validated them.
 
 import { renderHook, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSystemLogEvents } from "#hooks/useSystemLogEvents";
 import { startupNotices } from "#lib/tauri";
@@ -22,6 +23,7 @@ vi.mock(import("#lib/event-bus"), () => ({
   }),
 }));
 
+vi.mock(import("sonner"), () => ({ toast: { error: vi.fn() } }) as never);
 vi.mock(import("#lib/tauri"), () => ({ startupNotices: vi.fn(async () => []) }));
 
 const GIT_NOTICE = {
@@ -92,6 +94,25 @@ describe("useSystemLogEvents", () => {
       message: GIT_NOTICE.message,
       metadata: { target: "swarm_core::git" },
     });
+  });
+
+  it("shows a pulled error-level notice as a toast too, its message escaped", async () => {
+    vi.mocked(startupNotices).mockResolvedValueOnce([
+      GIT_NOTICE,
+      {
+        level: "error",
+        message: "Saved Sessions Could Not Be Loaded: \u202Ebad",
+        target: "swarm_core::session",
+        timestamp: 1_700_000_000_001,
+      },
+    ]);
+    renderHook(() => useSystemLogEvents());
+
+    await waitFor(() => expect(useLogStore.getState().entries).toHaveLength(2));
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Saved Sessions Could Not Be Loaded: \\u202Ebad",
+      { id: "startup-notice-swarm_core::session" },
+    );
   });
 
   it.each(["before", "after"])(
