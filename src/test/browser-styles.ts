@@ -8,7 +8,7 @@
 
 import "@fontsource-variable/jetbrains-mono/index.css";
 import "@fontsource-variable/syne/index.css";
-import "@fontsource-variable/dm-sans/index.css";
-import "@fontsource-variable/dm-sans/wght-italic.css";
+import "@fontsource-variable/dm-sans/opsz.css";
+import "@fontsource-variable/dm-sans/opsz-italic.css";
 import "modern-cmdk/styles.css";
 import "#styles/global.css";

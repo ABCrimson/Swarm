@@ -49,6 +49,8 @@
 
   /* ── Typography ──────────────────────────────── */
   --font-sans: "DM Sans Variable", system-ui, sans-serif;
+  /* DM Sans's default optical size, as Google Fonts serves it. The files default to 9, the caption cut, whose wider text wraps the Workers header at 390px; without this line the browser picks a size per font size. Preflight sets it on the root and it inherits; the other faces have no `opsz` axis. */
+  --font-sans--font-variation-settings: "opsz" 14;
   /* The body face by role: the `font-body` utility, and `var(--font-body)` where a rule or an inline style needs it. */
   --font-body: var(--font-sans);
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;

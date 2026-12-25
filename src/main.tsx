@@ -1,7 +1,10 @@
 import "@fontsource-variable/jetbrains-mono/index.css";
 import "@fontsource-variable/syne/index.css";
-import "@fontsource-variable/dm-sans/index.css";
-import "@fontsource-variable/dm-sans/wght-italic.css";
+// DM Sans with its optical-size axis, which tokens.css sets: the package's
+// weight-only stylesheets (`index.css`, `wght-italic.css`) are cut at the
+// caption size, `opsz` 9.
+import "@fontsource-variable/dm-sans/opsz.css";
+import "@fontsource-variable/dm-sans/opsz-italic.css";
 // modern-cmdk base styles (dialog reveal animations via @property) —
 // must load before our OKLCH theming overrides in global.css.
 import "modern-cmdk/styles.css";
