@@ -164,8 +164,9 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Bound on the whole probe, cold CLI start included (about 1s warm on
-/// the 2.1.281 reference machine).
+/// Bound on the probe's handshake, the CLI's cold start included (about
+/// 1s warm on the 2.1.281 reference machine). Stopping the CLI comes on
+/// top: up to [`SHUTDOWN_GRACE`] for a clean exit, then the kill.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How long [`AgentSession::cancel`] waits for the CLI to acknowledge an
