@@ -259,15 +259,17 @@ describe("the list", () => {
 describe("a narrow box", () => {
   it("scrolls down only, with the workers in a sheet over the strip", async () => {
     await mount(364, 780);
-    const surface = page.getByRole("region", { name: "Recorder" }).element();
-    expect(surface.scrollWidth).toBeLessThanOrEqual(364);
-    const scroller = host?.querySelector(".rec-page");
-    expect(scroller?.scrollWidth).toBe(scroller?.clientWidth);
-    // The dark side of the playhead ends at the strip's edge, and does not widen the page.
+    // Only a loaded recording has the grip, and with it the page that scrolls.
     await focusGrip();
-    await userEvent.keyboard("{ArrowLeft}{Escape}");
+    const scroller = host?.querySelector(".rec-page");
+    // WebKit's scroll bar takes its width from the page.
+    const width = scroller?.clientWidth;
+    expect(width).toBeGreaterThan(350);
+    // The dark side of the playhead ends at the strip's edge, and does not widen the page.
     await expect.poll(() => host?.querySelector(".rec-veil")).toBeVisible();
-    expect(scroller?.scrollWidth).toBe(scroller?.clientWidth);
+    expect(scroller?.scrollWidth).toBe(width);
+    await userEvent.keyboard("{ArrowLeft}{Escape}");
+    expect(scroller?.scrollWidth).toBe(width);
     await page.getByRole("button", { name: "Workers" }).click();
     const sheet = host?.querySelector(".rec-sheet:not([hidden])");
     await expect.poll(() => sheet?.textContent).toMatch(/Night Desk.*Search Index/s);

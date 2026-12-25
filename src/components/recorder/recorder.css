@@ -1411,8 +1411,12 @@
     .rec-stage {
       position: relative;
       touch-action: pan-y;
-      /* Its edges are the page's: what shows past them would make the page scroll sideways. */
-      overflow-clip-margin: 0;
+
+      /* Its edges are the page's: what shows past them would make the page scroll
+         sideways. Not `0px`: the minifier writes `0`, which Chromium does not take. */
+      &:has(> .rec-veil) {
+        overflow-clip-margin: initial;
+      }
     }
 
     .rec-gutter {
