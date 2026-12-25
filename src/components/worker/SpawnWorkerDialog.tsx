@@ -523,7 +523,14 @@ export function SpawnWorkerDialog({
       }}
       className={`${DIALOG_CLASS} opacity-0 translate-y-2 transition-[opacity,translate,display,overlay] transition-discrete duration-200 ease-out-cubic open:translate-y-0 open:opacity-100 starting:open:translate-y-2 starting:open:opacity-0 backdrop:bg-[oklch(0.04_0.01_220/0.55)] backdrop:backdrop-blur-[2px] backdrop:opacity-0 backdrop:transition-opacity backdrop:duration-200 backdrop:ease-out-cubic open:backdrop:opacity-100 starting:open:backdrop:opacity-0`}
     >
-      <form ref={formRef} action={spawn} className={FORM_CLASS}>
+      {/* Every field is controlled. React resets a form when its action settles, which would
+          return the radios to the values they mounted with while the state keeps the user's choice. */}
+      <form
+        ref={formRef}
+        action={spawn}
+        onReset={(e) => e.preventDefault()}
+        className={FORM_CLASS}
+      >
         <div className={HEADER_CLASS}>
           <h2 id={titleId} className={TITLE_CLASS}>
             Spawn Worker

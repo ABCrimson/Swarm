@@ -412,6 +412,20 @@ describe("SpawnWorkerDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("keeps the chosen provider and trust tier checked after a failed spawn", async () => {
+    vi.mocked(agentSpawn).mockRejectedValue(new Error("boom"));
+    const user = userEvent.setup();
+    await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
+    await user.click(screen.getByRole("radio", { name: "Claude Code" }));
+    await user.click(screen.getByRole("radio", { name: "Write-Enabled" }));
+
+    await user.click(screen.getByRole("button", { name: "Spawn Worker" }));
+
+    await screen.findByRole("alert");
+    expect(screen.getByRole("radio", { name: "Claude Code" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Write-Enabled" })).toBeChecked();
+  });
+
   it("reports a spawn without a transport inline instead of closing silently", async () => {
     vi.mocked(spawnWorker).mockResolvedValue(null);
     const onClose = vi.fn();
