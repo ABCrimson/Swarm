@@ -676,7 +676,7 @@ function Clusters({
             }}
             aria-label={[name, workers, waited].filter(Boolean).join(", ")}
             title={broad ? undefined : [name, workers, waited].filter(Boolean).join(", ")}
-            onClick={() => deck.show(cluster.from, cluster.to)}
+            onClick={() => deck.openStretch(cluster.from, cluster.to)}
           >
             {broad && (
               <>

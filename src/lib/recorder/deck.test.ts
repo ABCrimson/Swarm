@@ -1,6 +1,7 @@
 // The playhead, the window on the strip, the selection and playing, without a page.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { day } from "#lib/recorder/clock";
 import { Deck, type DeckInput, gripWords } from "#lib/recorder/deck";
 import { foldLog } from "#lib/recorder/recording";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
@@ -107,6 +108,13 @@ describe("the window", () => {
     expect(state().said).toMatch(/ In View, Stretched$/);
     deck.showAll();
     expect(state().said).toBe("All Of The Recording Is In View");
+  });
+
+  it("says which stretch it opened", () => {
+    const [from, to] = [nightTime("22:30:00"), nightTime("23:10:00")];
+    deck.openStretch(from, to);
+    expect(state().said).toBe(`${day(from)}, 40 min In View`);
+    expect(state().scale.at(state().offset)).toBeGreaterThan(nightTime("22:20:00"));
   });
 
   it("pulls the strip along when the playhead is held at its edge", () => {

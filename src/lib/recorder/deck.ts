@@ -7,7 +7,7 @@
 
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { asOf, type LiveWorkers, type SwarmAt } from "#lib/recorder/as-of";
-import { DAY_MS, elapsed } from "#lib/recorder/clock";
+import { DAY_MS, day, elapsed } from "#lib/recorder/clock";
 import { type Needs, needs } from "#lib/recorder/digest";
 import {
   lanesIn,
@@ -359,6 +359,12 @@ export class Deck {
     const next = this.#fitted ? whole : fitted;
     this.#place(next, (next.x(from) + next.x(to) - width) / 2);
     this.#chooseRows();
+  }
+
+  /** Fits one stretch of activity and says which it is. */
+  openStretch(from: number, to: number): void {
+    this.show(from, to);
+    this.#say(`${day(from)}, ${elapsed(to - from)} In View`);
   }
 
   zoomToThread(): void {
