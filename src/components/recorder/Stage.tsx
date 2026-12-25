@@ -117,6 +117,7 @@ export function Stage({
   const scale = useDeck(deck, (state) => state.scale);
   const offset = useDeck(deck, (state) => state.offset);
   const width = useDeck(deck, (state) => state.width);
+  const left = useDeck(deck, (state) => state.left);
   const lit = useDeck(deck, (state) => state.lit);
   const thread = useDeck(deck, (state) => state.thread);
   const { rows, ruler, height, crowded } = layout;
@@ -139,6 +140,7 @@ export function Stage({
           rows,
           spots,
           edges,
+          left,
           torn,
           ink,
           sans: '"DM Sans Variable", system-ui, sans-serif',

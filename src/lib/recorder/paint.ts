@@ -5,6 +5,7 @@
 
 import { clock, clockSeconds, DAY_MS, day, nextStep, onStep } from "#lib/recorder/clock";
 import {
+  EDGE_GAP,
   type Edge,
   FOOT,
   PAD_LEFT,
@@ -35,6 +36,8 @@ const MINUTE = 60_000;
 const CALLS_FROM_PPM = 22;
 /** From this many on, it is named. */
 const NAMES_FROM_PPM = 60;
+/** How much of the bare strip lies over what is not selected. */
+const SCRIM = 0.68;
 /** A call's bar and its texture are counted in columns this wide. */
 const COLUMN = 3;
 
@@ -117,6 +120,8 @@ export interface StripView {
   readonly spots: readonly Spot[];
   /** The times beside the folds. */
   readonly edges: readonly Edge[];
+  /** When the person left; null when that is not known. */
+  readonly left: number | null;
   /** Whether history before the strip's start exists and is not loaded. */
   readonly torn: boolean;
   readonly ink: Ink;
@@ -289,6 +294,25 @@ class Pen {
   }
 
   // ── A lane's contents ──
+
+  /** The bare lane: lit for as long as the worker is known to have been there, under a line. */
+  ground(row: Row): void {
+    if (row.h < 9) return;
+    const { ctx } = this;
+    const { ink, rows } = this.view;
+    const ended = row.lane.ends.at(-1);
+    const a = Math.max(this.start, this.x(row.lane.first) - PAD_LEFT);
+    const b = ended === undefined ? this.end : Math.min(this.end, this.x(ended.at) + PAD_LEFT);
+    if (b > a) {
+      ctx.fillStyle = ink.stripLit;
+      this.band(a, b, row.y + 1, row.y + row.h);
+      ctx.fill();
+    }
+    if (row === rows[0]) return;
+    ctx.strokeStyle = ink.stripLine;
+    ctx.lineWidth = 1;
+    this.rule(this.start, this.end, Math.round(row.y) + 0.5);
+  }
 
   line(row: Row): void {
     const { ctx } = this;
@@ -513,19 +537,24 @@ function drawGlyph(ctx: Context, glyph: Glyph, x: number, y: number, r: number, 
   ctx.restore();
 }
 
-/** Intervals of a row that are taken by words. */
+/** What is left of a row for words. */
 class Room {
-  readonly #taken: Span[];
+  readonly #taken: Span[] = [];
   readonly #width: number;
+  readonly #pleats: readonly Pleat[];
 
-  constructor(width: number, taken: readonly Span[] = []) {
+  constructor(width: number, pleats: readonly Pleat[] = []) {
     this.#width = width;
-    this.#taken = [...taken];
+    this.#pleats = pleats;
   }
 
-  free(a: number, b: number, gap = 5): boolean {
+  /** Whether words fit here, `gap` pixels from any others: closer, two labels read as one phrase. */
+  free(a: number, b: number, gap = 12): boolean {
     return (
-      a >= 2 && b <= this.#width - 2 && this.#taken.every(([c, d]) => b < c - gap || a > d + gap)
+      a >= 2 &&
+      b <= this.#width - 2 &&
+      this.#pleats.every(({ x0, x1 }) => b < x0 - 1 || a > x1 + 1) &&
+      this.#taken.every(([c, d]) => b < c - gap || a > d + gap)
     );
   }
 
@@ -553,22 +582,7 @@ export function paintStrip(ctx: Context, view: StripView): Written {
   ctx.fill();
   ctx.save();
   ctx.clip();
-  for (const [i, row] of rows.entries()) {
-    if (row.h < 9) continue;
-    // Lit for as long as the worker is known to have been there.
-    const ended = row.lane.ends.at(-1);
-    const a = Math.max(pen.start, pen.x(row.lane.first) - PAD_LEFT);
-    const b = ended === undefined ? pen.end : Math.min(pen.end, pen.x(ended.at) + PAD_LEFT);
-    if (b > a) {
-      ctx.fillStyle = ink.stripLit;
-      pen.band(a, b, row.y + 1, row.y + row.h);
-      ctx.fill();
-    }
-    if (i === 0) continue;
-    ctx.strokeStyle = ink.stripLine;
-    ctx.lineWidth = 1;
-    pen.rule(pen.start, pen.end, Math.round(row.y) + 0.5);
-  }
+  for (const row of rows) pen.ground(row);
   for (const row of rows) {
     const { turns, requests } = row.lane;
     pen.line(row);
@@ -623,7 +637,7 @@ function paintWords(pen: Pen): Written {
     const room = new Room(
       // Nothing is written behind the playhead's usual place, the present.
       Math.min(width, pen.x(present.now)),
-      pleats.map(({ x0, x1 }) => [x0 + 4, x1 - 4]),
+      pleats,
     );
     ctx.font = `500 11px ${sans}`;
     const here = byRow.get(row) ?? [];
@@ -677,7 +691,8 @@ function paintWords(pen: Pen): Written {
       if (fit < Math.min(18, full.length)) continue;
       const shown = full.length > fit ? `${full.slice(0, fit - 1)}…` : full;
       const w = shown.length * advance;
-      if (!room.free(x, x + w)) continue;
+      // Each name begins at its own call's bar, which tells it from the one before.
+      if (!room.free(x, x + w, 5)) continue;
       room.take(x, x + w);
       written.set(`call:${call.seq}`, { lane: row.lane.id, left: x, width: w });
       ctx.fillText(shown, x, y);
@@ -688,10 +703,12 @@ function paintWords(pen: Pen): Written {
 
 function paintRuler(pen: Pen): void {
   const { ctx, top } = pen;
-  const { ink, scale, width, sans, edges, present } = pen.view;
+  const { ink, scale, width, sans, edges, present, left: leftAt } = pen.view;
   const { major, minor } = ticksFor(scale.ppm);
   const line = new Room(width);
   const now = pen.x(present.now);
+  const stem =
+    leftAt === null || leftAt <= scale.tape.from ? Number.NEGATIVE_INFINITY : pen.x(leftAt);
   ctx.textBaseline = "alphabetic";
   /** Words on a ground of their own: the stem of "You Left" and the playhead's line pass behind the canvas. */
   const plate = (words: string, left: number, w: number, y: number, tone = ink.textStrong) => {
@@ -724,7 +741,10 @@ function paintRuler(pen: Pen): void {
       ctx.font = `${midnight ? 600 : 500} 11px ${sans}`;
       const w = ctx.measureText(words).width;
       // The playhead rests at the present: the last label makes way for its line.
-      const left = x + w / 2 > now - 4 && x - w / 2 < now + 4 ? now - 6 - w : x - w / 2;
+      const home = x + w / 2 > now - 4 && x - w / 2 < now + 4 ? now - 6 - w : x - w / 2;
+      // It stands beside the stem of "You Left" too, on the side it is on already.
+      const beside = home < stem + EDGE_GAP && home + w > stem - EDGE_GAP;
+      const left = !beside ? home : x >= stem ? stem + EDGE_GAP : stem - EDGE_GAP - w;
       if (!line.free(left, left + w, 8)) continue;
       line.take(left, left + w);
       plate(words, left, w, top - 9, midnight ? ink.textStrong : ink.textSoft);
@@ -763,7 +783,7 @@ export function paintSelection(
   pen.outline();
   ctx.clip();
   ctx.fillStyle = ink.strip;
-  ctx.globalAlpha = 0.68;
+  ctx.globalAlpha = SCRIM;
   ctx.fill();
   ctx.globalAlpha = 0.5;
   pen.folds();
@@ -830,14 +850,24 @@ function nameFor(
   const w = ctx.measureText(words).width;
   const y = row.cy - row.radius - 5;
   const left = x + 8 + w > Math.min(pen.view.width, pen.end) - 2 ? x - 8 - w : x + 8;
-  ctx.fillStyle = ink.strip;
+  ctx.save();
+  ctx.beginPath();
   for (const old of written.values()) {
     const own = old.left <= x + 12 && old.left + old.width >= x - 12;
     const under = old.left < left + w + 4 && old.left + old.width > left - 4;
-    if (old.lane === row.lane.id && (own || under)) {
-      ctx.fillRect(old.left - 1, y - 10, old.width + 2, 13);
-    }
+    if (old.lane !== row.lane.id || !(own || under)) continue;
+    const top = Math.max(row.y, y - 10);
+    ctx.rect(old.left - 1, top, old.width + 2, y + 3 - top);
   }
+  ctx.clip();
+  // The bare lane again and the scrim over it: a plain patch would show on a lit lane.
+  ctx.fillStyle = ink.strip;
+  ctx.fillRect(0, row.y, pen.view.width, row.h);
+  pen.ground(row);
+  ctx.fillStyle = ink.strip;
+  ctx.globalAlpha = SCRIM;
+  ctx.fillRect(0, row.y, pen.view.width, row.h);
+  ctx.restore();
   return { words, left, y };
 }
 

@@ -316,8 +316,8 @@ export interface Edge {
 /** The digits' widths in the ruler's bold type, 0 to 9; they are not all alike, and only so do two times that fit share a line. */
 const DIGITS = [7.7, 3.9, 6.4, 6.6, 7.1, 6.8, 7, 5.9, 6.9, 7];
 const COLON = 2.7;
-/** From a fold to its times: a playhead that rests on the edge stands between the two. */
-const EDGE_GAP = 6;
+/** From a line on the ruler to the words beside it: a playhead that rests on a fold's edge stands between the two. */
+export const EDGE_GAP = 6;
 /** How far a time may reach over its own fold, where nothing else is written. */
 const EDGE_OVER = 16;
 /** A narrower fold stands in a view of days, where its times would say nothing. */
