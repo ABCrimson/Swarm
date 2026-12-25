@@ -965,9 +965,9 @@ mod tests {
         );
     }
 
-    /// F-06 over the wire: `expectedRemote` that no longer matches
-    /// `origin` refuses the push as `pushRejected`, settles the attempt
-    /// once with that error, and records nothing as shipped.
+    /// Over the wire, an `expectedRemote` that no longer matches `origin`
+    /// refuses the push as `pushRejected`, settles the attempt once with
+    /// that error, and records nothing as shipped.
     #[tokio::test]
     async fn test_git_push_with_a_stale_expected_remote_is_rejected_and_settles_once() {
         let (ctx, _dir, events) = test_ctx();

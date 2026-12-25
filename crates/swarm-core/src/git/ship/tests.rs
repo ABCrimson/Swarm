@@ -1858,7 +1858,7 @@ fn test_push_outcome_sha_is_the_remote_tip_and_records_the_upstream() {
     assert_eq!(upstream.stdout_trimmed(), "origin/swarm/happy-abcd1234");
 }
 
-/// B-1: the receipt is the push record, written by the push itself — no
+/// The receipt is the push record, written by the push itself — no
 /// `set_last_shipped` (so no event-log seq) is needed, and a branch
 /// rename afterwards changes nothing.
 #[test]
@@ -1881,7 +1881,7 @@ fn test_push_records_the_receipt_and_a_rename_does_not_change_it() {
     );
 }
 
-/// B-1: with a push record the compare page targets the pushed branch,
+/// With a push record the compare page targets the pushed branch,
 /// even after a rename; without one it falls back to the live branch.
 #[test]
 fn test_compare_url_uses_the_recorded_branch_after_a_rename() {
@@ -2085,7 +2085,7 @@ fn test_push_commit_refuses_a_sha_that_is_not_an_object_id() {
     assert_eq!(err.output, None);
 }
 
-/// F-06: the push is bound to the remote the preview showed. An `origin`
+/// The push is bound to the remote the preview showed. An `origin`
 /// re-pointed between the preview and the push is refused before
 /// anything is sent, as `pushRejected`, and neither remote receives the
 /// branch.
@@ -2125,9 +2125,9 @@ fn test_push_refuses_an_origin_changed_since_the_preview() {
     assert_eq!(recorded_push(&registry, id), None);
 }
 
-/// F-06, the reverse state: with the remote the preview showed, the push
-/// goes through; a push URL changed since then (`remote.origin.pushurl`,
-/// where `git push` actually sends) is refused like a changed `url`.
+/// The reverse state: with the remote the preview showed, the push goes
+/// through; a push URL changed since then (`remote.origin.pushurl`, where
+/// `git push` actually sends) is refused like a changed `url`.
 #[test]
 fn test_push_with_the_previewed_remote_pushes_and_a_new_pushurl_is_refused() {
     let branch = "swarm/bound-origin-abcd1234";

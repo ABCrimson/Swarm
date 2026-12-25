@@ -167,8 +167,7 @@ async fn stop(
     .expect("the stop task completes")
 }
 
-/// The Windows premise of F-08: a hung app-server behind its shim ends
-/// with the shim, `node` included.
+/// A hung app-server behind its shim ends with the shim, `node` included.
 #[tokio::test]
 async fn test_stop_ends_a_hung_app_server_beneath_its_shim() {
     let scratch = Scratch::new();
