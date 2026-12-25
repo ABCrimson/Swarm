@@ -144,14 +144,8 @@ pub fn spawn_pty(
         cmd.env(key, value);
     }
 
-    let child = pair
-        .slave
-        .spawn_command(cmd)
-        .context("failed to spawn the shell on the PTY")?;
-    // The shell holds its own handle to the terminal; ours is not needed.
-    drop(pair.slave);
-
-    let pid = child.process_id();
+    // Every fallible step comes before the spawn: an error after it would
+    // drop the child without killing or reaping it.
     let writer = pair
         .master
         .take_writer()
@@ -160,6 +154,13 @@ pub fn spawn_pty(
         .master
         .try_clone_reader()
         .context("failed to clone the PTY master reader")?;
+    let child = pair
+        .slave
+        .spawn_command(cmd)
+        .context("failed to spawn the shell on the PTY")?;
+    // The shell holds its own handle to the terminal; ours is not needed.
+    drop(pair.slave);
+    let pid = child.process_id();
 
     Ok(PtySpawn {
         master: pair.master,
