@@ -1500,7 +1500,7 @@ Asks the endpoint configured in `plugins.updater` (`tauri.conf.json`: the reposi
 | `body`      | `string` (optional) | Release notes, if any                          |
 | `date`      | `string` (optional) | Publication date as the manifest states it (RFC 3339) |
 
-**Errors (string):** the updater's message when it is not configured or the check fails (network error, malformed manifest).
+**Errors (string):** the updater's message when it is not configured or the check fails (network error, no answer within 30 s, malformed manifest).
 
 **Example:**
 
