@@ -116,13 +116,10 @@ export function useWebGPU(): UseWebGPUResult {
   useEffect(() => {
     if (!canvas || !enabled) return;
     if (generation > 0) console.info(`[webgpu] Re-initializing after device loss (#${generation})`);
-    // No reassigned `let`s: the React Compiler skips a hook whose effect closures reassign a
-    // local, so disposal is an AbortSignal and the owned device and recovery timer sit in a holder.
     const disposal = new AbortController();
     const { signal } = disposal;
-    const held: { owned: WebGPUContext | null; recovery?: ReturnType<typeof setTimeout> } = {
-      owned: null,
-    };
+    let owned: WebGPUContext | null = null;
+    let recovery: ReturnType<typeof setTimeout> | undefined;
 
     const onDeviceLost = (): void => {
       if (signal.aborted) return; // our own destroy() below
@@ -132,7 +129,7 @@ export function useWebGPU(): UseWebGPUResult {
         setFailureReason("GPU Device Request Failed");
         return;
       }
-      held.recovery = setTimeout(() => setGeneration((g) => g + 1), RECOVERY_DELAY_MS);
+      recovery = setTimeout(() => setGeneration((g) => g + 1), RECOVERY_DELAY_MS);
     };
 
     const run = initChainRef.current.then(async () => {
@@ -146,7 +143,7 @@ export function useWebGPU(): UseWebGPUResult {
         result.value.device.destroy();
         return;
       }
-      held.owned = result.value;
+      owned = result.value;
       setGpu(result.value);
       setFailureReason(null);
     });
@@ -156,8 +153,8 @@ export function useWebGPU(): UseWebGPUResult {
 
     return () => {
       disposal.abort();
-      clearTimeout(held.recovery);
-      held.owned?.device.destroy();
+      clearTimeout(recovery);
+      owned?.device.destroy();
       setGpu(null);
     };
   }, [canvas, enabled, generation]);

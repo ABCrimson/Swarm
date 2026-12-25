@@ -186,22 +186,17 @@ function ParticleCanvas(): React.ReactElement {
   // ── Render loop ──
   useEffect(() => {
     if (!device || !context || !system) return;
-    // One effect-local object, not `let`s: the React Compiler skips a
-    // component whose effect reassigns a captured variable from a callback
-    // that runs after render (here every animation frame).
-    const loop = {
-      raf: 0,
-      lastFrame: null as number | null,
-      backlogMs: 0,
-      measuring: false,
-      samples: [] as number[],
-    };
+    let raf = 0;
+    let lastFrame: number | null = null;
+    let backlogMs = 0;
+    let measuring = false;
+    let samples: number[] = [];
 
     const recordLatency = (ms: number): void => {
-      loop.samples.push(ms);
-      if (loop.samples.length < SAMPLE_WINDOW) return;
-      const avg = loop.samples.reduce((sum, ms) => sum + ms, 0) / loop.samples.length;
-      loop.samples = [];
+      samples.push(ms);
+      if (samples.length < SAMPLE_WINDOW) return;
+      const avg = samples.reduce((sum, ms) => sum + ms, 0) / samples.length;
+      samples = [];
       setGpuFrameTime(avg);
 
       const current = drawCountRef.current;
@@ -219,16 +214,16 @@ function ParticleCanvas(): React.ReactElement {
 
     const frame = (now: number): void => {
       // Scheduled first: nothing below can stop the loop.
-      loop.raf = requestAnimationFrame(frame);
+      raf = requestAnimationFrame(frame);
 
-      loop.backlogMs += loop.lastFrame === null ? STEP_MS : now - loop.lastFrame;
-      loop.lastFrame = now;
-      let steps = Math.floor(loop.backlogMs / STEP_MS);
+      backlogMs += lastFrame === null ? STEP_MS : now - lastFrame;
+      lastFrame = now;
+      let steps = Math.floor(backlogMs / STEP_MS);
       if (steps > MAX_STEPS_PER_FRAME) {
         steps = MAX_STEPS_PER_FRAME;
-        loop.backlogMs = 0;
+        backlogMs = 0;
       } else {
-        loop.backlogMs -= steps * STEP_MS;
+        backlogMs -= steps * STEP_MS;
       }
 
       try {
@@ -254,15 +249,15 @@ function ParticleCanvas(): React.ReactElement {
         }
         device.queue.submit([encoder.finish()]);
 
-        if (!loop.measuring) {
-          loop.measuring = true;
+        if (!measuring) {
+          measuring = true;
           device.queue.onSubmittedWorkDone().then(
             () => {
-              loop.measuring = false;
+              measuring = false;
               recordLatency(performance.now() - submitted);
             },
             () => {
-              loop.measuring = false;
+              measuring = false;
             },
           );
         }
@@ -272,8 +267,8 @@ function ParticleCanvas(): React.ReactElement {
       }
     };
 
-    loop.raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(loop.raf);
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
   }, [device, context, system, targets, setGpuFrameTime, setParticleCount]);
 
   return (
