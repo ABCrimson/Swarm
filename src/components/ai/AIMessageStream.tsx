@@ -123,9 +123,7 @@ const HASH_COMMENT_LANGUAGES = new Set([
 
 /** The `TOKEN_CLASSES` entry for one code token, or `undefined` for a token drawn plain. */
 function tokenClass(token: string, hashComments: boolean): string | undefined {
-  if (token.startsWith("//") || (hashComments && token.startsWith("#"))) {
-    return TOKEN_CLASSES.comment;
-  }
+  if (token.startsWith(hashComments ? "#" : "//")) return TOKEN_CLASSES.comment;
   if (/^(["`]|'.*'$)/.test(token) && token.length > 1) return TOKEN_CLASSES.string;
   if (/^\d+\.?\d*$/.test(token)) return TOKEN_CLASSES.number;
   if (CODE_KEYWORDS.has(token)) return TOKEN_CLASSES.keyword;
@@ -134,18 +132,25 @@ function tokenClass(token: string, hashComments: boolean): string | undefined {
 
 /**
  * One code line cut into tokens, each with its `TOKEN_CLASSES` entry, for
- * `paintSpelled`; joined, the tokens are exactly the line. Rust lifetimes
- * (`'a`) are matched before single-quoted strings so they don't swallow the
- * rest of the line.
+ * `paintSpelled`; joined, the tokens are exactly the line. An apostrophe that
+ * opens no string is matched before single-quoted strings, so it doesn't
+ * swallow the rest of the line: a lifetime (`'a`) in Rust, and elsewhere only
+ * an English contraction's (`don't`, `I'm`), as in markup or untagged output.
+ * `//` starts a comment only where `#` does not (it divides in Python), also
+ * right after other punctuation (`foo();// note`), but not after a colon or a
+ * slash, so the `//` of a URL (`https://`, `file:///`) stays plain.
  */
 function highlightCodeLine(line: string, language: string | undefined): PaintToken[] {
   const hashComments = language !== undefined && HASH_COMMENT_LANGUAGES.has(language);
+  const isRust = language === "rust" || language === "rs";
   // An unterminated quote runs to the end of the line as one token, so no
   // match is retried from every quote; the trailing `.` alternative still
   // guarantees every other character (a lone backtick) lands in some token.
   const tokenPattern = hashComments
-    ? /(\/\/.*$|(?:^|(?<=\s))#.*$|"(?:[^"\\]|\\.)*"?|'[A-Za-z_]\w*\b(?!')|'(?:[^'\\]|\\.)*'?|`[^`]*`|\b\w+\b|\d+\.?\d*|[^\w\s"'`]+|\s+|.)/g
-    : /(\/\/.*$|"(?:[^"\\]|\\.)*"?|'[A-Za-z_]\w*\b(?!')|'(?:[^'\\]|\\.)*'?|`[^`]*`|\b\w+\b|\d+\.?\d*|[^\w\s"'`]+|\s+|.)/g;
+    ? /((?:^|(?<=\s))#.*$|"(?:[^"\\]|\\.)*"?|(?<=[A-Za-z]{2}|\bI)'(?:t|s|re|ll|ve|d|m)\b(?!')|'(?:[^'\\]|\\.)*'?|`[^`]*`|\d+(?:\.\d+)?\b|\b\w+\b|[^\w\s"'`]+|\s+|.)/g
+    : isRust
+      ? /(\/\/.*$|"(?:[^"\\]|\\.)*"?|'[A-Za-z_]\w*\b(?!')|'(?:[^'\\]|\\.)*'?|`[^`]*`|\d+(?:\.\d+)?\b|\b\w+\b|(?:(?!(?<![:/])\/\/)[^\w\s"'`])+|\s+|.)/g
+      : /(\/\/.*$|"(?:[^"\\]|\\.)*"?|(?<=[A-Za-z]{2}|\bI)'(?:t|s|re|ll|ve|d|m)\b(?!')|'(?:[^'\\]|\\.)*'?|`[^`]*`|\d+(?:\.\d+)?\b|\b\w+\b|(?:(?!(?<![:/])\/\/)[^\w\s"'`])+|\s+|.)/g;
   return line
     .matchAll(tokenPattern)
     .map(([token]): PaintToken => {

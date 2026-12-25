@@ -89,6 +89,43 @@ describe("AIMessageStream", () => {
     expect(sh?.querySelector(".italic")).toHaveTextContent("# note");
   });
 
+  /** Renders one fenced `code` line in `language`. */
+  function renderCode(language: string, code: string): HTMLElement {
+    return render(
+      <AIMessageStream content={`\`\`\`${language}\n${code}\n\`\`\``} isStreaming={false} />,
+    ).container;
+  }
+
+  /** The text of each element of `container` that matches `selector`. */
+  function texts(container: HTMLElement, selector: string): (string | null)[] {
+    return [...container.querySelectorAll(selector)].map((element) => element.textContent);
+  }
+
+  it("draws a single-quoted string as one string, whatever it holds", () => {
+    expect(texts(renderCode("js", "import x from 'react-dom/client'"), ".text-lime")).toEqual([
+      "'react-dom/client'",
+    ]);
+    const python = renderCode("python", "print('this is not new')");
+    expect(texts(python, ".text-lime")).toEqual(["'this is not new'"]);
+    // `print` is no keyword and `new` is inside the string, so the string is the only span.
+    expect(texts(python, "pre code > span > span")).toEqual(["'this is not new'"]);
+  });
+
+  it("opens no string at a contraction's apostrophe or a Rust lifetime", () => {
+    expect(texts(renderCode("tsx", "<p>Don't do it</p>"), ".text-lime")).toEqual([]);
+    expect(texts(renderCode("rust", "fn f<'a>(x: &'a str) {}"), ".text-lime")).toEqual([]);
+  });
+
+  it("starts a comment at // after punctuation, but not in a hash-comment language or a URL", () => {
+    expect(texts(renderCode("js", "foo();// note"), ".italic")).toEqual(["// note"]);
+    expect(texts(renderCode("python", "a = b // 2 + c"), ".italic")).toEqual([]);
+    expect(texts(renderCode("js", "http://a.b file:///x"), ".italic")).toEqual([]);
+  });
+
+  it("draws a decimal as one number", () => {
+    expect(texts(renderCode("js", "x = 3.14;"), ".text-amber")).toEqual(["3.14"]);
+  });
+
   it("marks a spelled character in a code line as a sibling of its tokens", () => {
     const content = `\`\`\`ts\nconst n = 42${RLO};\nconst s = "x${RLO}y";\n\`\`\``;
     const { container } = render(<AIMessageStream content={content} isStreaming={false} />);
