@@ -1695,7 +1695,7 @@ The frontend's `waitFor` (in `src/lib/event-bus.ts`) is the general primitive fo
 const events = await invoke("events_since", { afterSeq: 100 });
 ```
 
-Returns **persisted** envelopes with `seq > afterSeq`, ascending, in the same shape a live envelope has. Used by the frontend to backfill after a detected sequence gap (`connectEventBus` in `src/lib/event-bus.ts`), and by `swarmd` (which reads the same log directly) to replay history to a reconnecting client. Ephemeral types (`worker_output`, `system_metrics`, `system_log`, `agent_turn_delta`, and `worker_input` rows with `source == "terminal"`) never appear in the result, by construction. An engine with no database file has no history and returns an empty page; a configured database file that is missing is an error.
+Returns **persisted** envelopes with `seq > afterSeq`, ascending, in the same shape a live envelope has. Used by the frontend to backfill after a detected sequence gap (`connectEventBus` in `src/lib/event-bus.ts`) and to read history for the Recorder page (`src/lib/recorder/feed.ts`), and by `swarmd` (which reads the same log directly) to replay history to a reconnecting client. Ephemeral types (`worker_output`, `system_metrics`, `system_log`, `agent_turn_delta`, and `worker_input` rows with `source == "terminal"`) never appear in the result, by construction. An engine with no database file has no history and returns an empty page; a configured database file that is missing is an error.
 
 **Parameters:**
 

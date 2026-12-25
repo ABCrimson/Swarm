@@ -40,6 +40,10 @@ one of them without breaking a type.
   and `null` until the backend's list has arrived. With `null` every request without a recorded end
   counts as waiting, so one left behind by a crash can be announced until the list is in; with the list, a
   request of a worker that is gone stops waiting once that worker counts as silent.
+- **The shell's Needs Approval marks count something else.** `useWaitingWorkers` counts what the chats of this
+  window can answer, the Recorder what the log leaves open. They differ after a reload, which empties an agent's
+  chat but not the log, and for a Claude Code request the adapter has already denied by its ten minutes, which
+  the chat counts until its turn settles. Open Worker goes to the chat only when the chat holds the request.
 - **A shell that exits does not end the worker's agent session.** `worker_state: error` says only that the
   worker's terminal is gone. An agent's turns and requests go on after it, until `agent_session_exited` or
   `worker_killed`. The exit can also come first: a shell can die while its agent is still starting, and the
@@ -50,6 +54,9 @@ one of them without breaking a type.
   drawn like a recorded one.
 - **Codex reports no price,** and its token usage is a running total over the thread. Take the last value;
   never sum it.
+- **The model can change inside a session.** `agent_model_changed` moves one turn (a Codex reroute) or every
+  later one (Claude Code's refusal fallback). Ask `modelAt` for the model at a moment; the session's start only
+  names the first.
 - **An unknown event type is a plain mark.** The log holds rows from other builds, so `payload.ts` reads a
   field as what it is found to be. A missing one is `null`, never an exception.
 
