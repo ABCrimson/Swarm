@@ -77,10 +77,20 @@ interface FileRow {
   readonly reason: string | null;
 }
 
-/** Deduplicated union of `staged`/`unstaged`/`untracked` paths, annotated with each file's skip reason (if any). */
-function buildFileRows(preflight: ShipPreflight): FileRow[] {
+/**
+ * The deduplicated changed paths `mode` considers, annotated with each
+ * file's skip reason (if any): the index alone in `"staged"` mode, where the
+ * diff stat counts nothing else and preflight checks no other path against
+ * the deny list, so an untracked credential would be listed without its
+ * reason.
+ */
+function buildFileRows(preflight: ShipPreflight, mode: StagingMode): FileRow[] {
   const skipped = new Map(preflight.skipped.map((s) => [s.path, s.reason]));
-  const paths = new Set([...preflight.staged, ...preflight.unstaged, ...preflight.untracked]);
+  const paths = new Set(
+    mode === "staged"
+      ? preflight.staged
+      : [...preflight.staged, ...preflight.unstaged, ...preflight.untracked],
+  );
   return [...paths].map((path) => ({ path, reason: skipped.get(path) ?? null }));
 }
 
@@ -285,7 +295,7 @@ export function ShipPreview({
   // The summary streams from the webview straight to Anthropic.
   const canGenerateProse = hasCapability("localAiChat");
   const stagingId = useId();
-  const fileRows = buildFileRows(preflight);
+  const fileRows = buildFileRows(preflight, mode);
   const disabled = !preflight.canShip || message.trim() === "";
   const compareDisabled = disabled || !preflight.hostSupportsCompare;
 
@@ -371,7 +381,8 @@ export function ShipPreview({
         )}
       </div>
 
-      {preflight.staged.length > 0 && (
+      {/* Also while Already Staged is selected with an empty index (Ship Again keeps the mode), so All Changes can be picked again. */}
+      {(preflight.staged.length > 0 || mode === "staged") && (
         <div className={SECTION_CLASS}>
           <fieldset className="m-0 min-w-0 border-0 p-0">
             <legend className={`${LABEL_CLASS} mb-1.5 p-0`}>Staging Mode</legend>

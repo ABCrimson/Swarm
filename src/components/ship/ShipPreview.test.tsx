@@ -396,6 +396,22 @@ describe("ShipPreview — preview details and editing", () => {
     expect(screen.getByText("2 Commits Behind")).toBeInTheDocument();
   });
 
+  it("lists only the staged files in staged mode", () => {
+    renderPreview({
+      mode: "staged",
+      preflight: makePreflight({
+        staged: ["src/lib.rs"],
+        unstaged: ["src/main.rs"],
+        untracked: [".env"],
+        skipped: [],
+      }),
+    });
+    const files = within(screen.getByRole("list", { name: "Changed Files" })).getAllByRole(
+      "listitem",
+    );
+    expect(files.map((item) => item.textContent)).toEqual(["src/lib.rs"]);
+  });
+
   it("shows a changed file's path as a path, and the branch as free text", () => {
     renderPreview({
       preflight: makePreflight({
@@ -458,7 +474,15 @@ describe("ShipPreview — preview details and editing", () => {
     expect(props.onModeChange).toHaveBeenCalledExactlyOnceWith("staged");
   });
 
-  it("hides the staging-mode toggle when nothing is pre-staged", () => {
+  it("keeps the staging-mode toggle in staged mode once the index is empty, so All Changes can be picked", async () => {
+    const user = userEvent.setup();
+    const props = renderPreview({ mode: "staged", preflight: makePreflight({ staged: [] }) });
+    expect(screen.getByRole("radio", { name: "Already Staged" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "All Changes" }));
+    expect(props.onModeChange).toHaveBeenCalledExactlyOnceWith("all");
+  });
+
+  it("hides the staging-mode toggle in all mode when nothing is pre-staged", () => {
     renderPreview();
     expect(screen.queryByRole("radio", { name: "Already Staged" })).not.toBeInTheDocument();
   });
