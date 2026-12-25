@@ -384,7 +384,7 @@ const readFileTool = createTool(
       maxLines === undefined ? fullContent : fullContent.split("\n").slice(0, maxLines).join("\n");
     return { success: true, data: { path, content } };
   },
-  { argKey: ({ path }) => path },
+  { argKey: ({ path, maxLines }) => `${path}\0${maxLines ?? ""}` },
 );
 
 const writeFileTool = createTool(

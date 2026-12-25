@@ -20,9 +20,9 @@ forever; and the prompt was a sentence interpolating model text, which a crafted
 `toolRegistry.get(name).execute()` cannot act unapproved. `get_metrics` and the sandboxed custom tools
 have no backend side effect and are not gated. Answers are Allow Once, Allow For Session and Deny.
 
-- A session grant is keyed by tool, worker and the exact argument (the command string, the path as
-  given, the worker id, the spawn name). It never releases another pending call, and `write_file`
-  is never offered one.
+- A session grant is keyed by tool, worker and the exact arguments (the command string, the path as
+  given and `read_file`'s line limit, the worker id, the spawn name). It never releases another
+  pending call, and `write_file` is never offered one.
 - `ToolApprovalPrompt` shows one waiting call at a time, the oldest, with the count of the others
   beside its tool name. It shows the tool and every field of the validated input as escaped data:
   backslashes doubled, newline/CR/tab spelled out, every other control, bidi and zero-width
