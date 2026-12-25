@@ -93,7 +93,12 @@ export default defineConfig({
         // reloaded a test", the scanner missed an import (one it cannot
         // follow statically); neither Vitest nor Vite has a switch that fails
         // the run on that reload, so read the warning.
-        optimizeDeps: { force: true },
+        optimizeDeps: {
+          force: true,
+          // The scan never enters src/workers/elk.worker.ts, and WorkerGraph's
+          // legend case runs the real layout engine that worker imports.
+          include: ["elkjs/lib/elk-worker.js"],
+        },
         // Compiles a suite's stylesheet imports (`#test/browser-styles`) the
         // way vite.config.ts does for the app.
         plugins: [tailwindcss()],
