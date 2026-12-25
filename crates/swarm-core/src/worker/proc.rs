@@ -227,8 +227,9 @@ pub struct PipedHandle {
     pub child: Child,
     /// Complete NDJSON lines framed from the child's stdout, in order.
     /// Bounded: a slow consumer backs the stream up, nothing is dropped.
-    /// Closes once stdout reaches end of stream (the child exited or
-    /// closed it).
+    /// Closes once stdout reaches end of stream: the child and every
+    /// process that inherited its stdout have exited or closed it, so it
+    /// can stay open after the child itself is gone.
     pub lines: mpsc::Receiver<String>,
     /// Receives the framer's [`AppError::LineTooLong`] if the child ever
     /// writes an unterminated line past [`MAX_LINE_BYTES`]. Framing goes
@@ -346,9 +347,10 @@ impl PipedHandle {
 /// stderr is drained by a `piped-err-<pid>` thread, so a child writing
 /// diagnostics can never block on a full pipe, and its last bytes are
 /// kept in [`PipedHandle::stderr_tail`]. Both reader threads are plain
-/// named threads, not the runtime's blocking pool (they live as long as
-/// the child), and both end at end of stream, which the OS reports as
-/// soon as the child exits.
+/// named threads, not the runtime's blocking pool (they live at least as
+/// long as the pipes they read), and each ends at end of stream, which
+/// comes once the child and every process that inherited that pipe have
+/// exited or closed it, possibly after the child's own exit.
 ///
 /// `args` is an argument vector, never a shell string. The child
 /// inherits the process environment plus `env`, and starts in `cwd`
