@@ -375,8 +375,9 @@ fn worktrees_root(registry: &WorkerRegistry) -> Result<PathBuf, AppError> {
 ///
 /// - [`AppError::RegistryFull`]: the registry is at capacity; nothing
 ///   was created.
-/// - [`AppError::Git`]: repo discovery, `HEAD` resolution, or `worktree
-///   add`/`lock` failed (only with `repo_root`).
+/// - [`AppError::Git`] or [`AppError::GitTimeout`]: repo discovery,
+///   `HEAD` resolution, or `worktree add`/`lock` failed or exceeded its
+///   budget (only with `repo_root`).
 /// - [`AppError::Io`]: worktree isolation with no configured
 ///   `worktrees_root` on a host with no resolvable home directory
 ///   ([`std::io::ErrorKind::NotFound`]); nothing was created.
