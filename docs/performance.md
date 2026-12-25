@@ -34,8 +34,12 @@
 - No manual `useMemo`/`useCallback` -- the compiler handles dependency tracking; `pnpm check:compiler` fails the build when a key component ships uncompiled
 - `useDeferredValue` for non-urgent content: streamed AI text (`AIMessageStream`), the log search (`LogViewer`) and the history search (`HistorySearch`) -- typing stays responsive without a debounce timer
 - `startTransition` for navigation (`useNavigate`) and worker actions (`useWorker`)
-- Lazy page loading via `React.lazy()` + `Suspense` -- all 8 pages are code-split (`PageHost.tsx`). Visited pages stay mounted inside `<Activity>` (hidden, effects unmounted, state kept), so returning to a page is instant
+- Lazy page loading via `React.lazy()` + `Suspense` -- all 9 pages are code-split (`PageHost.tsx`). Visited pages stay mounted inside `<Activity>` (hidden, effects unmounted, state kept), so returning to a page is instant
 - `onIdle` (`#lib/idle`) defers startup tasks: `requestIdleCallback` where the webview has it, a macrotask on WebKit
+
+### The Recorder
+
+The drag of the Recorder's playhead over a 50,000-event log, by engine, and what its long frames in WebKit are: [Measuring It](recorder.md#measuring-it).
 
 ### Boot
 

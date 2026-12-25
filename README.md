@@ -186,6 +186,7 @@ Also published at <https://abcrimson.github.io/Swarm/>.
 | [Contributing](docs/contributing.md) | Development setup, code standards, and contribution guidelines. |
 | [The `swarmd` Daemon](docs/daemon.md) | Running SWARM Orchestrator headless, as a per-user background program reachable over an authenticated WebSocket. |
 | [End-to-End Testing](docs/e2e.md) | Playwright coverage for the frontend shell, its hard boundary, and the documented (not yet built) path past it. |
+| [The Flight Recorder](docs/recorder.md) | What the Recorder page can and cannot know from the event log, and the traps in drawing and measuring it. |
 | [Performance Architecture](docs/performance.md) | Performance targets, budgets, and implementation details. |
 | [Roadmap](docs/roadmap.md) | The next ten major releases and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions of 2026-12-01. |
 | [Updater Keys](docs/updater-keys.md) | How the in-app updater is signed: the Ed25519 keypair, the CI signing flow, signed-version enforcement, and how each Linux bundle would update. |

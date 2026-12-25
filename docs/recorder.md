@@ -1,0 +1,115 @@
+# The Flight Recorder
+
+> What the Recorder can and cannot know from the event log, and the traps in drawing it.
+
+---
+
+The Recorder page (`src/pages/Recorder.tsx`) draws the persisted event log as one strip of time with a
+lane per worker. It is read-only: it calls `events_since`, listens to live events, and sends no command
+that changes anything.
+
+| Where | What it owns |
+| --- | --- |
+| `src/lib/recorder/` | Everything that decides: the feed, the fold, the answers read from the fold, the strip's scale, layout, words and playhead (`Deck`). No React. Only `paint.ts`, `deck.ts` and `absence.ts` touch the browser. |
+| `src/components/recorder/` | What is on screen: two canvases, the DOM over them, and `recorder.css`. |
+| `src/pages/Recorder.tsx` | The wiring to the worker store and navigation, and nothing else. |
+
+## What The Log Does Not Say
+
+The fold (`recording.ts`) works from these facts about the log. A change to an adapter's events can break
+one of them without breaking a type.
+
+- **A CLI turn has no start event.** Its start is its settlement less `durationMs`; while it runs, only its
+  first event is known.
+- **A webview chat turn has a start and no end.** It reaches as far as the last event that cites it as its
+  cause.
+- **No event records the answer to a permission request.** The result of the tool call it held up is the
+  first sign of one. A Claude Code request older than ten minutes is not waiting, because the adapter
+  denies it then (`PERMISSION_DECISION_TIMEOUT`).
+- **A crash records nothing.** A worker unheard for 15 minutes in the middle of a turn is drawn as silent,
+  not as working or failed.
+- **The log cannot say which workers exist now.** The page passes the ids of the worker store as `live`,
+  and `null` until the backend's list has arrived. With `null` a request is never announced as waiting on
+  you, because its worker may be gone.
+- **The adapters record no cause.** A link in the details is either the log's own `causeSeq` or a join on an
+  id both events carry (tool call, turn, ship), and it always says which. An inferred link must never be
+  drawn like a recorded one.
+- **Codex reports no price,** and its token usage is a running total over the thread. Take the last value;
+  never sum it.
+- **An unknown event type is a plain mark.** The log holds rows from other builds, so `payload.ts` reads a
+  field as what it is found to be. A missing one is `null`, never an exception.
+
+## Reading The Log
+
+- `events_since` reads only forward and at most 5,000 rows, and seqs are shared with telemetry that is never
+  persisted. "The newest 5,000" therefore has to be searched for (`RecorderFeed`): the density of one
+  stretch of seqs says how far back to reach for the next. The page opens on those and loads earlier ones
+  on request.
+- **No command counts events,** so the button says "Load Up To 5,000 Earlier Events" and not how many there
+  are.
+- **A hole in the seqs is not missing history.** Only a read that failed is, and the strip shows that stretch
+  as "Not Loaded". Drawing it as quiet would claim that nothing happened.
+- The live subscription and the event bus's cursor are taken in the same tick: what the cursor covers is
+  read from the log, everything after it arrives live.
+- A stretch of more than five minutes in which no worker recorded anything folds, with its length on the
+  crease. Pixels are therefore not proportional to time across a fold. Go through `Scale`, never through a
+  factor.
+- `Recording`'s types are the seam for the server-side projection of [0.15.0](roadmap.md#0150-durable-spine):
+  code that reads only them, and not the log, survives it.
+
+## When You Were Away
+
+The strip opens on the stretch since the window was last in view. That is one `localStorage` key,
+`swarm.recorder.absence`, per browser, because the write has to be done when the handler returns.
+
+No event reliably announces that the person left. A desktop window that closes fires no `pagehide`, sleep
+fires nothing, and on Windows a minimized window still counts as `visible`: wry does not tell WebView2 about
+it, and the page keeps running at full rate. So the time is also noted every 30 seconds while the window is
+in view, a window parked at Windows' minimized position counts as out of view, and a gap of five minutes or
+more is an absence. Do not reduce this to `visibilitychange`.
+
+## Drawing
+
+- The lower canvas is drawn again only when the view changes, never when the playhead moves. The playhead,
+  the veil and the grip are elements that move by `transform`. The upper canvas holds the selection and its
+  thread.
+- While dragging, the lane headers follow on every frame, and what stands under the strip at most every
+  60 ms (`desk` in `DeckState`). A component picks its pace through `useSwarmAt`.
+- **The veil is cut off by its box, not by `clip-path`.** A `clip-path` inside a group that has `opacity`
+  leaves the whole group blank in WebKit.
+- Canvas text is drawn in a fallback font until the fonts are in, and canvas colours do not follow a theme.
+  `useInk` reads both again; a colour read once at mount goes stale.
+- **Shape carries the meaning, colour repeats it.** With protanopia the failed and the interrupted colour
+  look alike, so a new mark needs its own glyph in `marks.ts`, not only a new token.
+
+## Mounting It Elsewhere
+
+`Recorder` (`src/components/recorder/Recorder.tsx`) measures its own box and never the window. Its layout
+changes at 640 and 880 pixels of its own width, by container queries, so it works beside something else.
+`workers` narrows it to some workers and `source` gives it another log. Its box needs a height: the
+container is sized by its parent, not by its content.
+
+## Measuring It
+
+A drag across the strip at 1440 x 900, with a 50,000-event log of ten nights, measured on 2026-12-25 on an
+Intel Core Ultra 9 290HX Plus while other work kept every core busy:
+
+| Engine | Loaded | p99 frame | Frames over 50 ms |
+| --- | --- | --- | --- |
+| Chromium | Newest 5,000 | 16.8 ms | None |
+| Chromium | All 50,000 | 16.8 ms | 4 in the first 6 of 24 drags (longest 133 ms), none in the other 18 |
+| WebKit in a 4-core Linux container, no GPU | Newest 5,000 | 81 to 173 ms; 29 to 33 ms while the machine was quiet | A fifth to three fifths on the busy machine |
+
+After a garbage collection the JavaScript heap holds 10 MB with 5,000 events and 22 MB with 50,000
+(Chromium).
+
+- **WebKit's long frames are paint, not script.** Layout takes about 1 ms a frame. When text changes, WebKit
+  without a GPU also redoes the `backdrop-filter` of the app shell's `glass-panel` surfaces. Nine plain lines
+  of changing text in the same shell, with the Recorder removed, had a p99 of 59 to 152 ms on the busy machine,
+  and 36 to 49 ms without the filter; the Recorder without the filter had 52 to 98 ms, the rest being its own
+  text. How much of this a WKWebView or WebKitGTK window with a GPU shows is not measured.
+- **Never measure frames under Playwright's fake clock.** `page.clock` replaces `requestAnimationFrame` with
+  timers and reported 170 ms frames in WebKit that do not exist. Move the fixture's times to the present
+  instead.
+- Measure a bare page with one moving line in the same session. On a busy machine WebKit misses frames on
+  that page too.

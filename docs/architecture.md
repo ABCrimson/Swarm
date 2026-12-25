@@ -88,7 +88,7 @@ Principles that hold throughout:
 | `crates/swarmd/` | The headless daemon: `auth`, `cli`, `exposure` (the plaintext exposure gate), `ws`, `serve_ui`, `stall` (the HTTP write-stall watch), and per-user service units in `service/`. |
 | `src-tauri/` | `swarm-desktop`, the Tauri shell: `lib.rs`, `startup.rs`, `lifecycle.rs`, `message_box.rs`, `quit_guard.rs`, `attention.rs`, `dialog_grants.rs`, `build.rs` (ACL manifest), `commands/{mod,native,command_list}.rs`, the test-only contract checks `capability_contract.rs`, `config_contract.rs` and `frontend_contract.rs`, `capabilities/default.json`, `tauri.conf.json`. |
 | `src/` | The frontend. `boot.ts` → `main.tsx` → `App.tsx`; `components/`, `hooks/`, `lib/`, `store/`, `pages/`, `workers/elk.worker.ts`, `styles/`, `test/`. |
-| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts` drives the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
+| `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript and recorder specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts` drives the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
 | `biome-plugins/` | The raw-OKLCH GritQL plugins, their fixtures and `check-raw-oklch.ts` (`pnpm check:raw-oklch`). |
 | `scripts/`, `site/` | The React Compiler gate (`check-react-compiler.ts`), `sync-reference-repos.ts` (pinned upstream sources into the gitignored `.repos/`) and the documentation site build. |
 | `docs/` | This file, [api.md](api.md), [daemon.md](daemon.md), [adr/](adr/README.md), and the rest. |
@@ -737,7 +737,7 @@ immer.
 
 ### Pages and components
 
-`PageHost` renders the eight pages (`dashboard`, `workers`, `sessions`, `metrics`, `logs`, `tools`,
+`PageHost` renders the nine pages (`dashboard`, `workers`, `recorder`, `sessions`, `metrics`, `logs`, `tools`,
 `workspace`, `settings`) as lazy chunks, each kept mounted in an `<Activity>` once visited; navigation
 through `useNavigate` animates with a `ViewTransition`. `AppShell` is a CSS grid (sidebar, top bar, page
 area, status bar) over the particle background; its entrance is pure CSS (`@starting-style`). The
@@ -751,7 +751,8 @@ probed provider status and trust-tier copy), and `CausalityPanel`. `WorkerDetail
 `src/lib/lineage.ts`) as a labelled list of buttons in one sub-list per relation, so the cause chain is reachable as text and by keyboard.
 The settings API key field, the spawn dialog's provider probes and the workspace file tree read keyed module-level promise caches with `use()`, under a
 Suspense boundary around only the reading field or row; `ui/Reveal` cross-fades that boundary with a
-`ViewTransition`. Other component groups: `ai/`,
+`ViewTransition`. The Recorder page draws the persisted event log over time, read-only
+([recorder.md](recorder.md)). Other component groups: `ai/`,
 `session/`, `metrics/`, `logs/`, `workspace/` (file tree and viewer, desktop only), `tools/` (custom
 tool builder), `ship/`, `ui/`.
 
@@ -768,7 +769,8 @@ whose endpoint is gone without deleting them.
   feeds ELK, so a repeated edge does not relayout.
 - User-drawn edges are `kind: "manual"`, React state only, a separate legend group, and the only edges
   workflow export touches.
-- `CausalityPanel` is a focus-trapped modal that walks `causeSeq` backward (the ring first, then
+- `CausalityPanel` is a focus-trapped modal that walks `causeSeq` backward (`src/lib/causality-walk.ts`, which
+  the Recorder's details share; the ring first, then
   `events_since` with `limit: 1`) up to 50 hops, and says "Cause Event Not Available (Ephemeral Or
   Pruned)" instead of presenting a cold trail as a root. The graph's Delete and zoom shortcuts are off
   while it is open.
@@ -836,7 +838,8 @@ See [SECURITY.md](../SECURITY.md) for the reporting policy.
 True at this commit and deliberately not hidden:
 
 - Nothing counts provider requests, so `system_metrics` reports no request rate.
-- The provenance graph is session-scoped (never hydrated from the log) and a relayout overwrites manual
+- The provenance graph is session-scoped (never hydrated from the log; the Recorder is the view that reads
+  history) and a relayout overwrites manual
   node drags.
 - Killing a worker signals only its shell; a detached process can keep a worktree busy
   (`disposition: "failed"`). Only the configured default repo is pruned at startup.
