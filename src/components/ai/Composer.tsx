@@ -1,5 +1,7 @@
 /**
- * Grows with its draft (`field-sizing: content`) from one row to 160 px. The
+ * Grows with its draft (`field-sizing: content`) from one row to 160 px, or to
+ * 30% of a short pane (the chat root is the size container), so the transcript
+ * stays in view. The
  * placeholder stays on one line, cut with an ellipsis: in a narrow pane with
  * buttons beside it, a wrapped placeholder grew Chromium's empty box to two
  * rows, and WebKit, which sizes the box without it, cut its second line
@@ -11,7 +13,7 @@
  * more.
  */
 const TEXTAREA =
-  "swarm-input h-auto max-h-40 min-h-10.5 flex-1 resize-none px-3.5 py-2.5 text-(length:--text-md) leading-5 [field-sizing:content] text-ellipsis placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap";
+  "swarm-input h-auto max-h-[round(down,min(10rem,30cqh),1px)] min-h-10.5 flex-1 resize-none px-3.5 py-2.5 text-(length:--text-md) leading-5 [field-sizing:content] text-ellipsis placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap";
 
 interface ComposerProps {
   readonly ref?: React.Ref<HTMLTextAreaElement>;

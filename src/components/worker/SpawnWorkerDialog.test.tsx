@@ -175,7 +175,7 @@ describe("SpawnWorkerDialog", () => {
     await user.click(screen.getByRole("radio", { name: "Claude Code" }));
 
     expect(screen.getByRole("radio", { name: "Write-Enabled" })).toHaveAccessibleDescription(
-      /rm, rmdir, mv, cp And sed Run In The Working Directory Without Asking/,
+      /rm, rmdir, cp And sed Run In The Working Directory Without Asking, And So Do mv Before Claude Code 2\.1\.340 And PowerShell's Set-Content, Add-Content, Clear-Content And Remove-Item/,
     );
     expect(screen.queryByText(/Always Blocked/)).not.toBeInTheDocument();
   });

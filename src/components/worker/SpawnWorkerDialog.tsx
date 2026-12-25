@@ -171,8 +171,10 @@ interface SpawnWorkerDialogProps {
  *   dontAsk` plus a deny list for the writing tools; Standard =
  *   `--permission-mode manual` (commands with side effects and file
  *   edits are asked of the human); Write-Enabled = `--permission-mode
- *   acceptEdits` (file edits and mkdir/touch/rm/rmdir/mv/cp/sed in the
- *   working directory run, other commands are asked). Asks are answered
+ *   acceptEdits` (file edits and mkdir/touch/rm/rmdir/cp/sed in the
+ *   working directory run, as do mv before Claude Code 2.1.340 and
+ *   PowerShell's Set-Content, Add-Content, Clear-Content and Remove-Item
+ *   where that tool is on; other commands are asked). Asks are answered
  *   from the worker's chat. Restricted has no command tools; Standard and
  *   Write-Enabled deny a few destructive Bash spellings, a convenience
  *   fence and not a boundary (`rm -fr` is not matched).
@@ -195,7 +197,7 @@ const TRUST_TIER_INFO = {
     write_enabled: {
       label: "Write-Enabled",
       explanation:
-        "File Edits And The Commands mkdir, touch, rm, rmdir, mv, cp And sed Run In The Working Directory Without Asking; Other Commands Ask You First. Common Spellings Of sudo And rm -rf Are Blocked Outright.",
+        "File Edits And The Commands mkdir, touch, rm, rmdir, cp And sed Run In The Working Directory Without Asking, And So Do mv Before Claude Code 2.1.340 And PowerShell's Set-Content, Add-Content, Clear-Content And Remove-Item; Other Commands Ask You First. Common Spellings Of sudo And rm -rf Are Blocked Outright.",
     },
   },
   codex: {

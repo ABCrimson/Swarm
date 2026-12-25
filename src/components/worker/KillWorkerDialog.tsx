@@ -2,6 +2,7 @@ import { useAtom } from "jotai";
 import { useEffect } from "react";
 import { ConfirmDialog } from "#components/ui/ConfirmDialog";
 import { escapeForDisplay } from "#lib/display-escape";
+import { useAgentSessionStore } from "#store/agent-sessions";
 import { killRequestAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
@@ -22,6 +23,9 @@ export function KillWorkerDialog(): React.ReactElement | null {
   const worktreePath = useWorkerStore((s) =>
     workerId ? s.workers.get(workerId)?.worktreePath : undefined,
   );
+  const hasSession = useAgentSessionStore(
+    (s) => workerId !== undefined && s.sessions.has(workerId),
+  );
 
   useEffect(() => {
     if (workerId === undefined) return undefined;
@@ -41,7 +45,7 @@ export function KillWorkerDialog(): React.ReactElement | null {
         if (confirmed) request.run();
       }}
     >
-      Its Terminal And Agent Session End.
+      {hasSession ? "Its Terminal And Agent Session End." : "Its Terminal Ends."}
       {worktreePath != null && " Uncommitted Changes In Its Worktree Are Kept."}
     </ConfirmDialog>
   );

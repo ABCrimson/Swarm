@@ -114,7 +114,7 @@ function blockText(kind: string, content: unknown): string {
 
 // ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
-const CONTAINER = "flex h-full flex-col overflow-hidden";
+const CONTAINER = "@container-size flex h-full flex-col overflow-hidden";
 
 /** `column-reverse` pins the scroll position to the newest row natively, and leaves it alone once the user scrolls up. `scroll-area` marks it as a house scroller (`src/styles/components.css`). The container clips overflow, so the focus ring is drawn inside the scroller (`-outline-offset-2`). The top 12px fade out under the pane label, so a row is never cut hard mid-line there; the mask drops while the scroller or a row in it has keyboard focus, so no ring is faded. */
 const SCROLLER =

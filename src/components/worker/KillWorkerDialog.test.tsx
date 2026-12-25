@@ -75,6 +75,7 @@ beforeEach(() => {
 describe("KillWorkerDialog", () => {
   it("names the worker and what ends, and runs the kill only once confirmed", async () => {
     addWorker();
+    startSession();
     const { run, user } = await askToKill();
 
     const dialog = screen.getByRole("alertdialog", { name: "Kill Lint Fixer?" });
@@ -92,7 +93,7 @@ describe("KillWorkerDialog", () => {
     await askToKill();
 
     expect(screen.getByRole("alertdialog")).toHaveAccessibleDescription(
-      "Its Terminal And Agent Session End. Uncommitted Changes In Its Worktree Are Kept.",
+      "Its Terminal Ends. Uncommitted Changes In Its Worktree Are Kept.",
     );
   });
 

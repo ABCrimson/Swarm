@@ -23,7 +23,7 @@ import { ToolCallDisplay } from "./ToolCallDisplay.tsx";
 
 // ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
-const CHAT_CONTAINER = "flex h-full flex-col overflow-hidden bg-surface-0";
+const CHAT_CONTAINER = "@container-size flex h-full flex-col overflow-hidden bg-surface-0";
 
 /**
  * `column-reverse` keeps the scroll position pinned to the newest

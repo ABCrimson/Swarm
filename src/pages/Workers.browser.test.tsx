@@ -3,7 +3,9 @@
 // one box on Detail, AI Chat and Ship, so a tab switch neither moves the tabs
 // nor resizes the graph, and at the smallest window (800 px,
 // src-tauri/tauri.conf.json) it leaves the graph at least two fifths of the
-// row and the AI Chat toolbar still names the model. The ELK layout runs in
+// row and the AI Chat toolbar still names the model. A List row beside the
+// panel keeps its name and state readable, and a long draft leaves the
+// transcript in view. The ELK layout runs in
 // the test-only worker fake, and `#lib/tauri` is mocked in spy mode, as in
 // WorkerGraph's suite.
 
@@ -15,6 +17,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { ensureTemporal } from "#lib/polyfills";
 import { Workers } from "#pages/Workers";
+import { useAgentSessionStore } from "#store/agent-sessions";
 import { detailPanelOpenAtom, selectedWorkerIdAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 import { MockElkWorker } from "#test/elk-worker-fake";
@@ -51,12 +54,33 @@ afterEach(async () => {
   root = undefined;
   host = undefined;
   useWorkerStore.getState().removeWorker("w-a");
+  useAgentSessionStore.getState().removeSession("w-a");
   store.set(selectedWorkerIdAtom, null);
   store.set(detailPanelOpenAtom, false);
   vi.unstubAllGlobals();
   vi.resetAllMocks();
   await page.viewport(1280, 800);
 });
+
+function startSession(): void {
+  useAgentSessionStore.getState().setSession("w-a", {
+    workerId: "w-a",
+    provider: "claude_code",
+    sessionKey: "sess-1",
+    model: "claude-fable-5-2",
+    cwd: "/repo",
+    capabilities: {
+      partialDeltas: true,
+      resume: true,
+      nativeCost: true,
+      permissionModes: [],
+      cancelGranularity: "graceful",
+      interruptMidturn: false,
+      worktreeAware: true,
+      interactivePermissions: true,
+    },
+  });
+}
 
 /** Mounts the page beside a sidebar-wide gap and returns the panel's box on each tab. */
 async function panelBoxes(viewportWidth: number): Promise<{ left: number; width: number }[]> {
@@ -110,4 +134,32 @@ it("still names the chat's model at the smallest window", async () => {
   await expect
     .element(page.getByRole("button", { name: "Inject Instruction", exact: true }))
     .toBeVisible();
+});
+
+it.each([1024, 800])("keeps a list row's name and state readable at %i px", async (width) => {
+  startSession();
+  await panelBoxes(width);
+  await page.getByRole("tab", { name: "List" }).click();
+
+  const row = page.getByRole("button", { name: /^Alpha/ }).element();
+  const [name, ...pills] = [...(row.firstElementChild?.children ?? [])];
+  const state = row.lastElementChild?.getBoundingClientRect();
+  expect(name?.getBoundingClientRect().width).toBeGreaterThan(20);
+  expect(pills).toHaveLength(2);
+  for (const pill of pills)
+    expect(pill.getBoundingClientRect().right).toBeLessThanOrEqual(state?.left ?? 0);
+});
+
+it("leaves the transcript in view under a long draft in a short window", async () => {
+  startSession();
+  await panelBoxes(800);
+  await page.getByRole("tab", { name: "AI Chat" }).click();
+
+  const box = page.getByRole("textbox", { name: "Message Claude Code" });
+  await box.fill(Array.from({ length: 12 }, (_, i) => `Line ${i + 1}`).join("\n"));
+
+  const area = box.element();
+  expect(area.scrollHeight).toBeGreaterThan(area.clientHeight);
+  const log = page.getByRole("log").element();
+  expect(log.clientHeight).toBeGreaterThanOrEqual(40);
 });

@@ -68,8 +68,8 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
         }}
         className="glass-panel flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border border-border-2 px-4 py-3 text-left transition-colors hover:border-border-3 aria-current:border-plasma/30 aria-current:bg-plasma/8"
       >
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-display text-md font-semibold text-fg-bright">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="max-w-full truncate font-display text-md font-semibold text-fg-bright">
             {escapeForDisplay(name ?? id.slice(0, 8))}
           </span>
           {branch != null && (
@@ -78,7 +78,7 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
               size="sm"
               maxWidth={160}
               title={escapeForDisplay(branch)}
-              className="font-mono"
+              className="max-w-full font-mono"
             >
               {escapeForDisplay(branch)}
             </Pill>
@@ -87,7 +87,9 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
             <ProviderBadge provider={agentSession.provider} model={agentSession.model} />
           )}
         </span>
-        <Badge state={state}>{stateLabels[state]}</Badge>
+        <Badge state={state} className="shrink-0">
+          {stateLabels[state]}
+        </Badge>
       </button>
     </li>
   );
