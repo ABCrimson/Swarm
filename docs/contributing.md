@@ -169,7 +169,7 @@ Every user-facing UI string is Title Case.
 # From the repository root
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo test --workspace --locked --all-targets
 cargo deny check
 ```
 
@@ -301,7 +301,7 @@ docs(api): document the ship_context causal record
 2. **Run all checks locally** (the same gates CI runs, from `AGENTS.md`):
    ```bash
    # Frontend
-   pnpm typecheck          # app, worker, node, e2e and browser-test tsconfigs
+   pnpm typecheck          # app, worker, node, e2e, browser-test and unit-test tsconfigs
    pnpm exec biome ci .
    pnpm check:raw-oklch    # the raw-OKLCH gate still fails its fixtures; no stale exception
    pnpm test:coverage
@@ -315,7 +315,9 @@ docs(api): document the ship_context causal record
    # Backend, from the repository root
    cargo fmt --all --check
    cargo clippy --workspace --all-targets --locked -- -D warnings
-   cargo test --workspace --locked
+   cargo test --workspace --locked --all-targets
+   cargo test --locked --doc -p swarm-core -p swarmd   # doctests: Tauri-free crates only (ci.yml says why)
+   RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked -p swarm-core -p swarmd
    cargo deny check
    # swarm-core and swarmd stay Tauri-free (ci.yml `rust-policy`): no line may match ^tauri
    for crate in swarm-core swarmd; do
@@ -369,13 +371,13 @@ docs(api): document the ship_context causal record
 
 ```bash
 # From the repository root
-cargo test --workspace --locked
+cargo test --workspace --locked --all-targets
 
 # Run a specific test
 cargo test -p swarm-core test_registry_insert_get_remove
 
 # Run tests with output
-cargo test --workspace -- --nocapture
+cargo test --workspace --locked --all-targets -- --nocapture
 
 # Run doc-tests only
 cargo test --locked --doc -p swarm-core -p swarmd
