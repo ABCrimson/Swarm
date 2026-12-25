@@ -82,14 +82,12 @@ command_list!(commands);
 /// Wired"): the message bus, the single-session read and agent-session
 /// shutdown. The webview's capability grants none of them, and the
 /// contract tests check both that and that no frontend source names one.
-/// `list_agent_sessions` is here until `#lib/tauri` calls it.
 #[cfg(test)]
 pub(crate) const NOT_WIRED: &[&str] = &[
     "bus_send",
     "bus_list_channels",
     "get_session",
     "agent_shutdown",
-    "list_agent_sessions",
 ];
 
 /// Dispatches `command` with the invoke's JSON arguments, inside a

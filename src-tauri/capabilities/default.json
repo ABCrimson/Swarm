@@ -33,6 +33,7 @@
     "allow-agent-probe",
     "allow-agent-permission-respond",
     "allow-set-agent-concurrency",
+    "allow-list-agent-sessions",
     "allow-read-config",
     "allow-write-config",
     "allow-read-file",

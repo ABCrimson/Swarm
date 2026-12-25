@@ -13,6 +13,8 @@ import {
   AgentModelChangedPayloadSchema,
   AgentPermissionRequestPayloadSchema,
   AgentSessionExitedPayloadSchema,
+  AgentSessionListSchema,
+  AgentSessionSnapshotSchema,
   AgentSessionStartedPayloadSchema,
   AgentToolCallPayloadSchema,
   AgentToolResultPayloadSchema,
@@ -22,10 +24,13 @@ import {
   CancelGranularitySchema,
   CapabilitiesSchema,
   ModelChangeScopeSchema,
+  OpenPermissionSchema,
+  OpenTurnSchema,
   PermissionDecisionSchema,
   ProbeReportSchema,
   ProviderIdSchema,
   TrustTierSchema,
+  TurnSlotsSchema,
 } from "#lib/agent-events";
 import { enumVariants, renameAll, source, structFields } from "#test/rust-source";
 
@@ -44,6 +49,11 @@ const STRUCTS: readonly [string, string, z.ZodObject][] = [
   [emitter, "AgentSessionExitedPayload", AgentSessionExitedPayloadSchema],
   [adapter, "Capabilities", CapabilitiesSchema],
   [adapter, "ProbeReport", ProbeReportSchema],
+  [adapter, "OpenTurn", OpenTurnSchema],
+  [adapter, "OpenPermission", OpenPermissionSchema],
+  [adapter, "AgentSessionSnapshot", AgentSessionSnapshotSchema],
+  [source("agent/scheduler.rs"), "TurnSlots", TurnSlotsSchema],
+  [source("commands/agent.rs"), "AgentSessionList", AgentSessionListSchema],
 ];
 
 const ENUMS: readonly [string, string, z.ZodEnum][] = [

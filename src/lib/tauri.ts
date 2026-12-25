@@ -1,8 +1,14 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import * as z from "zod";
-import type { PermissionDecision, ProbeReport, ProviderId, TrustTier } from "#lib/agent-events";
-import { ProbeReportSchema } from "#lib/agent-events";
+import type {
+  AgentSessionList,
+  PermissionDecision,
+  ProbeReport,
+  ProviderId,
+  TrustTier,
+} from "#lib/agent-events";
+import { AgentSessionListSchema, ProbeReportSchema } from "#lib/agent-events";
 import {
   EVENT_PAYLOAD_SCHEMAS,
   type EventPayload,
@@ -292,6 +298,28 @@ export async function agentSendTurn(workerId: string, prompt: string): Promise<v
  */
 export async function agentCancel(workerId: string, turnId: string): Promise<void> {
   return invoke<void>("agent_cancel", { workerId, turnId });
+}
+
+/**
+ * Every live agent session with its running turn and open questions, and the
+ * turn slots (Rust's `list_agent_sessions`). `null` when nobody can say:
+ * without a backend transport, and from a server too old to know the command.
+ */
+export async function listAgentSessions(): Promise<AgentSessionList | null> {
+  if (!hasTransport()) return null;
+  let raw: unknown;
+  try {
+    raw = await invoke("list_agent_sessions");
+  } catch (err) {
+    if (typeof err === "string" && err.startsWith("Unknown Command:")) return null;
+    throw err;
+  }
+  if (raw == null) return null;
+  return parseResponse(
+    AgentSessionListSchema,
+    raw,
+    "Agent Session List Returned An Unexpected Shape.",
+  );
 }
 
 /**
