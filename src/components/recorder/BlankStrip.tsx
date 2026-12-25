@@ -13,10 +13,10 @@ export function BlankStrip({
   readonly onSpawn: () => void;
   readonly onRetry: () => void;
 }): React.ReactElement {
-  const { range, heading, words } = BLANKS[state];
+  const { heading, words } = BLANKS[state];
   return (
     <>
-      <RecorderTitle title={title} range={range} />
+      <RecorderTitle title={title} range="What Every Worker Did, As One Strip Of Time" />
       <div className="rec-blank" data-state={state} aria-busy={state === "loading"}>
         <div role={state === "failed" ? "alert" : "status"}>
           <h2>{heading}</h2>
@@ -39,18 +39,15 @@ export function BlankStrip({
 
 const BLANKS = {
   loading: {
-    range: "Reading The Log",
     heading: "Reading The Log",
     words: "The Newest Events Come First. Earlier Ones Stay On Disk Until You Ask For Them.",
   },
   empty: {
-    range: "No Events Yet",
     heading: "Nothing Recorded Yet",
     words:
       "Swarm Records What Every Worker Does, Even With This Window Closed. Spawn One And Its Lane Starts Here.",
   },
   failed: {
-    range: "The Log Could Not Be Read",
     heading: "The Log Could Not Be Read",
     words: "Your Workers Are Not Affected.",
   },

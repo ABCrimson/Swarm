@@ -222,30 +222,38 @@
   /* ── Head ──────────────────────────────────────── */
 
   .rec-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 8px 16px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    column-gap: 16px;
     padding: 22px var(--side) 10px;
 
     p {
+      grid-area: 2 / 1 / auto / -1;
       color: var(--color-fg-muted);
     }
 
-    .rec-note {
-      margin-top: 4px;
+    /* Clear of the tools above, at the cost of the bare room below. */
+    p:has(.rec-btn) {
+      margin-block: 4px -4px;
     }
 
-    .rec-note .rec-btn {
-      margin-left: 6px;
+    /* In the line of the range, and no higher than a target has to be. */
+    p .rec-btn {
+      height: 24px;
+      margin-block: -2px;
+      padding: 0 6px;
+      font-size: var(--text-xs);
     }
   }
 
   .rec-tools {
+    grid-area: 1 / 2;
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+    /* Taller than the title by less than the title's line has to spare. */
+    margin-bottom: -4px;
     padding-top: 4px;
   }
 

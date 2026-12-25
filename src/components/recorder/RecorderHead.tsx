@@ -17,11 +17,11 @@ export function RecorderTitle({
 }): React.ReactElement {
   return (
     <header className="rec-head">
-      <div>
-        <h1>{title}</h1>
-        <p>{range}</p>
-        {note !== null && <p className="rec-note">{note}</p>}
-      </div>
+      <h1>{title}</h1>
+      <p>
+        {range}
+        {note !== null && <>. {note}</>}
+      </p>
       {children}
     </header>
   );
