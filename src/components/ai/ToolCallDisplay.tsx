@@ -193,11 +193,17 @@ function graphemePrefix(text: string, count: number): string {
   return text.slice(0, end);
 }
 
+/** `text` parsed as JSON. Numbers keep their source text, so an id past 2^53 or a trailing zero is shown as the tool printed it. */
 function parseJson(
   text: string,
 ): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
   try {
-    return { ok: true, value: JSON.parse(text) };
+    return {
+      ok: true,
+      value: JSON.parse(text, (_key, value: unknown, { source }) =>
+        typeof value === "number" && source !== undefined ? JSON.rawJSON(source) : value,
+      ),
+    };
   } catch {
     return { ok: false };
   }
@@ -205,7 +211,8 @@ function parseJson(
 
 function ResultViewer({ result }: { readonly result: string }): React.ReactElement {
   const [collapsed, setCollapsed] = useState(result.length > COLLAPSE_THRESHOLD);
-  const parsed = parseJson(result);
+  // Parsed only when shown: a collapsed preview is the raw text.
+  const parsed = collapsed ? undefined : parseJson(result);
 
   return (
     <div>
@@ -215,7 +222,7 @@ function ResultViewer({ result }: { readonly result: string }): React.ReactEleme
             <CodeText text={spellInvisibleInCode(graphemePrefix(result, PREVIEW_CODE_POINTS))} />…
           </span>
         </pre>
-      ) : parsed.ok ? (
+      ) : parsed?.ok ? (
         <JsonBox data={parsed.value} />
       ) : (
         <pre

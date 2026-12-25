@@ -87,6 +87,17 @@ describe("ToolCallDisplay", () => {
     expect(details).not.toHaveAttribute("open");
   });
 
+  it.each([
+    ["a trailing zero", "1.10", "1.10"],
+    ["an id past 2^53", '{"id":12345678901234567890}', '{\n  "id": 12345678901234567890\n}'],
+  ])("shows a JSON result's number as the tool printed it: %s", (_case, result, shown) => {
+    const { container } = render(
+      <ToolCallDisplay name="run_command" input={{}} result={result} status="complete" />,
+    );
+
+    expect([...container.querySelectorAll("pre")].at(-1)?.textContent).toBe(shown);
+  });
+
   // Trojan Source: the card is the only record of a call that ran without an
   // approval, so no invisible character in it may reach the screen raw, as none
   // does in the escaped approval row.

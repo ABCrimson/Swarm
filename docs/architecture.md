@@ -649,8 +649,8 @@ The canvas, xterm, WebGPU, SVG-attribute and syntax-highlight consumers (`useTer
 `chart-theme.ts`, `particles.ts`, `postprocess.ts`, `syntax-highlight.ts`) are outside the gate, because
 they need concrete colours, and `tokens.css` itself is too.
 
-The bundle targets `esnext` and calls recent APIs (iterator helpers, `Error.isError`, `RegExp.escape`)
-unguarded, so the webview must be WebKit 18.4 or Chromium 136 class or newer: WebView2 (Chromium) on
+The bundle targets `esnext` and calls recent APIs (iterator helpers, `Error.isError`, `RegExp.escape`,
+`JSON.rawJSON`) unguarded, so the webview must be WebKit 18.4 or Chromium 136 class or newer: WebView2 (Chromium) on
 Windows, WKWebView on macOS, WebKitGTK on Linux ([ADR-0037](adr/0037-webkit-floor-and-macos-15-4.md)).
 macOS 15.4 is the minimum system version (`bundle.macOS.minimumSystemVersion`). On Windows
 `bundle.windows.minimumWebview2Version` makes both installers update an older WebView2: the NSIS
