@@ -89,7 +89,9 @@ fn read_root(path: &Path) -> Result<(Option<Map<String, Value>>, Option<PathBuf>
 
 /// Loads the persisted sessions into `manager`. A no-op when the file
 /// does not exist yet (a fresh data directory). The report says what was
-/// left out and where the file that still holds it is kept.
+/// left out and where the file that still holds it is kept. Every session
+/// is restored with no workers: none outlives the process that spawned it,
+/// so a saved membership names only dead workers.
 ///
 /// # Errors
 ///
@@ -119,6 +121,12 @@ pub fn load(paths: &Paths, manager: &SessionManager) -> Result<LoadReport, AppEr
                     tracing::warn!(error = %e, "skipping a sessions.json entry that does not parse");
                 })
                 .ok()
+                // No worker outlives the process that spawned it, so a saved
+                // membership names only dead workers.
+                .map(|mut session| {
+                    session.worker_ids.clear();
+                    session
+                })
         })
         .collect();
     if skipped > 0 {
@@ -238,6 +246,26 @@ mod tests {
         let manager = SessionManager::new();
         load(&paths, &manager).unwrap();
         assert_eq!(manager.get_session(&id).unwrap().name, "Legacy Session");
+    }
+
+    /// A saved membership names workers of the process that wrote it, so a
+    /// restored session starts empty, and the next save drops the old ids.
+    #[test]
+    fn test_load_drops_the_previous_runs_workers() {
+        let (dir, _cleanup) = temp_dir("sessions");
+        let paths = paths(&dir);
+        let manager = SessionManager::new();
+        let id = manager.create_session("Research".to_owned(), json!({})).id;
+        manager.add_worker_to_session(&id, Uuid::new_v4()).unwrap();
+        save(&paths, &manager).unwrap();
+
+        let restored = SessionManager::new();
+        load(&paths, &restored).unwrap();
+        assert!(restored.get_session(&id).unwrap().worker_ids.is_empty());
+        save(&paths, &restored).unwrap();
+        let root: Value =
+            serde_json::from_str(&fs::read_to_string(sessions_path(&paths)).unwrap()).unwrap();
+        assert_eq!(root["sessions"][0]["workerIds"], json!([]));
     }
 
     /// A malformed file is moved aside intact when it is loaded (the
