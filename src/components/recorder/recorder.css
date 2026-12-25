@@ -1432,18 +1432,37 @@
   }
 
   @container recorder (640px <= width < 880px) and (height < 740px) {
+    /* Under two headlines the strip gives up some height before the totals lose their last line. */
     .rec-body {
-      grid-template-rows: minmax(280px, 1fr) 42px;
+      grid-template-rows: minmax(260px, 1fr) 42px;
     }
 
     .rec-page > .rec-body {
-      flex-basis: 322px;
+      flex-basis: 302px;
     }
 
     /* Under a headline of three rows it gives up its last lines before the page scrolls. */
     .rec-page > .rec-desk {
       flex: 0 1 auto;
       min-height: 116px;
+    }
+
+    .rec-totals h2 {
+      line-height: 18px;
+    }
+
+    .rec-totals p:last-child {
+      margin-top: 0;
+    }
+
+    /* Only read aloud here: with a name a little longer it would push the button to a line of its own. */
+    .rec-headline ~ .rec-headline p {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      white-space: nowrap;
     }
   }
 

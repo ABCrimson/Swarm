@@ -28,8 +28,8 @@ import { rangeWords } from "#lib/recorder/words";
 /** The recorder's own width from which it has a gutter, and three columns under the strip. */
 const GUTTER_FROM = 640;
 const WIDE_FROM = 880;
-/** Until the strip is measured, and at the least; the stylesheet says the same of its box. */
-const STAGE_MIN = 280;
+/** Until the strip is measured, and at the least; the stylesheet never gives its box less. */
+const STAGE_MIN = 260;
 
 const NOBODY: readonly string[] = [];
 const NO_ASKS: readonly ReadonlyMap<number, number | null>[] = [];

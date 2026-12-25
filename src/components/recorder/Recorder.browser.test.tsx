@@ -721,6 +721,26 @@ describe("a question in the log and one in a chat", () => {
     const scroller = host?.querySelector(".rec-page");
     expect(scroller?.scrollHeight).toBe(scroller?.clientHeight);
   });
+
+  it.each([
+    [804, 692],
+    [1060, 724],
+  ])(
+    "both fit in a box of %i by %i over nights loaded in part, whose totals have a longer heading",
+    async (width, height) => {
+      await mount(width, height, {
+        asking: [night.workers["CSV Importer"]],
+        live: null,
+        source: logOf(fourNights()),
+      });
+      await expect.element(page.getByText("CSV Importer Asks You In Its Chat")).toBeVisible();
+      const last = host?.querySelector(".rec-totals p:last-child");
+      expect(last?.textContent).toMatch(/Written Since Then$/);
+      expect(last?.getBoundingClientRect().bottom).toBeLessThanOrEqual(height);
+      const scroller = host?.querySelector(".rec-page");
+      expect(scroller?.scrollHeight).toBe(scroller?.clientHeight);
+    },
+  );
 });
 
 describe("the totals of nights loaded in part", () => {
