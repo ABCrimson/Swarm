@@ -358,8 +358,9 @@ const UnixSecondsAsIso = z.int().transform((seconds) => new Date(seconds * 1000)
  * One entry of `list_workers`: Rust's `WorkerInfo`
  * (`crates/swarm-core/src/worker/handle.rs`). `startedAt` is Unix
  * seconds; it becomes the ISO string `Worker.startedAt` holds. Rust
- * writes `pid`, `worktreePath`, `branch` and `windowsBuild` as `null`
- * when unset and never omits them, so a renamed key fails the parse.
+ * writes `pid`, `worktreePath` and `branch` as `null` when unset and
+ * never omits them, so a renamed key fails the parse. `windowsBuild` may
+ * be missing, because a daemon older than the field can serve this bundle.
  */
 const WorkerInfoSchema = z
   .object({
@@ -370,7 +371,7 @@ const WorkerInfoSchema = z
     startedAt: UnixSecondsAsIso,
     worktreePath: z.string().nullable(),
     branch: z.string().nullable(),
-    windowsBuild: z.int().nonnegative().nullable(),
+    windowsBuild: z.int().nonnegative().nullish(),
   })
   .transform(
     ({ id, state, name, pid, startedAt, worktreePath, branch, windowsBuild }): Worker => ({

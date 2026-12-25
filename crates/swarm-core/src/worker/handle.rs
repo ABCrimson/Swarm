@@ -368,10 +368,12 @@ mod tests {
     use super::*;
 
     /// A `list_workers` row writes `pid`, `worktreePath`, `branch` and
-    /// `windowsBuild` as `null` when unset, never omits them: `WorkerInfoSchema` in
-    /// `src/lib/tauri.ts` takes each as `.nullable()` and rejects a row
-    /// without one, so a `skip_serializing_if` here would fail every
-    /// unisolated worker's row at runtime.
+    /// `windowsBuild` as `null` when unset, never omits them.
+    /// `WorkerInfoSchema` in `src/lib/tauri.ts` takes the first three as
+    /// `.nullable()` and rejects a row without one, so a
+    /// `skip_serializing_if` on them would fail every unisolated worker's
+    /// row at runtime. It accepts a row without `windowsBuild`, which an
+    /// older daemon sends, so only this test catches a rename of that key.
     #[test]
     fn test_worker_info_writes_unset_fields_as_null() {
         let info = WorkerInfo {

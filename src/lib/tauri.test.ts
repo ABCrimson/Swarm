@@ -437,7 +437,7 @@ describe("listWorkers", () => {
     expect((err as Error).cause).toBeInstanceOf(z.ZodError);
   });
 
-  it.each(["pid", "worktreePath", "branch", "windowsBuild"])(
+  it.each(["pid", "worktreePath", "branch"])(
     "rejects a row that omits %s, which Rust always sends, so a rename cannot pass silently",
     async (key) => {
       const row: Record<string, unknown> = {
@@ -456,6 +456,32 @@ describe("listWorkers", () => {
       await expect(listWorkers()).rejects.toThrow(/Unexpected Shape/);
     },
   );
+
+  it("accepts a row without windowsBuild, as a daemon older than the field sends it", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce([
+      {
+        id: WORKER_UUID,
+        state: "running",
+        name: "Shell",
+        pid: 4242,
+        startedAt: 0,
+        worktreePath: null,
+        branch: null,
+        lastShippedSeq: null,
+        lastShippedCommit: null,
+      },
+    ]);
+
+    await expect(listWorkers()).resolves.toStrictEqual([
+      {
+        id: WORKER_UUID,
+        state: "running",
+        name: "Shell",
+        pid: 4242,
+        startedAt: "1970-01-01T00:00:00.000Z",
+      },
+    ]);
+  });
 
   it("rejects a fractional startedAt", async () => {
     vi.mocked(tauriInvoke).mockResolvedValueOnce([
