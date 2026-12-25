@@ -78,7 +78,7 @@ Two owners, no overlap:
 `anthropic_api_key` is kept in a secret store behind the trait `SecretStore`
 (`crates/swarm-core/src/secrets/`): the OS keychain (the `keyring` crate, one native store per OS: Windows Credential
 Manager, macOS Keychain, the Secret Service on Linux) under service `swarm`, user `anthropic_api_key`, or,
-when `Entry::store_status()` reports no keychain (a headless `swarmd` with no Secret Service), the
+when `KeyringStore::open` finds no keychain (a headless `swarmd` with no Secret Service), the
 owner-only `<data dir>/swarm-secrets.json` (`0600` on Unix). The config functions still read and write
 the key, so `read_config` / `write_config` keep their shape and their `SecretFiltered` remote policy
 ([ADR-0021](0021-command-registry-remote-policy.md)); writing `null` or `""` deletes it. A key that an

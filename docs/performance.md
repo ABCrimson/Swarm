@@ -73,10 +73,10 @@ The desktop process builds one multi-threaded Tokio runtime (`install_async_runt
 | `DashMap` | 7.0.0-rc2 | Sharded concurrent map: worker registry, session manager, agent session registry, per-repository git locks |
 | `parking_lot::Mutex` | 0.13.0 | PTY child wrapping, the shared sysinfo `System`, the config file lock |
 | `parking_lot::RwLock` | 0.13.0 | System configuration (max workers, default shell), the message bus topic registry (bounded at 1024 topics) |
-| `tokio::sync::watch` | tokio 1.54.1 | The live agent-turn concurrency cap (`AgentScheduler`, default 3, changed at runtime); the dispatch loop starts a turn while its `JoinSet` holds fewer |
-| `tokio::sync::Semaphore` | tokio 1.54.1 | `swarmd` admission: authenticated WebSocket connections, upgrades still in their handshake, and 8 in-flight RPCs per connection |
-| `tokio::sync::mpsc` | tokio 1.54.1 | The scheduler's intake and the piped-process output channel (4096 capacity) |
-| `tokio::sync::broadcast` | tokio 1.54.1 | The orchestration engine's secondary fan-out of ordered events to subscribers (`OrchestrationEngine::subscribe`) |
+| `tokio::sync::watch` | tokio 1.55.0 | The live agent-turn concurrency cap (`AgentScheduler`, default 3, changed at runtime); the dispatch loop starts a turn while its `JoinSet` holds fewer |
+| `tokio::sync::Semaphore` | tokio 1.55.0 | `swarmd` admission: authenticated WebSocket connections, upgrades still in their handshake, and 8 in-flight RPCs per connection |
+| `tokio::sync::mpsc` | tokio 1.55.0 | The scheduler's intake and the piped-process output channel (4096 capacity) |
+| `tokio::sync::broadcast` | tokio 1.55.0 | The orchestration engine's secondary fan-out of ordered events to subscribers (`OrchestrationEngine::subscribe`) |
 
 `parking_lot` replaces `std::sync::Mutex`/`RwLock` everywhere (`clippy.toml` bans the std types): no poisoning and better behavior under contention. Worker metrics aggregate sequentially inside `spawn_blocking`; with a default registry cap of 64 workers, parallel dispatch would cost more than it saves.
 
