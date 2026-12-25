@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import { type Lane, SILENT_AFTER_MS } from "#lib/recorder/recording";
+import type { LiveSession, OpenPermission } from "#lib/thread/live";
+import { mostUrgent, nextChange, type StatusInput, threadStatus } from "#lib/thread/status";
+import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
+
+const recording = threadRecording();
+
+function laneOf(id: string): Lane {
+  const lane = recording.lanes.get(id);
+  if (lane === undefined) throw new Error(`The fixture has no thread ${id}`);
+  return lane;
+}
+
+function input(lane: Lane | null, more: Partial<StatusInput> = {}): StatusInput {
+  return {
+    lane,
+    alive: true,
+    session: undefined,
+    answered: new Set(),
+    streamedAt: null,
+    queued: null,
+    seenSeq: 0,
+    waitingOn: [],
+    now: NOW,
+    ...more,
+  };
+}
+
+const LISTED: OpenPermission = {
+  requestId: "7",
+  seq: 1_000_000,
+  turnId: "turn-7",
+  tool: "commandExecution",
+  input: { command: "pnpm migrate" },
+  inputTruncated: false,
+  askedAtMs: NOW - 60_000,
+};
+
+/** The live session of a thread; the status reads only its worker and its open questions. */
+function session(workerId: string, openPermissions?: readonly OpenPermission[]): LiveSession {
+  return {
+    workerId,
+    provider: "codex",
+    sessionKey: "key",
+    model: "gpt-6-astra",
+    cwd: "/w",
+    capabilities: {
+      partialDeltas: true,
+      resume: true,
+      nativeCost: false,
+      permissionModes: [],
+      cancelGranularity: "graceful",
+      interruptMidturn: false,
+      worktreeAware: true,
+      interactivePermissions: true,
+    },
+    openPermissions,
+  };
+}
+
+describe("threadStatus", () => {
+  // Today's log names no children and no queued message, so these two cannot read as designed.
+  const UNKNOWABLE: Readonly<Record<string, string>> = { columnar: "working", compactor: "new" };
+
+  it.each(Object.entries(THREADS))("reads %s as the design does", (key, thread) => {
+    const { alive, seenAt, status } = thread;
+    const seenSeq = seenAt === null ? 0 : recording.log.seqAt(seenAt);
+    expect(threadStatus(input(laneOf(thread.id), { alive, seenSeq })).kind).toBe(
+      UNKNOWABLE[key] ?? status,
+    );
+  });
+
+  it("names the request, and when Claude Code denies it by itself", () => {
+    expect(threadStatus(input(laneOf(THREADS.backfill.id)))).toMatchObject({
+      kind: "needs_you",
+      deadline: 1_798_117_509_647,
+      request: { requestId: "ddc47cfe-443d-41d9-95f9-287825edc2c4", tool: "Bash" },
+    });
+    expect(threadStatus(input(laneOf(THREADS["search-index"].id)))).toMatchObject({
+      kind: "needs_you",
+      deadline: null,
+      request: { requestId: "0" },
+    });
+  });
+
+  it("asks nobody past the deadline, once answered here, or for a worker that is gone", () => {
+    const lane = laneOf(THREADS.backfill.id);
+    const seq = lane.requests.at(-1)?.seq ?? 0;
+    expect(threadStatus(input(lane, { now: 1_798_117_509_647 })).kind).toBe("working");
+    expect(threadStatus(input(lane, { answered: new Set([seq]) })).kind).toBe("working");
+    expect(threadStatus(input(lane, { alive: false })).kind).toBe("silent");
+  });
+
+  it("asks what the server lists and the loaded log does not hold", () => {
+    const { id } = THREADS.hebrew;
+    const listed = session(id, [LISTED]);
+    for (const lane of [laneOf(id), null]) {
+      expect(threadStatus(input(lane, { session: listed }))).toMatchObject({
+        kind: "needs_you",
+        since: LISTED.askedAtMs,
+        deadline: null,
+        request: { seq: 1_000_000, requestId: "7", worker: id, turn: "turn-7", outcome: "waiting" },
+      });
+    }
+    const answered = new Set([1_000_000]);
+    expect(threadStatus(input(laneOf(id), { session: listed, answered })).kind).toBe("finished");
+    // The log has not acknowledged it: there is nothing to answer yet.
+    const early = session(id, [{ ...LISTED, seq: null }]);
+    expect(threadStatus(input(laneOf(id), { session: early })).kind).toBe("finished");
+  });
+
+  it("asks nothing that the server's list does not hold", () => {
+    const { id } = THREADS.backfill;
+    expect(threadStatus(input(laneOf(id), { session: session(id, []) })).kind).toBe("working");
+  });
+
+  it("asks nothing of a session that takes no answers", () => {
+    const { id } = THREADS.backfill;
+    const live = session(id);
+    const capabilities = { ...live.capabilities, interactivePermissions: false };
+    const status = threadStatus(input(laneOf(id), { session: { ...live, capabilities } }));
+    expect(status.kind).toBe("working");
+  });
+
+  it("stays working while text streams, and falls silent 15 minutes after the last of it", () => {
+    const lane = laneOf(THREADS.tides.id);
+    const last = lane.turns.at(-1)?.last ?? 0;
+    const late = last + SILENT_AFTER_MS + 1;
+    expect(threadStatus(input(lane, { now: late })).kind).toBe("silent");
+    expect(threadStatus(input(lane, { now: late, streamedAt: late - 1000 })).kind).toBe("working");
+  });
+
+  it("calls nothing ended before the list of workers is in", () => {
+    const { id, seenAt } = THREADS.forecast;
+    const seenSeq = recording.log.seqAt(seenAt);
+    expect(threadStatus(input(laneOf(id), { alive: null, seenSeq })).kind).toBe("idle");
+    expect(threadStatus(input(laneOf(id), { alive: false, seenSeq })).kind).toBe("ended");
+    expect(threadStatus(input(null)).kind).toBe("new");
+  });
+});
+
+describe("mostUrgent and nextChange", () => {
+  it("puts a question before a failure and work before rest", () => {
+    expect(mostUrgent(["idle", "failed", "needs_you"])).toBe("needs_you");
+    expect(mostUrgent(["finished", "working"])).toBe("working");
+    expect(mostUrgent([])).toBe("idle");
+  });
+
+  it("wakes for the nearest deadline, and looks again while only text keeps a turn alive", () => {
+    const asks = threadStatus(input(laneOf(THREADS.backfill.id)));
+    const works = threadStatus(input(laneOf(THREADS.tides.id)));
+    expect(nextChange([works, asks], NOW)).toBe(1_798_117_509_647);
+    const late = NOW + 2 * SILENT_AFTER_MS;
+    expect(nextChange([works], late)).toBe(late + 60_000);
+    expect(nextChange([threadStatus(input(null))], NOW)).toBeNull();
+  });
+});
