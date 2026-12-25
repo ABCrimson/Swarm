@@ -409,6 +409,20 @@ describe("ShipPanel", () => {
     expect(outside).toHaveFocus();
   });
 
+  it("moves focus from Commit Only to the running step", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    const commit = Promise.withResolvers<never>();
+    mockGitStageCommit.mockReturnValue(commit.promise);
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+    expect(await screen.findByRole("region", { name: "Ship In Progress" })).toHaveFocus();
+
+    // An unsettled ship would block the next test's ship for the same worker.
+    await act(async () => commit.reject(new ShipCommandError(HOOK_FAILED)));
+  });
+
   it("gives Git Output and the remedy command a border under forced colours only", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight.mockResolvedValue(makePreflight());
