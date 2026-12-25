@@ -17,9 +17,11 @@
 //! | `rpc`        | client -> server   | `{"frame":"rpc", ...}`      |
 //! | `rpcResult`  | server -> client   | `{"frame":"rpcResult", ...}`|
 //!
-//! `event` frames are unwrapped on purpose: they are byte-identical to
-//! what the desktop shell emits over Tauri IPC (see
-//! [`crate::orchestration::DomainEvent`]), so the frontend's
+//! `event` frames are unwrapped on purpose: they carry the same JSON the
+//! desktop shell emits over Tauri IPC (see
+//! [`crate::orchestration::DomainEvent`]; a replayed one may order the
+//! keys inside `payload` differently, see
+//! [`crate::orchestration::StoredEvent`]), so the frontend's
 //! `DomainEventSchema` (`src/lib/event-bus.ts`) parses both unchanged. A
 //! receiver tells an `event` frame from every other frame by the
 //! absence of a `"frame"` key: every control frame has one, a
@@ -32,7 +34,11 @@ use serde::{Deserialize, Serialize};
 /// `Debug` is written by hand so a logged frame never shows the daemon
 /// token or a command's arguments (a `write_config` value, say).
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(tag = "frame", rename_all = "camelCase")]
+#[serde(
+    tag = "frame",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ClientFrame {
     /// Sent once immediately after the socket opens, and again on every
     /// reconnect.
@@ -42,12 +48,10 @@ pub enum ClientFrame {
         /// (`ready`, then `replayEnd` at the current head) and the
         /// client hydrates from the snapshot `list_*` commands instead
         /// of replaying the whole log.
-        #[serde(rename = "lastSeq")]
         last_seq: Option<u64>,
         /// The daemon token. Required within the handshake deadline
         /// unless the connection already authenticated with an
         /// `Authorization: Bearer` header at HTTP-upgrade time.
-        #[serde(default)]
         token: Option<String>,
     },
     /// A command invocation, dispatched through
@@ -87,13 +91,16 @@ impl std::fmt::Debug for ClientFrame {
 /// Server -> client control frames (everything except `event`, which is
 /// unwrapped — see the module doc).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "frame", rename_all = "camelCase")]
+#[serde(
+    tag = "frame",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ServerFrame {
     /// Handshake ack.
     Ready {
         /// The server's head `seq` when the client attached (a cold
         /// client hydrates from here).
-        #[serde(rename = "serverSeq")]
         server_seq: u64,
         /// [`PROTOCOL_VERSION`].
         version: u32,
@@ -188,6 +195,18 @@ mod tests {
             assert!(!printed.contains("s3cret"), "{printed}");
         }
         assert!(format!("{rpc:?}").contains("write_config"));
+    }
+
+    #[test]
+    fn test_hello_without_a_token_parses() {
+        let frame: ClientFrame = serde_json::from_str(r#"{"frame":"hello","lastSeq":3}"#).unwrap();
+        assert_matches!(
+            frame,
+            ClientFrame::Hello {
+                last_seq: Some(3),
+                token: None
+            }
+        );
     }
 
     #[test]

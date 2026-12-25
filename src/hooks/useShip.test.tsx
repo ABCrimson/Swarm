@@ -396,7 +396,7 @@ describe("useShip", () => {
     expect(result.current.result?.pushedRef).toBe("origin/swarm/agent-abcd1234");
   });
 
-  // F-06: the push is bound to the origin the preview showed. The real
+  // The push is bound to the origin the preview showed. The real
   // #lib/tauri wrapper runs here, so the assertion is on the IPC payload.
   async function pushThroughTheRealWrapper(): Promise<void> {
     const actual = await vi.importActual<typeof import("#lib/tauri")>("#lib/tauri");

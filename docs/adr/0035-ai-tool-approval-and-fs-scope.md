@@ -63,8 +63,9 @@ such as `.daemon-token.<rand>` and `.corrupt-<ms>` backups) in the data director
 case-insensitively, every path under the data directory's `codex-home/` (the Codex workers' private
 homes; canonical prefix match), and `~/.ssh`, `~/.gnupg`, `~/.aws`. On Windows a write is also
 refused for a file name with `:` (alternate data streams), a trailing `.` or space, or a reserved
-device name. The lexical form only
-chooses the error once canonicalization fails.
+device name. Canonicalizing opens the path, which for a Windows UNC path contacts the server it names,
+so a path on a share that holds no scope root, or in a device namespace, is refused before that.
+Otherwise the lexical form only chooses the error once canonicalization fails.
 
 ## Consequences
 

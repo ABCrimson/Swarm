@@ -1134,11 +1134,11 @@ async fn an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed() {
     crate::test_support::assert_gone(pid, "the unclaimed child").await;
 }
 
-/// F-08's Windows premise at the adapter: a hung app-server behind npm's
-/// `codex.cmd` shim (here its fixture twin) ends with the session. The
-/// child the adapter holds is the shim, so a plain kill of it would leave
-/// the `node` beneath running; shutdown's process-tree kill ends it. The
-/// stop killed the tree, so the reap after it kills only the child.
+/// A hung app-server behind npm's `codex.cmd` shim (here its fixture twin)
+/// ends with the session. The child the adapter holds is the shim, so a
+/// plain kill of it would leave the `node` beneath running; shutdown's
+/// process-tree kill ends it. The stop killed the tree, so the reap after
+/// it kills only the child.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_ends_a_hung_app_server_beneath_its_npm_shim() {
     let h = Harness::through_npm_shim(

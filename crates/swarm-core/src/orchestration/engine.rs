@@ -289,7 +289,7 @@ impl OrchestrationEngine {
     }
 
     /// Drains every event recorded before this call, finalizes the log
-    /// (records the exact head as the seq reservation, runs `PRAGMA
+    /// (records the last issued seq as the reservation, runs `PRAGMA
     /// optimize`, checkpoints the WAL), and stops the writer thread.
     /// Returns the final head seq.
     ///
@@ -455,7 +455,9 @@ struct Writer<E> {
     /// Highest seq already reserved in the log; seqs up to it may be
     /// issued without another reservation write.
     reserved: u64,
-    /// Published copy of `seq` — see [`OrchestrationEngine::head_seq`].
+    /// Seq of the last event delivered — see
+    /// [`OrchestrationEngine::head_seq`]. It trails `seq` after a failed
+    /// append that no `system_log` could explain.
     head: Arc<AtomicU64>,
     /// Counts each committed persistent event for the shutdown drain.
     backlog: Arc<Backlog>,
@@ -497,12 +499,12 @@ impl<E: FnMut(&DomainEvent)> Writer<E> {
                 // Oneshot/sync-channel sends never block; a dropped
                 // receiver (a cancelled caller) is simply ignored.
                 WriterCmd::Flush(done) => {
-                    let _ = done.send(self.seq);
+                    let _ = done.send(self.head.load(Ordering::Acquire));
                 }
                 WriterCmd::Shutdown(done) => {
                     let outcome = self
                         .finalize()
-                        .map(|()| self.seq)
+                        .map(|()| self.head.load(Ordering::Acquire))
                         .map_err(|e| format!("The Event Log Could Not Be Finalized: {e}"));
                     Self::refuse_behind_the_barrier(rx);
                     let _ = done.send(outcome);
@@ -673,6 +675,8 @@ impl<E: FnMut(&DomainEvent)> Writer<E> {
     }
 
     fn finalize(&self) -> Result<(), AppError> {
+        // `seq`, not the head: the reservation covers every issued seq, so
+        // a dropped event's seq is never reissued.
         self.log.finalize(self.seq)
     }
 }
@@ -1249,6 +1253,22 @@ mod tests {
         assert_eq!(p.head.load(Ordering::Acquire), 1);
         assert_eq!(p.fanout.try_recv().unwrap().seq, 1);
         assert!(p.fanout.try_recv().is_err());
+
+        // `flush` and `shutdown` answer the head, not the dropped seq,
+        // which the final reservation still covers.
+        assert_eq!(p.writer.seq, 2);
+        p.writer.log.repair_table("events");
+        p.writer.log.repair_table("meta");
+        let (tx, rx) = mpsc::channel();
+        let (flush_tx, mut flushed) = oneshot::channel();
+        let (shutdown_tx, shut_down) = mpsc::sync_channel(1);
+        tx.send(WriterCmd::Flush(flush_tx)).unwrap();
+        tx.send(WriterCmd::Shutdown(shutdown_tx)).unwrap();
+        drop(tx);
+        let log = p.writer.run(&rx);
+        assert_eq!(flushed.try_recv(), Ok(1));
+        assert_eq!(shut_down.recv().unwrap(), Ok(1));
+        assert_eq!(log.resume_seq().unwrap(), 2);
     }
 
     /// When the seq reservation fails the event is dropped

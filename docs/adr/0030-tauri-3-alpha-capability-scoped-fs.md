@@ -59,7 +59,7 @@ tests:
 
 The `openPath` scope `$HOME/.swarm/worktrees/**` admitted every file at any depth under the worktrees,
 and an agent writes what it likes there: a `run.bat` it leaves in its worktree was one `openPath` call
-from the OS running it (finding P-C18-L9-3-01). A tighter glob still trusts the shape of a path the
+from the OS running it. A tighter glob still trusts the shape of a path the
 webview supplies, so the grant is gone instead: `opener:allow-open-path` is no longer in the
 capability, and the worktree link calls the native `open_worker_directory` command with a worker id.
 The shell looks the path up in its registry (the one recorded when the worktree was created), checks
