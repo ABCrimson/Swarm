@@ -50,5 +50,9 @@ export function onStep(at: number, step: number): boolean {
 /** The first whole local multiple of `step` at or after `at`. */
 export function nextStep(at: number, step: number): number {
   const offset = localOffset(at);
-  return Math.ceil((at + offset) / step) * step - offset;
+  const next = Math.ceil((at + offset) / step) * step - offset;
+  if (onStep(next, step)) return next;
+  // The clocks change on the way there: the step is whole by the offset it lands on.
+  const moved = next - (localOffset(next) - offset);
+  return moved >= at ? moved : next;
 }
