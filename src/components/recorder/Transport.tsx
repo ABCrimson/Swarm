@@ -60,11 +60,26 @@ export function PlayButtons({ deck }: { readonly deck: Deck }): React.ReactEleme
   );
 }
 
-export function JumpToNow({ deck }: { readonly deck: Deck }): React.ReactElement | null {
+export function JumpToNow({
+  deck,
+  onDone,
+}: {
+  readonly deck: Deck;
+  /** The button is about to go: the focus needs another place. */
+  readonly onDone: () => void;
+}): React.ReactElement | null {
   const atNow = useDeck(deck, (state) => state.atNow);
   if (atNow) return null;
   return (
-    <button type="button" className="rec-btn" title="Jump To Now (End)" onClick={() => deck.end()}>
+    <button
+      type="button"
+      className="rec-btn"
+      title="Jump To Now (End)"
+      onClick={() => {
+        deck.end();
+        onDone();
+      }}
+    >
       Jump To Now
     </button>
   );
@@ -74,17 +89,20 @@ export function Transport({
   deck,
   slim,
   keysId,
+  toStrip,
 }: {
   readonly deck: Deck;
   readonly slim: boolean;
   readonly keysId: string;
+  /** Gives the focus to the strip. */
+  readonly toStrip: () => void;
 }): React.ReactElement {
   const longer = useDeck(deck, Deck.longer);
   return (
     <div className="rec-transport">
       {!slim && <PlayButtons deck={deck} />}
       {longer ? (
-        <Reel deck={deck} />
+        <Reel deck={deck} toStrip={toStrip} />
       ) : (
         <p className="rec-hint">
           Drag Anywhere To Move The Playhead. Ctrl And Scroll To Stretch The Strip, Scroll To Pull
@@ -93,7 +111,7 @@ export function Transport({
       )}
       {!slim && (
         <div className="rec-play">
-          <JumpToNow deck={deck} />
+          <JumpToNow deck={deck} onDone={toStrip} />
           <button type="button" className="rec-btn" data-quiet="" popoverTarget={keysId}>
             Keys
           </button>
@@ -112,7 +130,13 @@ function windowOn(reel: Scale, from: number, to: number): readonly [x: number, w
 }
 
 /** The whole recording, small, with a window on what the strip shows. */
-function Reel({ deck }: { readonly deck: Deck }): React.ReactElement {
+function Reel({
+  deck,
+  toStrip,
+}: {
+  readonly deck: Deck;
+  readonly toStrip: () => void;
+}): React.ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const grabRef = useRef<number | null>(null);
@@ -155,6 +179,9 @@ function Reel({ deck }: { readonly deck: Deck }): React.ReactElement {
       title="Drag To Pull The Strip"
       onPointerDown={(event) => {
         if (event.button !== 0) return;
+        // The reel has no keys: they stay with the strip.
+        event.preventDefault();
+        toStrip();
         const x = place(event);
         // A press beside the window brings its middle there.
         grabRef.current = x >= x0 && x <= x0 + span ? x - x0 : span / 2;

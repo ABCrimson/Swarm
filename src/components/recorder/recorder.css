@@ -782,9 +782,11 @@
       cursor: grabbing;
     }
 
+    /* A press must not give it the focus, which stays with the strip and its keys. */
     canvas {
       position: absolute;
       inset: 0 auto auto 0;
+      pointer-events: none;
     }
 
     > div {

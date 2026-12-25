@@ -15,6 +15,7 @@ const PAGE = 400;
 /** The recording as a table: the strip's whole content for a reader who does not see it. */
 export function ListView({
   deck,
+  ref,
   only,
   shown,
   onMore,
@@ -22,6 +23,7 @@ export function ListView({
   history,
 }: {
   readonly deck: Deck;
+  readonly ref: React.Ref<HTMLElement>;
   /** When not null, just these marks. */
   readonly only: readonly Moment[] | null;
   /** How many pages of rows are drawn. */
@@ -63,7 +65,7 @@ export function ListView({
 
   return (
     // biome-ignore lint/a11y/noNoninteractiveTabindex: a table that scrolls has to be reachable from the keyboard
-    <section className="rec-list" aria-label="Recording, As A List" tabIndex={0}>
+    <section ref={ref} className="rec-list" aria-label="Recording, As A List" tabIndex={0}>
       <table>
         <caption className="sr-only">
           Every Mark Of The Recording With Its Time, Worker, Length And Cost

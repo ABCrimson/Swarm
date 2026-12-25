@@ -94,7 +94,7 @@ export function Dock({
         ) : (
           workers && (
             <>
-              <JumpToNow deck={deck} />
+              <JumpToNow deck={deck} onDone={onDone} />
               <LaneList deck={deck} />
               <Totals deck={deck} partial={partial} />
             </>

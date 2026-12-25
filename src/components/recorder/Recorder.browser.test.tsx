@@ -230,6 +230,78 @@ describe("the keyboard", () => {
     await expect.element(grip()).toHaveFocus();
   });
 
+  it("follows a press that takes its own button away", async () => {
+    await mount(1160, 820);
+    await expect.element(grip()).toBeVisible();
+    const press = async (button: Element | null | undefined) => {
+      if (!(button instanceof HTMLElement)) throw new Error("no button to press");
+      button.focus();
+      await userEvent.keyboard("{Enter}");
+    };
+    await press(host?.querySelector(".rec-just button"));
+    const details = () => host?.querySelector(".rec-card");
+    await expect.poll(() => details()?.contains(document.activeElement)).toBe(true);
+    await press(details()?.querySelector(".rec-chain button"));
+    await expect.poll(() => details()?.contains(document.activeElement)).toBe(true);
+    await press(page.getByRole("button", { name: "Jump To Now" }).element());
+    await expect.element(page.getByRole("button", { name: "Jump To Now" })).not.toBeInTheDocument();
+    await expect.element(grip()).toHaveFocus();
+  });
+
+  it("goes from a stretch that opens to the strip, and from a filter to the list", async () => {
+    const crowd = [3, 2, 1, 0].flatMap((back) => {
+      const text = JSON.stringify(EVENTS).replaceAll(
+        /[0-9a-f]{8}(?=-[0-9a-f]{4}-)/g,
+        (id) => `${id.slice(0, 7)}${(Number.parseInt(id.slice(7), 16) + back) % 16}`,
+      );
+      return (JSON.parse(text) as DomainEvent[]).map(({ seq, ts, type, payload }) => ({
+        seq: seq + (3 - back) * LAST,
+        ts: ts - back * 86_400_000,
+        type,
+        payload,
+      }));
+    });
+    await mount(700, 760, { source: logOf(crowd), live: null });
+    await page.getByRole("button", { name: "Show All" }).click();
+    const cluster = () => host?.querySelector(".rec-cluster");
+    await expect.poll(cluster).toBeTruthy();
+    (cluster() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(grip()).toHaveFocus();
+    const more = page.getByRole("button", { name: /^And \d+ / }).element();
+    (more as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    const every = page.getByRole("button", { name: "Show Every Mark" });
+    await expect.element(every).toBeVisible();
+    (every.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("region", { name: "Recording, As A List" })).toHaveFocus();
+  });
+
+  it("lets go of a selection with Escape from anywhere in the recorder", async () => {
+    await mount(1160, 820);
+    await expect.element(grip()).toBeVisible();
+    const need = page.getByRole("button", { name: /^CSV Importer Went Silent/ });
+    (need.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => host?.querySelector(".rec-card")).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => host?.querySelector(".rec-card")).toBeNull();
+    await expect.element(grip()).toHaveFocus();
+  });
+
+  it("stays with the strip when the window on the whole strip is dragged", async () => {
+    await mount(1160, 820);
+    await focusGrip();
+    await userEvent.keyboard("++");
+    await expect.poll(() => host?.querySelector(".rec-reel")).toBeTruthy();
+    (page.getByRole("button", { name: "Show All" }).element() as HTMLElement).focus();
+    const reel = host?.querySelector(".rec-reel");
+    if (!(reel instanceof HTMLElement)) throw new Error("no reel");
+    await userEvent.click(reel, { position: { x: 40, y: 10 } });
+    await expect.element(grip()).toHaveFocus();
+  });
+
   it("plays from mark to mark when motion is reduced", async () => {
     const real = window.matchMedia.bind(window);
     vi.spyOn(window, "matchMedia").mockImplementation((query) =>

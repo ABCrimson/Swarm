@@ -131,6 +131,8 @@ function Recorded({
   const windowRef = useRef<HTMLDivElement>(null);
   const gripRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLElement>(null);
+  const focusedRef = useRef<Element>(null);
   const keysId = useId();
   const root = useBox(rootRef);
   const strip = useBox(windowRef);
@@ -154,11 +156,49 @@ function Recorded({
   const { earlier } = feed;
   const history =
     earlier === null ? null : <History recording={shown} feed={feed} onEarlier={onEarlier} />;
-  const toStrip = () => gripRef.current?.focus({ preventScroll: true });
+  const toStrip = () => (gripRef.current ?? listRef.current)?.focus({ preventScroll: true });
   const list = listed !== null;
+  const picked = useDeck(deck, (state) => state.picked);
+
+  // What is pressed can take itself off the page: a row that selects, a stretch
+  // that opens, the last page of the log. A focus that went with it would be on
+  // the document, where the strip's keys are dead, so it goes on from there.
+  useLayoutEffect(() => {
+    const had = focusedRef.current;
+    if (had === null || had.isConnected || document.activeElement !== document.body) return;
+    if (picked !== null && detailsRef.current !== null) {
+      detailsRef.current.focus({ preventScroll: true });
+    } else toStrip();
+  });
+
+  /** Escape lets go of what is selected, wherever in the recorder the focus is. */
+  const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    const { lit, lane } = deck.store.getState();
+    // An open popover takes the key first.
+    if ((lit === null && lane === null) || event.currentTarget.querySelector(":popover-open")) {
+      return;
+    }
+    event.preventDefault();
+    deck.clear();
+    toStrip();
+  };
 
   return (
-    <section ref={rootRef} className="rec" aria-label={title}>
+    <section
+      ref={rootRef}
+      className="rec"
+      aria-label={title}
+      onKeyDown={onKeyDown}
+      onFocus={(event) => {
+        focusedRef.current = event.target;
+      }}
+      onBlur={({ currentTarget, relatedTarget }) => {
+        if (relatedTarget !== null && !currentTarget.contains(relatedTarget)) {
+          focusedRef.current = null;
+        }
+      }}
+    >
       <div className="rec-page">
         <RecorderTitle
           title={title}
@@ -198,12 +238,13 @@ function Recorded({
                 onReload={onRetry}
               />
             </div>
-            <Transport deck={deck} slim={slim} keysId={keysId} />
+            <Transport deck={deck} slim={slim} keysId={keysId} toStrip={toStrip} />
             <LaneHeaders deck={deck} layout={layout} slim={slim} single={!wide} />
           </div>
         ) : (
           <ListView
             deck={deck}
+            ref={listRef}
             only={listed.only}
             shown={listed.pages}
             onMore={() => setListed({ ...listed, pages: listed.pages + 1 })}
