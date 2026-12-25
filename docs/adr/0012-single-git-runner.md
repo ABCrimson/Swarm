@@ -48,8 +48,8 @@ spawned:
 
 ## Consequences
 
-- The ship receipt wait in the frontend (30 s) is shorter than the commit and push budgets; see
-  [Known gaps](../architecture.md#known-gaps).
+- The frontend's 30 s ship receipt wait starts only when the final call has resolved, so it never cuts a
+  commit or push budget short; see [Ship Chain](../architecture.md#ship-chain).
 - An `ssh` passphrase or host-key prompt is not suppressed; under a terminal-launched SWARM on Unix it
   stops git until its budget expires.
 - Callers run these blocking functions inside `spawn_blocking`.

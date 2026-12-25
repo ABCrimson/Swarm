@@ -25,7 +25,7 @@ hold because the code cannot express the unsafe thing:
 - **Never `-A`.** Staging is an explicit path list, sent on stdin as `:(top,literal)` pathspecs with
   `--pathspec-from-file` and NUL separation, so `app/[slug]/page.tsx` never globs and a large change
   set never hits an argv limit.
-- **The primary-checkout guard fires twice.** Preflight reports it as one of nine non-fatal
+- **The primary-checkout guard fires twice.** Preflight reports it as one of its non-fatal
   `blockers`. `stage_and_commit` and `push` do not trust that anyone read `canShip`: each runs
   `guard_not_primary_checkout` before touching anything, so a stale preflight or a caller that skips
   preflight can never mutate the repo's primary checkout.
@@ -65,8 +65,10 @@ hold because the code cannot express the unsafe thing:
   `worktree_created` row.
 - The deny list governs what SWARM commits. Commits the agent made itself are pushed as they are, and
   a process that stages a file between the final check and `git commit` is not seen.
-- The frontend's receipt wait is 30 s, shorter than the backend's 600 s commit and push budgets (see
-  [architecture.md, Known gaps](../architecture.md#known-gaps)).
+- The frontend waits 30 s for the receipt (`SHIP_SETTLED_TIMEOUT_MS`), counted from when the final call
+  resolves, so the wait never competes with the backend's 600 s commit and push budgets. When it expires
+  the flow shows Awaiting Confirmation and reconciles from the persisted ship events, bounded by
+  `rpcDeadlineMs`.
 
 See [Ship Chain](../architecture.md#ship-chain).
 
