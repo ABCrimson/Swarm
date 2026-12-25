@@ -46,62 +46,67 @@ export function ToolList({
   const customHeadingId = useId();
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-auto p-4">
-      <section aria-labelledby={builtInHeadingId}>
-        <h2
-          id={builtInHeadingId}
-          className="mb-2 font-display text-lg font-semibold tracking-tight text-fg-bright"
-        >
-          Built-In{" "}
-          <span className="font-mono text-fg-dim tabular-nums">{BUILT_IN_TOOLS.length}</span>
-        </h2>
-        <div className="flex flex-col divide-y divide-border">
-          {BUILT_IN_TOOLS.map((tool) => (
-            <ToolRow
-              key={tool.name}
-              name={tool.name}
-              description={tool.description}
-              paramCount={tool.paramCount}
-            />
-          ))}
-        </div>
-      </section>
-
-      <section aria-labelledby={customHeadingId}>
-        {/* New Tool belongs to the section it creates into. */}
-        <div className="mb-2 flex items-center justify-between">
+    <div className="h-full overflow-auto px-4 pb-4">
+      {/* One ground under both sections keeps the rows off the particles. No backdrop-blur: it
+          would blur the full column again on every frame the particles draw. */}
+      <div className="flex flex-col gap-4 rounded-lg border border-border bg-surface-0/85 p-4">
+        <section aria-labelledby={builtInHeadingId}>
           <h2
-            id={customHeadingId}
-            className="font-display text-lg font-semibold tracking-tight text-fg-bright"
+            id={builtInHeadingId}
+            className="mb-2 font-display text-lg font-semibold tracking-tight text-fg-bright"
           >
-            Custom <span className="font-mono text-fg-dim tabular-nums">{customTools.length}</span>
+            Built-In{" "}
+            <span className="font-mono text-fg-dim tabular-nums">{BUILT_IN_TOOLS.length}</span>
           </h2>
-          <Button variant="primary" size="sm" onClick={onCreateNew}>
-            New Tool
-          </Button>
-        </div>
-        {customTools.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border">
-            <EmptyState
-              title="No Custom Tools Yet"
-              body="Every AI Chat Request Offers Your Tools To Claude"
-            />
-          </div>
-        ) : (
           <div className="flex flex-col divide-y divide-border">
-            {customTools.map((tool) => (
+            {BUILT_IN_TOOLS.map((tool) => (
               <ToolRow
-                key={tool.id}
+                key={tool.name}
                 name={tool.name}
                 description={tool.description}
-                paramCount={tool.params.filter((param) => param.name !== "").length}
-                onEdit={() => onEdit(tool)}
-                onDelete={() => onDelete(tool)}
+                paramCount={tool.paramCount}
               />
             ))}
           </div>
-        )}
-      </section>
+        </section>
+
+        <section aria-labelledby={customHeadingId}>
+          {/* New Tool belongs to the section it creates into. */}
+          <div className="mb-2 flex items-center justify-between">
+            <h2
+              id={customHeadingId}
+              className="font-display text-lg font-semibold tracking-tight text-fg-bright"
+            >
+              Custom{" "}
+              <span className="font-mono text-fg-dim tabular-nums">{customTools.length}</span>
+            </h2>
+            <Button variant="primary" size="sm" onClick={onCreateNew}>
+              New Tool
+            </Button>
+          </div>
+          {customTools.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-border">
+              <EmptyState
+                title="No Custom Tools Yet"
+                body="Every AI Chat Request Offers Your Tools To Claude"
+              />
+            </div>
+          ) : (
+            <div className="flex flex-col divide-y divide-border">
+              {customTools.map((tool) => (
+                <ToolRow
+                  key={tool.id}
+                  name={tool.name}
+                  description={tool.description}
+                  paramCount={tool.params.filter((param) => param.name !== "").length}
+                  onEdit={() => onEdit(tool)}
+                  onDelete={() => onDelete(tool)}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }
