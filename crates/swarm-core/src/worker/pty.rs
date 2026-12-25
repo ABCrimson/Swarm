@@ -31,9 +31,10 @@
 //!   ([`drain_output`]) while it waits on a shell that did not exit at
 //!   once.
 //! - **Reader**: moved into the output pump, which ends at end of
-//!   stream: on Unix once every holder of the slave side is gone (the
-//!   kernel reports `EIO`), on Windows once the pseudoconsole closes.
-//!   On Windows the stream does not end when the shell exits (the
+//!   stream: on Unix once every holder of the slave side is gone, on
+//!   Windows once the pseudoconsole closes. `portable-pty`'s readers
+//!   report both (the kernel's `EIO`, a broken pipe) as an ordinary
+//!   zero-length read, so any read error is a real failure. On Windows the stream does not end when the shell exits (the
 //!   pseudoconsole outlives it), which is why exits are detected by
 //!   polling the process rather than by the end of its output.
 //! - **Writer**: the shell's stdin; see [`write_to_pty`].
@@ -265,7 +266,6 @@ pub fn spawn_output_pump(
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) if is_hangup(&e) => break,
                 Err(e) => {
                     tracing::error!(%worker_id, error = %e, "PTY read failed");
                     break;
@@ -358,9 +358,6 @@ pub fn spawn_drain(worker_id: Uuid, reader: Box<dyn Read + Send>) -> io::Result<
         .spawn(
             move || match io::copy(&mut reader.take(DRAIN_CAP), &mut io::sink()) {
                 Ok(bytes) => tracing::debug!(%worker_id, bytes, "PTY drain ended"),
-                Err(e) if is_hangup(&e) => {
-                    tracing::debug!(%worker_id, "PTY drain reached the hangup")
-                }
                 Err(e) => tracing::debug!(%worker_id, error = %e, "PTY drain read failed"),
             },
         )
@@ -379,17 +376,6 @@ pub fn drain_output(master: &dyn MasterPty, worker_id: Uuid) {
     if let Err(e) = started {
         tracing::warn!(%worker_id, error = %format!("{e:#}"), "cannot drain the PTY of a shell being killed");
     }
-}
-
-/// Whether a PTY read error is the ordinary end of the stream rather
-/// than a failure: `EIO` once the slave side is gone (Unix), or a broken
-/// pipe once the pseudoconsole closes (Windows).
-fn is_hangup(e: &io::Error) -> bool {
-    #[cfg(unix)]
-    if e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) {
-        return true;
-    }
-    e.kind() == io::ErrorKind::BrokenPipe
 }
 
 /// Incremental UTF-8 decoder for a byte stream delivered in arbitrary
@@ -509,18 +495,6 @@ mod tests {
         let bytes = EMOJI.as_bytes();
         assert_eq!(stream.decode(&bytes[..2]), "");
         assert_eq!(stream.finish().as_deref(), Some("\u{FFFD}"));
-    }
-
-    #[test]
-    fn test_hangup_errors_are_recognized() {
-        assert!(is_hangup(&io::Error::from(io::ErrorKind::BrokenPipe)));
-        #[cfg(unix)]
-        assert!(is_hangup(&io::Error::from_raw_os_error(
-            rustix::io::Errno::IO.raw_os_error()
-        )));
-        assert!(!is_hangup(&io::Error::from(
-            io::ErrorKind::PermissionDenied
-        )));
     }
 
     #[test]
