@@ -257,6 +257,16 @@ describe("provenance store", () => {
       expect(useProvenanceStore.getState().bySeq.size).toBe(0);
     });
 
+    it("excludes terminal keystrokes but rings every other worker_input source", () => {
+      const { ingestEvent } = useProvenanceStore.getState();
+      for (const [i, source] of ["terminal", "tool", "automation"].entries()) {
+        const payload = { workerId: "w-a", bytes: 1, source };
+        ingestEvent(ev({ seq: i + 1, type: "worker_input", payload }));
+      }
+
+      expect([...useProvenanceStore.getState().bySeq.keys()]).toEqual([2, 3]);
+    });
+
     it("evicts the oldest entry once the ring exceeds its bound", () => {
       const { ingestEvent } = useProvenanceStore.getState();
       for (let seq = 1; seq <= RING_LIMIT; seq++) {
