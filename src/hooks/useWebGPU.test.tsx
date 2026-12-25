@@ -143,7 +143,7 @@ describe("useWebGPU", () => {
     expect(initWebGPU).toHaveBeenCalledTimes(1);
   });
 
-  it(`gives up after ${MAX_RECOVERIES} losses in a row`, async () => {
+  it(`gives up after ${MAX_RECOVERIES} recoveries in a row`, async () => {
     render(<Probe />);
     await settle();
 

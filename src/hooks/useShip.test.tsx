@@ -763,9 +763,9 @@ describe("useShip", () => {
     expect(result.current.mode).toBe("staged");
   });
 
-  // ── B1: explicit 30s receipt timeout (not the library's 5s default) ──
+  // ── B1: a receipt may land up to 30 s after the final reply ──
 
-  it("DIRECTIVE (B1): a ship_settled receipt delivered at t≈6s (past waitFor's 5 s default, inside the 30 s budget) settles success, never a timeout failure", async () => {
+  it("DIRECTIVE (B1): a ship_settled receipt that lands about 6 s after the push reply, inside the 30 s allowance, settles success", async () => {
     vi.useFakeTimers();
     mockGitShipPreflight.mockResolvedValue(makePreflight());
     mockGitStageCommit.mockResolvedValue(makeCommitOutcome());
@@ -786,7 +786,7 @@ describe("useShip", () => {
     const shipId = mockGitPush.mock.calls[0]?.[1] as string;
     expect(shipId).toBeTruthy();
 
-    // Past waitFor's 5000ms default: a hook that relied on it would already show "failed".
+    // Still inside the allowance: the flow keeps waiting for the receipt.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5900);
     });

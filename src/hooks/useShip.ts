@@ -370,8 +370,7 @@ const latestRefresh = new Map<string, symbol>();
  * flow shows "Awaiting Confirmation" and keeps waiting up to
  * `rpcDeadlineMs` of the final command (`reconcileUnconfirmed`). The
  * reconcile path also uses it as the grace for a receipt after a lost
- * call's terminal `ship_progress` row. Always passed explicitly rather
- * than relying on a default.
+ * call's terminal `ship_progress` row.
  */
 const SHIP_SETTLED_TIMEOUT_MS = 30_000;
 
