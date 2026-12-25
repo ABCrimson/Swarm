@@ -69,7 +69,9 @@
 //!    `agent_permission_request` and answered by
 //!    [`CodexSession::respond_permission`]. Every other server request is
 //!    answered with JSON-RPC `-32601` — a request is never left unanswered,
-//!    because the server blocks the turn until it gets a reply.
+//!    because the server blocks the turn until it gets a reply. A turn
+//!    that settles takes its own unanswered questions along; a sub-agent's
+//!    names another turn and can still be answered.
 //! 5. **Cancel** sends `turn/interrupt`; the turn settles `interrupted`
 //!    and the thread stays open for the next turn. A refusal
 //!    (`no active turn to interrupt`) races a turn finishing on its own,
@@ -134,11 +136,13 @@ use self::tier::{codex_capabilities, parse_trust_tier, requested_model};
 
 use crate::agent::adapter::{
     AgentAdapter, AgentSession, AgentSessionSnapshot, AgentSpawnSpec, BoxFuture, Capabilities,
-    ExitSummary, PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey, TurnId,
-    TurnInput,
+    ExitSummary, OpenTurn, PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey,
+    TurnId, TurnInput,
 };
+use crate::agent::snapshot::SessionFacts;
+use crate::clock;
 use crate::error::AppError;
-use crate::events::{AgentSessionStartedPayload, EventSink, SwarmEvent};
+use crate::events::{EventSink, SwarmEvent};
 use crate::worker::proc::PipedHandle;
 
 /// `initialize.clientInfo.name` — becomes part of the server's user agent.
@@ -514,8 +518,11 @@ impl AgentAdapter for CodexAdapter {
             sink,
             timeouts,
             thread_id: OnceLock::new(),
+            facts: OnceLock::new(),
             state: parking_lot::Mutex::new(Inner {
                 turn: TurnSlot::Idle,
+                turn_started_at_ms: 0,
+                cancelling: false,
                 blocks: BlockIndex::default(),
                 usage: None,
                 turn_error: None,
@@ -585,16 +592,17 @@ impl AgentAdapter for CodexAdapter {
             let open = !inner.closing && shared.thread_id.set(thread_id.clone()).is_ok();
             if open {
                 inner.announced = true;
-                shared.emit(SwarmEvent::AgentSessionStarted(
-                    AgentSessionStartedPayload {
-                        worker_id: spec.worker_id,
-                        provider: ProviderId::Codex,
-                        session_key: thread_id.clone(),
-                        model: opened.model,
-                        cwd: spec.cwd.clone(),
-                        capabilities: codex_capabilities(),
-                    },
-                ));
+                let facts = shared.facts.get_or_init(|| SessionFacts {
+                    worker_id: spec.worker_id,
+                    provider: ProviderId::Codex,
+                    session_key: thread_id.clone(),
+                    model: opened.model,
+                    trust_tier: tier,
+                    cwd: spec.cwd,
+                    capabilities: codex_capabilities(),
+                    started_at_ms: clock::unix_millis(),
+                });
+                shared.emit(SwarmEvent::AgentSessionStarted(facts.started()));
             }
             open
         };
@@ -623,7 +631,28 @@ impl AgentSession for CodexSession {
     }
 
     fn snapshot(&self) -> Option<AgentSessionSnapshot> {
-        None
+        let mut inner = self.shared.state.lock();
+        if inner.closing {
+            return None;
+        }
+        let turn = match &inner.turn {
+            // `Starting` has no id yet, so there is nothing a client could name.
+            TurnSlot::Idle | TurnSlot::Starting => None,
+            TurnSlot::Running(id) => Some(OpenTurn {
+                turn_id: id.clone(),
+                started_at_ms: inner.turn_started_at_ms,
+                cancelling: inner.cancelling,
+            }),
+        };
+        let open = inner
+            .approvals
+            .values_mut()
+            .map(|approval| approval.open.listed())
+            .collect();
+        self.shared
+            .facts
+            .get()
+            .map(|facts| facts.snapshot(None, turn, open))
     }
 
     /// Sends `turn/start` and returns the acknowledged turn's id. The slot
@@ -643,6 +672,8 @@ impl AgentSession for CodexSession {
                     return Err(AppError::AgentSessionBusy);
                 }
                 inner.turn = TurnSlot::Starting;
+                inner.turn_started_at_ms = clock::unix_millis();
+                inner.cancelling = false;
                 inner.blocks = BlockIndex::default();
                 inner.usage = None;
                 inner.turn_error = None;
@@ -709,8 +740,12 @@ impl AgentSession for CodexSession {
     fn cancel(&self, turn: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
         let shared = Arc::clone(&self.shared);
         Box::pin(async move {
-            if !shared.is_running(&turn) {
-                return Ok(());
+            {
+                let mut inner = shared.state.lock();
+                if !matches!(&inner.turn, TurnSlot::Running(id) if *id == turn) {
+                    return Ok(());
+                }
+                inner.cancelling = true;
             }
             let interrupt = tokio::time::timeout(
                 shared.timeouts.request,
@@ -751,8 +786,8 @@ impl AgentSession for CodexSession {
     /// `accept` / `decline` (one request only, even when a patch asked
     /// for a session-long `grantRoot`); a permissions request is granted
     /// exactly what it asked for, or nothing, for this turn. An unknown,
-    /// already-answered or withdrawn request — or a closed session — is a
-    /// no-op.
+    /// already-answered or withdrawn request, one whose own turn settled,
+    /// or a closed session is a no-op.
     fn respond_permission(
         &self,
         req: PermissionId,
@@ -769,7 +804,7 @@ impl AgentSession for CodexSession {
                 let Some(approval) = inner.approvals.remove(&req) else {
                     return Ok(());
                 };
-                let line = approval_answer(approval, decision).map_err(|e| {
+                let line = approval_answer(approval.id, approval.kind, decision).map_err(|e| {
                     AppError::Ipc(format!("encoding the approval answer failed: {e}"))
                 })?;
                 if !inner.enqueue(line, Some(done)) {

@@ -92,6 +92,11 @@ impl OpenAsk {
         self.written = Some(written);
     }
 
+    /// The turn that asked; a sub-agent's question names its own.
+    pub(super) fn turn_id(&self) -> &str {
+        &self.listed.turn_id
+    }
+
     /// The question now. Never waits: a seq that has not come is `None`, and
     /// stays `None` when the writer could not persist the event and dropped
     /// its end.
