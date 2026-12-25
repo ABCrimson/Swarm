@@ -11,6 +11,8 @@ import { useWorkerStore } from "#store/workers";
 interface SessionCardProps {
   readonly session: Session;
   readonly isActive: boolean;
+  /** The current time (epoch ms) the card tells its last update against. */
+  readonly now: number;
   readonly onActivate: (id: string) => void;
   readonly onExport: (id: string) => void;
   readonly onCreateTemplate: (id: string) => void;
@@ -59,6 +61,7 @@ const CARD_MOTION_CLASS =
 export function SessionCard({
   session,
   isActive,
+  now,
   onActivate,
   onExport,
   onCreateTemplate,
@@ -86,7 +89,10 @@ export function SessionCard({
     session.workerIds.reduce((count, id) => (s.workers.has(id) ? count + 1 : count), 0),
   );
 
-  const relativeTime = formatRelativeTime(Temporal.Instant.from(session.updatedAt));
+  const relativeTime = formatRelativeTime(
+    Temporal.Instant.from(session.updatedAt),
+    Temporal.Instant.fromEpochMilliseconds(now),
+  );
   const tags = session.metadata?.tags ?? [];
 
   const runMenuAction = (action: (id: string) => void) => {

@@ -4,7 +4,7 @@
 // TOKEN_RATE_WINDOW_MS (the system_metrics payload carries no token
 // figure), so the Dashboard, Metrics, StatusBar and particle readouts
 // never sit at 0 while tokens flow. Also pins envelope-time stamping
-// (backfilled samples keep their own time).
+// (a sample delivered late keeps its own time).
 
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";

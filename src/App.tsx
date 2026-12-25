@@ -6,6 +6,7 @@ import { PageHost } from "#components/layout/PageHost";
 import { PerformanceOverlay } from "#components/metrics/PerformanceOverlay";
 import { ErrorBoundary } from "#components/ui/ErrorBoundary";
 import { SwarmToaster } from "#components/ui/Toast";
+import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import { useAlerts } from "#hooks/useAlerts";
 import { useAutoSnapshot } from "#hooks/useAutoSnapshot";
@@ -108,6 +109,7 @@ export function App(): React.ReactElement {
         </AppShell>
         <PerformanceOverlay />
         <CommandPalette />
+        <KillWorkerDialog />
         {startupIdle && <DeferredAutoSnapshot />}
       </ErrorBoundary>
       <SwarmToaster />

@@ -350,6 +350,79 @@ describe("ShipPanel", () => {
     expect(mockGitShipPreflight.mock.calls.length).toBeGreaterThan(callsBefore);
   });
 
+  it("moves focus from Refresh Preflight to the spinner step, then to the preview", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockRejectedValue(new ShipCommandError(HOOK_FAILED));
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+    const refresh = await screen.findByRole("button", { name: "Refresh Preflight" });
+
+    const next = Promise.withResolvers<ShipPreflight>();
+    mockGitShipPreflight.mockReturnValue(next.promise);
+    await user.click(refresh);
+    expect(screen.getByRole("region", { name: "Ship Preflight" })).toHaveFocus();
+
+    await act(async () => next.resolve(makePreflight()));
+    expect(screen.getByRole("region", { name: "Ship Preview" })).toHaveFocus();
+  });
+
+  it("moves focus from Retry Preflight to the spinner step, then to the preview", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockRejectedValueOnce(new Error("task 7 panicked"));
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    const retry = await screen.findByRole("button", { name: "Retry Preflight" });
+
+    const next = Promise.withResolvers<ShipPreflight>();
+    mockGitShipPreflight.mockReturnValue(next.promise);
+    await user.click(retry);
+    expect(screen.getByRole("region", { name: "Ship Preflight" })).toHaveFocus();
+
+    await act(async () => next.resolve(makePreflight()));
+    expect(screen.getByRole("region", { name: "Ship Preview" })).toHaveFocus();
+  });
+
+  it("moves focus from Ship Again to the spinner step, then to the preview", async () => {
+    const user = userEvent.setup();
+    await renderShipped(user);
+
+    const next = Promise.withResolvers<ShipPreflight>();
+    mockGitShipPreflight.mockReturnValue(next.promise);
+    await user.click(await screen.findByRole("button", { name: "Ship Again" }));
+    expect(screen.getByRole("region", { name: "Ship Preflight" })).toHaveFocus();
+
+    await act(async () => next.resolve(makePreflight()));
+    expect(screen.getByRole("region", { name: "Ship Preview" })).toHaveFocus();
+  });
+
+  it("leaves focus on a control outside the panel while the preview loads", async () => {
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    onTestFinished(() => outside.remove());
+    outside.focus();
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    expect(await screen.findByRole("region", { name: "Ship Preview" })).toBeInTheDocument();
+    expect(outside).toHaveFocus();
+  });
+
+  it("moves focus from Commit Only to the running step", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    const commit = Promise.withResolvers<never>();
+    mockGitStageCommit.mockReturnValue(commit.promise);
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+    expect(await screen.findByRole("region", { name: "Ship In Progress" })).toHaveFocus();
+
+    // An unsettled ship would block the next test's ship for the same worker.
+    await act(async () => commit.reject(new ShipCommandError(HOOK_FAILED)));
+  });
+
   it("gives Git Output and the remedy command a border under forced colours only", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight.mockResolvedValue(makePreflight());
@@ -510,7 +583,7 @@ describe("ShipPanel", () => {
   );
 
   it("shows a backtick without a partner as typed", async () => {
-    // Row 16's lead with its closing backtick removed: no lead the backend
+    // The authentication lead with its closing backtick removed: no lead the backend
     // sends has an unmatched one, so this pins the splitter itself.
     const lead = "Git Could Not Authenticate With `origin.";
     mockGitShipPreflight.mockRejectedValue(
@@ -542,8 +615,8 @@ describe("ShipPanel", () => {
     expect(shown.textContent).not.toContain(rlo);
   });
 
-  // Row 31: a failure that is not a typed ShipError.
-  it("shows an untyped failure under Ship Failed with row 31's lead and its text as Git Output", async () => {
+  // A failure that is not a typed ShipError.
+  it("shows an untyped failure under Ship Failed with the request-failed lead and its text as Git Output", async () => {
     mockGitShipPreflight.mockRejectedValue(new Error("task 7 panicked"));
 
     render(<ShipPanel workerId={WORKER_A} />);
@@ -558,8 +631,8 @@ describe("ShipPanel", () => {
     );
   });
 
-  // Row 30: the daemon's receipt says the ship failed but carries no error.
-  it("shows a receipt that failed without an error under Ship Failed with row 30's lead", async () => {
+  // The daemon's receipt says the ship failed but carries no error.
+  it("shows a receipt that failed without an error under Ship Failed with the daemon's no-reason lead", async () => {
     const user = userEvent.setup();
     const { RpcConnectionLostError } = await import("#lib/transport");
     mockGitShipPreflight.mockResolvedValue(makePreflight());
@@ -588,9 +661,9 @@ describe("ShipPanel", () => {
     expect(within(alert).queryByRole("region", { name: "Git Output" })).not.toBeInTheDocument();
   });
 
-  // Row 32: a failed flow with no error at all (useShip never produces one,
+  // A failed flow with no error at all (useShip never produces one,
   // so the hook is stubbed for this case).
-  it("shows a failure with no error under Ship Failed with row 32's lead and no output", async () => {
+  it("shows a failure with no error under Ship Failed with the panel's own lead and no output", async () => {
     const actual = await vi.importActual<typeof import("#hooks/useShip")>("#hooks/useShip");
     using _ = vi.mocked(useShip).mockImplementation((workerId) => ({
       ...actual.useShip(workerId),
@@ -648,7 +721,7 @@ describe("ShipPanel", () => {
     );
   });
 
-  // S6: the notice scrolls into view whatever holds focus, and takes focus
+  // The notice scrolls into view whatever holds focus, and takes focus
   // only when focus was lost (the browser suite measures where it lands).
   it("scrolls a failure into view without taking focus from a control outside the panel", async () => {
     const user = userEvent.setup();
@@ -677,7 +750,7 @@ describe("ShipPanel", () => {
     expect(alert).toHaveClass("scroll-mb-4");
   });
 
-  // S3: both notice pills draw in the --color-fg tone instead of fg-dim.
+  // Both notice pills draw in the --color-fg tone instead of fg-dim.
   it("puts Refresh Preflight and Copy Git Output side by side in the --color-fg tone", async () => {
     mockGitShipPreflight.mockRejectedValue(new ShipCommandError(HOOK_FAILED));
 
@@ -744,7 +817,7 @@ describe("ShipPanel", () => {
     expect(status.textContent).toBe(copied ? "Git Output Copied." : "");
   }
 
-  // S2b: the output exactly as received, not the spelled text the block shows.
+  // The output exactly as received, not the spelled text the block shows.
   it("copies the output as received, says Copied for 2 s, then reverts", async () => {
     const rlo = String.fromCodePoint(0x202e);
     const output = `C:\\Users\\dev\tline 1\n${rlo}txt.exe`;

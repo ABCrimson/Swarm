@@ -2,18 +2,18 @@
 //! bidirectional JSON-RPC protocol, over piped stdio
 //! ([`crate::worker::proc::spawn_piped`]).
 //!
-//! Verified against codex-cli 0.174.0-alpha.15
-//! (`protocol::VERIFIED_CODEX_VERSION`; npm `alpha` on 2026-12-01). The
+//! Verified against codex-cli 0.181.0-alpha.18
+//! (`protocol::VERIFIED_CODEX_VERSION`), checked on 2026-12-25. The
 //! wire types in `protocol` are transcribed from the schema 0.156.1
 //! generates (`codex app-server generate-json-schema`); every method name
-//! they use is present in the schemas of 0.172.0 (npm `latest` on
-//! 2026-12-01) and 0.174.0-alpha.15, checked in under
-//! `tests/fixtures/codex/schema/` and tested against the newest. The
+//! they use is present in the schemas of 0.180.0 (npm `latest` on
+//! 2026-12-25) and 0.181.0-alpha.18, checked in under
+//! `tests/fixtures/codex/schema/` and tested against both. The
 //! handshake, thread-open, resume, interrupt and stdin-EOF behavior below
-//! was checked against live 0.172.0 and 0.174.0-alpha.15 servers on
-//! 2026-12-01 (no model turns). Turn and item notifications come from the
+//! was checked against live 0.180.0 and 0.181.0-alpha.18 servers on
+//! 2026-12-25 (no model turns). Turn and item notifications come from the
 //! generated schema, and the fields the adapter reads from them are present
-//! in 0.174.0-alpha.15's; the fixtures under `tests/fixtures/codex/` follow
+//! in 0.181.0-alpha.18's; the fixtures under `tests/fixtures/codex/` follow
 //! 0.156.1's frames.
 //!
 //! The wire types live in `protocol`; the trust-tier mapping and the child's
@@ -32,7 +32,8 @@
 //! features and skill MCP-dependency installs. That a
 //! private home then lists no MCP server was measured without a login
 //! (`mcpServerStatus/list` on 0.168.0-alpha.1, 2026-11-04, and again on
-//! 0.172.0 and 0.174.0-alpha.15, 2026-12-01, no `auth.json` in the home);
+//! 0.172.0 and 0.174.0-alpha.15, 2026-12-01, and on 0.180.0 and
+//! 0.181.0-alpha.18, 2026-12-25, no `auth.json` in the home);
 //! a signed-in run is not recorded. User skills under
 //! `~/.agents/skills` are outside `CODEX_HOME` and still load (measured
 //! on 0.168.0-alpha.1, 2026-11-04). An adapter built without a data
@@ -137,7 +138,6 @@ use crate::agent::adapter::{
     AgentAdapter, AgentSession, AgentSpawnSpec, BoxFuture, Capabilities, ExitSummary,
     PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey, TurnId, TurnInput,
 };
-use crate::agent::{drained_stderr_snippet, stderr_snippet};
 use crate::error::AppError;
 use crate::events::{AgentSessionStartedPayload, EventSink, SwarmEvent};
 use crate::worker::proc::PipedHandle;
@@ -234,7 +234,7 @@ impl CodexAdapter {
     /// skill MCP-dependency installs are off.
     /// That such a home lists no MCP server was measured without a login
     /// (0.168.0-alpha.1, 2026-11-04; 0.172.0 and 0.174.0-alpha.15,
-    /// 2026-12-01). User skills under
+    /// 2026-12-01; 0.180.0 and 0.181.0-alpha.18, 2026-12-25). User skills under
     /// `~/.agents/skills` are outside `CODEX_HOME` and still load (measured
     /// on 0.168.0-alpha.1, 2026-11-04). `data_dir` is
     /// [`crate::Paths::data_dir`].
@@ -343,7 +343,14 @@ impl AgentAdapter for CodexAdapter {
     /// exits non-zero; when `login status` cannot run or times out, the CLI
     /// counts as available with a "Sign-In State Unknown" detail. Otherwise the
     /// login line (for example `Logged in using ChatGPT`) is the detail; no
-    /// credential is read.
+    /// credential is reported.
+    ///
+    /// The login check is limited to the file store
+    /// (`-c cli_auth_credentials_store=file`), which still honours
+    /// `CODEX_ACCESS_TOKEN`: a worker gets a copy of `auth.json` only, and
+    /// Codex keys its OS-keyring entry by `CODEX_HOME`, so a worker's private
+    /// home cannot read the operator's. When that check exits non-zero, a
+    /// plain `login status` tells a keyring login from none, for the detail.
     async fn probe(&self) -> Result<ProbeReport, AppError> {
         let binary = &self.binary;
         let prefix = &self.extra_prefix_args;
@@ -359,7 +366,12 @@ impl AgentAdapter for CodexAdapter {
         };
         let (version, login) = tokio::join!(
             run_cli(&program, prefix, &["--version"], limit),
-            run_cli(&program, prefix, &["login", "status"], limit),
+            run_cli(
+                &program,
+                prefix,
+                &["login", "status", "-c", "cli_auth_credentials_store=file"],
+                limit,
+            ),
         );
         let version = match version {
             Ok(output) if output.status.success() => first_line(&output),
@@ -411,11 +423,21 @@ impl AgentAdapter for CodexAdapter {
                 version,
                 detail: first_line(&output),
             },
-            Ok(_) => ProbeReport {
-                available: false,
-                version,
-                detail: Some("Not Signed In — Run `codex login` In A Terminal".to_string()),
-            },
+            Ok(_) => {
+                let any_store = run_cli(&program, prefix, &["login", "status"], limit).await;
+                let detail = if any_store.is_ok_and(|output| output.status.success()) {
+                    "Signed In Through The OS Keyring, Which Workers Cannot Read — Set \
+                     `cli_auth_credentials_store = \"file\"` In Codex's config.toml, Then Run \
+                     `codex login`"
+                } else {
+                    "Not Signed In — Run `codex login` In A Terminal"
+                };
+                ProbeReport {
+                    available: false,
+                    version,
+                    detail: Some(detail.to_string()),
+                }
+            }
             Err(ProbeFailure::Spawn(error)) => ProbeReport {
                 available: true,
                 version,
@@ -550,7 +572,7 @@ impl AgentAdapter for CodexAdapter {
                 return Err(AppError::Ai(format!(
                     "codex did not finish its startup handshake within {:?} ({})",
                     timeouts.handshake,
-                    stderr_snippet(shared.stderr_tail.bytes())
+                    shared.close_detail().await
                 )));
             }
         };
@@ -582,7 +604,7 @@ impl AgentAdapter for CodexAdapter {
             teardown(&shared).await;
             return Err(AppError::Ai(format!(
                 "codex exited during startup ({})",
-                stderr_snippet(shared.stderr_tail.bytes())
+                shared.close_detail().await
             )));
         }
         Ok(Box::new(CodexSession { shared, thread_id }))
@@ -645,10 +667,7 @@ impl AgentSession for CodexSession {
                     // this error is the only place the cause can surface; the
                     // write-once `teardown_cause` is never consumed, so it is
                     // still there when teardown has already run.
-                    let detail = match shared.teardown_cause.get() {
-                        Some(cause) => cause.clone(),
-                        None => drained_stderr_snippet(&shared.stderr_tail).await,
-                    };
+                    let detail = shared.close_detail().await;
                     return Err(AppError::Ipc(format!(
                         "codex session closed before acknowledging the turn ({detail})"
                     )));

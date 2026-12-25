@@ -23,7 +23,6 @@
 
 import * as z from "zod";
 import type { ChatTool } from "#lib/anthropic";
-import { zodToTool } from "#lib/anthropic";
 import {
   customToolInputSchema,
   customToolToAnthropic,
@@ -33,6 +32,7 @@ import {
 import { errorMessage } from "#lib/is-error";
 import type { ProvenanceArgs } from "#lib/tauri";
 import { invoke, killWorker, workerInput } from "#lib/tauri";
+import { zodToTool } from "#lib/tool-schema";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
 import { useCustomToolsStore } from "#store/custom-tools";
 
@@ -361,7 +361,9 @@ const runCommandTool = createTool(
   "Type A Shell Command Into A Worker's Terminal. Its Output Stays In The Terminal.",
   RunCommandInput,
   async ({ workerId, command }, prov) => {
-    await workerInput(workerId, `${command}\n`, "tool", prov);
+    // Enter is a carriage return: a Windows ConPTY shell does not run a line that ends in a line feed.
+    const line = command.replace(/\r\n?|\n/g, "\r");
+    await workerInput(workerId, `${line}\r`, "tool", prov);
     return { success: true, data: { sent: command } };
   },
   { argKey: ({ workerId, command }) => `${workerId}\0${command}` },
@@ -382,7 +384,7 @@ const readFileTool = createTool(
       maxLines === undefined ? fullContent : fullContent.split("\n").slice(0, maxLines).join("\n");
     return { success: true, data: { path, content } };
   },
-  { argKey: ({ path }) => path },
+  { argKey: ({ path, maxLines }) => `${path}\0${maxLines ?? ""}` },
 );
 
 const writeFileTool = createTool(

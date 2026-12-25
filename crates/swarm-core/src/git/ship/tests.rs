@@ -9,7 +9,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use super::*;
-use crate::git::test_support::{TempRepo, git_in, write_file};
+use crate::git::test_support::{TempRepo, git_in, install_hook, write_file};
 use crate::worker::handle::{WorkerHandle, WorkerState};
 use crate::worker::registry::PushRecord;
 
@@ -85,21 +85,6 @@ fn commit_message(dir: &Path, sha: &str) -> String {
 
 fn skipped_paths(skipped: &[SkippedFile]) -> Vec<&str> {
     skipped.iter().map(|file| file.path.as_str()).collect()
-}
-
-/// Installs `script` as `repo`'s `name` hook through `core.hooksPath`,
-/// which every worktree of `repo` shares.
-fn install_hook(repo: &TempRepo, name: &str, script: &str) {
-    let hooks = repo.base().join("hooks");
-    std::fs::create_dir_all(&hooks).unwrap();
-    let hook = hooks.join(name);
-    std::fs::write(&hook, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    repo.git(&["config", "core.hooksPath", &hooks.display().to_string()]);
 }
 
 /// A hook that prints a credentialed URL and a token to stderr, then
@@ -247,6 +232,19 @@ fn test_resolve_base_branch_uses_origin_head_over_local_checkout() {
     assert_eq!(resolve_base_branch(repo.root()), "master");
 }
 
+/// A local branch named `origin/<default>` makes git's short name for the
+/// remote's default branch ambiguous; the base branch keeps its own name.
+#[test]
+fn test_resolve_base_branch_is_exact_when_a_local_branch_is_named_like_the_remote_one() {
+    let repo = TempRepo::new("base-branch-clash");
+    repo.git(&["branch", "-m", "main", "master"]);
+    repo.add_bare_origin();
+    repo.git(&["remote", "set-head", "origin", "-a"]);
+    repo.git(&["branch", "origin/master"]);
+
+    assert_eq!(resolve_base_branch(repo.root()), "master");
+}
+
 #[test]
 fn test_resolve_base_branch_falls_back_to_configured_default_branch() {
     let repo = TempRepo::new("base-branch-config");
@@ -348,6 +346,7 @@ fn test_primary_checkout_guard_fires_before_any_mutation() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: should never land"),
+        |_| {},
     )
     .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::PrimaryCheckout);
@@ -386,6 +385,7 @@ fn test_full_ship_cycle_advances_a_real_bare_remote() {
             co_authored_by: Some("SWARM <noreply@example.com>".to_owned()),
             ..request(StagingMode::All, "feat: add feature file")
         },
+        |_| {},
     )
     .unwrap();
     assert_eq!(skipped_paths(&outcome.skipped), [".env"]);
@@ -467,6 +467,7 @@ fn test_secret_and_size_guard_neither_file_is_committed() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "chore: add safe file"),
+        |_| {},
     )
     .unwrap();
 
@@ -496,6 +497,7 @@ fn test_staged_mode_denies_an_oversized_index_blob_whose_working_copy_shrank() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::Staged, "feat: staged"),
+        |_| {},
     )
     .unwrap();
 
@@ -528,6 +530,7 @@ fn test_staged_mode_commits_a_small_index_blob_whose_working_copy_grew() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::Staged, "feat: staged"),
+        |_| {},
     )
     .unwrap();
 
@@ -540,7 +543,7 @@ fn test_staged_mode_commits_a_small_index_blob_whose_working_copy_grew() {
     assert_eq!(blob.stdout_trimmed(), "5");
 }
 
-/// S3: a staged 6 MB file with a non-UTF-8 name never reaches a commit
+/// A staged 6 MB file with a non-UTF-8 name never reaches a commit
 /// in staged-only mode: the ship is refused (it cannot be unstaged).
 /// Staged mode commits the index, so the entry is staged through the
 /// index alone; that lets the test run on macOS, whose APFS cannot hold
@@ -564,6 +567,7 @@ fn test_staged_mode_never_commits_an_oversized_non_utf8_name() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::Staged, "feat: staged"),
+        |_| {},
     )
     .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::Unknown);
@@ -592,6 +596,7 @@ fn test_all_mode_unstages_a_pre_staged_secret() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: work"),
+        |_| {},
     )
     .unwrap();
 
@@ -614,6 +619,7 @@ fn test_all_mode_with_only_a_pre_staged_secret_commits_nothing() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: nothing real"),
+        |_| {},
     )
     .unwrap_err();
 
@@ -644,6 +650,7 @@ fn test_staged_mode_unstages_and_omits_denied_secret_from_the_commit() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::Staged, "chore: staged mode commit"),
+        |_| {},
     )
     .unwrap();
 
@@ -670,6 +677,7 @@ fn test_names_with_spaces_and_non_ascii_ship_and_are_deny_checked() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: awkward names"),
+        |_| {},
     )
     .unwrap();
 
@@ -708,6 +716,7 @@ fn test_status_output_over_8_kb_ships_every_file_and_denies_the_last() {
             &RepoLocks::new(),
             id,
             &request(mode, "feat: generated components"),
+            |_| {},
         )
         .unwrap();
         assert_eq!(
@@ -738,6 +747,7 @@ fn test_glob_shaped_survivor_does_not_stage_a_denied_file_it_matches() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: routes"),
+        |_| {},
     )
     .unwrap();
 
@@ -761,10 +771,59 @@ fn test_untracked_claude_settings_json_is_skipped() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "chore: add safe file"),
+        |_| {},
     )
     .unwrap();
 
     assert_eq!(skipped_paths(&outcome.skipped), [".claude/settings.json"]);
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["safe.txt"]);
+}
+
+/// `git init`s a repository with one file in `worktree`'s `sub`
+/// directory; returns its path.
+fn nested_repo(worktree: &Path) -> std::path::PathBuf {
+    let sub = worktree.join("sub");
+    write_file(&sub, "inner.txt", "inner\n");
+    git_in(&sub, &["init", "-b", "main"]);
+    git_in(&sub, &["config", "user.name", "Swarm Test"]);
+    git_in(&sub, &["config", "user.email", "swarm-test@example.com"]);
+    git_in(&sub, &["config", "commit.gpgsign", "false"]);
+    sub
+}
+
+/// The one skipped entry a [`nested_repo`] leaves.
+fn nested_repo_skipped() -> [SkippedFile; 1] {
+    [SkippedFile {
+        path: "sub/".to_owned(),
+        reason: "Skipped — Nested Git Repository".to_owned(),
+    }]
+}
+
+/// `git add` of a nested repository exits 0 and records a commit id
+/// nobody else can fetch, so it is skipped and reported instead.
+#[test]
+fn test_all_mode_skips_a_nested_repository() {
+    let (_repo, worktree, registry, id) = fixture("nested-repo", "swarm/nested-abcd1234");
+    let sub = nested_repo(&worktree);
+    git_in(&sub, &["add", "inner.txt"]);
+    git_in(&sub, &["commit", "-m", "inner"]);
+    write_file(&worktree, "safe.txt", "fine\n");
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(outcome.skipped, nested_repo_skipped());
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["safe.txt"]);
+}
+
+/// A nested repository with no commit makes `git add` fail; the rest of
+/// the change still ships.
+#[test]
+fn test_all_mode_ships_beside_a_nested_repository_without_a_commit() {
+    let (_repo, worktree, registry, id) = fixture("nested-empty", "swarm/nested-empty-abcd1234");
+    nested_repo(&worktree);
+    write_file(&worktree, "safe.txt", "fine\n");
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(outcome.skipped, nested_repo_skipped());
     assert_eq!(committed_paths(&worktree, &outcome.sha), ["safe.txt"]);
 }
 
@@ -797,6 +856,7 @@ fn test_tracked_claude_settings_json_is_not_skipped() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "chore: update settings + safe file"),
+        |_| {},
     )
     .unwrap();
 
@@ -822,6 +882,7 @@ fn test_unresolved_merge_conflicts_are_refused() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: merge"),
+        |_| {},
     )
     .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::Unknown);
@@ -857,6 +918,7 @@ fn test_degenerate_seq_range_omits_the_trailer_entirely() {
             seq_to: 0,
             ..request(StagingMode::All, "feat: unknown range")
         },
+        |_| {},
     )
     .unwrap();
     assert!(!commit_message(&worktree, &outcome.sha).contains("Swarm-Seq-Range"));
@@ -881,6 +943,7 @@ fn test_trailers_merge_into_an_existing_trailer_block() {
             seq_to: 12,
             co_authored_by: Some("SWARM <noreply@example.com>".to_owned()),
         },
+        |_| {},
     )
     .unwrap();
 
@@ -905,6 +968,7 @@ fn test_commit_keeps_hash_lines_under_a_strip_cleanup_config() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "# Summary\n\nbody\n"),
+        |_| {},
     )
     .unwrap();
     assert_eq!(
@@ -929,6 +993,7 @@ fn test_co_authored_by_with_embedded_newline_is_dropped_not_injected() {
             co_authored_by: Some("Evil <evil@example.com>\nSwarm-Seq-Range: 999..999".to_owned()),
             ..request(StagingMode::All, "feat: co-author injection attempt")
         },
+        |_| {},
     )
     .unwrap();
     let message = commit_message(&worktree, &outcome.sha);
@@ -1052,6 +1117,7 @@ fn test_preview_diff_stat_matches_the_commit() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: stats"),
+        |_| {},
     )
     .unwrap();
 
@@ -1072,6 +1138,254 @@ fn test_preview_diff_stat_matches_the_commit() {
         }
     );
     assert_eq!(skipped_paths(&preview.skipped), [".env"]);
+}
+
+/// Commits `files` on the worktree's branch, so they are tracked.
+fn track(worktree: &Path, files: &[(&str, &str)]) {
+    for (path, contents) in files {
+        write_file(worktree, path, contents);
+        git_in(worktree, &["add", "--", path]);
+    }
+    git_in(
+        worktree,
+        &["commit", "-m", "chore: track the fixture files"],
+    );
+}
+
+/// Every path in the worktree's index.
+fn tracked_paths(worktree: &Path) -> Vec<String> {
+    let listing = git_in(worktree, &["ls-files"]).stdout_trimmed();
+    listing.lines().map(str::to_owned).collect()
+}
+
+/// Previews and ships in `mode`, asserting that both skip the same files
+/// and count the same diff.
+#[track_caller]
+fn ship_as_previewed(registry: &WorkerRegistry, id: WorkerId, mode: StagingMode) -> CommitOutcome {
+    let preview = preflight(registry, id, mode).unwrap();
+    let outcome = stage_and_commit(
+        registry,
+        &RepoLocks::new(),
+        id,
+        &request(mode, "feat: ship"),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(preview.skipped, outcome.skipped, "{mode:?}");
+    assert_eq!(
+        preview.diff_stat,
+        DiffStat {
+            files_changed: outcome.files_changed,
+            insertions: outcome.insertions,
+            deletions: outcome.deletions,
+        },
+        "{mode:?}"
+    );
+    outcome
+}
+
+/// "all" mode ships a deletion that is already staged: `git add` would
+/// refuse its path, which is in neither the index nor the working tree.
+#[test]
+fn test_all_mode_ships_a_staged_deletion_beside_an_edit() {
+    let (_repo, worktree, registry, id) = fixture("rm-and-edit", "swarm/rm-edit-abcd1234");
+    track(&worktree, &[("a.txt", "a\n")]);
+    git_in(&worktree, &["rm", "a.txt"]);
+    write_file(&worktree, "README.md", "hello\nmore\n");
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(
+        committed_paths(&worktree, &outcome.sha),
+        ["README.md", "a.txt"]
+    );
+}
+
+#[test]
+fn test_all_mode_ships_a_staged_deletion_alone() {
+    let (_repo, worktree, registry, id) = fixture("rm-alone", "swarm/rm-alone-abcd1234");
+    track(&worktree, &[("a.txt", "a\n")]);
+    git_in(&worktree, &["rm", "a.txt"]);
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["a.txt"]);
+}
+
+/// Untracking a file and ignoring it ships both changes: `git add` would
+/// refuse the path as ignored. The copy on disk stays.
+#[test]
+fn test_all_mode_ships_an_untracked_and_ignored_file_as_a_deletion() {
+    let (_repo, worktree, registry, id) = fixture("rm-cached", "swarm/rm-cached-abcd1234");
+    track(&worktree, &[("a.txt", "a\n")]);
+    git_in(&worktree, &["rm", "--cached", "a.txt"]);
+    write_file(&worktree, ".gitignore", "a.txt\n");
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(
+        committed_paths(&worktree, &outcome.sha),
+        [".gitignore", "a.txt"]
+    );
+    assert!(worktree.join("a.txt").exists());
+}
+
+/// A tracked secret can be shipped out of the tree: neither mode denies
+/// its deletion.
+#[test]
+fn test_a_deleted_secret_ships_in_both_modes() {
+    for mode in [StagingMode::All, StagingMode::Staged] {
+        let (_repo, worktree, registry, id) = fixture("rm-secret", "swarm/rm-secret-abcd1234");
+        track(&worktree, &[(".env", "API_KEY=leak\n")]);
+        git_in(&worktree, &["rm", ".env"]);
+
+        let outcome = ship_as_previewed(&registry, id, mode);
+        assert_eq!(outcome.skipped, [], "{mode:?}");
+        assert_eq!(
+            committed_paths(&worktree, &outcome.sha),
+            [".env"],
+            "{mode:?}"
+        );
+        assert_eq!(tracked_paths(&worktree), ["README.md"], "{mode:?}");
+    }
+}
+
+/// `git rm --cached .env` stops tracking the secret and keeps the copy on
+/// disk. "all" mode reports that copy as skipped; neither mode puts the
+/// file back in the index.
+#[test]
+fn test_an_untracked_secret_stays_untracked_in_both_modes() {
+    for mode in [StagingMode::All, StagingMode::Staged] {
+        let (_repo, worktree, registry, id) = fixture("untrack", "swarm/untrack-abcd1234");
+        track(&worktree, &[(".env", "API_KEY=leak\n")]);
+        git_in(&worktree, &["rm", "--cached", ".env"]);
+
+        let outcome = ship_as_previewed(&registry, id, mode);
+        let skipped: &[&str] = match mode {
+            StagingMode::All => &[".env"],
+            StagingMode::Staged => &[],
+        };
+        assert_eq!(skipped_paths(&outcome.skipped), skipped, "{mode:?}");
+        assert_eq!(outcome.deletions, 1, "{mode:?}");
+        assert_eq!(tracked_paths(&worktree), ["README.md"], "{mode:?}");
+        assert!(worktree.join(".env").exists(), "{mode:?}");
+    }
+}
+
+/// The same with the secret named in `.gitignore`, which is the whole
+/// cleanup of a leaked file.
+#[test]
+fn test_an_untracked_and_ignored_secret_ships_as_a_deletion_in_both_modes() {
+    for mode in [StagingMode::All, StagingMode::Staged] {
+        let (_repo, worktree, registry, id) = fixture("ignore", "swarm/ignore-abcd1234");
+        track(&worktree, &[(".env", "API_KEY=leak\n")]);
+        git_in(&worktree, &["rm", "--cached", ".env"]);
+        write_file(&worktree, ".gitignore", ".env\n");
+        git_in(&worktree, &["add", ".gitignore"]);
+
+        let outcome = ship_as_previewed(&registry, id, mode);
+        assert_eq!(outcome.skipped, [], "{mode:?}");
+        assert_eq!(
+            committed_paths(&worktree, &outcome.sha),
+            [".env", ".gitignore"],
+            "{mode:?}"
+        );
+        assert_eq!(
+            tracked_paths(&worktree),
+            [".gitignore", "README.md"],
+            "{mode:?}"
+        );
+        assert!(worktree.join(".env").exists(), "{mode:?}");
+    }
+}
+
+/// The size rule does not hold back a deletion either, although the
+/// oversized copy is still on disk to be measured.
+#[test]
+fn test_all_mode_ships_the_untracking_of_an_oversized_file() {
+    let (_repo, worktree, registry, id) = fixture("untrack-big", "swarm/untrack-big-abcd1234");
+    std::fs::write(worktree.join("blob.bin"), vec![0_u8; AUDIT_BLOB_BYTES]).unwrap();
+    git_in(&worktree, &["add", "blob.bin"]);
+    git_in(&worktree, &["commit", "-m", "chore: track a large file"]);
+    git_in(&worktree, &["rm", "--cached", "blob.bin"]);
+    write_file(&worktree, ".gitignore", "blob.bin\n");
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(outcome.skipped, []);
+    assert_eq!(tracked_paths(&worktree), [".gitignore", "README.md"]);
+    assert!(worktree.join("blob.bin").exists());
+}
+
+/// A staged rename onto a denied name loses its destination, but the
+/// source's deletion stays in the index and is committed, so the preview
+/// counts it.
+#[test]
+fn test_preview_counts_the_source_of_a_rename_onto_a_denied_name() {
+    for mode in [StagingMode::All, StagingMode::Staged] {
+        let (_repo, worktree, registry, id) = fixture("mv-secret", "swarm/mv-secret-abcd1234");
+        git_in(&worktree, &["mv", "README.md", "secret.txt"]);
+
+        let preview = preflight(&registry, id, mode).unwrap();
+        assert_eq!(
+            preview.diff_stat,
+            DiffStat {
+                files_changed: 1,
+                insertions: 0,
+                deletions: 1
+            },
+            "{mode:?}"
+        );
+        let outcome = ship_as_previewed(&registry, id, mode);
+        assert_eq!(skipped_paths(&outcome.skipped), ["secret.txt"], "{mode:?}");
+        assert_eq!(
+            committed_paths(&worktree, &outcome.sha),
+            ["README.md"],
+            "{mode:?}"
+        );
+    }
+}
+
+/// A rename git sees only in the working tree (`mv`, then `git add -N` of
+/// the new name) is one status entry; both of its halves ship.
+#[test]
+fn test_all_mode_ships_both_halves_of_a_working_tree_rename() {
+    let (_repo, worktree, registry, id) = fixture("wt-rename", "swarm/wt-rename-abcd1234");
+    track(&worktree, &[("b.txt", "one\ntwo\nthree\n")]);
+    std::fs::rename(worktree.join("b.txt"), worktree.join("c.txt")).unwrap();
+    git_in(&worktree, &["add", "-N", "c.txt"]);
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(outcome.files_changed, 2);
+    let after = status::StatusSnapshot::read(&worktree).unwrap();
+    assert_eq!(after.entries, [], "nothing is left behind");
+}
+
+/// Unstaging a denied name that `HEAD` lacks takes it out of the index,
+/// so `git add` must not be given it as the source of a working-tree
+/// rename.
+#[test]
+fn test_all_mode_ships_a_rename_away_from_a_staged_denied_name() {
+    let (_repo, worktree, registry, id) = fixture("mv-from-secret", "swarm/mv-from-abcd1234");
+    write_file(&worktree, "secret_utils.rs", "one\ntwo\nthree\n");
+    git_in(&worktree, &["add", "secret_utils.rs"]);
+    std::fs::rename(worktree.join("secret_utils.rs"), worktree.join("utils.rs")).unwrap();
+    git_in(&worktree, &["add", "-N", "utils.rs"]);
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(skipped_paths(&outcome.skipped), ["secret_utils.rs"]);
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["utils.rs"]);
+}
+
+/// The same when the denied name is itself the target of a staged rename.
+#[test]
+fn test_all_mode_ships_a_rename_through_a_staged_denied_name() {
+    let (_repo, worktree, registry, id) = fixture("mv-via-secret", "swarm/mv-via-abcd1234");
+    track(&worktree, &[("b.txt", "one\ntwo\nthree\n")]);
+    git_in(&worktree, &["mv", "b.txt", "secret.txt"]);
+    std::fs::rename(worktree.join("secret.txt"), worktree.join("d.txt")).unwrap();
+    git_in(&worktree, &["add", "-N", "d.txt"]);
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(skipped_paths(&outcome.skipped), ["secret.txt"]);
+    assert_eq!(outcome.files_changed, 2);
+    assert_eq!(tracked_paths(&worktree), ["README.md", "d.txt"]);
 }
 
 #[test]
@@ -1301,6 +1615,7 @@ fn test_staged_mode_preflight_and_commit_cover_the_index_alone() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::Staged, "feat: index only"),
+        |_| {},
     )
     .unwrap();
     assert!(outcome.skipped.is_empty(), "{:?}", outcome.skipped);
@@ -1350,6 +1665,7 @@ fn test_commit_refuses_a_detached_head() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: nowhere to land"),
+        |_| {},
     )
     .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::InvalidBranch);
@@ -1532,6 +1848,7 @@ fn test_commit_rejected_by_a_hook_outputs_its_text_redacted() {
         &RepoLocks::new(),
         id,
         &request(StagingMode::All, "feat: blocked"),
+        |_| {},
     )
     .unwrap_err();
     assert_eq!(err.kind, ShipErrorKind::HookFailed);
@@ -1572,7 +1889,7 @@ fn test_push_outcome_sha_is_the_remote_tip_and_records_the_upstream() {
     assert_eq!(upstream.stdout_trimmed(), "origin/swarm/happy-abcd1234");
 }
 
-/// B-1: the receipt is the push record, written by the push itself — no
+/// The receipt is the push record, written by the push itself — no
 /// `set_last_shipped` (so no event-log seq) is needed, and a branch
 /// rename afterwards changes nothing.
 #[test]
@@ -1595,7 +1912,7 @@ fn test_push_records_the_receipt_and_a_rename_does_not_change_it() {
     );
 }
 
-/// B-1: with a push record the compare page targets the pushed branch,
+/// With a push record the compare page targets the pushed branch,
 /// even after a rename; without one it falls back to the live branch.
 #[test]
 fn test_compare_url_uses_the_recorded_branch_after_a_rename() {
@@ -1652,7 +1969,7 @@ fn test_compare_url_with_record_returns_the_record_that_built_the_url() {
     );
 }
 
-/// S1: the pushed commit is the tip of the branch being pushed, not
+/// The pushed commit is the tip of the branch being pushed, not
 /// whatever `HEAD` is by then (an agent may switch branches between the
 /// branch read and the sha read).
 #[test]
@@ -1799,7 +2116,7 @@ fn test_push_commit_refuses_a_sha_that_is_not_an_object_id() {
     assert_eq!(err.output, None);
 }
 
-/// F-06: the push is bound to the remote the preview showed. An `origin`
+/// The push is bound to the remote the preview showed. An `origin`
 /// re-pointed between the preview and the push is refused before
 /// anything is sent, as `pushRejected`, and neither remote receives the
 /// branch.
@@ -1839,9 +2156,9 @@ fn test_push_refuses_an_origin_changed_since_the_preview() {
     assert_eq!(recorded_push(&registry, id), None);
 }
 
-/// F-06, the reverse state: with the remote the preview showed, the push
-/// goes through; a push URL changed since then (`remote.origin.pushurl`,
-/// where `git push` actually sends) is refused like a changed `url`.
+/// The reverse state: with the remote the preview showed, the push goes
+/// through; a push URL changed since then (`remote.origin.pushurl`, where
+/// `git push` actually sends) is refused like a changed `url`.
 #[test]
 fn test_push_with_the_previewed_remote_pushes_and_a_new_pushurl_is_refused() {
     let branch = "swarm/bound-origin-abcd1234";

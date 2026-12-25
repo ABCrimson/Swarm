@@ -23,14 +23,3 @@ export function workerColor(idx: number): string {
   const hue = (BASE_HUE + idx * HUE_STEP) % 360;
   return `oklch(${lightness.toFixed(2)} ${BASE_CHROMA} ${hue})`;
 }
-
-/**
- * `color` with its alpha set to `alpha` (clamped to 0–1), as CSS
- * relative color syntax: the browser parses `color`, so any CSS color
- * works, including one that already has an alpha (it is replaced) or a
- * `var()` reference.
- */
-export function withAlpha(color: string, alpha: number): string {
-  const clamped = Math.min(1, Math.max(0, alpha));
-  return `oklch(from ${color} l c h / ${clamped})`;
-}

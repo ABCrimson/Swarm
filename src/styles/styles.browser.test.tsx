@@ -332,9 +332,37 @@ describe("command palette list", () => {
     expect(getComputedStyle(list, "::after").content).toBe("none");
     expect(getComputedStyle(list).maskImage).toContain("linear-gradient");
   });
+
+  it("scrolls the active item clear of the bottom fade", () => {
+    const palette = probe("div", "swarm-cmdk");
+    palette.textContent = "";
+    const list = document.createElement("div");
+    list.setAttribute("data-command-list", "");
+    palette.append(list);
+    for (let i = 1; i <= 20; i++) {
+      const item = document.createElement("div");
+      item.setAttribute("data-command-item", "");
+      // The library skips rendering rows off screen and reserves a height its
+      // root sets; there is no root here, so every row is laid out.
+      item.style.contentVisibility = "visible";
+      item.textContent = `Command ${i}`;
+      list.append(item);
+    }
+    expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+    const active = list.children.item(14);
+    expect(active).not.toBeNull();
+
+    active?.scrollIntoView({ block: "nearest" });
+
+    const itemBottom = active?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY;
+    expect(list.getBoundingClientRect().bottom - itemBottom).toBeGreaterThanOrEqual(24);
+  });
 });
 
 describe("house scrollbar", () => {
+  /** Chromium has the standard properties and draws the thin bar; Playwright's WebKit on Windows reports none and draws the `::-webkit-scrollbar` fallback. */
+  const STANDARD = CSS.supports("scrollbar-color", "red transparent");
+
   /** Every style rule in the loaded sheets, layer and media blocks included. */
   function styleRules(): CSSStyleRule[] {
     const found: CSSStyleRule[] = [];
@@ -349,7 +377,7 @@ describe("house scrollbar", () => {
   }
 
   it("makes every element's scrollbar thin where scrollbar-color exists, and draws the 6 px fallback track where it does not", () => {
-    if (CSS.supports("scrollbar-color", "red transparent")) {
+    if (STANDARD) {
       expect(getComputedStyle(probe("div")).scrollbarWidth).toBe("thin");
       expect(getComputedStyle(probe("pre", "scroll-area")).scrollbarWidth).toBe("thin");
       return;
@@ -365,15 +393,17 @@ describe("house scrollbar", () => {
     expect(el.offsetWidth - el.clientWidth).toBe(6);
   });
 
-  it("colours the thumb with the form-control boundary token where scrollbar-color exists", () => {
-    // Playwright's WebKit on Windows reports no scrollbar-color; the
-    // ::-webkit-scrollbar fallback below carries the thumb there.
-    if (!CSS.supports("scrollbar-color", "red transparent")) return;
-    const thumb = tokenColor("--color-border-control");
-    expect(getComputedStyle(document.documentElement).scrollbarColor.startsWith(thumb)).toBe(true);
-    // It inherits, so any element draws the same thumb.
-    expect(getComputedStyle(probe("div")).scrollbarColor.startsWith(thumb)).toBe(true);
-  });
+  it.runIf(STANDARD)(
+    "colours the thumb with the form-control boundary token where scrollbar-color exists",
+    () => {
+      const thumb = tokenColor("--color-border-control");
+      expect(getComputedStyle(document.documentElement).scrollbarColor.startsWith(thumb)).toBe(
+        true,
+      );
+      // It inherits, so any element draws the same thumb.
+      expect(getComputedStyle(probe("div")).scrollbarColor.startsWith(thumb)).toBe(true);
+    },
+  );
 
   it("keeps the WebKit fallback on every scroller with the same thumb", () => {
     const thumbs = styleRules().filter((rule) => rule.selectorText === "::-webkit-scrollbar-thumb");
@@ -455,40 +485,41 @@ describe("house scrollbar", () => {
     return run;
   }
 
-  it("floors the fallback thumb at 1rem at the end of long content", async () => {
-    // Chromium draws the standard thin bar and ignores the fallback.
-    if (CSS.supports("scrollbar-color", "red transparent")) return;
+  it.skipIf(STANDARD)("floors the fallback thumb at 1rem at the end of long content", async () => {
     const { at, w, h } = await fallbackBars("end");
     expect(thumbRun(at, h, (y) => [w - 3, y])).toHaveLength(16);
     expect(thumbRun(at, w, (x) => [x, h - 3])).toHaveLength(16);
   });
 
-  it("draws the floored fallback thumb in a scroller at the approval arguments' 26 px floor", async () => {
-    if (CSS.supports("scrollbar-color", "red transparent")) return;
-    // ToolApprovalPrompt's argument scroller bottoms out at one 18 px line
-    // plus 0.5rem: its track is 20 px between the 3 px margins, and WebKit
-    // draws no thumb at all when the floor is longer than the track.
-    const { at, w, h } = await fallbackBars("start", {
-      box: "inline-size: 300px; block-size: 26px",
-      content: "block-size: 60px",
-      overflow: "overflow-x: hidden; overflow-y: auto",
-    });
-    expect(h).toBe(26);
-    const run = thumbRun(at, h, (y) => [w - 3, y]);
-    expect(run[0]).toBe(3);
-    expect(run).toHaveLength(16);
-  });
+  it.skipIf(STANDARD)(
+    "draws the floored fallback thumb in a scroller at the approval arguments' 26 px floor",
+    async () => {
+      // ToolApprovalPrompt's argument scroller bottoms out at one 18 px line
+      // plus 0.5rem: its track is 20 px between the 3 px margins, and WebKit
+      // draws no thumb at all when the floor is longer than the track.
+      const { at, w, h } = await fallbackBars("start", {
+        box: "inline-size: 300px; block-size: 26px",
+        content: "block-size: 60px",
+        overflow: "overflow-x: hidden; overflow-y: auto",
+      });
+      expect(h).toBe(26);
+      const run = thumbRun(at, h, (y) => [w - 3, y]);
+      expect(run[0]).toBe(3);
+      expect(run).toHaveLength(16);
+    },
+  );
 
-  it("stops the fallback thumb 3 px short of the box's edges", async () => {
-    if (CSS.supports("scrollbar-color", "red transparent")) return;
+  it.skipIf(STANDARD)("stops the fallback thumb 3 px short of the box's edges", async () => {
     const { at, w, h } = await fallbackBars("start");
     expect(thumbRun(at, h, (y) => [w - 3, y])[0]).toBe(3);
     expect(thumbRun(at, w, (x) => [x, h - 3])[0]).toBe(3);
   });
 
-  it("paints the corner between the two fallback bars in the scroller's ground", async () => {
-    if (CSS.supports("scrollbar-color", "red transparent")) return;
-    const { at, w, h } = await fallbackBars("start");
-    expect(at(w - 3, h - 3)).toBe(at(10, 10));
-  });
+  it.skipIf(STANDARD)(
+    "paints the corner between the two fallback bars in the scroller's ground",
+    async () => {
+      const { at, w, h } = await fallbackBars("start");
+      expect(at(w - 3, h - 3)).toBe(at(10, 10));
+    },
+  );
 });

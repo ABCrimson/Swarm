@@ -143,13 +143,17 @@ function closeOpenToolUses(
   ];
 }
 
-/** A `system` message's instruction as a user text block, for places a system message cannot go. */
+/**
+ * A `system` message's text as a user text block, for places a system
+ * message cannot go. It carries no label of its own: an injected message
+ * already opens with a line that says who wrote it.
+ */
 function operatorText({ content = "" }: SystemMessageParam): { type: "text"; text: string } {
   const body =
     typeof content === "string"
       ? content
       : content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
-  return { type: "text", text: `[Operator Instruction] ${body}` };
+  return { type: "text", text: body };
 }
 
 /**
@@ -476,8 +480,11 @@ async function runTurn(workerId: string, userText: string): Promise<void> {
 
       // Instructions injected mid-turn ride along with the tool results:
       // as a mid-conversation system message where the model accepts one
-      // (operator authority, cache-friendly), else as trailing text.
+      // and heeds it right after a tool result (operator authority,
+      // cache-friendly), else as trailing text. The system form opens with
+      // a line saying who wrote it, because Opus 5.6 may ignore bare text.
       const injections = aborted ? [] : (thread(workerId)?.injections ?? []);
+      const asSystem = model.systemMessages && !model.injectAsUserText;
       update(workerId, (t) => {
         const toolResults: ChatMessageParam = {
           role: "user",
@@ -488,9 +495,7 @@ async function runTurn(workerId: string, userText: string): Promise<void> {
               content: r.text,
               is_error: r.isError,
             })),
-            ...(model.systemMessages
-              ? []
-              : injections.map((text) => ({ type: "text" as const, text }))),
+            ...(asSystem ? [] : injections.map((text) => ({ type: "text" as const, text }))),
           ],
         };
         return {
@@ -499,8 +504,13 @@ async function runTurn(workerId: string, userText: string): Promise<void> {
           transcript: [
             ...t.transcript,
             toolResults,
-            ...(model.systemMessages
-              ? injections.map((text): SystemMessageParam => ({ role: "system", content: text }))
+            ...(asSystem
+              ? injections.map(
+                  (text): SystemMessageParam => ({
+                    role: "system",
+                    content: `The user sent the following message while you were working: ${text}`,
+                  }),
+                )
               : []),
           ],
           live:

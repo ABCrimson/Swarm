@@ -28,7 +28,10 @@ devtools = ["tauri-runtime-wry/devtools"]
 # and webview creation and the script evaluation that delivers an event.
 # The default filters of `init_tracing` leave them out: set `RUST_LOG`
 # to name their targets (e.g. `RUST_LOG=tauri=trace,swarm_desktop=debug`)
-# and attach a span-aware layer to read their timings. Off by default:
+# and attach a span-aware layer to read their timings. The feature also
+# makes every emit from the event writer wait for its script to run on the
+# main thread, so delivery timings include that wait and differ from a
+# normal build. Off by default:
 # it is a profiling build, the measurement of event delivery cost before
 # and after a change to it.
 tracing = ["tauri/tracing", "tauri-runtime-wry/tracing"]

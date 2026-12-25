@@ -1,8 +1,8 @@
 //! Regression tests for the service install scripts in `service/`.
 //!
 //! On Linux, `install.sh` and `uninstall.sh` run for real against a
-//! temporary `$HOME`, with `systemctl` (and, for the macOS branch, `uname`
-//! and `launchctl`) replaced by shims on `PATH` that log their arguments.
+//! temporary `$HOME`, with `systemctl` (and, for the macOS branch, `uname`,
+//! `id` and `launchctl`) replaced by shims on `PATH` that log their arguments.
 //! The PowerShell scripts cannot run here, so their load-bearing lines are
 //! checked statically.
 
@@ -124,6 +124,17 @@ fn test_service_units_wait_for_a_graceful_shutdown() {
     position(&unit, &format!("\nTimeoutStopSec={STOP_WINDOW_SECS}\n"));
 }
 
+/// Workers, git and builds inherit the agent's resource policy, and only
+/// `Interactive` has no CPU or I/O limits. `Adaptive` runs as Background
+/// until an XPC client boosts the job, and swarmd has none.
+#[test]
+fn test_launchd_agent_is_not_background_throttled() {
+    position(
+        &read_script("dev.crimson.swarmd.plist"),
+        "<key>ProcessType</key>\n    <string>Interactive</string>",
+    );
+}
+
 /// SIGTERM must reach swarmd alone, so it stops its workers itself (provider
 /// session, shell, then worktree: ADR-0040); the default `control-group`
 /// would signal every worker at the same instant. `OOMPolicy=continue` keeps
@@ -165,7 +176,8 @@ mod executed {
 
     impl Sandbox {
         /// `os` is what the `uname -s` shim prints, or `None` for the real
-        /// `uname`.
+        /// `uname`. With one, `id` prints the uid 501: uninstall.sh refuses
+        /// to run as root on macOS, and CI runs these tests as root.
         fn new(os: Option<&str>) -> Self {
             let root = tempfile::tempdir().unwrap();
             let shims = root.path().join(AWKWARD).join("shims");
@@ -184,6 +196,7 @@ mod executed {
                     "uname",
                     &format!("case \"$1\" in -m) echo arm64 ;; *) echo {os} ;; esac"),
                 );
+                shim(&shims, "id", "echo 501");
             }
             let source = root.path().join("swarmd-build");
             let dest = root.path().join(AWKWARD).join("bin").join("swarmd");
@@ -410,17 +423,92 @@ mod executed {
         assert_eq!(mode(&log_dir), 0o700);
         assert_eq!(std::fs::read_to_string(&sandbox.dest).unwrap(), "v1");
 
-        let uid = String::from_utf8(Command::new("id").arg("-u").output().unwrap().stdout).unwrap();
-        let domain = format!("gui/{}", uid.trim());
         assert_eq!(
             sandbox.calls(),
             [
-                format!("launchctl bootout {domain}/dev.crimson.swarmd"),
-                format!("launchctl bootstrap {domain} {}", plist_path.display()),
+                "launchctl bootout gui/501/dev.crimson.swarmd".to_owned(),
+                format!("launchctl bootstrap gui/501 {}", plist_path.display()),
             ]
         );
 
         sandbox.run("uninstall.sh", &[]);
         assert!(!plist_path.exists());
+    }
+
+    /// An upgrade on macOS waits for the old daemon as long as launchd does:
+    /// `bootstrap` fails until the old job is gone, which can take the
+    /// plist's 180 s `ExitTimeOut`. A bootstrap that never succeeds fails
+    /// the install with launchctl's message.
+    #[test]
+    fn test_launchd_install_waits_for_the_old_daemon_to_stop() {
+        let sandbox = Sandbox::new(Some("Darwin"));
+        std::fs::write(&sandbox.source, "v1").unwrap();
+        shim(&sandbox.shims, "sleep", "echo sleep >> \"$SHIM_LOG\"");
+        let bootstrap_fails_for = |seconds: usize| {
+            let _ = std::fs::remove_file(&sandbox.log);
+            shim(
+                &sandbox.shims,
+                "launchctl",
+                &format!(
+                    "[ \"$1\" = bootstrap ] || exit 0
+[ \"$(grep -c sleep \"$SHIM_LOG\" 2>/dev/null)\" = {seconds} ] && exit 0
+echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5"
+                ),
+            );
+        };
+
+        bootstrap_fails_for(170);
+        sandbox.run("install.sh", &[]);
+        assert_eq!(count(&sandbox.calls(), "sleep"), 170);
+
+        bootstrap_fails_for(1000);
+        let output = sandbox.command("install.sh", &[]).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(stderr.contains("Bootstrap failed: 5"), "{stderr}");
+        assert_eq!(count(&sandbox.calls(), "sleep"), 179);
+    }
+
+    /// On macOS uninstall.sh removes nothing while launchd still has the
+    /// agent loaded after a failed bootout, or when it runs as root, whose
+    /// domain is not the user's. A bootout that fails because the agent is
+    /// not loaded is the benign case: the removal proceeds.
+    #[test]
+    fn test_uninstall_stops_when_launchctl_cannot_stop_the_agent() {
+        let sandbox = Sandbox::new(Some("Darwin"));
+        std::fs::write(&sandbox.source, "v1").unwrap();
+        sandbox.run("install.sh", &[]);
+        let plist = sandbox
+            .home()
+            .join("Library/LaunchAgents/dev.crimson.swarmd.plist");
+        shim(&sandbox.shims, "sleep", "exit 0");
+        let refuses = || {
+            let output = sandbox
+                .command("uninstall.sh", &["--purge-binary"])
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{stderr}");
+            assert!(stderr.contains("nothing was removed"), "{stderr}");
+            assert!(plist.exists());
+            assert!(sandbox.dest.exists());
+        };
+
+        shim(
+            &sandbox.shims,
+            "launchctl",
+            "case \"$1\" in bootout) exit 5 ;; *) exit 0 ;; esac",
+        );
+        refuses();
+
+        shim(&sandbox.shims, "id", "echo 0");
+        shim(&sandbox.shims, "launchctl", "exit 0");
+        refuses();
+
+        shim(&sandbox.shims, "id", "echo 501");
+        shim(&sandbox.shims, "launchctl", "exit 113");
+        sandbox.run("uninstall.sh", &["--purge-binary"]);
+        assert!(!plist.exists());
+        assert!(!sandbox.dest.exists());
     }
 }

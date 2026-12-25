@@ -156,6 +156,23 @@ pub(crate) fn stage_raw_name(dir: &Path, name: &[u8], contents: &[u8]) {
     );
 }
 
+/// Installs `script` as `repo`'s `name` hook through `core.hooksPath`,
+/// which every worktree of `repo` shares, and returns the hook's path.
+#[track_caller]
+pub(crate) fn install_hook(repo: &TempRepo, name: &str, script: &str) -> PathBuf {
+    let hooks = repo.base().join("hooks");
+    write_file(&hooks, name, script);
+    let hook = hooks.join(name);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))
+            .expect("make the hook executable");
+    }
+    repo.git(&["config", "core.hooksPath", &hooks.display().to_string()]);
+    hook
+}
+
 /// Writes `contents` to `dir/rel`, creating parent directories.
 #[track_caller]
 pub(crate) fn write_file(dir: &Path, rel: &str, contents: &str) {

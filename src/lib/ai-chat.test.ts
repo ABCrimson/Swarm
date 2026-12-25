@@ -102,6 +102,9 @@ function gate(): { hold: NonNullable<Round["hold"]>; release: () => void } {
 
 const W = "worker-1";
 
+/** "Be brief", injected mid-turn, as a `system` message carries it. */
+const INJECTED = "The user sent the following message while you were working: Be brief";
+
 async function settle(workerId = W): Promise<void> {
   await vi.waitFor(() => expect(isChatTurnRunning(workerId)).toBe(false));
 }
@@ -480,9 +483,36 @@ describe("ai-chat engine", () => {
     finishTool({ success: true, data: "ok" });
     await settle();
 
-    expect(requests[1]?.messages.at(-1)).toEqual({ role: "system", content: "Be brief" });
+    expect(requests[1]?.messages.at(-1)).toEqual({ role: "system", content: INJECTED });
     expect(requests).toHaveLength(2);
     expect(thread().injections).toEqual([]);
+  });
+
+  it("delivers a mid-turn injection to Haiku as text after the last tool result", async () => {
+    getDefaultStore().set(selectedModelAtom, "haiku");
+    vi.mocked(executeTool).mockResolvedValue({ success: true, data: "ok" });
+    const g = gate();
+    rounds.push({
+      hold: g.hold,
+      result: response([toolUse("tu_1", "get_metrics", {})], "tool_use"),
+    });
+    rounds.push({ result: response([text("Noted.")], "end_turn") });
+
+    sendChatMessage(W, "go");
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    injectInstruction(W, "Be brief");
+    g.release();
+    await settle();
+
+    expect(requests[1]?.model).toBe("claude-haiku-5-5");
+    expect(requests[1]?.messages.at(-1)).toEqual({
+      role: "user",
+      content: [
+        { type: "tool_result", tool_use_id: "tu_1", content: "ok", is_error: false },
+        { type: "text", text: "Be brief" },
+      ],
+    });
+    expect(requests[1]?.messages.some((message) => message.role === "system")).toBe(false);
   });
 
   it("folds an injection into user text for models without mid-conversation system messages", async () => {
@@ -535,7 +565,7 @@ describe("ai-chat engine", () => {
     finishTool({ success: true, data: "ok" });
     // The injection rides with the tool results; the round after it is cancelled.
     await vi.waitFor(() => expect(requests).toHaveLength(2));
-    expect(requests[1]?.messages.at(-1)).toEqual({ role: "system", content: "Be brief" });
+    expect(requests[1]?.messages.at(-1)).toEqual({ role: "system", content: INJECTED });
     cancelChatTurn(W);
     await settle();
 
@@ -550,7 +580,7 @@ describe("ai-chat engine", () => {
     expect(sent.map((m) => m.role)).toEqual(["user", "assistant", "user", "user"]);
     expect(sent[2]?.content).toEqual([
       { type: "tool_result", tool_use_id: "tu_1", content: "ok", is_error: false },
-      { type: "text", text: "[Operator Instruction] Be brief" },
+      { type: "text", text: INJECTED },
     ]);
     expect(thread().error).toBeNull();
   });

@@ -62,7 +62,7 @@ describe("custom tools store", () => {
       params: [],
       script: "return 'pong';",
     };
-    useCustomToolsStore.getState().saveTool(added);
+    await useCustomToolsStore.getState().saveTool(added);
     await vi.waitFor(() => expect(settingsStore.save).toHaveBeenCalled());
 
     expect(saved.get("swarm:tools:custom")).toEqual([legacy, added]);
@@ -79,18 +79,15 @@ describe("custom tools store", () => {
       params: [],
       script: "return 1;",
     };
-    useCustomToolsStore.getState().saveTool(tool);
-    await customToolsReady();
+    await useCustomToolsStore.getState().saveTool(tool);
     expect(useCustomToolsStore.getState().customTools).toHaveLength(1);
 
-    useCustomToolsStore.getState().saveTool({ ...tool, description: "Updated." });
-    await customToolsReady();
+    await useCustomToolsStore.getState().saveTool({ ...tool, description: "Updated." });
     const tools = useCustomToolsStore.getState().customTools;
     expect(tools).toHaveLength(1);
     expect(tools[0]?.description).toBe("Updated.");
 
-    useCustomToolsStore.getState().deleteTool(tool.id);
-    await customToolsReady();
+    await useCustomToolsStore.getState().deleteTool(tool.id);
     expect(useCustomToolsStore.getState().customTools).toHaveLength(0);
   });
 });

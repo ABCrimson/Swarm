@@ -115,6 +115,11 @@ silently or misleadingly; know them before you debug anything else.
   project's `use.baseURL`, which overrides the top-level one), or stop the
   stray server. CI never reuses: it builds and serves `vite preview` on 4173
   (desktop) and 4174 (`--mode web`).
+- **Playwright's WebKit can stop drawing on that Windows host.** Under load a
+  page stops getting animation frames, with or without app code in it, so a
+  click waits for the element to be stable until the test times out. Judge the
+  `webkit` and `web-webkit` projects in an `ubuntu:26.10` container, as CI
+  runs them, before you look for the cause in the app.
 - **`wsl.exe` re-parses its arguments.** Paths, `$VARS`, quotes and
   parentheses from the Windows side get mangled or expanded twice. From Git
   Bash set `MSYS_NO_PATHCONV=1` and pass `/mnt/c/...` paths, and put the real
@@ -152,7 +157,8 @@ silently or misleadingly; know them before you debug anything else.
   `pnpm install --frozen-lockfile` skips resolution and passes; the first
   `pnpm install` after a dependency changes fails and names the package and
   the peer it wants.
-- **Temporal is missing in WKWebView and WebKitGTK.** `src/boot.ts` loads
+- **Temporal is missing in older supported webviews** (WKWebView before Safari
+  27.3, WebKitGTK before 2.54, WebView2 before 144). `src/boot.ts` loads
   `temporal-polyfill` before the app and only then imports `main.tsx`. Do not
   import app code from `index.html` or add an earlier entry. Other ES2026+
   APIs have the same gap on WebKit; check support before using one.

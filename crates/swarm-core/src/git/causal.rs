@@ -9,12 +9,13 @@
 //! requestId}`: the three AI paths use *different* correlation id
 //! spaces:
 //!
-//! - `src/components/ai/AIChat.tsx` (the webview-direct `@anthropic-ai/sdk`
-//!   path, still the shipped default) calls the `agent_turn_started`
-//!   command once per turn to obtain a `causeSeq` for tool-driven side
-//!   effects (`spawn_worker`, `worker_input`, `file_written`, ...) — but
-//!   it never emits `agent_block`/`agent_tool_call`/`agent_tool_result`
-//!   itself, and its `requestId` is a chat-item id, not a `TurnId`.
+//! - `src/lib/ai-chat.ts` (the webview-direct `@anthropic-ai/sdk` path
+//!   behind `AIChat.tsx`, still the shipped default) calls the
+//!   `agent_turn_started` command once per turn to obtain a `causeSeq`
+//!   for tool-driven side effects (`spawn_worker`, `worker_input`,
+//!   `file_written`, ...) — but it never emits
+//!   `agent_block`/`agent_tool_call`/`agent_tool_result` itself, and its
+//!   `requestId` is a chat-item id, not a `TurnId`.
 //! - `crates/swarm-core/src/agent/claude_code.rs` (`ClaudeCodeAdapter`,
 //!   driving `AgentChat.tsx`) generates its own `turn_id: TurnId =
 //!   Uuid::new_v4().to_string()` inside `send_turn` and **never emits
@@ -498,6 +499,14 @@ mod tests {
         });
         let target = extract_target(&curl).unwrap();
         assert!(!target.contains("ghp_aaaa"), "{target}");
+
+        let basic = serde_json::json!({
+            "command": "curl -H 'Authorization: Basic dXNlcjpodW50ZXIy' https://x"
+        });
+        assert_eq!(
+            extract_target(&basic).unwrap(),
+            "curl -H 'Authorization: Basic [REDACTED]' https://x"
+        );
     }
 
     #[test]

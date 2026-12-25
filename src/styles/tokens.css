@@ -49,7 +49,7 @@
 
   /* ── Typography ──────────────────────────────── */
   --font-sans: "DM Sans Variable", system-ui, sans-serif;
-  /* Alias kept for inline `fontFamily: "var(--font-body)"` styles. */
+  /* The body face by role: the `font-body` utility, and `var(--font-body)` where a rule or an inline style needs it. */
   --font-body: var(--font-sans);
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
   /* JetBrains Mono's code ligatures live in `calt`: off, so `->`, `!=` and `<=` show the characters the text holds, never a glyph that reads as `→`, `≠` or `≤`. Tailwind applies it with `font-mono` and to preflight's code, kbd, samp and pre. It inherits, so a non-mono child of a mono element carries it too. */
@@ -65,9 +65,9 @@
   --text-sm--line-height: 1.5;
   --text-md: 0.8125rem; /* 13px — body default */
   --text-md--line-height: calc(1.25 / 0.8125);
-  --text-lg: 0.9375rem; /* 15px — inputs, large body */
+  --text-lg: 0.9375rem; /* 15px — section and dialog titles, empty states, the palette input */
   --text-lg--line-height: calc(1.375 / 0.9375);
-  --text-xl: 1.125rem; /* 18px — section titles */
+  --text-xl: 1.125rem; /* 18px — the sidebar wordmark */
   --text-xl--line-height: calc(1.625 / 1.125);
   --text-2xl: 1.5rem; /* 24px — page headings */
   --text-2xl--line-height: calc(2 / 1.5);

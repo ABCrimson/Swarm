@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { useEffect, useEffectEvent, useId, useRef } from "react";
+import { useRequestKill } from "#hooks/useRequestKill";
 import { useWorker } from "#hooks/useWorker";
 import { openContextMenu } from "#lib/context-menu";
 import { escapeForDisplay } from "#lib/display-escape";
@@ -86,9 +87,10 @@ function moveFocus(menu: HTMLElement, key: string): boolean {
  *
  * Pause/Resume/Kill run through `useWorker` — the same IPC path as the
  * detail panel, each action a transition there — so the backend
- * actually pauses, resumes or kills the process (and Kill drops the
- * worker and its agent metadata only once the backend confirms). The
- * menu reflects the worker's live state while open.
+ * actually pauses, resumes or kills the process (and Kill, which asks
+ * first through `useRequestKill`, drops the worker and its agent metadata
+ * only once the backend confirms). The menu reflects the worker's live
+ * state while open.
  *
  * It is a native `popover="auto"`: the browser provides top-layer
  * rendering, light dismiss (click outside, Escape) and focus restore.
@@ -108,6 +110,7 @@ export function GraphContextMenu({
   const popoverRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const { worker, pause, resume, kill } = useWorker(workerId);
+  const requestKill = useRequestKill();
   const state = worker?.state;
 
   // The gesture's cancel reads the latest `onClose` without reopening the menu when it changes.
@@ -173,7 +176,11 @@ export function GraphContextMenu({
               onInspect();
             }}
           />
-          <MenuItem label="Kill" onSelect={() => run(kill)} variant="danger" />
+          <MenuItem
+            label="Kill"
+            onSelect={() => run(() => requestKill(workerId, kill))}
+            variant="danger"
+          />
         </div>
       </div>
     </>

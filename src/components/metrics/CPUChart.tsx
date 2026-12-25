@@ -4,7 +4,7 @@
 
 import { CartesianGrid, Legend, Line, LineChart, Tooltip, XAxis, YAxis } from "recharts";
 import { ChartPanel } from "#components/metrics/ChartPanel";
-import { formatTime, METRIC_COLOR } from "#lib/chart-theme";
+import { formatPercent, formatTime, METRIC_COLOR } from "#lib/chart-theme";
 import { lastN } from "#lib/chart-window";
 import { useSystemStore } from "#store/system";
 
@@ -29,7 +29,10 @@ export function CPUChart(): React.ReactElement {
         <CartesianGrid />
         <XAxis dataKey="time" tickFormatter={formatTime} />
         <YAxis domain={[0, 100]} tickFormatter={(v: number) => `${v}%`} />
-        <Tooltip labelFormatter={(label) => formatTime(Number(label))} />
+        <Tooltip
+          labelFormatter={(label) => formatTime(Number(label))}
+          formatter={(value) => formatPercent(Number(value))}
+        />
         <Legend />
         <Line
           type="monotone"

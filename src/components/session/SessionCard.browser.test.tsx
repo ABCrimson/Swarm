@@ -46,6 +46,7 @@ function mount(): void {
             updatedAt: "2026-01-15T10:30:00.000Z",
           }}
           isActive={false}
+          now={Date.parse("2026-01-15T10:30:00.000Z")}
           onActivate={vi.fn()}
           onExport={vi.fn()}
           onCreateTemplate={vi.fn()}

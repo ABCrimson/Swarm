@@ -71,6 +71,17 @@ describe("#lib/snapshots", () => {
     expect(useSessionStore.getState().sessions.get(s.id)?.snapshotIds).toStrictEqual(retained);
   });
 
+  it("keeps invalid stored entries and leaves them out of the session's snapshotIds", async () => {
+    const s = session();
+    useSessionStore.getState().addSession(s);
+    disk.set(`swarm:snapshots:${s.id}`, [null, { id: "nope" }]);
+
+    const snapshot = await createSnapshot(s);
+
+    expect(stored(s.id)).toStrictEqual([null, { id: "nope" }, snapshot]);
+    expect(useSessionStore.getState().sessions.get(s.id)?.snapshotIds).toStrictEqual([snapshot.id]);
+  });
+
   it("serializes concurrent snapshots of one session so neither is lost", async () => {
     const s = session();
     useSessionStore.getState().addSession(s);

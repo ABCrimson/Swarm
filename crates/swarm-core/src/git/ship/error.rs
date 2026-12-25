@@ -6,9 +6,10 @@ use crate::error::AppError;
 
 /// Typed ship error — a **documented divergence** from the rest of the
 /// codebase's string errors ([`AppError`]'s `Serialize` impl flattens
-/// to a display string). The Ship tab branches on `kind` (different
-/// second-click remedies for "push was rejected", "not authenticated",
-/// "nothing changed"), which a bare string cannot carry, so this
+/// to a display string). The Ship tab branches on `kind` (it titles the
+/// failure notice by it, and `nothingToCommit` lets a ship go on to push
+/// commits that already exist) and on `remedy` (a hint and the command to
+/// run in the worktree), which a bare string cannot carry, so this
 /// serializes as an object: `{ "kind": "pushRejected", "message":
 /// "...", "remedy": "fetchAndRebase", "output": "..." }`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,9 +83,9 @@ pub enum ShipErrorKind {
     Unknown,
 }
 
-/// A suggested next action for a [`ShipError`], surfaced by the UI as
-/// the label on a second-click remedy button. `None` means "no
-/// specific remedy — just report the message".
+/// A suggested next action for a [`ShipError`], which the UI shows as a
+/// hint and a command to run. `None` means there is no specific remedy:
+/// just report the message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ShipRemedy {

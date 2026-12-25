@@ -39,8 +39,8 @@ describe("model catalog", () => {
     ]);
   });
 
-  it("gates only Mythos 5.2 (verification programs; persisted legacy key `glasswing`)", () => {
-    expect(MODEL_KEYS.filter((key) => CLAUDE_MODELS[key].gated === "glasswing")).toEqual([
+  it("gates only Mythos 5.2 (Anthropic's verification programs)", () => {
+    expect(MODEL_KEYS.filter((key) => CLAUDE_MODELS[key].gated === "verification")).toEqual([
       "mythos",
     ]);
   });
@@ -196,7 +196,7 @@ describe("labels and gating", () => {
     expect(warnIfModelGated(CLAUDE_MODELS.sonnet)).toBe(false);
 
     expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
-      "Claude Mythos 5.2 Requires Project Glasswing Access",
+      "Claude Mythos 5.2 Requires Anthropic Verification",
     );
   });
 });

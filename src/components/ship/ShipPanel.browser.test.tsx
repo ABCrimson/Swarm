@@ -59,7 +59,7 @@ const PREFLIGHT: ShipPreflight = {
   blockers: [],
 };
 
-/** Row 21 of the lead table: a rejected commit whose hook printed `output`. */
+/** A rejected commit whose hook printed `output`. */
 function hookFailed(output: string): ShipError {
   return {
     kind: "hookFailed",
@@ -185,7 +185,7 @@ afterEach(() => {
 });
 
 describe("ShipPanel failure notice (real browser)", () => {
-  // S6: the failure lands in view whatever holds focus, and only the panel scrolls.
+  // The failure lands in view whatever holds focus, and only the panel scrolls.
   it("scrolls the notice into the panel and leaves focus on a control outside the panel, scrolling no ancestor", async () => {
     const notice = await failCommit(hookFailed("pre-commit: lint failed"), () => outside?.focus());
     await settle();
@@ -210,7 +210,7 @@ describe("ShipPanel failure notice (real browser)", () => {
 });
 
 describe("ShipPanel Git Output (real browser)", () => {
-  // S2a: the block is a tab stop only while it scrolls.
+  // The block is a tab stop only while it scrolls.
   it("skips a short Git Output on Tab: the first Tab from the notice reaches Refresh Preflight", async () => {
     const notice = await failCommit(hookFailed("pre-commit: lint failed"));
     await expect.element(notice).toHaveFocus();
@@ -284,7 +284,7 @@ describe("ShipPanel Git Output (real browser)", () => {
     expect(region.getBoundingClientRect().height).toBe(240);
   });
 
-  // S2b: the name swaps with the visible label; the hidden one is not part of it.
+  // The name swaps with the visible label; the hidden one is not part of it.
   it("copies the output byte for byte and is named Copied after the click", async () => {
     const rlo = String.fromCodePoint(0x202e);
     const output = `C:\\Users\\dev\\acme\tline 1\r\n${rlo}txt.exe -> done`;
@@ -342,7 +342,7 @@ describe("ShipPanel Git Output (real browser)", () => {
       .toBeVisible();
   });
 
-  // S2c: a long line wraps; its continuations step in 2ch, measured from the
+  // A long line wraps; its continuations step in 2ch, measured from the
   // drawn line boxes, because the drawn step is what the direction specifies
   // (the computed text-indent string is never compared), and the block never
   // scrolls sideways. The step is held to the engine's own 2ch in the

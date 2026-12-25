@@ -370,15 +370,11 @@ describe("ShipPreview — ship action gating", () => {
 
   it("labels each action with only the commands that action runs", () => {
     renderPreview();
-    expect(screen.getByText("Will Run: git add -- <files>, git commit")).toBeInTheDocument();
-    expect(
-      screen.getByText("Will Run: git add -- <files>, git commit, git push -u origin <branch>"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Will Run: git add -- <files>, git commit, git push -u origin <branch>, Open Compare Page",
-      ),
-    ).toBeInTheDocument();
+    const commit = "Will Run: git add (Every File Not Skipped), git commit";
+    const push = `${commit}, git push origin <commit>:refs/heads/<branch>, git branch --set-upstream-to=origin/<branch>`;
+    expect(screen.getByText(commit)).toBeInTheDocument();
+    expect(screen.getByText(push)).toBeInTheDocument();
+    expect(screen.getByText(`${push}, Open Compare Page`)).toBeInTheDocument();
   });
 });
 
@@ -398,6 +394,22 @@ describe("ShipPreview — preview details and editing", () => {
     expect(screen.getByText("2 Files")).toBeInTheDocument();
     expect(screen.getByText("1 Unpushed Commit")).toBeInTheDocument();
     expect(screen.getByText("2 Commits Behind")).toBeInTheDocument();
+  });
+
+  it("lists only the staged files in staged mode", () => {
+    renderPreview({
+      mode: "staged",
+      preflight: makePreflight({
+        staged: ["src/lib.rs"],
+        unstaged: ["src/main.rs"],
+        untracked: [".env"],
+        skipped: [],
+      }),
+    });
+    const files = within(screen.getByRole("list", { name: "Changed Files" })).getAllByRole(
+      "listitem",
+    );
+    expect(files.map((item) => item.textContent)).toEqual(["src/lib.rs"]);
   });
 
   it("shows a changed file's path as a path, and the branch as free text", () => {
@@ -462,7 +474,15 @@ describe("ShipPreview — preview details and editing", () => {
     expect(props.onModeChange).toHaveBeenCalledExactlyOnceWith("staged");
   });
 
-  it("hides the staging-mode toggle when nothing is pre-staged", () => {
+  it("keeps the staging-mode toggle in staged mode once the index is empty, so All Changes can be picked", async () => {
+    const user = userEvent.setup();
+    const props = renderPreview({ mode: "staged", preflight: makePreflight({ staged: [] }) });
+    expect(screen.getByRole("radio", { name: "Already Staged" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "All Changes" }));
+    expect(props.onModeChange).toHaveBeenCalledExactlyOnceWith("all");
+  });
+
+  it("hides the staging-mode toggle in all mode when nothing is pre-staged", () => {
     renderPreview();
     expect(screen.queryByRole("radio", { name: "Already Staged" })).not.toBeInTheDocument();
   });

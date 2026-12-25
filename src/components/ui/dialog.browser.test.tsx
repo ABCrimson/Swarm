@@ -264,3 +264,13 @@ describe.for(CASES)("$title (real browser)", ({ ui, opener, dialog, dragFrom }) 
     });
   });
 });
+
+it("SpawnWorkerDialog opens on its name field with the suggested name selected", async () => {
+  mount(<SpawnWorkerDialog onClose={() => {}} />);
+  const name = page.getByRole("textbox", { name: "Name" });
+  await expect.element(name).toHaveFocus();
+
+  await userEvent.keyboard("Lint Fixer");
+
+  await expect.element(name).toHaveValue("Lint Fixer");
+});

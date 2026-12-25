@@ -123,9 +123,7 @@ const HASH_COMMENT_LANGUAGES = new Set([
 
 /** The `TOKEN_CLASSES` entry for one code token, or `undefined` for a token drawn plain. */
 function tokenClass(token: string, hashComments: boolean): string | undefined {
-  if (token.startsWith("//") || (hashComments && token.startsWith("#"))) {
-    return TOKEN_CLASSES.comment;
-  }
+  if (token.startsWith(hashComments ? "#" : "//")) return TOKEN_CLASSES.comment;
   if (/^(["`]|'.*'$)/.test(token) && token.length > 1) return TOKEN_CLASSES.string;
   if (/^\d+\.?\d*$/.test(token)) return TOKEN_CLASSES.number;
   if (CODE_KEYWORDS.has(token)) return TOKEN_CLASSES.keyword;
@@ -134,18 +132,25 @@ function tokenClass(token: string, hashComments: boolean): string | undefined {
 
 /**
  * One code line cut into tokens, each with its `TOKEN_CLASSES` entry, for
- * `paintSpelled`; joined, the tokens are exactly the line. Rust lifetimes
- * (`'a`) are matched before single-quoted strings so they don't swallow the
- * rest of the line.
+ * `paintSpelled`; joined, the tokens are exactly the line. An apostrophe that
+ * opens no string is matched before single-quoted strings, so it doesn't
+ * swallow the rest of the line: a lifetime (`'a`) in Rust, and elsewhere only
+ * an English contraction's (`don't`, `I'm`), as in markup or untagged output.
+ * `//` starts a comment only where `#` does not (it divides in Python), also
+ * right after other punctuation (`foo();// note`), but not after a colon or a
+ * slash, so the `//` of a URL (`https://`, `file:///`) stays plain.
  */
 function highlightCodeLine(line: string, language: string | undefined): PaintToken[] {
   const hashComments = language !== undefined && HASH_COMMENT_LANGUAGES.has(language);
+  const isRust = language === "rust" || language === "rs";
   // An unterminated quote runs to the end of the line as one token, so no
   // match is retried from every quote; the trailing `.` alternative still
   // guarantees every other character (a lone backtick) lands in some token.
   const tokenPattern = hashComments
-    ? /(\/\/.*$|(?:^|(?<=\s))#.*$|"(?:[^"\\]|\\.)*"?|'[A-Za-z_]\w*\b(?!')|'(?:[^'\\]|\\.)*'?|`[^`]*`|\b\w+\b|\d+\.?\d*|[^\w\s"'`]+|\s+|.)/g
-    : /(\/\/.*$|"(?:[^"\\]|\\.)*"?|'[A-Za-z_]\w*\b(?!')|'(?:[^'\\]|\\.)*'?|`[^`]*`|\b\w+\b|\d+\.?\d*|[^\w\s"'`]+|\s+|.)/g;
+    ? /((?:^|(?<=\s))#.*$|"(?:[^"\\]|\\.)*"?|(?<=[A-Za-z]{2}|\bI)'(?:t|s|re|ll|ve|d|m)\b(?!')|'(?:[^'\\]|\\.)*'?|`[^`]*`|\d+(?:\.\d+)?\b|\b\w+\b|[^\w\s"'`]+|\s+|.)/g
+    : isRust
+      ? /(\/\/.*$|"(?:[^"\\]|\\.)*"?|'[A-Za-z_]\w*\b(?!')|'(?:[^'\\]|\\.)*'?|`[^`]*`|\d+(?:\.\d+)?\b|\b\w+\b|(?:(?!(?<![:/])\/\/)[^\w\s"'`])+|\s+|.)/g
+      : /(\/\/.*$|"(?:[^"\\]|\\.)*"?|(?<=[A-Za-z]{2}|\bI)'(?:t|s|re|ll|ve|d|m)\b(?!')|'(?:[^'\\]|\\.)*'?|`[^`]*`|\d+(?:\.\d+)?\b|\b\w+\b|(?:(?!(?<![:/])\/\/)[^\w\s"'`])+|\s+|.)/g;
   return line
     .matchAll(tokenPattern)
     .map(([token]): PaintToken => {
@@ -168,14 +173,20 @@ interface ParsedSegment {
 /**
  * A fenced code block: any info string (` ```ts title=x `, ` ```c++ `),
  * LF or CRLF, and — while a reply is still streaming — an unclosed
- * trailing fence, which renders as code instead of raw backticks. The match
+ * trailing fence, which renders as code instead of raw backticks. A fence
+ * opens only at the start of a line, after any indent, quote or list markers,
+ * and closes only on a line holding a fence at least as long as the opener,
+ * so backticks inside prose or a code line, or a shorter fence inside a
+ * longer one, end nothing. The match
  * takes the line break that ends the closing fence: the prose before a block
  * ends in a line break that draws no line, so the prose after it starts
  * without one, and a block between two blank lines has one blank line's gap
  * on each side.
  */
-const CODE_FENCE = /```([^\n`]*)\r?\n([\s\S]*?)(?:```\r?\n?|$)/g;
-const INLINE_CODE = /`([^`\n]+)`/g;
+const CODE_FENCE =
+  /(?=`{3})(?<=^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,})([^\n`]*)\r?\n([\s\S]*?)(?:^[ \t>]*\1`*[ \t]*(?:\r?\n|(?![\s\S]))|(?![\s\S]))/gm;
+/** Inline code between two runs of the same number of backticks, so a longer run can hold a shorter one. */
+const INLINE_CODE = /(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)/g;
 
 function parseInlineCode(text: string, baseOffset: number): ParsedSegment[] {
   const segments: ParsedSegment[] = [];
@@ -190,7 +201,7 @@ function parseInlineCode(text: string, baseOffset: number): ParsedSegment[] {
     }
     segments.push({
       type: "inline_code",
-      content: match[1] ?? "",
+      content: match[2] ?? "",
       start: baseOffset + match.index,
     });
     last = match.index + match[0].length;
@@ -208,14 +219,35 @@ export function parseContent(raw: string): ParsedSegment[] {
     if (match.index > last) segments.push(...parseInlineCode(raw.slice(last, match.index), last));
     segments.push({
       type: "code_block",
-      content: (match[2] ?? "").replace(/\r?\n$/, ""),
-      language: match[1]?.trim().split(/\s+/)[0]?.toLowerCase() || undefined,
+      content: (match[3] ?? "").replace(/\r?\n$/, ""),
+      language: match[2]?.trim().split(/\s+/)[0]?.toLowerCase() || undefined,
       start: match.index,
     });
     last = match.index + match[0].length;
   }
   if (last < raw.length) segments.push(...parseInlineCode(raw.slice(last), last));
   return segments;
+}
+
+/**
+ * One spelled and highlighted code line. Its props are strings, so the React
+ * Compiler returns the cached line while they are unchanged: a streamed delta
+ * tokenises again only the lines whose text changed.
+ */
+function CodeLine({
+  text,
+  language,
+}: {
+  readonly text: string;
+  readonly language: string | undefined;
+}): React.ReactElement {
+  const spelled = spellInvisibleInCode(text);
+  return (
+    <span>
+      {paintSpelled(spelled, highlightCodeLine(spelled.text, language))}
+      {"\n"}
+    </span>
+  );
 }
 
 function CodeBlock({ segment }: { readonly segment: ParsedSegment }): React.ReactElement {
@@ -233,15 +265,9 @@ function CodeBlock({ segment }: { readonly segment: ParsedSegment }): React.Reac
     >
       {segment.language && <span className={LANG_LABEL}>{escapeForDisplay(segment.language)}</span>}
       <code>
-        {lines.map((line) => {
-          const spelled = spellInvisibleInCode(line.text);
-          return (
-            <span key={line.key}>
-              {paintSpelled(spelled, highlightCodeLine(spelled.text, segment.language))}
-              {"\n"}
-            </span>
-          );
-        })}
+        {lines.map((line) => (
+          <CodeLine key={line.key} text={line.text} language={segment.language} />
+        ))}
       </code>
     </pre>
   );

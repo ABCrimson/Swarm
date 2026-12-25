@@ -18,7 +18,9 @@ enableMapSet();
  *   and `ModelSelector` shows it and writes a manual pick for that
  *   worker back here.
  * - `systemPrompt`: sent as the `system` prompt of the worker's chat.
- * - `role`: descriptive only; nothing consumes it yet.
+ * - `role`: descriptive only, never sent to a model.
+ *   `workerSpecsForSession` (`#lib/templates`) copies it, with the model
+ *   and system prompt, into a template saved from a session.
  */
 interface WorkerAgentStoreState {
   readonly metadata: Map<string, WorkerAgentMetadata>;

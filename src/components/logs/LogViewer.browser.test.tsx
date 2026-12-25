@@ -23,7 +23,7 @@ let host: HTMLElement | undefined;
 let root: Root | undefined;
 
 beforeAll(async () => {
-  // The rows' timestamps use Temporal, which WebKit lacks; the app loads the polyfill in boot.ts.
+  // The rows' timestamps use Temporal, which older WebKit lacks; the app loads the polyfill in boot.ts.
   await ensureTemporal();
 });
 

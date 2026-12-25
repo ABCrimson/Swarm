@@ -208,7 +208,7 @@
     <ul>
       <li class="claim">
         <h3>One Core, Two Shells</h3>
-        <p>The Tauri 3 (alpha) desktop app and the headless <code>swarmd</code> daemon both run <code>swarm-core</code>, a Rust library with no Tauri dependency, and dispatch through the same command registry: 36 commands, plus 8 native ones only the desktop has.</p>
+        <p>The Tauri 3 (alpha) desktop app and the headless <code>swarmd</code> daemon both run <code>swarm-core</code>, a Rust library with no Tauri dependency, and dispatch through the same command registry; a few native commands exist only on the desktop.</p>
         <p class="source"><span class="tag">v0.14.0</span><a href="./architecture.html#runtime-modes">Runtime Modes</a><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0001-tauri-free-core-two-shells.md">ADR-0001</a></p>
       </li>
       <li class="claim">
@@ -223,7 +223,7 @@
       </li>
       <li class="claim">
         <h3>Agent Sessions Trust No Repo Configuration</h3>
-        <p>Claude Code sessions start with <code>--setting-sources ""</code>, so a repo's <code>.claude/settings.json</code> cannot run an <code>apiKeyHelper</code> or redirect the CLI. SWARM appends only the repo's <code>permissions.deny</code> entries: a repo can narrow a session and nothing else. Both adapters look for the CLI on absolute <code>PATH</code> entries only. Claude Code 2.1.318 or newer is required, and each Codex worker runs with a private <code>CODEX_HOME</code> that holds no MCP servers or plugins.</p>
+        <p>Claude Code sessions start with <code>--setting-sources ""</code>, so a repo's <code>.claude/settings.json</code> cannot run an <code>apiKeyHelper</code> or redirect the CLI. From the repo's settings SWARM takes only the <code>permissions.deny</code> entries, so those settings can narrow a session and nothing else. On <code>main</code> since v0.14.1, Standard and Write-Enabled Claude Code sessions also get the repo's <code>AGENTS.md</code> and <code>CLAUDE.md</code> as system-prompt text, each cut at 32 KiB; Restricted sessions get neither. Both adapters look for the CLI on absolute <code>PATH</code> entries only. Claude Code 2.1.318 or newer is required, and each Codex worker runs with a private <code>CODEX_HOME</code> that holds no MCP servers or plugins.</p>
         <p class="source"><span class="tag">v0.14.1</span><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0038-agent-provider-trust-model.md">ADR-0038</a></p>
       </li>
       <li class="claim">
@@ -259,7 +259,7 @@
       </li>
       <li class="claim">
         <h3>Temporal For Dates And Times</h3>
-        <p>Dates and durations use <code>Temporal</code> and <code>Intl</code>, with no date library. WebKit webviews ship without <code>Temporal</code>, so <code>src/boot.ts</code> installs <code>temporal-polyfill</code> before the app loads.</p>
+        <p>Dates and durations use <code>Temporal</code> and <code>Intl</code>, with no date library. Older WebKit webviews ship without <code>Temporal</code>, so <code>src/boot.ts</code> installs <code>temporal-polyfill</code> before the app loads.</p>
         <p class="source"><span class="tag">v0.14.0</span><a href="https://github.com/ABCrimson/Swarm/blob/main/docs/adr/0031-temporal-polyfill-boot-entry.md">ADR-0031</a></p>
       </li>
     </ul>

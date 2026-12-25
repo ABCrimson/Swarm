@@ -72,7 +72,9 @@ export function useAlerts(): void {
 
     cooldownsRef.current = {
       ...cooldownsRef.current,
-      ...Object.fromEntries(alerts.map((alert) => [alert.metric, now])),
+      ...Object.fromEntries(
+        alerts.map((alert) => [alert.metric, { at: now, severity: alert.severity }]),
+      ),
     };
     for (const alert of alerts) announce(alert, nativeAlertNotifications);
   });

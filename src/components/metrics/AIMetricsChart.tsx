@@ -15,7 +15,7 @@ import {
   YAxis,
 } from "recharts";
 import { ChartPanel } from "#components/metrics/ChartPanel";
-import { formatTime, METRIC_COLOR } from "#lib/chart-theme";
+import { formatTime, formatTokens, METRIC_COLOR } from "#lib/chart-theme";
 import { lastN, MAX_CHART_POINTS } from "#lib/chart-window";
 import { tokensPerSecond } from "#lib/metrics-aggregation";
 import { useAiStore } from "#store/ai";
@@ -115,10 +115,13 @@ export function AIMetricsChart(): React.ReactElement {
       >
         <CartesianGrid />
         <XAxis dataKey="time" tickFormatter={formatTime} />
-        <YAxis yAxisId="tokens" />
+        <YAxis yAxisId="tokens" tickFormatter={formatTokens} allowDecimals={false} />
         <YAxis yAxisId="count" orientation="right" allowDecimals={false} />
-        <Tooltip labelFormatter={(label) => formatTime(Number(label))} />
-        <Legend />
+        <Tooltip
+          labelFormatter={(label) => formatTime(Number(label))}
+          formatter={(value) => formatTokens(Number(value))}
+        />
+        <Legend itemSorter={null} />
 
         {SERIES.map(({ key, label, axis, color }) => (
           <Area

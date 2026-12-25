@@ -193,11 +193,17 @@ function graphemePrefix(text: string, count: number): string {
   return text.slice(0, end);
 }
 
+/** `text` parsed as JSON. Numbers keep their source text, so an id past 2^53 or a trailing zero is shown as the tool printed it. */
 function parseJson(
   text: string,
 ): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
   try {
-    return { ok: true, value: JSON.parse(text) };
+    return {
+      ok: true,
+      value: JSON.parse(text, (_key, value: unknown, { source }) =>
+        typeof value === "number" && source !== undefined ? JSON.rawJSON(source) : value,
+      ),
+    };
   } catch {
     return { ok: false };
   }
@@ -205,29 +211,33 @@ function parseJson(
 
 function ResultViewer({ result }: { readonly result: string }): React.ReactElement {
   const [collapsed, setCollapsed] = useState(result.length > COLLAPSE_THRESHOLD);
-  const parsed = parseJson(result);
+  // Parsed only when shown: a collapsed preview is the raw text.
+  const parsed = collapsed ? undefined : parseJson(result);
 
-  if (collapsed) {
-    return (
-      <div>
+  return (
+    <div>
+      {collapsed ? (
         <pre className={`${JSON_BOX} m-0 font-mono wrap-anywhere whitespace-pre-wrap`}>
           <span className={PREVIEW_CLIP}>
             <CodeText text={spellInvisibleInCode(graphemePrefix(result, PREVIEW_CODE_POINTS))} />…
           </span>
         </pre>
-        <button type="button" onClick={() => setCollapsed(false)} className={EXPAND_BUTTON}>
-          Show Full Result
+      ) : parsed?.ok ? (
+        <JsonBox data={parsed.value} />
+      ) : (
+        <pre
+          className={`${boxFor(result)} m-0 font-mono wrap-anywhere whitespace-pre-wrap text-fg`}
+        >
+          <CodeText text={spellInvisibleInCode(result)} />
+        </pre>
+      )}
+      {/* One button in both states, so keyboard focus stays on it; its label carries the state. */}
+      {result.length > COLLAPSE_THRESHOLD && (
+        <button type="button" onClick={() => setCollapsed(!collapsed)} className={EXPAND_BUTTON}>
+          {collapsed ? "Show Full Result" : "Show Less"}
         </button>
-      </div>
-    );
-  }
-
-  return parsed.ok ? (
-    <JsonBox data={parsed.value} />
-  ) : (
-    <pre className={`${boxFor(result)} m-0 font-mono wrap-anywhere whitespace-pre-wrap text-fg`}>
-      <CodeText text={spellInvisibleInCode(result)} />
-    </pre>
+      )}
+    </div>
   );
 }
 
@@ -277,7 +287,7 @@ const CHEVRON =
  * Collapsible card for one tool call: a status indicator (reduced-motion
  * aware), the tool's name badge, and — expanded — its input and result
  * as highlighted JSON, or plain text for a result that is not JSON (long
- * results start collapsed). The browser owns the open state of the native
+ * results start collapsed, and Show Less collapses them again). The browser owns the open state of the native
  * details element; the summary's accessible name carries the tool and its
  * status. The name goes through `escapeForDisplay`, the input, result and
  * collapsed preview through `spellInvisibleInCode`, so no bidi, zero-width or

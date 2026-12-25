@@ -590,7 +590,7 @@ export class WsTransport implements Transport {
 
     const handshakeTimer = setTimeout(() => {
       settle(() => reject(new Error("The SWARM Daemon Did Not Complete The Handshake In Time.")));
-      ws.close();
+      this.abandon(conn);
     }, DEFAULT_RPC_DEADLINE_MS);
 
     ws.addEventListener("open", () => {
@@ -834,8 +834,9 @@ export class WsTransport implements Transport {
   /**
    * A connect the reconnect loop starts (the backoff timer, a wake). No
    * caller awaits it, so a refused token goes to {@link REFUSED_CHANNEL};
-   * after any other failure `close`'s handler has already armed the next
-   * attempt.
+   * after any other failure the next attempt is armed elsewhere: by the
+   * `close` handler, by `abandon` (a handshake that timed out or a silent
+   * wake probe), or by `openOnce` when the socket cannot be constructed.
    */
   private reconnect(): void {
     this.connect().catch((err: unknown) => {

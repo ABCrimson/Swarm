@@ -39,7 +39,7 @@
 
 ### Boot
 
-`index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`. WebView2 144 or newer has `Temporal` and never fetches the polyfill chunk; an older WebView2 (the floor is 136), WKWebView and WebKitGTK load `temporal-polyfill` before the first app module evaluates.
+`index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`. WebView2 144, WKWebView with Safari 27.3 and WebKitGTK 2.54, or newer, have `Temporal` and never fetch the polyfill chunk; older ones (the floors are Chromium 136 and WebKit 18.4) load `temporal-polyfill` before the first app module evaluates.
 
 ### Long Lists
 
@@ -60,7 +60,7 @@ The virtualized lists track container size with `@crimson_dev/use-resize-observe
 
 The desktop process builds one multi-threaded Tokio runtime (`install_async_runtime`, threads named `swarm-tokio`, default worker count) and hands it to Tauri, so IPC commands, plugin work and swarm-core's background loops share a single pool. `swarmd` runs the same core on its own runtime.
 
-- PTY workers use dedicated OS threads (`pty-<id>` for output, `pty-exit-<id>` for exit detection), not Tokio threads
+- PTY workers use dedicated OS threads (`pty-<id>` to read output, `pty-emit-<id>` to emit it, `pty-exit-<id>` for exit detection), not Tokio threads
 - `spawn_blocking` carries the remaining blocking work: child `wait`/kill-and-wait, the sysinfo refresh in `metrics.rs`, and similar
 - `CancellationToken::run_until_cancelled` races the 500ms metrics tick against shutdown
 - `JoinSet` tracks the agent scheduler's running turns and drains them on shutdown
@@ -68,15 +68,15 @@ The desktop process builds one multi-threaded Tokio runtime (`install_async_runt
 
 ### Concurrency
 
-| Primitive | Version / Crate | Usage |
-|-----------|----------------|-------|
-| `DashMap` | 7.0.0-rc2 | Sharded concurrent map: worker registry, session manager, agent session registry, per-repository git locks |
-| `parking_lot::Mutex` | 0.13.0 | PTY child wrapping, the shared sysinfo `System`, the config file lock |
-| `parking_lot::RwLock` | 0.13.0 | System configuration (max workers, default shell), the message bus topic registry (bounded at 1024 topics) |
-| `tokio::sync::watch` | tokio 1.55.0 | The live agent-turn concurrency cap (`AgentScheduler`, default 3, changed at runtime); the dispatch loop starts a turn while its `JoinSet` holds fewer |
-| `tokio::sync::Semaphore` | tokio 1.55.0 | `swarmd` admission: authenticated WebSocket connections, upgrades still in their handshake, and 8 in-flight RPCs per connection |
-| `tokio::sync::mpsc` | tokio 1.55.0 | The scheduler's intake and the piped-process output channel (4096 capacity) |
-| `tokio::sync::broadcast` | tokio 1.55.0 | The orchestration engine's secondary fan-out of ordered events to subscribers (`OrchestrationEngine::subscribe`) |
+| Primitive | Crate | Usage |
+|-----------|-------|-------|
+| `DashMap` | `dashmap` | Sharded concurrent map: worker registry, session manager, agent session registry, per-repository git locks |
+| `parking_lot::Mutex` | `parking_lot` | PTY child wrapping, the shared sysinfo `System`, the config file lock |
+| `parking_lot::RwLock` | `parking_lot` | System configuration (max workers, default shell), the message bus topic registry (bounded at 1024 topics) |
+| `tokio::sync::watch` | `tokio` | The live agent-turn concurrency cap (`AgentScheduler`, default 3, changed at runtime); the dispatch loop starts a turn while its `JoinSet` holds fewer |
+| `tokio::sync::Semaphore` | `tokio` | `swarmd` admission: authenticated WebSocket connections, upgrades still in their handshake, and 8 in-flight RPCs per connection |
+| `tokio::sync::mpsc` | `tokio` | The scheduler's intake and the piped-process output channel (4096 capacity) |
+| `tokio::sync::broadcast` | `tokio` | The orchestration engine's secondary fan-out of ordered events to subscribers (`OrchestrationEngine::subscribe`) |
 
 `parking_lot` replaces `std::sync::Mutex`/`RwLock` everywhere (`clippy.toml` bans the std types): no poisoning and better behavior under contention. Worker metrics aggregate sequentially inside `spawn_blocking`; with a default registry cap of 64 workers, parallel dispatch would cost more than it saves.
 
@@ -119,7 +119,7 @@ TMPDIR=/path/on/the/disk/under/test \
 - **Log store:** Capped at `maxEntries` (`src/store/logs.ts`), which follows the Log Retention setting (`logMaxEntries` in `src/store/ui.ts`: 10,000 by default, clamped to 100-100,000); the oldest entries are dropped on overflow
 - **Metrics loop:** 500ms interval, missed ticks delayed rather than caught up, one shared `sysinfo::System` reused across ticks for accurate CPU deltas
 - **Agent turn queue:** At most 256 turns wait for dispatch (`AGENT_TURN_QUEUE_CAPACITY`); `enqueue` beyond that fails with `QueueFull` instead of growing. Dispatch order is priority, then FIFO, and a follow-up for a busy worker waits without counting against the concurrency cap
-- **Worker output:** PTY output is read in 8 KiB chunks and emitted straight onto the ordered event stream; piped workers read 4 KiB chunks, frame them into lines on the reader thread and send the lines through a 4096-slot channel that applies backpressure
+- **Worker output:** PTY output is read into an 8 KiB buffer (a ConPTY read averages about 70 bytes) and joined before it reaches the ordered event stream: output after a pause is emitted at once, and what follows is gathered for 8 ms or up to about 64 KiB per event. At most 64 reads wait between the reader and the emitter, then the reader stops reading; piped workers read 4 KiB chunks, frame them into lines on the reader thread and send the lines through a 4096-slot channel that applies backpressure
 
 ---
 
@@ -133,7 +133,7 @@ The particle system runs a three-stage GPU pipeline:
 2. **Render:** Instanced billboard quads with additive blending (`src-alpha + one`). Triangle-strip topology, 4 vertices per particle.
 3. **Post-process:** The scene renders into one intermediate texture, then:
    - Dual-Kawase bloom (4-level mip chain: threshold, downsample, upsample)
-   - One final pass onto the canvas that adds the bloom, applies the chromatic aberration (per-channel radial UV offset) and the vignette (smoothstep edge darkening), so no full-resolution texture besides the scene is held
+   - One final pass onto the canvas that adds the bloom, applies the chromatic aberration (a radial offset of the red and blue channels, at most 2 px per axis, at the corners) and the vignette (smoothstep edge darkening), so no full-resolution texture besides the scene is held
 
 Draw and post-processing share one command encoder and one queue submit per frame; each simulation step has its own submit because its clock write must land before its dispatch.
 
@@ -150,7 +150,7 @@ The renderer measures real GPU latency -- submit to `queue.onSubmittedWorkDone()
 | avg latency > 8ms | Reduce the drawn count by 20% | min 2,000 |
 | avg latency < 2ms | Increase the drawn count by 10% | max 10,000 (the buffer capacity) |
 
-The count starts at the 10,000 capacity. The averaged latency is exposed via `gpuFrameTimeAtom` for the performance overlay and the status bar. Simulation runs in fixed steps (at most 3 per frame), so a slow frame never inflates a step.
+The count starts at the 10,000 capacity. The averaged latency is exposed via `gpuFrameTimeAtom` for the performance overlay and the status bar. Simulation runs in fixed steps (at most 3 per frame), so a slow frame never inflates a step; a frame with no step due submits nothing, so a display above 60 Hz redraws only when the simulation advanced.
 
 ### Fallback
 
@@ -170,7 +170,7 @@ The frontend builds with Vite 8.5 (beta) using the Rolldown bundler. The React C
 
 ```ts
 build: {
-  sourcemap: true,
+  sourcemap: mode === "web" || TAURI_ENV_DEBUG === "true",
   target: "esnext",
   modulePreload: { polyfill: false },
   rolldownOptions: {
@@ -181,7 +181,9 @@ build: {
 }
 ```
 
-`esnext` is safe because WebView2 is Chromium and WKWebView/WebKitGTK are current WebKit; the one engine gap, Temporal, is polyfilled at boot (`src/boot.ts`). The code also calls iterator helpers, `Error.isError` and `RegExp.escape` unguarded, so the WebKit floor is Safari 18.4: `bundle.macOS.minimumSystemVersion` is `15.4`, the oldest macOS that guarantees it. The Chromium floor is 136 (`RegExp.escape`): `bundle.windows.minimumWebview2Version` makes both Windows installers update an older WebView2. The NSIS installer skips the update without an EdgeUpdate registry path, and when an update fails it asks Abort, Retry or Ignore; only Ignore installs over the old runtime, so the NSIS path has no hard floor. The MSI runs the update as a checked custom action, so a failed update fails the MSI install (`vite.config.ts` states the reasoning).
+A release desktop build writes no source maps, because `tauri-codegen` embeds every file in `dist/` and a release webview has no inspector to read them; `pnpm build --sourcemap` turns them back on.
+
+`esnext` is safe because WebView2 is Chromium and WKWebView/WebKitGTK are current WebKit; the one engine gap, Temporal (missing in Safari/WKWebView before 27.3, WebKitGTK before 2.54 and WebView2 before 144), is polyfilled at boot (`src/boot.ts`). The code also calls iterator helpers, `Error.isError`, `RegExp.escape` and `JSON.rawJSON` unguarded, so the WebKit floor is Safari 18.4: `bundle.macOS.minimumSystemVersion` is `15.4`, the oldest macOS that guarantees it. The Chromium floor is 136 (`RegExp.escape`): `bundle.windows.minimumWebview2Version` makes both Windows installers update an older WebView2. The NSIS installer skips the update without an EdgeUpdate registry path, and when an update fails it asks Abort, Retry or Ignore; only Ignore installs over the old runtime, so the NSIS path has no hard floor. The MSI runs the update as a checked custom action, so a failed update fails the MSI install (`vite.config.ts` states the reasoning).
 
 Minification is Vite's default (Oxc). `pnpm build` writes `dist/` for the desktop bundle; `pnpm build:web` writes `dist-web/` for `swarmd --serve-ui`.
 
@@ -192,12 +194,15 @@ Vendor code is split into dedicated chunks by `rolldownOptions.output.codeSplitt
 | Chunk | Contents |
 |-------|----------|
 | `react-vendor` | `react`, `react-dom`, `scheduler` |
-| `graph` | `@xyflow/react`, `elkjs` |
-| `terminal` | `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-webgl` |
 | `state` | `zustand`, `immer`, `jotai` |
-| `charts` | `recharts`, `d3-*` |
+| `d3-shared` | `d3-color`, `d3-interpolate` (used by both `graph` and `charts`) |
+| `graph` | `@xyflow/react` with its other d3 modules (`d3-zoom`, `d3-selection`, `d3-drag`, `d3-transition`, `d3-dispatch`, `d3-ease`, `d3-timer`), `elkjs` |
+| `terminal` | `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-webgl` |
+| `charts` | `recharts` and its other `d3-*` |
 
-`@anthropic-ai/sdk` has no vendor group. Only `src/lib/anthropic.ts` imports it, and every runtime importer of that module loads on demand: the lazily loaded Workers, Settings and Tools pages, and the `import("#lib/ai-chat")` in `useWorkerEvents`. Rolldown therefore places the SDK in chunks those pages load, off the startup path.
+The order matters: a group also takes its modules' dependencies and the first match wins, so `state` and `d3-shared` come before `graph`, and only the lazy Workers page loads `graph`.
+
+`@anthropic-ai/sdk` has no vendor group. Only `src/lib/anthropic.ts` imports it at runtime, with an `import()` that runs on the first webview request that has an API key, so Rolldown gives the SDK its own chunk and no page loads it: the swarmd web build, which has no webview chat, never downloads it. A static import of the SDK, there or in a module a page imports, would put it back in that page's chunks. `zodToTool` lives in `src/lib/tool-schema.ts` so that the Tools page needs neither the SDK nor the API client.
 
 There is no animation library to split: transitions are CSS (`@starting-style`, `transition-discrete`, `details-content:`, and the `--ease-spring` `linear()` token in `src/styles/tokens.css`).
 

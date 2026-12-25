@@ -1,6 +1,6 @@
 // ModelSelector: a popover listbox opened by its trigger's popovertarget
 // (top layer, light dismiss, Escape), keyboard-reachable with a roving
-// focus, per-worker model pinning, and the Glasswing gating toast.
+// focus, per-worker model pinning, and the verification gating toast.
 
 import "#test/dom-polyfills";
 import { render, screen, within } from "@testing-library/react";
@@ -105,13 +105,29 @@ describe("ModelSelector", () => {
     expect(isOpen()).toBe(false);
   });
 
-  it("shows the Glasswing badge and capability chips as Pills", async () => {
+  it("marks each model's cost tier from its output price", async () => {
+    render(<ModelSelector />);
+    await openWithKeyboard();
+
+    for (const [name, mark] of [
+      [/Claude Fable/, "$$$$"],
+      [/Claude Mythos/, "$$$$"],
+      [/Claude Opus/, "$$$"],
+      [/Claude Sonnet/, "$$"],
+      [/Claude Haiku/, "$"],
+    ] as const) {
+      const option = screen.getByRole("option", { name });
+      expect(within(option).getByText(mark, { exact: true })).toBeInTheDocument();
+    }
+  });
+
+  it("shows the verification badge and capability chips as Pills", async () => {
     render(<ModelSelector />);
     await openWithKeyboard();
 
     const mythos = screen.getByRole("option", { name: /Claude Mythos 5\.2/ });
     expect(
-      within(mythos).getByText("Requires Project Glasswing").closest(".swarm-pill"),
+      within(mythos).getByText("Requires Verification").closest(".swarm-pill"),
     ).toHaveAttribute("data-tone", "warning");
     expect(within(mythos).getByText("Agentic Work").closest(".swarm-pill")).toHaveAttribute(
       "data-tone",
@@ -126,7 +142,7 @@ describe("ModelSelector", () => {
     await user.click(screen.getByRole("option", { name: /Claude Mythos 5\.2/ }));
 
     expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
-      "Claude Mythos 5.2 Requires Project Glasswing Access",
+      "Claude Mythos 5.2 Requires Anthropic Verification",
     );
     expect(toast.success).not.toHaveBeenCalled();
   });

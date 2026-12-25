@@ -44,8 +44,49 @@ describe("parseContent", () => {
     });
   });
 
+  it.each([
+    [
+      "three backticks inside a prose line",
+      "Use ```npm i``` here\nThen more.",
+      [
+        ["text", "Use "],
+        ["inline_code", "npm i"],
+        ["text", " here\nThen more."],
+      ],
+    ],
+    [
+      "a shorter fence inside a longer one",
+      "````md\n# Doc\n```ts\nconst a = 1;\n```\n````\nEnd",
+      [
+        ["code_block", "# Doc\n```ts\nconst a = 1;\n```"],
+        ["text", "End"],
+      ],
+    ],
+    [
+      "a fence inside a code line",
+      '```js\nconst a = "```";\nb();\n```\nEnd',
+      [
+        ["code_block", 'const a = "```";\nb();'],
+        ["text", "End"],
+      ],
+    ],
+  ])("ends no block and opens none at %s", (_case, raw, expected) => {
+    expect(parseContent(raw).map(({ type, content }) => [type, content])).toEqual(expected);
+  });
+
+  it.each([
+    ["list item", "1. ```js\n   a\n   ```\nafter"],
+    ["quote", "> ```js\n> a\n> ```\nafter"],
+  ])("reads a fence that opens and closes inside a %s", (_case, raw) => {
+    const segments = parseContent(raw);
+    const blocks = segments.filter(({ type }) => type === "code_block");
+
+    expect(blocks.map(({ language }) => language)).toEqual(["js"]);
+    expect(segments.at(-1)).toMatchObject({ type: "text", content: "after" });
+  });
+
   it("gives every segment a distinct key offset", () => {
-    const starts = parseContent("`a` b `c` ```\nx\n``` d").map((s) => s.start);
+    const starts = parseContent("`a` b `c`\n```\nx\n```\nd").map((s) => s.start);
     expect(new Set(starts).size).toBe(starts.length);
   });
 });
@@ -87,6 +128,43 @@ describe("AIMessageStream", () => {
     const [rust, sh] = container.querySelectorAll("pre code");
     expect(rust?.querySelector(".italic")).toBeNull();
     expect(sh?.querySelector(".italic")).toHaveTextContent("# note");
+  });
+
+  /** Renders one fenced `code` line in `language`. */
+  function renderCode(language: string, code: string): HTMLElement {
+    return render(
+      <AIMessageStream content={`\`\`\`${language}\n${code}\n\`\`\``} isStreaming={false} />,
+    ).container;
+  }
+
+  /** The text of each element of `container` that matches `selector`. */
+  function texts(container: HTMLElement, selector: string): (string | null)[] {
+    return [...container.querySelectorAll(selector)].map((element) => element.textContent);
+  }
+
+  it("draws a single-quoted string as one string, whatever it holds", () => {
+    expect(texts(renderCode("js", "import x from 'react-dom/client'"), ".text-lime")).toEqual([
+      "'react-dom/client'",
+    ]);
+    const python = renderCode("python", "print('this is not new')");
+    expect(texts(python, ".text-lime")).toEqual(["'this is not new'"]);
+    // `print` is no keyword and `new` is inside the string, so the string is the only span.
+    expect(texts(python, "pre code > span > span")).toEqual(["'this is not new'"]);
+  });
+
+  it("opens no string at a contraction's apostrophe or a Rust lifetime", () => {
+    expect(texts(renderCode("tsx", "<p>Don't do it</p>"), ".text-lime")).toEqual([]);
+    expect(texts(renderCode("rust", "fn f<'a>(x: &'a str) {}"), ".text-lime")).toEqual([]);
+  });
+
+  it("starts a comment at // after punctuation, but not in a hash-comment language or a URL", () => {
+    expect(texts(renderCode("js", "foo();// note"), ".italic")).toEqual(["// note"]);
+    expect(texts(renderCode("python", "a = b // 2 + c"), ".italic")).toEqual([]);
+    expect(texts(renderCode("js", "http://a.b file:///x"), ".italic")).toEqual([]);
+  });
+
+  it("draws a decimal as one number", () => {
+    expect(texts(renderCode("js", "x = 3.14;"), ".text-amber")).toEqual(["3.14"]);
   });
 
   it("marks a spelled character in a code line as a sibling of its tokens", () => {

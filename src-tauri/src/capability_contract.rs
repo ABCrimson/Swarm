@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
+use swarm_core::commands::fs::DENIED_HOME_ENTRIES;
 use swarm_core::git::remote::{compare_url, parse};
 
 use crate::commands::{NATIVE_COMMANDS, NOT_WIRED, REGISTRY_COMMANDS};
@@ -294,20 +295,23 @@ fn no_store_plugin_permission_is_granted() {
 
 /// The app's own data directory (the event log, swarmd's token, and the
 /// API key's `swarm-secrets.json` fallback on a host without an OS
-/// keychain) and the usual credential stores stay out of
-/// reach even when a dialog grant covers them, e.g. when the user opens
-/// their home directory as a workspace.
+/// keychain) and every home credential store `read_file` and `write_file`
+/// refuse ([`DENIED_HOME_ENTRIES`]) stay out of reach even when a dialog
+/// grant covers them, e.g. when the user opens their home directory as a
+/// workspace.
 #[test]
 fn app_data_and_credential_stores_are_denied() {
     let denied = scope("fs:scope", "deny", "path");
-    for path in [
-        "$APPDATA/**",
-        "$HOME/.ssh/**",
-        "$HOME/.aws/**",
-        "$HOME/.claude/**",
-        "$HOME/.codex/**",
-    ] {
-        assert!(denied.iter().any(|d| d == path), "{path} is not denied");
+    assert!(denied.iter().any(|path| path == "$APPDATA/**"));
+    for entry in DENIED_HOME_ENTRIES {
+        let file = format!("$HOME/{entry}");
+        let directory = format!("{file}/**");
+        assert!(
+            denied
+                .iter()
+                .any(|path| *path == file || *path == directory),
+            "{file} is not denied"
+        );
     }
 }
 

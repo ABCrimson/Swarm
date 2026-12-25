@@ -22,9 +22,10 @@ import userEvent from "@testing-library/user-event";
 import type { ReactFlowInstance } from "@xyflow/react";
 import { EdgeChangeset, MarkerType, NodeChangeset } from "@xyflow/react";
 import { getDefaultStore } from "jotai";
-import { Profiler } from "react";
+import { Activity, Profiler } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fitViewPadding } from "#components/graph/GraphControls";
 import {
   reduceNodeUi,
   toFlowEdges,
@@ -32,6 +33,7 @@ import {
   withoutRemovedEdges,
 } from "#components/graph/WorkerGraph";
 import type { WorkerFlowNode } from "#components/graph/WorkerNode";
+import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
 import type { DomainEvent } from "#lib/event-bus";
 import { useProvenanceStore } from "#store/provenance";
 import type { Worker } from "#store/types";
@@ -47,7 +49,11 @@ const ipc = vi.hoisted(() => ({
 }));
 // Keeps the flow instance WorkerGraph itself uses, so a test can drive xyflow's
 // own delete path (jsdom paints no edge to click).
-const flow = vi.hoisted(() => ({ current: undefined as ReactFlowInstance | undefined }));
+const flow = vi.hoisted(() => ({
+  current: undefined as ReactFlowInstance | undefined,
+  /** Stands in for xyflow's fitView, which has no measured node to fit here. */
+  fitView: vi.fn(async () => true),
+}));
 vi.mock(import("@xyflow/react"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -55,27 +61,20 @@ vi.mock(import("@xyflow/react"), async (importOriginal) => {
     useReactFlow: ((...args: Parameters<typeof actual.useReactFlow>) => {
       const instance = actual.useReactFlow(...args);
       flow.current = instance;
-      return instance;
+      return { ...instance, fitView: flow.fitView };
     }) as never,
   };
 });
 vi.mock(import("#lib/tauri"), async (importOriginal) => ({ ...(await importOriginal()), ...ipc }));
 
 /**
- * jsdom has no layout engine, so a real `ResizeObserver` never fires and
- * `DOMMatrixReadOnly` (which XYFlow's own node-measurement path reaches
- * for once a resize entry arrives) doesn't exist either — feeding XYFlow
- * a synthetic resize entry to get past a no-op observer trades one
- * missing-API error for the next one. A no-op mock (matching this
- * codebase's established practice — see `ParticleBackground.test.tsx`'s
- * documented decision to stop short of the same wall) means XYFlow never
- * considers a node "measured" and never paints an edge `<path>` at all —
- * so this file asserts on OUR OWN render-time computations (the legend's
- * kind rows, the empty-causality hint, the provenance store's edge
- * count, the edges posted to the ELK layout worker) rather than XYFlow's
- * internal `.react-flow__edge` DOM output,
- * which would be vacuously zero here regardless of what WorkerGraph
- * computed.
+ * jsdom has no `ResizeObserver` and no layout, so this no-op stands in:
+ * XYFlow never considers a node "measured" and never paints an edge
+ * `<path>` at all — so this file asserts on OUR OWN render-time computations
+ * (the legend's kind rows, the empty-causality hint, the provenance store's
+ * edge count, the edges posted to the ELK layout worker) rather than XYFlow's
+ * internal `.react-flow__edge` DOM output, which would be vacuously zero here
+ * regardless of what WorkerGraph computed.
  */
 class MockResizeObserver {
   observe(): void {}
@@ -326,10 +325,11 @@ describe("WorkerGraph — interactions", () => {
     await waitForLayoutSettled();
   }
 
-  it("context-menu Kill reaches the kill IPC and drops the node only once the backend confirms", async () => {
+  it("context-menu Kill asks, then reaches the kill IPC and drops the node only once the backend confirms", async () => {
     const user = userEvent.setup();
     const { promise, resolve } = Promise.withResolvers<void>();
     ipc.killWorker.mockReturnValueOnce(promise);
+    render(<KillWorkerDialog />);
     await renderWith(
       createWorker({ id: "w-a", name: "Alpha" }),
       createWorker({ id: "w-b", name: "Beta" }),
@@ -338,8 +338,12 @@ describe("WorkerGraph — interactions", () => {
     fireEvent.contextMenu(nodeFor("w-a"));
     await user.click(screen.getByRole("menuitem", { name: "Kill" }));
 
-    expect(ipc.killWorker).toHaveBeenCalledWith("w-a");
+    expect(ipc.killWorker).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Kill Worker" }));
+
+    await waitFor(() => expect(ipc.killWorker).toHaveBeenCalledWith("w-a"));
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(useWorkerStore.getState().workers.has("w-a")).toBe(true); // still in flight
     await act(async () => resolve());
     expect(useWorkerStore.getState().workers.has("w-a")).toBe(false);
@@ -456,6 +460,18 @@ describe("WorkerGraph — interactions", () => {
     expect(getDefaultStore().get(detailPanelOpenAtom)).toBe(true);
   });
 
+  it("describes what the keys do on a node, and never claims Delete removes it", async () => {
+    await renderWith(createWorker({ id: "w-a", name: "Alpha" }));
+
+    const description = document.getElementById(
+      nodeFor("w-a").getAttribute("aria-describedby") ?? "",
+    );
+
+    expect(description).toHaveTextContent("Press Enter To Open The Worker's Details");
+    expect(description).toHaveTextContent("Press L To Start An Annotation");
+    expect(description).not.toHaveTextContent(/delete|remove/i);
+  });
+
   it("draws a manual annotation edge from the keyboard: L arms a source, Enter on another node connects", async () => {
     const user = userEvent.setup();
     await renderWith(
@@ -508,6 +524,49 @@ describe("WorkerGraph — interactions", () => {
     expect(nodeFor("w-b")).toBeInTheDocument();
   });
 
+  it("an annotation whose worker left counts as absent: no legend row, and the empty hint is back", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("isTauri", true);
+    vi.mocked(save).mockResolvedValueOnce("/out/wf.json");
+    await renderWith(
+      createWorker({ id: "w-a", name: "Alpha" }),
+      createWorker({ id: "w-b", name: "Beta" }),
+    );
+    nodeFor("w-a").focus();
+    await user.keyboard("l");
+    nodeFor("w-b").focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Manual")).toBeInTheDocument();
+
+    act(() => useWorkerStore.getState().removeWorker("w-b"));
+    await waitForLayoutSettled();
+
+    expect(screen.queryByText("Manual")).not.toBeInTheDocument();
+    expect(screen.getByText("No Measured Causality Yet")).toBeInTheDocument();
+    // The export holds no edge to a node missing from the file.
+    await user.click(screen.getByRole("button", { name: "Export Workflow" }));
+    await waitFor(() => expect(writeTextFile).toHaveBeenCalled());
+    expect(JSON.parse(vi.mocked(writeTextFile).mock.calls[0]?.[1] as string).edges).toEqual([]);
+  });
+
+  it("disarms a link whose source worker left: Enter on another node opens its details", async () => {
+    const user = userEvent.setup();
+    await renderWith(
+      createWorker({ id: "w-a", name: "Alpha" }),
+      createWorker({ id: "w-b", name: "Beta" }),
+    );
+    nodeFor("w-a").focus();
+    await user.keyboard("l");
+    expect(screen.getByText(/Linking From Alpha/)).toBeInTheDocument();
+
+    act(() => useWorkerStore.getState().removeWorker("w-a"));
+
+    expect(screen.queryByText(/Linking From/)).not.toBeInTheDocument();
+    nodeFor("w-b").focus();
+    await user.keyboard("{Enter}");
+    expect(getDefaultStore().get(selectedWorkerIdAtom)).toBe("w-b");
+  });
+
   it("cancels an armed link on Escape and draws nothing", async () => {
     const user = userEvent.setup();
     await renderWith(
@@ -545,6 +604,76 @@ describe("WorkerGraph — interactions", () => {
     expect(getDefaultStore().get(selectedWorkerIdAtom)).toBe("w-b");
     expect(getDefaultStore().get(detailPanelOpenAtom)).toBe(true);
     outside.remove();
+  });
+
+  it("keeps the pan and zoom while hidden in an <Activity> (the List tab, another page)", async () => {
+    act(() => useWorkerStore.getState().addWorker(createWorker({ id: "w-a", name: "Alpha" })));
+    const graph = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <WorkerGraph />
+      </Activity>
+    );
+    const { rerender } = render(graph("visible"));
+    await waitForLayoutSettled();
+    const transform = () =>
+      document.querySelector<HTMLElement>(".react-flow__viewport")?.style.transform;
+    await act(async () => {
+      await flow.current?.setViewport({ x: 120, y: 80, zoom: 0.6 });
+    });
+    const panned = transform();
+    expect(panned).toContain("scale(0.6)");
+
+    rerender(graph("hidden"));
+    rerender(graph("visible"));
+    await waitForLayoutSettled();
+
+    expect(transform()).toBe(panned);
+  });
+
+  // The zoom buttons' side of this rule is proven in the browser suite: with no
+  // layout, d3-zoom's animated zoom interpolates to NaN.
+  describe("refit on a width change", () => {
+    /** Gives every element this layout width; xyflow reads the pane's from `offsetWidth`. */
+    function layOut(width: number): void {
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(width);
+    }
+
+    function resizePane(width: number): void {
+      layOut(width);
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+    }
+
+    async function renderFitted(): Promise<void> {
+      layOut(1000);
+      await renderWith(createWorker({ id: "w-a", name: "Alpha" }));
+      await waitFor(() => expect(flow.fitView).toHaveBeenCalledTimes(1));
+      flow.fitView.mockClear();
+    }
+
+    it("fits the graph into the new width", async () => {
+      await renderFitted();
+
+      resizePane(520);
+
+      expect(flow.fitView).toHaveBeenCalledTimes(1);
+      expect(flow.fitView).toHaveBeenCalledWith({
+        duration: 300,
+        padding: fitViewPadding(520, 88),
+      });
+    });
+
+    it("leaves a view the user moved with the wheel alone", async () => {
+      await renderFitted();
+      const pane = document.querySelector(".react-flow__renderer");
+      if (pane === null) throw new Error("No Pane");
+
+      fireEvent.wheel(pane, { deltaY: -100 });
+      resizePane(520);
+
+      expect(flow.fitView).not.toHaveBeenCalled();
+    });
   });
 
   it("a PTY output chunk re-renders nothing in the graph", async () => {
@@ -605,13 +734,45 @@ describe("WorkerGraph — interactions", () => {
 
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Workflow Imported", {
-        description: "Placed 1 Of 2 Nodes, Added 1 Annotations",
+        description: "Placed 1 Of 2 Nodes, Added 1 Annotation",
       }),
     );
     expect(screen.queryByText("w-gone")).not.toBeInTheDocument();
     // The imported annotation renders as the manual kind, in its own legend group.
     expect(screen.getByText("Annotation")).toBeInTheDocument();
     expect(screen.getByText("Manual")).toBeInTheDocument();
+  });
+
+  it("counts only the annotations an import really added: a repeated id once, a second import none", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("isTauri", true);
+    vi.mocked(open).mockResolvedValue("/tmp/wf.json");
+    vi.mocked(readTextFile).mockResolvedValue(
+      JSON.stringify({
+        id: "wf",
+        name: "Saved",
+        nodes: [],
+        edges: [
+          { id: "m-1", source: "w-a", target: "w-b" },
+          { id: "m-1", source: "w-a", target: "w-b" },
+        ],
+      }),
+    );
+    await renderWith(
+      createWorker({ id: "w-a", name: "Alpha" }),
+      createWorker({ id: "w-b", name: "Beta" }),
+    );
+    const importButton = screen.getByRole("button", { name: "Import Workflow" });
+
+    await user.click(importButton);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    await user.click(importButton);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+
+    expect(vi.mocked(toast.success).mock.calls.map(([, options]) => options?.description)).toEqual([
+      "Placed 0 Of 0 Nodes, Added 1 Annotation",
+      "Placed 0 Of 0 Nodes, Added 0 Annotations",
+    ]);
   });
 });
 

@@ -24,7 +24,7 @@ const reactWithCompiler = (dev: boolean): PluginOption[] =>
 // Vite, Vitest and TypeScript all read that map natively, so there is no
 // `resolve.alias` block to keep in sync.
 export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
-  const { SWARM_BUNDLED_DEV } = process.env;
+  const { SWARM_BUNDLED_DEV, TAURI_ENV_DEBUG } = process.env;
   const analyzePlugins: PluginOption[] = [];
   if (mode === "analyze") {
     const { visualizer } = await import("rollup-plugin-visualizer");
@@ -51,8 +51,12 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     },
 
     build: {
-      sourcemap: true,
-      // Tauri renders in WebView2 (Chromium) on Windows, WKWebView on macOS (the system WebKit, updated with the OS or a standalone Safari update) and WebKitGTK on Linux (follows the distro). No syntax downleveling (target esnext), so the floor is set by the APIs the code calls unguarded: Safari/WebKit 18.4 (iterator helpers, Error.isError, RegExp.escape). macOS 15.4 is the oldest macOS that guarantees it (Safari 18.4 also installs on 13/14, but Info.plist can only require an OS version), and `bundle.macOS.minimumSystemVersion` in tauri.conf.json enforces it. On Windows the floor is Chromium 136 (`RegExp.escape`), which `bundle.windows.minimumWebview2Version` makes both installers try to reach by updating WebView2 (under NSIS a machine without an EdgeUpdate registry path, or a failed update the user ignores, keeps the old runtime; the MSI fails its install when the update fails). Temporal, missing in WebKit and in WebView2 before 144, is polyfilled at boot (src/boot.ts).
+      // tauri-codegen embeds every file in `dist/` in the executable, and a
+      // release webview has no inspector to read a map. The web build and
+      // Tauri debug builds keep theirs; `pnpm build --sourcemap` turns them
+      // back on for the rest.
+      sourcemap: mode === "web" || TAURI_ENV_DEBUG === "true",
+      // Tauri renders in WebView2 (Chromium) on Windows, WKWebView on macOS (the system WebKit, updated with the OS or a standalone Safari update) and WebKitGTK on Linux (follows the distro). No syntax downleveling (target esnext), so the floor is set by the APIs the code calls unguarded: Safari/WebKit 18.4 (iterator helpers, Error.isError, RegExp.escape, JSON.rawJSON). macOS 15.4 is the oldest macOS that guarantees it (Safari 18.4 also installs on 13/14, but Info.plist can only require an OS version), and `bundle.macOS.minimumSystemVersion` in tauri.conf.json enforces it. On Windows the floor is Chromium 136 (`RegExp.escape`), which `bundle.windows.minimumWebview2Version` makes both installers try to reach by updating WebView2 (under NSIS a machine without an EdgeUpdate registry path, or a failed update the user ignores, keeps the old runtime; the MSI fails its install when the update fails). Temporal, missing in Safari/WKWebView before 27.3, WebKitGTK before 2.54 and WebView2 before 144, is polyfilled at boot (src/boot.ts).
       // `build:web`'s target is any modern evergreen browser, close enough not to warrant a second target.
       target: "esnext",
       // `build:web` writes to a separate directory so it never collides
@@ -70,13 +74,18 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       license: { fileName: "THIRD-PARTY-LICENSES.md" },
       rolldownOptions: {
         output: {
-          // Rolldown's codeSplitting groups define the vendor chunks.
+          // Rolldown's codeSplitting groups define the vendor chunks. A group
+          // also takes its modules' dependencies, and at equal priority the
+          // first match wins. So `state` and `d3-shared` come before `graph`:
+          // otherwise it takes zustand's core and the d3 modules recharts
+          // shares, and every page loads it.
           codeSplitting: {
             groups: [
               { name: "react-vendor", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+              { name: "state", test: /node_modules[\\/](zustand|immer|jotai)[\\/]/ },
+              { name: "d3-shared", test: /node_modules[\\/]d3-(color|interpolate)[\\/]/ },
               { name: "graph", test: /node_modules[\\/](@xyflow|elkjs)[\\/]/ },
               { name: "terminal", test: /node_modules[\\/]@xterm[\\/]/ },
-              { name: "state", test: /node_modules[\\/](zustand|immer|jotai)[\\/]/ },
               { name: "charts", test: /node_modules[\\/](recharts|d3-[a-z-]+)[\\/]/ },
             ],
           },

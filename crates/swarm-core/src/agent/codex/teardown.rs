@@ -11,9 +11,7 @@ use super::process::reap;
 use super::state::{Shared, TurnSlot};
 
 use crate::agent::adapter::{AgentTurnStatus, ExitSummary};
-use crate::agent::{
-    PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, drained_stderr_snippet, signal_name,
-};
+use crate::agent::{PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, signal_name};
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
 use crate::worker::proc::{ExitSequence, stop_tree};
 
@@ -189,10 +187,7 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
 
     if announced {
         if let Some(turn_id) = &running {
-            let detail = match shared.teardown_cause.get() {
-                Some(cause) => cause.clone(),
-                None => drained_stderr_snippet(&shared.stderr_tail).await,
-            };
+            let detail = shared.close_detail().await;
             shared.emit(SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
                 worker_id: shared.worker_id,
                 turn_id: turn_id.clone(),

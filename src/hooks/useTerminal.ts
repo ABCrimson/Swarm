@@ -2,14 +2,16 @@ import { useResizeObserver } from "@crimson_dev/use-resize-observer";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
+import { useAtomValue } from "jotai";
 import type { RefObject } from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { toast } from "sonner";
 import { escapeForDisplay } from "#lib/display-escape";
 import { onEvent } from "#lib/event-bus";
 import { errorMessage } from "#lib/is-error";
 import { syncPtySize } from "#lib/pty-size";
 import { openTerminalInput } from "#lib/tauri";
+import { appSettingsAtom, reducedMotionAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
 /**
@@ -83,11 +85,24 @@ interface UseTerminalOptions {
  * - Rendering: the WebGL renderer when the context is available (it
  *   disposes itself on context loss and xterm falls back to the DOM
  *   renderer); the grid is refit whenever the container resizes.
+ * - Cursor: it blinks unless the user prefers reduced motion, which is read
+ *   here because the CSS rule for it cannot reach a script-driven blink. A
+ *   program can still request a blinking cursor by escape sequence.
+ * - Screen readers: the WebGL renderer paints to a canvas, so with the
+ *   Terminal Screen Reader Support setting on, xterm also mirrors its text
+ *   into the DOM (`screenReaderMode`). Off by default.
  *
  * Everything is disposed on unmount or when `workerId` changes.
  */
 export function useTerminal({ workerId, containerRef }: UseTerminalOptions): void {
+  const reducedMotion = useAtomValue(reducedMotionAtom);
+  const { terminalScreenReader } = useAtomValue(appSettingsAtom);
+  const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  // Read at construction without being dependencies of the mount effect:
+  // a change must not replace the terminal.
+  const cursorBlinks = useEffectEvent(() => !reducedMotion);
+  const screenReaderMode = useEffectEvent(() => terminalScreenReader);
 
   useResizeObserver({
     ref: containerRef,
@@ -104,11 +119,13 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
       fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', monospace",
       fontSize: 13,
       lineHeight: 1.5,
-      cursorBlink: true,
+      cursorBlink: cursorBlinks(),
       cursorStyle: "bar",
+      screenReaderMode: screenReaderMode(),
       theme: TERMINAL_THEME,
       scrollback: 10_000,
     });
+    termRef.current = term;
 
     // Load order: FitAddon -> open -> WebglAddon (it needs the DOM).
     const fitAddon = new FitAddon();
@@ -159,7 +176,16 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
       inputLane.close();
       ptySize.dispose();
       term.dispose();
+      termRef.current = null;
       fitAddonRef.current = null;
     };
   }, [workerId, containerRef]);
+
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.cursorBlink = !reducedMotion;
+  }, [reducedMotion]);
+
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.screenReaderMode = terminalScreenReader;
+  }, [terminalScreenReader]);
 }

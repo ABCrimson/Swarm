@@ -1,6 +1,10 @@
 import { EmptyState } from "#components/ui/EmptyState";
+import { useNow } from "#hooks/useNow";
 import { useSessionStore } from "#store/sessions";
 import { SessionCard } from "./SessionCard.tsx";
+
+/** How often the cards' relative times refresh: the smallest unit they show is a minute. */
+const RELATIVE_TIME_TICK_MS = 60_000;
 
 interface SessionListProps {
   readonly onDelete: (id: string) => void;
@@ -29,6 +33,7 @@ export function SessionList({
   const sessions = useSessionStore((s) => s.sessions);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const setActiveSession = useSessionStore((s) => s.setActiveSession);
+  const now = useNow(RELATIVE_TIME_TICK_MS);
 
   const sortedSessions = sessions
     .values()
@@ -51,6 +56,7 @@ export function SessionList({
           <SessionCard
             session={session}
             isActive={session.id === activeSessionId}
+            now={now}
             onActivate={setActiveSession}
             onExport={onExport}
             onCreateTemplate={onCreateTemplate}

@@ -7,14 +7,22 @@
 // (`#test/browser-styles`) and reads the computed `font-feature-settings` on an
 // axis tick and on the tooltip, which `defaultIndex` keeps open, and the
 // computed `fill` of every tick label, which Recharts writes inline in the axis
-// stroke and tokens.css overrides.
+// stroke and tokens.css overrides. It also reads a series' computed stroke,
+// whose token Recharts writes into the SVG presentation attribute, and hovers
+// the system chart, whose tooltip must round the raw floats the backend
+// measures.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Line, LineChart, Tooltip, XAxis, YAxis } from "recharts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { userEvent } from "vitest/browser";
 import { ChartPanel } from "#components/metrics/ChartPanel";
+import { MetricsChart } from "#components/metrics/MetricsChart";
+import { METRIC_COLOR } from "#lib/chart-theme";
+import { ensureTemporal } from "#lib/polyfills";
+import { useSystemStore } from "#store/system";
 
 const DATA = [
   { time: 1, cpu: 10 },
@@ -32,7 +40,22 @@ afterEach(() => {
   host = undefined;
 });
 
-function mount(): HTMLElement {
+// MetricsChart formats its times with Temporal, which an engine may lack (the
+// app installs the same polyfill in src/boot.ts).
+beforeAll(ensureTemporal);
+
+const CPU_CHART = (
+  <ChartPanel title="CPU Usage" sampleCount={DATA.length}>
+    <LineChart responsive width="100%" height="100%" data={DATA}>
+      <XAxis dataKey="time" />
+      <YAxis />
+      <Tooltip defaultIndex={1} />
+      <Line dataKey="cpu" stroke={METRIC_COLOR.cpu} isAnimationActive={false} />
+    </LineChart>
+  </ChartPanel>
+);
+
+function mount(chart: React.ReactElement = CPU_CHART): HTMLElement {
   host = document.createElement("div");
   host.style.cssText =
     "position: fixed; inset-block-start: 0; inset-inline-start: 0; inline-size: 480px; block-size: 280px";
@@ -40,16 +63,7 @@ function mount(): HTMLElement {
   root = createRoot(host);
   const mounted = root;
   flushSync(() => {
-    mounted.render(
-      <ChartPanel title="CPU Usage" sampleCount={DATA.length}>
-        <LineChart responsive width="100%" height="100%" data={DATA}>
-          <XAxis dataKey="time" />
-          <YAxis />
-          <Tooltip defaultIndex={1} />
-          <Line dataKey="cpu" isAnimationActive={false} />
-        </LineChart>
-      </ChartPanel>,
-    );
+    mounted.render(chart);
   });
   return host;
 }
@@ -85,5 +99,51 @@ describe("chart mono text", () => {
     for (const tick of chart.querySelectorAll(".recharts-cartesian-axis-tick-value")) {
       expect(getComputedStyle(tick).fill).toBe(fgDim);
     }
+  });
+});
+
+describe("chart series colour", () => {
+  it("resolves a token written into the stroke presentation attribute", async () => {
+    const chart = mount();
+    await expect.poll(() => chart.querySelector(".recharts-line-curve")).not.toBeNull();
+    const line = chart.querySelector(".recharts-line-curve");
+    const reference = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    reference.style.stroke = "var(--color-plasma)";
+    chart.querySelector("svg")?.append(reference);
+    const plasma = getComputedStyle(reference).stroke;
+    reference.remove();
+
+    expect(line?.getAttribute("stroke")).toBe("var(--color-plasma)");
+    expect(plasma).not.toBe("none");
+    expect(line && getComputedStyle(line).stroke).toBe(plasma);
+  });
+});
+
+describe("chart tooltip values", () => {
+  it("rounds CPU and memory to one decimal and keeps workers whole", async () => {
+    useSystemStore.setState(useSystemStore.getInitialState(), true);
+    onTestFinished(() => useSystemStore.setState(useSystemStore.getInitialState(), true));
+    for (const time of [1000, 2000, 3000]) {
+      useSystemStore.getState().recordSample(
+        {
+          cpuPercent: Math.fround(12.345678),
+          memoryMb: 333,
+          memoryTotalMb: 1024,
+          workerCount: 3,
+          tokensPerSec: 0,
+        },
+        time,
+      );
+    }
+    const chart = mount(<MetricsChart />);
+    await expect.poll(() => chart.querySelector(".recharts-line-curve")).not.toBeNull();
+
+    const surface = chart.querySelector(".recharts-wrapper");
+    if (surface === null) throw new Error("no chart to hover");
+    await userEvent.hover(surface);
+
+    const values = () =>
+      [...chart.querySelectorAll(".recharts-tooltip-item")].map((item) => item.textContent);
+    await expect.poll(values).toEqual(["CPU % : 12.3%", "Memory % : 32.5%", "Workers : 3"]);
   });
 });

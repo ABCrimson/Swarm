@@ -7,7 +7,7 @@ use std::path::Path;
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::commit::{StagingMode, size_basis, staging_candidates};
+use super::commit::{StagingMode, deletions, size_basis, staging_candidates};
 use super::deny::{self, SkippedFile};
 use super::status::{self, DiffStat, NUMSTAT_ARGS, StatusSnapshot};
 use super::{
@@ -188,8 +188,14 @@ pub fn preflight(
     // previews only the index.
     let untracked: HashSet<&str> = classified.untracked.iter().map(String::as_str).collect();
     let candidates = staging_candidates(&classified, mode);
-    let (survivors, skipped) = deny::partition(wt, candidates, &untracked, size_basis(mode))?;
-    let diff_stat = preview_diff_stat(wt, mode, &snapshot, &survivors, &untracked);
+    let (survivors, skipped) = deny::partition(
+        wt,
+        candidates,
+        &untracked,
+        &deletions(&snapshot, mode),
+        size_basis(mode),
+    )?;
+    let diff_stat = preview_diff_stat(wt, mode, &snapshot, &survivors, &skipped, &untracked);
 
     Ok(ShipPreflight {
         worker_id: id,
@@ -230,22 +236,45 @@ fn ahead_since_base(worktree: &Path, base_commit: &str) -> Result<u32, AppError>
 /// The diff stat of what [`super::stage_and_commit`] would commit:
 /// tracked survivors from one numstat query — `diff HEAD` (index and
 /// working tree) in "all" mode, `diff --cached` (the index alone) in
-/// "staged" mode — plus each untracked survivor counted from disk.
+/// "staged" mode — plus, in "all" mode, each untracked survivor counted
+/// from disk (a "staged" commit never reads the copy on disk).
+///
+/// Two kinds of `skipped` path still change the commit, because skipping
+/// a file never undoes a deletion that is in the index. A denied copy on
+/// disk of a file whose deletion is staged (`git rm --cached .env`) leaves
+/// that deletion to be committed. A denied destination of a staged rename
+/// is unstaged, but its source's deletion stays in the index. Both
+/// deletions are counted.
+///
 /// Best effort: a failed query logs a warning and leaves the tracked part at zero.
 fn preview_diff_stat(
     worktree: &Path,
     mode: StagingMode,
     snapshot: &StatusSnapshot,
     survivors: &[String],
+    skipped: &[SkippedFile],
     untracked: &HashSet<&str>,
 ) -> DiffStat {
-    let (untracked_survivors, tracked_survivors): (Vec<&str>, Vec<&str>) = survivors
+    let (from_disk, tracked): (HashSet<&str>, HashSet<&str>) = survivors
         .iter()
         .map(String::as_str)
-        .partition(|path| untracked.contains(path));
-    let mut counted: HashSet<&str> = tracked_survivors.into_iter().collect();
+        .partition(|path| mode == StagingMode::All && untracked.contains(path));
+    let mut counted = tracked;
     let rename_sources: Vec<&str> = snapshot.rename_sources_of(&counted).collect();
     counted.extend(rename_sources);
+
+    let denied: HashSet<&str> = skipped.iter().map(|file| file.path.as_str()).collect();
+    if mode == StagingMode::All {
+        counted.extend(snapshot.staged_deletions().intersection(&denied));
+    }
+    counted.extend(
+        snapshot
+            .entries
+            .iter()
+            .filter(|entry| entry.index == b'R' && denied.contains(entry.path.as_str()))
+            .filter_map(|entry| entry.orig_path.as_deref())
+            .filter(|source| !from_disk.contains(source)),
+    );
 
     let mut args = vec![
         "diff",
@@ -266,7 +295,7 @@ fn preview_diff_stat(
             DiffStat::default()
         })
     };
-    for path in untracked_survivors {
+    for path in from_disk {
         status::add_untracked(&mut stat, worktree, path);
     }
     stat

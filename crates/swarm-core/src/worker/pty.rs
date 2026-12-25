@@ -3,20 +3,22 @@
 //! `portable-pty` supplies the platform PTY (ConPTY on Windows, a Unix
 //! pty elsewhere). [`spawn_pty`] opens a pair, starts the shell on the
 //! slave side and returns every handle the worker keeps ([`PtySpawn`]).
-//! Two named threads per worker then do the ongoing work, both created
-//! parked ([`Parked`]) so the caller can register the worker and emit
-//! `worker_spawned` before either of them acts:
+//! Three named threads per worker then do the ongoing work. The reader
+//! and the watcher are created parked ([`Parked`]), and the emitter waits
+//! for the reader's text, so the caller can register the worker and emit
+//! `worker_spawned` before any of them acts:
 //!
-//! - [`spawn_output_pump`] (`pty-<id8>`) streams the master's output as
-//!   ordered `worker_output` events.
+//! - [`spawn_output_pump`] streams the master's output as ordered
+//!   `worker_output` events: `pty-<id8>` reads and decodes it,
+//!   `pty-emit-<id8>` joins what arrives close together into one event.
 //! - [`spawn_exit_watcher`] (`pty-exit-<id8>`) notices the shell exiting
 //!   on its own.
 //!
 //! ```text
-//! ┌──────────────┐ blocking read ┌──────────────────┐  emit  ┌───────────┐
-//! │  PTY master  │──────────────▶│ pty-<id8> thread │───────▶│ EventSink │
-//! │ (reader dup) │  8 KiB chunks │ UTF-8 carry-over │        │ (ordered) │
-//! └──────────────┘               └──────────────────┘        └───────────┘
+//! ┌──────────────┐ blocking read ┌──────────────────┐ channel ┌─────────────────┐  emit  ┌───────────┐
+//! │  PTY master  │──────────────▶│ pty-<id8>        │────────▶│ pty-emit-<id8>  │───────▶│ EventSink │
+//! │ (reader dup) │  up to 8 KiB  │ UTF-8 carry-over │         │ 8 ms, 64 KiB    │        │ (ordered) │
+//! └──────────────┘               └──────────────────┘         └─────────────────┘        └───────────┘
 //! ```
 //!
 //! # Handle lifetimes
@@ -31,11 +33,17 @@
 //!   ([`drain_output`]) while it waits on a shell that did not exit at
 //!   once.
 //! - **Reader**: moved into the output pump, which ends at end of
-//!   stream: on Unix once every holder of the slave side is gone (the
-//!   kernel reports `EIO`), on Windows once the pseudoconsole closes.
-//!   On Windows the stream does not end when the shell exits (the
-//!   pseudoconsole outlives it), which is why exits are detected by
-//!   polling the process rather than by the end of its output.
+//!   stream: on Unix once every holder of the slave side is gone, on
+//!   Windows once the pseudoconsole closes. `portable-pty`'s readers
+//!   report both (the kernel's `EIO`, a broken pipe) as an ordinary
+//!   zero-length read, so any read error is a real failure. On Windows
+//!   the stream does not end when the shell exits (the pseudoconsole
+//!   outlives it), which is why exits are detected by polling the
+//!   process rather than by the end of its output. The reader is a dup
+//!   of the master, so on Linux it alone would keep the terminal open
+//!   for a background job that outlives a killed shell: there the pump
+//!   also ends at the first output after the kill, which hangs the
+//!   terminal up.
 //! - **Writer**: the shell's stdin; see [`write_to_pty`].
 //!
 //! # Windows: the cursor-position query
@@ -50,9 +58,9 @@
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::sync::Weak;
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread::{JoinHandle, Thread};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use parking_lot::Mutex;
@@ -64,6 +72,18 @@ use crate::events::{EventSink, SwarmEvent, WorkerOutputPayload};
 
 /// Size of each blocking read from the PTY master.
 const READ_CHUNK: usize = 8 * 1024;
+
+/// Decoded reads that may wait for the emitter; a full channel stops the
+/// reader.
+const PUMP_QUEUE: usize = 64;
+
+/// How long the emitter gathers output after an event before it sends the
+/// next one.
+const COALESCE_WINDOW: Duration = Duration::from_millis(8);
+
+/// Bytes of gathered text that the emitter sends without waiting for the
+/// window to close.
+const COALESCE_MAX: usize = 64 * 1024;
 
 /// How often the exit watcher polls the shell between wake-ups.
 const EXIT_POLL: Duration = Duration::from_millis(250);
@@ -144,14 +164,8 @@ pub fn spawn_pty(
         cmd.env(key, value);
     }
 
-    let child = pair
-        .slave
-        .spawn_command(cmd)
-        .context("failed to spawn the shell on the PTY")?;
-    // The shell holds its own handle to the terminal; ours is not needed.
-    drop(pair.slave);
-
-    let pid = child.process_id();
+    // Every fallible step comes before the spawn: an error after it would
+    // drop the child without killing or reaping it.
     let writer = pair
         .master
         .take_writer()
@@ -160,6 +174,13 @@ pub fn spawn_pty(
         .master
         .try_clone_reader()
         .context("failed to clone the PTY master reader")?;
+    let child = pair
+        .slave
+        .spawn_command(cmd)
+        .context("failed to spawn the shell on the PTY")?;
+    // The shell holds its own handle to the terminal; ours is not needed.
+    drop(pair.slave);
+    let pid = child.process_id();
 
     Ok(PtySpawn {
         master: pair.master,
@@ -228,43 +249,73 @@ fn spawn_parked(name: String, body: impl FnOnce() + Send + 'static) -> io::Resul
     })
 }
 
-/// Spawns the `pty-<id8>` thread that streams `reader` as
-/// `worker_output` events, parked until [`Parked::start`].
+/// Spawns the two threads that stream `reader` as `worker_output` events;
+/// they do nothing until [`Parked::start`].
 ///
-/// The thread decodes the byte stream as UTF-8 across read boundaries:
+/// `pty-<id8>` decodes the byte stream as UTF-8 across read boundaries:
 /// a character split between two reads is emitted whole, and only
-/// genuinely invalid bytes become U+FFFD. At end of stream it calls
-/// `on_end`, which the lifecycle uses to wake the exit watcher.
+/// genuinely invalid bytes become U+FFFD. It hands the text to
+/// `pty-emit-<id8>`, which emits it through `coalesce`: a read from
+/// ConPTY averages about 70 bytes, and an event per read would cost every
+/// client an envelope each and fill `swarmd`'s frame-counted queue early.
+/// At end of stream the reader waits until the last event is emitted and
+/// then calls `on_end`, which the lifecycle uses to wake the exit watcher.
+///
+/// Dropping the returned [`Parked`] unstarted ends both threads without
+/// calling `on_end`.
+///
+/// `process` is the worker's shell; the kill path drops the last strong
+/// reference once it has reaped it. On Unix the pump then stops at the
+/// next output, discarding it and without calling `on_end` (the watcher
+/// ends by itself). Linux hangs up only the terminal's foreground job when
+/// the shell dies, and `reader` is a dup of the master: closing it hangs
+/// the terminal up under a background job that is still writing. A silent
+/// job keeps the terminal until it writes or exits. macOS revokes the
+/// terminal when the shell exits, so the pump sees end of stream there.
+/// On Windows the pump reads on to end of stream: `ClosePseudoConsole`,
+/// which runs after the process is dropped, can block until the console's
+/// output is read.
 ///
 /// # Errors
 ///
-/// Fails only if the OS refuses to create the thread.
+/// Fails only if the OS refuses to create a thread.
 pub fn spawn_output_pump(
     sink: EventSink,
     worker_id: Uuid,
+    process: Weak<Mutex<Box<dyn Child + Send + Sync>>>,
     mut reader: Box<dyn Read + Send>,
     on_end: impl FnOnce() + Send + 'static,
 ) -> io::Result<Parked> {
-    spawn_parked(format!("pty-{}", short_id8(worker_id)), move || {
-        let emit = |data: String| {
-            sink.emit(SwarmEvent::WorkerOutput(WorkerOutputPayload {
-                worker_id,
-                data,
-            }));
-        };
+    let id8 = short_id8(worker_id);
+    let (tx, rx) = sync_channel::<String>(PUMP_QUEUE);
+    // Ends once `tx` is dropped, whichever way the reader goes.
+    let emitter = std::thread::Builder::new()
+        .name(format!("pty-emit-{id8}"))
+        .spawn(move || {
+            coalesce(&rx, |data| {
+                sink.emit(SwarmEvent::WorkerOutput(WorkerOutputPayload {
+                    worker_id,
+                    data,
+                }));
+            });
+        })?;
+    spawn_parked(format!("pty-{id8}"), move || {
         let mut decoder = Utf8Stream::default();
         let mut buf = [0u8; READ_CHUNK];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
+                Ok(_) if cfg!(unix) && process.strong_count() == 0 => {
+                    tracing::debug!(%worker_id, "PTY output pump stopped: worker killed");
+                    return;
+                }
                 Ok(n) => {
                     let text = decoder.decode(&buf[..n]);
-                    if !text.is_empty() {
-                        emit(text);
+                    if !text.is_empty() && tx.send(text).is_err() {
+                        break;
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) if is_hangup(&e) => break,
                 Err(e) => {
                     tracing::error!(%worker_id, error = %e, "PTY read failed");
                     break;
@@ -272,11 +323,61 @@ pub fn spawn_output_pump(
             }
         }
         if let Some(rest) = decoder.finish() {
-            emit(rest);
+            // Fails only if the emitter is gone, which the join reports.
+            let _ = tx.send(rest);
+        }
+        drop(tx);
+        if emitter.join().is_err() {
+            tracing::error!(%worker_id, "PTY output emitter panicked");
         }
         tracing::debug!(%worker_id, "PTY output ended");
         on_end();
     })
+}
+
+/// Passes the text from `rx` to `emit`, in order, in as few calls as
+/// keep a terminal responsive; returns once every sender is gone and the
+/// rest is emitted.
+///
+/// Text that arrives after a pause is emitted at once, so a keystroke's
+/// echo is never held back. What follows within [`COALESCE_WINDOW`] is
+/// gathered and emitted when the window closes, or as soon as it reaches
+/// [`COALESCE_MAX`] bytes; windows follow each other until one stays
+/// empty.
+fn coalesce(rx: &Receiver<String>, emit: impl Fn(String)) {
+    while let Ok(first) = rx.recv() {
+        emit(first);
+        loop {
+            let deadline = Instant::now() + COALESCE_WINDOW;
+            let mut batch = String::new();
+            let mut ended = false;
+            while batch.len() < COALESCE_MAX {
+                // Checked here because `recv_timeout` returns queued text
+                // even with no time left.
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                    break;
+                };
+                match rx.recv_timeout(left) {
+                    Ok(text) => batch.push_str(&text),
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        ended = true;
+                        break;
+                    }
+                }
+            }
+            let idle = batch.is_empty();
+            if !idle {
+                emit(batch);
+            }
+            if ended {
+                return;
+            }
+            if idle {
+                break;
+            }
+        }
+    }
 }
 
 /// Spawns the `pty-exit-<id8>` thread that detects the shell exiting on
@@ -357,9 +458,6 @@ pub fn spawn_drain(worker_id: Uuid, reader: Box<dyn Read + Send>) -> io::Result<
         .spawn(
             move || match io::copy(&mut reader.take(DRAIN_CAP), &mut io::sink()) {
                 Ok(bytes) => tracing::debug!(%worker_id, bytes, "PTY drain ended"),
-                Err(e) if is_hangup(&e) => {
-                    tracing::debug!(%worker_id, "PTY drain reached the hangup")
-                }
                 Err(e) => tracing::debug!(%worker_id, error = %e, "PTY drain read failed"),
             },
         )
@@ -378,17 +476,6 @@ pub fn drain_output(master: &dyn MasterPty, worker_id: Uuid) {
     if let Err(e) = started {
         tracing::warn!(%worker_id, error = %format!("{e:#}"), "cannot drain the PTY of a shell being killed");
     }
-}
-
-/// Whether a PTY read error is the ordinary end of the stream rather
-/// than a failure: `EIO` once the slave side is gone (Unix), or a broken
-/// pipe once the pseudoconsole closes (Windows).
-fn is_hangup(e: &io::Error) -> bool {
-    #[cfg(unix)]
-    if e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) {
-        return true;
-    }
-    e.kind() == io::ErrorKind::BrokenPipe
 }
 
 /// Incremental UTF-8 decoder for a byte stream delivered in arbitrary
@@ -457,8 +544,12 @@ pub fn write_to_pty(writer: &mut dyn Write, data: &[u8]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::mpsc::channel;
+
+    use portable_pty::ChildKiller;
 
     use super::*;
+    use crate::events::WorkerKilledPayload;
 
     const BOX_DRAWING: &str = "─│┌"; // 3 bytes each
     const EMOJI: &str = "🦀"; // 4 bytes
@@ -510,16 +601,147 @@ mod tests {
         assert_eq!(stream.finish().as_deref(), Some("\u{FFFD}"));
     }
 
+    /// A shell that never exits, for a pump that needs one to exist.
+    #[derive(Debug)]
+    struct RunningShell;
+
+    impl ChildKiller for RunningShell {
+        fn kill(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(Self)
+        }
+    }
+
+    impl Child for RunningShell {
+        fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+            Ok(None)
+        }
+        fn wait(&mut self) -> io::Result<ExitStatus> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+        fn process_id(&self) -> Option<u32> {
+            None
+        }
+        #[cfg(windows)]
+        fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
+            None
+        }
+    }
+
+    fn running_shell() -> Arc<Mutex<Box<dyn Child + Send + Sync>>> {
+        Arc::new(Mutex::new(Box::new(RunningShell)))
+    }
+
+    /// Yields one chunk per read, then blocks until the sender is dropped.
+    struct ChunkReader(Receiver<Vec<u8>>);
+
+    impl Read for ChunkReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let Ok(chunk) = self.0.recv() else {
+                return Ok(0);
+            };
+            buf[..chunk.len()].copy_from_slice(&chunk);
+            Ok(chunk.len())
+        }
+    }
+
+    /// Many small reads become few events with the same text, and
+    /// `on_end` runs only after the last of them is emitted.
     #[test]
-    fn test_hangup_errors_are_recognized() {
-        assert!(is_hangup(&io::Error::from(io::ErrorKind::BrokenPipe)));
-        #[cfg(unix)]
-        assert!(is_hangup(&io::Error::from_raw_os_error(
-            rustix::io::Errno::IO.raw_os_error()
-        )));
-        assert!(!is_hangup(&io::Error::from(
-            io::ErrorKind::PermissionDenied
-        )));
+    fn test_the_pump_joins_small_reads_and_ends_after_the_last_event() {
+        let id = Uuid::new_v4();
+        let (chunks, reader) = channel();
+        let mut expected = String::new();
+        for i in 0..1000 {
+            let chunk = format!("{i:049}\n");
+            expected.push_str(&chunk);
+            chunks.send(chunk.into_bytes()).unwrap();
+        }
+        drop(chunks);
+        let (tx, rx) = channel();
+        let sink = EventSink::new(tx);
+        let shell = running_shell();
+        spawn_output_pump(
+            sink.clone(),
+            id,
+            Arc::downgrade(&shell),
+            Box::new(ChunkReader(reader)),
+            // A marker on the same channel orders `on_end` among the events.
+            move || {
+                sink.emit(SwarmEvent::WorkerKilled(WorkerKilledPayload {
+                    worker_id: id,
+                }))
+            },
+        )
+        .unwrap()
+        .start();
+
+        let (mut text, mut events) = (String::new(), 0);
+        loop {
+            match rx.recv_timeout(Duration::from_secs(10)).unwrap().event {
+                SwarmEvent::WorkerOutput(output) => {
+                    text.push_str(&output.data);
+                    events += 1;
+                }
+                SwarmEvent::WorkerKilled(_) => break,
+                other => panic!("unexpected event {other:?}"),
+            }
+        }
+        assert_eq!(text, expected);
+        assert!(events < 100, "{events} events for 1000 reads");
+        assert!(rx.recv().is_err(), "nothing is emitted after `on_end`");
+    }
+
+    /// Output is delivered while the stream stays open and silent.
+    #[test]
+    fn test_the_pump_delivers_a_lone_chunk_before_end_of_stream() {
+        let (chunks, reader) = channel();
+        chunks.send(b"prompt> ".to_vec()).unwrap();
+        let (tx, rx) = channel();
+        let shell = running_shell();
+        spawn_output_pump(
+            EventSink::new(tx),
+            Uuid::new_v4(),
+            Arc::downgrade(&shell),
+            Box::new(ChunkReader(reader)),
+            || {},
+        )
+        .unwrap()
+        .start();
+        let event = rx.recv_timeout(Duration::from_secs(10)).unwrap().event;
+        assert!(matches!(event, SwarmEvent::WorkerOutput(output) if output.data == "prompt> "));
+        drop(chunks);
+    }
+
+    /// A pump dropped unstarted ends both its threads silently.
+    #[test]
+    fn test_a_pump_dropped_unstarted_never_calls_on_end() {
+        let (ended_tx, ended) = channel::<()>();
+        let (tx, rx) = channel();
+        let shell = running_shell();
+        drop(
+            spawn_output_pump(
+                EventSink::new(tx),
+                Uuid::new_v4(),
+                Arc::downgrade(&shell),
+                Box::new(io::repeat(b'x')),
+                move || ended_tx.send(()).unwrap(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            ended.recv_timeout(Duration::from_secs(5)),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        assert!(
+            matches!(
+                rx.recv_timeout(Duration::from_secs(5)),
+                Err(RecvTimeoutError::Disconnected)
+            ),
+            "the emitter ends without an event"
+        );
     }
 
     #[test]

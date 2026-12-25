@@ -161,13 +161,21 @@ function WorkerShipFlow({ workerId }: ShipPanelProps): React.ReactElement {
     if (ship.state === "idle") startPreflight();
   }, [ship.state]);
 
+  // Each step's section has its own key: React would otherwise reuse one
+  // element for all three, and focusIfLost runs only on mount.
   if (ship.state === "idle" || ship.state === "preflighting") {
     return (
       <div className={CONTAINER_CLASS}>
-        <div className={CENTERED_CLASS}>
+        <section
+          key="preflight"
+          ref={focusIfLost}
+          tabIndex={-1}
+          aria-label="Ship Preflight"
+          className={CENTERED_CLASS}
+        >
           <Spinner size="md" />
           <span className={MESSAGE_CLASS}>Running Ship Preflight…</span>
-        </div>
+        </section>
       </div>
     );
   }
@@ -175,7 +183,7 @@ function WorkerShipFlow({ workerId }: ShipPanelProps): React.ReactElement {
   if (ship.state === "running") {
     return (
       <div className={CONTAINER_CLASS}>
-        <section ref={focusIfLost} tabIndex={-1} aria-label="Ship In Progress">
+        <section key="running" ref={focusIfLost} tabIndex={-1} aria-label="Ship In Progress">
           <ShipProgress rows={ship.progress} />
         </section>
       </div>
@@ -226,7 +234,13 @@ function WorkerShipFlow({ workerId }: ShipPanelProps): React.ReactElement {
     );
   }
 
-  return <div className={CONTAINER_CLASS}>{preview}</div>;
+  return (
+    <div className={CONTAINER_CLASS}>
+      <section key="preview" ref={focusIfLost} tabIndex={-1} aria-label="Ship Preview">
+        {preview}
+      </section>
+    </div>
+  );
 }
 
 /**

@@ -29,7 +29,7 @@ interface WorkerAIPanelProps {
 
 // ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
-/** A size container, so the toolbar can drop the AI ↔ PTY label in a narrow panel. */
+/** A size container, so the toolbar can shorten its labels in a narrow panel. */
 const PANEL_CONTAINER = "@container flex h-full flex-col overflow-hidden bg-void";
 
 /**
@@ -202,7 +202,10 @@ export function WorkerAIPanel({
             onClick={() => setShowInject(true)}
             className="border-[oklch(0.35_0.10_70)] text-amber"
           >
-            Inject Instruction
+            {/* One flex item, so the button's gap does not split the label. */}
+            <span>
+              Inject <span className="@max-[400px]:sr-only">Instruction</span>
+            </span>
           </Button>
         )}
 

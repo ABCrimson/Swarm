@@ -58,8 +58,9 @@ use crate::AppState;
 /// The Content Security Policy of every served response.
 ///
 /// - Scripts load only from this origin: no inline script and no `eval`
-///   (zod probes for `Function` and falls back when it is refused).
-///   Workers may also be `blob:` URLs, as in the desktop policy.
+///   (`src/boot.ts` sets zod's `jitless`, so zod never tries
+///   `new Function`). Workers may also be `blob:` URLs, as in the desktop
+///   policy.
 /// - Stylesheets load from this origin. `<style>` elements may be inline
 ///   (`style-src-elem`), because libraries inject them at runtime: sonner
 ///   its toast styles, xterm.js its scrollbar colours (and, under its DOM

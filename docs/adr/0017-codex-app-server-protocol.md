@@ -51,7 +51,7 @@ against a live 0.156.1 server (no model turns):
 
 ## Consequences
 
-- The adapter is tied to a verified server release (`VERIFIED_CODEX_VERSION`, 0.174.0-alpha.15 since the
+- The adapter is tied to a verified server release (`VERIFIED_CODEX_VERSION`, 0.181.0-alpha.18 since the
   amendment below); serde ignores fields it does not read, so a newer server that only adds fields stays
   compatible.
 - A thread is persisted by Codex only once it ran a turn; resuming one that never did fails with the
@@ -65,12 +65,14 @@ against a live 0.156.1 server (no model turns):
 
 See [Adapter Layer](../architecture.md#adapter-layer).
 
-## Amendment (2026-12-01): verified against codex-cli 0.174.0-alpha.15 with checked-in schemas
+## Amendment (2026-12-25): verified against codex-cli 0.181.0-alpha.18 with checked-in schemas
 
-`VERIFIED_CODEX_VERSION` is 0.174.0-alpha.15, the npm `alpha` build on 2026-12-01. The output of
-`codex app-server generate-json-schema` for 0.172.0 (the npm `latest` on 2026-12-01) and 0.174.0-alpha.15 is
+`VERIFIED_CODEX_VERSION` is 0.181.0-alpha.18, the npm `alpha` build of 2026-12-24. Its handshake, thread
+open, refused resume and interrupt, and exit at stdin EOF were run against a live server on 2026-12-25,
+without a model turn. The output of
+`codex app-server generate-json-schema` for 0.180.0 (the npm `latest` on 2026-12-25) and 0.181.0-alpha.18 is
 checked in under
 `crates/swarm-core/tests/fixtures/codex/schema/<version>/`. One test asserts that the verified version is
 the newest snapshot; another walks every method and notification name the adapter sends or matches and
-fails with the name missing from the newest schema, so a renamed method fails in CI instead of at
+fails with the name missing from any checked-in schema, so a renamed method fails in CI instead of at
 runtime. The schema generator is marked experimental, and its output layout may move between alphas.

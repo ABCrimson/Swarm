@@ -17,12 +17,13 @@ import {
 import { selectedModelAtom } from "#store/ui";
 import { useWorkerAgentStore } from "#store/worker-agents";
 import { AIMessageStream } from "./AIMessageStream.tsx";
+import { Composer } from "./Composer.tsx";
 import { ToolApprovalPrompt } from "./ToolApprovalPrompt.tsx";
 import { ToolCallDisplay } from "./ToolCallDisplay.tsx";
 
 // ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
-const CHAT_CONTAINER = "flex h-full flex-col overflow-hidden bg-surface-0";
+const CHAT_CONTAINER = "@container-size flex h-full flex-col overflow-hidden bg-surface-0";
 
 /**
  * `column-reverse` keeps the scroll position pinned to the newest
@@ -55,18 +56,6 @@ const MESSAGE_ROW = "[contain-intrinsic-size:auto_112px] [content-visibility:aut
 
 const INPUT_AREA =
   "flex shrink-0 items-end gap-2 border-t border-border bg-[oklch(0.10_0.02_220/0.9)] px-4 py-3 backdrop-blur-[8px]";
-
-/**
- * Grows with its draft (`field-sizing: content`) from one row to 160 px. The
- * placeholder stays on one line, cut with an ellipsis: in a narrow pane with
- * New Chat beside it, a wrapped placeholder grew Chromium's empty box to two
- * rows until a turn started, and WebKit, which sizes the box without it, cut
- * its second line through the glyphs under a scrollbar. Chromium draws the
- * ellipsis only when the textarea's own `text-overflow` is set as well as the
- * placeholder's; a draft wraps, so it is never cut by it.
- */
-const TEXTAREA =
-  "swarm-input h-auto max-h-40 min-h-10.5 flex-1 resize-none bg-[oklch(0.12_0.03_220)] px-3.5 py-2.5 text-(length:--text-md) leading-normal text-[oklch(0.88_0.03_220)] [field-sizing:content] text-ellipsis placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap";
 
 const USER_BUBBLE =
   "max-w-[75%] self-end rounded-[12px_12px_4px_12px] border border-plasma/30 bg-plasma/15 px-3.5 py-2.5 text-(length:--text-md) leading-[1.6] wrap-anywhere whitespace-pre-wrap text-[oklch(0.88_0.03_220)]";
@@ -223,12 +212,6 @@ export function AIChat({ workerId }: AIChatProps): React.ReactElement {
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-    e.preventDefault();
-    if (!busy && !draftEmpty) e.currentTarget.form?.requestSubmit();
-  };
-
   if (!hasCapability("localAiChat")) {
     return (
       <div className={CHAT_CONTAINER}>
@@ -272,18 +255,22 @@ export function AIChat({ workerId }: AIChatProps): React.ReactElement {
       <ToolApprovalPrompt workerId={workerId} onResolved={() => inputRef.current?.focus()} />
 
       <form action={send} className={INPUT_AREA}>
-        <textarea
+        <Composer
           ref={inputRef}
-          name="message"
-          className={TEXTAREA}
-          aria-label={`Message ${model.label}`}
+          label={`Message ${model.label}`}
           placeholder="Type A Message… (Shift+Enter For A New Line)"
-          rows={3}
-          onInput={(e) => setDraftEmpty(!e.currentTarget.value.trim())}
-          onKeyDown={handleKeyDown}
+          canSend={!busy && !draftEmpty}
+          onDraftEmptyChange={setDraftEmpty}
         />
         {!busy && thread.messages.length > 0 && (
-          <Button variant="ghost" onClick={() => clearChat(workerId)}>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              clearChat(workerId);
+              // The button unmounts with the messages; keep focus in the chat.
+              inputRef.current?.focus();
+            }}
+          >
             New Chat
           </Button>
         )}

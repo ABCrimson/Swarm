@@ -41,6 +41,16 @@ describe("createPostProcessPipeline", () => {
     expect(device.createBuffer).toHaveBeenCalledTimes(5);
   });
 
+  it("scales the chromatic aberration to 2 px per axis at a corner", async () => {
+    const { device } = await setup();
+
+    const index = device.createBuffer.mock.calls.findIndex(([d]) => d.label === "final-params");
+    const buffer = device.createBuffer.mock.results[index]?.value;
+    const write = device.queue.writeBuffer.mock.calls.find(([target]) => target === buffer);
+    // The shader multiplies by (uv - 0.5) × dist², 0.25 per axis at a corner.
+    expect(write?.[2]).toEqual(Float32Array.of(8 / 800, 8 / 600));
+  });
+
   it("allocates only the four bloom mips, no full-resolution intermediate", async () => {
     const { device } = await setup();
 

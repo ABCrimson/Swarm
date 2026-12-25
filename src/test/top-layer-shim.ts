@@ -26,9 +26,10 @@ if (typeof HTMLDialogElement.prototype.showModal !== "function") {
       onEscape.set(this, handler);
       document.addEventListener("keydown", handler, true);
     },
-    close(this: HTMLDialogElement): void {
+    close(this: HTMLDialogElement, returnValue?: string): void {
       if (!this.open) return;
       this.open = false;
+      if (returnValue !== undefined) this.returnValue = returnValue;
       const handler = onEscape.get(this);
       if (handler) document.removeEventListener("keydown", handler, true);
       // Browsers queue the close event as a task; so does the shim.

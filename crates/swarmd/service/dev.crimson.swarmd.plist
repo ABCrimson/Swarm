@@ -55,10 +55,13 @@
          log an overrun. Keep it equal to TimeoutStopSec in swarmd.service. -->
     <key>ExitTimeOut</key>
     <integer>180</integer>
-    <!-- Adaptive, not Background: workers inherit the daemon's resource
-         policy, and Background would throttle every agent turn and build. -->
+    <!-- Interactive: workers inherit the daemon's resource policy, and only
+         Interactive runs without launchd's CPU and I/O limits. Adaptive runs
+         as Background until an XPC client boosts the job, and swarmd has
+         none; its children would then be Background for good. Standard, the
+         default, still applies light limits. -->
     <key>ProcessType</key>
-    <string>Adaptive</string>
+    <string>Interactive</string>
     <!-- launchd's default soft descriptor limit is 256, below the 560 client
          sockets swarmd's defaults allow (Limits::max_open_connections plus
          the WebSocket pools). swarmd's startup check adds a fixed 256 for

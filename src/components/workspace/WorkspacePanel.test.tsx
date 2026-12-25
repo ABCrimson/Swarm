@@ -38,12 +38,11 @@ beforeEach(() => {
   );
 });
 
-async function openProject() {
+async function openProject(): Promise<void> {
   const user = userEvent.setup();
   render(<WorkspacePanel />);
   await user.click(screen.getByRole("button", { name: "Open Project" }));
   await screen.findByRole("tree", { name: "Project Files" });
-  return user;
 }
 
 describe("WorkspacePanel", () => {
@@ -85,6 +84,36 @@ describe("WorkspacePanel", () => {
       "aria-selected",
       "true",
     );
+  });
+
+  it.for(["Refresh Files", "Change Project Directory"])(
+    "lists the same root again on %s",
+    async (name) => {
+      await openProject();
+      vi.mocked(readDir).mockResolvedValue([
+        { name: "README.md", isFile: true, isDirectory: false, isSymlink: false },
+        { name: "new.ts", isFile: true, isDirectory: false, isSymlink: false },
+      ]);
+
+      // The new listing suspends the tree (use()); an awaited act lets it resolve.
+      await act(async () => fireEvent.click(screen.getByRole("button", { name })));
+
+      expect(await screen.findByRole("treeitem", { name: /new\.ts/ })).toBeInTheDocument();
+    },
+  );
+
+  it("keeps the open file on screen through a refresh", async () => {
+    await openProject();
+    await act(async () => fireEvent.click(screen.getByRole("treeitem", { name: /README\.md/ })));
+    await screen.findByText("# App");
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh Files" })));
+
+    expect(await screen.findByRole("treeitem", { name: /README\.md/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("# App")).toBeInTheDocument();
   });
 
   // The separator's widened hit area overlaps the viewer's left edge, so wheel

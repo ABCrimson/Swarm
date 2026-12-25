@@ -40,13 +40,6 @@ const VIEW_TABS: ReadonlyArray<TabItem<ViewMode>> = [
   { id: "list", label: "List" },
 ];
 
-/** Detail panel width per tab: the chat and ship views need more room. */
-const DETAIL_WIDTH: Record<DetailTab, string> = {
-  detail: "w-80",
-  ai: "w-120",
-  ship: "w-105",
-};
-
 const DETAIL_TAB_CLASS =
   "flex-1 cursor-pointer px-3 py-2 text-sm font-medium text-fg-muted transition-colors hover:text-fg aria-selected:bg-plasma/12 aria-selected:text-plasma disabled:cursor-not-allowed disabled:text-fg-dim disabled:hover:text-fg-dim";
 
@@ -75,8 +68,8 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
         }}
         className="glass-panel flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border border-border-2 px-4 py-3 text-left transition-colors hover:border-border-3 aria-current:border-plasma/30 aria-current:bg-plasma/8"
       >
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-display text-md font-semibold text-fg-bright">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="max-w-full truncate font-display text-md font-semibold text-fg-bright">
             {escapeForDisplay(name ?? id.slice(0, 8))}
           </span>
           {branch != null && (
@@ -85,7 +78,7 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
               size="sm"
               maxWidth={160}
               title={escapeForDisplay(branch)}
-              className="font-mono"
+              className="max-w-full font-mono"
             >
               {escapeForDisplay(branch)}
             </Pill>
@@ -94,7 +87,9 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
             <ProviderBadge provider={agentSession.provider} model={agentSession.model} />
           )}
         </span>
-        <Badge state={state}>{stateLabels[state]}</Badge>
+        <Badge state={state} className="shrink-0">
+          {stateLabels[state]}
+        </Badge>
       </button>
     </li>
   );
@@ -249,7 +244,9 @@ export function Workers(): React.ReactElement {
           <aside
             key={selectedWorker.id}
             aria-label="Worker Details"
-            className={`flex h-full shrink-0 flex-col overflow-hidden ${DETAIL_WIDTH[activeDetailTab]}`}
+            // One width for every tab: a panel that resized on a switch would
+            // slide the tabs from under the pointer and refit the graph.
+            className="flex h-full w-120 max-w-3/5 min-w-80 shrink-0 flex-col overflow-hidden"
           >
             <TabList
               label="Worker Panels"

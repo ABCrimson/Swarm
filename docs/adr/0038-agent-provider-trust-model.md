@@ -39,24 +39,37 @@ inline `--settings` JSON is the session's only settings. SWARM itself reads
 after the tier's deny list: a repo can narrow a session and nothing else. The appended entries are kept
 in file order up to 8 KiB of JSON in total and the rest are dropped with a warning, because the
 settings travel on the command line and Windows caps the whole command line at 32,767 characters; 8 KiB
-still fits (about 13 KiB in the worst case). SWARM uses at most
-1 MiB of the file: the read stops one byte past the cap to tell a file of exactly 1 MiB from a longer
-one, because the reported length cannot be trusted (a symlink to `/proc/self/pagemap` reports a
+still fits (the settings argument reaches about 16.4 KiB in the worst case, an entry made of quotes or
+backslashes, which Windows argument quoting doubles). SWARM uses at most 1 MiB of the file: the read
+stops one byte past the cap to tell a file of exactly 1 MiB from a longer one, because the reported length cannot be trusted (a symlink to `/proc/self/pagemap` reports a
 regular file of length 0 and then yields zeros without end). A longer, unreadable, non-UTF-8 or
-non-object file contributes no entries and is logged.
+non-object file contributes no entries and is logged. A leading BOM is dropped.
 
-**Deny lists.** Every tier denies `EnterWorktree`, `ExitWorktree` and `Agent(isolation:*)` (the Agent tool's `isolation` parameter gives a subagent its own branch and checkout, or with `remote` a cloud sandbox). Restricted also denies
-`PowerShell` (the flag removes it; the entry is a second fence, like `Bash`), `DesignSync` (writes to
+**Deny lists.** Every tier denies `EnterWorktree`, `ExitWorktree` and `Agent(isolation:*)` (the Agent
+tool's `isolation` parameter gives a subagent its own branch and checkout, or with `remote` a cloud
+sandbox). Every tier also denies `SendMessage` and `ListAgents`, which reach the operator's other Claude
+Code sessions (`SendMessage` can also resume a finished subagent in the background, so a worker starts a new Agent
+instead), and `ScheduleWakeup`; Standard and WriteEnabled deny `Monitor`, which Restricted never has.
+`ScheduleWakeup` and `Monitor` start turns SWARM did not send, as do the background tasks and scheduled
+prompts that `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` and `CLAUDE_CODE_DISABLE_CRON=1` turn off in every
+child. Restricted also denies `PowerShell` (the flag removes it; the entry is a second fence, like `Bash`), `DesignSync` (writes to
 claude.ai design projects), `WebSearch` and `PushNotification` (send data out), so "Restricted" means
 no writes and no outbound side effects. The inline settings also set `disableBypassPermissionsMode`
-and `disableAutoMode` to `"disable"` (with them `--permission-mode auto` came back as `default`).
+and `disableAutoMode` to `"disable"` (with them `--permission-mode auto` came back as `default`),
+`crossSessionInbound` to `"refuse"` (no other session on the machine can message a worker;
+`--restricted` opens no inbox since 2.1.290), `disableWorkflows` to `true` (a workflow's result arrives
+in a later turn) and `enableArtifact` to `false` (the CLI's built-in artifacts server stays off, which
+`--strict-mcp-config` alone does not promise).
 
 **The Bash patterns are a convenience fence.** Standard and WriteEnabled still deny `Bash(rm -rf*)`,
 `Bash(git push --force*)`, `Bash(git push -f*)`, `Bash(git reset --hard*)` and `Bash(sudo*)`, but shell
 spellings are unbounded (`rm -r -f`, `git push origin +main`) and PowerShell is not covered. The gate is
 the permission mode plus the human: in `manual` every call the CLI does not auto-approve becomes a
 `can_use_tool` ask, and `acceptEdits` additionally auto-approves file edits and
-`mkdir`/`touch`/`rm`/`rmdir`/`mv`/`cp`/`sed` in the working directories (2.1.296 source). No more
+`mkdir`/`touch`/`rm`/`rmdir`/`cp`/`sed` in the working directories (2.1.296 source). `mv` is asked from
+Claude Code 2.1.340 on (its CHANGELOG); an older accepted CLI (2.1.318 to 2.1.339) can still run it
+unasked. Where the CLI's PowerShell tool is on, `Set-Content`, `Add-Content`, `Clear-Content` and
+`Remove-Item` on in-scope paths run unasked too (permission-modes docs, read 2026-12-25). No more
 patterns are added.
 
 **A private probe directory.** Each probe runs in a fresh `swarm-claude-probe-<uuid>` directory under
@@ -91,9 +104,9 @@ resolution: a probe resolves afresh, a spawn reuses it.
   Agent calls alone. The CLI refuses such a call itself, with no `can_use_tool` ask, and it appears in
   `result.permission_denials`. The fixtures prove the argv and that report path; the real CLI's refusal is
   not measured, because it needs a model turn.
-- The probe refuses any CLI older than 2.1.318 ("Claude Code 2.1.318 Or Newer Required"), the newest
-  release this boundary was measured on. Claude Code's `stable` channel (2.1.330 on
-  2026-12-01, npm dist-tags) meets it. Measured 2026-11-04 on `claude` 2.1.318 with
+- The probe refuses any CLI older than 2.1.318, and one whose version is missing or unreadable ("Claude
+  Code 2.1.318 Or Newer Required"); 2.1.318 is the newest release this boundary was measured on. Claude
+  Code's `stable` channel (2.1.330 on 2026-12-01, npm dist-tags) meets it. Measured 2026-11-04 on `claude` 2.1.318 with
   SWARM's exact probe, Standard, WriteEnabled and Restricted argv, in a directory with a planted
   `.claude/settings.json` (one run: an `apiKeyHelper` that writes a marker; one run: `env`
   `CLAUDE_CODE_USE_BEDROCK=1`), a planted agent, skill, rule and `CLAUDE.md`. In all eight runs no
@@ -148,8 +161,8 @@ Every Codex child runs with `CODEX_HOME` at `<data dir>/codex-home/<worker id>`
 at every spawn, with no `[mcp_servers]` table, no plugins and no `[projects]` trust entries, and a
 `[features]` table that turns off eight features: `apps` (the built-in `codex_apps` connectors),
 `remote_plugin`, `computer_use`, `browser_use`, `browser_use_external`, `browser_use_full_cdp_access`,
-`in_app_browser` and `skill_mcp_dependency_install`. codex-cli 0.168.0-alpha.1, 0.172.0 and
-0.174.0-alpha.15 list all eight as `stable`, enabled by default. When the operator is signed in
+`in_app_browser` and `skill_mcp_dependency_install`. codex-cli 0.168.0-alpha.1, 0.172.0,
+0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 list all eight as `stable`, enabled by default. When the operator is signed in
 through a file, the home also holds a copy of the operator's `auth.json` (copied when missing or
 older than the source, kept when newer). Codex keeps its own state
 there, so `thread/resume` finds a worker's threads; `kill_worker` deletes the home once the worker is
@@ -163,16 +176,18 @@ returned no `mcp_servers` keys and `mcpServerStatus/list` returned an empty list
 returned 3 keys and 12 servers. Limits of that evidence:
 
 - The 0 servers were measured only without a login (no `auth.json` in the private home). In an empty
-  home `codex features list` reads all eight features `true` on all three builds (2026-12-01); in a
-  home holding only Swarm's `config.toml` all eight read `false` on 0.172.0 and 0.174.0-alpha.15
-  (2026-12-01). On 0.168.0-alpha.1 the home was measured with only the first five keys, and the
+  home `codex features list` reads all eight features `true` on all five builds (0.180.0 and
+  0.181.0-alpha.18 on 2026-12-25, the others on 2026-12-01); in a home holding only Swarm's
+  `config.toml` all eight read `false` on 0.172.0 and 0.174.0-alpha.15 (2026-12-01) and on 0.180.0 and
+  0.181.0-alpha.18 (2026-12-25). On 0.168.0-alpha.1 the home was measured with only the first five keys, and the
   three browser keys (`browser_use_external`, `browser_use_full_cdp_access`, `in_app_browser`) read
   `true`; they read `true` on 0.172.0 and 0.174.0-alpha.15 as well while `browser_use` was the only
   browser key off. Those are `codex features list` readings; which tools each of the eight grants a
   worker is not measured. Whether a signed-in worker still gets a server the CLI builds in is not
   measured; a signed-in rerun needs the owner's go-ahead.
 - Features left at Codex's default in a private home on purpose, each read `true` in a home holding
-  only Swarm's `config.toml` (0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 2026-12-01): `plugins` (the
+  only Swarm's `config.toml` (0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 2026-12-01; 0.180.0, 0.181.0-alpha.18,
+  2026-12-25): `plugins` (the
   private home has no plugins installed), `hooks` (the home has no hooks, and project-local hooks
   need a trusted project, which the home never grants) and `image_generation` (a model tool that
   spends the operator's account; it is not a sandbox escape). Whether a tool reaches a worker through
@@ -200,7 +215,7 @@ instructions as a system-prompt append whose bytes are counted against a committ
   32,768 bytes (Codex's default `project_doc_max_bytes`) on a character boundary and its section ends with a
   visible marker naming the kept and original bytes. A read stops one byte past 1 MiB and times out after 5 s.
 - **Budget.** `crates/swarm-core/src/agent/instruction-budget.json` records the appended system bytes per
-  provider CLI: `claude-code` 16,187 for this repository (file bytes plus 344 bytes of framing), `codex` 0
+  provider CLI: `claude-code` 16,628 for this repository (file bytes plus 344 bytes of framing), `codex` 0
   (SWARM appends nothing; the entry records what Codex loads itself). A test measures this repository's
   files and fails when a count differs from the file, so a change to a count changes the file in the same
   diff.

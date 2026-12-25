@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
 import { afterEach, describe, expect, it } from "vitest";
 import { StatusBar } from "#components/layout/StatusBar";
+import { alertThresholdsAtom, DEFAULT_THRESHOLDS } from "#lib/alerts";
 import { useAiStore } from "#store/ai";
 import { useSystemStore } from "#store/system";
 import { gpuFrameTimeAtom, themeAtom } from "#store/ui";
@@ -37,13 +38,24 @@ describe("StatusBar", () => {
 
   it.for([
     [30, "Nominal"],
-    [65, "Moderate"],
+    [65, "Nominal"],
+    [70, "Moderate"],
+    [80, "High Load"],
     [95, "High Load"],
   ] as const)("labels %d%% CPU as %s", ([cpuPercent, label]) => {
     act(() => useSystemStore.setState((s) => ({ metrics: { ...s.metrics, cpuPercent } })));
     renderBar();
 
     expect(screen.getByRole("status")).toHaveTextContent(label);
+  });
+
+  it("follows the user's alert thresholds", () => {
+    act(() => useSystemStore.setState((s) => ({ metrics: { ...s.metrics, cpuPercent: 85 } })));
+    const store = createStore();
+    store.set(alertThresholdsAtom, { ...DEFAULT_THRESHOLDS, cpuWarning: 90, cpuCritical: 95 });
+    renderBar(store);
+
+    expect(screen.getByRole("status")).toHaveTextContent(/^Nominal$/);
   });
 
   it("shows the recorded AI spend instead of a projection", () => {

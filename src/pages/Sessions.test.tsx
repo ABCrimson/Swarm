@@ -12,12 +12,14 @@ import { useWorkerAgentStore } from "#store/worker-agents";
 import { useWorkerStore } from "#store/workers";
 
 const mockSaveUserTemplate = vi.fn<(template: SessionTemplate) => Promise<void>>();
+const mockDeleteUserTemplate = vi.fn<(id: string) => Promise<void>>();
 const mockApplyTemplate = vi.fn<typeof applyTemplate>();
 /** One promise per test, like the real cached resource (a fresh promise per call would re-suspend forever). */
 let userTemplates: Promise<UserTemplatesResult>;
 vi.mock(import("#lib/templates"), async (importOriginal) => ({
   ...(await importOriginal()),
   saveUserTemplate: (template) => mockSaveUserTemplate(template),
+  deleteUserTemplate: (id) => mockDeleteUserTemplate(id),
   applyTemplate: (template) => mockApplyTemplate(template),
   userTemplatesResource: () => userTemplates,
 }));
@@ -505,5 +507,61 @@ describe("deleting a session", () => {
     await askToDelete(session);
     act(() => useSessionStore.getState().removeSession(session.id));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("deleting a template", () => {
+  const TEMPLATE: SessionTemplate = {
+    id: "8a7f6e5d-4c3b-4a29-9b8a-7f6e5d4c3b2a",
+    name: "a\u202Eb",
+    description: "Crew",
+    workerConfigs: [],
+    builtIn: false,
+  };
+
+  async function askToDelete() {
+    userTemplates = Promise.resolve({ templates: [TEMPLATE], failed: false });
+    await renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "Templates" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Delete Template/ }));
+    return screen.getByRole("alertdialog", { name: "Delete Template?" });
+  }
+
+  beforeEach(() => {
+    mockDeleteUserTemplate.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("names the template and deletes it only once confirmed", async () => {
+    const dialog = await askToDelete();
+    expect(dialog).toHaveAccessibleDescription(
+      String.raw`"a\u202Eb" Will Be Deleted. This Cannot Be Undone.`,
+    );
+    expect(mockDeleteUserTemplate).not.toHaveBeenCalled();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete Template" }));
+
+    expect(mockDeleteUserTemplate).toHaveBeenCalledExactlyOnceWith(TEMPLATE.id);
+    expect(toast.success).toHaveBeenCalledWith(String.raw`Template "a\u202Eb" Deleted`);
+    expect(mockApplyTemplate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close Template Selector" })).toHaveFocus();
+  });
+
+  it("deletes nothing on Cancel", async () => {
+    const dialog = await askToDelete();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(mockDeleteUserTemplate).not.toHaveBeenCalled();
+  });
+
+  it("escapes the error of a failed delete", async () => {
+    mockDeleteUserTemplate.mockRejectedValue(new Error("store\u2066 locked"));
+    const dialog = await askToDelete();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete Template" }));
+
+    expect(toast.error).toHaveBeenCalledWith(
+      String.raw`Failed To Delete Template: store\u2066 locked`,
+    );
   });
 });

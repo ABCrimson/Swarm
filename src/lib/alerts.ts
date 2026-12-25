@@ -103,8 +103,10 @@ export interface Alert {
   readonly timestamp: number;
 }
 
-/** Last alert time per metric, for cooldown enforcement. */
-export type AlertCooldowns = Readonly<Partial<Record<AlertMetric, number>>>;
+/** Last alert per metric (time and severity), for cooldown enforcement. */
+export type AlertCooldowns = Readonly<
+  Partial<Record<AlertMetric, { readonly at: number; readonly severity: AlertSeverity }>>
+>;
 
 // ── Evaluation ─────────────────────────────────────
 
@@ -118,6 +120,9 @@ export interface MetricsSnapshot {
  * Evaluate metrics against thresholds and return any triggered alerts.
  * Pure function — does not fire toasts or mutate state. Banding is
  * `#lib/severity`'s `severityFor`, the same rule the metric cards use.
+ *
+ * The cooldown holds back repeats of a metric's last alert. A warning that
+ * rises to critical is not a repeat, so it fires inside the cooldown.
  */
 export function evaluateThresholds(
   snapshot: MetricsSnapshot,
@@ -144,9 +149,11 @@ export function evaluateThresholds(
   ] as const;
 
   return candidates.flatMap(({ metric, label, value, warning, critical }): Alert[] => {
-    if (now - (cooldowns[metric] ?? Number.NEGATIVE_INFINITY) < cooldownMs) return [];
     const severity = severityFor(value, { warning, critical });
     if (severity === "good") return [];
+    const last = cooldowns[metric];
+    const escalates = last?.severity === "warning" && severity === "critical";
+    if (last !== undefined && now - last.at < cooldownMs && !escalates) return [];
     const threshold = severity === "critical" ? critical : warning;
     const message =
       severity === "critical"

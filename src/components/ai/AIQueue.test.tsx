@@ -36,6 +36,23 @@ describe("AIQueue", () => {
     expect(useAiStore.getState().queue).toHaveLength(0);
   });
 
+  it("moves keyboard focus from a pressed Cancel to the queue, leaving the next item queued", async () => {
+    const user = userEvent.setup();
+    const other = "aaaaaaaa-1111-4111-8111-111111111111";
+    for (const id of [ITEM, other]) {
+      useAiStore
+        .getState()
+        .enqueue({ id, priority: "normal", workerId: W, messages: [], status: "pending" });
+    }
+    render(<AIQueue workerId={W} />);
+
+    screen.getByRole("button", { name: "Cancel Queue Item 1" }).focus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.getByRole("region", { name: "AI Queue" })).toHaveFocus();
+    expect(useAiStore.getState().queue.map((item) => item.id)).toEqual([other]);
+  });
+
   it("sets the Active count's numbers in mono and its word in the text face", () => {
     render(<AIQueue workerId={W} />);
     const count = screen.getByText((_, el) =>

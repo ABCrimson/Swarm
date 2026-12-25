@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
 import { describe, expect, it } from "vitest";
@@ -26,7 +26,7 @@ function renderSidebar(page: PageId = "dashboard") {
     </Provider>,
   );
   const nav = screen.getByRole("navigation", { name: "Page Navigation" });
-  return { store, nav, buttons: () => screen.getAllByRole("button") };
+  return { store, nav, buttons: () => within(nav).getAllByRole("button") };
 }
 
 describe("Sidebar", () => {
@@ -85,6 +85,23 @@ describe("Sidebar", () => {
     expect(all.at(-1)).toHaveFocus();
     await user.keyboard("{Home}");
     expect(all[0]).toHaveFocus();
+  });
+
+  it("collapses and expands from the footer button, outside the nav's Tab stop", async () => {
+    const user = userEvent.setup();
+    const { store, nav } = renderSidebar();
+    const toggle = screen.getByRole("button", { name: "Collapse Sidebar" });
+    expect(nav).not.toContainElement(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(toggle);
+
+    expect(store.get(sidebarCollapsedAtom)).toBe(true);
+    expect(toggle).toHaveAccessibleName("Expand Sidebar");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(toggle);
+    expect(store.get(sidebarCollapsedAtom)).toBe(false);
   });
 
   it("keeps an accessible name on every button when collapsed to icons", () => {

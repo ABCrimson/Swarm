@@ -127,8 +127,7 @@ anyhow                    = "=1.0.105"
 thiserror                 = "=2.0.24"
 tracing                   = "=0.1.45"
 tracing-subscriber        = { version = "=0.3.24", features = ["json", "env-filter"] }
-# The release log's writer thread (`tracing_appender::non_blocking`), used
-# by swarm-desktop.
+# The log writer thread (`tracing_appender::non_blocking`) of both shells.
 tracing-appender          = "=0.2.6"
 uuid                      = { version = "=1.30.0", features = ["v4", "serde"] }
 dashmap                   = "=7.0.0-rc2"

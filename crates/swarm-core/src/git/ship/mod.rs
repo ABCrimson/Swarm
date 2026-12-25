@@ -7,8 +7,8 @@
 //! The worktree feature ([`super::worktree`], driven by
 //! `worker::lifecycle`) owns worktree **creation**, **branch naming**
 //! and **removal**: every field of [`ShipWorktreeInfo`] except
-//! `last_shipped_seq` is set exactly once, at spawn, by
-//! `worker::lifecycle::do_spawn_worker`. Ship owns **commit** and
+//! `last_shipped_seq` and `last_shipped_commit` is set exactly once, at
+//! spawn, by `worker::lifecycle::do_spawn_worker`. Ship owns **commit** and
 //! **push**, and its `git_push` handler (`commands::git`) is the only
 //! writer of the worker's `last_shipped_seq`/`last_shipped_commit` (through
 //! [`WorkerRegistry::set_last_shipped`]). Ship never runs `git worktree
@@ -42,7 +42,8 @@
 //! Secret-shaped and oversized files (see [`SkippedFile`]) never reach
 //! a commit SWARM makes, in either [`StagingMode`]: a denied path
 //! already in the index is unstaged first, and the index is checked
-//! again right before `git commit` runs. Honest scope: the list governs
+//! again right before `git commit` runs. A deletion is never denied, so
+//! a ship can remove a tracked secret. Honest scope: the list governs
 //! what [`stage_and_commit`] commits — commits the agent made on its
 //! own are pushed as they are — and a process that stages a file in
 //! the worktree between that final check and `git commit` is not seen.
@@ -347,8 +348,10 @@ fn preview_remote(urls: &[String]) -> Option<String> {
 /// out anything there at any time). Resolution order, each step run
 /// only when the one before found nothing:
 ///
-/// 1. `git symbolic-ref --short refs/remotes/origin/HEAD` minus its
-///    `origin/` prefix — the remote's own default branch (set by `git
+/// 1. `git symbolic-ref refs/remotes/origin/HEAD` minus its
+///    `refs/remotes/origin/` prefix (the full ref, because `--short`
+///    prints `remotes/origin/<name>` when a local branch or tag is named
+///    `origin/<name>`) — the remote's own default branch (set by `git
 ///    clone`, or `git remote set-head origin -a`).
 /// 2. The repository's `init.defaultBranch`.
 /// 3. The literal `"main"`.
@@ -374,11 +377,12 @@ fn choose_base_branch(
 fn origin_head_branch(repo_root: &Path) -> Option<String> {
     let output = git(
         repo_root,
-        &["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
+        &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"],
         READ_TIMEOUT,
     )
     .ok()?;
-    single_value(&output).map(|head| head.trim_prefix("origin/").to_owned())
+    single_value(&output)
+        .and_then(|head| head.strip_prefix("refs/remotes/origin/").map(str::to_owned))
 }
 
 fn configured_default_branch(repo_root: &Path) -> Option<String> {

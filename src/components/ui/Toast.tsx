@@ -35,14 +35,19 @@ const TOAST_CLASS = "backdrop-blur-[12px] backdrop-saturate-150";
 /**
  * The app's single Sonner toaster, themed with the OKLCH palette above:
  * plain toasts use the surface colors, and success, error, warning and
- * info toasts each get their own tinted background, border and text.
+ * info toasts each get their own tinted background, border and text. Toasts
+ * sit at the top because the bottom-right corner holds the worker panel's
+ * actions and the chat's Send, Interrupt and Cancel.
  *
  * Render it once, outside the root error boundary (see `App`).
  */
 export function SwarmToaster(): React.ReactElement {
   return (
     <SonnerToaster
-      position="bottom-right"
+      position="top-center"
+      // 8 px below the 48 px top bar.
+      offset={{ top: 56 }}
+      mobileOffset={{ top: 56 }}
       theme="dark"
       richColors
       className={TOASTER_CLASS}

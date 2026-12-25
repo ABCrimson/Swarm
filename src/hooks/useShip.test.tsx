@@ -1,6 +1,7 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { act, renderHook } from "@testing-library/react";
+import { Activity } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_SHIP_SNAPSHOT, type ShipSnapshot, shipReducer, useShip } from "#hooks/useShip";
@@ -141,7 +142,7 @@ function pushRejectedError(): ShipCommandError {
   });
 }
 
-/** Row 31's lead: a failure that is not a typed `ShipError`. */
+/** The lead for a failure that is not a typed `ShipError`. */
 const REQUEST_FAILED_LEAD =
   "The Ship Request Failed, And Ship Cannot Tell Whether Git Ran — Refresh Preflight To See What Landed, Then Ship Again.";
 
@@ -186,6 +187,61 @@ describe("shipReducer", () => {
     expect(reloaded.message).toBe("fix: my words");
   });
 
+  it("regenerates an unedited message for the mode a refresh was fetched for", () => {
+    const preflight = makePreflight({ staged: ["a.ts"], unstaged: ["b.ts"] });
+    const loaded = shipReducer(INITIAL_SHIP_SNAPSHOT, { type: "preflightLoaded", preflight });
+    expect(loaded.message).toContain("b.ts");
+
+    const toggled = shipReducer(loaded, { type: "modeChanged", mode: "staged" });
+    const refreshed = shipReducer(toggled, {
+      type: "preflightRefreshed",
+      preflight,
+      mode: "staged",
+    });
+    expect(refreshed.message).toContain("a.ts");
+    expect(refreshed.message).not.toContain("b.ts");
+  });
+
+  it("keeps an edited message through a refresh", () => {
+    const loaded = shipReducer(INITIAL_SHIP_SNAPSHOT, {
+      type: "preflightLoaded",
+      preflight: makePreflight(),
+    });
+    const edited = shipReducer(loaded, { type: "messageChanged", message: "fix: my words" });
+    const refreshed = shipReducer(edited, {
+      type: "preflightRefreshed",
+      preflight: makePreflight({ unstaged: ["other.ts"] }),
+      mode: "all",
+    });
+    expect(refreshed.message).toBe("fix: my words");
+  });
+
+  it("keeps the generated message when a refresh finds nothing left to commit", () => {
+    const loaded = shipReducer(INITIAL_SHIP_SNAPSHOT, {
+      type: "preflightLoaded",
+      preflight: makePreflight(),
+    });
+    const refreshed = shipReducer(loaded, {
+      type: "preflightRefreshed",
+      preflight: makePreflight({ unstaged: [], ahead: 1 }),
+      mode: "all",
+    });
+    expect(refreshed.message).toBe(loaded.message);
+  });
+
+  it("regenerates an unedited message for the next ship's files after a reset", () => {
+    const loaded = shipReducer(INITIAL_SHIP_SNAPSHOT, {
+      type: "preflightLoaded",
+      preflight: makePreflight(),
+    });
+    const next = shipReducer(shipReducer(loaded, { type: "reset" }), {
+      type: "preflightLoaded",
+      preflight: makePreflight({ unstaged: ["next.ts"] }),
+    });
+    expect(next.message).toContain("next.ts");
+    expect(next.message).not.toContain("src/main.ts");
+  });
+
   it("drops a refreshed preflight fetched for a mode the user has since left (B3)", () => {
     const previewing: ShipSnapshot = {
       ...INITIAL_SHIP_SNAPSHOT,
@@ -215,6 +271,18 @@ describe("shipReducer", () => {
     expect(failed.aiProseState).toBe("failed");
     expect(failed.aiProseError).toBe("Network Connection Failed");
     expect(shipReducer(failed, { type: "proseStarted" }).aiProseError).toBeNull();
+  });
+
+  it("returns to idle with the previous prose and no error when a generation is cancelled", () => {
+    const generating: ShipSnapshot = {
+      ...INITIAL_SHIP_SNAPSHOT,
+      aiProse: "x",
+      aiProseState: "generating",
+    };
+    const cancelled = shipReducer(generating, { type: "proseCancelled" });
+    expect(cancelled.aiProse).toBe("x");
+    expect(cancelled.aiProseState).toBe("idle");
+    expect(cancelled.aiProseError).toBeNull();
   });
 
   it("reset returns to the initial snapshot but keeps message and mode", () => {
@@ -294,9 +362,9 @@ describe("useShip", () => {
     });
   });
 
-  // Row 31: anything that is not a typed ShipError (a task panic, a missing
+  // Anything that is not a typed ShipError (a task panic, a missing
   // backend) gets the client's own lead, with its text as the output.
-  it("turns an untyped preflight failure into row 31's lead with the error's text as output", async () => {
+  it("turns an untyped preflight failure into the request-failed lead with the error's text as output", async () => {
     mockGitShipPreflight.mockRejectedValue(new Error("task 7 panicked"));
 
     const { result } = renderHook(() => useShip(WORKER_ID));
@@ -312,7 +380,7 @@ describe("useShip", () => {
     });
   });
 
-  it("gives an untyped failure with no text row 31's lead and no output", async () => {
+  it("gives an untyped failure with no text the request-failed lead and no output", async () => {
     mockGitShipPreflight.mockResolvedValue(makePreflight());
     mockGitStageCommit.mockRejectedValue(new Error(" \n"));
 
@@ -396,7 +464,7 @@ describe("useShip", () => {
     expect(result.current.result?.pushedRef).toBe("origin/swarm/agent-abcd1234");
   });
 
-  // F-06: the push is bound to the origin the preview showed. The real
+  // The push is bound to the origin the preview showed. The real
   // #lib/tauri wrapper runs here, so the assertion is on the IPC payload.
   async function pushThroughTheRealWrapper(): Promise<void> {
     const actual = await vi.importActual<typeof import("#lib/tauri")>("#lib/tauri");
@@ -695,9 +763,9 @@ describe("useShip", () => {
     expect(result.current.mode).toBe("staged");
   });
 
-  // ── B1: explicit 30s receipt timeout (not the library's 5s default) ──
+  // ── B1: a receipt may land up to 30 s after the final reply ──
 
-  it("DIRECTIVE (B1): a ship_settled receipt delivered at t≈6s (past waitFor's 5 s default, inside the 30 s budget) settles success, never a timeout failure", async () => {
+  it("DIRECTIVE (B1): a ship_settled receipt that lands about 6 s after the push reply, inside the 30 s allowance, settles success", async () => {
     vi.useFakeTimers();
     mockGitShipPreflight.mockResolvedValue(makePreflight());
     mockGitStageCommit.mockResolvedValue(makeCommitOutcome());
@@ -718,7 +786,7 @@ describe("useShip", () => {
     const shipId = mockGitPush.mock.calls[0]?.[1] as string;
     expect(shipId).toBeTruthy();
 
-    // Past waitFor's 5000ms default: a hook that relied on it would already show "failed".
+    // Still inside the allowance: the flow keeps waiting for the receipt.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5900);
     });
@@ -960,6 +1028,42 @@ describe("useShip", () => {
 
     expect(signal?.aborted).toBe(true);
     pending.resolve("");
+  });
+
+  it("treats hiding the flow mid-generation as a cancel, and generates again once shown", async () => {
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGenerateCausalProse.mockImplementation(
+      (_input, _model, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new Error("Request Cancelled")));
+        }),
+    );
+    let mode: "visible" | "hidden" = "visible";
+    const { result, rerender } = renderHook(() => useShip(WORKER_ID), {
+      wrapper: ({ children }) => <Activity mode={mode}>{children}</Activity>,
+    });
+    await act(async () => {
+      await result.current.runPreflight();
+    });
+    act(() => {
+      void result.current.regenerateProse();
+    });
+    expect(result.current.aiProseState).toBe("generating");
+
+    mode = "hidden";
+    await act(async () => rerender());
+    expect(mockGenerateCausalProse.mock.lastCall?.[2]?.aborted).toBe(true);
+    mode = "visible";
+    await act(async () => rerender());
+
+    expect(result.current.aiProseState).toBe("idle");
+    expect(result.current.aiProseError).toBeNull();
+
+    act(() => {
+      void result.current.regenerateProse();
+    });
+    expect(mockGenerateCausalProse).toHaveBeenCalledTimes(2);
+    expect(mockGenerateCausalProse.mock.lastCall?.[2]?.aborted).toBe(false);
   });
 
   // ── B3: mode toggle refetches preflight for the new mode ─────────
@@ -1210,7 +1314,7 @@ describe("useShip: a lost reply over the daemon", () => {
     mockGitStageCommit.mockResolvedValue(makeCommitOutcome());
   });
 
-  it("S1: keeps a push whose reply was lost running, then settles from the replayed receipt", async () => {
+  it("keeps a push whose reply was lost running, then settles from the replayed receipt", async () => {
     const { RpcConnectionLostError } = await import("#lib/transport");
     mockGitPush.mockRejectedValue(new RpcConnectionLostError("git_push"));
     const { result } = await renderPreviewing();
@@ -1240,7 +1344,7 @@ describe("useShip: a lost reply over the daemon", () => {
     });
   });
 
-  it("S1: a receipt recorded before the reply was declared lost settles at once", async () => {
+  it("a receipt recorded before the reply was declared lost settles at once", async () => {
     const { RpcConnectionLostError } = await import("#lib/transport");
     const lost = Promise.withResolvers<never>();
     mockGitPush.mockReturnValue(lost.promise);
@@ -1274,7 +1378,7 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(mockGitShipPreflight.mock.calls.length).toBeGreaterThan(preflightCalls);
   });
 
-  it("S2: fails with the receipt's error when the replayed receipt says the push failed", async () => {
+  it("fails with the receipt's error when the replayed receipt says the push failed", async () => {
     const { RpcConnectionLostError } = await import("#lib/transport");
     mockGitPush.mockRejectedValue(new RpcConnectionLostError("git_push"));
     const { result } = await renderPreviewing();
@@ -1293,8 +1397,8 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(mockGitShipPreflight.mock.calls.length).toBeGreaterThan(preflightCalls);
   });
 
-  // Row 30: a receipt that says the ship failed but carries no error.
-  it("fails with row 30's lead when the replayed receipt says the push failed without an error", async () => {
+  // A receipt that says the ship failed but carries no error.
+  it("fails with the daemon's no-reason lead when the replayed receipt says the push failed without an error", async () => {
     const { RpcConnectionLostError } = await import("#lib/transport");
     mockGitPush.mockRejectedValue(new RpcConnectionLostError("git_push"));
     const { result } = await renderPreviewing();
@@ -1348,7 +1452,7 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(result.current.error).toStrictEqual({ ...oldError, output: null });
   });
 
-  it("S3: a lost commit reply with a commit ok row and no receipt returns to idle (the panel reloads the preview), and a second ship meanwhile does not re-commit", async () => {
+  it("a lost commit reply with a commit ok row and no receipt returns to idle (the panel reloads the preview), and a second ship meanwhile does not re-commit", async () => {
     const { RpcTimeoutError, rpcDeadlineMs } = await import("#lib/transport");
     mockGitStageCommit.mockRejectedValue(
       new RpcTimeoutError("git_stage_commit", rpcDeadlineMs("git_stage_commit")),
@@ -1388,7 +1492,7 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(mockGitPush).not.toHaveBeenCalled();
   });
 
-  it("S3: the receipt following the lost call's terminal row still settles the flow", async () => {
+  it("the receipt following the lost call's terminal row still settles the flow", async () => {
     const { RpcTimeoutError, rpcDeadlineMs } = await import("#lib/transport");
     mockGitPush.mockRejectedValue(new RpcTimeoutError("git_push", rpcDeadlineMs("git_push")));
     const { result } = await renderPreviewing();
@@ -1405,7 +1509,7 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(result.current.state).toBe("settled");
   });
 
-  it("S4: a lost reply with no events stays running until rpcDeadlineMs, then returns to idle, never failed", async () => {
+  it("a lost reply with no events stays running until rpcDeadlineMs, then returns to idle, never failed", async () => {
     const { RpcConnectionLostError, rpcDeadlineMs } = await import("#lib/transport");
     mockGitPush.mockRejectedValue(new RpcConnectionLostError("git_push"));
     const { result } = await renderPreviewing();
@@ -1451,7 +1555,7 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(openUrl).toHaveBeenCalledExactlyOnceWith(COMPARE_URL);
   });
 
-  it("S5: a healthy 45-second push settles, so the hook imposes no 30 s limit of its own", async () => {
+  it("a healthy 45-second push settles, so the hook imposes no 30 s limit of its own", async () => {
     const push = Promise.withResolvers<ReturnType<typeof makePushOutcome>>();
     mockGitPush.mockReturnValue(push.promise);
     const { result } = await renderPreviewing();

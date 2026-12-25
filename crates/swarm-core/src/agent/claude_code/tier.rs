@@ -12,7 +12,9 @@ use super::ClaudeCodeAdapter;
 #[cfg(doc)]
 use crate::agent::adapter::{AgentAdapter, AgentSpawnSpec};
 
-use super::{ClaudeCodeTrustTier, DISABLE_BACKGROUND_TASKS_ENV, MAX_TURNS_PER_TURN};
+use super::{
+    ClaudeCodeTrustTier, DISABLE_BACKGROUND_TASKS_ENV, DISABLE_CRON_ENV, MAX_TURNS_PER_TURN,
+};
 use crate::agent::adapter::{CancelGranularity, Capabilities};
 use crate::error::AppError;
 
@@ -86,6 +88,16 @@ pub(super) fn accepted_permission_modes(tier: ClaudeCodeTrustTier) -> &'static [
 /// not measured here (it needs a model turn); the fixtures prove the
 /// argv and the report path only.
 ///
+/// Every tier also denies `SendMessage` and `ListAgents`: they reach the
+/// operator's other Claude Code sessions, and `SendMessage` can resume a
+/// finished subagent in the background, a turn SWARM did not start. The
+/// cost is that a worker starts a new Agent instead of continuing a
+/// finished one. `ScheduleWakeup` and `Monitor` start later turns too:
+/// [`DISABLE_CRON_ENV`] leaves `ScheduleWakeup` listed and
+/// [`DISABLE_BACKGROUND_TASKS_ENV`] leaves `Monitor` listed (2.1.358).
+/// Restricted needs no `Monitor` entry, because `--restricted` and the
+/// `Bash` deny remove that tool.
+///
 /// Restricted adds the tools that write or reach out: under
 /// `--restricted` the `Bash` and `PowerShell` entries are redundant (the
 /// flag removes both) and stay as a second fence; `Write`, `Edit` and
@@ -99,8 +111,12 @@ pub(super) fn accepted_permission_modes(tier: ClaudeCodeTrustTier) -> &'static [
 /// permission mode plus the human: in `manual` every call the CLI does
 /// not auto-approve becomes a `can_use_tool` ask; `acceptEdits`
 /// additionally auto-approves file edits and
-/// `mkdir`/`touch`/`rm`/`rmdir`/`mv`/`cp`/`sed` inside the working
-/// directories (2.1.296).
+/// `mkdir`/`touch`/`rm`/`rmdir`/`cp`/`sed` inside the working directories
+/// (2.1.296). `mv` is asked from Claude Code 2.1.340 on (its CHANGELOG);
+/// an older accepted CLI (2.1.318 to 2.1.339) can still run it unasked.
+/// Where the CLI's PowerShell tool is on, `Set-Content`, `Add-Content`,
+/// `Clear-Content` and `Remove-Item` on in-scope paths run unasked too
+/// (permission-modes docs, read 2026-12-25).
 pub(super) fn deny_list(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
     match tier {
         ClaudeCodeTrustTier::Restricted => &[
@@ -112,6 +128,9 @@ pub(super) fn deny_list(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
             "EnterWorktree",
             "ExitWorktree",
             "Agent(isolation:*)",
+            "SendMessage",
+            "ListAgents",
+            "ScheduleWakeup",
             "DesignSync",
             "WebSearch",
             "PushNotification",
@@ -120,6 +139,10 @@ pub(super) fn deny_list(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
             "EnterWorktree",
             "ExitWorktree",
             "Agent(isolation:*)",
+            "SendMessage",
+            "ListAgents",
+            "ScheduleWakeup",
+            "Monitor",
             "Bash(rm -rf*)",
             "Bash(git push --force*)",
             "Bash(git push -f*)",
@@ -146,6 +169,15 @@ pub(super) fn deny_list(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
 /// `disableBypassPermissionsMode` and `disableAutoMode` refuse the two
 /// modes that skip the human (measured on 2.1.296: with them,
 /// `--permission-mode auto` came back as `default`).
+///
+/// `crossSessionInbound: "refuse"` makes SWARM a worker's only sender:
+/// without it another Claude Code session on the machine can start a turn
+/// in an idle worker or add text to a running one. `disableWorkflows`
+/// removes the `Workflow` tool: a workflow runs in the background and
+/// returns its result in a later turn, which SWARM would drop.
+/// `enableArtifact: false` keeps publishing to claude.ai off whatever the
+/// CLI's default under `-p` is; no other settings source can turn it back
+/// on.
 pub(super) fn inline_settings_json(tier: ClaudeCodeTrustTier, repo_deny: &[String]) -> String {
     let deny: Vec<&str> = deny_list(tier)
         .iter()
@@ -154,6 +186,9 @@ pub(super) fn inline_settings_json(tier: ClaudeCodeTrustTier, repo_deny: &[Strin
         .collect();
     serde_json::json!({
         "disableAllHooks": true,
+        "crossSessionInbound": "refuse",
+        "disableWorkflows": true,
+        "enableArtifact": false,
         "permissions": {
             "deny": deny,
             "disableBypassPermissionsMode": "disable",
@@ -165,12 +200,14 @@ pub(super) fn inline_settings_json(tier: ClaudeCodeTrustTier, repo_deny: &[Strin
 
 /// The `permissions.deny` string entries of a repo's
 /// `.claude/settings.json` text, in order, or `None` when the text is not
-/// a JSON object (invalid JSON, a byte-order mark, a non-object root), so
-/// the caller can say so. Anything else in the file (`env`,
-/// `apiKeyHelper`, hooks, `allow`, `defaultMode`, ...) is never read;
-/// non-string entries and empty strings are skipped, and an object
-/// without a deny list yields an empty one.
+/// a JSON object (invalid JSON, a non-object root), so the caller can say
+/// so. A leading byte-order mark is dropped, as the CLI itself does
+/// (2.1.358). Anything else in the file (`env`, `apiKeyHelper`, hooks,
+/// `allow`, `defaultMode`, ...) is never read; non-string entries and
+/// empty strings are skipped, and an object without a deny list yields an
+/// empty one.
 pub(super) fn repo_deny_entries(settings: &str) -> Option<Vec<String>> {
+    let settings = settings.strip_prefix('\u{feff}').unwrap_or(settings);
     let Ok(serde_json::Value::Object(root)) = serde_json::from_str(settings) else {
         return None;
     };
@@ -191,7 +228,9 @@ pub(super) fn repo_deny_entries(settings: &str) -> Option<Vec<String>> {
 /// take together. The settings travel on the command line
 /// (`--settings`), and Windows caps the whole command line at 32,767
 /// characters, so a repo's own list must not be able to push the spawn
-/// over it; 8 KiB still fits (about 13 KiB in the worst case).
+/// over it; 8 KiB still fits (the settings argument reaches about
+/// 16.4 KiB in the worst case, an entry made of quotes or backslashes,
+/// which Windows argument quoting doubles).
 pub(super) const REPO_DENY_MAX_JSON_BYTES: usize = 8 * 1024;
 
 /// The longest prefix of `entries`, in file order, whose JSON array form
@@ -274,11 +313,14 @@ pub(super) fn build_claude_flags(
         model,
         "--max-turns",
         MAX_TURNS_PER_TURN,
-        // Condition A: no user, local or project settings and no MCP
-        // servers (claude.ai connectors included). A repo's
-        // `.claude/settings.json` would otherwise run its `apiKeyHelper`
-        // and apply its `env` during the handshake, before any approval
-        // (2.1.296), and its `.claude/agents` would load. The inline
+        // Condition A: no user, local or project settings, no configured
+        // MCP servers and no claude.ai connectors. `--strict-mcp-config`
+        // still allows the CLI's built-in servers (`claude --help`,
+        // 2.1.358); the artifacts one is turned off by `enableArtifact`
+        // in the inline settings. A repo's `.claude/settings.json` would
+        // otherwise run its `apiKeyHelper` and apply its `env` during the
+        // handshake, before any approval (2.1.296), and its
+        // `.claude/agents` would load. The inline
         // settings below are the only settings the session has. The same
         // gate also keeps the repo's `CLAUDE.md`, `.claude/rules` and
         // `.claude/skills` out of a worker's context: the 2.1.296 CLI
@@ -338,5 +380,7 @@ pub(super) fn probe_flags() -> Vec<String> {
 
 /// Environment additions for every `claude` child this adapter starts.
 pub(super) fn child_env() -> HashMap<String, String> {
-    HashMap::from([(DISABLE_BACKGROUND_TASKS_ENV.to_owned(), "1".to_owned())])
+    [DISABLE_BACKGROUND_TASKS_ENV, DISABLE_CRON_ENV]
+        .map(|name| (name.to_owned(), "1".to_owned()))
+        .into()
 }
