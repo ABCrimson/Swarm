@@ -408,7 +408,7 @@ mod tests {
         );
     }
 
-    /// S3: git reports the raw bytes of a non-UTF-8 name; status decodes
+    /// Git reports the raw bytes of a non-UTF-8 name; status decodes
     /// it lossily, so the index listing must decode the same way to
     /// match the candidate. The entry is staged through the index alone,
     /// so the test also runs on macOS, whose APFS cannot hold the name.

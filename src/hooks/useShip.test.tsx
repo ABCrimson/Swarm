@@ -142,7 +142,7 @@ function pushRejectedError(): ShipCommandError {
   });
 }
 
-/** Row 31's lead: a failure that is not a typed `ShipError`. */
+/** The lead for a failure that is not a typed `ShipError`. */
 const REQUEST_FAILED_LEAD =
   "The Ship Request Failed, And Ship Cannot Tell Whether Git Ran — Refresh Preflight To See What Landed, Then Ship Again.";
 
@@ -362,9 +362,9 @@ describe("useShip", () => {
     });
   });
 
-  // Row 31: anything that is not a typed ShipError (a task panic, a missing
+  // Anything that is not a typed ShipError (a task panic, a missing
   // backend) gets the client's own lead, with its text as the output.
-  it("turns an untyped preflight failure into row 31's lead with the error's text as output", async () => {
+  it("turns an untyped preflight failure into the request-failed lead with the error's text as output", async () => {
     mockGitShipPreflight.mockRejectedValue(new Error("task 7 panicked"));
 
     const { result } = renderHook(() => useShip(WORKER_ID));
@@ -380,7 +380,7 @@ describe("useShip", () => {
     });
   });
 
-  it("gives an untyped failure with no text row 31's lead and no output", async () => {
+  it("gives an untyped failure with no text the request-failed lead and no output", async () => {
     mockGitShipPreflight.mockResolvedValue(makePreflight());
     mockGitStageCommit.mockRejectedValue(new Error(" \n"));
 
@@ -1314,7 +1314,7 @@ describe("useShip: a lost reply over the daemon", () => {
     mockGitStageCommit.mockResolvedValue(makeCommitOutcome());
   });
 
-  it("S1: keeps a push whose reply was lost running, then settles from the replayed receipt", async () => {
+  it("keeps a push whose reply was lost running, then settles from the replayed receipt", async () => {
     const { RpcConnectionLostError } = await import("#lib/transport");
     mockGitPush.mockRejectedValue(new RpcConnectionLostError("git_push"));
     const { result } = await renderPreviewing();
@@ -1344,7 +1344,7 @@ describe("useShip: a lost reply over the daemon", () => {
     });
   });
 
-  it("S1: a receipt recorded before the reply was declared lost settles at once", async () => {
+  it("a receipt recorded before the reply was declared lost settles at once", async () => {
     const { RpcConnectionLostError } = await import("#lib/transport");
     const lost = Promise.withResolvers<never>();
     mockGitPush.mockReturnValue(lost.promise);
@@ -1378,7 +1378,7 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(mockGitShipPreflight.mock.calls.length).toBeGreaterThan(preflightCalls);
   });
 
-  it("S2: fails with the receipt's error when the replayed receipt says the push failed", async () => {
+  it("fails with the receipt's error when the replayed receipt says the push failed", async () => {
     const { RpcConnectionLostError } = await import("#lib/transport");
     mockGitPush.mockRejectedValue(new RpcConnectionLostError("git_push"));
     const { result } = await renderPreviewing();
@@ -1397,8 +1397,8 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(mockGitShipPreflight.mock.calls.length).toBeGreaterThan(preflightCalls);
   });
 
-  // Row 30: a receipt that says the ship failed but carries no error.
-  it("fails with row 30's lead when the replayed receipt says the push failed without an error", async () => {
+  // A receipt that says the ship failed but carries no error.
+  it("fails with the daemon's no-reason lead when the replayed receipt says the push failed without an error", async () => {
     const { RpcConnectionLostError } = await import("#lib/transport");
     mockGitPush.mockRejectedValue(new RpcConnectionLostError("git_push"));
     const { result } = await renderPreviewing();
@@ -1452,7 +1452,7 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(result.current.error).toStrictEqual({ ...oldError, output: null });
   });
 
-  it("S3: a lost commit reply with a commit ok row and no receipt returns to idle (the panel reloads the preview), and a second ship meanwhile does not re-commit", async () => {
+  it("a lost commit reply with a commit ok row and no receipt returns to idle (the panel reloads the preview), and a second ship meanwhile does not re-commit", async () => {
     const { RpcTimeoutError, rpcDeadlineMs } = await import("#lib/transport");
     mockGitStageCommit.mockRejectedValue(
       new RpcTimeoutError("git_stage_commit", rpcDeadlineMs("git_stage_commit")),
@@ -1492,7 +1492,7 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(mockGitPush).not.toHaveBeenCalled();
   });
 
-  it("S3: the receipt following the lost call's terminal row still settles the flow", async () => {
+  it("the receipt following the lost call's terminal row still settles the flow", async () => {
     const { RpcTimeoutError, rpcDeadlineMs } = await import("#lib/transport");
     mockGitPush.mockRejectedValue(new RpcTimeoutError("git_push", rpcDeadlineMs("git_push")));
     const { result } = await renderPreviewing();
@@ -1509,7 +1509,7 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(result.current.state).toBe("settled");
   });
 
-  it("S4: a lost reply with no events stays running until rpcDeadlineMs, then returns to idle, never failed", async () => {
+  it("a lost reply with no events stays running until rpcDeadlineMs, then returns to idle, never failed", async () => {
     const { RpcConnectionLostError, rpcDeadlineMs } = await import("#lib/transport");
     mockGitPush.mockRejectedValue(new RpcConnectionLostError("git_push"));
     const { result } = await renderPreviewing();
@@ -1555,7 +1555,7 @@ describe("useShip: a lost reply over the daemon", () => {
     expect(openUrl).toHaveBeenCalledExactlyOnceWith(COMPARE_URL);
   });
 
-  it("S5: a healthy 45-second push settles, so the hook imposes no 30 s limit of its own", async () => {
+  it("a healthy 45-second push settles, so the hook imposes no 30 s limit of its own", async () => {
     const push = Promise.withResolvers<ReturnType<typeof makePushOutcome>>();
     mockGitPush.mockReturnValue(push.promise);
     const { result } = await renderPreviewing();

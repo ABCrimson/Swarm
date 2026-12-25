@@ -540,7 +540,7 @@ fn test_staged_mode_commits_a_small_index_blob_whose_working_copy_grew() {
     assert_eq!(blob.stdout_trimmed(), "5");
 }
 
-/// S3: a staged 6 MB file with a non-UTF-8 name never reaches a commit
+/// A staged 6 MB file with a non-UTF-8 name never reaches a commit
 /// in staged-only mode: the ship is refused (it cannot be unstaged).
 /// Staged mode commits the index, so the entry is staged through the
 /// index alone; that lets the test run on macOS, whose APFS cannot hold
@@ -1652,7 +1652,7 @@ fn test_compare_url_with_record_returns_the_record_that_built_the_url() {
     );
 }
 
-/// S1: the pushed commit is the tip of the branch being pushed, not
+/// The pushed commit is the tip of the branch being pushed, not
 /// whatever `HEAD` is by then (an agent may switch branches between the
 /// branch read and the sha read).
 #[test]
