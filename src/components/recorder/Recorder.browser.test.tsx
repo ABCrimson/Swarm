@@ -5,11 +5,12 @@
 
 import "#test/browser-styles";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Recorder } from "#components/recorder/Recorder";
 import type { DomainEvent } from "#lib/event-bus";
-import type { LogSource } from "#lib/recorder/feed";
+import { watchAbsence } from "#lib/recorder/absence";
+import { type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
 import { recordedNight } from "#test/recorded-night";
 
 const night = recordedNight();
@@ -374,6 +375,23 @@ describe("some of the workers", () => {
   });
 });
 
+describe("a log whose starts are not loaded", () => {
+  it("takes the names from its props, and the money from nobody in particular", async () => {
+    const starts = new Set(["worker_spawned", "agent_session_started"]);
+    await mount(1160, 820, {
+      source: logOf(EVENTS.filter(({ type }) => !starts.has(type))),
+      names: new Map(Object.entries(night.workers).map(([name, id]) => [id, name])),
+    });
+    await expect
+      .element(page.getByRole("button", { name: /^CSV Importer Went Silent/ }))
+      .toBeVisible();
+    const lanes = () => host?.querySelector(".rec-gutter")?.textContent;
+    await expect.poll(lanes).toMatch(/Flaky Ledger Test/);
+    const spent = page.getByRole("heading", { name: /^Spent On Agents By / });
+    await expect.element(spent).toBeVisible();
+  });
+});
+
 describe("before there is a recording", () => {
   it("says that the log is empty, and that it could not be read", async () => {
     await mount(1160, 820, { source: logOf([]) });
@@ -383,5 +401,46 @@ describe("before there is a recording", () => {
     const read = () => Promise.reject(new Error("database is locked"));
     await mount(1160, 820, { source: { ...logOf(), read } });
     await expect.element(page.getByRole("alert")).toBeVisible();
+  });
+});
+
+// Last: an absence is the module's, and stays for whatever mounts after it.
+describe("a time away that began before what is loaded", () => {
+  it("says that the counts are of a part of it, until the rest is loaded", async () => {
+    const at = night.seqOf("codexAsked");
+    const ts = EVENTS.find(({ seq }) => seq === at)?.ts ?? 0;
+    const workerId = night.workers["Night Desk"];
+    const long: DomainEvent[] = [
+      ...EVENTS.filter(({ seq }) => seq <= at),
+      ...Array.from({ length: PAGE_EVENTS }, (_, i) => ({
+        seq: at + 1 + i,
+        ts,
+        type: "worker_state",
+        payload: { workerId, state: "running" },
+      })),
+      ...EVENTS.filter(({ seq }) => seq > at).map(({ seq, type, payload, ...event }) => ({
+        seq: seq + PAGE_EVENTS,
+        ts: event.ts,
+        type,
+        payload,
+      })),
+    ];
+    const [back, left] = [Date.now(), (EVENTS[0]?.ts ?? 0) + 30 * 60_000];
+    localStorage.setItem("swarm.recorder.absence", JSON.stringify({ seen: back, left, back }));
+    watchAbsence()();
+    onTestFinished(() => localStorage.removeItem("swarm.recorder.absence"));
+    await mount(1160, 820, { source: logOf(long) });
+    const brief = () => host?.querySelector(".rec-digest")?.textContent;
+    await expect.poll(brief).toMatch(/Of That Only What Came After .* Is Loaded: \d/);
+    const files = page.getByText(/^\d+ Files? Written Since Then$/);
+    await expect.element(files).toBeVisible();
+    const earlier = page.getByRole("button", { name: "Load Up To 5,000 Earlier Events" });
+    (earlier.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(brief).not.toMatch(/Is Loaded/);
+    expect(brief()).toMatch(/You Were Away/);
+    await expect.element(files).not.toBeInTheDocument();
+    // The button went with the last of the history.
+    await expect.element(grip()).toHaveFocus();
   });
 });

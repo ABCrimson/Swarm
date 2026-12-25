@@ -19,7 +19,7 @@ import { type Absence, lastAbsence, onAbsence } from "#lib/recorder/absence";
 import type { LiveWorkers } from "#lib/recorder/as-of";
 import { clock, DAY_MS, day } from "#lib/recorder/clock";
 import { Deck, type DeckInput } from "#lib/recorder/deck";
-import { narrow } from "#lib/recorder/digest";
+import { named, narrow, newestStretch } from "#lib/recorder/digest";
 import { appLog, type FeedState, type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
 import { stageOf } from "#lib/recorder/layout";
 import type { Moment, Recording } from "#lib/recorder/recording";
@@ -33,6 +33,8 @@ const STAGE_MIN = 280;
 interface RecorderProps {
   /** The workers to show; without it all of them. */
   readonly workers?: ReadonlySet<string>;
+  /** Names by worker id, for a worker whose spawn lies before what is loaded. */
+  readonly names?: ReadonlyMap<string, string>;
   /** Which workers exist now; null while that is not known. */
   readonly live: LiveWorkers;
   /** The log to read; without it the app's. */
@@ -50,6 +52,7 @@ interface RecorderProps {
  */
 export function Recorder({
   workers,
+  names,
   live,
   source = appLog,
   title = "Recorder",
@@ -58,7 +61,8 @@ export function Recorder({
 }: RecorderProps): React.ReactElement {
   const { state, retry, loadEarlier } = useRecorderFeed(source);
   const absence = useSyncExternalStore(onAbsence, lastAbsence);
-  const { recording: whole } = state;
+  const { recording: read } = state;
+  const whole = read === null || names === undefined ? read : named(read, names);
   const recording = whole === null || workers === undefined ? whole : narrow(whole, workers);
   const blank =
     recording === null ? state.status : recording.lanes.size === 0 ? ("empty" as const) : null;
@@ -119,7 +123,7 @@ function Recorded({
   onOpenWorker,
 }: RecordedProps): React.ReactElement {
   const now = usePresent(recording.now);
-  const left = absence === null || absence.left <= recording.from ? null : absence.left;
+  const left = absence?.left ?? null;
   const input: DeckInput = { recording, now, live, left };
   const [deck] = useState(() => new Deck(input, { from: opensAt(recording, left) }));
   const [listed, setListed] = useState<Listed | null>(null);
@@ -174,6 +178,7 @@ function Recorded({
         <Brief
           deck={deck}
           absence={absence}
+          partial={earlier !== null}
           room={slim ? 3 : wide ? 4 : 3}
           onOpenWorker={onOpenWorker}
           onList={(only) => setListed({ only, pages: 1 })}
@@ -210,6 +215,7 @@ function Recorded({
           <Desk
             deck={deck}
             source={source}
+            partial={earlier !== null}
             wide={wide}
             detailsRef={detailsRef}
             onOpenWorker={onOpenWorker}
@@ -221,6 +227,7 @@ function Recorded({
         <Dock
           deck={deck}
           source={source}
+          partial={earlier !== null}
           layout={layout}
           stageRef={windowRef}
           detailsRef={detailsRef}
@@ -235,12 +242,11 @@ function Recorded({
 }
 
 /** Where the strip opens: at the time the person left, else on the newest night. */
-function opensAt({ from, to, quiet }: Recording, left: number | null): number | null {
-  if (left !== null) return left < to ? left : null;
-  if (to - from <= DAY_MS) return null;
-  return quiet.findLast((gap) => gap.to - gap.from >= NIGHT_APART_MS && gap.to < to)?.to ?? null;
+function opensAt(recording: Recording, left: number | null): number | null {
+  const { from, to } = recording;
+  if (left !== null && left > from) return left < to ? left : null;
+  return to - from <= DAY_MS ? null : newestStretch(recording);
 }
-const NIGHT_APART_MS = 6 * 3_600_000;
 
 /** That the log goes further back, and the way there. How many events lie before is not known. */
 function History({
@@ -254,11 +260,12 @@ function History({
 }): React.ReactElement {
   const count = PAGE_EVENTS.toLocaleString("en-US");
   const { earlierError, loadingEarlier } = feed;
+  const { from } = recording.log;
   return (
     <>
       <span role={earlierError === null ? undefined : "alert"}>
         {earlierError === null
-          ? `History Before ${day(recording.from)}, ${clock(recording.from)} Is Not Loaded`
+          ? `History Before ${day(from)}, ${clock(from)} Is Not Loaded`
           : "Earlier Events Could Not Be Read"}
       </span>{" "}
       <button

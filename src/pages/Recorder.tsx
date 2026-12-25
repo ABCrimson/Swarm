@@ -13,9 +13,20 @@ export function Recorder(): React.ReactElement {
   const listed = useWorkerStore((state) => state.listed);
   // Compared shallowly: a chunk of terminal output replaces a worker, not an id.
   const ids = useWorkerStore(useShallow((state) => [...state.workers.keys()]));
+  const names = useWorkerStore(
+    useShallow((state) => Array.from(state.workers.values(), ({ name }) => name)),
+  );
   return (
     <Surface
       live={listed ? new Set(ids) : null}
+      names={
+        new Map(
+          ids.flatMap((id, i) => {
+            const name = names[i];
+            return name === undefined ? [] : [[id, name] as const];
+          }),
+        )
+      }
       onOpenWorker={(id) => {
         select(id);
         setDetailOpen(true);

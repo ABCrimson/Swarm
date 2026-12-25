@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
-import { digest, narrow, needs } from "#lib/recorder/digest";
+import { digest, named, narrow, needs } from "#lib/recorder/digest";
 import { foldLog, LogFold } from "#lib/recorder/recording";
 import { thread } from "#lib/recorder/thread";
 import { nightTime, recordedNight } from "#test/recorded-night";
@@ -214,5 +214,27 @@ describe("narrow", () => {
     fold.append([row(3, 7_200_000)]);
     const { quiet } = narrow(fold.snapshot(), new Set(["a"]));
     expect(quiet.map(({ fromSeq }) => fromSeq)).toEqual([2]);
+  });
+});
+
+describe("named", () => {
+  const later = foldLog(night.events.filter(({ seq }) => seq > night.seqOf("firstAfterCrash")));
+  const id = workers["Search Index"];
+  const nameless = foldLog([
+    { seq: 1, ts: 0, type: "worker_input", payload: { workerId: id, preview: "ls" } },
+  ]);
+
+  it("names a lane whose spawn is not loaded, and leaves a recorded name alone", () => {
+    expect(nameless.lanes.get(id)?.name).toBeNull();
+    expect(named(nameless, new Map([[id, "Search Index"]])).lanes.get(id)?.name).toBe(
+      "Search Index",
+    );
+    const recorded = named(recording, new Map([[id, "Another Name"]]));
+    expect(recorded).toBe(recording);
+  });
+
+  it("is the same recording when it changes nothing", () => {
+    expect(named(later, new Map())).toBe(later);
+    expect(named(nameless, new Map([["other", "Other"]]))).toBe(nameless);
   });
 });

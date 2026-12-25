@@ -7,14 +7,17 @@ import type { Deck } from "#lib/recorder/deck";
 import type { LogSource } from "#lib/recorder/feed";
 import { keyOf } from "#lib/recorder/marks";
 import { search } from "#lib/recorder/recording";
-import { dollars, providerName, since, spoken, tell, workerName } from "#lib/recorder/words";
+import { dollars, providerName, since, spoken, stamp, tell, workerName } from "#lib/recorder/words";
 
-const SHOWN = 5;
+const FILES = 5;
+/** The stylesheet shows as many of these as its desk has the height for. */
+const MOMENTS = 7;
 
 /** What the playhead is on: the money, the moment and the files. */
 export function Desk({
   deck,
   source,
+  partial,
   wide,
   detailsRef,
   onOpenWorker,
@@ -22,6 +25,8 @@ export function Desk({
 }: {
   readonly deck: Deck;
   readonly source: LogSource;
+  /** Whether the log goes further back than what is loaded. */
+  readonly partial: boolean;
   /** Whether there is a third column. */
   readonly wide: boolean;
   readonly detailsRef: React.RefObject<HTMLElement | null>;
@@ -35,7 +40,7 @@ export function Desk({
   const inside = turn !== null && turn.calls.length > 0;
   return (
     <div className="rec-desk">
-      <Totals deck={deck} />
+      <Totals deck={deck} partial={partial} />
       {picked === null ? (
         <JustBefore deck={deck} />
       ) : (
@@ -55,7 +60,14 @@ export function Desk({
   );
 }
 
-export function Totals({ deck }: { readonly deck: Deck }): React.ReactElement {
+export function Totals({
+  deck,
+  partial,
+}: {
+  readonly deck: Deck;
+  /** Whether the log goes further back than what is loaded: the sums then say from when they are. */
+  readonly partial: boolean;
+}): React.ReactElement {
   const swarm = useSwarmAt(deck, "desk");
   const recording = useDeck(deck, (state) => state.recording);
   const started = [...recording.lanes.values()].filter(
@@ -68,13 +80,17 @@ export function Totals({ deck }: { readonly deck: Deck }): React.ReactElement {
         .flatMap(({ provider }) => (provider === null ? [] : [providerName(provider)])),
     ),
   ];
-  const [priced, unpriced] = [names(true), names(false)];
+  const [known, unpriced] = [names(true), names(false)];
+  // Money whose session start is not loaded has no provider to name.
+  const priced = known.length === 0 && swarm.dollars > 0 ? ["Agents"] : known;
+  const { from } = recording.log;
+  const span = partial ? `From ${stamp(from, recording.to - from)} To` : "By";
   return (
     <section className="rec-totals" aria-label="Totals At The Playhead">
       {priced.length > 0 && (
         <>
           <h2>
-            Spent On {priced.join(" And ")} By {clock(swarm.at)}
+            Spent On {priced.join(" And ")} {span} {clock(swarm.at)}
           </h2>
           <strong>{dollars(swarm.dollars)}</strong>
         </>
@@ -84,7 +100,9 @@ export function Totals({ deck }: { readonly deck: Deck }): React.ReactElement {
           {unpriced.join(" And ")} {unpriced.length === 1 ? "Reports" : "Report"} No Price
         </p>
       )}
-      <p>{pluralize("File", swarm.files)} Written</p>
+      <p>
+        {pluralize("File", swarm.files)} Written{partial && " Since Then"}
+      </p>
     </section>
   );
 }
@@ -94,7 +112,7 @@ function JustBefore({ deck }: { readonly deck: Deck }): React.ReactElement {
   const at = useDeck(deck, (state) => state.desk.at);
   const { moments } = recording;
   const upTo = search(moments.length, (i) => (moments[i]?.at ?? at) <= at);
-  const near = moments.slice(Math.max(0, upTo - SHOWN), upTo).reverse();
+  const near = moments.slice(Math.max(0, upTo - MOMENTS), upTo).reverse();
   return (
     <section className="rec-moment" aria-labelledby="rec-before">
       <h2 id="rec-before">Just Before The Playhead</h2>
@@ -132,7 +150,7 @@ function Files({ deck }: { readonly deck: Deck }): React.ReactElement {
   const upTo = search(files.length, (i) => (files[i]?.at ?? at) <= at);
   // The newest writing of each path, newest first.
   const last = new Map<string, number>();
-  for (let i = upTo - 1; i >= 0 && last.size < SHOWN; i--) {
+  for (let i = upTo - 1; i >= 0 && last.size < FILES; i--) {
     const file = files[i];
     if (file !== undefined && !last.has(file.path)) last.set(file.path, file.at);
   }

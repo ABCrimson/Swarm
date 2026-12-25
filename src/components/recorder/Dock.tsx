@@ -18,6 +18,7 @@ import { stamp } from "#lib/recorder/words";
 export function Dock({
   deck,
   source,
+  partial,
   layout,
   stageRef,
   detailsRef,
@@ -26,6 +27,8 @@ export function Dock({
 }: {
   readonly deck: Deck;
   readonly source: LogSource;
+  /** Whether the log goes further back than what is loaded. */
+  readonly partial: boolean;
   readonly layout: Stage;
   readonly stageRef: React.RefObject<HTMLElement | null>;
   readonly detailsRef: React.RefObject<HTMLElement | null>;
@@ -93,7 +96,7 @@ export function Dock({
             <>
               <JumpToNow deck={deck} />
               <LaneList deck={deck} />
-              <Totals deck={deck} />
+              <Totals deck={deck} partial={partial} />
             </>
           )
         )}

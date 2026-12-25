@@ -175,9 +175,25 @@ export function needs(
 }
 
 /**
+ * The recording with names from elsewhere for the lanes whose spawn is not
+ * loaded; the same object when that changes nothing. A recorded name stands.
+ */
+export function named(recording: Recording, names: ReadonlyMap<string, string>): Recording {
+  const nameless = recording.lanes
+    .values()
+    .filter(({ id, name }) => name === null && names.has(id))
+    .toArray();
+  if (nameless.length === 0) return recording;
+  const lanes = new Map(recording.lanes);
+  for (const lane of nameless) lanes.set(lane.id, { ...lane, name: names.get(lane.id) ?? null });
+  return { ...recording, lanes };
+}
+
+/**
  * The same recording for some of its workers: their lanes, marks, files and
- * money, from their first event to their last, and the quiet between them. The log and its causes stay
- * whole, so a thread still reaches a worker that is not shown.
+ * money, from their first event to their last, and the quiet between them. The
+ * log and its causes stay whole, so a thread still reaches a worker that is not
+ * shown.
  */
 export function narrow(recording: Recording, workers: ReadonlySet<string>): Recording {
   const quiet: Stretch[] = [];

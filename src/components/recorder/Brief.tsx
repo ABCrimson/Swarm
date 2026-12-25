@@ -6,9 +6,9 @@ import type { Absence } from "#lib/recorder/absence";
 import type { LiveWorkers } from "#lib/recorder/as-of";
 import { clock, DAY_MS, day, elapsed } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
-import { digest, type Need } from "#lib/recorder/digest";
+import { digest, type Need, newestStretch } from "#lib/recorder/digest";
 import { keyOf, markOf } from "#lib/recorder/marks";
-import type { Moment, Recording } from "#lib/recorder/recording";
+import type { Moment } from "#lib/recorder/recording";
 import { askLine, dollars, needLine, providerName, workerName } from "#lib/recorder/words";
 
 /**
@@ -19,12 +19,15 @@ import { askLine, dollars, needLine, providerName, workerName } from "#lib/recor
 export function Brief({
   deck,
   absence,
+  partial,
   room,
   onOpenWorker,
   onList,
 }: {
   readonly deck: Deck;
   readonly absence: Absence | null;
+  /** Whether the log goes further back than what is loaded. */
+  readonly partial: boolean;
   /** How many needs get a line of their own. */
   readonly room: number;
   readonly onOpenWorker: (id: string) => void;
@@ -33,6 +36,7 @@ export function Brief({
 }): React.ReactElement {
   const needs = useDeck(deck, (state) => state.needs);
   const others = needs.others.length > room ? needs.others.slice(0, room - 1) : needs.others;
+  const rest = needs.others.slice(others.length);
   return (
     <section className="rec-brief" aria-label="What Needs You">
       <Headline deck={deck} onOpenWorker={onOpenWorker} />
@@ -43,19 +47,19 @@ export function Brief({
               <NeedButton deck={deck} need={need} />
             </li>
           ))}
-          {others.length < needs.others.length && (
+          {rest.length > 0 && (
             <li>
               <button
                 type="button"
                 onClick={() => onList(needs.others.map(({ moment }) => moment))}
               >
-                And {needs.others.length - others.length} More
+                And {rest.length} {rest.every(({ older }) => older) ? "Older Ones" : "More"}
               </button>
             </li>
           )}
         </ul>
       )}
-      <Digest deck={deck} absence={absence} />
+      <Digest deck={deck} absence={absence} partial={partial} />
     </section>
   );
 }
@@ -134,19 +138,14 @@ function sinceWords(from: number, to: number): string {
     : `Since ${day(from)}, ${clock(from)}`;
 }
 
-/** Quiet this long before it makes the newest activity a stretch of its own. */
-const REST_MS = 6 * 3_600_000;
-
-function newestStretch({ quiet, from, to }: Recording): number {
-  return quiet.findLast((gap) => gap.to - gap.from >= REST_MS && gap.to < to)?.to ?? from;
-}
-
 function Digest({
   deck,
   absence,
+  partial,
 }: {
   readonly deck: Deck;
   readonly absence: Absence | null;
+  readonly partial: boolean;
 }): React.ReactElement {
   const recording = useDeck(deck, (state) => state.recording);
   if (absence !== null && absence.left >= recording.to) {
@@ -159,7 +158,7 @@ function Digest({
   const away = absence;
   const from = away?.left ?? newestStretch(recording);
   const sum = digest(recording, from, away?.back);
-  const priced = new Set(
+  const known = new Set(
     recording.lanes
       .values()
       .filter(({ priced: known, turns }) => known === true && turns.length > 0)
@@ -167,6 +166,11 @@ function Digest({
       .filter((provider) => provider !== null)
       .map(providerName),
   );
+  // Money whose session start is not loaded has no provider to name.
+  const priced = known.size === 0 && sum.dollars > 0 ? new Set(["Agents"]) : known;
+  // The counts are of what is loaded, which can be the smaller part of the time away.
+  const loaded = recording.log.from;
+  const cut = partial && away !== null && away.left < loaded;
   const count = (key: string, list: readonly Moment[], words: string) => (
     <Count deck={deck} name={key} list={list} words={words} />
   );
@@ -177,6 +181,7 @@ function Digest({
       {away === null
         ? `${sinceWords(from, recording.to)}. `
         : `You Were Away ${elapsed(away.back - away.left)}. `}
+      {cut && `Of That Only What Came After ${day(loaded)}, ${clock(loaded)} Is Loaded: `}
       {sum.finished.length + sum.unfinished.length === 0 && "No Turn Ended. "}
       {sum.finished.length > 0 && (
         <>
