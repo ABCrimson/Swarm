@@ -641,13 +641,45 @@ describe("WorkerGraph — interactions", () => {
 
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Workflow Imported", {
-        description: "Placed 1 Of 2 Nodes, Added 1 Annotations",
+        description: "Placed 1 Of 2 Nodes, Added 1 Annotation",
       }),
     );
     expect(screen.queryByText("w-gone")).not.toBeInTheDocument();
     // The imported annotation renders as the manual kind, in its own legend group.
     expect(screen.getByText("Annotation")).toBeInTheDocument();
     expect(screen.getByText("Manual")).toBeInTheDocument();
+  });
+
+  it("counts only the annotations an import really added: a repeated id once, a second import none", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("isTauri", true);
+    vi.mocked(open).mockResolvedValue("/tmp/wf.json");
+    vi.mocked(readTextFile).mockResolvedValue(
+      JSON.stringify({
+        id: "wf",
+        name: "Saved",
+        nodes: [],
+        edges: [
+          { id: "m-1", source: "w-a", target: "w-b" },
+          { id: "m-1", source: "w-a", target: "w-b" },
+        ],
+      }),
+    );
+    await renderWith(
+      createWorker({ id: "w-a", name: "Alpha" }),
+      createWorker({ id: "w-b", name: "Beta" }),
+    );
+    const importButton = screen.getByRole("button", { name: "Import Workflow" });
+
+    await user.click(importButton);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    await user.click(importButton);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+
+    expect(vi.mocked(toast.success).mock.calls.map(([, options]) => options?.description)).toEqual([
+      "Placed 0 Of 0 Nodes, Added 1 Annotation",
+      "Placed 0 Of 0 Nodes, Added 0 Annotations",
+    ]);
   });
 });
 

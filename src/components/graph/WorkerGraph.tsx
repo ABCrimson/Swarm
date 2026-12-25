@@ -438,16 +438,20 @@ function WorkerGraphInner({
         next.set(node.id, { ...next.get(node.id), position: node.position });
       return next;
     });
-    setManualEdges((current) => {
-      const known = new Set(current.map((edge) => edge.id));
-      return [
-        ...current,
-        ...annotations
-          .filter((edge) => !known.has(edge.id))
-          .map((edge) => manualEdge(edge.id, edge.source, edge.target)),
-      ];
+    // An id already on the canvas, or repeated within the file, is added once.
+    const known = new Set(manualEdges.map((edge) => edge.id));
+    const added = annotations.filter((edge) => {
+      if (known.has(edge.id)) return false;
+      known.add(edge.id);
+      return true;
     });
-    return `Placed ${placed.length} Of ${workflow.nodes.length} Nodes, Added ${annotations.length} Annotations`;
+    setManualEdges((current) => [
+      ...current,
+      ...added.map((edge) => manualEdge(edge.id, edge.source, edge.target)),
+    ]);
+    return `Placed ${placed.length} Of ${workflow.nodes.length} Nodes, Added ${added.length} ${
+      added.length === 1 ? "Annotation" : "Annotations"
+    }`;
   };
 
   if (workerIds.length === 0) {
