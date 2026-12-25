@@ -337,6 +337,11 @@ class LogView implements Iterable<DomainEvent> {
     this.length = rows.length;
   }
 
+  /** The time of the first loaded event; 0 when nothing is loaded. */
+  get from(): number {
+    return this.#times[0] ?? 0;
+  }
+
   /** The event with exactly this seq. */
   find(seq: number): DomainEvent | undefined {
     const row = this.#rows[this.#upTo(seq) - 1];
@@ -441,13 +446,13 @@ class LaneDraft {
   priced: boolean | null = null;
   root: string | null = null;
   chats = false;
+  /** Whether an agent session runs: it is a process of its own, which its worker's shell can go before. */
+  agent = false;
   kept = false;
   /** The provider thread its token total belongs to. */
   thread: string | null = null;
   dollars = 0;
   /** Tokens of its threads before {@link thread}. */
-  /** Whether an agent session runs: it is a process of its own, which its worker's shell can go before. */
-  agent = false;
   settledTokens = 0;
   threadTokens = 0;
   readonly turns: TurnDraft[] = [];
@@ -499,12 +504,12 @@ class LaneDraft {
 /** Done to a worker, not by it: no sign that its agent is alive. */
 const DONE_TO_IT = new Set([
   "worker_input",
+  "worker_state",
   "worker_killed",
   "session_worker_added",
   "session_worker_removed",
   "worktree_created",
   "worktree_removed",
-  "worker_state",
   "ship_progress",
   "ship_settled",
   "commit_created",
@@ -700,12 +705,12 @@ class Folding {
 
   /** The CLI turn an event belongs to, which its first event opens. */
   #turn(lane: LaneDraft, id: string, seq: number, at: number): TurnDraft {
+    lane.agent = true;
     let turn = this.#turns.get(id);
     if (turn === undefined) {
       turn = new TurnDraft(lane, id, "open", seq, at);
       this.#turns.set(id, turn);
       this.#open.add(turn);
-    lane.agent = true;
       lane.turns.push(turn);
     }
     turn.touch(seq, at);
@@ -791,12 +796,12 @@ class Folding {
       case "commit_created":
         return this.#ship(lane, event, at);
       case "agent_session_started": {
+        lane.agent = true;
         lane.provider = text(p.provider);
         lane.model = text(p.model);
         lane.root ??= text(p.cwd);
         const { nativeCost } = fields(p.capabilities);
         lane.priced = typeof nativeCost === "boolean" ? nativeCost : null;
-        lane.agent = true;
         const thread = text(p.sessionKey);
         if (thread !== lane.thread) {
           lane.settledTokens += lane.threadTokens;
@@ -806,12 +811,12 @@ class Folding {
         return true;
       }
       case "agent_session_exited":
+        lane.agent = false;
         this.#close(lane, seq, at);
         return true;
       case "agent_turn_started": {
         const turn = new TurnDraft(lane, chatTurnId(seq), "unrecorded", seq, at);
         this.#turns.set(turn.data.id, turn);
-        lane.agent = false;
         lane.turns.push(turn);
         lane.chats = true;
         lane.model ??= text(p.model);

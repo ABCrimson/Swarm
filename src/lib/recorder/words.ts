@@ -128,7 +128,7 @@ export function tell(recording: Recording, moment: Moment): Line {
     case "cut":
       return line("Turn Cut Off With Its Process");
     case "silent":
-      return line("Went Silent In The Middle Of A Turn");
+      return line("Went Silent Mid-Turn");
     case "asked": {
       const request = recording.requests.get(moment.seq);
       if (request === undefined) return line("Asked You");
