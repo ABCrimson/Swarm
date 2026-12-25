@@ -1,8 +1,8 @@
 //! Regression tests for the service install scripts in `service/`.
 //!
 //! On Linux, `install.sh` and `uninstall.sh` run for real against a
-//! temporary `$HOME`, with `systemctl` (and, for the macOS branch, `uname`
-//! and `launchctl`) replaced by shims on `PATH` that log their arguments.
+//! temporary `$HOME`, with `systemctl` (and, for the macOS branch, `uname`,
+//! `id` and `launchctl`) replaced by shims on `PATH` that log their arguments.
 //! The PowerShell scripts cannot run here, so their load-bearing lines are
 //! checked statically.
 
@@ -176,7 +176,8 @@ mod executed {
 
     impl Sandbox {
         /// `os` is what the `uname -s` shim prints, or `None` for the real
-        /// `uname`.
+        /// `uname`. With one, `id` prints the uid 501: uninstall.sh refuses
+        /// to run as root on macOS, and CI runs these tests as root.
         fn new(os: Option<&str>) -> Self {
             let root = tempfile::tempdir().unwrap();
             let shims = root.path().join(AWKWARD).join("shims");
@@ -195,6 +196,7 @@ mod executed {
                     "uname",
                     &format!("case \"$1\" in -m) echo arm64 ;; *) echo {os} ;; esac"),
                 );
+                shim(&shims, "id", "echo 501");
             }
             let source = root.path().join("swarmd-build");
             let dest = root.path().join(AWKWARD).join("bin").join("swarmd");
@@ -421,17 +423,58 @@ mod executed {
         assert_eq!(mode(&log_dir), 0o700);
         assert_eq!(std::fs::read_to_string(&sandbox.dest).unwrap(), "v1");
 
-        let uid = String::from_utf8(Command::new("id").arg("-u").output().unwrap().stdout).unwrap();
-        let domain = format!("gui/{}", uid.trim());
         assert_eq!(
             sandbox.calls(),
             [
-                format!("launchctl bootout {domain}/dev.crimson.swarmd"),
-                format!("launchctl bootstrap {domain} {}", plist_path.display()),
+                "launchctl bootout gui/501/dev.crimson.swarmd".to_owned(),
+                format!("launchctl bootstrap gui/501 {}", plist_path.display()),
             ]
         );
 
         sandbox.run("uninstall.sh", &[]);
         assert!(!plist_path.exists());
+    }
+
+    /// On macOS uninstall.sh removes nothing while launchd still has the
+    /// agent loaded after a failed bootout, or when it runs as root, whose
+    /// domain is not the user's. A bootout that fails because the agent is
+    /// not loaded is the benign case: the removal proceeds.
+    #[test]
+    fn test_uninstall_stops_when_launchctl_cannot_stop_the_agent() {
+        let sandbox = Sandbox::new(Some("Darwin"));
+        std::fs::write(&sandbox.source, "v1").unwrap();
+        sandbox.run("install.sh", &[]);
+        let plist = sandbox
+            .home()
+            .join("Library/LaunchAgents/dev.crimson.swarmd.plist");
+        shim(&sandbox.shims, "sleep", "exit 0");
+        let refuses = || {
+            let output = sandbox
+                .command("uninstall.sh", &["--purge-binary"])
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{stderr}");
+            assert!(stderr.contains("nothing was removed"), "{stderr}");
+            assert!(plist.exists());
+            assert!(sandbox.dest.exists());
+        };
+
+        shim(
+            &sandbox.shims,
+            "launchctl",
+            "case \"$1\" in bootout) exit 5 ;; *) exit 0 ;; esac",
+        );
+        refuses();
+
+        shim(&sandbox.shims, "id", "echo 0");
+        shim(&sandbox.shims, "launchctl", "exit 0");
+        refuses();
+
+        shim(&sandbox.shims, "id", "echo 501");
+        shim(&sandbox.shims, "launchctl", "exit 113");
+        sandbox.run("uninstall.sh", &["--purge-binary"]);
+        assert!(!plist.exists());
+        assert!(!sandbox.dest.exists());
     }
 }

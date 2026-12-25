@@ -40,7 +40,27 @@ uninstall_linux() {
 }
 
 uninstall_macos() {
-    launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+    # As root the domain below is root's, not that of the user whose agent
+    # is running.
+    if [ "$(id -u)" -eq 0 ]; then
+        printf 'uninstall.sh: nothing was removed; run it again from your own login session, without sudo\n' >&2
+        exit 1
+    fi
+    service="gui/$(id -u)/$LABEL"
+    # A failed bootout is fine once the agent is not loaded. One that is
+    # still loaded may be stopping, so give it a minute.
+    if ! err=$(launchctl bootout "$service" 2>&1); then
+        tries=0
+        while launchctl print "$service" >/dev/null 2>&1; do
+            tries=$((tries + 1))
+            if [ "$tries" -ge 60 ]; then
+                printf 'uninstall.sh: could not stop swarmd: %s\n' "$err" >&2
+                printf 'uninstall.sh: nothing was removed; run it again from your own login session\n' >&2
+                exit 1
+            fi
+            sleep 1
+        done
+    fi
     rm -f -- "$HOME/Library/LaunchAgents/$LABEL.plist"
     echo "Removed the launchd LaunchAgent. Its logs remain in ~/Library/Logs/swarmd."
 }
