@@ -88,7 +88,8 @@ fn data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, StartupErr
 /// its backlog waits in memory. Nothing may be dropped there, because
 /// ephemeral events (terminal output, metrics) are never persisted and
 /// cannot be replayed. With the `tracing` cargo feature each emit waits
-/// until the main thread has run its script. The same callback hands each event to [`Attention`] for the attention badge.
+/// until the main thread has run its script. The same callback hands each
+/// event to [`Attention`] for the attention badge.
 ///
 /// # Errors
 ///

@@ -21,13 +21,13 @@
 //! included: it can still have a webview chat turn in flight. The dialog
 //! counts the workers whose shell has not exited, idle terminal shells
 //! included, so it says how many will be stopped, never that agents are
-//! running; it names exited workers only when no other is left. "Quit" closes the main window, whose
-//! requests now pass the guard, so the window is gone before the exit
-//! teardown (`crate::lifecycle`) blocks the main thread; with no window it
-//! falls back to `AppHandle::exit(0)`. An exit that carries a code (that
-//! fallback, the startup failure's exit 1, a restart) passes the guard.
-//! "Keep Running" changes nothing. Wired from the `App::run` callback and
-//! the builder's menu hooks in [`crate::run`].
+//! running; it names exited workers only when no other is left. "Quit"
+//! closes the main window, whose requests now pass the guard, so the
+//! window is gone before the exit teardown (`crate::lifecycle`) blocks the
+//! main thread; with no window it falls back to `AppHandle::exit(0)`. An
+//! exit that carries a code (that fallback, the startup failure's exit 1,
+//! a restart) passes the guard. "Keep Running" changes nothing. Wired from
+//! the `App::run` callback and the builder's menu hooks in [`crate::run`].
 //!
 //! An exit that closed no window (a coded one, or `terminate:`) reaches
 //! `RunEvent::Exit` with the window still on screen, so it is hidden there,

@@ -554,15 +554,16 @@ with a `StoreError` object.
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
   (`RunEvent::ExitRequested` with no code) and, on macOS, Cmd+Q / the app menu's Quit are held and a native
   dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"). Every registered worker holds the
-  quit; the message counts those whose shell has not exited (idle shells included, so it never says agents
-  are running) and names exited workers only when no other is left. "Quit" closes `main`, so no window freezes on screen while
-  the cleanup hook blocks the main thread; `exit(0)` is the fallback with no window. "Keep Running"
-  changes nothing. Exits that carry a code (`exit`, `restart`, the startup failure) pass. A window still open
-  at `RunEvent::Exit` is hidden before the hook (best effort on Linux, where hiding goes through the event loop). On macOS the menu
-  is Tauri's default with the predefined Quit swapped for a plain `swarm-quit` item (same label,
-  CmdOrCtrl+Q); if the default has no Quit, the app logs a warning once at startup. The Dock's Quit, logout and
-  shutdown send `terminate:` straight to `NSApp` (tao implements no `applicationShouldTerminate:`), so
-  they are not asked, but they still end in `cleanup_before_exit`. Windows and Linux have no app menu.
+  quit; the message counts those whose shell has not exited (idle shells included, so it never says agents are
+  running) and names exited workers only when no other is left. "Quit" closes `main`, so no window freezes on
+  screen while the cleanup hook blocks the main thread; `exit(0)` is the fallback with no window. "Keep
+  Running" changes nothing. Exits that carry a code (`exit`, `restart`, the startup failure) pass. A window
+  still open at `RunEvent::Exit` is hidden before the hook (best effort on Linux, where hiding goes through
+  the event loop). On macOS the menu is Tauri's default with the predefined Quit swapped for a plain
+  `swarm-quit` item (same label, CmdOrCtrl+Q); if the default has no Quit, the app logs a warning once at
+  startup. The Dock's Quit, logout and shutdown send `terminate:` straight to `NSApp` (tao implements no
+  `applicationShouldTerminate:`), so they are not asked, but they still end in `cleanup_before_exit`. Windows
+  and Linux have no app menu.
 - `attention.rs`: the open permission questions, keyed by worker and request id. One opens on an
   `agent_permission_request` with no suggested decision (from the `startup.rs` event callback), closes
   when `agent_permission_respond` for it succeeds (from the forwarder), and every question of a worker
