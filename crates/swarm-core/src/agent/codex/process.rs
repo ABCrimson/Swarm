@@ -23,7 +23,7 @@ use super::{CLIENT_NAME, CLIENT_TITLE};
 
 use crate::agent::adapter::AgentSpawnSpec;
 use crate::agent::child_leases::ChildLease;
-use crate::agent::{is_executable_file, stderr_snippet};
+use crate::agent::is_executable_file;
 use crate::error::AppError;
 use crate::worker::proc::{ExitSequence, PipedHandle, spawn_piped, stop_tree, write_to_piped};
 
@@ -422,7 +422,10 @@ fn probe_blocking(
 /// The first non-empty output line (stdout, else stderr), with recognized
 /// credentials redacted: it becomes `ProbeReport::version` or `detail`,
 /// which every `agent_probe` caller receives, remote `swarmd` clients
-/// included.
+/// included. A `WARNING:` line is skipped: the Codex CLI writes its startup
+/// warnings to stderr ahead of `login status`'s own line, which is on stderr
+/// too. An API-key login adds a notice line after its status, so the status is
+/// the first other line, not the last.
 pub(super) fn first_line(output: &std::process::Output) -> Option<String> {
     [&output.stdout, &output.stderr]
         .into_iter()
@@ -430,9 +433,21 @@ pub(super) fn first_line(output: &std::process::Output) -> Option<String> {
             String::from_utf8_lossy(bytes)
                 .lines()
                 .map(str::trim)
-                .find(|line| !line.is_empty())
+                .find(|line| !line.is_empty() && !line.starts_with("WARNING:"))
                 .map(crate::redact::redact)
         })
+}
+
+/// The spawn error for a handshake request `what` that failed. A session that
+/// closed first says why: the child can exit before its stderr is read.
+async fn handshake_failure(shared: &Shared, failure: RequestFailure, what: &str) -> AppError {
+    match failure {
+        RequestFailure::Closed => AppError::Ai(format!(
+            "codex exited before answering {what} ({})",
+            shared.close_detail().await
+        )),
+        other => other.into_app_error(what),
+    }
 }
 
 /// The handshake: `initialize`, `initialized`, then `thread/start` — or
@@ -444,15 +459,7 @@ pub(super) async fn open_thread(
     tier: CodexTrustTier,
     model: Option<&str>,
 ) -> Result<ThreadOpened, AppError> {
-    let closed = |failure: RequestFailure, what: &str| match failure {
-        RequestFailure::Closed => AppError::Ai(format!(
-            "codex exited before answering {what} ({})",
-            stderr_snippet(shared.stderr_tail.bytes())
-        )),
-        other => other.into_app_error(what),
-    };
-
-    let initialized = shared
+    let initialized = match shared
         .request(
             method::INITIALIZE,
             InitializeParams {
@@ -469,7 +476,10 @@ pub(super) async fn open_thread(
             },
         )
         .await
-        .map_err(|failure| closed(failure, method::INITIALIZE))?;
+    {
+        Ok(initialized) => initialized,
+        Err(failure) => return Err(handshake_failure(shared, failure, method::INITIALIZE).await),
+    };
     match serde_json::from_value::<InitializeResponse>(initialized) {
         Ok(response) => tracing::info!(
             worker_id = %shared.worker_id,
@@ -488,7 +498,7 @@ pub(super) async fn open_thread(
 
     let (approval_policy, sandbox) = tier.policy();
     let opened = match spec.resume.as_deref() {
-        Some(thread_id) => shared
+        Some(thread_id) => match shared
             .request(
                 method::THREAD_RESUME,
                 ThreadResumeParams {
@@ -502,8 +512,13 @@ pub(super) async fn open_thread(
                 },
             )
             .await
-            .map_err(|failure| closed(failure, method::THREAD_RESUME))?,
-        None => shared
+        {
+            Ok(opened) => opened,
+            Err(failure) => {
+                return Err(handshake_failure(shared, failure, method::THREAD_RESUME).await);
+            }
+        },
+        None => match shared
             .request(
                 method::THREAD_START,
                 ThreadStartParams {
@@ -515,7 +530,12 @@ pub(super) async fn open_thread(
                 },
             )
             .await
-            .map_err(|failure| closed(failure, method::THREAD_START))?,
+        {
+            Ok(opened) => opened,
+            Err(failure) => {
+                return Err(handshake_failure(shared, failure, method::THREAD_START).await);
+            }
+        },
     };
     let opened: ThreadOpened = serde_json::from_value(opened).map_err(|e| {
         AppError::Ai(format!(

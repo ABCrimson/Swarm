@@ -14,6 +14,8 @@
  *   permissive one: `dangerFullAccess`, and `auto_review` approvals), exactly
  *   as the live server answered a request that used the wrong
  *   `sandboxPolicy` key.
+ * - `login status` writes nothing to stdout: a startup warning, then the
+ *   status, go to stderr.
  * - Stdin EOF ends the process (exit 0), unless IGNORE_STDIN_EOF or ON_STDIN_EOF was given.
  *
  * Every message the client writes is appended to the `--record` file as
@@ -26,7 +28,9 @@
  *
  * Usage:
  *   node fake_codex_app_server.mjs --version
- *   node fake_codex_app_server.mjs [--logged-out] login status
+ *   node fake_codex_app_server.mjs [--logged-out | --keyring] login status
+ *        [-c cli_auth_credentials_store=file]
+ *        (--keyring: signed in, unless -c limits the check to the file store)
  *   node fake_codex_app_server.mjs --script <file> [--record <file>] app-server
  *
  * Script format — one entry per line; blank lines and `#` comments are
@@ -57,6 +61,7 @@
  *   IGNORE_STDIN_EOF              keep running after stdin closes (a hung server)
  *   ON_STDIN_EOF <line>           keep running after stdin closes and write
  *                                 <line> then (repeatable: lines queue up)
+ *   STDERR <text>                 write <text> and a newline to stderr
  *   HANG                          never continue
  *   EXIT <code>                   exit now
  *
@@ -95,6 +100,8 @@ const { values: options, positionals } = parseArgs({
   options: {
     version: { type: "boolean", default: false },
     "logged-out": { type: "boolean", default: false },
+    keyring: { type: "boolean", default: false },
+    config: { type: "string", short: "c", multiple: true, default: [] },
     script: { type: "string" },
     record: { type: "string" },
   },
@@ -105,8 +112,12 @@ if (options.version) {
   process.exit(0);
 }
 if (positionals[0] === "login" && positionals[1] === "status") {
-  console.log(options["logged-out"] ? "Not logged in" : "Logged in using ChatGPT");
-  process.exit(options["logged-out"] ? 1 : 0);
+  console.error("WARNING: proceeding, even though we could not create PATH aliases: test");
+  const loggedOut =
+    options["logged-out"] ||
+    (options.keyring && options.config.includes("cli_auth_credentials_store=file"));
+  console.error(loggedOut ? "Not logged in" : "Logged in using ChatGPT");
+  process.exit(loggedOut ? 1 : 0);
 }
 if (positionals[0] !== "app-server" || options.script === undefined) {
   console.error("usage: fake_codex_app_server.mjs --script <file> [--record <file>] app-server");
@@ -337,6 +348,9 @@ const directives = {
   },
   IGNORE_STDIN_EOF() {
     state.exitOnEof = false;
+  },
+  STDERR(text) {
+    writeSync(2, `${text}\n`);
   },
   async HANG() {
     await hang();

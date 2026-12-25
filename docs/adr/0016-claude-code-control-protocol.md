@@ -34,8 +34,8 @@ Rewrite the adapter for the control protocol of 2.1.28x (oldest supported CLI: `
 - **Handshake.** Every session opens with the `initialize` control request and waits (30 s) for its
   `control_response`, which costs no API call and reports models, account and active permission mode.
   It fails closed on an unexpected permission mode. `probe` runs the same handshake plus
-  `get_binary_version` in a throwaway process (15 s bound) and reports a signed-out or outdated CLI as
-  unavailable; the account email is never kept.
+  `get_binary_version` in a throwaway process (15 s bound) and reports a signed-out or outdated CLI, or
+  one without a readable version, as unavailable; the account email is never kept.
 - **Interactive permissions.** `--permission-prompt-tool stdio` makes the CLI send a `can_use_tool`
   control request and block. The session surfaces it as a pending `agent_permission_request` (no
   suggested decision) and answers from `respond_permission`; an ask nobody answers is denied after
@@ -49,7 +49,8 @@ Rewrite the adapter for the control protocol of 2.1.28x (oldest supported CLI: `
 - **Turn ownership.** Each prompt is written with the SWARM turn id as its `uuid`, which the CLI
   echoes (`command_lifecycle`, `user_message_uuid`). Frames of turns SWARM did not start (a
   background-task notice, a scheduled wake-up, a resumed session's leftovers) are dropped, and
-  background tasks are switched off for the child. Subagent frames carry `parent_tool_use_id` and are
+  background tasks, scheduled prompts and the tools that start later turns are switched off for the
+  child ([ADR-0038](0038-agent-provider-trust-model.md)). Subagent frames carry `parent_tool_use_id` and are
   kept out of the transcript.
 - **Teardown** runs once, in its own task: an idle session closes stdin and lets the CLI exit (3 s
   grace), a busy one is killed, and an in-flight turn gets a synthesised settlement.

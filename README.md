@@ -116,8 +116,8 @@ Each worker's tier maps onto the provider's own permission settings ([ADR-0015](
 
 | Tier | What it maps to |
 | --- | --- |
-| `restricted` | **Claude Code:** `--restricted`, `--permission-mode dontAsk`, deny list for `Bash, PowerShell, Write, Edit, NotebookEdit, EnterWorktree, ExitWorktree, Agent(isolation:*), DesignSync, WebSearch, PushNotification`<br />**Codex:** `untrusted` approvals, `read-only` sandbox |
-| `standard` | **Claude Code:** `--permission-mode manual`, deny list of `EnterWorktree`, `ExitWorktree`, `Agent(isolation:*)` and destructive Bash patterns<br />**Codex:** `untrusted` approvals, `workspace-write` sandbox |
+| `restricted` | **Claude Code:** `--restricted`, `--permission-mode dontAsk`, deny list for `Bash, PowerShell, Write, Edit, NotebookEdit, EnterWorktree, ExitWorktree, Agent(isolation:*), SendMessage, ListAgents, ScheduleWakeup, DesignSync, WebSearch, PushNotification`<br />**Codex:** `untrusted` approvals, `read-only` sandbox |
+| `standard` | **Claude Code:** `--permission-mode manual`, deny list of `EnterWorktree`, `ExitWorktree`, `Agent(isolation:*)`, `SendMessage`, `ListAgents`, `ScheduleWakeup`, `Monitor` and destructive Bash patterns<br />**Codex:** `untrusted` approvals, `workspace-write` sandbox |
 | `write_enabled` | **Claude Code:** `--permission-mode acceptEdits`, the same deny list as `standard`<br />**Codex:** `on-request` approvals, `workspace-write` sandbox |
 
 No tier maps to Claude Code's `bypassPermissions`, and the Codex types have no `never` or `danger-full-access` variants, so those values cannot be put on the wire.

@@ -14,6 +14,7 @@ use super::protocol::{Notification, Request, RequestId, RpcError, encode_line};
 
 use crate::agent::adapter::{ExitSummary, PermissionId, TurnId};
 use crate::agent::child_leases::ChildLease;
+use crate::agent::drained_stderr_snippet;
 use crate::error::AppError;
 use crate::events::{EventSink, SwarmEvent};
 use crate::worker::proc::StderrTail;
@@ -268,6 +269,15 @@ impl Shared {
         let mut inner = self.state.lock();
         if inner.turn == TurnSlot::Starting {
             inner.turn = TurnSlot::Idle;
+        }
+    }
+
+    /// Why the session closed, for an error message: the cause SWARM knows,
+    /// else the child's stderr once it has been drained.
+    pub(super) async fn close_detail(&self) -> String {
+        match self.teardown_cause.get() {
+            Some(cause) => cause.clone(),
+            None => drained_stderr_snippet(&self.stderr_tail).await,
         }
     }
 

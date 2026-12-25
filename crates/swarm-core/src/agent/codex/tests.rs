@@ -711,20 +711,35 @@ fn capabilities_promise_resume_graceful_cancel_and_interactive_approvals() {
     );
 }
 
-#[test]
-fn first_line_redacts_credentials_from_probe_output() {
+/// The output of a CLI that exited 0 and wrote only `stderr`.
+fn stderr_output(stderr: &str) -> std::process::Output {
     #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt;
     #[cfg(windows)]
     use std::os::windows::process::ExitStatusExt;
-    let output = std::process::Output {
+    std::process::Output {
         status: std::process::ExitStatus::from_raw(0),
         stdout: Vec::new(),
-        stderr: b"key sk-ant-api03-SECRETSECRET\n".to_vec(),
-    };
-    let line = first_line(&output).expect("stderr has a line");
+        stderr: stderr.as_bytes().to_vec(),
+    }
+}
+
+#[test]
+fn first_line_redacts_credentials_from_probe_output() {
+    let line =
+        first_line(&stderr_output("key sk-ant-api03-SECRETSECRET\n")).expect("stderr has a line");
     assert!(!line.contains("SECRET"), "{line}");
     assert!(line.starts_with("key "), "{line}");
+}
+
+#[test]
+fn first_line_is_the_login_status_between_a_warning_and_the_api_key_notice() {
+    let line = first_line(&stderr_output(
+        "WARNING: x\nAPI key configured - sk-dummy***00000\n\
+         Authentication is checked when you send a request.\n",
+    ))
+    .expect("stderr has a status line");
+    assert!(line.starts_with("API key configured"), "{line}");
 }
 
 // ── Handshake ────────────────────────────────────────────────────────
@@ -920,6 +935,45 @@ async fn a_handshake_timeout_kills_and_reaps_the_child() {
     );
     h.flush().await;
     assert!(h.events().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_framer_error_before_the_initialize_answer_names_its_cause() {
+    let h = Harness::with_timeouts(
+        "oversized_before_initialize.script",
+        Timeouts {
+            graceful_exit: Duration::from_millis(200),
+            ..test_timeouts()
+        },
+    );
+    let error = h
+        .adapter
+        .spawn(h.spec(None, None, None))
+        .await
+        .err()
+        .expect("the framer error closes the session before the answer");
+    assert_matches!(
+        &error,
+        AppError::Ai(m)
+            if m.starts_with("codex exited before answering initialize (NDJSON Line Exceeded "),
+        "{error}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_death_during_initialize_reports_its_stderr() {
+    let h = Harness::new("stderr_then_exit.script");
+    let error = h
+        .adapter
+        .spawn(h.spec(None, None, None))
+        .await
+        .err()
+        .expect("the server exits before it answers");
+    assert_matches!(
+        &error,
+        AppError::Ai(m) if m.contains("Stderr: boom at startup"),
+        "{error}"
+    );
 }
 
 /// The fake's pid, once its `{"fake":"started"}` entry is recorded.
@@ -1342,22 +1396,7 @@ fn the_verified_codex_version_is_the_newest_schema_snapshot() {
 }
 
 #[test]
-fn every_method_the_adapter_speaks_exists_in_the_newest_codex_schema() {
-    let path = schema_dir()
-        .join(VERIFIED_CODEX_VERSION)
-        .join("codex_app_server_protocol.schemas.json");
-    let schema: Value = serde_json::from_str(
-        &std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
-    )
-    .expect("the schema bundle is JSON");
-    let methods = |union: &str| -> Vec<&str> {
-        schema["definitions"][union]["oneOf"]
-            .as_array()
-            .unwrap_or_else(|| panic!("{union} has no oneOf in {}", path.display()))
-            .iter()
-            .filter_map(|variant| variant["properties"]["method"]["enum"][0].as_str())
-            .collect()
-    };
+fn every_method_the_adapter_speaks_exists_in_every_codex_schema_snapshot() {
     let directions = [
         ("ClientRequest", method::CLIENT_REQUESTS),
         ("ClientNotification", method::CLIENT_NOTIFICATIONS),
@@ -1365,20 +1404,38 @@ fn every_method_the_adapter_speaks_exists_in_the_newest_codex_schema() {
         ("ServerNotification", method::SERVER_NOTIFICATIONS),
         ("ServerNotification", OPTED_OUT_NOTIFICATIONS),
     ];
-    let missing: Vec<String> = directions
-        .iter()
-        .flat_map(|(union, names)| {
-            let known = methods(union);
-            names
+    for version in entries(&schema_dir()) {
+        let path = schema_dir()
+            .join(&version)
+            .join("codex_app_server_protocol.schemas.json");
+        let schema: Value = serde_json::from_str(
+            &std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
+        )
+        .expect("the schema bundle is JSON");
+        let methods = |union: &str| -> Vec<&str> {
+            schema["definitions"][union]["oneOf"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{union} has no oneOf in {}", path.display()))
                 .iter()
-                .filter(move |name| !known.contains(name))
-                .map(move |name| format!("{name} ({union})"))
-        })
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "missing from the codex-cli {VERIFIED_CODEX_VERSION} schema: {missing:?}"
-    );
+                .filter_map(|variant| variant["properties"]["method"]["enum"][0].as_str())
+                .collect()
+        };
+        let missing: Vec<String> = directions
+            .iter()
+            .flat_map(|(union, names)| {
+                let known = methods(union);
+                names
+                    .iter()
+                    .filter(move |name| !known.contains(name))
+                    .map(move |name| format!("{name} ({union})"))
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "missing from the codex-cli {version} schema: {missing:?}"
+        );
+    }
 
     // A method constant added to `protocol::method` must join a list above.
     let module = include_str!("protocol.rs")
@@ -2646,6 +2703,26 @@ async fn probe_reports_version_and_sign_in_state() {
             .detail
             .as_deref()
             .is_some_and(|d| d.contains("Not Signed In")),
+        "{report:?}"
+    );
+
+    let keyring = Harness::build(
+        "node",
+        vec![
+            fixture("fake_codex_app_server.mjs"),
+            "--keyring".to_string(),
+        ],
+        test_timeouts(),
+        Scratch::new(),
+    );
+    let report = keyring.adapter.probe().await.expect("probe");
+    assert!(!report.available, "{report:?}");
+    assert_eq!(report.version.as_deref(), Some("codex-cli 0.156.1"));
+    assert!(
+        report
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.contains("OS Keyring")),
         "{report:?}"
     );
 

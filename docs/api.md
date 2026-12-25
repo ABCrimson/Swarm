@@ -1017,7 +1017,7 @@ Removes a worker from a session's `workerIds`. The app calls it when a member wo
 
 Two kinds of AI conversation exist side by side:
 
-- **Provider agents** (Claude Code and Codex): the backend spawns the provider's CLI (`claude -p --input-format stream-json`, `codex app-server`) next to a PTY worker, drives it over piped stdio and normalizes its protocol into the `agent_*` events. `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond` and `set_agent_concurrency` serve these. Adapters are chosen by provider id in one place (`with_adapter!` in `commands/agent.rs`); every command after `agent_spawn` reaches the live session through the `AgentSessionRegistry`, keyed by worker id.
+- **Provider agents** (Claude Code and Codex): the backend spawns the provider's CLI (`claude -p --input-format stream-json`, `codex app-server`) next to a PTY worker, drives it over piped stdio and normalizes its protocol into the `agent_*` events. `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond` and `set_agent_concurrency` serve these. Adapters are chosen by provider id in one place (`with_adapter!` in `commands/agent.rs`); the commands that act on a live session (`agent_send_turn`, `agent_cancel`, `agent_permission_respond`, `agent_shutdown`) reach it through the `AgentSessionRegistry`, keyed by worker id.
 - **The webview chat** (`src/lib/anthropic.ts`): `@anthropic-ai/sdk` streams directly from the webview to the Anthropic API, and its machine-acting tools call the commands in this document. The backend only learns of a turn through `agent_turn_started`.
 
 Provider ids on the wire are `snake_case`: `claude_code` and `codex` have adapters; `open_code`, `gemini` and `webview_anthropic` are reserved names that parse but have none (`Provider Not Supported By The Backend: <name>.`); any other string fails argument parsing.
@@ -1088,9 +1088,9 @@ Spawns a worker through the same path as [`spawn_worker`](#spawn_worker) (`do_sp
 
 | Tier | Claude Code | Codex |
 |---|---|---|
-| `restricted` | `--restricted`, `--permission-mode dontAsk`, the writing tools (`Write`, `Edit`, `NotebookEdit`, the worktree tools including `Agent(isolation:*)`, `DesignSync`) and the outbound ones (`WebSearch`, `PushNotification`) on the deny list: read-only exploration | `untrusted` approvals + `read-only` sandbox |
-| `standard` | `--permission-mode manual`: reads run, anything needing approval is asked of the human, the worktree tools (including `Agent(isolation:*)`) and a few destructive Bash patterns denied (a convenience fence; the human is the gate) | `untrusted` approvals + `workspace-write` sandbox |
-| `write_enabled` | `--permission-mode acceptEdits`: edits and the commands `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp` and `sed` in the working directory run unasked, other commands are asked, the same denials apply | `on-request` approvals + `workspace-write` sandbox |
+| `restricted` | `--restricted`, `--permission-mode dontAsk`, the writing tools (`Write`, `Edit`, `NotebookEdit`, the worktree tools including `Agent(isolation:*)`, `DesignSync`), the outbound ones (`WebSearch`, `PushNotification`), the ones that reach other sessions (`SendMessage`, `ListAgents`) and `ScheduleWakeup` on the deny list: read-only exploration | `untrusted` approvals + `read-only` sandbox |
+| `standard` | `--permission-mode manual`: reads run, anything needing approval is asked of the human, the worktree tools (including `Agent(isolation:*)`), the ones that reach other sessions (`SendMessage`, `ListAgents`) or start later turns (`ScheduleWakeup`, `Monitor`) and a few destructive Bash patterns denied (the patterns are a convenience fence; the human is the gate) | `untrusted` approvals + `workspace-write` sandbox |
+| `write_enabled` | `--permission-mode acceptEdits`: edits and the commands `mkdir`, `touch`, `rm`, `rmdir`, `cp` and `sed` in the working directory run unasked (so do PowerShell's `Set-Content`, `Add-Content`, `Clear-Content` and `Remove-Item` where that tool is on); other commands, `mv` included from Claude Code 2.1.340, are asked; the same denials apply | `on-request` approvals + `workspace-write` sandbox |
 
 Permission gating never rests on `allowedTools` (it widens what runs unasked rather than narrowing it).
 
@@ -1184,7 +1184,7 @@ Shuts down `workerId`'s attached agent session (idempotent) and removes it from 
 
 ### `agent_probe`
 
-Checks whether `provider`'s CLI is installed, new enough and signed in, without starting a session. Claude Code: a throwaway `initialize` handshake in the temp directory, bounded by 15 s, requiring `claude` 2.1.318 or newer. Codex: `codex --version` and `codex login status`, each bounded by 5 s. Never touches or reports a credential.
+Checks whether `provider`'s CLI is installed, new enough and signed in, without starting a session. Claude Code: a throwaway `initialize` handshake in the temp directory, bounded by 15 s, requiring `claude` 2.1.318 or newer (a CLI whose version is missing or unreadable is refused too). Codex: `codex --version` and `codex login status -c cli_auth_credentials_store=file`, run at the same time and each bounded by 5 s. The login check looks at the file login (`auth.json`) and `CODEX_ACCESS_TOKEN` only, because a worker's private `CODEX_HOME` cannot read an OS-keyring login; when it finds none, a plain `codex login status`, bounded by another 5 s, tells a keyring login from no login. Never reports a credential.
 
 **Parameters:**
 
@@ -1198,7 +1198,7 @@ Checks whether `provider`'s CLI is installed, new enough and signed in, without 
 { available: boolean; version: string | null; detail: string | null }
 ```
 
-An unusable provider is reported with `available: false` and a `detail` (and its `version` when the CLI answered one, `null` otherwise), never as an error; `detail` is human-readable (`Claude Code CLI Not Found On PATH: ...` (also when no absolute `PATH` entry holds the binary), `Claude Code 2.1.318 Or Newer Required`, `Claude Code CLI Not Signed In`, `Not Signed In — Run \`codex login\` In A Terminal`, `... Probe Timed Out`). The Claude Code probe runs in a fresh private directory it removes afterwards and loads no settings file. A usable provider reports the sign-in as it observed it (Claude Code: `Signed In (<the CLI's own plan name>)`, `Signed In`, `Using An API Key (<source>)`, `Signed In With A Token (<source>)` or `Signed In Via <provider>`; Codex: its own `login status` line, or `Sign-In State Unknown: ...` when that status call cannot start, cannot be read or does not answer).
+An unusable provider is reported with `available: false` and a `detail` (and its `version` when the CLI answered one, `null` otherwise), never as an error; `detail` is human-readable (`Claude Code CLI Not Found On PATH: ...` (also when no absolute `PATH` entry holds the binary), `Claude Code 2.1.318 Or Newer Required`, `Claude Code CLI Not Signed In`, `Not Signed In — Run \`codex login\` In A Terminal`, `Signed In Through The OS Keyring, Which Workers Cannot Read — ...` (Codex, with the config change that fixes it), `... Probe Timed Out`). The Claude Code probe runs in a fresh private directory it removes afterwards and loads no settings file. A usable provider reports the sign-in as it observed it (Claude Code: `Signed In (<the CLI's own plan name>)`, `Signed In`, `Using An API Key (<source>)`, `Signed In With A Token (<source>)` or `Signed In Via <provider>`; Codex: its own `login status` line, or `Sign-In State Unknown: ...` when that status call cannot start, cannot be read or does not answer).
 
 **Errors:** a provider with no adapter rejects with `Provider Not Supported By The Backend: <name>.`; an unknown provider string fails argument parsing.
 

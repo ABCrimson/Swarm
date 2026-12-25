@@ -3,9 +3,12 @@
 //! `agent_permission_respond` and `set_agent_concurrency`.
 //!
 //! Only `with_adapter!` knows which Rust adapter serves which
-//! [`ProviderId`]. Every command after `agent_spawn` reaches the live
-//! session through `ctx.agent_session_registry`, keyed by worker id,
-//! never by provider.
+//! [`ProviderId`]; `agent_spawn` and `agent_probe` use it. The commands
+//! that act on a live session (`agent_send_turn`, `agent_cancel`,
+//! `agent_permission_respond`, `agent_shutdown`) reach it through
+//! `ctx.agent_session_registry`, keyed by worker id, never by provider;
+//! `agent_send_turn` only queues the turn, and the scheduler looks the
+//! session up when it dispatches it.
 
 use std::time::Duration;
 
