@@ -188,8 +188,8 @@ export function spotsOn(
 
 /**
  * When a wait ends on the strip. One whose end nobody knows is drawn to where
- * it stops counting as waiting: the end of its worker's turn, or when its
- * worker is presumed gone.
+ * it stops counting as waiting: the end of its worker's turn, when its adapter
+ * answers by itself, or when its worker is presumed gone.
  */
 export function waitEnd(request: PermissionRequest, lane: Lane, { now, waiting }: Present): number {
   const until = waitedUntil(request);

@@ -149,12 +149,11 @@ export interface PermissionRequest {
   readonly input: unknown;
   readonly reason: string | null;
   readonly outcome: RequestOutcome;
-  /**
-   * An upper bound on the wait: an allowed command's end includes its own run.
-   * For an `unanswered` request it is none, only the end of its worker's turn.
-   */
+  /** An upper bound on the wait, unless it `outlived` its worker's turn: an allowed command's end includes its own run. */
   readonly end: number | null;
   readonly endSeq: number | null;
+  /** Whether a turn of its worker ended first, as a sub-agent's can: `end` is then that turn's, and says nothing of the wait. */
+  readonly outlived: boolean;
   /**
    * When the wait ends without an event: its adapter answers by itself, or a
    * person did in a chat (`answered`). Null when neither is known.
@@ -478,8 +477,8 @@ export function isWaiting(request: PermissionRequest, seq: number, at: number): 
  * sign of one in the log. Null when neither is known, as for a sub-agent's
  * request that outlived its worker's turn.
  */
-export function waitedUntil({ answeredAt, end, outcome }: PermissionRequest): number | null {
-  return answeredAt ?? (outcome === "unanswered" ? null : end);
+export function waitedUntil({ answeredAt, end, outlived }: PermissionRequest): number | null {
+  return answeredAt ?? (outlived ? null : end);
 }
 
 // ── The fold ────────────────────────────────────────
@@ -1170,6 +1169,7 @@ class Folding {
           ? at + CLAUDE_ASK_EXPIRES_MS
           : null,
       answeredAt: null,
+      outlived: false,
     });
     if (call !== null) this.#heldUp.set(call, seq);
     if (turn === null) lane.loose.add(seq);
@@ -1196,7 +1196,8 @@ class Folding {
   #answer(seq: number, outcome: RequestOutcome, endSeq: number, end: number): void {
     const request = this.#requests.get(seq);
     if (request?.outcome !== "waiting") return;
-    this.#requests.set(seq, { ...request, outcome, end, endSeq });
+    const outlived = outcome === "unanswered";
+    this.#requests.set(seq, { ...request, outcome, end, endSeq, outlived });
   }
 
   /** A turn of its worker is over, and the request with it unless a sub-agent made it. */
@@ -1228,16 +1229,13 @@ class Folding {
     }
   }
 
-  /**
-   * What asked is gone, and the wait with it. A request that had stopped
-   * counting as waiting before keeps the seq from which it did.
-   */
+  /** What asked is gone. A request that had stopped counting as waiting before keeps that time. */
   #gone(lane: LaneDraft, seq: number, endSeq: number, end: number): void {
     lane.loose.delete(seq);
     lane.touch();
     const request = this.#requests.get(seq);
     if (request?.outcome === "unanswered") {
-      this.#requests.set(seq, { ...request, outcome: "abandoned", end });
+      this.#requests.set(seq, { ...request, outcome: "abandoned" });
     } else this.#answer(seq, "abandoned", endSeq, end);
   }
 

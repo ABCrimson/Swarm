@@ -272,14 +272,11 @@ describe("answered", () => {
     expect(outlived([over], 61 * MINUTE)).toEqual(waited);
   });
 
-  it("gives no length to the wait of a sub-agent whose answer nobody knows, until it is reported over", () => {
-    expect(outlived([], null)).toEqual({ until: null, end: 5 * MINUTE, label: "Asked You" });
-    // No answer can have come later than that.
-    expect(outlived([over], null)).toEqual({
-      until: 70 * MINUTE,
-      end: 70 * MINUTE,
-      label: "Waited 1 h 9 min",
-    });
+  it("gives no length to the wait of a sub-agent whose answer nobody knows, whatever ends it later", () => {
+    const unknown = { until: null, end: 5 * MINUTE, label: "Asked You" };
+    for (const after of [[], [over], [[70, "worker_killed", {}] as const]]) {
+      expect(outlived(after, null)).toEqual(unknown);
+    }
   });
 
   it("knows after the result, too, that a request was open past its ten minutes and until when", () => {
