@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { appLog, type FeedState, type LogSource, RecorderFeed } from "#lib/recorder/feed";
+import { type FeedState, type LogSource, RecorderFeed } from "#lib/recorder/feed";
 
 /** One reader per log, for as many recorders as are mounted on it. */
 const feeds = new WeakMap<LogSource, RecorderFeed>();
@@ -19,7 +19,7 @@ function feedOf(source: LogSource): RecorderFeed {
  * drop the earlier pages the person asked for and show a loading strip on
  * every return to the page.
  */
-export function useRecorderFeed(source: LogSource = appLog): {
+export function useRecorderFeed(source: LogSource): {
   readonly state: FeedState;
   readonly retry: () => void;
   readonly loadEarlier: () => void;

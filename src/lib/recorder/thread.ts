@@ -23,7 +23,7 @@ export interface Thread {
   readonly after: readonly Step[];
   /**
    * The recorded cause that the loaded log does not hold, so `before` stops short
-   * of the root. `walkCausalityChain` (`#lib/causality-walk`) can fetch it.
+   * of the root. `useCauses` reads it, and what caused that, from the log.
    */
   readonly missing: number | null;
 }

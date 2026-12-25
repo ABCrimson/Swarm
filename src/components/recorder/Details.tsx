@@ -1,12 +1,15 @@
 import { Glyph } from "#components/recorder/Glyph";
 import { Button } from "#components/ui/Button";
+import { useCauses } from "#hooks/useCauses";
 import { useDeck } from "#hooks/useDeck";
+import type { CausalityWalkResult } from "#lib/causality-walk";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
-import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
+import { clock, clockSeconds, day, elapsed } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
-import { keyOf, markOf } from "#lib/recorder/marks";
-import type { Moment, Recording, Turn } from "#lib/recorder/recording";
+import type { LogSource } from "#lib/recorder/feed";
+import { keyOf, markOf, titled } from "#lib/recorder/marks";
+import { type Moment, type Recording, subjectOf, type Turn } from "#lib/recorder/recording";
 import type { Step } from "#lib/recorder/thread";
 import {
   answerWords,
@@ -31,6 +34,7 @@ export function turnOf(recording: Recording, moment: Moment): Turn | null {
 /** Everything the log holds about one moment, and what it leaves out, said. */
 export function Details({
   deck,
+  source,
   moment,
   ref,
   inside,
@@ -38,6 +42,8 @@ export function Details({
   onDone,
 }: {
   readonly deck: Deck;
+  /** The log the recording is of: a cause may lie before what is loaded. */
+  readonly source: LogSource;
   readonly moment: Moment;
   readonly ref: React.Ref<HTMLElement>;
   /** Whether the turn's calls are listed here, because no column beside it does. */
@@ -123,7 +129,7 @@ export function Details({
           </div>
         ))}
       </dl>
-      <Chain deck={deck} />
+      <Chain deck={deck} source={source} />
       {said !== null && (
         <div className="rec-said">
           <h3>Last Thing It Said</h3>
@@ -246,11 +252,26 @@ const LINKS: Readonly<Record<Step["link"], string>> = {
   sameWorker: "Same Worker",
 };
 
+/** What stands where the walk back through unloaded history has not reached a root; null when it has. */
+function gapBefore(causes: CausalityWalkResult | null): string | null {
+  if (causes === null) return "Reading Its Cause";
+  if (causes.failure !== null) return "Could Not Be Read";
+  if (causes.incomplete) return "Not In The Log";
+  return causes.truncated ? "More Before This" : null;
+}
+
 /** The way from the root to this moment and on: a solid link is recorded, a dashed one only shares an id. */
-function Chain({ deck }: { readonly deck: Deck }): React.ReactElement | null {
+function Chain({
+  deck,
+  source,
+}: {
+  readonly deck: Deck;
+  readonly source: LogSource;
+}): React.ReactElement | null {
   const recording = useDeck(deck, (state) => state.recording);
   const present = useDeck(deck, (state) => state.present);
   const found = useDeck(deck, (state) => state.thread);
+  const causes = useCauses(source, found?.missing ?? null);
   if (found === null) return null;
   const { before, moment, after, missing } = found;
   const spread = recording.to - recording.from;
@@ -277,25 +298,37 @@ function Chain({ deck }: { readonly deck: Deck }): React.ReactElement | null {
       {LINKS[kind]}
     </span>
   );
-  if (before.length + after.length === 0) {
+  if (before.length + after.length === 0 && missing === null) {
     return (
       <p className="rec-alone">
-        {missing === null
-          ? "The Log Records No Cause For This Moment, And Nothing That Came Of It."
-          : "Its Cause Is Recorded But Not Loaded. Load Earlier Events To See It."}
+        The Log Records No Cause For This Moment, And Nothing That Came Of It.
       </p>
     );
   }
   return (
     <ol className="rec-chain" aria-label="Why It Happened">
-      {missing !== null && (
+      {missing !== null && gapBefore(causes) !== null && (
         <li>
           <span className="rec-node" data-missing="">
-            Not Loaded
+            {gapBefore(causes)}
           </span>
           {link("recordedCause")}
         </li>
       )}
+      {missing !== null &&
+        causes?.rows.map((event) => (
+          <li key={event.seq}>
+            <span className="rec-node" data-missing="" title="Before What Is Loaded On The Strip">
+              <span>
+                <b>{titled(event.type)}</b>
+                <small>
+                  {workerName(recording, subjectOf(event))} {day(event.ts)}, {clock(event.ts)}
+                </small>
+              </span>
+            </span>
+            {link("recordedCause")}
+          </li>
+        ))}
       {before.map((step) => (
         <li key={keyOf(step.moment)}>
           {box(step.moment)}

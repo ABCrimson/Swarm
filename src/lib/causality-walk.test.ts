@@ -65,6 +65,15 @@ describe("walkCausalityChain", () => {
     expect(result.rows.map((r) => r.seq)).toEqual([100, 105]);
   });
 
+  it("reads another log through the reader it is given", async () => {
+    const root = ev({ seq: 3, type: "agent_turn_started", payload: {} });
+    const effect = ev({ seq: 9, type: "worker_killed", causeSeq: 3, payload: {} });
+    const readNext = async (after: number) => [root, effect].find(({ seq }) => seq > after);
+    const { rows } = await walkCausalityChain(9, new Map(), undefined, readNext);
+    expect(rows).toEqual([root, effect]);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("treats a backfill row whose seq doesn't match the requested seq as a miss (the row.seq !== seq guard)", async () => {
     // events_since is asked for seq 100 (afterSeq: 99) but the mocked
     // response comes back with a DIFFERENT seq -- a gap/skip in what's

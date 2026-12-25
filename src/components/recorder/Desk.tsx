@@ -4,6 +4,7 @@ import { escapePathForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clock } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
+import type { LogSource } from "#lib/recorder/feed";
 import { keyOf } from "#lib/recorder/marks";
 import { search } from "#lib/recorder/recording";
 import { dollars, providerName, since, spoken, tell, workerName } from "#lib/recorder/words";
@@ -13,12 +14,14 @@ const SHOWN = 5;
 /** What the playhead is on: the money, the moment and the files. */
 export function Desk({
   deck,
+  source,
   wide,
   detailsRef,
   onOpenWorker,
   onDone,
 }: {
   readonly deck: Deck;
+  readonly source: LogSource;
   /** Whether there is a third column. */
   readonly wide: boolean;
   readonly detailsRef: React.RefObject<HTMLElement | null>;
@@ -39,6 +42,7 @@ export function Desk({
         <Details
           key={keyOf(picked)}
           deck={deck}
+          source={source}
           moment={picked}
           ref={detailsRef}
           inside={!wide}

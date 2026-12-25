@@ -20,7 +20,7 @@ import type { LiveWorkers } from "#lib/recorder/as-of";
 import { clock, DAY_MS, day } from "#lib/recorder/clock";
 import { Deck, type DeckInput } from "#lib/recorder/deck";
 import { narrow } from "#lib/recorder/digest";
-import { type FeedState, type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
+import { appLog, type FeedState, type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
 import { stageOf } from "#lib/recorder/layout";
 import type { Moment, Recording } from "#lib/recorder/recording";
 
@@ -51,7 +51,7 @@ interface RecorderProps {
 export function Recorder({
   workers,
   live,
-  source,
+  source = appLog,
   title = "Recorder",
   onOpenWorker,
   onSpawn,
@@ -81,6 +81,7 @@ export function Recorder({
       live={live}
       absence={absence}
       feed={state}
+      source={source}
       onRetry={retry}
       onEarlier={loadEarlier}
       onOpenWorker={onOpenWorker}
@@ -94,6 +95,7 @@ interface RecordedProps {
   readonly live: LiveWorkers;
   readonly absence: Absence | null;
   readonly feed: FeedState;
+  readonly source: LogSource;
   readonly onRetry: () => void;
   readonly onEarlier: () => void;
   readonly onOpenWorker: (id: string) => void;
@@ -111,6 +113,7 @@ function Recorded({
   live,
   absence,
   feed,
+  source,
   onRetry,
   onEarlier,
   onOpenWorker,
@@ -203,6 +206,7 @@ function Recorded({
         {!slim && (
           <Desk
             deck={deck}
+            source={source}
             wide={wide}
             detailsRef={detailsRef}
             onOpenWorker={onOpenWorker}
@@ -213,6 +217,7 @@ function Recorded({
       {slim && (
         <Dock
           deck={deck}
+          source={source}
           layout={layout}
           stageRef={windowRef}
           detailsRef={detailsRef}

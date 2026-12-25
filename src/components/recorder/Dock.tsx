@@ -5,6 +5,7 @@ import { LaneList } from "#components/recorder/LaneHeaders";
 import { JumpToNow, PlayButtons } from "#components/recorder/Transport";
 import { useDeck, useSwarmAt } from "#hooks/useDeck";
 import { countWords, type Deck } from "#lib/recorder/deck";
+import type { LogSource } from "#lib/recorder/feed";
 import type { Stage } from "#lib/recorder/layout";
 import { keyOf } from "#lib/recorder/marks";
 import { stamp } from "#lib/recorder/words";
@@ -16,6 +17,7 @@ import { stamp } from "#lib/recorder/words";
  */
 export function Dock({
   deck,
+  source,
   layout,
   stageRef,
   detailsRef,
@@ -23,6 +25,7 @@ export function Dock({
   onDone,
 }: {
   readonly deck: Deck;
+  readonly source: LogSource;
   readonly layout: Stage;
   readonly stageRef: React.RefObject<HTMLElement | null>;
   readonly detailsRef: React.RefObject<HTMLElement | null>;
@@ -75,6 +78,7 @@ export function Dock({
           <Details
             key={keyOf(picked)}
             deck={deck}
+            source={source}
             moment={picked}
             ref={detailsRef}
             inside
