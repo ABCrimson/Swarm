@@ -435,6 +435,40 @@ mod executed {
         assert!(!plist_path.exists());
     }
 
+    /// An upgrade on macOS waits for the old daemon as long as launchd does:
+    /// `bootstrap` fails until the old job is gone, which can take the
+    /// plist's 180 s `ExitTimeOut`. A bootstrap that never succeeds fails
+    /// the install with launchctl's message.
+    #[test]
+    fn test_launchd_install_waits_for_the_old_daemon_to_stop() {
+        let sandbox = Sandbox::new(Some("Darwin"));
+        std::fs::write(&sandbox.source, "v1").unwrap();
+        shim(&sandbox.shims, "sleep", "echo sleep >> \"$SHIM_LOG\"");
+        let bootstrap_fails_for = |seconds: usize| {
+            let _ = std::fs::remove_file(&sandbox.log);
+            shim(
+                &sandbox.shims,
+                "launchctl",
+                &format!(
+                    "[ \"$1\" = bootstrap ] || exit 0
+[ \"$(grep -c sleep \"$SHIM_LOG\" 2>/dev/null)\" = {seconds} ] && exit 0
+echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5"
+                ),
+            );
+        };
+
+        bootstrap_fails_for(170);
+        sandbox.run("install.sh", &[]);
+        assert_eq!(count(&sandbox.calls(), "sleep"), 170);
+
+        bootstrap_fails_for(1000);
+        let output = sandbox.command("install.sh", &[]).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(stderr.contains("Bootstrap failed: 5"), "{stderr}");
+        assert_eq!(count(&sandbox.calls(), "sleep"), 179);
+    }
+
     /// On macOS uninstall.sh removes nothing while launchd still has the
     /// agent loaded after a failed bootout, or when it runs as root, whose
     /// domain is not the user's. A bootout that fails because the agent is
