@@ -357,7 +357,7 @@ describe("AgentChat", () => {
       turnId: "t1",
       requestId: "req-7",
       tool: "commandExecution",
-      input: "rm -rf build",
+      input: { itemId: "c1", command: "rm -rf build" },
       message: "rm -rf build",
     });
 

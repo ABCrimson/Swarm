@@ -159,12 +159,22 @@ interface ApprovalReview {
   readonly showing: ReadonlySet<string>;
   /** How many times Show All has grown a value; each one adds content the user has not seen. */
   readonly expansions: number;
+  /** How many times the arguments themselves have changed. Key Allow by it, so what is on screen now arms anew. */
+  readonly revision: number;
   toggle(key: string): void;
 }
 
 /** Whether `values` holds this argument exactly as it is now. */
 function holds(values: ReadonlyMap<string, string>, arg: ApprovalArg): boolean {
   return values.get(arg.key) === arg.value;
+}
+
+/** Whether two readings of a call show the same fields with the same values. */
+function sameArgs(a: ReadonlyArray<ApprovalArg>, b: ReadonlyArray<ApprovalArg>): boolean {
+  return (
+    a.length === b.length &&
+    a.every((arg, index) => arg.key === b[index]?.key && arg.value === b[index].value)
+  );
 }
 
 /**
@@ -179,6 +189,9 @@ export function useApprovalReview(tool: string, input: unknown): ApprovalReview 
   const [expansions, setExpansions] = useState(0);
   const reasonId = useId();
   const args = approvalArgs(tool, input);
+  // Counted while rendering, so no commit shows the new arguments beside an Allow armed for the old ones.
+  const [reading, setReading] = useState({ args, revision: 0 });
+  if (!sameArgs(reading.args, args)) setReading({ args, revision: reading.revision + 1 });
   const showing = new Set(args.filter((arg) => holds(shown, arg)).map((arg) => arg.key));
   const unseen = args.filter((arg) => isTruncated(arg) && !holds(seen, arg));
   const collapsed = args.filter((arg) => isTruncated(arg) && !showing.has(arg.key));
@@ -201,6 +214,7 @@ export function useApprovalReview(tool: string, input: unknown): ApprovalReview 
     reasonId,
     showing,
     expansions,
+    revision: reading.revision,
     toggle,
   };
 }

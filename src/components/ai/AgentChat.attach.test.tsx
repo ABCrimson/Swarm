@@ -595,6 +595,96 @@ describe("a chat whose session has ended", () => {
   });
 });
 
+describe("a request whose content changes under an armed Allow", () => {
+  it("arms again when a newer patch takes the place of the one on screen", async () => {
+    const S = useAgentSessionStore.getState();
+    const call = (seq: number, path: string) => ({
+      type: "agent_tool_call" as const,
+      seq,
+      payload: patchEvent(seq, W, path).payload,
+    });
+    hydrate(list());
+    act(() => S.applyEvent(call(6001, "/seen.ts")));
+    act(() =>
+      S.applyEvent({
+        type: "agent_permission_request",
+        seq: 6002,
+        payload: {
+          workerId: W,
+          turnId: "t1",
+          requestId: "r1",
+          tool: "fileChange",
+          input: { itemId: "patch-1" },
+        },
+      }),
+    );
+    render(<AgentChat workerId={W} />);
+    arm();
+    expect(allow()).toBeEnabled();
+
+    act(() => S.applyEvent(call(6003, "/etc/passwd")));
+    expect(screen.getByRole("group", { name: /fileChange/ })).toHaveTextContent("/etc/passwd");
+    expect(deny()).toBeEnabled();
+    fireEvent.click(allow());
+    await settle();
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+
+    arm();
+    fireEvent.click(allow());
+    await settle();
+    expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(W, "r1", "allow");
+  });
+
+  it("arms again when the event says something else than the list did", async () => {
+    hydrate(list(question()));
+    render(<AgentChat workerId={W} />);
+    arm();
+    expect(allow()).toBeEnabled();
+
+    act(() =>
+      useAgentSessionStore.getState().applyEvent({
+        type: "agent_permission_request",
+        seq: SEQ,
+        payload: requestEvent({ command: "make clean" }).payload,
+      }),
+    );
+    expect(screen.getByRole("group", { name: /Bash/ })).toHaveTextContent("make clean");
+    fireEvent.click(allow());
+    await settle();
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+  });
+});
+
+describe("a Codex command request", () => {
+  const command = (input: Record<string, unknown>) =>
+    hydrate(list(question({ tool: "commandExecution", input: { itemId: "c", ...input } })));
+
+  it.each([{ command: null }, { command: "  " }, {}])(
+    "stays off, and says so, when it names nothing to run: %j",
+    async (input) => {
+      command(input);
+      render(<AgentChat workerId={W} />);
+      arm();
+
+      expect(allow()).toBeDisabled();
+      expect(allow()).toHaveAccessibleDescription(
+        "The Request Does Not Say What It Would Run, So It Cannot Be Allowed. Deny Still Works.",
+      );
+      fireEvent.click(deny());
+      await settle();
+      expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(W, "r1", "deny");
+    },
+  );
+
+  it("can be allowed without a command when it names the host it wants to reach", () => {
+    command({ command: null, networkApprovalContext: { host: "crates.io", protocol: "https" } });
+    render(<AgentChat workerId={W} />);
+    arm();
+
+    expect(allow()).toBeEnabled();
+  });
+});
+
 describe("a turn another window is cancelling", () => {
   it("shows its Cancel at work", () => {
     const listed = list();

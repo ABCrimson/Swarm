@@ -340,7 +340,7 @@ function PermissionRow({
   // Codex's fileChange request names only its item: the paths and diff being approved are on that item's own tool call (same id, sent first).
   const isPatch = payload.tool === "fileChange";
   const request = toRecord(payload.input);
-  const { itemId } = request;
+  const { itemId, command, networkApprovalContext } = request;
   const patch = isPatch
     ? items.findLast(
         (row): row is Extract<AgentTranscriptItem, { kind: "tool_call" }> =>
@@ -364,6 +364,14 @@ function PermissionRow({
 
   const whole = useWholeRequest(item, isPatch && patch === undefined);
   const missingId = useId();
+  // Codex may leave the command out, which is right only for a request that names a host to reach instead.
+  const unnamed =
+    waiting &&
+    whole.kind === "whole" &&
+    payload.tool === "commandExecution" &&
+    networkApprovalContext == null &&
+    !(typeof command === "string" && command.trim() !== "");
+  const unnamedId = useId();
   const { expiresAtMs } = item;
   useEffect(() => {
     if (!waiting || expiresAtMs == null) return;
@@ -372,7 +380,7 @@ function PermissionRow({
     return () => stop.abort();
   }, [waiting, expiresAtMs]);
   const describedBy =
-    [review.blocked && review.reasonId, whole.kind !== "whole" && missingId]
+    [review.blocked && review.reasonId, whole.kind !== "whole" && missingId, unnamed && unnamedId]
       .filter((id) => id !== false)
       .join(" ") || undefined;
 
@@ -417,13 +425,18 @@ function PermissionRow({
       {waiting && whole.kind !== "whole" && (
         <MissingPart id={missingId} whole={whole} inputRef={inputRef} />
       )}
+      {unnamed && (
+        <p id={unnamedId} className={HOLD_REASON}>
+          The Request Does Not Say What It Would Run, So It Cannot Be Allowed. Deny Still Works.
+        </p>
+      )}
       {waiting && (
         <div className="flex gap-2">
-          {/* Keyed by whether the request is all here, so what a read brings is on screen for the arming time before Allow answers it; Deny keeps its focus. */}
+          {/* Keyed by what the request shows and whether that is all of it, so whatever a read or an event brings is on screen for the arming time before Allow answers it; Deny keeps its focus. */}
           <AnswerButton
-            key={whole.kind === "whole" ? "whole" : "part"}
+            key={whole.kind === "whole" ? `whole:${review.revision}` : "part"}
             variant="primary"
-            held={review.blocked || whole.kind !== "whole"}
+            held={review.blocked || whole.kind !== "whole" || unnamed}
             answering={state === "answering"}
             describedBy={describedBy}
             inputRef={inputRef}
