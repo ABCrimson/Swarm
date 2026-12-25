@@ -218,9 +218,11 @@ interface SpawnWorkerDialogProps {
  *   dontAsk` plus a deny list for the writing tools; Standard =
  *   `--permission-mode manual` (commands with side effects and file
  *   edits are asked of the human); Write-Enabled = `--permission-mode
- *   acceptEdits` (file edits run, commands are asked). Asks are answered
- *   from the worker's chat, and destructive commands stay denied in
- *   every tier.
+ *   acceptEdits` (file edits and mkdir/touch/rm/rmdir/mv/cp/sed in the
+ *   working directory run, other commands are asked). Asks are answered
+ *   from the worker's chat. Restricted has no command tools; Standard and
+ *   Write-Enabled deny a few destructive Bash spellings, a convenience
+ *   fence and not a boundary (`rm -fr` is not matched).
  * - Codex: Restricted = `approvalPolicy: "untrusted"` + read-only
  *   sandbox; Standard = `untrusted` + workspace-write sandbox;
  *   Write-Enabled = `on-request` + workspace-write. Codex's approval
@@ -235,12 +237,12 @@ const TRUST_TIER_INFO = {
     standard: {
       label: "Standard",
       explanation:
-        "Reads Run; Commands With Side Effects And File Edits Ask You First. Destructive Commands Like sudo And rm -rf Are Always Blocked.",
+        "Reads Run; Commands With Side Effects And File Edits Ask You First. Common Spellings Of sudo And rm -rf Are Blocked Outright.",
     },
     write_enabled: {
       label: "Write-Enabled",
       explanation:
-        "File Edits Are Accepted Without Asking; Commands Ask You First. Destructive Commands Like sudo And rm -rf Are Always Blocked.",
+        "File Edits And The Commands mkdir, touch, rm, rmdir, mv, cp And sed Run In The Working Directory Without Asking; Other Commands Ask You First. Common Spellings Of sudo And rm -rf Are Blocked Outright.",
     },
   },
   codex: {
@@ -525,12 +527,7 @@ export function SpawnWorkerDialog({
     >
       {/* Every field is controlled. React resets a form when its action settles, which would
           return the radios to the values they mounted with while the state keeps the user's choice. */}
-      <form
-        ref={formRef}
-        action={spawn}
-        onReset={(e) => e.preventDefault()}
-        className={FORM_CLASS}
-      >
+      <form ref={formRef} action={spawn} onReset={(e) => e.preventDefault()} className={FORM_CLASS}>
         <div className={HEADER_CLASS}>
           <h2 id={titleId} className={TITLE_CLASS}>
             Spawn Worker

@@ -166,6 +166,18 @@ describe("SpawnWorkerDialog", () => {
     expect(screen.queryByLabelText("Model Alias")).not.toBeInTheDocument();
   });
 
+  it("says which commands Write-Enabled runs unasked, and calls no spelling always blocked", async () => {
+    const user = userEvent.setup();
+    await renderDialog(<SpawnWorkerDialog onClose={vi.fn()} />);
+
+    await user.click(screen.getByRole("radio", { name: "Claude Code" }));
+
+    expect(screen.getByRole("radio", { name: "Write-Enabled" })).toHaveAccessibleDescription(
+      /rm, rmdir, mv, cp And sed Run In The Working Directory Without Asking/,
+    );
+    expect(screen.queryByText(/Always Blocked/)).not.toBeInTheDocument();
+  });
+
   it("disables the Claude Code option and shows the Title Case reason when agentProbe reports it unavailable", async () => {
     vi.mocked(agentProbe).mockResolvedValue({
       available: false,
