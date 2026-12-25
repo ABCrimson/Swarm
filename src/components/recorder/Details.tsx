@@ -1,5 +1,5 @@
 import { Glyph } from "#components/recorder/Glyph";
-import { Button } from "#components/ui/Button";
+import { OpenWorker } from "#components/recorder/OpenWorker";
 import { useCauses } from "#hooks/useCauses";
 import { useDeck } from "#hooks/useDeck";
 import type { CausalityWalkResult } from "#lib/causality-walk";
@@ -87,21 +87,17 @@ export function Details({
       }}
     >
       <header>
-        <div>
-          <h2>
-            {name}: {title}
-          </h2>
-          <p>
-            {stamp(moment.at, spread, true)}
-            {lane !== undefined && `, ${runsOn(lane)}`}
-            {lane?.model != null && ` On ${escapeForDisplay(lane.model)}`}
-          </p>
-        </div>
+        <h2>
+          {name}: {title}
+        </h2>
+        <p>
+          {stamp(moment.at, spread, true)}
+          {lane !== undefined && `, ${runsOn(lane)}`}
+          {lane?.model != null && ` On ${escapeForDisplay(lane.model)}`}
+        </p>
         <div className="rec-card-actions">
           {worker !== null && (live === null || live.has(worker)) && (
-            <Button size="sm" onClick={() => onOpenWorker(worker)}>
-              Open {name}
-            </Button>
+            <OpenWorker name={name} onOpen={() => onOpenWorker(worker)} />
           )}
           {found !== null && found.before.length + found.after.length > 0 && (
             <button type="button" className="rec-btn" onClick={() => deck.zoomToThread()}>

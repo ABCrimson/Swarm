@@ -21,6 +21,52 @@ const EVENTS = night.events.map((event) => ({ ...event, ts: event.ts + LATER }))
 
 const LAST = EVENTS.at(-1)?.seq ?? 0;
 
+/** The night four times, a day apart, each with workers of its own that have the same names. */
+function fourNights(): DomainEvent[] {
+  return [3, 2, 1, 0].flatMap((back) => {
+    const text = JSON.stringify(EVENTS).replaceAll(
+      /[0-9a-f]{8}(?=-[0-9a-f]{4}-)/g,
+      (id) => `${id.slice(0, 7)}${(Number.parseInt(id.slice(7), 16) + back) % 16}`,
+    );
+    return (JSON.parse(text) as DomainEvent[]).map(({ seq, ts, type, payload }) => ({
+      seq: seq + (3 - back) * LAST,
+      ts: ts - back * 86_400_000,
+      type,
+      payload,
+    }));
+  });
+}
+
+/** The night with a page of events more in its middle, so that the newest page begins there. */
+function longNight(): DomainEvent[] {
+  const at = night.seqOf("codexAsked");
+  const ts = EVENTS.find(({ seq }) => seq === at)?.ts ?? 0;
+  const workerId = night.workers["Night Desk"];
+  return [
+    ...EVENTS.filter(({ seq }) => seq <= at),
+    ...Array.from({ length: PAGE_EVENTS }, (_, i) => ({
+      seq: at + 1 + i,
+      ts,
+      type: "worker_state",
+      payload: { workerId, state: "running" },
+    })),
+    ...EVENTS.filter(({ seq }) => seq > at).map((event) => ({
+      ...event,
+      seq: event.seq + PAGE_EVENTS,
+    })),
+  ];
+}
+
+/** The night with another name for one of its workers. */
+function renamed(worker: keyof typeof night.workers, name: string): DomainEvent[] {
+  return EVENTS.map((event) =>
+    event.type === "worker_spawned" &&
+    Reflect.get(Object(event.payload), "workerId") === night.workers[worker]
+      ? { ...event, payload: { ...Object(event.payload), name } }
+      : event,
+  );
+}
+
 /** A log that holds the night, and what `say` adds to it live. */
 function logOf(events: readonly DomainEvent[] = EVENTS): LogSource {
   return {
@@ -249,25 +295,15 @@ describe("the keyboard", () => {
   });
 
   it("goes from a stretch that opens to the strip, and from a filter to the list", async () => {
-    const crowd = [3, 2, 1, 0].flatMap((back) => {
-      const text = JSON.stringify(EVENTS).replaceAll(
-        /[0-9a-f]{8}(?=-[0-9a-f]{4}-)/g,
-        (id) => `${id.slice(0, 7)}${(Number.parseInt(id.slice(7), 16) + back) % 16}`,
-      );
-      return (JSON.parse(text) as DomainEvent[]).map(({ seq, ts, type, payload }) => ({
-        seq: seq + (3 - back) * LAST,
-        ts: ts - back * 86_400_000,
-        type,
-        payload,
-      }));
-    });
-    await mount(700, 760, { source: logOf(crowd), live: null });
+    await mount(700, 760, { source: logOf(fourNights()), live: null });
     await page.getByRole("button", { name: "Show All" }).click();
     const cluster = () => host?.querySelector(".rec-cluster");
     await expect.poll(cluster).toBeTruthy();
     (cluster() as HTMLElement).focus();
+    expect(said()).toBe("All Of The Recording Is In View");
     await userEvent.keyboard("{Enter}");
     await expect.element(grip()).toHaveFocus();
+    expect(said()).toMatch(/^\w+ \d+, \d+ h.* In View$/);
     const more = page.getByRole("button", { name: /^And \d+ / }).element();
     (more as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
@@ -476,32 +512,121 @@ describe("before there is a recording", () => {
   });
 });
 
+describe("a log that cannot be read at first", () => {
+  it("keeps the focus with the reader, through a read that fails again", async () => {
+    const good = logOf();
+    let failures = 2;
+    const read: LogSource["read"] = (...page) =>
+      failures-- > 0 ? Promise.reject(new Error("database is locked")) : good.read(...page);
+    await mount(1160, 820, { source: { ...good, read } });
+    const again = page.getByRole("button", { name: "Read It Again" });
+    await expect.element(again).toBeVisible();
+    // Nobody has pressed anything yet: the focus is not taken from where it is.
+    await expect.element(again).not.toHaveFocus();
+    (again.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => failures).toBe(0);
+    await expect.element(again).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(grip()).toHaveFocus();
+  });
+});
+
+// The boxes that the shell leaves in windows of 1440 x 900 and 1024 x 768.
+describe("a long name", () => {
+  it("leaves the details their facts whole and in view", async () => {
+    const name = "Customer Statement Importer";
+    await mount(1220, 824, { source: logOf(renamed("Search Index", name)) });
+    await page.getByRole("button", { name: "Show It" }).click();
+    const card = page.getByRole("region", { name: new RegExp(`^${name}: `) });
+    await expect.element(card.getByRole("button", { name: `Open ${name}` })).toBeVisible();
+    const [title, facts] = [
+      host?.querySelector(".rec-card h2"),
+      host?.querySelector(".rec-card p"),
+    ];
+    const pane = card.element();
+    expect(title?.clientHeight).toBeLessThanOrEqual(44);
+    expect(facts?.scrollWidth).toBe(facts?.clientWidth);
+    expect(pane.scrollHeight).toBe(pane.clientHeight);
+  });
+
+  it("does not widen a narrow page", async () => {
+    const name = "The Quarterly Customer Statement Import Reworked";
+    await mount(364, 780, { source: logOf(renamed("Search Index", name)) });
+    await expect.element(grip()).toBeVisible();
+    const scroller = host?.querySelector(".rec-page");
+    expect(scroller?.scrollWidth).toBe(scroller?.clientWidth);
+    const lane = page.getByRole("button", { name: new RegExp(`^${name} `) }).element();
+    const state = lane.querySelector(".rec-lane-state");
+    expect(state?.scrollWidth).toBe(state?.clientWidth);
+  });
+
+  it("does not make a short page scroll", async () => {
+    await mount(804, 692, {
+      source: logOf(renamed("Search Index", "The Quarterly Customer Statement Import Reworked")),
+    });
+    await expect.element(grip()).toBeVisible();
+    const scroller = host?.querySelector(".rec-page");
+    expect(host?.querySelector(".rec-headline")?.clientHeight).toBeGreaterThan(75);
+    expect(scroller?.scrollHeight).toBe(scroller?.clientHeight);
+  });
+});
+
+describe("many nights", () => {
+  it("leave a name its room beside a state from another day", async () => {
+    await mount(1160, 700, { source: logOf(fourNights()), live: null });
+    // The first night lies before the newest page of the log, and its workers' names with it.
+    const earlier = page.getByRole("button", { name: "Load Up To 5,000 Earlier Events" });
+    await earlier.click();
+    await expect.element(earlier).not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Show All" }).click();
+    await expect.poll(() => host?.querySelector(".rec-cluster")).toBeTruthy();
+    const [first] = host?.querySelectorAll<HTMLElement>(".rec-cluster") ?? [];
+    first?.click();
+    const lane = (name: string) =>
+      Array.from(host?.querySelectorAll(".rec-lane[data-single]") ?? []).find(({ textContent }) =>
+        textContent?.startsWith(name),
+      );
+    await expect.poll(() => lane("Flaky Ledger Test")?.textContent).toMatch(/Heard \w+ \d+$/);
+    const nameOf = (name: string) => lane(name)?.querySelector(".rec-lane-name");
+    const flaky = nameOf("Flaky Ledger Test");
+    expect(flaky?.scrollWidth).toBe(flaky?.clientWidth);
+    expect(nameOf("CSV Importer")?.clientWidth).toBeGreaterThanOrEqual(68);
+    expect(lane("CSV Importer")?.getAttribute("title")).toMatch(/Mid-Turn Since .*, \d\d:\d\d$/);
+  });
+
+  it("keep it in view that the list is cut to what needs a person", async () => {
+    await mount(1160, 700, { source: logOf(fourNights()), live: null });
+    await page.getByRole("button", { name: /^And \d+ / }).click();
+    const every = page.getByRole("button", { name: "Show Every Mark" });
+    await expect.element(every).toBeVisible();
+    const list = host?.querySelector(".rec-list");
+    // It opens at the playhead, which is at the end.
+    await expect.poll(() => list?.scrollTop).toBeGreaterThan(50);
+    const [note, box] = [every.element().getBoundingClientRect(), list?.getBoundingClientRect()];
+    expect(note.top).toBeGreaterThan(box?.top ?? Number.POSITIVE_INFINITY);
+    expect(note.bottom).toBeLessThan(box?.bottom ?? 0);
+  });
+});
+
+describe("a night that began before what is loaded", () => {
+  it("is counted from where that begins, until the rest is loaded", async () => {
+    await mount(1160, 820, { source: logOf(longNight()) });
+    const brief = () => host?.querySelector(".rec-digest")?.textContent;
+    await expect.poll(brief).toMatch(/^Since .*, Where The Loaded History Begins\. \d/);
+    await page.getByRole("button", { name: "Load Up To 5,000 Earlier Events" }).click();
+    await expect.poll(brief).toMatch(/^(Last Night|Since \w+ \d+, \d\d:\d\d)\. \d/);
+  });
+});
+
 // Last: an absence is the module's, and stays for whatever mounts after it.
 describe("a time away that began before what is loaded", () => {
   it("says that the counts are of a part of it, until the rest is loaded", async () => {
-    const at = night.seqOf("codexAsked");
-    const ts = EVENTS.find(({ seq }) => seq === at)?.ts ?? 0;
-    const workerId = night.workers["Night Desk"];
-    const long: DomainEvent[] = [
-      ...EVENTS.filter(({ seq }) => seq <= at),
-      ...Array.from({ length: PAGE_EVENTS }, (_, i) => ({
-        seq: at + 1 + i,
-        ts,
-        type: "worker_state",
-        payload: { workerId, state: "running" },
-      })),
-      ...EVENTS.filter(({ seq }) => seq > at).map(({ seq, type, payload, ...event }) => ({
-        seq: seq + PAGE_EVENTS,
-        ts: event.ts,
-        type,
-        payload,
-      })),
-    ];
     const [back, left] = [Date.now(), (EVENTS[0]?.ts ?? 0) + 30 * 60_000];
     localStorage.setItem("swarm.recorder.absence", JSON.stringify({ seen: back, left, back }));
     watchAbsence()();
     onTestFinished(() => localStorage.removeItem("swarm.recorder.absence"));
-    await mount(1160, 820, { source: logOf(long) });
+    await mount(1160, 820, { source: logOf(longNight()) });
     const brief = () => host?.querySelector(".rec-digest")?.textContent;
     await expect.poll(brief).toMatch(/Of That Only What Came After .* Is Loaded: \d/);
     const files = page.getByText(/^\d+ Files? Written Since Then$/);

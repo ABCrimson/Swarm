@@ -1,5 +1,5 @@
 import { Glyph } from "#components/recorder/Glyph";
-import { Button } from "#components/ui/Button";
+import { OpenWorker } from "#components/recorder/OpenWorker";
 import { useDeck } from "#hooks/useDeck";
 import { pluralize } from "#lib/format";
 import type { Absence } from "#lib/recorder/absence";
@@ -99,9 +99,7 @@ function Headline({
       </p>
       <div>
         {isLive(live, request.worker) && (
-          <Button size="sm" onClick={() => onOpenWorker(request.worker)}>
-            Open {name}
-          </Button>
+          <OpenWorker name={name} onOpen={() => onOpenWorker(request.worker)} />
         )}
         <button type="button" className="rec-btn" data-quiet="" onClick={() => deck.nextWaiting()}>
           {many ? "Show Them" : "Show It"}

@@ -79,8 +79,7 @@ export function ListView({
             <th scope="col">Lasted</th>
             <th scope="col">Cost</th>
           </tr>
-        </thead>
-        <tbody>
+          {/* In the head, which stays in view: rows alone do not say that others are left out. */}
           {only !== null && (
             <tr className="rec-list-gap">
               <td colSpan={6}>
@@ -91,6 +90,8 @@ export function ListView({
               </td>
             </tr>
           )}
+        </thead>
+        <tbody>
           {only === null && first === 0 && history !== null && (
             <tr className="rec-list-gap">
               <td colSpan={6}>{history}</td>

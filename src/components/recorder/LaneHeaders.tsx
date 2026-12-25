@@ -35,7 +35,7 @@ export function LaneHeaders({
         <p>{countWords(swarm.waiting, swarm.working)}</p>
       </div>
       {crowded ? (
-        <p className="rec-crowd" style={{ top: ruler + 12 }}>
+        <p className="rec-crowd" style={{ "--ruler": `${ruler}px` }}>
           <b>{pluralize("Worker", rows.length)}</b>
           Press A Stretch To Open It
         </p>
