@@ -97,7 +97,7 @@ Intel Core Ultra 9 290HX Plus while other work kept every core busy:
 | Engine | Loaded | p99 frame | Frames over 50 ms |
 | --- | --- | --- | --- |
 | Chromium | Newest 5,000 | 16.8 ms | None |
-| Chromium | All 50,000 | 16.8 ms | 4 in the first 6 of 24 drags (longest 133 ms), none in the other 18 |
+| Chromium | All 50,000 | 16.8 ms | Five in 2 of 15 sessions of six drags each, the longest 150 ms; cause not found |
 | WebKit in a 4-core Linux container, no GPU | Newest 5,000 | 81 to 173 ms; 29 to 33 ms while the machine was quiet | A fifth to three fifths on the busy machine |
 
 After a garbage collection the JavaScript heap holds 10 MB with 5,000 events and 22 MB with 50,000
