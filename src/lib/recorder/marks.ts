@@ -42,6 +42,7 @@ const GLYPHS = {
   shipped: glyph("square", "good", "M0 3.6V-3.2M-2.8-.6 0-3.4 2.8-.6"),
   shipFailed: glyph("square", "fail", "M0 3.8V-.6M-3-3.4H3M-2.4 1.4 0-1 2.4 1.4"),
   message: glyph("ring", "text", "M-3-1.4H3M-3 1.4H.8"),
+  model: glyph("ring", "text", "M-3-1.5H3L1.2-3.3M3 1.5H-3L-1.2 3.3"),
   killed: glyph("disc", "fail", CROSS),
   exited: glyph("disc", "fail", CROSS),
   input: glyph("ring", "text", "M-2.6-2-.4 0-2.6 2M.6 2.2H3"),
@@ -67,6 +68,7 @@ const WEIGHTS: Readonly<Record<keyof typeof GLYPHS | "waiting" | "waited", numbe
   cut: 61,
   shipped: 60,
   commit: 40,
+  model: 38,
   subagents: 35,
   message: 30,
   chat: 20,
@@ -176,4 +178,5 @@ const LABELS = {
   exited: "Exited",
   input: "Typed Input",
   file: "File Written",
+  model: "Model Changed",
 } as const;

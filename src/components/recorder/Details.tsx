@@ -11,6 +11,7 @@ import type { LogSource } from "#lib/recorder/feed";
 import { keyOf, markOf, titled } from "#lib/recorder/marks";
 import {
   type Moment,
+  modelAt,
   partlyLoaded,
   type Recording,
   SILENT_AFTER_MS,
@@ -75,6 +76,7 @@ export function Details({
   const title = running ? `This Turn, Still Running At ${stamp(from, spread)}` : line.words;
   const said = lastSaid(turn, running ? from : (turn?.end ?? moment.at));
   const lane = worker === null ? undefined : recording.lanes.get(worker);
+  const model = lane === undefined ? null : modelAt(lane, moment.seq, turn?.id ?? null);
   const cutShort = turn !== null && tornIn(recording, turn.start, turn.end ?? recording.now);
   const close = () => {
     deck.clear();
@@ -99,7 +101,7 @@ export function Details({
         <p>
           {stamp(moment.at, spread, true)}
           {lane !== undefined && `, ${runsOn(lane)}`}
-          {lane?.model != null && ` On ${escapeForDisplay(lane.model)}`}
+          {model !== null && ` On ${escapeForDisplay(model)}`}
         </p>
         <div className="rec-card-actions">
           {worker !== null && (live === null || live.has(worker)) && (
@@ -198,6 +200,12 @@ function fieldsOf(
     }
   } else if (moment.kind === "killed") {
     if (moment.kept) fields.push(["Work", "Its Worktree Had Unsaved Changes And Was Kept"]);
+  } else if (moment.kind === "model") {
+    if (moment.from !== null) {
+      fields.push(["Before", <code key="before">{escapeForDisplay(moment.from)}</code>]);
+    }
+    fields.push(["Now", <code key="now">{escapeForDisplay(moment.to)}</code>]);
+    if (moment.reason !== null) fields.push(["Reason", escapeForDisplay(moment.reason)]);
   } else if (moment.kind === "message") {
     fields.push(["Message", messageWords(moment.body)]);
   } else if (moment.kind === "failed") {

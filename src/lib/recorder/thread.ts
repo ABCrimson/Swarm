@@ -90,6 +90,7 @@ function joined(recording: Recording, moment: Moment): Step | null {
     case "interrupted":
     case "silent":
     case "refused":
+    case "model":
     case "subagents":
     case "called":
       return began(moment.turn);

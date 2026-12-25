@@ -53,6 +53,25 @@ describe("times", () => {
 });
 
 describe("tell", () => {
+  it.each([
+    ["session", "Model Changed To gpt-6-nova"],
+    ["turn", "Model Changed For This Turn To gpt-6-nova"],
+  ])("says how long a change of model by the %s lasts", (scope, words) => {
+    const moved = foldLog([
+      {
+        seq: 1,
+        ts: 0,
+        type: "agent_model_changed",
+        payload: { workerId: "w", turnId: "t", from: "gpt-6-astra", to: "gpt-6-nova", scope },
+      },
+    ]);
+    const [moment] = moved.moments;
+    if (moment === undefined) throw new Error("not marked");
+    expect(spoken(tell(moved, moment))).toBe(words);
+    const present = { now: 0, waiting: new Set<number>() };
+    expect(markOf(moved, moment, present).label).toBe("Model Changed");
+  });
+
   it("keeps a command, a path and an error apart from the words", () => {
     expect(tell(recording, at("codexAsked"))).toMatchObject({ quote: "pnpm add iconv-lite@0.7.2" });
     expect(spoken(tell(recording, at("stillWaiting")))).toBe(

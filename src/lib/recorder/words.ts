@@ -185,6 +185,12 @@ export function tell(recording: Recording, moment: Moment): Line {
       return line(isShellOnly(lane, moment.seq) ? "Its Shell Exited" : "Stopped By Itself");
     case "state":
       return line("Changed State To", titled(moment.state));
+    case "model":
+      return line(
+        moment.once ? "Model Changed For This Turn To" : "Model Changed To",
+        escapeForDisplay(moment.to),
+        true,
+      );
     case "input":
       return line("Was Given Input", moment.text && escapeForDisplay(moment.text), true);
     case "file":

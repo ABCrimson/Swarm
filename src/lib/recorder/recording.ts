@@ -211,6 +211,16 @@ type MomentDetail =
   | { readonly kind: "killed"; readonly kept: boolean; readonly turn: string | null }
   | { readonly kind: "exited" }
   | { readonly kind: "state"; readonly state: string }
+  /** The provider moved to another model by itself. */
+  | {
+      readonly kind: "model";
+      readonly turn: string | null;
+      readonly from: string | null;
+      readonly to: string;
+      /** Whether only its turn answers with it; the session's model then stays. */
+      readonly once: boolean;
+      readonly reason: string | null;
+    }
   | { readonly kind: "input"; readonly text: string | null }
   | { readonly kind: "file"; readonly path: string }
   | { readonly kind: "other"; readonly type: string }
@@ -243,6 +253,14 @@ interface Money {
   readonly tokens: number;
 }
 
+/** The model a worker answers with from this event on. */
+interface ModelUse {
+  readonly seq: number;
+  readonly model: string;
+  /** The one turn it is for; null when it holds until the next one. */
+  readonly turn: string | null;
+}
+
 export interface Lane {
   readonly id: string;
   /** Null when its spawn is not loaded. */
@@ -252,7 +270,8 @@ export interface Lane {
   /** `unknown` when no turn is loaded and an agent's start may be in what is not. */
   readonly kind: "agent" | "chat" | "terminal" | "unknown";
   readonly provider: string | null;
-  readonly model: string | null;
+  /** In log order; read it through {@link modelAt}. */
+  readonly models: readonly ModelUse[];
   /** Whether its provider reports a price; null when its session start is not loaded. */
   readonly priced: boolean | null;
   /** Its worktree. */
@@ -397,6 +416,12 @@ class LogView implements Iterable<DomainEvent> {
   }
 }
 
+/** The model `lane` answered with at the event `seq`, in `turn`; the first one known before any is. */
+export function modelAt({ models }: Lane, seq: number, turn: string | null): string | null {
+  const used = models.findLast((use) => use.seq <= seq && (use.turn === null || use.turn === turn));
+  return (used ?? models.find((use) => use.turn === null))?.model ?? null;
+}
+
 /** Whether part of the log between two times could not be read. */
 export function tornIn({ tears }: Recording, from: number, to: number): boolean {
   return tears.some((tear) => tear.from < to && tear.to > from);
@@ -502,7 +527,6 @@ class LaneDraft {
   name: string | null = null;
   spawn: number | null = null;
   provider: string | null = null;
-  model: string | null = null;
   priced: boolean | null = null;
   root: string | null = null;
   chats = false;
@@ -523,6 +547,7 @@ class LaneDraft {
   readonly requests: number[] = [];
   readonly ends: LaneEnd[] = [];
   readonly agentExits: number[] = [];
+  readonly models: ModelUse[] = [];
   readonly heard: number[] = [];
   readonly money: Money[] = [];
   #published: Lane | null = null;
@@ -564,7 +589,7 @@ class LaneDraft {
       spawn: this.spawn,
       kind: this.#kind(torn),
       provider: this.provider,
-      model: this.model,
+      models: this.models.slice(),
       priced: this.priced,
       root: this.root,
       first: this.first,
@@ -926,7 +951,8 @@ class Folding {
       case "agent_session_started": {
         lane.runs();
         lane.provider = text(p.provider);
-        lane.model = text(p.model);
+        const model = text(p.model);
+        if (model !== null) lane.models.push({ seq, model, turn: null });
         lane.root ??= text(p.cwd);
         const { nativeCost } = fields(p.capabilities);
         lane.priced = typeof nativeCost === "boolean" ? nativeCost : null;
@@ -949,12 +975,28 @@ class Folding {
         }
         return cut === null || mark({ kind: "cut", turn: cut });
       }
+      case "agent_model_changed": {
+        const to = text(p.to);
+        if (to === null) return false;
+        const from = text(p.from);
+        const id = text(p.turnId);
+        if (id === null) lane.runs();
+        else this.#turn(lane, id, seq, at);
+        const once = p.scope === "turn";
+        // The start of the session is not loaded: this names what it had till now.
+        if (lane.models.length === 0 && from !== null) {
+          lane.models.push({ seq: -1, model: from, turn: null });
+        }
+        lane.models.push({ seq, model: to, turn: once ? id : null });
+        return mark({ kind: "model", turn: id, from, to, once, reason: text(p.reason) });
+      }
       case "agent_turn_started": {
         const turn = new TurnDraft(lane, chatTurnId(seq), "unrecorded", seq, at);
         this.#turns.set(turn.data.id, turn);
         lane.turns.push(turn);
         lane.chats = true;
-        lane.model ??= text(p.model);
+        const model = text(p.model);
+        if (model !== null && lane.provider === null) lane.models.push({ seq, model, turn: null });
         return mark({ kind: "chat", turn: turn.data.id });
       }
       case "agent_permission_request": {

@@ -2,7 +2,8 @@ import { useSetAtom } from "jotai";
 import { useShallow } from "zustand/react/shallow";
 import { Recorder as Surface } from "#components/recorder/Recorder";
 import { useNavigate } from "#hooks/useNavigate";
-import { detailPanelOpenAtom, selectedWorkerIdAtom } from "#store/ui";
+import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
+import { detailPanelOpenAtom, detailTabAtom, selectedWorkerIdAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
 /** Recorder page: everything every worker did, from the persisted event log. */
@@ -10,6 +11,8 @@ export function Recorder(): React.ReactElement {
   const navigate = useNavigate();
   const select = useSetAtom(selectedWorkerIdAtom);
   const setDetailOpen = useSetAtom(detailPanelOpenAtom);
+  const setDetailTab = useSetAtom(detailTabAtom);
+  const waiting = useWaitingWorkers();
   const listed = useWorkerStore((state) => state.listed);
   // Compared shallowly: a chunk of terminal output replaces a worker, not an id.
   const ids = useWorkerStore(useShallow((state) => [...state.workers.keys()]));
@@ -30,6 +33,8 @@ export function Recorder(): React.ReactElement {
       onOpenWorker={(id) => {
         select(id);
         setDetailOpen(true);
+        // As from the top bar: what waits is answered in the chat.
+        if (waiting.includes(id)) setDetailTab("ai");
         navigate("workers");
       }}
       onSpawn={() => navigate("workers")}

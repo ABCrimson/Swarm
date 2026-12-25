@@ -9,7 +9,7 @@ import type { DomainEvent } from "#lib/event-bus";
 import { turnStart } from "#lib/recorder/as-of";
 import { Deck } from "#lib/recorder/deck";
 import type { LogSource } from "#lib/recorder/feed";
-import { foldLog, type Moment } from "#lib/recorder/recording";
+import { foldLog, type Moment, type Recording } from "#lib/recorder/recording";
 import { momentAt } from "#lib/recorder/thread";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
@@ -94,9 +94,13 @@ describe("the card of a moment", () => {
   /** Shows the card as a press on the strip would, with the playhead at `from` before it. */
   function card(
     moment: Moment,
-    { live = null, from }: { live?: ReadonlySet<string> | null; from?: number } = {},
+    {
+      live = null,
+      from,
+      of = recording,
+    }: { live?: ReadonlySet<string> | null; from?: number; of?: Recording } = {},
   ) {
-    const deck = new Deck({ recording, now: recording.to, live, left: null }, { from: null });
+    const deck = new Deck({ recording: of, now: of.to, live, left: null }, { from: null });
     if (from !== undefined) deck.goTo(from);
     deck.pick(moment);
     const onOpenWorker = vi.fn();
@@ -151,6 +155,48 @@ describe("the card of a moment", () => {
     expect(killed.field("Work")).toBe("Its Worktree Had Unsaved Changes And Was Kept");
     killed.unmount();
     expect(card(named("failed")).field("Error")).toMatch(/\S/);
+  });
+
+  it("says which model answered at that moment, and what a change of it was", () => {
+    const worker = { workerId: DESK };
+    const rows = [
+      [
+        "agent_session_started",
+        { provider: "claude_code", model: "claude-fable-5-2", sessionKey: "s", capabilities: {} },
+      ],
+      ["agent_tool_call", { turnId: "t", toolUseId: "c", name: "Agent", input: {} }],
+      [
+        "agent_model_changed",
+        {
+          turnId: "t",
+          from: "claude-fable-5-2",
+          to: "claude-opus-5-6",
+          scope: "session",
+          reason: "cyber",
+        },
+      ],
+    ] as const;
+    const changed = foldLog(
+      rows.map(([type, payload], i) => ({
+        seq: i + 1,
+        ts: START + i * 1000,
+        type,
+        payload: { ...worker, ...payload },
+      })),
+    );
+    const [sentOut, model] = changed.moments;
+    if (sentOut === undefined || model === undefined) throw new Error("two marks");
+    const before = card(sentOut, { of: changed });
+    expect(screen.getByText(/On claude-fable-5-2$/)).toBeInTheDocument();
+    before.unmount();
+    const { field } = card(model, { of: changed });
+    expect(screen.getByText(/On claude-opus-5-6$/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /: Model Changed To$/ })).toBeInTheDocument();
+    expect([field("Before"), field("Now"), field("Reason")]).toEqual([
+      "claude-fable-5-2",
+      "claude-opus-5-6",
+      "cyber",
+    ]);
   });
 
   it("shows what a message carried", () => {

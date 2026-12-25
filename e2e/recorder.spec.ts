@@ -87,7 +87,9 @@ test.describe("Recorder", () => {
     await expect(rows.filter({ hasText: "1 h 50 min Of Quiet" })).toHaveCount(1);
   });
 
-  test("follows the live log: an answered request no longer waits", async ({ page }) => {
+  test("follows the live log: an answered request no longer waits, and a new one opens on its chat", async ({
+    page,
+  }) => {
     const log = nightLog();
     const { main } = await openRecorder(page, log);
     const brief = main.getByRole("region", { name: "What Needs You" });
@@ -107,6 +109,29 @@ test.describe("Recorder", () => {
       },
     ]);
     await expect(brief).toContainText("Nothing Is Waiting On You");
+
+    // A worker that asks now is opened where it can be answered.
+    await emitEvents(page, [
+      {
+        seq: (log.at(-1)?.seq ?? 0) + 2,
+        ts: Date.now(),
+        type: "agent_permission_request",
+        payload: {
+          workerId,
+          turnId,
+          requestId: "again",
+          tool: "commandExecution",
+          input: { command: "pnpm test" },
+          message: "Run pnpm test",
+        },
+      },
+    ]);
+    await brief.getByRole("button", { name: "Open Search Index" }).click();
+    const panel = page.getByRole("complementary", { name: "Worker Details" });
+    await expect(panel.getByRole("tab", { name: "AI Chat" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   test("shows the newest events first, finds a cause before them, and loads the rest", async ({

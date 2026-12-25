@@ -9,6 +9,7 @@ import {
   FOLD_AFTER_MS,
   foldLog,
   LogFold,
+  modelAt,
   type Recording,
   SILENT_AFTER_MS,
 } from "#lib/recorder/recording";
@@ -572,6 +573,42 @@ describe("what the log cannot be trusted for", () => {
     expect(fold.snapshot(5000, { torn: true }).lanes.get(A)?.kind).toBe("unknown");
     fold.append([{ seq: 9, ts: 9000, type: "worker_input", payload: { workerId: B } }], true);
     expect(fold.snapshot().lanes.get(A)?.kind).toBe("unknown");
+  });
+
+  it("follows a move to another model: Claude Code's for good, Codex's for one turn", () => {
+    const moved = (scope: "session" | "turn", turnId: string | null, to: string) => {
+      const payload = { workerId: A, turnId, from: "m", to, scope, reason: "refusal" };
+      expect(EVENT_PAYLOAD_SCHEMAS.agent_model_changed.safeParse(payload).success).toBe(true);
+      return { type: "agent_model_changed", payload };
+    };
+    const rows = (scope: "session" | "turn") =>
+      log(
+        session(scope === "turn" ? "codex" : "claude_code"),
+        call("1", "Bash", {}, "one"),
+        moved(scope, "one", "n"),
+        settled({}, "one"),
+        call("2", "Bash", {}, "two"),
+      );
+    const modelsOf = (events: DomainEvent[]) => {
+      const { lanes, moments } = foldLog(events);
+      const lane = lanes.get(A);
+      if (lane === undefined) throw new Error("no lane");
+      expect(moments.map(({ kind }) => kind)).toContain("model");
+      return [
+        [2, "one"],
+        [3, "one"],
+        [4, "one"],
+        [5, "two"],
+      ].map(([seq, turn]) => modelAt(lane, Number(seq), String(turn)));
+    };
+    expect(modelsOf(rows("session"))).toEqual(["m", "n", "n", "n"]);
+    expect(modelsOf(rows("turn"))).toEqual(["m", "n", "n", "m"]);
+    // Without the session's start the change itself tells what the model was.
+    expect(modelsOf(rows("session").slice(1))).toEqual(["m", "n", "n", "n"]);
+    // Between turns it names none, and opens none.
+    const idle = foldLog(log(session("claude_code"), moved("session", null, "n")));
+    expect(idle.turns.size).toBe(0);
+    expect(idle.moments).toMatchObject([{ kind: "model", turn: null, to: "n", once: false }]);
   });
 
   it("keeps an unknown type, and a known one it cannot read, as plain marks", () => {

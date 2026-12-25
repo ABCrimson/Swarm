@@ -13,6 +13,9 @@ interface Payload {
   readonly model?: unknown;
   readonly cwd?: unknown;
   readonly sessionKey?: unknown;
+  readonly from?: unknown;
+  readonly to?: unknown;
+  readonly scope?: unknown;
   readonly capabilities?: unknown;
   readonly nativeCost?: unknown;
   readonly worktreePath?: unknown;
