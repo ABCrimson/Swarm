@@ -20,7 +20,9 @@ import type { DomainEventFrame } from "./tauri-ipc.ts";
  * (`Limits::default()` in `crates/swarmd/src/lib.rs`), and commands answer
  * from {@link SwarmdScript} over a fresh backend, with `events_since`
  * paging its own log (`limit` capped at `PAGE_LIMIT`, as the daemon caps
- * it) and any other command resolving `null`, always with `ok: true`.
+ * it), `list_agent_sessions` naming no session at its head, a command in
+ * `unknown` refused as an older daemon refuses it, and any other command
+ * resolving `null`.
  * The `system_metrics` heartbeat runs every 500 ms from the first
  * accepted socket on, whether or not a socket is open, and takes the next
  * seq without being logged, as the daemon's ephemeral events do
@@ -38,8 +40,10 @@ import type { DomainEventFrame } from "./tauri-ipc.ts";
 export interface SwarmdScript {
   /** The daemon token a `hello` must carry. */
   readonly token: string;
-  /** Fixed results per command name, over a fresh backend. */
+  /** Results per command name, over a fresh backend: a value, or a function of the arguments. */
   readonly replies?: Readonly<Record<string, unknown>>;
+  /** Commands this daemon is too old to know. */
+  readonly unknown?: readonly string[];
   /** Events already in the daemon's log when the page attaches. */
   readonly log?: readonly DomainEventFrame[];
 }
@@ -80,6 +84,12 @@ type ServerFrame =
       readonly id: string;
       readonly ok: true;
       readonly result: unknown;
+    }
+  | {
+      readonly frame: "rpcResult";
+      readonly id: string;
+      readonly ok: false;
+      readonly error: unknown;
     };
 
 /** `PROTOCOL_VERSION` in `protocol.rs`. */
@@ -97,6 +107,11 @@ const FRESH_BACKEND: Readonly<Record<string, unknown>> = {
   list_sessions: [],
   startup_notices: [],
 };
+
+/** Rust's `AgentSessionList`. `asOfSeq` is the log head read before the sessions. */
+export function agentSessions(asOfSeq: number, sessions: readonly unknown[]): unknown {
+  return { asOfSeq, turns: { limit: 3, running: sessions.length, queued: 0 }, sessions };
+}
 
 /** One accepted socket. */
 interface Connection {
@@ -226,12 +241,18 @@ export class FakeSwarmd {
         // A second `hello` on an established connection is ignored.
         const args = frame.args ?? {};
         this.rpcs.push({ cmd: frame.cmd, args });
-        this.send(conn, {
-          frame: "rpcResult",
-          id: frame.id,
-          ok: true,
-          result: this.reply(frame.cmd, args),
-        });
+        this.send(
+          conn,
+          this.script.unknown?.includes(frame.cmd)
+            ? {
+                frame: "rpcResult",
+                id: frame.id,
+                ok: false,
+                // `Registry::dispatch`'s refusal (`crates/swarm-core/src/commands/mod.rs`).
+                error: `Unknown Command: "${frame.cmd}".`,
+              }
+            : { frame: "rpcResult", id: frame.id, ok: true, result: this.reply(frame.cmd, args) },
+        );
       }
     });
     route.onClose(() => {
@@ -280,8 +301,14 @@ export class FakeSwarmd {
       const pageSize = Math.min(Number(limit), CAPS.replayPageSize);
       return this.log.filter((e) => e.seq > Number(afterSeq)).slice(0, pageSize);
     }
-    const replies = { ...FRESH_BACKEND, ...this.script.replies };
-    return structuredClone(replies[cmd] ?? null);
+    const replies: Readonly<Record<string, unknown>> = {
+      ...FRESH_BACKEND,
+      list_agent_sessions: agentSessions(this.headSeq, []),
+      ...this.script.replies,
+    };
+    const reply = replies[cmd];
+    const result: unknown = typeof reply === "function" ? reply(args) : reply;
+    return structuredClone(result ?? null);
   }
 
   private send(conn: Connection, frame: ServerFrame | DomainEventFrame): void {
