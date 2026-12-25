@@ -343,8 +343,8 @@ jobs:
       # the sha256 of the musl tarball (the release's .sha256 asset) by hand.
       - name: Install cargo-deny
         env:
-          CARGO_DENY_VERSION: 0.22.2
-          CARGO_DENY_SHA256: 9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
+          CARGO_DENY_VERSION: 0.22.3
+          CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
         run: |
           set -euo pipefail
           asset="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
