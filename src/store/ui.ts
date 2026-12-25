@@ -122,6 +122,18 @@ export const sidebarCollapsedAtom = atomWithSettings("swarm:ui:sidebarCollapsed"
 /** Whether the sidebar shows icons only: by the user's choice, or for want of room, which leaves the choice as it is. */
 export const sidebarIconsAtom = atom((get) => get(narrowWindowAtom) || get(sidebarCollapsedAtom));
 
+/** Whether the system asks for a light window. */
+export const lightSchemeAtom = mediaAtom("(prefers-color-scheme: light)");
+
+const COLOR_THEMES = ["system", "dark", "light"] as const;
+export type ColorTheme = (typeof COLOR_THEMES)[number];
+
+/** The thread shell's colours. The classic view has one set and takes no part in it. */
+export const colorThemeAtom = atomWithSettings<ColorTheme>("swarm:ui:color-theme", "system", {
+  label: "Color Theme",
+  schema: z.enum(COLOR_THEMES),
+});
+
 interface ThemePrefs {
   readonly particlesEnabled: boolean;
   readonly gpuOverlay: boolean;

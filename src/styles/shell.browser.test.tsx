@@ -1,0 +1,261 @@
+// The thread shell's colours, faces, marks and controls in Chromium and
+// WebKit, in both themes: every pair of tokens that may stand on one another,
+// then the marks and the controls as the page paints them. A ratio is
+// WCAG 2's, taken from the pixel a canvas makes of the computed colours, so
+// `color-mix()` and a see-through fill count as they are drawn.
+
+import "#test/browser-styles";
+import "@fontsource-variable/hanken-grotesk/index.css";
+import "@fontsource-variable/hanken-grotesk/wght-italic.css";
+import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/ibm-plex-mono/500.css";
+import "@fontsource/ibm-plex-sans-arabic/arabic-400.css";
+import "@fontsource/ibm-plex-sans-arabic/arabic-500.css";
+import "@fontsource/ibm-plex-sans-hebrew/hebrew-400.css";
+import "@fontsource/ibm-plex-sans-hebrew/hebrew-500.css";
+import "#styles/shell.css";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { page } from "vitest/browser";
+import { StatusMark } from "#components/thread/StatusMark";
+import { SwarmToaster } from "#components/ui/Toast";
+import { URGENCY } from "#lib/thread/status";
+
+const { documentElement: html } = document;
+
+let host: HTMLElement;
+let root: Root;
+
+beforeEach(() => {
+  html.setAttribute("data-shell", "");
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  root.unmount();
+  host.remove();
+  html.removeAttribute("data-shell");
+  html.removeAttribute("data-theme");
+  await page.viewport(1280, 800);
+});
+
+function draw(ui: React.ReactNode): void {
+  flushSync(() => root.render(ui));
+}
+
+const canvas = document.createElement("canvas");
+canvas.width = 1;
+canvas.height = 1;
+const context = canvas.getContext("2d", { willReadFrequently: true });
+if (context === null) throw new Error("No 2D context");
+const pixel = context;
+
+/** The relative luminance of the pixel that `colors`, painted one over the other, leave. */
+function luminance(colors: readonly string[]): number {
+  pixel.clearRect(0, 0, 1, 1);
+  for (const color of colors) {
+    pixel.fillStyle = color;
+    pixel.fillRect(0, 0, 1, 1);
+  }
+  const [r = 0, g = 0, b = 0] = [...pixel.getImageData(0, 0, 1, 1).data].map((byte) => {
+    const s = byte / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** The contrast of `color` over `grounds`, which lie one over the other. */
+function ratio(color: string, grounds: readonly string[]): number {
+  const [a, b] = [luminance([...grounds, color]), luminance(grounds)];
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+/** The backgrounds under `el`'s text, its own last. */
+function groundsOf(el: Element | null): string[] {
+  return el === null ? [] : [...groundsOf(el.parentElement), getComputedStyle(el).backgroundColor];
+}
+
+/** A colour token's value under the theme that is on. */
+function token(name: string): string {
+  const el = document.createElement("span");
+  el.style.color = `var(--color-${name})`;
+  host.append(el);
+  const { color } = getComputedStyle(el);
+  el.remove();
+  return color;
+}
+
+const GROUNDS = ["void", "surface-0", "surface-1", "surface-2"] as const;
+const TEXT = ["fg-bright", "fg", "fg-muted", "live", "amber", "rose"] as const;
+
+/** What stands on what, and the least it may differ: 4.5 for words, 3 for what is only seen. */
+const PAIRS: readonly (readonly [string, string, number])[] = [
+  ...TEXT.flatMap((ink) => GROUNDS.map((ground) => [ink, ground, 4.5] as const)),
+  ["void", "fg-bright", 4.5],
+  ["diff-add-ink", "diff-add", 4.5],
+  ["diff-add-ink", "diff-add-word", 4.5],
+  ["diff-del-ink", "diff-del", 4.5],
+  ["diff-del-ink", "diff-del-word", 4.5],
+  ["border-control", "void", 3],
+  ["border-control", "surface-1", 3],
+  ["border-control", "surface-2", 3],
+  ["spine", "void", 3],
+  ["spine-new", "void", 4.5],
+  // The pressed ends of the record, never the only carrier: a floor of ours, not WCAG's.
+  ["spine-faint", "void", 1.9],
+];
+
+describe.for(["dark", "light"] as const)("the %s theme", (theme) => {
+  beforeEach(() => html.setAttribute("data-theme", theme));
+
+  it("keeps every pair of colours apart", () => {
+    expect(getComputedStyle(html).colorScheme).toBe(theme);
+    const low = PAIRS.map(([ink, ground, least]) => ({
+      pair: `${ink} on ${ground}`,
+      ratio: ratio(token(ink), [token(ground)]),
+      least,
+    })).filter((pair) => !(pair.ratio >= pair.least));
+    expect(low).toEqual([]);
+  });
+
+  it("paints every mark and every control clear of every ground", () => {
+    draw(
+      <div data-frame="threads">
+        {GROUNDS.map((ground) => (
+          <div key={ground} data-ground={ground} style={{ background: `var(--color-${ground})` }}>
+            {URGENCY.map((kind) => (
+              <StatusMark key={kind} kind={kind} />
+            ))}
+            <button type="button" className="quiet">
+              Q
+            </button>
+            <button type="button" className="quiet" aria-expanded="true">
+              Q
+            </button>
+            <button type="button" className="button">
+              Deny
+            </button>
+            <button type="button" className="button main">
+              Send
+            </button>
+            <kbd>Ctrl K</kbd>
+          </div>
+        ))}
+        {/* A question stands on the page in the rail, and on its card in the thread: nowhere else. */}
+        {(["void", "surface-2"] as const).map((ground) => (
+          <div key={ground} data-ground={ground} style={{ background: `var(--color-${ground})` }}>
+            <button type="button" className="button" aria-disabled="true">
+              Allow Once
+            </button>
+          </div>
+        ))}
+      </div>,
+    );
+    const low: string[] = [];
+    const judge = (el: Element, colour: string, least: number): void => {
+      const grounds = groundsOf(el);
+      const is = ratio(colour, grounds);
+      const on = el.closest("[data-ground]")?.getAttribute("data-ground");
+      if (!(is >= least)) low.push(`${el.outerHTML} on ${on}: ${is.toFixed(2)}`);
+    };
+    const shapes = host.querySelectorAll(".mark :is(path, circle, rect)");
+    // Nine states have a shape, and Working is four lines.
+    expect(shapes).toHaveLength(GROUNDS.length * 12);
+    for (const shape of shapes) {
+      const { fill, stroke } = getComputedStyle(shape);
+      judge(shape, fill === "none" ? stroke : fill, 3);
+    }
+    const words = host.querySelectorAll("button, kbd");
+    expect(words).toHaveLength(GROUNDS.length * 5 + 2);
+    for (const el of words) judge(el, getComputedStyle(el).color, 4.5);
+    expect(low).toEqual([]);
+  });
+
+  it("keeps the words of every toast readable", async () => {
+    draw(<SwarmToaster />);
+    const kinds = ["success", "error", "warning", "info"] as const;
+    const said = ["Plain", ...kinds].map((kind) => `${kind} in ${theme}`);
+    toast(said[0]);
+    for (const kind of kinds) toast[kind](`${kind} in ${theme}`);
+    for (const words of said) {
+      const el = page.getByText(words, { exact: true });
+      await expect.element(el).toBeInTheDocument();
+      const { color } = getComputedStyle(el.element());
+      expect(ratio(color, groundsOf(el.element())), words).toBeGreaterThanOrEqual(4.5);
+    }
+    toast.dismiss();
+  });
+});
+
+describe("the faces", () => {
+  it.for([
+    ["Hanken Grotesk Variable", "400 14px", "var(--font-sans)", "Threads"],
+    ["Hanken Grotesk Variable", "italic 600 14px", "var(--font-sans)", "Threads"],
+    ["IBM Plex Mono", "400 12px", "var(--font-mono)", "cargo test"],
+    ["IBM Plex Mono", "500 12px", "var(--font-mono)", "cargo test"],
+    ["IBM Plex Sans Arabic", "400 14px", "var(--font-sans)", "مرحبا"],
+    ["IBM Plex Sans Arabic", "500 14px", "var(--font-mono)", "مرحبا"],
+    ["IBM Plex Sans Hebrew", "400 14px", "var(--font-sans)", "שלום"],
+    ["IBM Plex Sans Hebrew", "500 14px", "var(--font-mono)", "שלום"],
+  ] as const)("%s, %s, is named by the tokens and loads", async ([family, font, role, words]) => {
+    draw(
+      <p data-frame="threads" style={{ fontFamily: role }}>
+        {words}
+      </p>,
+    );
+    const p = host.querySelector("p");
+    expect(p && getComputedStyle(p).fontFamily).toContain(family);
+    const faces = await document.fonts.load(`${font} "${family}"`, words);
+    expect(faces.map((face) => face.status)).toContain("loaded");
+  });
+
+  it("asks Hanken Grotesk for no optical size, also outside the frame", () => {
+    expect(getComputedStyle(html).fontVariationSettings).toBe("normal");
+  });
+});
+
+describe("the marks and the controls", () => {
+  it("moves the four lines of Working one behind the other", () => {
+    draw(<StatusMark kind="working" />);
+    const lines = [...host.querySelectorAll("path")].map((line) => getComputedStyle(line));
+    expect(lines.map((line) => line.animationName)).toEqual(["step", "step", "step", "step"]);
+    expect(lines.map((line) => line.animationDelay)).toEqual(["0s", "0.25s", "0.5s", "0.75s"]);
+  });
+
+  it("gives a finger 44 px in a window of one column, and draws no more", async () => {
+    draw(
+      <div data-frame="threads">
+        <button type="button" className="button">
+          Deny
+        </button>
+        <button type="button" className="button" aria-disabled="true">
+          Allow Once
+        </button>
+        <button type="button" className="button main">
+          Send
+        </button>
+        <button type="button" className="button tall">
+          Open
+        </button>
+        <button type="button" className="quiet" aria-label="Back" aria-expanded="true" />
+      </div>,
+    );
+    /** How high each button is, and how much of that its background fills. */
+    const heights = () => {
+      const buttons = [...host.querySelectorAll("button")];
+      return buttons.map((button) => {
+        const { height } = button.getBoundingClientRect();
+        const { backgroundClip, borderTopWidth, borderBottomWidth } = getComputedStyle(button);
+        const clear = Number.parseFloat(borderTopWidth) + Number.parseFloat(borderBottomWidth);
+        return `${height}, ${backgroundClip === "padding-box" ? height - clear : height} drawn`;
+      });
+    };
+    const drawn = [28, 28, 28, 32, 28];
+    expect(heights()).toEqual(drawn.map((height) => `${height}, ${height} drawn`));
+    await page.viewport(390, 844);
+    expect(heights()).toEqual(drawn.map((height) => `44, ${height} drawn`));
+  });
+});

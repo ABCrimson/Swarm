@@ -228,3 +228,78 @@
   background: oklch(from var(--color-surface-1) l c h / 0.7);
   backdrop-filter: blur(12px) saturate(1.5);
 }
+
+/* The thread shell, while it is on screen (`useColorTheme`). It names the same tokens again, so the
+   palette and the toasts over it follow. Which may stand on which, and by how much they differ:
+   shell.browser.test.tsx. */
+:root[data-shell] {
+  color-scheme: dark;
+  --color-void: oklch(0.188 0.004 230);
+  --color-surface-0: oklch(0.163 0.004 230);
+  --color-surface-1: oklch(0.215 0.005 230);
+  --color-surface-2: oklch(0.232 0.005 230);
+  --color-fg-bright: oklch(0.925 0.004 230);
+  --color-fg: oklch(0.755 0.007 230);
+  --color-fg-muted: oklch(0.635 0.009 230);
+  --color-border: oklch(0.27 0.005 230);
+  --color-border-control: oklch(0.55 0.01 230);
+  --color-spine: oklch(0.52 0.008 230);
+  --color-spine-new: oklch(0.755 0.007 230);
+  --color-spine-faint: oklch(0.4 0.006 230);
+  --color-live: oklch(0.8 0.1 200);
+  --color-amber: oklch(0.8 0.12 75);
+  --color-rose: oklch(0.72 0.145 22);
+  --color-diff-add: oklch(0.245 0.028 165);
+  --color-diff-add-word: oklch(0.335 0.055 165);
+  --color-diff-add-ink: oklch(0.915 0.02 165);
+  --color-diff-del: oklch(0.232 0.026 20);
+  --color-diff-del-word: oklch(0.33 0.065 20);
+  --color-diff-del-ink: oklch(0.8 0.025 20);
+  --color-fg-dim: var(--color-fg-muted);
+  --color-border-2: var(--color-border);
+  --color-border-3: var(--color-border-control);
+  --color-surface-3: var(--color-surface-2);
+  --color-lime: var(--color-fg-bright);
+  --color-plasma: var(--color-fg-bright);
+  --color-plasma-bright: var(--color-fg-bright);
+  --color-plasma-dim: var(--color-fg-muted);
+  --color-rose-bright: var(--color-rose);
+  --shadow-lift: 0 20px 48px -20px oklch(0 0 0 / 0.75), 0 2px 8px -2px oklch(0 0 0 / 0.4);
+  --font-sans:
+    "Hanken Grotesk Variable", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-sans-serif,
+    system-ui, sans-serif;
+  /* DM Sans has an optical size to set; Hanken Grotesk has none. */
+  --font-sans--font-variation-settings: normal;
+  --font-display: var(--font-sans);
+  --font-mono:
+    "IBM Plex Mono", "IBM Plex Sans Arabic", "IBM Plex Sans Hebrew", ui-monospace, monospace;
+}
+
+:root[data-shell][data-theme="light"] {
+  color-scheme: light;
+  --color-void: oklch(0.968 0.002 230);
+  --color-surface-0: oklch(0.938 0.003 230);
+  --color-surface-1: oklch(0.945 0.003 230);
+  --color-surface-2: oklch(0.997 0 0);
+  --color-fg-bright: oklch(0.255 0.008 230);
+  --color-fg: oklch(0.43 0.01 230);
+  --color-fg-muted: oklch(0.515 0.011 230);
+  --color-border: oklch(0.89 0.003 230);
+  --color-border-control: oklch(0.6 0.012 230);
+  --color-spine: oklch(0.62 0.01 230);
+  --color-spine-new: oklch(0.43 0.01 230);
+  --color-spine-faint: oklch(0.76 0.006 230);
+  --color-live: oklch(0.5 0.085 210);
+  --color-amber: oklch(0.51 0.105 65);
+  --color-rose: oklch(0.51 0.17 25);
+  --color-diff-add: oklch(0.942 0.025 165);
+  --color-diff-add-word: oklch(0.885 0.055 165);
+  --color-diff-add-ink: oklch(0.29 0.03 165);
+  --color-diff-del: oklch(0.945 0.018 20);
+  --color-diff-del-word: oklch(0.89 0.045 20);
+  --color-diff-del-ink: oklch(0.42 0.05 20);
+  /* The lightness of a typed toast's ground (Toast.tsx). */
+  --toast-lightness: 0.95;
+  --shadow-lift:
+    0 20px 44px -22px oklch(0.2 0.02 230 / 0.4), 0 1px 4px -1px oklch(0.2 0.02 230 / 0.14);
+}

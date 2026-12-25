@@ -5,7 +5,8 @@ import { Toaster as SonnerToaster } from "sonner";
  * classes on the toaster element. Sonner reads `--normal-*` for plain toasts
  * and — because `richColors` is on — `--success-*`, `--error-*`, `--warning-*`
  * and `--info-*` for typed ones. Typed toasts are dark tints of their accent
- * token (same hue, via relative color syntax). Sonner injects its own
+ * token (same hue, via relative color syntax), and light ones where tokens.css
+ * sets `--toast-lightness`; an accent that is grey keeps its tint grey. Sonner injects its own
  * defaults for these variables in an unlayered stylesheet, which outranks the
  * `utilities` layer; the important modifier (`!`) makes the palette win
  * (an important declaration in a layer outranks a normal unlayered one).
@@ -15,17 +16,17 @@ const TOASTER_CLASS = [
   "[--normal-bg:oklch(from_var(--color-surface-2)_l_c_h/0.9)]!",
   "[--normal-border:var(--color-border-2)]!",
   "[--normal-text:var(--color-fg)]!",
-  "[--success-bg:oklch(from_var(--color-lime)_0.14_0.06_h/0.9)]!",
-  "[--success-border:oklch(from_var(--color-lime)_0.55_0.12_h)]!",
+  "[--success-bg:oklch(from_var(--color-lime)_var(--toast-lightness,0.14)_min(c,0.06)_h/0.9)]!",
+  "[--success-border:oklch(from_var(--color-lime)_0.55_min(c,0.12)_h)]!",
   "[--success-text:var(--color-lime)]!",
-  "[--error-bg:oklch(from_var(--color-rose)_0.14_0.06_h/0.9)]!",
-  "[--error-border:oklch(from_var(--color-rose)_0.5_0.14_h)]!",
+  "[--error-bg:oklch(from_var(--color-rose)_var(--toast-lightness,0.14)_min(c,0.06)_h/0.9)]!",
+  "[--error-border:oklch(from_var(--color-rose)_0.5_min(c,0.14)_h)]!",
   "[--error-text:var(--color-rose)]!",
-  "[--warning-bg:oklch(from_var(--color-amber)_0.14_0.06_h/0.9)]!",
-  "[--warning-border:oklch(from_var(--color-amber)_0.55_0.12_h)]!",
+  "[--warning-bg:oklch(from_var(--color-amber)_var(--toast-lightness,0.14)_min(c,0.06)_h/0.9)]!",
+  "[--warning-border:oklch(from_var(--color-amber)_0.55_min(c,0.12)_h)]!",
   "[--warning-text:var(--color-amber)]!",
-  "[--info-bg:oklch(from_var(--color-plasma)_0.14_0.06_h/0.9)]!",
-  "[--info-border:oklch(from_var(--color-plasma)_0.55_0.12_h)]!",
+  "[--info-bg:oklch(from_var(--color-plasma)_var(--toast-lightness,0.14)_min(c,0.06)_h/0.9)]!",
+  "[--info-border:oklch(from_var(--color-plasma)_0.55_min(c,0.12)_h)]!",
   "[--info-text:var(--color-plasma)]!",
 ].join(" ");
 

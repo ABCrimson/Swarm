@@ -1,0 +1,302 @@
+/*
+ * The thread shell. It loads with the shell's own chunk, never with the first
+ * screen, and the classic view stands in the same document: every rule here is
+ * under `[data-frame]`, `.tile` or a class of the shell.
+ *
+ * Colours, faces and the one shadow are roles of tokens.css, which names them
+ * again under `:root[data-shell]`. Text is 11, 12, 13, 14, 16 or 20 px, in mono
+ * too, on lines of whole pixels. Radii are 4, 6, 8 and 12, distances steps of 4.
+ */
+
+@layer components {
+  /* ── Frame ─────────────────────────────────────── */
+  [data-frame],
+  .tile {
+    /* Durations that a rule may use: reduced motion makes both zero. */
+    --fast: 120ms;
+    --fold: 160ms;
+    background: var(--color-void);
+    color: var(--color-fg-bright);
+    font: 400 14px / 23px var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    /* Arabic and Hebrew stop at weight 500, and the mono face has no italic: neither is faked. */
+    font-synthesis: none;
+  }
+
+  :where([data-frame], .tile) {
+    :where(b, strong) {
+      font-weight: 600;
+    }
+
+    :where(code, pre, samp) {
+      font-size: 12px;
+      font-variant-ligatures: none;
+    }
+
+    :where(kbd) {
+      font: 500 11px / 16px var(--font-sans);
+      color: var(--color-fg-muted);
+    }
+
+    ::placeholder {
+      color: var(--color-fg-muted);
+      opacity: 1;
+    }
+
+    ::selection {
+      background: color-mix(in oklab, var(--color-live) 32%, var(--color-void));
+    }
+
+    /* The ring itself is the base rule of tokens.css; what has no corners of its own gets the mark's. */
+    :where(:focus-visible) {
+      border-radius: 4px;
+    }
+  }
+
+  /* ── Marks ─────────────────────────────────────── */
+  .icon {
+    display: block;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* A thread's state (StatusMark). The parts that differ by colour differ by shape as well. */
+  .mark {
+    display: block;
+    flex: none;
+    width: 12px;
+    height: 12px;
+    color: var(--color-fg-muted);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .mark-fill {
+    color: var(--color-fg-bright);
+    fill: currentColor;
+    stroke: none;
+  }
+
+  .mark-wait {
+    color: var(--color-amber);
+  }
+
+  .mark-fail {
+    color: var(--color-rose);
+  }
+
+  .mark-live {
+    color: var(--color-live);
+  }
+
+  .mark-dash {
+    stroke-dasharray: 1.6 2.6;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    /* A log that is being written: each line is bright for a quarter of a second, then fades in two steps. */
+    .mark[data-kind="working"] path {
+      opacity: 0.3;
+      animation: step 1s step-end infinite;
+
+      &:nth-child(2) {
+        animation-delay: 0.25s;
+      }
+
+      &:nth-child(3) {
+        animation-delay: 0.5s;
+      }
+
+      &:nth-child(4) {
+        animation-delay: 0.75s;
+      }
+    }
+  }
+
+  /* ── Controls ──────────────────────────────────── */
+  /* A control that is only an icon. */
+  .quiet {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    color: var(--color-fg-muted);
+    cursor: pointer;
+
+    &:hover,
+    &[aria-expanded="true"] {
+      background-color: var(--color-surface-2);
+      color: var(--color-fg-bright);
+    }
+
+    &[aria-pressed="true"] {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  .button {
+    --tint: 9%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 6px;
+    background-color: color-mix(in oklab, var(--color-fg-bright) var(--tint), transparent);
+    color: var(--color-fg-bright);
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover {
+      --tint: 15%;
+    }
+
+    &.tall {
+      height: 32px;
+      padding: 0 16px;
+    }
+
+    &.main {
+      background-color: var(--color-fg-bright);
+      color: var(--color-void);
+
+      &:hover {
+        background-color: color-mix(in oklab, var(--color-fg-bright) 86%, var(--color-void));
+      }
+    }
+
+    /* A held button keeps one look, also under the pointer and while it is pressed. */
+    &[aria-disabled="true"],
+    &[aria-disabled="true"]:hover {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 3%, transparent);
+      color: var(--color-fg-muted);
+      cursor: default;
+    }
+  }
+
+  /* A row of buttons. */
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* ── Touch, and a window of one column ─────────── */
+  @media (pointer: coarse) {
+    .quiet {
+      width: 40px;
+      height: 40px;
+    }
+
+    .button,
+    .button.tall {
+      height: 36px;
+    }
+
+    /* No keyboard, no names of keys. */
+    :where([data-frame], .tile) kbd {
+      display: none;
+    }
+  }
+
+  /* 44 px to press, and as much drawn as before: the rest is a clear border. A `background`
+     shorthand on one of these would undo the clip and paint it. */
+  @media (width < 760px) {
+    .quiet,
+    .button,
+    .button.tall {
+      --drawn: 28px;
+      height: 44px;
+      border: 0 solid transparent;
+      border-block-width: calc((44px - var(--drawn)) / 2);
+      border-radius: 6px / calc(6px + (44px - var(--drawn)) / 2);
+      background-clip: padding-box;
+    }
+
+    .button.tall {
+      --drawn: 32px;
+    }
+
+    .quiet {
+      width: 44px;
+      border-width: 8px;
+      border-radius: 14px;
+    }
+  }
+
+  /* ── What the system asks for ──────────────────── */
+  @media (prefers-reduced-motion: reduce) {
+    [data-frame],
+    .tile {
+      --fast: 0ms;
+      --fold: 0ms;
+    }
+  }
+
+  @media (prefers-contrast: more) {
+    [data-frame],
+    .tile {
+      --color-fg-muted: var(--color-fg);
+      --color-fg-dim: var(--color-fg);
+      --color-spine: var(--color-spine-new);
+      --color-spine-faint: var(--color-fg);
+      --color-border: var(--color-fg);
+      --color-border-2: var(--color-fg);
+      --color-border-3: var(--color-fg);
+      --color-border-control: var(--color-fg);
+    }
+
+    .button {
+      box-shadow: inset 0 0 0 1px var(--color-fg);
+    }
+  }
+
+  /* Forced colours drop every fill, and would paint the clear border above. */
+  @media (forced-colors: active) {
+    .button,
+    .button.tall {
+      border: 1px solid;
+      border-radius: 6px;
+
+      &[aria-disabled="true"] {
+        border-color: GrayText;
+        color: GrayText;
+      }
+    }
+
+    .quiet {
+      border: 0;
+    }
+  }
+}
+
+@keyframes step {
+  0% {
+    opacity: 1;
+  }
+
+  25% {
+    opacity: 0.55;
+  }
+
+  50%,
+  100% {
+    opacity: 0.3;
+  }
+}
