@@ -183,10 +183,21 @@ function ParticleCanvas(): React.ReactElement {
     };
   }, [targets]);
 
+  // The readouts describe the running canvas, so they reset when it unmounts.
+  // Separate from the render loop's cleanup, which also runs on every resize.
+  useEffect(
+    () => () => {
+      setGpuFrameTime(0);
+      setParticleCount(PARTICLE_CAPACITY);
+    },
+    [setGpuFrameTime, setParticleCount],
+  );
+
   // ── Render loop ──
   useEffect(() => {
     if (!device || !context || !system) return;
     let raf = 0;
+    let stopped = false;
     let lastFrame: number | null = null;
     let backlogMs = 0;
     let measuring = false;
@@ -254,7 +265,8 @@ function ParticleCanvas(): React.ReactElement {
           device.queue.onSubmittedWorkDone().then(
             () => {
               measuring = false;
-              recordLatency(performance.now() - submitted);
+              // A measurement can outlive the loop that started it.
+              if (!stopped) recordLatency(performance.now() - submitted);
             },
             () => {
               measuring = false;
@@ -268,7 +280,10 @@ function ParticleCanvas(): React.ReactElement {
     };
 
     raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(raf);
+    };
   }, [device, context, system, targets, setGpuFrameTime, setParticleCount]);
 
   return (

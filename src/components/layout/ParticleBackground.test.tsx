@@ -390,4 +390,39 @@ describe("ParticleBackground canvas", () => {
     expect(vi.mocked(device.queue.onSubmittedWorkDone).mock.calls.length).toBe(started);
     expect(outstanding).toHaveLength(1);
   });
+
+  it("resets the readouts on unmount, also when a GPU measurement is still in flight", async () => {
+    const store = getDefaultStore();
+    store.set(gpuFrameTimeAtom, 0);
+    store.set(particleCountAtom, PARTICLE_CAPACITY);
+    vi.mocked(createParticleSystem).mockResolvedValue(system);
+    /** Ms the scripted clock has advanced since the current frame began. */
+    let gpuElapsed = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock + gpuElapsed);
+    const outstanding: Array<() => void> = [];
+    vi.mocked(device.queue.onSubmittedWorkDone).mockImplementation(() => {
+      const done = Promise.withResolvers<undefined>();
+      outstanding.push(() => done.resolve(undefined));
+      return done.promise;
+    });
+    const { unmount } = render(<ParticleBackground />);
+    await act(async () => {});
+
+    // Two full windows of 10 ms samples, the last one left pending.
+    for (let sample = 1; sample <= 60; sample++) {
+      gpuElapsed = 0;
+      tick(1);
+      gpuElapsed = 10;
+      if (sample < 60) await act(async () => outstanding.shift()?.());
+    }
+    expect(store.get(gpuFrameTimeAtom)).toBeCloseTo(10, 5);
+    expect(store.get(particleCountAtom)).toBeLessThan(PARTICLE_CAPACITY);
+    expect(outstanding).toHaveLength(1);
+
+    unmount();
+    await act(async () => outstanding.shift()?.());
+
+    expect(store.get(gpuFrameTimeAtom)).toBe(0);
+    expect(store.get(particleCountAtom)).toBe(PARTICLE_CAPACITY);
+  });
 });
