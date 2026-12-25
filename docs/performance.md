@@ -192,10 +192,13 @@ Vendor code is split into dedicated chunks by `rolldownOptions.output.codeSplitt
 | Chunk | Contents |
 |-------|----------|
 | `react-vendor` | `react`, `react-dom`, `scheduler` |
-| `graph` | `@xyflow/react`, `elkjs` |
-| `terminal` | `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-webgl` |
 | `state` | `zustand`, `immer`, `jotai` |
-| `charts` | `recharts`, `d3-*` |
+| `d3-shared` | `d3-color`, `d3-interpolate` (used by both `graph` and `charts`) |
+| `graph` | `@xyflow/react` with its other d3 modules (`d3-zoom`, `d3-selection`, `d3-drag`, `d3-transition`, `d3-dispatch`, `d3-ease`, `d3-timer`), `elkjs` |
+| `terminal` | `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-webgl` |
+| `charts` | `recharts` and its other `d3-*` |
+
+The order matters: a group also takes its modules' dependencies and the first match wins, so `state` and `d3-shared` come before `graph`, and only the lazy Workers page loads `graph`.
 
 `@anthropic-ai/sdk` has no vendor group. Only `src/lib/anthropic.ts` imports it, and every runtime importer of that module loads on demand: the lazily loaded Workers, Settings and Tools pages, and the `import("#lib/ai-chat")` in `useWorkerEvents`. Rolldown therefore places the SDK in chunks those pages load, off the startup path.
 
