@@ -690,7 +690,7 @@ Emits `ship_progress` for the `"push"` step, and -- when `finalStep` is `true` (
 | `finalStep` | `boolean` | Yes      | `true` for "Commit + Push" (no compare-page step follows)             |
 | `expectedRemote` | `string \| null` | No | The previewed `ShipPreflight.remote`; under the repo lock, before git runs, origin's redacted push URL must equal it, or `pushRejected`. Omitted or `null`, the push is not bound to a preview |
 
-**Returns:** `PushOutcome` -- `{ pushedRef: string, remote: string, remoteRef: string, sha: string }` (e.g. `{ pushedRef: "origin/swarm/agent-abcd1234", remote: "origin", remoteRef: "refs/heads/swarm/agent-abcd1234", sha: "..." }`). `sha` is the tip of the branch checked out at push time (`refs/heads/<branch>`), resolved server-side, and the commit the remote ref now points at (the push carries it). `remote` and `remoteRef` are wire additions in this release; the frontend's `PushOutcomeSchema` is non-strict, reads `pushedRef` and `sha`, and ignores them.
+**Returns:** `PushOutcome` -- `{ pushedRef: string, remote: string, remoteRef: string, sha: string }` (e.g. `{ pushedRef: "origin/swarm/agent-abcd1234", remote: "origin", remoteRef: "refs/heads/swarm/agent-abcd1234", sha: "..." }`). `sha` is the tip of the branch checked out at push time (`refs/heads/<branch>`), resolved server-side, and the commit the remote ref now points at (the push carries it). The frontend's `PushOutcomeSchema` reads `pushedRef` and `sha` and ignores `remote` and `remoteRef`.
 
 **Errors:**
 
@@ -1181,7 +1181,7 @@ Shuts down `workerId`'s attached agent session (idempotent) and removes it from 
 
 ### `agent_probe`
 
-Checks whether `provider`'s CLI is installed, new enough and signed in, without starting a session. Claude Code: a throwaway `initialize` handshake in the temp directory, bounded by 15 s, requiring `claude` 2.1.318 or newer. Codex: `codex --version` and `codex login status`, each bounded by 5 s. Never touches or reports a credential.
+Checks whether `provider`'s CLI is installed, new enough and signed in, without starting a session. Claude Code: a throwaway `initialize` handshake in a fresh private directory under the temp directory, bounded by 15 s, requiring `claude` 2.1.318 or newer. Codex: `codex --version` and `codex login status`, each bounded by 5 s. Never touches or reports a credential.
 
 **Parameters:**
 
@@ -1195,7 +1195,7 @@ Checks whether `provider`'s CLI is installed, new enough and signed in, without 
 { available: boolean; version: string | null; detail: string | null }
 ```
 
-An unusable provider is reported with `available: false` and a `detail` (and its `version` when the CLI answered one, `null` otherwise), never as an error; `detail` is human-readable (`Claude Code CLI Not Found On PATH: ...` (also when no absolute `PATH` entry holds the binary), `Claude Code 2.1.318 Or Newer Required`, `Claude Code CLI Not Signed In`, `Not Signed In — Run \`codex login\` In A Terminal`, `... Probe Timed Out`). The Claude Code probe runs in a fresh private directory it removes afterwards and loads no settings file. A usable provider reports the sign-in as it observed it (Claude Code: `Signed In (<the CLI's own plan name>)`, `Signed In`, `Using An API Key (<source>)`, `Signed In With A Token (<source>)` or `Signed In Via <provider>`; Codex: its own `login status` line, or `Sign-In State Unknown: ...` when that status call cannot start, cannot be read or does not answer).
+An unusable provider is reported with `available: false` and a `detail` (and its `version` when the CLI answered one, `null` otherwise), never as an error; `detail` is human-readable (`Claude Code CLI Not Found On PATH: ...` (also when no absolute `PATH` entry holds the binary), `Claude Code 2.1.318 Or Newer Required`, `Claude Code CLI Not Signed In`, `Not Signed In — Run \`codex login\` In A Terminal`, `... Probe Timed Out`). The Claude Code probe removes its directory afterwards and loads no settings file. A usable provider reports the sign-in as it observed it (Claude Code: `Signed In (<the CLI's own plan name>)`, `Signed In`, `Using An API Key (<source>)`, `Signed In With A Token (<source>)` or `Signed In Via <provider>`; Codex: its own `login status` line, or `Sign-In State Unknown: ...` when that status call cannot start, cannot be read or does not answer).
 
 **Errors:** a provider with no adapter rejects with `Provider Not Supported By The Backend: <name>.`; an unknown provider string fails argument parsing.
 
