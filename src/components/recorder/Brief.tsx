@@ -171,6 +171,8 @@ function Digest({
   // The counts are of what is loaded, which can be the smaller part of the time away.
   const loaded = recording.log.from;
   const cut = partial && away !== null && away.left < loaded;
+  // Without a rest that sets the newest stretch apart, it can have begun before what is loaded.
+  const begun = partial && away === null && from === recording.from;
   const count = (key: string, list: readonly Moment[], words: string) => (
     <Count deck={deck} name={key} list={list} words={words} />
   );
@@ -178,9 +180,11 @@ function Digest({
   const refused = sum.shipFailed.length > 0;
   return (
     <p className="rec-digest">
-      {away === null
-        ? `${sinceWords(from, recording.to)}. `
-        : `You Were Away ${elapsed(away.back - away.left)}. `}
+      {away !== null
+        ? `You Were Away ${elapsed(away.back - away.left)}. `
+        : begun
+          ? `Since ${day(loaded)}, ${clock(loaded)}, Where The Loaded History Begins. `
+          : `${sinceWords(from, recording.to)}. `}
       {cut && `Of That Only What Came After ${day(loaded)}, ${clock(loaded)} Is Loaded: `}
       {sum.finished.length + sum.unfinished.length === 0 && "No Turn Ended. "}
       {sum.finished.length > 0 && (
