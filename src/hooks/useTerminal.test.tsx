@@ -131,13 +131,19 @@ function emitOutput(workerId: string, data: string): void {
   useWorkerStore.getState().appendOutput(workerId, data);
 }
 
-function addWorker(id: string, output: string, state: Worker["state"] = "running"): void {
+function addWorker(
+  id: string,
+  output: string,
+  state: Worker["state"] = "running",
+  windowsBuild?: number,
+): void {
   useWorkerStore.getState().addWorker({
     id,
     name: id,
     state,
     output,
     startedAt: new Date().toISOString(),
+    windowsBuild,
   } as Worker);
 }
 
@@ -441,6 +447,35 @@ describe("useTerminal (via WorkerTerminal)", () => {
     );
 
     expect(terminals[0]?.initialOptions).toMatchObject({ cursorBlink: false });
+  });
+
+  it("declares ConPTY only for a worker on a Windows host, whatever system the client runs on", () => {
+    addWorker("linux", "");
+    addWorker("windows", "", "running", 26_300);
+    vi.stubGlobal("navigator", { platform: "Win32", userAgent: "Windows NT 10.0" });
+    const { rerender } = render(<WorkerTerminal workerId="linux" />);
+    expect(terminals[0]?.options).not.toHaveProperty("windowsPty");
+
+    vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Macintosh" });
+    rerender(<WorkerTerminal workerId="windows" />);
+    expect(terminals[1]?.initialOptions).toHaveProperty("windowsPty", {
+      backend: "conpty",
+      buildNumber: 26_300,
+    });
+  });
+
+  // `spawnWorkerFromSpec` stores a worker before `worker_spawned` brings its build.
+  it("declares ConPTY in place when the build arrives after the terminal opened", () => {
+    addWorker("w1", "");
+    render(<WorkerTerminal workerId="w1" />);
+
+    act(() => addWorker("w1", "", "running", 26_300));
+
+    expect(terminals).toHaveLength(1);
+    expect(terminals[0]?.options).toHaveProperty("windowsPty", {
+      backend: "conpty",
+      buildNumber: 26_300,
+    });
   });
 
   it("exposes output to screen readers only with the setting on, and follows a change in place", () => {

@@ -42,6 +42,8 @@ export const EVENT_PAYLOAD_SCHEMAS = {
     pid: Count.nullish(),
     /** `"worktree"` or `"none"`; absent on rows from builds before worktree isolation. */
     isolation: z.string().nullish(),
+    /** Build of the Windows that hosts the PTY; `null` on other systems, absent on older rows. */
+    windowsBuild: Count.nullish(),
   }),
   worker_killed: z.looseObject({ workerId: z.uuid() }),
   worker_output: z.looseObject({ workerId: z.uuid(), data: z.string() }),

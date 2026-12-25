@@ -55,6 +55,7 @@ export function useWorkerEvents(): void {
           id: payload.workerId,
           name: payload.name,
           ...(payload.pid == null ? {} : { pid: payload.pid }),
+          ...(payload.windowsBuild == null ? {} : { windowsBuild: payload.windowsBuild }),
           state: "running",
           // The spawn time, not the delivery time: a replayed or
           // backfilled event can arrive long after the spawn.

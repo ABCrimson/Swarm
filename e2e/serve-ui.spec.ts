@@ -17,6 +17,7 @@ const SNAPSHOT_WORKER = {
   startedAt: 1_762_761_600,
   worktreePath: null,
   branch: null,
+  windowsBuild: null,
 };
 
 test.describe("swarmd --serve-ui", () => {

@@ -265,6 +265,11 @@ the shell, then drops it. Three named threads per worker act only after `worker_
 to `error`). On Windows the first output is a cursor-position query (`ESC [ 6 n`) that the terminal
 must answer before the shell renders, which xterm.js does once attached.
 
+ConPTY reprints its whole screen after a resize, and builds before 21376 do not reflow wrapped lines, so
+xterm.js must know the build or a terminal made taller loses scrollback. `worker_spawned` and
+`list_workers` carry it as `windowsBuild`, and `useTerminal` sets `windowsPty` from that alone: the
+daemon's host decides, not the system the browser runs on.
+
 `kill_worker` stops the worker's provider session before it touches the worker, so no provider runs
 against a checkout being removed:
 

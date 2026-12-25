@@ -1,7 +1,7 @@
 import { useResizeObserver } from "@crimson_dev/use-resize-observer";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { Terminal } from "@xterm/xterm";
+import { type IWindowsPty, Terminal } from "@xterm/xterm";
 import { useAtomValue } from "jotai";
 import type { RefObject } from "react";
 import { useEffect, useEffectEvent, useRef } from "react";
@@ -54,6 +54,9 @@ const TERMINAL_THEME = {
  */
 const parsedUpTo = new Map<string, number>();
 
+/** What xterm.js must know of a PTY on Windows build `buildNumber`, all of which are ConPTY. */
+const conPty = (buildNumber: number): IWindowsPty => ({ backend: "conpty", buildNumber });
+
 interface UseTerminalOptions {
   /** Worker whose PTY this terminal shows and types into. */
   readonly workerId: string;
@@ -93,6 +96,13 @@ interface UseTerminalOptions {
  *   written late, and toasts nothing.
  * - Size: the worker's PTY follows the terminal's grid (`syncPtySize`),
  *   so full-screen programs lay out for the box the user sees.
+ * - ConPTY: a worker on a Windows host names its build (`windowsBuild`),
+ *   and only then is xterm told (`windowsPty`). ConPTY reprints its screen
+ *   after a resize, over any scrollback lines xterm had pulled into a taller
+ *   viewport; told, xterm adds blank rows instead. Below build 21376, whose
+ *   ConPTY does not reflow, it also stops rewrapping lines when the width
+ *   changes. The worker's host decides, never the client's own system: a
+ *   browser can be attached to a daemon on another one.
  * - Rendering: the WebGL renderer when the context is available (it
  *   disposes itself on context loss and xterm falls back to the DOM
  *   renderer); the grid is refit whenever the container resizes.
@@ -108,12 +118,16 @@ interface UseTerminalOptions {
 export function useTerminal({ workerId, containerRef }: UseTerminalOptions): void {
   const reducedMotion = useAtomValue(reducedMotionAtom);
   const { terminalScreenReader } = useAtomValue(appSettingsAtom);
+  const windowsBuild = useWorkerStore((s) => s.workers.get(workerId)?.windowsBuild);
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   // Read at construction without being dependencies of the mount effect:
   // a change must not replace the terminal.
   const cursorBlinks = useEffectEvent(() => !reducedMotion);
   const screenReaderMode = useEffectEvent(() => terminalScreenReader);
+  const windowsPty = useEffectEvent(() =>
+    windowsBuild === undefined ? {} : { windowsPty: conPty(windowsBuild) },
+  );
 
   useResizeObserver({
     ref: containerRef,
@@ -135,6 +149,7 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
       screenReaderMode: screenReaderMode(),
       theme: TERMINAL_THEME,
       scrollback: 10_000,
+      ...windowsPty(),
     });
     termRef.current = term;
 
@@ -217,4 +232,11 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
   useEffect(() => {
     if (termRef.current) termRef.current.options.screenReaderMode = terminalScreenReader;
   }, [terminalScreenReader]);
+
+  // A worker this client spawned is stored before `worker_spawned` brings its build.
+  useEffect(() => {
+    if (termRef.current && windowsBuild !== undefined) {
+      termRef.current.options.windowsPty = conPty(windowsBuild);
+    }
+  }, [windowsBuild]);
 }
