@@ -56,13 +56,20 @@ static URL_USERINFO: LazyLock<Regex> =
 /// - Google API keys: `AIza` + 35
 /// - Google OAuth access tokens: `ya29.` + 20 or more
 /// - JSON Web Tokens: `eyJ…` header, payload and signature segments
+/// - npm access tokens: `npm_` + 36
+/// - PyPI API tokens: `pypi-AgE…` (the macaroon every token encodes starts
+///   so; `pypi-` alone would match kebab-case names)
+/// - Slack tokens: `xoxb-`, `xoxp-` and the other `xox?-` kinds, and the
+///   app-level `xapp-<digit>-`
+/// - Hugging Face access tokens: `hf_` + 30 or more
 ///
-/// (`Bearer` tokens have no prefix of their own: see [`BEARER`].)
+/// (`Bearer` tokens and `Basic` credentials have no prefix of their own:
+/// see [`BEARER`] and [`BASIC`].)
 ///
 /// The distinctive prefixes match anywhere — a token glued to the text
 /// before it is still a token. Only the generic `sk-` form, the AWS key
-/// ids and the short `ya29.` prefix need a word boundary, so `task-…` or
-/// `risk-…` never match.
+/// ids and the short `ya29.`, `xox?-`, `xapp-` and `hf_` prefixes need a
+/// word boundary, so `task-…`, `risk-…` or `shelf_…` never match.
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"gh[pousr]_[A-Za-z0-9]{20,}",
@@ -79,6 +86,11 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         r"|\bya29\.[0-9A-Za-z_-]{20,}",
         // JWTs: a base64url JSON header always starts `eyJ`.
         r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+        r"|npm_[A-Za-z0-9]{36}",
+        r"|pypi-AgE[A-Za-z0-9_-]{16,}",
+        r"|\bxox[a-z]-[A-Za-z0-9-]{10,}",
+        r"|\bxapp-[0-9]-[A-Za-z0-9-]{10,}",
+        r"|\bhf_[A-Za-z0-9]{30,}",
     ))
     .expect("valid regex")
 });
@@ -87,6 +99,14 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 /// word stays so the line still reads as a header; only the token goes.
 static BEARER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}").expect("valid regex"));
+
+/// `Authorization: Basic <base64 user:password>` credentials, also in the
+/// quoted form of a JSON or dict header. The header name is required,
+/// because `Basic` is an ordinary word; it stays, with the scheme.
+static BASIC: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\b(Authorization["']?\s*:\s*["']?Basic\s+)[A-Za-z0-9+/=]{8,}"#)
+        .expect("valid regex")
+});
 
 /// Redacts every recognized secret in `input`, replacing it with
 /// `[REDACTED]`. A redacted URL keeps its scheme and the trailing `@`
@@ -101,8 +121,10 @@ pub fn redact(input: &str) -> String {
         }
     });
     let without_tokens = TOKEN.replace_all(&without_userinfo, REDACTED);
-    BEARER
-        .replace_all(&without_tokens, format!("${{1}}{REDACTED}"))
+    let keep_scheme = format!("${{1}}{REDACTED}");
+    let without_bearer = BEARER.replace_all(&without_tokens, &keep_scheme);
+    BASIC
+        .replace_all(&without_bearer, &keep_scheme)
         .into_owned()
 }
 
@@ -286,6 +308,56 @@ mod tests {
             "Bearers 0123456789abcdef0123",
         ] {
             assert_eq!(redact(clean), clean);
+        }
+    }
+
+    #[test]
+    fn test_redacts_basic_credentials_and_keeps_the_header() {
+        let b64 = "dXNlcjpodW50ZXIyaHVudGVyMg==";
+        for (header, masked) in [
+            (
+                format!("Authorization: Basic {b64}"),
+                "Authorization: Basic [REDACTED]",
+            ),
+            (
+                format!("AUTHORIZATION: basic {b64}"),
+                "AUTHORIZATION: basic [REDACTED]",
+            ),
+            (
+                format!(r#"{{"Authorization": "Basic {b64}"}}"#),
+                r#"{"Authorization": "Basic [REDACTED]"}"#,
+            ),
+        ] {
+            assert_eq!(redact(&header), masked);
+        }
+        for clean in ["the Basic of it", "Authorization: Basic auth"] {
+            assert_eq!(redact(clean), clean);
+        }
+    }
+
+    /// The tokens are assembled here so secret scanning never matches them.
+    #[test]
+    fn test_redacts_registry_slack_and_hugging_face_tokens() {
+        for token in [
+            format!("npm_{}", "a1B2".repeat(9)),
+            format!("pypi-AgE{}", "Ic-_".repeat(20)),
+            format!("xoxb-{}", "123456789012-".repeat(3)),
+            format!("xoxp-{}", "123456789012-".repeat(3)),
+            format!("xapp-1-{}", "A0123456789-".repeat(3)),
+            format!("hf_{}", "aB".repeat(17)),
+        ] {
+            assert_eq!(
+                redact(&format!("token {token} rejected")),
+                "token [REDACTED] rejected"
+            );
+        }
+        // Too short, a kebab-case name, and not at a word boundary.
+        for clean in [
+            format!("npm_{}", "a".repeat(35)),
+            format!("pypi-publish-{}", "some-long-".repeat(5)),
+            format!("shelf_{}", "a".repeat(34)),
+        ] {
+            assert_eq!(redact(&clean), clean);
         }
     }
 
