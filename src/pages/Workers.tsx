@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { type ExtractAtomValue, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useEffectEvent, useId, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { WorkerAIPanel } from "#components/ai/WorkerAIPanel";
@@ -20,12 +20,14 @@ import {
 } from "#components/ui/Tabs";
 import { ProviderBadge } from "#components/worker/ProviderBadge";
 import { SpawnWorkerDialog } from "#components/worker/SpawnWorkerDialog";
+import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
 import { escapeForDisplay } from "#lib/display-escape";
 import { matchesBinding } from "#lib/keybindings";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import {
   causalityInspectorAtom,
   detailPanelOpenAtom,
+  detailTabAtom,
   graphViewAtom,
   keybindingsAtom,
   selectedWorkerIdAtom,
@@ -33,7 +35,7 @@ import {
 import { useWorkerStore } from "#store/workers";
 
 type ViewMode = "graph" | "list";
-type DetailTab = "detail" | "ai" | "ship";
+type DetailTab = ExtractAtomValue<typeof detailTabAtom>;
 
 const VIEW_TABS: ReadonlyArray<TabItem<ViewMode>> = [
   { id: "graph", label: "Graph" },
@@ -54,6 +56,7 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
   const agentSession = useAgentSessionStore((s) => s.sessions.get(id));
   const [selectedId, setSelectedId] = useAtom(selectedWorkerIdAtom);
   const setDetailOpen = useSetAtom(detailPanelOpenAtom);
+  const waiting = useWaitingWorkers().includes(id);
 
   if (state === undefined) return null;
 
@@ -68,7 +71,8 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
         }}
         className="glass-panel flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border border-border-2 px-4 py-3 text-left transition-colors hover:border-border-3 aria-current:border-plasma/30 aria-current:bg-plasma/8"
       >
-        <span className="flex min-w-0 items-center gap-2">
+        {/* Every item may shrink, so a narrow row cuts the pills too, never the name alone. */}
+        <span className="flex min-w-0 items-center gap-2 *:min-w-0">
           <span className="truncate font-display text-md font-semibold text-fg-bright">
             {escapeForDisplay(name ?? id.slice(0, 8))}
           </span>
@@ -87,7 +91,11 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
             <ProviderBadge provider={agentSession.provider} model={agentSession.model} />
           )}
         </span>
-        <Badge state={state}>{stateLabels[state]}</Badge>
+        {waiting ? (
+          <Pill tone="warning">Needs Approval</Pill>
+        ) : (
+          <Badge state={state}>{stateLabels[state]}</Badge>
+        )}
       </button>
     </li>
   );
@@ -143,9 +151,9 @@ export function Workers(): React.ReactElement {
   const selectedWorker = useWorkerStore((s) =>
     selectedId ? s.workers.get(selectedId) : undefined,
   );
-  const [detailTab, setDetailTab] = useState<DetailTab>("detail");
+  const [detailTab, setDetailTab] = useAtom(detailTabAtom);
   /** Views and tabs shown at least once; only these stay mounted while hidden. */
-  const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set([viewMode, "detail"]));
+  const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set([viewMode, detailTab]));
   // The spawn dialog is conditionally mounted (not driven by its own
   // `open` prop) so every field/probe/error resets cleanly on each
   // open cycle — see SpawnWorkerDialog's doc.

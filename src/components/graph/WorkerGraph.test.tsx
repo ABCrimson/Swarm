@@ -35,6 +35,7 @@ import {
 import type { WorkerFlowNode } from "#components/graph/WorkerNode";
 import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
 import type { DomainEvent } from "#lib/event-bus";
+import { publishToolApprovals } from "#lib/tool-approvals";
 import { useProvenanceStore } from "#store/provenance";
 import type { Worker } from "#store/types";
 import { detailPanelOpenAtom, selectedWorkerIdAtom } from "#store/ui";
@@ -441,6 +442,29 @@ describe("WorkerGraph — interactions", () => {
       String.raw`Worker Al\u202Epha, Status: Running, PID 7`,
     );
     expect(nodeFor("w-rlo")).toHaveTextContent(String.raw`Al\u202Epha`);
+  });
+
+  it("marks a node whose worker waits for an approval, in its pill and its accessible name", async () => {
+    await renderWith(createWorker({ id: "w-a", name: "Alpha" }));
+    const card = nodeFor("w-a").querySelector(".worker-node");
+    expect(card).not.toHaveAttribute("data-waiting");
+
+    act(() =>
+      publishToolApprovals([
+        { id: "r1", tool: "run_command", input: {}, sessionAllowed: true, workerId: "w-a" },
+      ]),
+    );
+    expect(card).toHaveAttribute("data-waiting", "true");
+    expect(card).toHaveTextContent("Needs Approval");
+    expect(card).not.toHaveTextContent("Running");
+    expect(nodeFor("w-a")).toHaveAttribute(
+      "aria-label",
+      "Worker Alpha, Status: Running, Needs Approval",
+    );
+
+    act(() => publishToolApprovals([]));
+    expect(card).not.toHaveAttribute("data-waiting");
+    expect(card).toHaveTextContent("Running");
   });
 
   it("gives each node wrapper an accessible name and opens the detail panel on Enter", async () => {

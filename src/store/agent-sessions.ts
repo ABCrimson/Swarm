@@ -99,6 +99,11 @@ export interface AgentTranscript {
    */
   readonly pendingTurns: number;
   /**
+   * Permission requests the provider is blocked on (`pending` or `answering`).
+   * Kept as a count, so the shell's Needs Approval marks never scan the rows.
+   */
+  readonly waitingApprovals: number;
+  /**
    * The turn currently producing events — what Cancel targets.
    * `agent_send_turn` returns no turn id, but a session runs its turns
    * strictly in order, so the latest event's `turnId` is the running one. A
@@ -127,6 +132,7 @@ const EMPTY_TRANSCRIPT: AgentTranscript = {
   items: [],
   streaming: new Map(),
   pendingTurns: 0,
+  waitingApprovals: 0,
   currentTurnId: null,
   cancelRequestedFor: null,
   unmappedBubbles: [],
@@ -232,6 +238,14 @@ function isSubAgentRequest(
   );
 }
 
+/** Recounts `waitingApprovals`; for the only changes that can move it: a request, its answer, a settle. */
+function recountWaiting(t: TranscriptDraft): void {
+  t.waitingApprovals = t.items.filter(
+    (item) =>
+      item.kind === "permission" && (item.state === "pending" || item.state === "answering"),
+  ).length;
+}
+
 function reduce(
   t: TranscriptDraft,
   event: AgentTranscriptEvent,
@@ -302,6 +316,7 @@ function reduce(
           ? "pending"
           : "report";
       t.items.push({ id, kind: "permission", payload: request, state });
+      recountWaiting(t);
       return;
     }
     case "agent_turn_settled": {
@@ -322,6 +337,7 @@ function reduce(
       for (const item of unanswered) {
         if (item.kind === "permission") item.state = "expired";
       }
+      recountWaiting(t);
       t.pendingTurns = Math.max(0, t.pendingTurns - 1);
       t.currentTurnId = null;
       const bubbleId = t.turnBubbles.get(turnId);
@@ -424,6 +440,7 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         );
         if (item?.kind !== "permission" || (from !== undefined && item.state !== from)) return;
         item.state = state;
+        recountWaiting(t);
         moved = true;
       });
       return moved;
