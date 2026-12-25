@@ -15,6 +15,8 @@
  *   independent resources.
  * - `ended`: the workers whose session is over while its transcript is kept,
  *   with the seq of the exit and the provider that ran it.
+ * - `killed`: the seq at which each worker was killed, so a list read before
+ *   that brings nothing of it back.
  * - `turnModels`: the model of a turn the provider moved to another one,
  *   until that turn settles. `useSessionModel` reads it before the session's.
  * - `transcripts`: each session's chat, reduced from its events here
@@ -254,6 +256,7 @@ interface AgentSessionStoreState {
   readonly sessions: Map<string, StoredSession>;
   /** Sessions that are over: the seq of the exit, and the provider when it was known. */
   readonly ended: Map<string, { readonly seq: number; readonly provider: ProviderId | null }>;
+  readonly killed: Map<string, number>;
   readonly turnModels: Map<string, { readonly turnId: string; readonly model: string }>;
   readonly transcripts: Map<string, AgentTranscript>;
   /** Whether the server's session list has been read. */
@@ -281,8 +284,11 @@ interface AgentSessionStoreActions {
   readonly completeRequest: (seq: number, payload: AgentPermissionRequestPayload) => void;
   /** Adds the tool call that holds a file change's patch, read back from the log. */
   readonly addPatchCall: (seq: number, payload: AgentToolCallPayload) => void;
-  /** Drops all that is kept of a worker: its session, its transcript and its end. */
-  readonly removeSession: (workerId: string) => void;
+  /**
+   * Drops all that is kept of a worker: its session, its transcript and its
+   * end. With the `seq` of its kill, no list read before that restores them.
+   */
+  readonly removeSession: (workerId: string, seq?: number) => void;
   /**
    * Shows the model that really answers: for the rest of the session (scope
    * `session`) or until the named turn settles (scope `turn`).
@@ -667,6 +673,7 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
   immer((set, get) => ({
     sessions: new Map(),
     ended: new Map(),
+    killed: new Map(),
     turnModels: new Map(),
     transcripts: new Map(),
     listed: false,
@@ -695,8 +702,12 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         for (const listed of sessions) {
           const { workerId } = listed;
           const before = s.sessions.get(workerId);
-          // A session that ended or started past the list's head is not the one it names.
-          const changedAt = Math.max(s.ended.get(workerId)?.seq ?? -1, before?.startedSeq ?? -1);
+          // A session that ended, was killed or started past the list's head is not the one it names.
+          const changedAt = Math.max(
+            s.ended.get(workerId)?.seq ?? -1,
+            s.killed.get(workerId) ?? -1,
+            before?.startedSeq ?? -1,
+          );
           if (changedAt > asOfSeq) continue;
           const newerHeard = (s.heard.get(workerId) ?? -1) > asOfSeq;
           const session: SessionDraft = {
@@ -769,8 +780,9 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
       });
     },
 
-    removeSession(workerId) {
+    removeSession(workerId, seq) {
       set((s) => {
+        if (seq !== undefined) s.killed.set(workerId, seq);
         s.sessions.delete(workerId);
         s.ended.delete(workerId);
         s.turnModels.delete(workerId);

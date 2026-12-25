@@ -3,14 +3,14 @@
 // mocked (same harness as useWorkerEvents.test.tsx).
 
 import { renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
-import type { Capabilities } from "#lib/agent-events";
+import type { AgentSessionList, Capabilities } from "#lib/agent-events";
 import { listAgentSessions } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import type { LooseHandler } from "#test/mock-types";
 
-type Handler = LooseHandler<{ payload: unknown }>;
+type Handler = LooseHandler<{ seq?: number; payload: unknown }>;
 
 const registered = new Map<string, Handler>();
 /** What the hook runs when the stream attaches. */
@@ -34,9 +34,7 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
 }));
 
 function resetStore(): void {
-  for (const [id] of useAgentSessionStore.getState().sessions) {
-    useAgentSessionStore.getState().removeSession(id);
-  }
+  useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
 }
 
 const CAPABILITIES: Capabilities = {
@@ -50,10 +48,28 @@ const CAPABILITIES: Capabilities = {
   interactivePermissions: false,
 };
 
+/** The server's list read at `asOfSeq`, naming an idle session of each worker. */
+const list = (asOfSeq: number, ...workerIds: string[]): AgentSessionList => ({
+  asOfSeq,
+  turns: { limit: 3, running: 0, queued: 0 },
+  sessions: workerIds.map((workerId) => ({
+    workerId,
+    provider: "codex",
+    sessionKey: "thread",
+    model: "gpt",
+    cwd: "/repo",
+    capabilities: CAPABILITIES,
+    trustTier: "standard",
+    startedAtMs: 1,
+    openPermissions: [],
+  })),
+});
+
 describe("useAgentSessionEvents", () => {
   beforeEach(() => {
     resetStore();
     registered.clear();
+    vi.mocked(listAgentSessions).mockReset();
   });
   afterEach(resetStore);
 
@@ -81,23 +97,7 @@ describe("useAgentSessionEvents", () => {
     const workerId = "22222222-3333-4333-8444-555555555555";
     vi.mocked(listAgentSessions).mockImplementation(async () => {
       expect(registered.has("agent_session_started")).toBe(true);
-      return {
-        asOfSeq: 9,
-        turns: { limit: 3, running: 0, queued: 0 },
-        sessions: [
-          {
-            workerId,
-            provider: "codex",
-            sessionKey: "thread",
-            model: "gpt",
-            cwd: "/repo",
-            capabilities: CAPABILITIES,
-            trustTier: "standard",
-            startedAtMs: 1,
-            openPermissions: [],
-          },
-        ],
-      };
+      return list(9, workerId);
     });
     renderHook(() => useAgentSessionEvents());
 
@@ -107,6 +107,84 @@ describe("useAgentSessionEvents", () => {
     );
     attach();
     expect(listAgentSessions).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops reading the list when it unmounts between two tries", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(listAgentSessions).mockRejectedValue(new Error("busy"));
+    const { unmount } = renderHook(() => useAgentSessionEvents());
+    attach();
+    await vi.advanceTimersByTimeAsync(100);
+
+    unmount();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(listAgentSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the list again, once, for a session it left out that has begun to speak", async () => {
+    const workerId = "44444444-5555-4666-8777-888888888888";
+    const block = (seq: number) =>
+      registered.get("agent_block")?.({
+        seq,
+        payload: { workerId, turnId: "t1", blockIndex: 0, kind: "text", content: {} },
+      });
+    // Attached between the head and the sessions of the first list: its start is at 3, below the head.
+    vi.mocked(listAgentSessions)
+      .mockResolvedValueOnce(list(5))
+      .mockResolvedValue(list(5, workerId));
+    renderHook(() => useAgentSessionEvents());
+    attach();
+    await vi.waitFor(() => expect(useAgentSessionStore.getState().listed).toBe(true));
+
+    block(4);
+    expect(listAgentSessions).toHaveBeenCalledTimes(1);
+
+    block(6);
+    block(7);
+    await vi.waitFor(() =>
+      expect(useAgentSessionStore.getState().sessions.get(workerId)?.provider).toBe("codex"),
+    );
+    block(8);
+    expect(listAgentSessions).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks once per attachment about a worker no list ever names", async () => {
+    const workerId = "44444444-5555-4666-8777-999999999999";
+    const block = (seq: number) =>
+      registered.get("agent_block")?.({
+        seq,
+        payload: { workerId, turnId: "t1", blockIndex: 0, kind: "text", content: {} },
+      });
+    vi.mocked(listAgentSessions).mockResolvedValue(list(5));
+    renderHook(() => useAgentSessionEvents());
+    // Before any list there is nothing to have left it out.
+    block(1);
+    expect(listAgentSessions).not.toHaveBeenCalled();
+    attach();
+    await vi.waitFor(() => expect(useAgentSessionStore.getState().listed).toBe(true));
+
+    block(6);
+    await vi.waitFor(() => expect(listAgentSessions).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    block(7);
+    block(8);
+    expect(listAgentSessions).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not bring a killed worker's session back from a list read before the kill", async () => {
+    const workerId = "22222222-3333-4333-8444-777777777777";
+    vi.mocked(listAgentSessions).mockResolvedValue(list(9, workerId));
+    renderHook(() => useAgentSessionEvents());
+    registered.get("agent_session_exited")?.({ seq: 10, payload: { workerId } });
+    registered.get("worker_killed")?.({ seq: 11, payload: { workerId } });
+
+    attach();
+    await vi.waitFor(() => expect(useAgentSessionStore.getState().listed).toBe(true));
+
+    expect(useAgentSessionStore.getState().sessions.has(workerId)).toBe(false);
   });
 
   it("keeps an ended session's chat, and drops it with its worker", () => {

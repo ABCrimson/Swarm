@@ -40,7 +40,11 @@ function sendRequestedCancel(workerId: string): void {
  *   permission requests, turn receipts) → `applyEvent`, so each
  *   session's chat is kept whether or not its `AgentChat` is mounted. Each
  *   one then sends a Cancel that was waiting for its turn's id, here and not
- *   in `AgentChat`, so a tab switch does not lose the Cancel.
+ *   in `AgentChat`, so a tab switch does not lose the Cancel;
+ * - the first transcript event past the list from a session nobody has
+ *   announced here → the list again, once per worker and attachment: a list
+ *   read while that session was being attached left it out, though its start is
+ *   older than the list and is not sent to this client.
  *
  * Payloads arrive already validated by `#lib/event-bus`. Call exactly
  * once, at the app root (`App.tsx`); every listener is removed on unmount.
@@ -50,21 +54,34 @@ export function useAgentSessionEvents(): void {
     const { setSession, endSession, removeSession, changeModel, applyEvent } =
       useAgentSessionStore.getState();
     const stop = new AbortController();
+    /** The workers the list was read again for since the stream attached. */
+    const sought = new Set<string>();
+    const seek = (workerId: string, seq: number): void => {
+      const { listed, listSeq, sessions, ended } = useAgentSessionStore.getState();
+      const known = sessions.has(workerId) || ended.has(workerId);
+      if (!listed || seq <= listSeq || known || sought.has(workerId)) return;
+      sought.add(workerId);
+      void attachSessions(stop.signal);
+    };
 
     const offs = [
       onEvent("agent_session_started", ({ seq, payload }) =>
         setSession(payload.workerId, payload, seq),
       ),
       onEvent("agent_session_exited", ({ seq, payload }) => endSession(payload.workerId, seq)),
-      onEvent("worker_killed", ({ payload }) => removeSession(payload.workerId)),
+      onEvent("worker_killed", ({ seq, payload }) => removeSession(payload.workerId, seq)),
       onEvent("agent_model_changed", ({ seq, payload }) => changeModel(payload, seq)),
       ...TRANSCRIPT_TYPES.map((type) =>
         onEvent(type, (e) => {
           applyEvent({ type, seq: e.seq, ts: e.ts, payload: e.payload } as AgentTranscriptEvent);
           sendRequestedCancel(e.payload.workerId);
+          seek(e.payload.workerId, e.seq);
         }),
       ),
-      onAttached(() => void attachSessions(stop.signal)),
+      onAttached(() => {
+        sought.clear();
+        void attachSessions(stop.signal);
+      }),
     ];
 
     return () => {

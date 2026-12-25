@@ -271,6 +271,39 @@ describe("hydrate", () => {
     expect(store().sessions.has(W)).toBe(false);
   });
 
+  it("does not bring back a worker killed after the list was read", () => {
+    store().hydrate(list(50));
+    // A kill ends the session first; the event of the worker's own end follows it.
+    store().endSession(W, 60);
+    store().removeSession(W, 61);
+
+    store().hydrate(list(60, { openPermissions: [question()] }));
+
+    expect([store().sessions.has(W), store().transcripts.has(W)]).toEqual([false, false]);
+  });
+
+  it("brings back a session that ended before the list was read", () => {
+    store().setSession(W, STARTED, 1);
+    store().endSession(W, 40);
+
+    store().hydrate(list(50));
+
+    expect([store().sessions.has(W), store().ended.has(W)]).toEqual([true, false]);
+  });
+
+  it("drops a turn's own model once the list names another turn", () => {
+    const reroute = { workerId: W, from: "opus", to: "haiku", scope: "turn", reason: "x" } as const;
+    store().setSession(W, STARTED, 1);
+    store().applyEvent(block(30, "t1"));
+    store().changeModel({ ...reroute, turnId: "t1" }, 31);
+
+    store().hydrate(list(40));
+    expect(store().turnModels.get(W)?.model).toBe("haiku");
+
+    store().hydrate(list(50, { turn: { turnId: "t2", startedAtMs: 20, cancelling: false } }));
+    expect(store().turnModels.has(W)).toBe(false);
+  });
+
   it("does not take the next message sent here for the one that started the running turn", () => {
     store().hydrate(list(50));
     store().addUserTurn(W, "mine", "next");
