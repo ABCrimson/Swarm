@@ -94,6 +94,12 @@ export interface ModelInfo {
   readonly refusalFallback: boolean;
   /** Accepts mid-conversation `role: "system"` messages (every current model; legacy Sonnet 5 did not). */
   readonly systemMessages: boolean;
+  /**
+   * May ignore a `system` message placed right after a tool result, as
+   * untrusted text, so the user's mid-turn input goes to it as a text
+   * block after the last `tool_result`. Only Haiku 5.5 needs this.
+   */
+  readonly injectAsUserText?: true;
   /** Access gate required beyond a valid API key, if any (Mythos 5.2 → Anthropic verification programs; `glasswing` is a persisted legacy key). */
   readonly gated?: ModelGate;
 }
@@ -177,6 +183,7 @@ export const CLAUDE_MODELS: Readonly<Record<ModelKey, ModelInfo>> = {
     effort: true,
     refusalFallback: false,
     systemMessages: true,
+    injectAsUserText: true,
   },
 };
 

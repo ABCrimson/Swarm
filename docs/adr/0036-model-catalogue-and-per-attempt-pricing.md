@@ -16,8 +16,8 @@ one asked for.
 `src/lib/models.ts` is the only list. It holds Fable 5.2, Mythos 5.2, Opus 5.6, Sonnet 5.6 and Haiku
 5.5 under persisted keys (`fable`, `mythos`, `opus`, `sonnet`, `haiku`), which a newer model keeps; only
 its id, label and prices change. Each entry carries its context window, output limit, rates and
-capability flags (adaptive thinking, effort, refusal fallback, mid-conversation system messages, an
-access gate).
+capability flags (adaptive thinking, effort, refusal fallback, mid-conversation system messages,
+mid-turn user input sent as text after the last tool result, an access gate).
 
 - Only Haiku 5.5 has a `longPrompt` tier. A request whose input tokens, counting cache reads and
   cache writes, exceed 100K is billed at the long-prompt rates for every token of that request. Every
