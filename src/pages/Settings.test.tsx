@@ -241,7 +241,7 @@ describe("Settings — AI model", () => {
     await renderPage(<Settings />);
 
     const group = screen.getByRole("radiogroup", { name: "AI Model" });
-    const sonnet = within(group).getByRole("radio", { name: "Claude Sonnet 5.5" });
+    const sonnet = within(group).getByRole("radio", { name: "Claude Sonnet 5.6" });
     const haiku = within(group).getByRole("radio", { name: "Claude Haiku 5.5" });
     expect(sonnet).toBeChecked();
     expect(haiku).toHaveAccessibleDescription(/Fastest/);

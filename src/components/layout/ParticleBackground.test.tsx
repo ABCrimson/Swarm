@@ -154,7 +154,10 @@ describe("ParticleBackground diagnostics", () => {
     // opted out of motion, this must NOT be treated as a diagnosable
     // pipeline failure.
     setNavigatorGpu(undefined);
+    // The atom reads the OS setting at module load and again on mount: the
+    // first value is set here, the second comes from the media query.
     store.set(reducedMotionAtom, true);
+    vi.spyOn(MediaQueryList.prototype, "matches", "get").mockReturnValue(true);
 
     const { container } = render(<ParticleBackground />);
 

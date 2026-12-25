@@ -2598,7 +2598,7 @@ fn model_aliases_resolve_through_the_initialize_answer() {
     .expect("initialize answer");
     assert_eq!(init.resolve_model("sonnet"), "claude-sonnet-5");
     assert_eq!(init.resolve_model("custom"), "custom");
-    assert_eq!(init.resolve_model("claude-opus-5-5"), "claude-opus-5-5");
+    assert_eq!(init.resolve_model("claude-opus-5-6"), "claude-opus-5-6");
 }
 
 #[test]

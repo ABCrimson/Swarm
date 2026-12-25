@@ -586,7 +586,7 @@ pub struct WorkerInputPayload {
 pub struct AgentTurnStartedPayload {
     /// UUID of the worker whose chat panel started this turn.
     pub worker_id: Uuid,
-    /// Model identifier used for this turn (e.g. `"claude-sonnet-5-5"`).
+    /// Model identifier used for this turn (e.g. `"claude-sonnet-5-6"`).
     pub model: String,
     /// Client-generated correlation ID for this turn (the chat item id).
     pub request_id: String,
@@ -1604,7 +1604,7 @@ mod tests {
         let worker_id = Uuid::new_v4();
         let event = SwarmEvent::AgentTurnStarted(AgentTurnStartedPayload {
             worker_id,
-            model: "claude-sonnet-5-5".to_string(),
+            model: "claude-sonnet-5-6".to_string(),
             request_id: "turn-1".to_string(),
         });
         let json = serde_json::to_string(&event).expect("serialize");
@@ -1613,7 +1613,7 @@ mod tests {
         let deserialized: SwarmEvent = serde_json::from_str(&json).expect("deserialize");
         if let SwarmEvent::AgentTurnStarted(p) = deserialized {
             assert_eq!(p.worker_id, worker_id);
-            assert_eq!(p.model, "claude-sonnet-5-5");
+            assert_eq!(p.model, "claude-sonnet-5-6");
         } else {
             panic!("expected AgentTurnStarted variant");
         }

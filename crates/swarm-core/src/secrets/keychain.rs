@@ -1,6 +1,8 @@
-//! [`KeyringStore`]: the OS keychain through `keyring::v1`.
+//! [`KeyringStore`]: the OS keychain through the `keyring` crate.
 
-use keyring::v1::{Entry, Error};
+use std::sync::LazyLock;
+
+use keyring::{Entry, Error};
 use zeroize::Zeroize;
 
 use super::{SecretStore, SecretString};
@@ -9,6 +11,12 @@ use crate::error::AppError;
 /// The keychain service every Swarm secret is filed under; a secret's
 /// name is the entry's user (`swarm` / `anthropic_api_key`).
 const KEYCHAIN_SERVICE: &str = "swarm";
+
+/// The process-wide default credential store, set once to this OS's native
+/// one; `Entry::new` files every entry in it. A failure is kept for the
+/// life of the process, so a host without a keychain is asked once.
+static NATIVE_STORE: LazyLock<Result<(), Error>> =
+    LazyLock::new(keyring::use_platform_native_store_as_default);
 
 /// Secrets in the OS keychain: Windows Credential Manager, macOS
 /// Keychain, or the Secret Service over D-Bus on Linux.
@@ -22,11 +30,10 @@ impl KeyringStore {
     ///
     /// # Errors
     ///
-    /// The `keyring` crate's store initialization error from
-    /// `Entry::store_status()`: for example no D-Bus session or no
-    /// Secret Service on a headless Linux host.
+    /// The `keyring` crate's store initialization error: for example no
+    /// D-Bus session or no Secret Service on a headless Linux host.
     pub fn open() -> Result<Self, &'static Error> {
-        Entry::store_status().as_ref().map(|_| Self(()))
+        NATIVE_STORE.as_ref().map(|()| Self(()))
     }
 }
 

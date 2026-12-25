@@ -1,7 +1,8 @@
+import "#test/dom-polyfills";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { applyTemplate, UserTemplatesResult } from "#lib/templates";
 import { BUILT_IN_TEMPLATES } from "#lib/templates";
 import { Sessions } from "#pages/Sessions";
@@ -28,21 +29,17 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   hasCapability: () => !web.on,
 }));
 
+const mockDeleteSession = vi.fn<(id: string) => Promise<void>>();
+vi.mock(import("#lib/session-lifecycle"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  deleteSession: (id) => mockDeleteSession(id),
+}));
+
 const mockSaveToFile = vi.fn<(...args: unknown[]) => Promise<string | null>>();
 vi.mock(import("#lib/export"), async (importOriginal) => ({
   ...(await importOriginal()),
   saveToFile: (...args) => mockSaveToFile(...args),
 }));
-
-// jsdom has no Popover API; the menu only needs these to exist here.
-beforeAll(() => {
-  HTMLElement.prototype.showPopover ??= () => {};
-  HTMLElement.prototype.hidePopover ??= () => {};
-});
-afterAll(() => {
-  Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
-  Reflect.deleteProperty(HTMLElement.prototype, "hidePopover");
-});
 
 const WORKER_ID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
 
@@ -462,5 +459,51 @@ describe("Sessions — templates in the browser build", () => {
     await user.click(card);
 
     expect(mockApplyTemplate).not.toHaveBeenCalled();
+  });
+});
+
+describe("deleting a session", () => {
+  async function askToDelete(session: Session) {
+    await renderPage();
+    await userEvent.click(
+      screen.getByRole("button", { name: `Actions For Session "${session.name}"` }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Delete Session" }));
+    return screen.getByRole("alertdialog", { name: "Delete Session?" });
+  }
+
+  beforeEach(() => {
+    mockDeleteSession.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("names the session and deletes it only once confirmed", async () => {
+    const session = addSession();
+    const dialog = await askToDelete(session);
+    expect(dialog).toHaveAccessibleDescription(
+      '"Research Sprint" Will Be Deleted. This Cannot Be Undone.',
+    );
+    expect(mockDeleteSession).not.toHaveBeenCalled();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Delete Session" }));
+    expect(mockDeleteSession).toHaveBeenCalledExactlyOnceWith(session.id);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("deletes nothing on Cancel, and can ask again", async () => {
+    const session = addSession();
+    const dialog = await askToDelete(session);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(mockDeleteSession).not.toHaveBeenCalled();
+
+    cleanup();
+    expect(await askToDelete(session)).toBeInTheDocument();
+  });
+
+  it("closes the question when the session goes away meanwhile", async () => {
+    const session = addSession();
+    await askToDelete(session);
+    act(() => useSessionStore.getState().removeSession(session.id));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });

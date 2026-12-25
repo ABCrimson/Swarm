@@ -40,6 +40,7 @@ import type {
   BetaMessageParam,
   BetaMessageStreamParams,
   BetaRedactedThinkingBlock,
+  BetaRefusalStopDetails,
   BetaSystemMessageParam,
   BetaTextBlock,
   BetaThinkingBlock,
@@ -189,7 +190,7 @@ export class AiRequestError extends Error {
 }
 
 /** Refusal categories the API reports in `stop_details.category`. */
-type RefusalCategory = NonNullable<NonNullable<BetaMessage["stop_details"]>["category"]>;
+type RefusalCategory = NonNullable<BetaRefusalStopDetails["category"]>;
 
 /** Title Case display name per refusal category. */
 const REFUSAL_CATEGORY_LABELS: Record<RefusalCategory, string> = {
@@ -198,6 +199,7 @@ const REFUSAL_CATEGORY_LABELS: Record<RefusalCategory, string> = {
   frontier_llm: "Frontier AI Development",
   reasoning_extraction: "Reasoning Extraction",
   general_harms: "General Harms",
+  cryptanalysis: "Cryptanalysis",
 };
 
 /**
@@ -214,11 +216,12 @@ export class AiRefusalError extends AiRequestError {
   readonly declined: ChatResponse;
 
   constructor(declined: ChatResponse) {
-    const category = declined.stop_details?.category ?? null;
+    const details = declined.stop_details?.type === "refusal" ? declined.stop_details : null;
+    const category = details?.category ?? null;
     const label = category ? REFUSAL_CATEGORY_LABELS[category] : null;
     super("refusal", `Request Declined${label ? ` (${label})` : ""}`);
     this.category = category;
-    this.explanation = declined.stop_details?.explanation ?? null;
+    this.explanation = details?.explanation ?? null;
     this.declined = declined;
   }
 }
@@ -373,9 +376,11 @@ function buildRequest(params: StreamParams, withFallbacks: boolean): BetaMessage
     // a tool input matches its schema: the tool runtime validates every
     // input before running it.
     ...(params.tools?.length ? { tools: [...params.tools] } : {}),
-    // Summarized thinking streams readable reasoning — and, on Fable 5.2,
-    // Mythos 5.2, Opus 5.5 and Sonnet 5.5, the progress notes written between tool calls —
-    // instead of a silent pause (the default display is "omitted").
+    // Summarized thinking returns readable reasoning — and, on Fable 5.2,
+    // Mythos 5.2, Opus 5.6 and Sonnet 5.6, the progress notes written between
+    // tool calls (the default display is "omitted"). Opus 5.6 and Sonnet 5.6
+    // send a block's summary only once its reasoning ends, so a pause before
+    // the first delta is normal there.
     // Unknown models get the API's own default rather than a guess.
     ...(model?.adaptiveThinking
       ? { thinking: { type: "adaptive", display: "summarized" } as const }
@@ -434,10 +439,7 @@ function recordUsage(requestedModel: string, message: ChatResponse): void {
 // ── Replay ───────────────────────────────────────────
 
 type ReplayableBlock =
-  | BetaTextBlock
-  | BetaThinkingBlock
-  | BetaRedactedThinkingBlock
-  | BetaToolUseBlock;
+  BetaTextBlock | BetaThinkingBlock | BetaRedactedThinkingBlock | BetaToolUseBlock;
 
 const REPLAYABLE_TYPES: ReadonlySet<BetaContentBlock["type"]> = new Set([
   "text",

@@ -6,12 +6,13 @@ import { SessionActions } from "#components/session/SessionActions";
 import { SessionList } from "#components/session/SessionList";
 import { TemplateSelector } from "#components/session/TemplateSelector";
 import { Button } from "#components/ui/Button";
+import { ConfirmDialog } from "#components/ui/ConfirmDialog";
 import { SEGMENT_LIST_CLASS, SEGMENT_TAB_CLASS } from "#components/ui/Tabs";
 import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { exportAsMarkdown, exportMetricsCSV, saveToFile, sessionFileSlug } from "#lib/export";
 import { pluralizeWorkers } from "#lib/format";
 import { errorMessage } from "#lib/is-error";
-import { deleteSessionAfterConfirm, exportSessionToFile } from "#lib/session-lifecycle";
+import { deleteSession, exportSessionToFile } from "#lib/session-lifecycle";
 import { createSnapshot } from "#lib/snapshots";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import { applyTemplate, createTemplateFromSession, saveUserTemplate } from "#lib/templates";
@@ -34,12 +35,10 @@ function focusOnMount(element: HTMLInputElement | null): void {
 
 // ── Actions (module level: each one owns its try/catch and its toast) ──
 
-async function deleteSession(id: string): Promise<void> {
-  const session = useSessionStore.getState().sessions.get(id);
-  if (session == null) return;
+async function deleteSessionWithReport(session: Session): Promise<void> {
   try {
-    if (await deleteSessionAfterConfirm(session))
-      toast.success(`Session "${escapeForDisplay(session.name)}" Deleted`);
+    await deleteSession(session.id);
+    toast.success(`Session "${escapeForDisplay(session.name)}" Deleted`);
   } catch (err) {
     toast.error(`Failed To Delete Session: ${escapeForDisplay(errorMessage(err))}`);
   }
@@ -184,6 +183,7 @@ async function saveSessionAsTemplate(session: Session, form: FormData): Promise<
 export function Sessions(): React.ReactElement {
   const [view, setView] = useState<SessionView>("list");
   const [templateSourceId, setTemplateSourceId] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
   const templateOpenerRef = useRef<HTMLElement | null>(null);
   // Every export goes through a native save dialog; without one the buttons
   // stay visible but disabled, described by the reason.
@@ -213,6 +213,10 @@ export function Sessions(): React.ReactElement {
   );
   const templateSource = useSessionStore((s) =>
     templateSourceId == null ? undefined : s.sessions.get(templateSourceId),
+  );
+  // Undefined again if the session goes away while the question is up, which closes it.
+  const deleteTarget = useSessionStore((s) =>
+    deleteId == null ? undefined : s.sessions.get(deleteId),
   );
 
   const handleTemplateSelect = (template: SessionTemplate) => {
@@ -302,10 +306,23 @@ export function Sessions(): React.ReactElement {
           />
         )}
 
+        {deleteTarget != null && (
+          <ConfirmDialog
+            title="Delete Session?"
+            confirmLabel="Delete Session"
+            onClose={(confirmed) => {
+              setDeleteId(null);
+              if (confirmed) void deleteSessionWithReport(deleteTarget);
+            }}
+          >
+            "{escapeForDisplay(deleteTarget.name)}" Will Be Deleted. This Cannot Be Undone.
+          </ConfirmDialog>
+        )}
+
         <div className="min-h-0 flex-1">
           <Activity mode={view === "list" ? "visible" : "hidden"}>
             <SessionList
-              onDelete={(id) => void deleteSession(id)}
+              onDelete={setDeleteId}
               onExport={(id) => void exportSessionJson(id)}
               onCreateTemplate={openTemplateForm}
             />

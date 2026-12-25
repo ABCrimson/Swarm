@@ -116,8 +116,7 @@ export const REFUSED_CHANNEL = "swarm://refused";
 
 /** What {@link REPLAY_CHANNEL} delivers. */
 export type ReplayMarker =
-  | { readonly phase: "start" }
-  | { readonly phase: "end"; readonly seq: number };
+  { readonly phase: "start" } | { readonly phase: "end"; readonly seq: number };
 const BASE_RECONNECT_DELAY_MS = 500;
 const MAX_RECONNECT_DELAY_MS = 15_000;
 const JITTER_FRACTION = 0.3;

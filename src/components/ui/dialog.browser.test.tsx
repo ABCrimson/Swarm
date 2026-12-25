@@ -1,6 +1,6 @@
-// The app's three native modal dialogs (Spawn Worker, Causality Trace,
-// Inject Instruction) in real Chromium and WebKit (vitest.config.ts,
-// project `browser`). Each one opens with showModal(), sets
+// Three of the app's native modal dialogs (Spawn Worker, Causality Trace,
+// Inject Instruction) in real Chromium and WebKit (vitest.config.ts, project
+// `browser`); ConfirmDialog.browser.test.tsx covers the fourth. Each one opens with showModal(), sets
 // `closedby="any"`, and adds a press-and-release backdrop test (`isOutside`
 // here in `#components/ui/dialog`) that runs only where
 // `'closedBy' in HTMLDialogElement.prototype` is false. The jsdom suites

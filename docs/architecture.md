@@ -86,7 +86,7 @@ Principles that hold throughout:
 | --- | --- |
 | `crates/swarm-core/` | The Tauri-free domain library. No `tauri*` dependency (CI checks `cargo tree`). |
 | `crates/swarmd/` | The headless daemon: `auth`, `cli`, `exposure` (the plaintext exposure gate), `ws`, `serve_ui`, `stall` (the HTTP write-stall watch), and per-user service units in `service/`. |
-| `src-tauri/` | `swarm-desktop`, the Tauri shell: `lib.rs`, `startup.rs`, `lifecycle.rs`, `quit_guard.rs`, `attention.rs`, `dialog_grants.rs`, `build.rs` (ACL manifest), `commands/{mod,native,command_list}.rs`, the test-only contract checks `capability_contract.rs`, `config_contract.rs` and `frontend_contract.rs`, `capabilities/default.json`, `tauri.conf.json`. |
+| `src-tauri/` | `swarm-desktop`, the Tauri shell: `lib.rs`, `startup.rs`, `lifecycle.rs`, `message_box.rs`, `quit_guard.rs`, `attention.rs`, `dialog_grants.rs`, `build.rs` (ACL manifest), `commands/{mod,native,command_list}.rs`, the test-only contract checks `capability_contract.rs`, `config_contract.rs` and `frontend_contract.rs`, `capabilities/default.json`, `tauri.conf.json`. |
 | `src/` | The frontend. `boot.ts` → `main.tsx` → `App.tsx`; `components/`, `hooks/`, `lib/`, `store/`, `pages/`, `workers/elk.worker.ts`, `styles/`, `test/`. |
 | `e2e/` | Playwright specs against the web build; no Tauri backend (the transcript specs stand one in at the IPC boundary, `e2e/tauri-ipc.ts`), and `serve-ui.spec.ts` drives the `--mode web` bundle against a stand-in for the `swarmd` socket (`e2e/swarmd-ws.ts`). Chromium by default locally, WebKit and Firefox as opt-in projects; CI runs the Chromium and WebKit projects with `--shuffle` ([e2e.md](e2e.md)). |
 | `biome-plugins/` | The raw-OKLCH GritQL plugins, their fixtures and `check-raw-oklch.ts` (`pnpm check:raw-oklch`). |
@@ -543,6 +543,10 @@ with a `StoreError` object.
   up the writer instead of losing events), manage `Ctx`, `Registry`, the webview's store files
   (`WebviewStores`, once the runtime holds the data directory's lock) and the runtime, then show the main
   window (created hidden). A start failure is shown in a non-blocking dialog and the app exits.
+- `message_box.rs`: the startup error and the quit question. On Linux they are GTK dialogs drawn here, not the
+  dialog plugin's: without its `gtk3` feature the plugin runs `zenity`, and reports a missing `zenity` as the
+  user declining, so a quit could never be confirmed. The webview has no message-box permission
+  (`dialog:allow-open` and `dialog:allow-save` only) and asks with `ConfirmDialog` for the same reason.
 - `commands/command_list.rs` is the one list of app command names (registry, then native). `commands/mod.rs` expands it through `commands!` into one forwarder per registry command (arguments in, registry JSON out, untouched); `build.rs` hands the same names to `tauri_build::AppManifest::commands`, which generates `allow-<command>`/`deny-<command>` for each. `commands/native.rs` holds `check_for_updates`, `open_worker_directory` and `send_notification`, and `commands/native/store.rs` the five `store_*` commands with their per-file debounced save.
 - `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
@@ -567,7 +571,7 @@ with a `StoreError` object.
 **Capabilities** (`capabilities/default.json`, [ADR-0030](adr/0030-tauri-3-alpha-capability-scoped-fs.md)):
 from Tauri core only `core:event:allow-listen`, `core:event:allow-unlisten` and
 `core:webview:allow-internal-toggle-devtools` (the injected inspector shortcut), never `core:default`
-(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (40 of the 44; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:default`, and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
+(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (40 of the 44; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:allow-open` and `dialog:allow-save` (no message box), and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
 `write-file` with **no static path scope** (only what the user picks in a dialog), `fs:deny-default` and
 a deny list (app data, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.claude`,
 `.codex`, `.git-credentials`, `.netrc`); opener `openUrl` for `https://*/*/*/compare/*` and no
@@ -790,7 +794,7 @@ whose endpoint is gone without deleting them.
   `agent_turn_started` and passes the seq as `causeSeq` on side-effecting tools. Queueing and
   concurrency are `store/ai.ts`, independent of the Rust scheduler.
 - **Model catalogue** (`src/lib/models.ts`, [ADR-0036](adr/0036-model-catalogue-and-per-attempt-pricing.md)): Fable 5.2,
-  Mythos 5.2 (gated behind Anthropic's verification programs), Opus 5.5, Sonnet 5.5 and Haiku 5.5, each with
+  Mythos 5.2 (gated behind Anthropic's verification programs), Opus 5.6, Sonnet 5.6 and Haiku 5.5, each with
   a 1M-token context window and 128K output. Haiku 5.5 alone has a long-prompt price tier (prompts over
   100K input tokens, counting cache reads and writes, bill the whole request at the higher rates); the
   others bill the full window at one rate. Cost is estimated per attempt: with server-side refusal fallbacks

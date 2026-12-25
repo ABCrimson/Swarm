@@ -33,6 +33,8 @@ tempfile           = { workspace = true }
 
 [dev-dependencies]
 tokio-tungstenite = { workspace = true }
+# `io`: the in-memory pipe (`tokio_util::io::simplex`) of the stall test.
+tokio-util        = { workspace = true, features = ["io"] }
 uuid              = { workspace = true }
 
 # Profiles live in the root manifest only (Cargo ignores them in member

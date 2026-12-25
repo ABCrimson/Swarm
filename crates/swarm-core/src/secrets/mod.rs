@@ -6,7 +6,7 @@
 //! Linux), [`FileStore`] the `swarm-secrets.json` fallback (`0600` on
 //! Unix) for a headless `swarmd` whose host runs no Secret Service.
 //! Which one serves a process is decided once, on the first secret
-//! access, by `keyring::v1::Entry::store_status()` (see `with_store`);
+//! access, by [`KeyringStore::open`] (see `with_store`);
 //! the next process that has the keychain moves the file's API key into
 //! it (`crate::config::adopt_file_secrets`).
 //! Unit tests always get the file store, so no test touches the
@@ -171,7 +171,7 @@ impl<S: SecretStore> SecretStore for CachedStore<S> {
 }
 
 /// Runs `f` with the store that holds this process's secrets: the OS
-/// keychain when `Entry::store_status()` reports one (checked once,
+/// keychain when [`KeyringStore::open`] finds one (checked once,
 /// then fixed for the process), else the [`FileStore`] in
 /// `paths.data_dir`. Blocks; call it from a blocking thread.
 pub(crate) fn with_store<R>(paths: &Paths, f: impl FnOnce(&dyn SecretStore) -> R) -> R {

@@ -23,6 +23,8 @@
 //! - [`lifecycle`] writes the webview's unsaved store changes and shuts the
 //!   runtime down in a plugin cleanup hook that every exit path runs, and
 //!   the release log is flushed after it.
+//! - [`message_box`] shows the native message boxes: the startup error and
+//!   the quit question.
 //! - [`quit_guard`] asks before a user's quit (closing the main window, or
 //!   Cmd+Q through the macOS app menu it builds) stops registered workers.
 //! - In bundled builds, a second launch hands over to the running
@@ -37,6 +39,7 @@ mod attention;
 mod commands;
 mod dialog_grants;
 mod lifecycle;
+mod message_box;
 mod quit_guard;
 mod startup;
 

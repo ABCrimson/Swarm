@@ -66,7 +66,7 @@ function response(
     id: `msg_${requests.length}`,
     type: "message",
     role: "assistant",
-    model: "claude-opus-5-5",
+    model: "claude-opus-5-6",
     content,
     stop_reason: stopReason,
     stop_sequence: null,
@@ -165,7 +165,7 @@ describe("ai-chat engine", () => {
     ]);
     expect(t.live).toBeNull();
     expect(requests[0]).toMatchObject({
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       maxTokens: CHAT_MAX_TOKENS,
       effort: "medium",
       cache: true,
@@ -515,7 +515,7 @@ describe("ai-chat engine", () => {
       type: "text",
       text: "Be brief",
     });
-    expect(requests[1]?.model).toBe("claude-sonnet-5-5");
+    expect(requests[1]?.model).toBe("claude-sonnet-5-6");
   });
 
   it("never leaves an unanswered system injection followed by a user message after a cancel", async () => {

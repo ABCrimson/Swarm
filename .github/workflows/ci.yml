@@ -224,11 +224,12 @@ jobs:
       # system libraries the workspace links on Linux (rustls: no OpenSSL;
       # no tray, so no appindicator). The bare container also lacks a C
       # toolchain and pkg-config (build-essential, pkgconf) and `ps`/`kill`
-      # (procps), which the swarm-core and swarmd tests call.
+      # (procps), which the swarm-core and swarmd tests call, and a display
+      # (xvfb) for the message box test.
       - uses: $/.github/actions/ubuntu-container
         if: runner.os == 'Linux'
         with:
-          packages: build-essential pkgconf procps libwebkit2gtk-4.1-dev
+          packages: build-essential pkgconf procps libwebkit2gtk-4.1-dev xvfb
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -243,7 +244,7 @@ jobs:
       # No `toolchain` input: rust-toolchain.toml is the single source of
       # the pinned nightly. Rustc warnings are denied (build-warnings
       # default), and only main writes the cache so PRs cannot evict it.
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -252,6 +253,12 @@ jobs:
 
       - name: Tests
         run: cargo test --workspace --locked --all-targets
+
+      # The GTK message boxes need a display; the container has none. The same
+      # package selection as Tests, so nothing is compiled again.
+      - name: Message Boxes (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a cargo test --workspace --locked --all-targets message_box -- --ignored
 
       # Doctests run for the Tauri-free crates only. On Windows, tauri-build's
       # static VC runtime support writes a stub msvcrt.lib into the desktop
@@ -286,7 +293,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache: false
 
@@ -327,7 +334,7 @@ jobs:
 
       # cargo-deny reads `cargo metadata`, which needs the toolchain pinned in
       # rust-toolchain.toml.
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache: false
 

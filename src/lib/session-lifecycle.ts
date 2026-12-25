@@ -13,7 +13,6 @@
  * @module session-lifecycle
  */
 
-import { ask } from "@tauri-apps/plugin-dialog";
 import {
   exportAsJSON,
   parseSessionExport,
@@ -21,11 +20,7 @@ import {
   saveToFile,
   sessionFileSlug,
 } from "#lib/export";
-import {
-  createSession as createSessionIpc,
-  deleteSession as deleteSessionIpc,
-  isTauri,
-} from "#lib/tauri";
+import { createSession as createSessionIpc, deleteSession as deleteSessionIpc } from "#lib/tauri";
 import { useSessionStore } from "#store/sessions";
 import type { Session } from "#store/types";
 
@@ -70,25 +65,8 @@ export function exportSessionToFile(session: Session): Promise<string | null> {
   return saveToFile(exportAsJSON(session), `${sessionFileSlug(session.name)}.json`, "JSON", "json");
 }
 
-/**
- * Asks for confirmation, then deletes the session from the backend and
- * the store. The confirmation is the native dialog in the desktop shell
- * and `window.confirm` elsewhere: the dialog plugin's `ask` needs the
- * Tauri bridge and throws without it, and deleting a session is not a
- * desktop-only feature.
- *
- * @returns `false` when the user declined.
- */
-export async function deleteSessionAfterConfirm(
-  session: Pick<Session, "id" | "name">,
-): Promise<boolean> {
-  const message = `Are You Sure You Want To Delete Session "${session.name}"? This Action Cannot Be Undone.`;
-  const confirmed = isTauri()
-    ? await ask(message, { title: "Delete Session", kind: "warning" })
-    : window.confirm(message);
-  if (!confirmed) return false;
-
-  await deleteSessionIpc(session.id);
-  useSessionStore.getState().removeSession(session.id);
-  return true;
+/** Deletes a session from the backend, then from the store. The caller has asked the user. */
+export async function deleteSession(id: string): Promise<void> {
+  await deleteSessionIpc(id);
+  useSessionStore.getState().removeSession(id);
 }

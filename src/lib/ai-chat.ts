@@ -72,11 +72,11 @@ import { selectedModelAtom } from "#store/ui";
 import { useWorkerAgentStore } from "#store/worker-agents";
 
 /**
- * Chat effort. Explicit because the defaults differ: Opus 5.5 and Haiku 5.5
- * default to `medium`, Fable 5.2, Mythos 5.2 and Sonnet 5.5 to `high`
- * (effort page and models overview, 2026-11-10). `medium` is the
- * documented starting point for Opus 5.5 and Haiku 5.5 and a sound
- * cost/quality balance for an interactive orchestration chat on every model.
+ * Chat effort. Explicit because the defaults differ: Opus 5.6, Sonnet 5.6
+ * and Haiku 5.5 default to `medium`, Fable 5.2 and Mythos 5.2 to `high`
+ * (models overview, 2026-12-25). `medium` is the documented starting point
+ * for the first three and a sound cost/quality balance for an interactive
+ * orchestration chat on every model.
  */
 const CHAT_EFFORT: Effort = "medium";
 

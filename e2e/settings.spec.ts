@@ -32,7 +32,7 @@ test.describe("Settings", () => {
 
   test("the AI model catalog lets you switch the selected model", async ({ page }) => {
     const models = page.getByRole("radiogroup", { name: "AI Model" });
-    const sonnetCard = models.getByRole("radio", { name: "Claude Sonnet 5.5" });
+    const sonnetCard = models.getByRole("radio", { name: "Claude Sonnet 5.6" });
     const haikuCard = models.getByRole("radio", { name: "Claude Haiku 5.5" });
 
     // "sonnet" is the default selection (see selectedModelAtom in #store/ui).
@@ -120,7 +120,7 @@ test.describe("Settings accessibility", () => {
     await expect(particles).toHaveCSS("outline-style", "solid");
 
     // The model radio is visually hidden; its card draws the ring.
-    const selected = page.getByRole("radio", { name: "Claude Sonnet 5.5" });
+    const selected = page.getByRole("radio", { name: "Claude Sonnet 5.6" });
     // Reached by Tab. The arrow-key step is covered in its own test (fixme on WebKit).
     await selected.focus();
     await page.keyboard.press("Shift+Tab");
@@ -142,7 +142,7 @@ test.describe("Settings accessibility", () => {
       browserName === "webkit",
       "WebKit does not match :focus-visible on a radio reached by an arrow key",
     );
-    const selected = page.getByRole("radio", { name: "Claude Sonnet 5.5" });
+    const selected = page.getByRole("radio", { name: "Claude Sonnet 5.6" });
     await selected.focus();
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Tab");

@@ -30,8 +30,8 @@ export default defineConfig({
   test: {
     // `pnpm test:coverage` (CI runs it on every push and PR) measures the
     // unit project only. The thresholds are a ratchet, not a target: the
-    // measured floor, rounded down (2026-12-01, Vitest 5.2.0-beta.1: 93.14%
-    // statements, 87.3% branches, 90.16% functions, 94.62% lines), so
+    // measured floor, rounded down (2026-12-25, Vitest 5.2.0-beta.3: 94.31%
+    // statements, 89.13% branches, 91.32% functions, 95.79% lines), so
     // coverage can only go up. Raise them whenever a change lifts the numbers.
     coverage: {
       provider: "v8",
@@ -40,10 +40,10 @@ export default defineConfig({
       // Full table in the log, browsable report in coverage/index.html.
       reporter: ["text", "html"],
       thresholds: {
-        statements: 93,
-        branches: 87,
-        functions: 90,
-        lines: 94,
+        statements: 94,
+        branches: 89,
+        functions: 91,
+        lines: 95,
       },
     },
     projects: [
@@ -88,7 +88,7 @@ export default defineConfig({
         // found mid-run, Vite re-bundles and reloads the page, and the
         // reloaded suites fail on React hooks ("Cannot read properties of
         // null (reading 'useRef')"). `force` (marked experimental in Vite
-        // 8.4.1's types) rescans and re-bundles on every run instead; re-check
+        // 8.5's types) rescans and re-bundles on every run instead; re-check
         // it when Vite is bumped. If a run still prints "Vite unexpectedly
         // reloaded a test", the scanner missed an import (one it cannot
         // follow statically); neither Vitest nor Vite has a switch that fails

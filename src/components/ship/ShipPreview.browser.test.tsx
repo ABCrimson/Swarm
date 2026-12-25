@@ -160,6 +160,10 @@ describe("ShipPreview Staging Mode (real browser)", () => {
           mark: mark.getBoundingClientRect().toJSON(),
         };
       });
+    // Laying the pills out starts the web font's load; their widths are the
+    // app's only once it is in.
+    boxes();
+    await document.fonts.ready;
     const before = boxes();
     for (const { mark } of before) {
       expect(mark).toMatchObject({ width: 10, height: 10 });
@@ -169,7 +173,8 @@ describe("ShipPreview Staging Mode (real browser)", () => {
     await userEvent.click(page.getByText("Already Staged", { exact: true }));
     await expect.element(alreadyStaged).toBeChecked();
 
-    expect(boxes()).toEqual(before);
+    // Polled: the pressed pill eases back to full size over 0.1 s.
+    await expect.poll(boxes).toEqual(before);
   });
 
   it("enters the group from the keyboard at the checked radio, with the focus ring on its pill", async () => {

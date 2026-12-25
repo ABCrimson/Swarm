@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "node_modules/.cache/tsc/test.tsbuildinfo",
+    "types": ["node"]
+  },
+  "include": [
+    "src/test",
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/vite-env.d.ts",
+    "src/react-css.d.ts"
+  ],
+  "exclude": ["src/**/*.browser.test.tsx"]
+}

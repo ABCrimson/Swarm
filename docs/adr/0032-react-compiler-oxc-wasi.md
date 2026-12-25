@@ -27,7 +27,7 @@ except the class component `ErrorBoundary` carries a memo cache, and all 5 requi
   `Pill`, `Spinner`, `MetricCard`, `SplitPane` or the `useWebGPU` hook ship uncompiled, or when the
   compiler reports a diagnostic for a component, page or hook module that the script's `SKIPPED` map
   does not name with a reason. CI runs it with `NAPI_RS_FORCE_WASI=true`.
-- The WASI binding's `@emnapi/core` and `@emnapi/runtime` are lifted to `2.0.0-beta.3` by a scoped override in `pnpm-workspace.yaml`: `@napi-rs/wasm-runtime` 1.2.7 writes `emnapi_shared.addonModule`, which the binding's own `2.0.0-alpha.6` pins do not have, so without the override the loader fell back to the native binding without saying so.
+- The WASI binding's `@emnapi/core` and `@emnapi/runtime` are lifted to `2.0.0-rc.1` by a scoped override in `pnpm-workspace.yaml`: `@napi-rs/wasm-runtime` 1.3.1 writes `emnapi_shared.addonModule`, which the binding's own `2.0.0-alpha.6` pins do not have, so without the override the loader fell back to the native binding without saying so.
 
 ## Consequences
 

@@ -1,10 +1,10 @@
-import { ask, open, save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { readTextFile, rename, writeTextFile } from "@tauri-apps/plugin-fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportAsJSON, parseSessionExport } from "#lib/export";
 import {
   createAndActivateSession,
-  deleteSessionAfterConfirm,
+  deleteSession,
   exportSessionToFile,
   importSessionFromFile,
 } from "#lib/session-lifecycle";
@@ -12,7 +12,6 @@ import { useSessionStore } from "#store/sessions";
 import type { Session } from "#store/types";
 
 vi.mock(import("@tauri-apps/plugin-dialog"), () => ({
-  ask: vi.fn(),
   open: vi.fn(),
   save: vi.fn(),
 }));
@@ -154,75 +153,23 @@ describe("importSessionFromFile", () => {
   });
 });
 
-describe("deleteSessionAfterConfirm", () => {
-  // The Tauri dialog plugin needs the desktop bridge; the flag opts these
-  // tests into that path.
-  beforeEach(() => {
-    vi.stubGlobal("isTauri", true);
-  });
-
-  it("does nothing when the user declines", async () => {
-    vi.mocked(ask).mockResolvedValue(false);
-    const session = makeSession();
-    useSessionStore.getState().addSession(session);
-
-    expect(await deleteSessionAfterConfirm(session)).toBe(false);
-    expect(mockDeleteSession).not.toHaveBeenCalled();
-    expect(useSessionStore.getState().sessions.has(session.id)).toBe(true);
-  });
-
+describe("deleteSession", () => {
   it("deletes from the backend, then the store", async () => {
-    vi.mocked(ask).mockResolvedValue(true);
     const session = makeSession();
     useSessionStore.getState().addSession(session);
 
-    expect(await deleteSessionAfterConfirm(session)).toBe(true);
-    expect(ask).toHaveBeenCalledWith(expect.stringContaining('"Research Sprint"'), {
-      title: "Delete Session",
-      kind: "warning",
-    });
+    await deleteSession(session.id);
     expect(mockDeleteSession).toHaveBeenCalledExactlyOnceWith(session.id);
     expect(useSessionStore.getState().sessions.has(session.id)).toBe(false);
   });
 
   it("keeps the session in the store when the backend refuses", async () => {
-    vi.mocked(ask).mockResolvedValue(true);
     const session = makeSession();
     const notFound = `Session \`${session.id}\` Not Found`;
     mockDeleteSession.mockRejectedValue(new Error(notFound));
     useSessionStore.getState().addSession(session);
 
-    await expect(deleteSessionAfterConfirm(session)).rejects.toThrow(notFound);
+    await expect(deleteSession(session.id)).rejects.toThrow(notFound);
     expect(useSessionStore.getState().sessions.has(session.id)).toBe(true);
-  });
-
-  describe("without the Tauri bridge (the browser build)", () => {
-    // `ask` throws there, so the confirmation falls back to the browser's
-    // own dialog instead of making delete impossible.
-    beforeEach(() => {
-      vi.unstubAllGlobals();
-    });
-
-    it("confirms with window.confirm and deletes when accepted", async () => {
-      using confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-      const session = makeSession();
-      useSessionStore.getState().addSession(session);
-
-      expect(await deleteSessionAfterConfirm(session)).toBe(true);
-      expect(ask).not.toHaveBeenCalled();
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('"Research Sprint"'));
-      expect(mockDeleteSession).toHaveBeenCalledExactlyOnceWith(session.id);
-      expect(useSessionStore.getState().sessions.has(session.id)).toBe(false);
-    });
-
-    it("keeps the session when window.confirm is declined", async () => {
-      using _confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-      const session = makeSession();
-      useSessionStore.getState().addSession(session);
-
-      expect(await deleteSessionAfterConfirm(session)).toBe(false);
-      expect(mockDeleteSession).not.toHaveBeenCalled();
-      expect(useSessionStore.getState().sessions.has(session.id)).toBe(true);
-    });
   });
 });
