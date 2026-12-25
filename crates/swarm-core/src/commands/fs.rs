@@ -12,6 +12,10 @@
 //! the error: a path outside every scope gets the scope error whether or
 //! not it exists, so a missing path elsewhere on disk cannot be told
 //! from an existing one.
+//! Canonicalizing opens the path, and opening a Windows UNC path contacts
+//! the server it names, so a path on a network share that holds no scope
+//! root, or in a device namespace (`\\.\`, `\\?\Volume{...}`), gets the
+//! scope error before anything is opened.
 //! Canonicalizing an existing write target also expands Windows 8.3
 //! short names (`SWARM-~1.JSO`) to the real name the deny list sees. On
 //! Windows a write is refused outright when its file name contains `:`
@@ -40,8 +44,9 @@
 //! `AppData/Roaming/gcloud` (gcloud on Windows). A hard link to a secret
 //! is not detected.
 
+use std::ffi::OsStr;
 use std::io::{self, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -150,6 +155,45 @@ fn canonical_root(root: &Path) -> PathBuf {
     std::fs::canonicalize(root).unwrap_or_else(|_| normalize_lexically(root))
 }
 
+/// The server and share a UNC path (`\\server\share\...`, or its verbatim
+/// `\\?\UNC\` form) starts with; `None` for every other path. Only
+/// Windows parses a prefix, so it is always `None` elsewhere.
+fn unc_share(path: &Path) -> Option<(&OsStr, &OsStr)> {
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                Some((server, share))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether `normalized` names a network share that holds none of `roots`
+/// (as given or with symlinks resolved), or a device namespace. Judged
+/// without touching `normalized`: opening it is what would contact the
+/// server. Server and share names compare without ASCII case.
+fn is_foreign_device(normalized: &Path, roots: &[&Path]) -> bool {
+    let Some(Component::Prefix(prefix)) = normalized.components().next() else {
+        return false;
+    };
+    if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)) {
+        return false;
+    }
+    let Some((server, share)) = unc_share(normalized) else {
+        return true;
+    };
+    let on_the_share_of = |root: &Path| {
+        unc_share(root).is_some_and(|(root_server, root_share)| {
+            root_server.eq_ignore_ascii_case(server) && root_share.eq_ignore_ascii_case(share)
+        })
+    };
+    !roots
+        .iter()
+        .any(|root| on_the_share_of(root) || on_the_share_of(&canonical_root(root)))
+}
+
 impl FsScopes {
     fn resolve(ctx: &Ctx) -> Result<Self, Value> {
         let home = crate::paths::home_dir().map_err(|e| Value::String(e.to_string()))?;
@@ -211,6 +255,9 @@ impl FsScopes {
     /// to return. Blocks on the filesystem; call from `spawn_blocking`.
     fn check_read(&self, path: &Path) -> Result<PathBuf, Value> {
         let normalized = normalize_lexically(path);
+        if is_foreign_device(&normalized, &[&self.app_data, &self.home]) {
+            return Err(Value::String(READ_SCOPE_MESSAGE.to_owned()));
+        }
         let real = match std::fs::canonicalize(&normalized) {
             Ok(real) => real,
             Err(_) if !self.lexically_within(&normalized, &[&self.app_data, &self.home]) => {
@@ -249,6 +296,9 @@ impl FsScopes {
             )));
         }
         let swarm_dir = self.home.join(".swarm");
+        if is_foreign_device(&normalized, &[&self.app_data, &swarm_dir]) {
+            return Err(Value::String(WRITE_SCOPE_MESSAGE.to_owned()));
+        }
         let app_data_real = canonical_root(&self.app_data);
         let swarm_home = canonical_root(&swarm_dir);
         let in_scope = |p: &Path| p.starts_with(&app_data_real) || p.starts_with(&swarm_home);
@@ -867,6 +917,49 @@ mod tests {
                 "{name}: {message}"
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_is_foreign_device_flags_other_shares_and_device_namespaces() {
+        let local = [Path::new(r"C:\Users\me")];
+        for path in [r"\\h\s\x", r"\\?\UNC\h\s\x", r"\\.\pipe\x"] {
+            assert!(is_foreign_device(Path::new(path), &local), "{path}");
+        }
+        for path in [r"C:\x", r"\\?\C:\x"] {
+            assert!(!is_foreign_device(Path::new(path), &local), "{path}");
+        }
+        assert!(!is_foreign_device(
+            Path::new(r"\\srv\home\me\x"),
+            &[Path::new(r"\\Srv\Home\me")]
+        ));
+    }
+
+    /// The files exist inside the scopes and the `\\.\` spelling resolves
+    /// to them, so only the check before canonicalization refuses it.
+    #[cfg(windows)]
+    #[test]
+    fn test_a_device_namespace_path_is_refused_before_it_is_opened() {
+        let tree = Tree::new();
+        let respelled = |path: &Path| {
+            let path = path.to_str().unwrap();
+            let rest = path.strip_prefix(r"\\?\").expect("a canonical path");
+            PathBuf::from(format!(r"\\.\{rest}"))
+        };
+        let note = tree.scopes.home.join("n.txt");
+        let in_swarm = tree.scopes.home.join(".swarm").join("x");
+        for file in [&note, &in_swarm] {
+            std::fs::write(file, "x").unwrap();
+            assert!(std::fs::canonicalize(respelled(file)).is_ok());
+        }
+        assert_eq!(
+            tree.scopes.check_read(&respelled(&note)),
+            Err(Value::String(READ_SCOPE_MESSAGE.to_owned()))
+        );
+        assert_eq!(
+            tree.scopes.check_write(&respelled(&in_swarm)),
+            Err(Value::String(WRITE_SCOPE_MESSAGE.to_owned()))
+        );
     }
 
     /// The handlers wire the scope check, the write, the lexically
