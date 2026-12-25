@@ -16,6 +16,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { ensureTemporal } from "#lib/polyfills";
+import { publishToolApprovals } from "#lib/tool-approvals";
 import { Workers } from "#pages/Workers";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { detailPanelOpenAtom, selectedWorkerIdAtom } from "#store/ui";
@@ -55,6 +56,7 @@ afterEach(async () => {
   host = undefined;
   useWorkerStore.getState().removeWorker("w-a");
   useAgentSessionStore.getState().removeSession("w-a");
+  publishToolApprovals([]);
   store.set(selectedWorkerIdAtom, null);
   store.set(detailPanelOpenAtom, false);
   vi.unstubAllGlobals();
@@ -136,13 +138,25 @@ it("still names the chat's model at the smallest window", async () => {
     .toBeVisible();
 });
 
-it.each([1024, 800])("keeps a list row's name and state readable at %i px", async (width) => {
+it.each([
+  { width: 1024, state: "Running" },
+  { width: 800, state: "Running" },
+  { width: 1024, state: "Needs Approval" },
+  { width: 800, state: "Needs Approval" },
+])("keeps a list row's name and $state readable at $width px", async ({ width, state: label }) => {
   startSession();
+  if (label === "Needs Approval") {
+    publishToolApprovals([
+      { id: "a", tool: "run_command", input: {}, sessionAllowed: true, workerId: "w-a" },
+    ]);
+  }
   await panelBoxes(width);
   await page.getByRole("tab", { name: "List" }).click();
 
   const row = page.getByRole("button", { name: /^Alpha/ }).element();
   const [name, ...pills] = [...(row.firstElementChild?.children ?? [])];
+  expect(row.lastElementChild?.textContent).toBe(label);
+  expect(row.lastElementChild?.scrollWidth).toBe(row.lastElementChild?.clientWidth);
   const state = row.lastElementChild?.getBoundingClientRect();
   expect(name?.getBoundingClientRect().width).toBeGreaterThan(20);
   expect(pills).toHaveLength(2);
