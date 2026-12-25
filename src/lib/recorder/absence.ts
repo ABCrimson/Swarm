@@ -1,16 +1,27 @@
 // When the person was last away: the one thing the recorder needs that the log
-// does not hold. The app's window tells it by being hidden and shown again.
+// does not hold. It is told by when the app's window was last in view.
 //
 // The record is one `localStorage` key, because the write has to be done when
 // the handler returns (a closing window waits for no IPC), and because both
 // the desktop webview and a `swarmd` tab have it. It is per browser on
 // purpose: another tab or machine is another pair of eyes.
+//
+// The moment of leaving is not always announced. A desktop window that closes
+// fires no `pagehide`, a machine that sleeps fires nothing, and WebView2 calls
+// a minimized window visible, because the shell does not tell it otherwise. So
+// the time is also noted while the window is in view, and the last note stands.
 
 import * as z from "zod";
 
 const KEY = "swarm.recorder.absence";
 /** Shorter than this the window was only out of the way, and the last real absence stands. */
 const AWAY_FROM_MS = 5 * 60_000;
+const NOTE_EVERY_MS = 30_000;
+/**
+ * Windows parks a minimized window 32,000 device pixels up and to the left:
+ * past this in CSS pixels at any scale it offers, and past any display.
+ */
+const PARKED_BEFORE_PX = -5000;
 
 export interface Absence {
   readonly left: number;
@@ -18,8 +29,8 @@ export interface Absence {
 }
 
 const RecordSchema = z.object({
-  /** When the window was hidden, while nothing has shown it since. */
-  hidden: z.int().optional(),
+  /** When the window was last known to be in view. */
+  seen: z.int().optional(),
   left: z.int().optional(),
   back: z.int().optional(),
 });
@@ -46,22 +57,21 @@ function write(record: AwayRecord): void {
   }
 }
 
-function leave(): void {
-  const { hidden: _, ...last } = read();
-  write({ ...last, hidden: Date.now() });
+function inView(): boolean {
+  const parked = window.screenX < PARKED_BEFORE_PX && window.screenY < PARKED_BEFORE_PX;
+  return document.visibilityState === "visible" && !parked;
 }
 
-function comeBack(): void {
-  const { hidden, left, back } = read();
+/** The window is in view now; a long time since it last was is an absence. */
+function note(): void {
+  const { seen, left, back } = read();
   const now = Date.now();
-  const next =
-    hidden !== undefined && now - hidden >= AWAY_FROM_MS
-      ? { left: hidden, back: now }
-      : { left, back };
-  if (hidden !== undefined) write(next);
-  if (next.left === undefined || next.back === undefined) return;
-  if (current?.left === next.left && current.back === next.back) return;
-  current = { left: next.left, back: next.back };
+  const last =
+    seen !== undefined && now - seen >= AWAY_FROM_MS ? { left: seen, back: now } : { left, back };
+  write({ ...last, seen: now });
+  if (last.left === undefined || last.back === undefined) return;
+  if (current?.left === last.left && current.back === last.back) return;
+  current = { left: last.left, back: last.back };
   for (const listener of listeners) listener();
 }
 
@@ -71,16 +81,32 @@ function comeBack(): void {
  * window at night and opening it in the morning is an absence too.
  */
 export function watchAbsence(): () => void {
-  const onChange = () => {
-    if (document.visibilityState === "hidden") leave();
-    else comeBack();
+  let here = inView();
+  const look = () => {
+    // The change itself is the last moment of the view it ends.
+    const was = here;
+    here = inView();
+    if (here || was) note();
   };
-  document.addEventListener("visibilitychange", onChange);
-  // A webview that closes with its window may never report itself hidden.
+  const leave = () => {
+    if (here) note();
+    here = false;
+  };
+  if (here) note();
+  const timer = setInterval(() => {
+    here = inView();
+    if (here) note();
+  }, NOTE_EVERY_MS);
+  document.addEventListener("visibilitychange", look);
+  // Minimizing takes the focus before it moves the window, and restoring gives it back.
+  window.addEventListener("blur", look);
+  window.addEventListener("focus", look);
   window.addEventListener("pagehide", leave);
-  if (document.visibilityState === "visible") comeBack();
   return () => {
-    document.removeEventListener("visibilitychange", onChange);
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", look);
+    window.removeEventListener("blur", look);
+    window.removeEventListener("focus", look);
     window.removeEventListener("pagehide", leave);
   };
 }
