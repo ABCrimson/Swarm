@@ -61,7 +61,10 @@ the parent and, when it exists, the target) and the scope and deny checks run on
 deny list is `swarm-config.json`, `swarm-secrets.json` and `daemon-token` (and names prefixed with them,
 such as `.daemon-token.<rand>` and `.corrupt-<ms>` backups) in the data directory, compared
 case-insensitively, every path under the data directory's `codex-home/` (the Codex workers' private
-homes; canonical prefix match), and `~/.ssh`, `~/.gnupg`, `~/.aws`. On Windows a write is also
+homes; canonical prefix match), and the home credential stores `~/.ssh`, `~/.gnupg`, `~/.aws`,
+`~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.claude`, `~/.codex`, `~/.git-credentials`,
+`~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.cargo/credentials.toml`, `~/.cargo/credentials`,
+`~/.config/gcloud`, `~/AppData/Roaming/GitHub CLI` and `~/AppData/Roaming/gcloud`. On Windows a write is also
 refused for a file name with `:` (alternate data streams), a trailing `.` or space, or a reserved
 device name. Canonicalizing opens the path, which for a Windows UNC path contacts the server it names,
 so a path on a share that holds no scope root, or in a device namespace, is refused before that.
@@ -73,8 +76,10 @@ Otherwise the lexical form only chooses the error once canonicalization fails.
   the session. That is the price of an agent that can type into a shell.
 - Approval is not a sandbox: an approved `run_command` runs with the user's rights, and a grant keyed
   by the path as given does not follow later changes to what that path resolves to.
-- The Rust deny list is narrower than the webview `fs` plugin's static deny scope
-  ([ADR-0030](0030-tauri-3-alpha-capability-scoped-fs.md)); the plugin only reaches dialog-picked paths.
+- The Rust commands and the webview `fs` plugin's static deny scope
+  ([ADR-0030](0030-tauri-3-alpha-capability-scoped-fs.md)) deny the same 18 home stores. In the data
+  directory the plugin denies everything, the Rust commands only the credential files and `codex-home/`
+  (and writes to the app's own state files); the plugin only reaches dialog-picked paths.
 - A hard link to a secret is not detected. The Windows 8.3 and stream cases have `#[cfg(windows)]`
   tests that run only on the Windows CI runner.
 - `read_file` and `write_file` stay `Denied` over `swarmd`

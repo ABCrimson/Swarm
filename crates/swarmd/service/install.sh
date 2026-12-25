@@ -127,12 +127,15 @@ install_macos() {
     mv -f -- "$plist_dest.new" "$plist_dest"
     domain="gui/$(id -u)"
     # Unload an earlier instance so the new binary and plist take effect.
-    # bootout returns before the job is fully gone, so retry the bootstrap.
+    # bootout returns before the job is fully gone, and bootstrap fails until
+    # it is, so retry for the plist's ExitTimeOut: a daemon with workers can
+    # take that long to stop, and giving up earlier leaves no agent loaded.
     launchctl bootout "$domain/$LABEL" 2>/dev/null || true
     tries=0
     until err=$(launchctl bootstrap "$domain" "$plist_dest" 2>&1); do
         tries=$((tries + 1))
-        [ "$tries" -lt 10 ] || die "launchctl bootstrap $domain $plist_dest failed: $err"
+        [ "$tries" -lt 180 ] || die "launchctl bootstrap $domain $plist_dest failed: $err"
+        [ "$tries" -ne 1 ] || echo "Waiting up to 180 s for launchd to load the agent (an earlier swarmd may still be stopping)."
         sleep 1
     done
     echo "swarmd is running as a launchd LaunchAgent."

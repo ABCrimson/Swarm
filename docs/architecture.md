@@ -258,9 +258,10 @@ until it is killed).
 
 The shell runs on a `portable-pty` pair (ConPTY on Windows). `spawn_pty` keeps the master for the
 worker's life (it resizes the terminal and, on Windows, owns the pseudoconsole) and hands the slave to
-the shell, then drops it. Two named threads per worker start parked and run only after `worker_spawned`
-is emitted: `pty-<id8>` (blocking 8 KiB reads, UTF-8 decoded across chunk boundaries, emitted as
-`worker_output`) and `pty-exit-<id8>` (polls the shell; a shell that exits by itself moves the worker
+the shell, then drops it. Three named threads per worker act only after `worker_spawned` is emitted:
+`pty-<id8>` (blocking reads of up to 8 KiB, UTF-8 decoded across chunk boundaries), `pty-emit-<id8>`
+(emits that text as `worker_output`, the first piece after a pause at once and the rest gathered for
+8 ms per event) and `pty-exit-<id8>` (polls the shell; a shell that exits by itself moves the worker
 to `error`). On Windows the first output is a cursor-position query (`ESC [ 6 n`) that the terminal
 must answer before the shell renders, which xterm.js does once attached.
 
@@ -531,7 +532,7 @@ with a `StoreError` object.
 - `lib.rs` installs the process's one Tokio runtime (threads named `swarm-tokio`) as Tauri's async runtime
   and builds `tauri::Builder::default().runtime(Wry::default())` with the plugins `fs`, `dialog`,
   `opener` (link-click handling off), `updater`, `notification`, `window-state` and the app's own `swarm-lifecycle`. Release builds log JSON at
-  `info` to `swarm-desktop.log` in the app log directory (rotated past 8 MiB); `RUST_LOG` overrides.
+  `info` to `swarm-desktop.log` in the app log directory (moved to `.log.1` at the next start once past 8 MiB); `RUST_LOG` overrides.
 - In bundled builds only (`!tauri::is_dev()`), `single-instance` is the first plugin: a second launch hands over
   to the running instance, which shows, unminimizes and focuses `main` (`focus_main`), and exits 0. Dev
   builds leave it out because the instance is keyed by the bundle identifier the installed app shares, so a
@@ -541,8 +542,9 @@ with a `StoreError` object.
   visibility: `main` is declared hidden and `startup.rs` shows it, and a restored `visible` would show it
   before the app runs. The capability grants none of its commands; `config_contract.rs` pins the flags.
 - `startup.rs` runs in `setup`: resolve the data directory, `Runtime::start` with an `emit` closure that
-  forwards each envelope to the webview on `swarm://events` from the writer thread (a slow webview backs
-  up the writer instead of losing events), manage `Ctx`, `Registry`, the webview's store files
+  forwards each envelope to the webview on `swarm://events` from the writer thread (each is posted to
+  the main thread's unbounded event-loop queue, so a slow webview loses nothing and does not slow the writer;
+  its backlog is held in memory), manage `Ctx`, `Registry`, the webview's store files
   (`WebviewStores`, once the runtime holds the data directory's lock) and the runtime, then show the main
   window (created hidden). A start failure is shown in a non-blocking dialog and the app exits.
 - `message_box.rs`: the startup error and the quit question. On Linux they are GTK dialogs drawn here, not the
@@ -553,13 +555,17 @@ with a `StoreError` object.
 - `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
   (`RunEvent::ExitRequested` with no code) and, on macOS, Cmd+Q / the app menu's Quit are held and a native
-  dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"; `registry.count()` counts idle
-  shells too, so it never says agents are running). "Quit" exits 0 through the cleanup hook; "Keep Running"
-  changes nothing. Exits that carry a code (`exit`, `restart`, the startup failure) pass. On macOS the menu
-  is Tauri's default with the predefined Quit swapped for a plain `swarm-quit` item (same label,
-  CmdOrCtrl+Q); if the default has no Quit, the app logs a warning once at startup. The Dock's Quit, logout and
-  shutdown send `terminate:` straight to `NSApp` (tao implements no `applicationShouldTerminate:`), so
-  they are not asked, but they still end in `cleanup_before_exit`. Windows and Linux have no app menu.
+  dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"). Every registered worker holds the
+  quit; the message counts those whose shell has not exited (idle shells included, so it never says agents are
+  running) and names exited workers only when no other is left. "Quit" closes `main`, so no window freezes on
+  screen while the cleanup hook blocks the main thread; `exit(0)` is the fallback with no window. "Keep
+  Running" changes nothing. Exits that carry a code (`exit`, `restart`, the startup failure) pass. A window
+  still open at `RunEvent::Exit` is hidden before the hook (best effort on Linux, where hiding goes through
+  the event loop). On macOS the menu is Tauri's default with the predefined Quit swapped for a plain
+  `swarm-quit` item (same label, CmdOrCtrl+Q); if the default has no Quit, the app logs a warning once at
+  startup. The Dock's Quit, logout and shutdown send `terminate:` straight to `NSApp` (tao implements no
+  `applicationShouldTerminate:`), so they are not asked, but they still end in `cleanup_before_exit`. Windows
+  and Linux have no app menu.
 - `attention.rs`: the open permission questions, keyed by worker and request id. One opens on an
   `agent_permission_request` with no suggested decision (from the `startup.rs` event callback), closes
   when `agent_permission_respond` for it succeeds (from the forwarder), and every question of a worker
@@ -576,7 +582,8 @@ from Tauri core only `core:event:allow-listen`, `core:event:allow-unlisten` and
 (pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (40 of the 44; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:allow-open` and `dialog:allow-save` (no message box), and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
 `write-file` with **no static path scope** (only what the user picks in a dialog), `fs:deny-default` and
 a deny list (app data, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.claude`,
-`.codex`, `.git-credentials`, `.netrc`); opener `openUrl` for `https://*/*/*/compare/*` and no
+`.codex`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, `.cargo/credentials.toml`,
+`.cargo/credentials`, `.config/gcloud`, `AppData/Roaming/GitHub CLI`, `AppData/Roaming/gcloud`); opener `openUrl` for `https://*/*/*/compare/*` and no
 `openPath` grant: a worker's worktree folder opens through the native `open_worker_directory`, by
 worker id, so no file an agent writes under the worktrees can be opened from the webview. **CSP:** `default-src 'self'; script-src 'self'; style-src 'self'
 'unsafe-inline'; img-src 'self'; connect-src ipc: http://ipc.localhost https://api.anthropic.com;

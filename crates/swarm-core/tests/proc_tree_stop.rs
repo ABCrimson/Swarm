@@ -9,7 +9,10 @@
 //!   `codex.cmd` runs the fake Codex app-server the same way; on Unix its
 //!   twin `codex.sh` is a shell that runs node as its child.
 //! - **A grandchild.** `grandchild.mjs` starts a sleeping process the way
-//!   a Bash tool call does.
+//!   a Bash tool call does. It outlives a plain kill on Unix only: on
+//!   Windows node's libuv job object already ends a non-detached child
+//!   with its parent, so there the shim test
+//!   (`test_stop_ends_a_hung_app_server_beneath_its_shim`) is the red one.
 //!
 //! Every test needs `node` on `PATH`, as the adapter tests do.
 

@@ -631,8 +631,9 @@ fn handle_result(shared: &Arc<Shared>, result: ResultLine) {
         }));
 }
 
-/// Maps framed NDJSON lines through [`handle_line`] until stdout closes
-/// (the child exited) or [`watch_framer_errors`] raises `drain_signal`,
+/// Maps framed NDJSON lines through [`handle_line`] until stdout reaches
+/// end of stream (the child and every process that inherited it have
+/// exited or closed it) or [`watch_framer_errors`] raises `drain_signal`,
 /// then runs [`teardown`].
 ///
 /// On a framer error the loop first drains every line already buffered

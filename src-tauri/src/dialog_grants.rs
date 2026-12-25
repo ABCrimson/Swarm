@@ -59,16 +59,20 @@ pub(crate) fn mirror_dialog_grants<R: tauri::Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// The patterns in `scope` that grant the entries of the folder `path`:
-/// `<path>/**` for a recursive grant, `<path>/*` for a flat one, exactly
-/// as Tauri escaped and stored them. Empty when `path` is not a folder
-/// (a file grant names its file literally and needs no mirror).
+/// The folder patterns in `scope` that match an entry of the folder
+/// `path`, exactly as Tauri escaped and stored them: its own `<path>/**`
+/// (recursive grant) or `<path>/*` (flat grant), and those of any ancestor
+/// granted earlier. Empty when `path` is not a folder (a file grant names
+/// its file literally and needs no mirror).
 fn folder_patterns(scope: &Scope, path: &Path) -> Vec<String> {
     if !path.is_dir() {
         return Vec::new();
     }
-    // A child's name is never a glob metacharacter sequence, so only a
-    // pattern ending in `*` or `**` right under `path` matches it.
+    // No file grant names this probe, so only folder patterns match it.
+    // `matches_path` lets `*` cross separators, so an ancestor's `/*` or
+    // `/**` matches too; it was mirrored when that ancestor was granted,
+    // and the fs commands match the mirror with literal separators, so
+    // repeating it widens nothing.
     let child = path.join("swarm-grant-probe");
     scope
         .allowed_patterns()
@@ -180,6 +184,33 @@ mod tests {
 
         assert_eq!(read_file(&main, &folder.join(".env")), Ok(()));
         assert!(read_file(&main, &folder.join("nested/file.txt")).is_err());
+    }
+
+    /// A folder granted inside one granted flat mirrors the parent's pattern
+    /// again, which does not make the parent's other folders readable.
+    #[test]
+    fn a_nested_grant_repeats_its_ancestors_pattern_and_widens_nothing() {
+        let dir = temp_dir("dialog-grants-nested");
+        for file in ["sub/deep/file.txt", "other/file.txt"] {
+            let file = dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "x").unwrap();
+        }
+        let folder = std::fs::canonicalize(&*dir).unwrap();
+        let sub = folder.join("sub");
+        let (app, main) = app();
+
+        app.fs_scope().allow_directory(&folder, false).unwrap();
+        app.fs_scope().allow_directory(&sub, true).unwrap();
+
+        let patterns = folder_patterns(&app.fs_scope(), &sub);
+        for (granted, wildcard) in [(&folder, "*"), (&sub, "**")] {
+            let escaped = glob::Pattern::escape(&granted.to_string_lossy());
+            let pattern = Path::new(&escaped).join(wildcard).display().to_string();
+            assert!(patterns.contains(&pattern), "{pattern}: {patterns:?}");
+        }
+        assert_eq!(read_file(&main, &sub.join("deep/file.txt")), Ok(()));
+        assert!(read_file(&main, &folder.join("other/file.txt")).is_err());
     }
 
     /// A file grant (a save dialog) needs and gets no mirror, even inside

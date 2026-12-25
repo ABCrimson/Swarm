@@ -24,10 +24,13 @@
 //! at registration. The caller waits for it: up to
 //! `SESSION_SHUTDOWN_TIMEOUT` for the agent sessions, then until the event
 //! writer has committed every event accepted before the shutdown, however
-//! slow the disk's flushes are (at most `DRAIN_CEILING`, 120 s). That is
-//! acceptable only because every window is already gone and the process
-//! exits right after. The hook runs its teardown once, however often it
-//! is called.
+//! slow the disk's flushes are (at most `DRAIN_CEILING`, 120 s), and a
+//! window still on screen is unresponsive meanwhile. A close or a confirmed
+//! Quit destroys the window first. A coded exit (a failed start, a restart)
+//! and the macOS Dock's Quit, logout and shutdown do not: `quit_guard`
+//! hides the window at `RunEvent::Exit`, before this hook, but on Linux it
+//! can stay until the teardown ends, as it can on an exit that skips the
+//! event loop. The hook runs its teardown once, however often it is called.
 //!
 //! Closing the main window, Cmd+Q (the macOS app menu's Quit) and a
 //! user's exit can be held first: while workers are registered,
@@ -54,9 +57,9 @@ use crate::commands::native::WebviewStores;
 /// Budget for the exit teardown's agent sessions. The event writer's
 /// drain that follows has no budget of its own, because a timer there
 /// would drop accepted events whenever the disk's flushes are slow: it
-/// waits for the writer's backlog, up to the engine's `DRAIN_CEILING`. Every window is
-/// already gone when the teardown runs, so it can only delay the process
-/// exit, never freeze the UI.
+/// waits for the writer's backlog, up to the engine's `DRAIN_CEILING`. A
+/// window the exit left on screen is unresponsive for as long (the module
+/// doc says which exits can).
 const SESSION_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(2500);
 
 /// Managed state of the exit teardown: whether it has run, and the release

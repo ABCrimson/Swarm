@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 /**
- * Fake `codex` CLI for CodexAdapter's tests
- * (crates/swarm-core/src/agent/codex/tests.rs).
+ * Fake `codex` CLI for swarm-core's tests: CodexAdapter's
+ * (crates/swarm-core/src/agent/codex/tests.rs), the worker commands'
+ * (src/commands/agent.rs), the runtime's (src/runtime.rs) and, through the
+ * shims in tests/fixtures/proc/, the process-tree ones
+ * (tests/proc_tree_stop.rs).
  *
  * It speaks the codex-cli 0.156.1 app-server protocol the way the real
  * server does where the tests depend on it:
