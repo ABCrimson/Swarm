@@ -115,6 +115,8 @@ type ShipAction =
   | { readonly type: "proseStarted" }
   | { readonly type: "proseReady"; readonly prose: string }
   | { readonly type: "proseFailed"; readonly reason: string }
+  /** The stream was aborted because the flow was hidden or unmounted. */
+  | { readonly type: "proseCancelled" }
   | { readonly type: "proseEdited"; readonly prose: string }
   | { readonly type: "actionStarted" }
   | { readonly type: "progressReported"; readonly row: ShipProgressRow }
@@ -190,6 +192,10 @@ export function shipReducer(snapshot: ShipSnapshot, action: ShipAction): ShipSna
       // The previous prose (or `null`) stays: a failed regenerate never
       // wipes what the user already has.
       return { ...snapshot, aiProseState: "failed", aiProseError: action.reason };
+    case "proseCancelled":
+      // The previous prose stays. "idle", not "ready", so the preview's
+      // status region announces no summary for a run that produced none.
+      return { ...snapshot, aiProseState: "idle", aiProseError: null };
     case "proseEdited":
       return { ...snapshot, aiProse: action.prose };
     case "actionStarted":
@@ -220,7 +226,7 @@ export interface UseShipReturn extends ShipSnapshot {
   readonly runPreflight: () => Promise<void>;
   /** Refetches the causal record after a failed load. */
   readonly retryContext: () => Promise<void>;
-  /** Calls `generateCausalProse` against the current `context`/`preflight`, using the app's selected chat model. A no-op while either isn't loaded; the stream is aborted if the flow unmounts first. */
+  /** Calls `generateCausalProse` against the current `context`/`preflight`, using the app's selected chat model. A no-op while either isn't loaded; the stream is cancelled if the flow unmounts, or its tab or page is hidden, first. */
   readonly regenerateProse: () => Promise<void>;
   readonly commitOnly: () => Promise<void>;
   readonly commitAndPush: () => Promise<void>;
@@ -242,10 +248,13 @@ export function useShip(workerId: string): UseShipReturn {
   const selectedModel = useAtomValue(selectedModelAtom);
   const { state, preflight, message, mode, context, aiProse } = snapshot;
 
-  // One abort signal per mounted flow: a worker switch remounts the flow,
+  // One abort signal per visible flow. A worker switch remounts the flow,
   // and a prose stream still running for the old worker could only land
-  // in a discarded reducer while it keeps spending tokens. Created in the
-  // effect (not at render) so a Strict Mode re-mount gets a live signal.
+  // in a discarded reducer while it keeps spending tokens. Hiding the Ship
+  // tab or its page aborts too: `<Activity>` unmounts effects and keeps
+  // state, so `generateProse` reports that as a cancel, not a failure.
+  // Created in the effect (not at render) so a shown-again flow and a
+  // Strict Mode re-mount each get a live signal.
   const flowSignal = useRef<AbortSignal | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -459,7 +468,8 @@ async function fetchContext(
  * `aiProse` as it was — the body
  * then falls back to the deterministic Causal Record alone, never a
  * synthesized placeholder. `signal` aborts the stream when the flow
- * unmounts (see `useShip`).
+ * unmounts or is hidden (see `useShip`); that is a cancel, which returns
+ * `aiProseState` to `"idle"` with no error.
  */
 async function generateProse(
   input: Parameters<typeof generateCausalProse>[0],
@@ -471,6 +481,10 @@ async function generateProse(
   try {
     dispatch({ type: "proseReady", prose: await generateCausalProse(input, model, signal) });
   } catch (err) {
+    if (signal?.aborted) {
+      dispatch({ type: "proseCancelled" });
+      return;
+    }
     dispatch({ type: "proseFailed", reason: errorMessage(err) });
   }
 }

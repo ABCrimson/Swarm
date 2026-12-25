@@ -1,6 +1,7 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { act, renderHook } from "@testing-library/react";
+import { Activity } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_SHIP_SNAPSHOT, type ShipSnapshot, shipReducer, useShip } from "#hooks/useShip";
@@ -215,6 +216,18 @@ describe("shipReducer", () => {
     expect(failed.aiProseState).toBe("failed");
     expect(failed.aiProseError).toBe("Network Connection Failed");
     expect(shipReducer(failed, { type: "proseStarted" }).aiProseError).toBeNull();
+  });
+
+  it("returns to idle with the previous prose and no error when a generation is cancelled", () => {
+    const generating: ShipSnapshot = {
+      ...INITIAL_SHIP_SNAPSHOT,
+      aiProse: "x",
+      aiProseState: "generating",
+    };
+    const cancelled = shipReducer(generating, { type: "proseCancelled" });
+    expect(cancelled.aiProse).toBe("x");
+    expect(cancelled.aiProseState).toBe("idle");
+    expect(cancelled.aiProseError).toBeNull();
   });
 
   it("reset returns to the initial snapshot but keeps message and mode", () => {
@@ -960,6 +973,42 @@ describe("useShip", () => {
 
     expect(signal?.aborted).toBe(true);
     pending.resolve("");
+  });
+
+  it("treats hiding the flow mid-generation as a cancel, and generates again once shown", async () => {
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGenerateCausalProse.mockImplementation(
+      (_input, _model, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new Error("Request Cancelled")));
+        }),
+    );
+    let mode: "visible" | "hidden" = "visible";
+    const { result, rerender } = renderHook(() => useShip(WORKER_ID), {
+      wrapper: ({ children }) => <Activity mode={mode}>{children}</Activity>,
+    });
+    await act(async () => {
+      await result.current.runPreflight();
+    });
+    act(() => {
+      void result.current.regenerateProse();
+    });
+    expect(result.current.aiProseState).toBe("generating");
+
+    mode = "hidden";
+    await act(async () => rerender());
+    expect(mockGenerateCausalProse.mock.lastCall?.[2]?.aborted).toBe(true);
+    mode = "visible";
+    await act(async () => rerender());
+
+    expect(result.current.aiProseState).toBe("idle");
+    expect(result.current.aiProseError).toBeNull();
+
+    act(() => {
+      void result.current.regenerateProse();
+    });
+    expect(mockGenerateCausalProse).toHaveBeenCalledTimes(2);
+    expect(mockGenerateCausalProse.mock.lastCall?.[2]?.aborted).toBe(false);
   });
 
   // ── B3: mode toggle refetches preflight for the new mode ─────────
