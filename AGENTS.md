@@ -16,8 +16,8 @@ file is canonical; `CLAUDE.md` only imports it.
   `minimumReleaseAge` (24h) and `trustPolicy: no-downgrade`. A pin younger than
   24h needs a `minimumReleaseAgeExclude` entry. There is no `.npmrc`.
   `strictPeerDependencies` makes an unmet peer fail the install; accept one
-  only as an exact `package>peer` entry under `peerDependencyRules`, with its
-  reason in a comment.
+  only as an exact `package>peer:peer` entry under `overrides`, with its reason in
+  a comment.
 - **Crates follow the same day.** `.cargo/config.toml` sets `[registry]
   global-min-publish-age = "1 days"`: when cargo resolves (`cargo update`, or
   any unlocked command after a manifest change) it ignores a crate version
@@ -229,7 +229,7 @@ Frontend (all must pass):
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm typecheck          # tsc -b: tsconfig.json, tsconfig.worker.json, tsconfig.node.json, tsconfig.e2e.json, tsconfig.browser.json
+pnpm typecheck          # tsc -b: tsconfig.json, tsconfig.worker.json, tsconfig.node.json, tsconfig.e2e.json, tsconfig.browser.json, tsconfig.test.json
 pnpm exec biome ci .
 pnpm test:coverage      # Vitest unit project (jsdom) plus the coverage floor in vitest.config.ts
 pnpm test:browser       # Vitest browser project: *.browser.test.tsx in Chromium and WebKit

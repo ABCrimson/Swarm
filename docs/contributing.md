@@ -23,11 +23,11 @@ The house rules (exact pins, pnpm only, no manual memoization, `parking_lot`, an
 
 | Tool    | Version                                  | Purpose                                      |
 |---------|------------------------------------------|----------------------------------------------|
-| Node.js | 28.0.0-nightly20261202ccf9d2d2f9 (`devEngines.runtime`) | Frontend build and dev server (pnpm downloads it; do not install it separately) |
-| pnpm    | 12.26.0 (`packageManager`)               | Package management; npm and yarn are not used |
-| Rust    | nightly-2026-12-03 (`rust-toolchain.toml`; rustc 1.102.0-nightly) | Backend compilation (`rust-version` 1.101)   |
+| Node.js | 28.0.0-nightly202612231083142e48 (`devEngines.runtime`) | Frontend build and dev server (pnpm downloads it; do not install it separately) |
+| pnpm    | 13.0.0-alpha.0 (`packageManager`)        | Package management; npm and yarn are not used |
+| Rust    | nightly-2026-12-25 (`rust-toolchain.toml`; rustc 1.103.0-nightly) | Backend compilation (`rust-version` 1.101)   |
 
-Every version is pinned exactly: `package.json`, `pnpm-workspace.yaml`, the root `Cargo.toml` and `rust-toolchain.toml` are the source of truth, and this table follows them. The Node pin is the newest nightly whose `index.json` and `SHASUMS256.txt` list a Windows x64 build, because `devEngines.runtime` provisioning needs that checksum; a pin held back for any other reason is recorded in `.peak-modern-holds.json`. A version must also be a day old before it resolves: `minimumReleaseAge` for npm packages (a same-day pin needs a `minimumReleaseAgeExclude` entry) and `.cargo/config.toml` for crates (cargo ignores a younger release when it resolves, unless `Cargo.lock` already holds it; a same-day crate is taken with `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate> --precise <version>`, and once `Cargo.lock` holds it, every command accepts it). `strictPeerDependencies` makes an unmet npm peer fail the install; `peerDependencyRules` in `pnpm-workspace.yaml` lists the accepted ones.
+Every version is pinned exactly: `package.json`, `pnpm-workspace.yaml`, the root `Cargo.toml` and `rust-toolchain.toml` are the source of truth, and this table follows them. The Node pin is the newest nightly whose `index.json` and `SHASUMS256.txt` list a Windows x64 build, because `devEngines.runtime` provisioning needs that checksum; a pin held back for any other reason is recorded in `.peak-modern-holds.json`. A version must also be a day old before it resolves: `minimumReleaseAge` for npm packages (a same-day pin needs a `minimumReleaseAgeExclude` entry) and `.cargo/config.toml` for crates (cargo ignores a younger release when it resolves, unless `Cargo.lock` already holds it; a same-day crate is taken with `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate> --precise <version>`, and once `Cargo.lock` holds it, every command accepts it). `strictPeerDependencies` makes an unmet npm peer fail the install; a `"<package>><peer>:peer"` entry under `overrides` in `pnpm-workspace.yaml` sets the range a package accepts instead of the one it publishes.
 
 ### Rust Toolchain
 
@@ -35,7 +35,7 @@ Every version is pinned exactly: `package.json`, `pnpm-workspace.yaml`, the root
 
 ```toml
 [toolchain]
-channel    = "nightly-2026-12-03"
+channel    = "nightly-2026-12-25"
 profile    = "minimal"
 components = ["rustfmt", "clippy", "rust-src", "rust-analyzer"]
 targets    = [
@@ -117,7 +117,7 @@ pnpm format
 
 CI runs `pnpm exec biome ci .`, which fails on any error-level diagnostic and writes no fixes; the rules `biome.json` sets to `warn` are reported but do not fail it.
 
-**Type checker:** `pnpm typecheck` builds five `tsc` programs with `tsc -b`, which keeps its build info in `node_modules/.cache/tsc` and skips a program whose inputs are not newer than that info. The inputs are the files that info lists, so a file added with an older preserved timestamp, or a dependency bump that leaves the previous version under `node_modules/.pnpm`, is not seen; after either, `pnpm exec tsc -b --force tsconfig.json tsconfig.worker.json tsconfig.node.json tsconfig.e2e.json tsconfig.browser.json` re-checks all of them. The five programs are `tsconfig.json` (the app), `tsconfig.worker.json`, `tsconfig.node.json` (configs, `scripts/`, `.github/scripts/`, `biome-plugins/*.ts`), `tsconfig.e2e.json` (`e2e/`; it extends the node program and adds the DOM lib for `evaluate` callbacks) and `tsconfig.browser.json` (the `*.browser.test.tsx` suites, which `tsconfig.json` excludes). All of them set `noUncheckedIndexedAccess` (an indexed read is `T | undefined`), `exactOptionalPropertyTypes` (an optional property does not accept an explicit `undefined`: omit the key, or say `| undefined` where it is a real value) and `noPropertyAccessFromIndexSignature` (a dotted read means a known key). Narrow or restructure; do not answer them with `!` or a cast.
+**Type checker:** `pnpm typecheck` builds six `tsc` programs with `tsc -b`, which keeps its build info in `node_modules/.cache/tsc` and skips a program whose inputs are not newer than that info. The inputs are the files that info lists, so a file added with an older preserved timestamp, or a dependency bump that leaves the previous version in pnpm's store, is not seen; after either, `pnpm exec tsc -b --force tsconfig.json tsconfig.worker.json tsconfig.node.json tsconfig.e2e.json tsconfig.browser.json tsconfig.test.json` re-checks all of them. The six programs are `tsconfig.json` (the app, without its tests), `tsconfig.worker.json`, `tsconfig.node.json` (configs, `scripts/`, `.github/scripts/`, `biome-plugins/*.ts`), `tsconfig.e2e.json` (`e2e/`; it extends the node program and adds the DOM lib for `evaluate` callbacks), `tsconfig.browser.json` (the `*.browser.test.tsx` suites) and `tsconfig.test.json` (every other colocated test and `src/test/`; it alone under `src/` loads Node's types, so app code that reaches for `process` or `node:fs` fails the check). All of them set `noUncheckedIndexedAccess` (an indexed read is `T | undefined`), `exactOptionalPropertyTypes` (an optional property does not accept an explicit `undefined`: omit the key, or say `| undefined` where it is a real value) and `noPropertyAccessFromIndexSignature` (a dotted read means a known key). Narrow or restructure; do not answer them with `!` or a cast.
 
 **Import style:** Use hash imports exclusively. `package.json` `"imports"` is the only alias map, and Biome's `noRestrictedImports` rejects parent-relative paths (`../`).
 

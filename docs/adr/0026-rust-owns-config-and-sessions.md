@@ -76,7 +76,7 @@ Two owners, no overlap:
 ## Amendment (2026-11-04): the API key leaves `swarm-config.json`
 
 `anthropic_api_key` is kept in a secret store behind the trait `SecretStore`
-(`crates/swarm-core/src/secrets/`): the OS keychain (`keyring` with its `v1` stores: Windows Credential
+(`crates/swarm-core/src/secrets/`): the OS keychain (the `keyring` crate, one native store per OS: Windows Credential
 Manager, macOS Keychain, the Secret Service on Linux) under service `swarm`, user `anthropic_api_key`, or,
 when `Entry::store_status()` reports no keychain (a headless `swarmd` with no Secret Service), the
 owner-only `<data dir>/swarm-secrets.json` (`0600` on Unix). The config functions still read and write
