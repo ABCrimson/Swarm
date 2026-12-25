@@ -30,7 +30,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { GraphContextMenu } from "#components/graph/GraphContextMenu";
 import { fitViewPadding, GraphControls, showsMiniMap } from "#components/graph/GraphControls";
-import { GraphLegend } from "#components/graph/GraphLegend";
+import { GraphLegend, legendClearance } from "#components/graph/GraphLegend";
 import type { GraphEdgeKind, ProvenanceFlowEdge } from "#components/graph/ProvenanceEdge";
 import { KIND_LABEL, KIND_STYLE, ProvenanceEdge } from "#components/graph/ProvenanceEdge";
 import type { WorkerFlowNode } from "#components/graph/WorkerNode";
@@ -249,11 +249,12 @@ function WorkerGraphInner({
   // True once the user panned or zoomed: their view then stays put until they
   // ask for a fit (Fit View, Reset Layout).
   const userMoved = useRef(false);
-  const fittedWidth = useRef(0);
+  const fittedSize = useRef("");
   const savedViewport = useRef<Viewport | null>(null);
 
   const { fitView, getViewport, setViewport } = useReactFlow<WorkerFlowNode, ProvenanceFlowEdge>();
   const width = useViewportStore((s) => s.width);
+  const height = useViewportStore((s) => s.height);
 
   // Measured edges come from the provenance store, filtered to workers
   // still on the canvas (an edge whose endpoint departed drops from the
@@ -305,6 +306,7 @@ function WorkerGraphInner({
   }));
   const overlayOpen = isLayouting || layoutError !== null;
   const presentKinds = new Set<GraphEdgeKind>(edges.flatMap((e) => (e.data ? [e.data.kind] : [])));
+  const fitTop = legendClearance(presentKinds);
   const selectedManualIds = visibleManualEdges
     .filter((edge) => selectedEdgeIds.has(edge.id))
     .map((edge) => edge.id);
@@ -339,21 +341,22 @@ function WorkerGraphInner({
     if (isLayouting || positions.size === 0 || initialFitDone.current) return undefined;
     const raf = requestAnimationFrame(() => {
       initialFitDone.current = true;
-      void fitView({ duration: reducedMotion ? 0 : 300, padding: fitViewPadding(width) });
+      void fitView({ duration: reducedMotion ? 0 : 300, padding: fitViewPadding(width, fitTop) });
     });
     return () => cancelAnimationFrame(raf);
-  }, [isEmpty, isLayouting, positions, fitView, reducedMotion, width]);
+  }, [isEmpty, isLayouting, positions, fitView, reducedMotion, width, fitTop]);
 
-  // Refit when the pane changes width (the detail panel opens or closes, the
-  // window resizes), unless the user has moved the view. The compared width
-  // keeps a re-run without a new width from moving anything: showing a hidden
-  // <Activity> runs every effect again.
+  // Refit when the pane changes size (the detail panel opens or closes, the
+  // window resizes), unless the user has moved the view. The compared size
+  // keeps a re-run without a new size from moving anything: showing a hidden
+  // <Activity> runs every effect again, and a new edge kind grows the legend.
   useEffect(() => {
-    if (width === 0 || width === fittedWidth.current) return;
-    fittedWidth.current = width;
+    const size = `${width}x${height}`;
+    if (width === 0 || size === fittedSize.current) return;
+    fittedSize.current = size;
     if (!initialFitDone.current || userMoved.current) return;
-    void fitView({ duration: reducedMotion ? 0 : 300, padding: fitViewPadding(width) });
-  }, [width, fitView, reducedMotion]);
+    void fitView({ duration: reducedMotion ? 0 : 300, padding: fitViewPadding(width, fitTop) });
+  }, [width, height, fitView, reducedMotion, fitTop]);
 
   const onNodesChange: OnNodesChange<WorkerFlowNode> = (changes) => {
     setNodeUi((previous) => reduceNodeUi(previous, changes));
@@ -636,6 +639,7 @@ function WorkerGraphInner({
           />
         )}
         <GraphControls
+          fitTop={fitTop}
           onUserMove={() => {
             userMoved.current = true;
           }}

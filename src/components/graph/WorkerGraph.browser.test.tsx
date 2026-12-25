@@ -18,8 +18,8 @@
 // delivered on the press (WebKit, Chromium on Linux; SessionCard's browser
 // suite pins which engine does which).
 //
-// The ELK layout runs in the test-only worker fake, which places node `i` at
-// ((i + 1) × 100, (i + 1) × 50). `#lib/tauri` is mocked in spy mode, as in
+// Except in the legend case, the ELK layout runs in the test-only worker fake,
+// which places node `i` at ((i + 1) × 100, (i + 1) × 50). `#lib/tauri` is mocked in spy mode, as in
 // SessionCard's suite: it sits in an import cycle the browser mocker's
 // `importOriginal` never settles on.
 
@@ -30,6 +30,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { page, userEvent } from "vitest/browser";
 import { WorkerGraph } from "#components/graph/WorkerGraph";
 import { ensureTemporal } from "#lib/polyfills";
+import { useProvenanceStore } from "#store/provenance";
 import { useWorkerStore } from "#store/workers";
 import { MockElkWorker } from "#test/elk-worker-fake";
 
@@ -68,6 +69,7 @@ afterEach(() => {
   for (const id of [...useWorkerStore.getState().workers.keys()]) {
     useWorkerStore.getState().removeWorker(id);
   }
+  useProvenanceStore.getState().reset();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
@@ -134,6 +136,11 @@ describe("WorkerGraph fit and overlays (real browser)", () => {
     host.style.inlineSize = `${width}px`;
   };
 
+  const paneHeight = (height: number): void => {
+    if (host === undefined) throw new Error("No Host");
+    host.style.blockSize = `${height}px`;
+  };
+
   /** Every node and overlay as a viewport rectangle. */
   const rects = (selector: string): DOMRect[] =>
     [...document.querySelectorAll(selector)].map((element) => element.getBoundingClientRect());
@@ -146,7 +153,9 @@ describe("WorkerGraph fit and overlays (real browser)", () => {
     const [pane] = rects(".react-flow");
     const nodes = rects(".react-flow__node");
     if (pane === undefined || nodes.length === 0) return true;
-    const overlays = rects('.react-flow__minimap, [aria-label="Graph Controls"]');
+    const overlays = rects(
+      '.react-flow__minimap, [aria-label="Graph Controls"], [aria-label="Edge Legend"]',
+    );
     return nodes.some(
       (node) =>
         node.left < pane.left ||
@@ -208,6 +217,65 @@ describe("WorkerGraph fit and overlays (real browser)", () => {
     paneWidth(300);
 
     await expect.poll(() => document.querySelector(".react-flow__minimap")).toBeNull();
+    await expect.poll(covered).toBe(false);
+  });
+
+  it("refits when only the pane's height shrinks", async () => {
+    mount();
+    paneHeight(740);
+    await nodeA();
+    await expect.poll(covered).toBe(false);
+    await settled();
+
+    paneHeight(400);
+
+    await expect.poll(covered).toBe(false);
+  });
+
+  it("clears a legend of three measured kinds and an annotation on Fit View", async () => {
+    // The real ELK layout stacks the chain, so the fit reaches the pane's top;
+    // the fake's diagonal is bound by the width and stays clear of the legend.
+    vi.unstubAllGlobals();
+    useWorkerStore.getState().removeWorker("w-e");
+    useWorkerStore.getState().removeWorker("w-f");
+    const { ingestEvent } = useProvenanceStore.getState();
+    ingestEvent({
+      ts: 0,
+      seq: 1,
+      type: "worker_spawned",
+      originWorker: "w-a",
+      payload: { workerId: "w-b" },
+    });
+    ingestEvent({
+      ts: 0,
+      seq: 2,
+      type: "worker_input",
+      originWorker: "w-b",
+      payload: { workerId: "w-c" },
+    });
+    ingestEvent({
+      ts: 0,
+      seq: 3,
+      type: "bus_message",
+      originWorker: "w-c",
+      payload: { toWorker: "w-d" },
+    });
+    mount();
+    paneWidth(360);
+    paneHeight(740);
+    const node = await nodeA();
+    await settled();
+    node.focus();
+    await userEvent.keyboard("l");
+    document.querySelector<HTMLElement>('.react-flow__node[data-id="w-d"]')?.focus();
+    await userEvent.keyboard("{Enter}");
+    const legend = page.getByRole("note", { name: "Edge Legend" });
+    for (const row of ["Spawn", "Command", "Message", "Manual"]) {
+      await expect.element(legend.getByText(row, { exact: true })).toBeVisible();
+    }
+
+    await userEvent.click(page.getByRole("button", { name: "Fit View (0)" }));
+
     await expect.poll(covered).toBe(false);
   });
 

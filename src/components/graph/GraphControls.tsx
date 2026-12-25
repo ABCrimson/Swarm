@@ -19,13 +19,13 @@ export function showsMiniMap(width: number): boolean {
 
 /**
  * The room a fit leaves around the nodes in a pane of `width` px, so that no
- * node ends up under an overlay: the edge legend above, the button column on
- * the right, and the minimap (or, without it, the "No Measured Causality Yet"
+ * node ends up under an overlay: the edge legend above (`top` px, from
+ * `legendClearance`), the button column on the right, and the minimap (or, without it, the "No Measured Causality Yet"
  * hint) below.
  */
-export function fitViewPadding(width: number) {
+export function fitViewPadding(width: number, top: number) {
   return {
-    top: "88px",
+    top: `${top}px`,
     right: "72px",
     bottom: showsMiniMap(width) ? "136px" : "56px",
     left: "24px",
@@ -33,6 +33,8 @@ export function fitViewPadding(width: number) {
 }
 
 interface GraphControlsProps {
+  /** The room (px) Fit View keeps free above the nodes for the edge legend. */
+  readonly fitTop: number;
   /** The user zoomed: the view is theirs, so nothing may refit it on its own. */
   readonly onUserMove: () => void;
   /** The user asked for a fit, which hands the view back to automatic refits. */
@@ -83,6 +85,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
  * `swarmd`-served browser page).
  */
 export function GraphControls({
+  fitTop,
   onUserMove,
   onFitView,
   onResetLayout,
@@ -106,7 +109,7 @@ export function GraphControls({
   };
   const handleFitView = (): void => {
     onFitView();
-    void fitView({ duration: reducedMotion ? 0 : 300, padding: fitViewPadding(width) });
+    void fitView({ duration: reducedMotion ? 0 : 300, padding: fitViewPadding(width, fitTop) });
   };
 
   const handleExport = async (): Promise<void> => {

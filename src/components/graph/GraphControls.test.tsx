@@ -59,6 +59,7 @@ function renderControls(onImport = vi.fn(() => "Placed 1 Of 1 Nodes, Added 0 Ann
       <ReactFlowProvider>
         <div className="react-flow">
           <GraphControls
+            fitTop={88}
             onUserMove={onUserMove}
             onFitView={onFitView}
             onResetLayout={vi.fn()}
@@ -75,9 +76,9 @@ function renderControls(onImport = vi.fn(() => "Placed 1 Of 1 Nodes, Added 0 Ann
 describe("fitViewPadding", () => {
   it("reserves the bottom for the minimap exactly where the minimap shows", () => {
     expect(showsMiniMap(640)).toBe(true);
-    expect(fitViewPadding(640).bottom).toBe("136px");
+    expect(fitViewPadding(640, 88).bottom).toBe("136px");
     expect(showsMiniMap(639)).toBe(false);
-    expect(fitViewPadding(639).bottom).toBe("56px");
+    expect(fitViewPadding(639, 88).bottom).toBe("56px");
   });
 });
 
@@ -93,7 +94,7 @@ describe("GraphControls — zoom-key gating", () => {
     expect(zoomOut).toHaveBeenCalledTimes(1);
     expect(fitView).toHaveBeenCalledTimes(1);
     // No ReactFlow measures a pane here, so the store's width is still 0.
-    expect(fitView).toHaveBeenCalledWith({ duration: 300, padding: fitViewPadding(0) });
+    expect(fitView).toHaveBeenCalledWith({ duration: 300, padding: fitViewPadding(0, 88) });
   });
 
   it("reports a zoom as the user's move and a fit as giving the view back", async () => {

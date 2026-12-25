@@ -658,7 +658,10 @@ describe("WorkerGraph — interactions", () => {
       resizePane(520);
 
       expect(flow.fitView).toHaveBeenCalledTimes(1);
-      expect(flow.fitView).toHaveBeenCalledWith({ duration: 300, padding: fitViewPadding(520) });
+      expect(flow.fitView).toHaveBeenCalledWith({
+        duration: 300,
+        padding: fitViewPadding(520, 88),
+      });
     });
 
     it("leaves a view the user moved with the wheel alone", async () => {
