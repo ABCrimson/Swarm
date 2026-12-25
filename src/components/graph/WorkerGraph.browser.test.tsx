@@ -230,6 +230,51 @@ describe("WorkerGraph fit and overlays (real browser)", () => {
   });
 });
 
+describe("WorkerGraph state colours (real browser)", () => {
+  /** What the engine computes `color` to, to compare with a computed style whatever its serialization. */
+  const computed = (color: string): string => {
+    const probe = document.createElement("div");
+    probe.style.color = color;
+    document.body.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  };
+
+  it("draws the border and the minimap block in the state's colour, whatever the spawn index", async () => {
+    // Worker 5's own hue is red (25): only its handles may show it while it runs.
+    const spawned = ["idle", "paused", "error", "running", "running"] as const;
+    for (const [i, state] of spawned.entries()) {
+      useWorkerStore.getState().addWorker({
+        id: `w-${i + 1}`,
+        name: `Worker ${i + 1}`,
+        state,
+        startedAt: new Date().toISOString(),
+      });
+    }
+    mount();
+    await nodeA();
+    // xyflow draws a block once its node is measured, in node order.
+    await expect.poll(() => document.querySelectorAll(".react-flow__minimap-node")).toHaveLength(6);
+    const blocks = document.querySelectorAll(".react-flow__minimap-node");
+
+    for (const [index, token] of [
+      [1, "--color-border-3"],
+      [2, "--color-amber"],
+      [3, "--color-rose"],
+      [5, "--color-plasma"],
+    ] as const) {
+      const node = document.querySelector(`.react-flow__node[data-id="w-${index}"] .worker-node`);
+      const block = blocks[index];
+      if (!(node && block)) throw new Error(`No Node ${index}`);
+      expect(getComputedStyle(node).borderTopColor).toBe(
+        computed(`oklch(from var(${token}) l c h / 0.5)`),
+      );
+      expect(getComputedStyle(block).fill).toBe(computed(`var(${token})`));
+    }
+  });
+});
+
 describe("WorkerGraph node context menu (real browser)", () => {
   for (const held of [false, true]) {
     it(`focuses the first item of a fresh menu on a second request at the same point of the same node${held ? ", with the button held until the release" : ""}`, async () => {

@@ -41,12 +41,11 @@ import { EmptyState } from "#components/ui/EmptyState";
 import { Spinner } from "#components/ui/Spinner";
 import { useElkLayout } from "#hooks/useElkLayout";
 import { escapeForDisplay } from "#lib/display-escape";
-import { workerColor } from "#lib/theme";
 import type { WorkflowDefinition } from "#lib/workflow";
 import { exportWorkflow } from "#lib/workflow";
 import type { ProvenanceEdgeRecord } from "#store/provenance";
 import { selectVisibleEdges, useProvenanceStore } from "#store/provenance";
-import type { Worker } from "#store/types";
+import type { Worker, WorkerState } from "#store/types";
 import {
   causalityInspectorAtom,
   detailPanelOpenAtom,
@@ -160,6 +159,20 @@ const selectNames = (s: { workers: ReadonlyMap<string, Worker> }): Record<string
 const selectNodeLabels = (s: { workers: ReadonlyMap<string, Worker> }): Record<string, string> =>
   Object.fromEntries(s.workers.values().map((w) => [w.id, nodeAriaLabel(w)]));
 
+/** State per worker id, for the minimap's fill (the nodes read their own). */
+const selectStates = (s: {
+  workers: ReadonlyMap<string, Worker>;
+}): Record<string, WorkerState | undefined> =>
+  Object.fromEntries(s.workers.values().map((w) => [w.id, w.state]));
+
+/** The minimap block's fill per state: the `--node-color` of the node itself (graph.css). */
+const STATE_COLOR: Record<WorkerState, string> = {
+  idle: "var(--color-border-3)",
+  running: "var(--color-plasma)",
+  paused: "var(--color-amber)",
+  error: "var(--color-rose)",
+};
+
 /**
  * Converts visible provenance-store edge records into xyflow edges.
  * Each record already collapsed repeated same-kind occurrences (see
@@ -205,11 +218,12 @@ function WorkerGraphInner({
   readonly onSpawnRequest?: (() => void) | undefined;
 }): React.ReactElement {
   // Graph-only projections with shallow equality: a PTY output chunk
-  // (which replaces the worker object) leaves both records unchanged, so
+  // (which replaces the worker object) leaves every record unchanged, so
   // the graph re-renders only when a worker is added, removed, renamed or
   // changes state/PID. Nodes read their own live fields (see WorkerNode).
   const names = useWorkerStore(useShallow(selectNames));
   const nodeLabels = useWorkerStore(useShallow(selectNodeLabels));
+  const states = useWorkerStore(useShallow(selectStates));
   const workerIds = Object.keys(nodeLabels);
 
   const provenanceEdges = useProvenanceStore((s) => s.edges);
@@ -618,7 +632,7 @@ function WorkerGraphInner({
             position="bottom-left"
             width={160}
             height={110}
-            nodeColor={(node) => workerColor(node.data.index)}
+            nodeColor={(node) => STATE_COLOR[states[node.id] ?? "idle"]}
           />
         )}
         <GraphControls
