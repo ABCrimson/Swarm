@@ -3,7 +3,8 @@
 // question can lack its seq, a part of its input or a file change's patch; the
 // chat reads each from the event log, and until every part is on screen, and
 // has been for the arming delay, Allow is off and says why. Deny is live
-// throughout. The reads and the store are real; only the backend is a stand-in.
+// throughout. A chat whose session has ended stays, and sends nothing. The reads
+// and the store are real; only the backend is a stand-in.
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +14,7 @@ import type {
   AgentSessionList,
   OpenPermission,
 } from "#lib/agent-events";
-import { agentPermissionRespond, invoke, listAgentSessions } from "#lib/tauri";
+import { agentPermissionRespond, agentSendTurn, invoke, listAgentSessions } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
 
 vi.mock(import("#lib/tauri"), async (importOriginal) => ({
@@ -21,6 +22,7 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   invoke: vi.fn(),
   listAgentSessions: vi.fn(),
   agentPermissionRespond: vi.fn(),
+  agentSendTurn: vi.fn(),
 }));
 
 const W = "11111111-2222-4333-8444-555555555555";
@@ -111,6 +113,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockReset().mockResolvedValue([]);
   vi.mocked(listAgentSessions).mockReset().mockResolvedValue(null);
   vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue(undefined);
+  vi.mocked(agentSendTurn).mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => vi.useRealTimers());
@@ -420,5 +423,56 @@ describe("a listed question whose seq the log has not given", () => {
     expect(screen.queryByRole("button", { name: "Deny" })).not.toBeInTheDocument();
     // Deny had the keyboard when the list closed the question; it did not fall to <body>.
     expect(screen.getByRole("textbox", { name: "Message Codex" })).toHaveFocus();
+  });
+});
+
+describe("a chat whose session has ended", () => {
+  it("stays readable, keeps the draft and the focus, and sends nothing", () => {
+    hydrate(list(question()));
+    render(<AgentChat workerId={W} />);
+    const box = screen.getByRole("textbox", { name: "Message Codex" });
+    fireEvent.input(box, { target: { value: "half a thought" } });
+    act(() => box.focus());
+
+    act(() => useAgentSessionStore.getState().endSession(W, 7000));
+
+    expect(screen.getByText("Expired Unanswered")).toBeInTheDocument();
+    expect(screen.getByText(/This Agent Session Has Ended/)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message Codex" })).toHaveFocus();
+    expect(box).toHaveValue("half a thought");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("does not send the kept draft on Enter", async () => {
+    hydrate(list());
+    render(<AgentChat workerId={W} />);
+    const box = screen.getByRole("textbox", { name: "Message Codex" });
+    fireEvent.input(box, { target: { value: "half a thought" } });
+    act(() => useAgentSessionStore.getState().endSession(W, 7000));
+
+    fireEvent.keyDown(box, { key: "Enter" });
+    await settle();
+
+    expect(agentSendTurn).not.toHaveBeenCalled();
+    expect(box).toHaveValue("half a thought");
+  });
+});
+
+describe("a turn another window is cancelling", () => {
+  it("shows its Cancel at work", () => {
+    const listed = list();
+    hydrate({
+      ...listed,
+      sessions: listed.sessions.map((session) => ({
+        ...session,
+        turn: { turnId: "t1", startedAtMs: 2, cancelling: true },
+      })),
+    });
+    render(<AgentChat workerId={W} />);
+
+    expect(screen.getByRole("button", { name: "Cancel Turn" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
   });
 });

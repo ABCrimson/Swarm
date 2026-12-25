@@ -5,7 +5,8 @@
 // and, on a transport without `localAiChat` (the build:web
 // page), the desktop-only notice in place of the webview chat's model
 // selector, Inject Instruction and Queue buttons and instruction input; with a
-// provider session, the badge names the model that answers.
+// provider session, the badge names the model that answers, and the chat stays
+// when that session ends.
 
 import "#test/top-layer-shim";
 import { act, render, screen } from "@testing-library/react";
@@ -106,6 +107,46 @@ describe("WorkerAIPanel inject dialog", () => {
 });
 
 describe("WorkerAIPanel with an agent session", () => {
+  it("keeps the ended agent's chat, and offers no webview chat beside it", () => {
+    const { setSession, applyEvent, endSession, removeSession } = useAgentSessionStore.getState();
+    const workerId = "11111111-2222-4333-8444-555555555555";
+    setSession(workerId, {
+      workerId,
+      provider: "codex",
+      sessionKey: "thread",
+      model: "model-a",
+      cwd: "/repo",
+      capabilities: {
+        partialDeltas: true,
+        resume: true,
+        nativeCost: false,
+        permissionModes: [],
+        cancelGranularity: "graceful",
+        interruptMidturn: false,
+        worktreeAware: true,
+        interactivePermissions: true,
+      },
+    });
+    applyEvent({
+      type: "agent_block",
+      seq: 1,
+      payload: {
+        workerId,
+        turnId: "t1",
+        blockIndex: 0,
+        kind: "text",
+        content: { type: "text", text: "All green." },
+      },
+    });
+    onTestFinished(() => act(() => removeSession(workerId)));
+    render(<WorkerAIPanel workerId={workerId} />);
+
+    act(() => endSession(workerId, 2));
+
+    expect(screen.getByRole("log", { name: "Codex Chat" })).toHaveTextContent("All green.");
+    expect(screen.queryByRole("button", { name: "Inject Instruction" })).not.toBeInTheDocument();
+  });
+
   it("names the model that answers on the badge", () => {
     const { setSession, changeModel, removeSession } = useAgentSessionStore.getState();
     setSession("w1", {

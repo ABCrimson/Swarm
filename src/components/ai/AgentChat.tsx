@@ -541,10 +541,12 @@ function TranscriptRow({
 export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const transcript = useAgentTranscript(workerId);
   const session = useAgentSessionStore((s) => s.sessions.get(workerId));
+  const ended = useAgentSessionStore((s) => s.ended.get(workerId));
   const [draftEmpty, setDraftEmpty] = useState(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  const provider = session ? PROVIDER_LABELS[session.provider] : "Agent";
+  const providerId = session?.provider ?? ended?.provider;
+  const provider = providerId ? PROVIDER_LABELS[providerId] : "Agent";
   // No session announcement yet → never claim an interrupt it hasn't reported.
   const canInterrupt = session?.capabilities.interruptMidturn ?? false;
   // A turn this window did not send (it was reloaded mid-turn, or another client sent it) has no pending count, only an id.
@@ -552,6 +554,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const streaming = [...transcript.streaming].filter(([, block]) => block.text.trim());
 
   const send = (formData: FormData) => {
+    if (ended) return;
     const text = String(formData.get("message") ?? "").trim();
     if (!text) return;
     const bubbleId = crypto.randomUUID();
@@ -621,26 +624,34 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
         </div>
       )}
 
+      {ended && (
+        <div className={CAPABILITY_NOTE}>
+          This Agent Session Has Ended. Its Chat Stays Readable Until The Worker Is Killed.
+        </div>
+      )}
+
+      {/* The message box stays editable after the session ends: disabling it would drop the focus to <body>, and the draft can still be copied. */}
       <form action={send} className={FORM}>
         <Composer
           ref={inputRef}
           label={`Message ${provider}`}
           placeholder={`Message ${provider}… (Shift+Enter For A New Line)`}
-          canSend={!draftEmpty}
+          canSend={!draftEmpty && !ended}
           onDraftEmptyChange={setDraftEmpty}
         />
         {busy && (
           <PassingButton
             variant="danger"
             inputRef={inputRef}
-            loading={transcript.cancelRequestedFor !== null}
+            // The session's own flag also covers a cancel another window asked for.
+            loading={transcript.cancelRequestedFor !== null || (session?.turn?.cancelling ?? false)}
             onClick={cancel}
             aria-label="Cancel Turn"
           >
             Cancel
           </PassingButton>
         )}
-        <Button type="submit" variant="primary" disabled={draftEmpty}>
+        <Button type="submit" variant="primary" disabled={draftEmpty || ended !== undefined}>
           {busy ? (canInterrupt ? "Interrupt" : "Queue Next Turn") : "Send"}
         </Button>
       </form>

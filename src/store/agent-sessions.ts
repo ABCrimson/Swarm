@@ -9,10 +9,10 @@
  * - `sessions`: one entry per worker with a live session, from
  *   `agent_session_started` / `agent_session_exited` and from the list, which
  *   also names the sessions that started before this client attached. An
- *   entry's presence is what makes `WorkerAIPanel` render `AgentChat` (turns
- *   go to the session via `agent_send_turn`) instead of the webview
- *   `AIChat`; a worker's PTY and its agent session are independent
- *   resources.
+ *   entry here, or one in `transcripts`, is what makes `WorkerAIPanel` render
+ *   `AgentChat` (turns go to the session via `agent_send_turn`) instead of
+ *   the webview `AIChat`; a worker's PTY and its agent session are
+ *   independent resources.
  * - `ended`: the workers whose session is over while its transcript is kept,
  *   with the seq of the exit and the provider that ran it.
  * - `turnModels`: the model of a turn the provider moved to another one,
