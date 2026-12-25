@@ -105,6 +105,12 @@ export interface AgentTranscript {
    */
   readonly currentTurnId: string | null;
   /**
+   * The user bubble whose turn a Cancel is waiting for, pressed before that
+   * turn's first event gave it an id; `null` when none waits. It names the
+   * bubble, so it can never cancel another turn.
+   */
+  readonly cancelRequestedFor: string | null;
+  /**
    * Optimistic user bubbles still waiting for their turn's first event,
    * oldest first: turns run in submission order, so the first event
    * with an unmapped `turnId` belongs to the oldest bubble here.
@@ -120,6 +126,7 @@ const EMPTY_TRANSCRIPT: AgentTranscript = {
   streaming: new Map(),
   pendingTurns: 0,
   currentTurnId: null,
+  cancelRequestedFor: null,
   unmappedBubbles: [],
   turnBubbles: new Map(),
 };
@@ -168,6 +175,16 @@ interface AgentSessionStoreActions {
   readonly addUserTurn: (workerId: string, bubbleId: string, text: string) => void;
   /** Reconciles a send the backend never admitted: no settle will come, so the bubble fails now. */
   readonly failUserTurn: (workerId: string, bubbleId: string) => void;
+  /**
+   * Remembers a Cancel pressed while no turn has an id yet, for the oldest
+   * message still waiting for its turn's first event.
+   */
+  readonly requestCancel: (workerId: string) => void;
+  /**
+   * The id of the running turn when a remembered Cancel was meant for it, and
+   * forgets that Cancel; `null` otherwise. The caller sends the cancel.
+   */
+  readonly takeCancelRequest: (workerId: string) => string | null;
   /**
    * Moves a permission request (by `requestId`) to `state`. With `from`,
    * only a request still in that state moves — so an answer resolving
@@ -251,6 +268,8 @@ function reduce(
     }
     case "agent_permission_request": {
       const request = event.payload;
+      // A turn's first event can be a request, and that turn must be cancellable.
+      t.currentTurnId = request.turnId;
       mapTurn(t, request.turnId);
       // A request that carries a suggested decision reports one the
       // provider already made (a Claude Code denial, classified or not);
@@ -286,6 +305,7 @@ function reduce(
         const bubble = t.items.find((item) => item.id === bubbleId && item.kind === "user");
         if (bubble?.kind === "user") bubble.failure = "turn";
       }
+      if (bubbleId && t.cancelRequestedFor === bubbleId) t.cancelRequestedFor = null;
       t.turnBubbles.delete(turnId);
       return;
     }
@@ -305,7 +325,7 @@ function transcriptOf(
 }
 
 export const useAgentSessionStore = create<AgentSessionStoreState & AgentSessionStoreActions>()(
-  immer((set) => ({
+  immer((set, get) => ({
     sessions: new Map(),
     transcripts: new Map(),
 
@@ -348,7 +368,27 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         t.pendingTurns = Math.max(0, t.pendingTurns - 1);
         const bubble = t.items.find((item) => item.id === bubbleId && item.kind === "user");
         if (bubble?.kind === "user") bubble.failure = "unsent";
+        if (t.cancelRequestedFor === bubbleId) t.cancelRequestedFor = null;
       });
+    },
+
+    requestCancel(workerId) {
+      set((s) => {
+        const t = s.transcripts.get(workerId);
+        if (t?.currentTurnId === null) t.cancelRequestedFor = t.unmappedBubbles[0] ?? null;
+      });
+    },
+
+    takeCancelRequest(workerId) {
+      // Read first: this runs after every event, and an ordinary delta must not cost a second `set`.
+      const t = get().transcripts.get(workerId);
+      if (!t || t.cancelRequestedFor === null || t.currentTurnId === null) return null;
+      if (t.turnBubbles.get(t.currentTurnId) !== t.cancelRequestedFor) return null;
+      set((s) => {
+        const draft = s.transcripts.get(workerId);
+        if (draft) draft.cancelRequestedFor = null;
+      });
+      return t.currentTurnId;
     },
 
     setPermissionState(workerId, requestId, state, from) {

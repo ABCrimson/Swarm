@@ -597,6 +597,85 @@ describe("AgentChat", () => {
     expect(screen.queryByRole("button", { name: "Cancel Turn" })).not.toBeInTheDocument();
   });
 
+  it("holds a Cancel pressed before the turn's first event, and sends it once with the turn's id", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await submit("first");
+
+    const cancel = screen.getByRole("button", { name: "Cancel Turn" });
+    await user.click(cancel);
+    expect(agentCancel).not.toHaveBeenCalled();
+    expect(cancel).toHaveAttribute("aria-busy", "true");
+
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "a" });
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "b" });
+    expect(agentCancel).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "t1");
+    expect(cancel).not.toHaveAttribute("aria-busy");
+  });
+
+  it("drops a held Cancel when its turn settles first, and never cancels the next one", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await submit("first");
+    await submit("second");
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+
+    fire("agent_turn_settled", { turnId: "t1", status: "error", error: "boom", durationMs: 1 });
+    expect(screen.getByRole("button", { name: "Cancel Turn" })).not.toHaveAttribute("aria-busy");
+
+    fire("agent_turn_delta", { turnId: "t2", blockIndex: 0, kind: "text", text: "next" });
+    expect(agentCancel).not.toHaveBeenCalled();
+  });
+
+  it("drops a held Cancel when the backend refuses the send", async () => {
+    const sent = Promise.withResolvers<undefined>();
+    vi.mocked(agentSendTurn).mockReturnValueOnce(sent.promise);
+    const user = userEvent.setup();
+    render(<Harness />);
+    await submit("first");
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+
+    await act(async () => {
+      sent.reject(new Error("queue full"));
+      await sent.promise.catch(() => undefined);
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Cancel Turn" })).not.toBeInTheDocument(),
+    );
+    await submit("again");
+    expect(screen.getByRole("button", { name: "Cancel Turn" })).not.toHaveAttribute("aria-busy");
+  });
+
+  it("cancels a turn whose first event is a permission request", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+    await submit("first");
+
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "req-first",
+      tool: "commandExecution",
+      input: { command: "ls" },
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+
+    expect(agentCancel).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "t1");
+  });
+
+  it("offers Cancel Turn for a running turn this window did not send", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    fire("agent_turn_delta", { turnId: "t9", blockIndex: 0, kind: "text", text: "working" });
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+    expect(agentCancel).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "t9");
+
+    fire("agent_turn_settled", { turnId: "t9", status: "ok", durationMs: 1 });
+    expect(screen.queryByRole("button", { name: "Cancel Turn" })).not.toBeInTheDocument();
+  });
+
   it("marks the bubble of the turn that failed — the first of two queued — never the last", async () => {
     render(<Harness />);
     await submit("first");

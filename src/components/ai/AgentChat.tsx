@@ -373,7 +373,8 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const provider = session ? PROVIDER_LABELS[session.provider] : "Agent";
   // No session announcement yet → never claim an interrupt it hasn't reported.
   const canInterrupt = session?.capabilities.interruptMidturn ?? false;
-  const busy = transcript.pendingTurns > 0;
+  // A turn this window did not send (it was reloaded mid-turn, or another client sent it) has no pending count, only an id.
+  const busy = transcript.pendingTurns > 0 || transcript.currentTurnId !== null;
   const streaming = [...transcript.streaming].filter(([, block]) => block.text.trim());
 
   const send = (formData: FormData) => {
@@ -391,10 +392,14 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   };
 
   const cancel = () => {
-    // Between one queued turn's settle and the next one's first event
-    // there is briefly nothing to target; Cancel is then a no-op.
+    // A turn has no id until its first event. A Cancel pressed before that is
+    // kept in the store, and `useAgentSessionEvents` sends it when the id
+    // arrives; the button is busy meanwhile.
     const turnId = transcript.currentTurnId;
-    if (!turnId) return;
+    if (!turnId) {
+      useAgentSessionStore.getState().requestCancel(workerId);
+      return;
+    }
     agentCancel(workerId, turnId).catch((err: unknown) => {
       toast.error(`Cancel Failed: ${escapeForDisplay(errorMessage(err))}`);
     });
@@ -453,7 +458,12 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
           onInput={(e) => setDraftEmpty(!e.currentTarget.value.trim())}
         />
         {busy && (
-          <Button variant="danger" onClick={cancel} aria-label="Cancel Turn">
+          <Button
+            variant="danger"
+            loading={transcript.cancelRequestedFor !== null}
+            onClick={cancel}
+            aria-label="Cancel Turn"
+          >
             Cancel
           </Button>
         )}
