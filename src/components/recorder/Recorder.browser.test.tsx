@@ -18,7 +18,9 @@ const night = recordedNight();
 const LATER = Date.now() - 50_000 - (night.events.at(-1)?.ts ?? 0);
 const EVENTS = night.events.map((event) => ({ ...event, ts: event.ts + LATER }));
 
-/** A log that holds the night and stays silent. */
+const LAST = EVENTS.at(-1)?.seq ?? 0;
+
+/** A log that holds the night, and what `say` adds to it live. */
 function logOf(events: readonly DomainEvent[] = EVENTS): LogSource {
   return {
     read: async (afterSeq, limit) => {
@@ -26,10 +28,14 @@ function logOf(events: readonly DomainEvent[] = EVENTS): LogSource {
       const page = after.slice(0, limit);
       return { events: page, through: after.length > limit ? (page.at(-1)?.seq ?? null) : null };
     },
-    subscribe: () => () => undefined,
-    head: () => 0,
+    subscribe: (listener) => {
+      say = listener;
+      return () => undefined;
+    },
+    head: () => events.at(-1)?.seq ?? 0,
   };
 }
+let say: (event: DomainEvent) => void = () => undefined;
 
 let root: Root | undefined;
 let host: HTMLElement | undefined;
@@ -67,29 +73,40 @@ async function mount(
 }
 
 const grip = () => page.getByRole("slider", { name: "Playhead" });
+async function focusGrip(): Promise<void> {
+  await expect.element(grip()).toBeVisible();
+  (grip().element() as HTMLElement).focus();
+}
 const said = () => host?.querySelector(".rec > [role=status]")?.textContent ?? "";
 
-/** A pointer that goes down at the first point of the strip, over the others, and up at the last. */
-function sweep(points: readonly (readonly [x: number, y: number])[]): void {
+type Fire = (type: string, at: readonly [x: number, y: number], buttons: number) => void;
+
+/** Sends made-up pointer events to the strip, at its own pixels. */
+function pointer(pointerType: "mouse" | "touch", pointerId: number): Fire {
   const stage = host?.querySelector(".rec-stage");
   if (!(stage instanceof HTMLElement)) throw new Error("no strip");
   const box = stage.getBoundingClientRect();
-  const fire = (type: string, [x, y]: readonly [number, number], buttons: number) =>
+  // A made-up pointer cannot be captured.
+  vi.spyOn(Element.prototype, "setPointerCapture").mockImplementation(() => undefined);
+  return (type, [x, y], buttons) =>
     stage.dispatchEvent(
       new PointerEvent(type, {
         bubbles: true,
         cancelable: true,
-        pointerId: 1,
-        pointerType: "mouse",
-        isPrimary: true,
+        pointerId,
+        pointerType,
+        isPrimary: pointerId === 1,
         button: type === "pointermove" ? -1 : 0,
         buttons,
         clientX: box.left + x,
         clientY: box.top + y,
       }),
     );
-  // A made-up pointer cannot be captured.
-  vi.spyOn(Element.prototype, "setPointerCapture").mockImplementation(() => undefined);
+}
+
+/** A pointer that goes down at the first point of the strip, over the others, and up at the last. */
+function sweep(points: readonly (readonly [x: number, y: number])[]): void {
+  const fire = pointer("mouse", 1);
   const [first] = points;
   const last = points.at(-1);
   if (first === undefined || last === undefined) return;
@@ -134,11 +151,81 @@ describe("the pointer", () => {
   });
 });
 
+describe("two fingers", () => {
+  it("stretch the strip about the place between them, without moving the playhead", async () => {
+    await mount(1160, 820);
+    await expect.element(grip()).toHaveTextContent("Now");
+    await expect.poll(() => host?.querySelector(".rec-reel")).toBeNull();
+    const [one, two] = [pointer("touch", 1), pointer("touch", 2)];
+    one("pointerdown", [400, 150], 1);
+    two("pointerdown", [500, 150], 1);
+    one("pointermove", [300, 150], 1);
+    two("pointermove", [600, 150], 1);
+    // The window on the whole strip comes with a strip that is longer than it.
+    await expect.poll(() => host?.querySelector(".rec-reel")).not.toBeNull();
+    one("pointerup", [300, 150], 0);
+    two("pointerup", [600, 150], 0);
+    expect(said()).toBe("");
+    await page.getByRole("button", { name: "Show All" }).click();
+    await expect.element(grip()).toHaveTextContent("Now");
+  });
+});
+
 describe("the keyboard", () => {
+  it("opens and folds all quiet, and stretches to the selected thread", async () => {
+    await mount(1160, 820);
+    await focusGrip();
+    const folds = page.getByRole("button", { name: "Fold Quiet" });
+    await userEvent.keyboard("f");
+    await expect.poll(said).toBe("All Quiet Is Open At True Scale");
+    await expect.element(folds).toHaveAttribute("aria-pressed", "false");
+    await userEvent.keyboard("f");
+    await expect.poll(said).toBe("All Quiet Is Folded");
+    await expect.element(folds).toHaveAttribute("aria-pressed", "true");
+    await userEvent.keyboard("t");
+    await expect.poll(said).toBe("Select A Mark First");
+    await userEvent.keyboard("wt");
+    await expect.poll(said).toMatch(/ In View, The Whole Thread$/);
+    await expect.poll(() => host?.querySelector(".rec-reel")).not.toBeNull();
+  });
+
+  it("never loses the focus to the page: the details give it back to the strip", async () => {
+    await mount(1160, 820);
+    await focusGrip();
+    const details = page.getByRole("region", { name: /^Search Index/ });
+    await userEvent.keyboard("w{Enter}");
+    await expect.element(details).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(grip()).toHaveFocus();
+    await expect.element(details).not.toBeInTheDocument();
+    await userEvent.keyboard("w");
+    await details.getByRole("button", { name: "Close The Details" }).click();
+    await expect.element(grip()).toHaveFocus();
+  });
+
+  it("plays from mark to mark when motion is reduced", async () => {
+    const real = window.matchMedia.bind(window);
+    vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+      real(query.includes("reduced-motion") ? "all" : query),
+    );
+    await mount(1160, 820);
+    await focusGrip();
+    await userEvent.keyboard("{Home} ");
+    await expect.element(page.getByRole("button", { name: "Pause" })).toBeVisible();
+    const seen = new Set<string>();
+    await expect
+      .poll(() => seen.add(grip().element().textContent ?? "").size, { timeout: 5000 })
+      .toBeGreaterThan(3);
+    // Every stop is a mark, never a time between two.
+    const starts = new Set(EVENTS.map(({ ts }) => new Date(ts).toTimeString().slice(0, 8)));
+    for (const time of seen) expect(starts).toContain(time);
+    await userEvent.keyboard(" ");
+    await expect.element(page.getByRole("button", { name: "Play" })).toBeVisible();
+  });
+
   it("goes to what waits, and opens its worker from the details", async () => {
     const { onOpenWorker } = await mount(1160, 820);
-    await expect.element(grip()).toBeVisible();
-    (grip().element() as HTMLElement).focus();
+    await focusGrip();
     await userEvent.keyboard("w");
     await expect.poll(said).toMatch(/^Search Index\. Asked You To Run pnpm migrate/);
     await userEvent.keyboard("{Enter}");
@@ -150,8 +237,7 @@ describe("the keyboard", () => {
 
   it("keeps a lane through End, so Left finds its last mark", async () => {
     await mount(1160, 820);
-    await expect.element(grip()).toBeVisible();
-    (grip().element() as HTMLElement).focus();
+    await focusGrip();
     await userEvent.keyboard("{ArrowDown}{End}");
     await expect.element(grip()).toHaveTextContent("Now");
     await userEvent.keyboard("{ArrowLeft}");
@@ -180,6 +266,56 @@ describe("a narrow box", () => {
     await page.getByRole("button", { name: "Workers" }).click();
     const sheet = host?.querySelector(".rec-sheet:not([hidden])");
     await expect.poll(() => sheet?.textContent).toMatch(/Night Desk.*Search Index/s);
+  });
+});
+
+describe("the sheets of a narrow box", () => {
+  it("shows a selection over the strip and gives the focus back when closed", async () => {
+    await mount(364, 780);
+    const workers = page.getByRole("button", { name: "Workers" });
+    await workers.click();
+    await expect.element(workers).toHaveAttribute("aria-expanded", "true");
+    const sheet = host?.querySelector(".rec-sheet");
+    if (!(sheet instanceof HTMLElement)) throw new Error("no sheet");
+    await page
+      .elementLocator(sheet)
+      .getByRole("button", { name: /^Rate Limiter/ })
+      .click();
+    const details = page.getByRole("region", { name: /^Rate Limiter: Killed/ });
+    await expect.element(details).toBeVisible();
+    await expect.element(workers).toHaveAttribute("aria-expanded", "false");
+    // The bar stays in reach under the sheet, inside the box.
+    const box = sheet.getBoundingClientRect();
+    expect(box.bottom).toBeLessThanOrEqual(workers.element().getBoundingClientRect().top);
+    await details.getByRole("button", { name: "Close The Details" }).click();
+    await expect.element(grip()).toHaveFocus();
+    expect(sheet.hidden).toBe(true);
+  });
+});
+
+describe("a log that grows", () => {
+  const row = (after: number, type: string, payload: object): DomainEvent => ({
+    seq: LAST + after,
+    ts: Date.now(),
+    type,
+    payload,
+  });
+
+  it("leaves a playhead in the past where it is, and shows a type it does not know as a plain mark", async () => {
+    await mount(1160, 820);
+    await focusGrip();
+    await userEvent.keyboard("{Home}");
+    const start = grip().element().textContent;
+    say(row(1, "worker_teleported", { workerId: night.workers["Night Desk"] }));
+    const jump = page.getByRole("button", { name: "Jump To Now" });
+    await expect.element(jump).toBeVisible();
+    await page.getByRole("button", { name: "List" }).click();
+    const known = page.getByRole("table").getByText("Worker Teleported");
+    await expect.element(known.first()).toBeInTheDocument();
+    await page.getByRole("button", { name: "Strip" }).click();
+    expect(grip().element().textContent).toBe(start);
+    await jump.click();
+    await expect.element(grip()).toHaveTextContent("Now");
   });
 });
 

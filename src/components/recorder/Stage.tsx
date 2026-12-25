@@ -63,6 +63,18 @@ function momentAtHit(
   return scale.x(hit.turn.end) - x <= 12 ? momentOf(recording, hit.turn.endSeq) : null;
 }
 
+interface Pinch {
+  readonly span: number;
+  readonly middle: number;
+}
+
+/** Two fingers by their x; null with one or none. Closer than a fingertip they count as that far apart. */
+function pinchOf(fingers: ReadonlyMap<number, number>): Pinch | null {
+  const [a, b] = fingers.values();
+  if (a === undefined || b === undefined) return null;
+  return { span: Math.max(24, Math.abs(a - b)), middle: (a + b) / 2 };
+}
+
 /** The strip itself: two canvases, and over them everything that moves with the playhead. */
 export function Stage({
   deck,
@@ -91,6 +103,8 @@ export function Stage({
   const baseRef = useRef<HTMLCanvasElement>(null);
   const overRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<{ x: number; grab: number; at: number; moved: boolean } | null>(null);
+  const fingersRef = useRef(new Map<number, number>());
+  const pinchRef = useRef<Pinch | null>(null);
   const frameRef = useRef(0);
   const writtenRef = useRef<Written>(new Map());
   const [pointed, setPointed] = useState<Pointed | null>(null);
@@ -201,6 +215,23 @@ export function Stage({
     }
   };
 
+  /** Two fingers stretch the strip by how far apart they are and pull it by where they are. */
+  const pinchFrame = () => {
+    frameRef.current = 0;
+    const before = pinchRef.current;
+    const now = pinchOf(fingersRef.current);
+    if (before === null || now === null) return;
+    pinchRef.current = now;
+    deck.pull(before.middle - now.middle);
+    deck.stretch(now.span / before.span, now.middle);
+  };
+  const liftFinger = (pointerId: number): boolean => {
+    fingersRef.current.delete(pointerId);
+    const pinched = pinchRef.current !== null;
+    pinchRef.current = null;
+    return pinched;
+  };
+
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || !(event.target instanceof Element)) return;
     if (event.target.closest("button") !== null) return;
@@ -208,6 +239,12 @@ export function Stage({
     const { head } = deck.store.getState();
     const onGrip = event.target.closest("[role=slider]") !== null;
     event.currentTarget.setPointerCapture(event.pointerId);
+    if (event.pointerType === "touch") fingersRef.current.set(event.pointerId, x);
+    pinchRef.current = pinchOf(fingersRef.current);
+    if (pinchRef.current !== null) {
+      dragRef.current = null;
+      return;
+    }
     gripRef.current?.focus({ preventScroll: true });
     setPointed(null);
     deck.pause();
@@ -221,6 +258,11 @@ export function Stage({
   };
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const [x, y] = place(event);
+    if (fingersRef.current.has(event.pointerId)) fingersRef.current.set(event.pointerId, x);
+    if (pinchRef.current !== null) {
+      if (frameRef.current === 0) frameRef.current = requestAnimationFrame(pinchFrame);
+      return;
+    }
     const drag = dragRef.current;
     if (drag === null) {
       // A tab and a cluster say themselves what they are.
@@ -236,7 +278,7 @@ export function Stage({
   const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     dragRef.current = null;
-    if (drag === null) return;
+    if (liftFinger(event.pointerId) || drag === null) return;
     if (drag.moved) {
       cancelAnimationFrame(frameRef.current);
       frameRef.current = 0;
@@ -280,7 +322,8 @@ export function Stage({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={() => {
+      onPointerCancel={(event) => {
+        liftFinger(event.pointerId);
         dragRef.current = null;
       }}
       onPointerLeave={() => setPointed(null)}
