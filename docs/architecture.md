@@ -540,8 +540,9 @@ with a `StoreError` object.
   visibility: `main` is declared hidden and `startup.rs` shows it, and a restored `visible` would show it
   before the app runs. The capability grants none of its commands; `config_contract.rs` pins the flags.
 - `startup.rs` runs in `setup`: resolve the data directory, `Runtime::start` with an `emit` closure that
-  forwards each envelope to the webview on `swarm://events` from the writer thread (a slow webview backs
-  up the writer instead of losing events), manage `Ctx`, `Registry`, the webview's store files
+  forwards each envelope to the webview on `swarm://events` from the writer thread (each is posted to
+  the main thread's unbounded event-loop queue, so a slow webview loses nothing and does not slow the writer;
+  its backlog is held in memory), manage `Ctx`, `Registry`, the webview's store files
   (`WebviewStores`, once the runtime holds the data directory's lock) and the runtime, then show the main
   window (created hidden). A start failure is shown in a non-blocking dialog and the app exits.
 - `message_box.rs`: the startup error and the quit question. On Linux they are GTK dialogs drawn here, not the

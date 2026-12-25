@@ -82,11 +82,13 @@ fn data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, StartupErr
 /// managed state for the command handlers, and shows the main window.
 ///
 /// Every event the runtime records is emitted to the webview on
-/// [`EVENT_CHANNEL`] from the event writer thread, synchronously and in
-/// seq order: a slow webview backs up the writer's queue instead of
-/// losing events, which matters because ephemeral events (terminal
-/// output, metrics) are never persisted and cannot be replayed. The same
-/// callback hands each event to [`Attention`] for the attention badge.
+/// [`EVENT_CHANNEL`] from the event writer thread, in seq order. `emit`
+/// posts the event to the main thread's unbounded event-loop queue and
+/// returns, so a slow webview neither loses events nor slows the writer;
+/// its backlog waits in memory. Nothing may be dropped there, because
+/// ephemeral events (terminal output, metrics) are never persisted and
+/// cannot be replayed. With the `tracing` cargo feature each emit waits
+/// until the main thread has run its script. The same callback hands each event to [`Attention`] for the attention badge.
 ///
 /// # Errors
 ///
