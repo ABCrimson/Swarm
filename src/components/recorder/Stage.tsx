@@ -432,6 +432,9 @@ function sized(
   return ctx;
 }
 
+/** Wide enough for any clock time, so that the grip keeps its width under a drag. */
+const gripWidth = (words: string) => Math.max(70, tabWidth(words));
+
 /** The line, its grip, the dark side, and the folds' tabs, of which the grip speaks for the one it is in. */
 function Playhead({
   deck,
@@ -454,7 +457,7 @@ function Playhead({
   const dimmed = useDeck(deck, (state) => state.lit !== null);
   const { words, inside } = gripWords({ scale, offset, width, head, atNow });
   const x = scale.x(head.at) - offset;
-  const w = Math.max(70, tabWidth(words));
+  const w = gripWidth(words);
   const seen = x >= -1 && x <= width + 1;
   const left = placeGrip(x, w, width);
   return (
