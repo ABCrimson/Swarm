@@ -315,7 +315,8 @@ spawn_worker(config)
   ─▶ spawn_pty(cwd = worktree) ─▶ register ─▶ emit worker_spawned, then worktree_created
   any step failing ─▶ roll back the shell, worktree and unchanged branch; the spawn fails (no fallback cwd)
     (a refused `git worktree add -b` deletes the branch it created with `git branch -d` when the tip is
-     still the base; a timed-out add returns without that rollback)
+     still the base; a timed-out add, or one whose post-checkout hook failed, also removes the
+     directory and the worktree entry it created)
 
 kill_worker(id)
   mark closing + wait for attaches ─▶ shut the provider session down

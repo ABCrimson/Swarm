@@ -9,7 +9,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use super::*;
-use crate::git::test_support::{TempRepo, git_in, write_file};
+use crate::git::test_support::{TempRepo, git_in, install_hook, write_file};
 use crate::worker::handle::{WorkerHandle, WorkerState};
 use crate::worker::registry::PushRecord;
 
@@ -85,21 +85,6 @@ fn commit_message(dir: &Path, sha: &str) -> String {
 
 fn skipped_paths(skipped: &[SkippedFile]) -> Vec<&str> {
     skipped.iter().map(|file| file.path.as_str()).collect()
-}
-
-/// Installs `script` as `repo`'s `name` hook through `core.hooksPath`,
-/// which every worktree of `repo` shares.
-fn install_hook(repo: &TempRepo, name: &str, script: &str) {
-    let hooks = repo.base().join("hooks");
-    std::fs::create_dir_all(&hooks).unwrap();
-    let hook = hooks.join(name);
-    std::fs::write(&hook, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    repo.git(&["config", "core.hooksPath", &hooks.display().to_string()]);
 }
 
 /// A hook that prints a credentialed URL and a token to stderr, then
