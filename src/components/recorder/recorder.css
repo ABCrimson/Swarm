@@ -392,6 +392,9 @@
 
   .rec-page > .rec-body {
     flex: 1 0 344px;
+    /* The strip is set into the height this has. Were that never less than the
+       strip's, a window made lower would keep the strip of the higher one. */
+    min-height: 0;
   }
 
   /* The grip's and the tabs' order is their own affair: a sheet over the strip covers them all. */
@@ -1428,6 +1431,57 @@
     }
   }
 
+  /* The middle one of three columns is narrow here. Beside its buttons a card's title would take
+     five lines, so they stand under it, and only the cross stays at its side. */
+  @container recorder (880px <= width < 1180px) {
+    .rec-card > header {
+      position: relative;
+      grid-template-columns: minmax(0, 1fr);
+
+      > h2 {
+        margin-right: 36px;
+      }
+    }
+
+    .rec-card-actions {
+      grid-area: auto;
+      margin-top: 4px;
+
+      .rec-open {
+        max-width: none;
+      }
+
+      .rec-btn {
+        flex: none;
+      }
+
+      > :last-child {
+        position: absolute;
+        inset: 0 0 auto auto;
+      }
+    }
+  }
+
+  /* What a worker did is a sentence, and the name of a file can give way before it does. */
+  @container recorder (880px <= width < 1000px) {
+    .rec-desk {
+      grid-template-columns: var(--gutter) minmax(0, 1fr) 216px;
+    }
+
+    .rec-just {
+      grid-template-columns: auto 104px minmax(0, 1fr);
+      column-gap: 10px;
+    }
+  }
+
+  /* Under a brief of many rows the desk gives up its last lines before the page scrolls. */
+  @container recorder (width >= 880px) {
+    .rec-page > .rec-desk {
+      flex: 0 1 auto;
+      min-height: 116px;
+    }
+  }
+
   @container recorder (640px <= width < 880px) {
     .rec-body,
     .rec-desk {
@@ -1557,8 +1611,16 @@
     }
 
     /* Workers start from the top left on: the bottom left is bare. */
+    .rec-gutter:has(> .rec-crowd) {
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* It comes up over the dock, 57 pixels high, while the strip's own end is below that. */
     .rec-gutter .rec-crowd {
-      inset: auto auto 8px 8px;
+      position: sticky;
+      inset: auto auto 65px;
+      margin: auto auto 8px 8px;
       padding: 3px 8px 4px;
       border-radius: 6px;
       background: var(--color-strip-plate);

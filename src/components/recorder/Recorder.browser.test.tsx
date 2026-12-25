@@ -641,6 +641,19 @@ describe("a long name", () => {
     expect(pane.scrollHeight).toBe(pane.clientHeight);
   });
 
+  it.each([880, 1060])("has at most two lines of the card in a box %i wide", async (width) => {
+    const name = "Customer Statement Importer";
+    await mount(width, 824, { source: logOf(renamed("Search Index", name)) });
+    await page.getByRole("button", { name: "Show It" }).click();
+    const card = page.getByRole("region", { name: new RegExp(`^${name}: `) });
+    await expect.element(card).toBeVisible();
+    const title = host?.querySelector<HTMLElement>(".rec-card h2");
+    expect(title?.clientHeight).toBeLessThanOrEqual(44);
+    const close = card.getByRole("button", { name: "Close The Details" }).element();
+    const [text, button] = [title?.getBoundingClientRect(), close.getBoundingClientRect()];
+    expect(text?.right).toBeLessThanOrEqual(button.left);
+  });
+
   it("does not widen a narrow page", async () => {
     const name = "The Quarterly Customer Statement Import Reworked";
     await mount(364, 780, { source: logOf(renamed("Search Index", name)) });
@@ -660,6 +673,60 @@ describe("a long name", () => {
     const scroller = host?.querySelector(".rec-page");
     expect(host?.querySelector(".rec-headline")?.clientHeight).toBeGreaterThan(75);
     expect(scroller?.scrollHeight).toBe(scroller?.clientHeight);
+  });
+});
+
+describe("a low box with three columns", () => {
+  it.each([
+    [880, 692],
+    [960, 740],
+    [1160, 700],
+  ])("keeps what happened just before whole at %i by %i", async (width, height) => {
+    await mount(width, height);
+    await expect.element(grip()).toBeVisible();
+    const lines = Array.from(host?.querySelectorAll(".rec-just span:last-child") ?? []).filter(
+      (line) => line.getClientRects().length > 0,
+    );
+    expect(lines.length).toBeGreaterThanOrEqual(4);
+    for (const line of lines.slice(0, 4)) {
+      expect(line.scrollWidth, line.textContent ?? "").toBeLessThanOrEqual(line.clientWidth);
+    }
+    const scroller = host?.querySelector(".rec-page");
+    expect(scroller?.scrollHeight).toBe(scroller?.clientHeight);
+  });
+});
+
+describe("a box that is made lower", () => {
+  it("sets the strip into the height that is left, and does not scroll", async () => {
+    await mount(1160, 900);
+    const stage = () => host?.querySelector(".rec-stage")?.clientHeight ?? 0;
+    await expect.poll(stage).toBeGreaterThan(400);
+    if (host !== undefined) host.style.height = "740px";
+    const scroller = host?.querySelector(".rec-page");
+    await expect.poll(() => scroller?.scrollHeight).toBe(740);
+  });
+});
+
+describe("the plate of a crowded strip", () => {
+  it("stays over the dock in a narrow box, wherever the page is scrolled", async () => {
+    const workers = Array.from({ length: 60 }, (_, i) => ({
+      seq: i + 1,
+      ts: Date.now() - (60 - i) * 1000,
+      type: "worker_spawned",
+      payload: { workerId: `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`, name: "W" },
+    }));
+    await mount(420, 780, { source: logOf(workers), live: null });
+    await page.getByRole("button", { name: "Show All" }).click();
+    await expect.poll(() => host?.querySelector(".rec-crowd")).toBeTruthy();
+    const scroller = host?.querySelector(".rec-page");
+    const [plate, dock] = [host?.querySelector(".rec-crowd"), host?.querySelector(".rec-dock")];
+    if (scroller == null || plate == null || dock == null) throw new Error("no plate");
+    for (const top of [0, 100, scroller.scrollHeight]) {
+      scroller.scrollTo({ top, behavior: "instant" });
+      const [box, bar] = [plate.getBoundingClientRect(), dock.getBoundingClientRect()];
+      expect(box.bottom).toBeLessThanOrEqual(bar.top);
+      expect(box.top).toBeGreaterThan(0);
+    }
   });
 });
 
