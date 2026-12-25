@@ -180,8 +180,8 @@ describe("useTerminal (via WorkerTerminal)", () => {
     expect(options).not.toHaveProperty("convertEol");
   });
 
-  // A remount (worker switch, page switch) replays the store's buffered
-  // history at once, not a blank terminal until the next chunk.
+  // A terminal opened on a worker that has already printed shows the store's
+  // buffered history at once, not a blank screen until the next chunk.
   it("replays the buffered history on mount", () => {
     addWorker("w1", "$ npm install\nadded 1 package\n");
     render(<WorkerTerminal workerId="w1" />);
@@ -232,6 +232,7 @@ describe("useTerminal (via WorkerTerminal)", () => {
     first.unmount();
 
     const second = render(<WorkerTerminal workerId="once" />);
+    expect(written(terminals[1])).toEqual([`${CURSOR_QUERY}$ ${CURSOR_QUERY}`]);
     parse(terminals[1]);
     expect(lastInput().write).not.toHaveBeenCalled();
     terminals[1]?.typed("l");
@@ -250,6 +251,20 @@ describe("useTerminal (via WorkerTerminal)", () => {
     render(<WorkerTerminal workerId="unparsed" />).unmount();
 
     render(<WorkerTerminal workerId="unparsed" />);
+    parse(terminals[1]);
+
+    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY]]);
+  });
+
+  it("answers a query that arrived between mounts once the buffer has dropped its head", () => {
+    addWorker("capped", "");
+    emitOutput("capped", "x".repeat(10_000));
+    const first = render(<WorkerTerminal workerId="capped" />);
+    parse(terminals[0]);
+    first.unmount();
+
+    emitOutput("capped", CURSOR_QUERY);
+    render(<WorkerTerminal workerId="capped" />);
     parse(terminals[1]);
 
     expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY]]);

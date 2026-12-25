@@ -4,14 +4,16 @@
 // proved in Chromium and WebKit by #components/ui/dialog.browser.test.tsx)
 // and, on a transport without `localAiChat` (the build:web
 // page), the desktop-only notice in place of the webview chat's model
-// selector, Inject Instruction and Queue buttons and instruction input.
+// selector, Inject Instruction and Queue buttons and instruction input; with a
+// provider session, the badge names the model that answers.
 
 import "#test/top-layer-shim";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WorkerAIPanel } from "#components/ai/WorkerAIPanel";
 import { injectInstruction } from "#lib/ai-chat";
+import { useAgentSessionStore } from "#store/agent-sessions";
 
 vi.mock(import("#components/worker/WorkerTerminal"), () => ({ WorkerTerminal: () => <></> }));
 vi.mock(import("#components/layout/SplitPane"), () => ({
@@ -100,6 +102,44 @@ describe("WorkerAIPanel inject dialog", () => {
 
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Instruction" })).toHaveValue("keep me");
+  });
+});
+
+describe("WorkerAIPanel with an agent session", () => {
+  it("names the model that answers on the badge", () => {
+    const { setSession, changeModel, removeSession } = useAgentSessionStore.getState();
+    setSession("w1", {
+      workerId: "w1",
+      provider: "codex",
+      sessionKey: "thread",
+      model: "model-a",
+      cwd: "/repo",
+      capabilities: {
+        partialDeltas: true,
+        resume: true,
+        nativeCost: false,
+        permissionModes: [],
+        cancelGranularity: "graceful",
+        interruptMidturn: false,
+        worktreeAware: true,
+        interactivePermissions: true,
+      },
+    });
+    onTestFinished(() => act(() => removeSession("w1")));
+    render(<WorkerAIPanel workerId="w1" />);
+    expect(screen.getByTitle("Codex, model-a")).toBeInTheDocument();
+
+    act(() =>
+      changeModel({
+        workerId: "w1",
+        turnId: "t1",
+        from: "model-a",
+        to: "model-b",
+        scope: "turn",
+        reason: "highRiskCyberActivity",
+      }),
+    );
+    expect(screen.getByTitle("Codex, model-b")).toBeInTheDocument();
   });
 });
 

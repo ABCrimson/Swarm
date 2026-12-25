@@ -1,11 +1,12 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getDefaultStore } from "jotai";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { TopBar } from "#components/layout/TopBar";
 import { DEFAULT_KEYBINDINGS } from "#lib/keybindings";
 import { publishToolApprovals } from "#lib/tool-approvals";
 import { Workers } from "#pages/Workers";
+import { useAgentSessionStore } from "#store/agent-sessions";
 import type { Worker } from "#store/types";
 import {
   detailPanelOpenAtom,
@@ -188,6 +189,46 @@ describe("Workers — list and detail panel", () => {
     await user.click(screen.getByRole("tab", { name: "Ship" }));
 
     expect(screen.getByRole("tabpanel", { name: "Ship" })).toHaveTextContent("Ship View");
+  });
+});
+
+describe("Workers — model badge", () => {
+  it("names the model that answers on the list row", () => {
+    const { setSession, changeModel, removeSession } = useAgentSessionStore.getState();
+    setSession(ID, {
+      workerId: ID,
+      provider: "codex",
+      sessionKey: "thread",
+      model: "model-a",
+      cwd: "/repo",
+      capabilities: {
+        partialDeltas: true,
+        resume: true,
+        nativeCost: false,
+        permissionModes: [],
+        cancelGranularity: "graceful",
+        interruptMidturn: false,
+        worktreeAware: true,
+        interactivePermissions: true,
+      },
+    });
+    onTestFinished(() => act(() => removeSession(ID)));
+    addWorker();
+    store.set(graphViewAtom, "list");
+    render(<Workers />);
+    expect(screen.getByTitle("Codex, model-a")).toBeInTheDocument();
+
+    act(() =>
+      changeModel({
+        workerId: ID,
+        turnId: "t1",
+        from: "model-a",
+        to: "model-b",
+        scope: "turn",
+        reason: "highRiskCyberActivity",
+      }),
+    );
+    expect(screen.getByTitle("Codex, model-b")).toBeInTheDocument();
   });
 });
 
