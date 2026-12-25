@@ -20,7 +20,8 @@
  *   (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`): a
  *   declined request is re-run on the model Anthropic recommends for
  *   that refusal category inside the same call. Models without the
- *   capability get a plain request with no beta header.
+ *   capability get a plain request, with no beta header unless the
+ *   history holds a `fallback` marker, which the API accepts only with it.
  * - Failures surface as {@link AiRequestError} with a Title Case message
  *   and a `kind` derived from the SDK's typed error classes (never from
  *   message substrings); the SDK error stays on `cause`.
@@ -36,6 +37,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type {
   BetaContentBlock,
   BetaContentBlockParam,
+  BetaFallbackBlock,
   BetaMessage,
   BetaMessageParam,
   BetaMessageStreamParams,
@@ -367,6 +369,14 @@ const fallbackRejected = new Set<string>();
 /** Builds the request body; capability-gated fields are dropped for models that reject them. */
 function buildRequest(params: StreamParams, withFallbacks: boolean): BetaMessageStreamParams {
   const model = getModelById(params.model);
+  // A replayed `fallback` marker is accepted only under its beta header,
+  // even on a request that does not opt into fallbacks itself.
+  const hasMarker = params.messages.some(
+    (message) =>
+      message.role === "assistant" &&
+      Array.isArray(message.content) &&
+      message.content.some((block) => block.type === "fallback"),
+  );
   return {
     model: params.model,
     max_tokens: Math.min(params.maxTokens, model?.maxOutputTokens ?? params.maxTokens),
@@ -387,7 +397,8 @@ function buildRequest(params: StreamParams, withFallbacks: boolean): BetaMessage
       : {}),
     ...(params.effort && model?.effort ? { output_config: { effort: params.effort } } : {}),
     ...(params.cache ? { cache_control: { type: "ephemeral" } as const } : {}),
-    ...(withFallbacks ? { betas: [REFUSAL_FALLBACK_BETA], fallbacks: "default" as const } : {}),
+    ...(withFallbacks || hasMarker ? { betas: [REFUSAL_FALLBACK_BETA] } : {}),
+    ...(withFallbacks ? { fallbacks: "default" as const } : {}),
   };
 }
 
@@ -439,17 +450,27 @@ function recordUsage(requestedModel: string, message: ChatResponse): void {
 // ── Replay ───────────────────────────────────────────
 
 type ReplayableBlock =
-  BetaTextBlock | BetaThinkingBlock | BetaRedactedThinkingBlock | BetaToolUseBlock;
+  | BetaTextBlock
+  | BetaThinkingBlock
+  | BetaRedactedThinkingBlock
+  | BetaToolUseBlock
+  | BetaFallbackBlock;
 
 const REPLAYABLE_TYPES: ReadonlySet<BetaContentBlock["type"]> = new Set([
   "text",
   "thinking",
   "redacted_thinking",
   "tool_use",
+  "fallback",
 ]);
 
 function isReplayable(block: BetaContentBlock): block is ReplayableBlock {
   return REPLAYABLE_TYPES.has(block.type);
+}
+
+/** Whether `content` holds nothing but `fallback` markers (or nothing at all). */
+function onlyMarkers(content: readonly { readonly type: string }[]): boolean {
+  return content.every((block) => block.type === "fallback");
 }
 
 /**
@@ -457,15 +478,19 @@ function isReplayable(block: BetaContentBlock): block is ReplayableBlock {
  * — the blocks exactly as received, never rebuilt. After a mid-output
  * refusal fallback only the declined partial's `text` blocks may be
  * echoed (its `thinking`/`tool_use` blocks belong to a model that did
- * not finish the turn), everything after the last `fallback` marker
- * echoes normally, and the markers themselves are dropped.
+ * not finish the turn) and everything after the last `fallback` marker
+ * echoes normally. The markers stay in place: the API validates thinking
+ * against that boundary and rejects a turn whose thinking runs merged
+ * across it. Markers alone are no turn, so they replay as nothing.
  */
 export function replayableContent(message: ChatResponse): ReplayableBlock[] {
   const boundary = message.content.findLastIndex((block) => block.type === "fallback");
-  return message.content.filter(
+  const content = message.content.filter(
     (block, index): block is ReplayableBlock =>
-      isReplayable(block) && (index > boundary || block.type === "text"),
+      isReplayable(block) &&
+      (index > boundary || block.type === "text" || block.type === "fallback"),
   );
+  return onlyMarkers(content) ? [] : content;
 }
 
 /**
@@ -479,12 +504,19 @@ export function toolUseBlocks(message: ChatResponse): BetaToolUseBlock[] {
   );
 }
 
-/** Content blocks stripped of `thinking`/`redacted_thinking` — for replaying a history that no longer matches the prefix those blocks were bound to. */
+/**
+ * Content blocks stripped of `thinking`/`redacted_thinking` — for replaying
+ * a history that no longer matches the prefix those blocks were bound to.
+ * Returns nothing when only `fallback` markers would be left.
+ */
 export function withoutThinking(
   content: string | readonly BetaContentBlockParam[],
 ): string | BetaContentBlockParam[] {
   if (typeof content === "string") return content;
-  return content.filter((block) => block.type !== "thinking" && block.type !== "redacted_thinking");
+  const kept = content.filter(
+    (block) => block.type !== "thinking" && block.type !== "redacted_thinking",
+  );
+  return onlyMarkers(kept) ? [] : kept;
 }
 
 // ── Streaming ────────────────────────────────────────

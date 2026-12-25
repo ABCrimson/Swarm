@@ -145,6 +145,14 @@ function sentHeaders(call = 0): Headers {
   return new Headers(fetchMock.mock.calls[call]?.[1]?.headers);
 }
 
+/** The marker the API puts where another model takes over a declined turn. */
+const FALLBACK = {
+  type: "fallback",
+  from: { model: CLAUDE_MODELS.opus.id },
+  to: { model: "claude-opus-5" },
+  trigger: { type: "refusal", category: "bio" },
+} as const;
+
 const SONNET: StreamParams = {
   model: CLAUDE_MODELS.sonnet.id,
   maxTokens: 64_000,
@@ -570,12 +578,7 @@ describe("streamMessage", () => {
           {
             type: "content_block_start",
             index: 3,
-            content_block: {
-              type: "fallback",
-              from: { model: CLAUDE_MODELS.opus.id },
-              to: { model: "claude-opus-5" },
-              trigger: { type: "refusal", category: "bio" },
-            },
+            content_block: FALLBACK,
           },
           { type: "content_block_stop", index: 3 },
           { type: "content_block_start", index: 4, content_block: { type: "text", text: "" } },
@@ -595,9 +598,46 @@ describe("streamMessage", () => {
       });
       expect(replayableContent(final)).toEqual([
         { type: "text", text: "Sure, " },
+        FALLBACK,
         { type: "text", text: "here." },
       ]);
       expect(toolUseBlocks(final)).toEqual([]);
+    });
+
+    it("replays nothing for a response that is only a fallback marker", async () => {
+      useFreshKey();
+      fetchMock.mockResolvedValue(
+        sse([
+          messageStart(CLAUDE_MODELS.opus.id),
+          { type: "content_block_start", index: 0, content_block: FALLBACK },
+          { type: "content_block_stop", index: 0 },
+          ...messageEnd("end_turn"),
+        ]),
+      );
+
+      const { final } = await run({ ...SONNET, model: CLAUDE_MODELS.opus.id });
+
+      expect(final.content).toEqual([FALLBACK]);
+      expect(replayableContent(final)).toEqual([]);
+    });
+
+    it("sends the beta header, without opting in, when the history holds a fallback marker", async () => {
+      useFreshKey();
+      fetchMock.mockResolvedValue(textResponse(CLAUDE_MODELS.haiku.id, "Hi"));
+
+      await run({
+        ...SONNET,
+        model: CLAUDE_MODELS.haiku.id,
+        messages: [
+          { role: "user", content: "Hello" },
+          { role: "assistant", content: [FALLBACK, { type: "text", text: "Hello." }] },
+          { role: "user", content: "Go on" },
+        ],
+      });
+
+      expect(sentHeaders().get("anthropic-beta")).toBe("server-side-fallback-2026-07-01");
+      expect(sentBody()).not.toHaveProperty("fallbacks");
+      expect(sentBody()).toHaveProperty("messages[1].content[0]", FALLBACK);
     });
   });
 
@@ -743,6 +783,14 @@ describe("withoutThinking", () => {
       { type: "tool_use", id: "t", name: "n", input: {} },
     ]);
     expect(withoutThinking("plain")).toBe("plain");
+  });
+
+  it("keeps a fallback marker beside other blocks and returns nothing when only the marker is left", () => {
+    const thinking = { type: "thinking", thinking: "x", signature: "s" } as const;
+    const text = { type: "text", text: "a" } as const;
+
+    expect(withoutThinking([FALLBACK, thinking, text])).toEqual([FALLBACK, text]);
+    expect(withoutThinking([FALLBACK, thinking])).toEqual([]);
   });
 });
 
