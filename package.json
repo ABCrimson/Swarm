@@ -22,6 +22,7 @@
     "build:site": "node scripts/build-site.ts",
     "typecheck": "tsc -b tsconfig.json tsconfig.worker.json tsconfig.node.json tsconfig.e2e.json tsconfig.browser.json tsconfig.test.json",
     "check:compiler": "node scripts/check-react-compiler.ts",
+    "check:first-screen": "node scripts/check-first-screen.ts",
     "check:raw-oklch": "node biome-plugins/check-raw-oklch.ts",
     "check": "biome check --write .",
     "lint": "biome lint .",

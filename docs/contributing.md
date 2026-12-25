@@ -308,6 +308,7 @@ docs(api): document the ship_context causal record
    pnpm test:browser       # after `pnpm exec playwright install --only-shell chromium webkit`
    pnpm build && pnpm build:web
    pnpm check:compiler && NAPI_RS_FORCE_WASI=true pnpm check:compiler
+   pnpm check:first-screen # gzipped bytes before the first paint, desktop and web; builds both in memory
    pnpm exec knip --treat-config-hints-as-errors
    pnpm test:e2e --shuffle --project=chromium --project=web --project=webkit --project=web-webkit
    pnpm build:site
