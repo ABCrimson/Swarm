@@ -247,6 +247,19 @@ fn test_resolve_base_branch_uses_origin_head_over_local_checkout() {
     assert_eq!(resolve_base_branch(repo.root()), "master");
 }
 
+/// A local branch named `origin/<default>` makes git's short name for the
+/// remote's default branch ambiguous; the base branch keeps its own name.
+#[test]
+fn test_resolve_base_branch_is_exact_when_a_local_branch_is_named_like_the_remote_one() {
+    let repo = TempRepo::new("base-branch-clash");
+    repo.git(&["branch", "-m", "main", "master"]);
+    repo.add_bare_origin();
+    repo.git(&["remote", "set-head", "origin", "-a"]);
+    repo.git(&["branch", "origin/master"]);
+
+    assert_eq!(resolve_base_branch(repo.root()), "master");
+}
+
 #[test]
 fn test_resolve_base_branch_falls_back_to_configured_default_branch() {
     let repo = TempRepo::new("base-branch-config");

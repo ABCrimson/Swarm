@@ -347,8 +347,10 @@ fn preview_remote(urls: &[String]) -> Option<String> {
 /// out anything there at any time). Resolution order, each step run
 /// only when the one before found nothing:
 ///
-/// 1. `git symbolic-ref --short refs/remotes/origin/HEAD` minus its
-///    `origin/` prefix — the remote's own default branch (set by `git
+/// 1. `git symbolic-ref refs/remotes/origin/HEAD` minus its
+///    `refs/remotes/origin/` prefix (the full ref, because `--short`
+///    prints `remotes/origin/<name>` when a local branch or tag is named
+///    `origin/<name>`) — the remote's own default branch (set by `git
 ///    clone`, or `git remote set-head origin -a`).
 /// 2. The repository's `init.defaultBranch`.
 /// 3. The literal `"main"`.
@@ -374,11 +376,12 @@ fn choose_base_branch(
 fn origin_head_branch(repo_root: &Path) -> Option<String> {
     let output = git(
         repo_root,
-        &["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
+        &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"],
         READ_TIMEOUT,
     )
     .ok()?;
-    single_value(&output).map(|head| head.trim_prefix("origin/").to_owned())
+    single_value(&output)
+        .and_then(|head| head.strip_prefix("refs/remotes/origin/").map(str::to_owned))
 }
 
 fn configured_default_branch(repo_root: &Path) -> Option<String> {
