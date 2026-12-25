@@ -121,7 +121,7 @@ export function AIMetricsChart(): React.ReactElement {
           labelFormatter={(label) => formatTime(Number(label))}
           formatter={(value) => formatTokens(Number(value))}
         />
-        <Legend />
+        <Legend itemSorter={null} />
 
         {SERIES.map(({ key, label, axis, color }) => (
           <Area
