@@ -147,6 +147,18 @@ const PERMISSION = "m-0 flex min-w-0 flex-col gap-1.5 self-stretch rounded-md bo
 const PERMISSION_DENIED = `${PERMISSION} border-[oklch(0.45_0.18_25)] bg-[oklch(0.16_0.08_25/0.4)]`;
 const PERMISSION_PENDING = `${PERMISSION} border-[oklch(0.55_0.15_75)] bg-[oklch(0.18_0.06_75/0.4)]`;
 
+const PERMISSION_QUIET = `${PERMISSION} border-border bg-surface-2/60`;
+
+/** The row's frame agrees with its pill: red only for a denial, quiet once allowed or expired. */
+const PERMISSION_FRAME: Readonly<Record<PermissionState, string>> = {
+  report: PERMISSION_DENIED,
+  pending: PERMISSION_PENDING,
+  answering: PERMISSION_PENDING,
+  allow: PERMISSION_QUIET,
+  deny: PERMISSION_DENIED,
+  expired: PERMISSION_QUIET,
+};
+
 const PERMISSION_HEADER = "flex items-center gap-2";
 
 const PERMISSION_TOOL = "font-mono text-(length:--text-xs) text-[oklch(0.85_0.12_60)]";
@@ -286,7 +298,7 @@ function PermissionRow({
     // A fieldset groups the request with its answer buttons; `loading`, not `disabled`, holds them while an answer is in flight, so keyboard focus stays on the pressed button.
     <fieldset
       aria-label={`Permission Request: ${escapeForDisplay(payload.tool)}`}
-      className={`${waiting ? PERMISSION_PENDING : PERMISSION_DENIED} ${ROW}`}
+      className={`${PERMISSION_FRAME[state]} ${ROW}`}
     >
       <div className={PERMISSION_HEADER}>
         <Pill tone={PERMISSION_TONE[state]} size="sm">

@@ -35,6 +35,9 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   agentPermissionRespond: vi.fn(),
 }));
 
+/** The red border of a denied permission row and a failed message. */
+const RED_BORDER = "border-[oklch(0.45_0.18_25)]";
+
 const WORKER_ID = "11111111-2222-3333-8444-555555555555";
 
 const CAPABILITIES: Capabilities = {
@@ -337,6 +340,10 @@ describe("AgentChat", () => {
     await user.click(screen.getByRole("button", { name: "Deny" }));
 
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "ctl-3", "deny");
+    expect(await screen.findByText("Denied")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Permission Request: Write" })).toHaveClass(
+      RED_BORDER,
+    );
   });
 
   it("answers an interactive permission request over agent_permission_respond", async () => {
@@ -360,6 +367,8 @@ describe("AgentChat", () => {
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req-7", "allow");
     expect(await screen.findByText("Allowed")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Deny" })).not.toBeInTheDocument();
+    expect(request).toHaveClass("border-border");
+    expect(request).not.toHaveClass(RED_BORDER);
   });
 
   it("answers nothing the moment a request appears, and takes the answer once it has been on screen", async () => {
@@ -552,6 +561,9 @@ describe("AgentChat", () => {
     fire("agent_turn_settled", { turnId: "t1", status: "ok", durationMs: 1 });
     expect(screen.getByText("Expired Unanswered")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Deny" })).not.toBeInTheDocument();
+    const request = screen.getByRole("group", { name: "Permission Request: fileChange" });
+    expect(request).toHaveClass("border-border");
+    expect(request).not.toHaveClass(RED_BORDER);
   });
 
   it("leaves a request expired when its turn settles while the answer is in flight", async () => {
@@ -758,9 +770,8 @@ describe("AgentChat", () => {
     fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "working" });
     fire("agent_turn_settled", { turnId: "t1", status: "error", error: "boom", durationMs: 100 });
 
-    const failed = "border-[oklch(0.45_0.18_25)]";
-    expect(screen.getByText("first")).toHaveClass(failed);
-    expect(screen.getByText("second")).not.toHaveClass(failed);
+    expect(screen.getByText("first")).toHaveClass(RED_BORDER);
+    expect(screen.getByText("second")).not.toHaveClass(RED_BORDER);
     // The turn ran, so the bubble never claims the message was not sent. The
     // settled row's own text is longer, so the exact match skips it.
     expect(screen.getAllByText("Turn Failed")).toHaveLength(1);
@@ -773,9 +784,7 @@ describe("AgentChat", () => {
 
     await submit("hello");
 
-    await vi.waitFor(() =>
-      expect(screen.getByText("hello")).toHaveClass("border-[oklch(0.45_0.18_25)]"),
-    );
+    await vi.waitFor(() => expect(screen.getByText("hello")).toHaveClass(RED_BORDER));
     expect(screen.getByText("Not Sent")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
   });
