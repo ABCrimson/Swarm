@@ -689,9 +689,23 @@ the app-wide subscriptions once (`useWorkerEvents`, `useAgentSessionEvents`,
 `useSettingsBridge`); the auto-snapshot loop and the store integrity check wait for the first idle period.
 `useSessionEvents` restores sessions from a `listSessions` snapshot at startup, recording `session_deleted` and
 worker-membership events that arrive while it is in flight and replaying them over the snapshot before
-`hydrateSessions`, so a late snapshot never undoes them; unmounting discards it. `useSettingsBridge` only
-starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with `store.sub` (a
-settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,
+`hydrateSessions`, so a late snapshot never undoes them; unmounting discards it.
+
+`useAgentSessionEvents` reads `list_agent_sessions` each time the live stream attaches (`onAttached` in
+`src/lib/event-bus.ts`: once connected, and after every daemon replay), with five more tries when that fails
+and then a toast with a Retry, and `hydrate` in `src/store/agent-sessions.ts` merges it: the list is newer
+than every event at or below its `asOfSeq`, and older than every event above it. swarmd sends an `rpcResult`
+ahead of queued events, so an event the list already covers can still arrive after it; such an event adds its
+row and neither starts a turn nor opens a question. A list can miss a session that was still being attached, so
+the first event past the list from a session the store does not know reads the list again. A listed question can
+lack its seq, a part of its input or a file change's patch. `src/hooks/useWholeRequest.ts` takes the seq from
+the next lists and the other two from `events_since`, and Allow is held until all of it is there, because Allow
+runs the input the session holds and not the one on screen. No event says that a question was answered in another
+window, or was denied because nobody answered: until its turn settles, only a list that no longer names it closes
+its row. So a row that has its deadline from a list reads the list again once that has passed.
+
+`useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
+`store.sub` (a settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,
 and runs the once-on-launch update check. It pushes the
 agent concurrency cap ("AI Concurrent Stream Limit") to the backend and waits for the acknowledgement: Settings
 shows "Applying…", and a failure or a 10 s timeout rolls the field back to the last acknowledged value with an
