@@ -665,6 +665,55 @@ describe("AgentChat", () => {
     expect(agentSendTurn).toHaveBeenNthCalledWith(2, WORKER_ID, "second");
   });
 
+  it("keeps a newline typed with Shift+Enter in the draft, and sends it with the message", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const box = screen.getByRole("textbox", { name: /^Message / });
+
+    await user.type(box, "one{Shift>}{Enter}{/Shift}two");
+    expect(box).toHaveValue("one\ntwo");
+    expect(agentSendTurn).not.toHaveBeenCalled();
+
+    await user.keyboard("{Enter}");
+    expect(agentSendTurn).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "one\ntwo");
+  });
+
+  it("sends a pasted prompt with its line breaks", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await user.click(screen.getByRole("textbox", { name: /^Message / }));
+    await user.paste("a\nb");
+    await user.keyboard("{Enter}");
+
+    expect(agentSendTurn).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "a\nb");
+  });
+
+  it("sends nothing on the Enter of an input-method composition, or on a blank draft", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const box = screen.getByRole("textbox", { name: /^Message / });
+
+    await user.type(box, "  {Enter}");
+    expect(agentSendTurn).not.toHaveBeenCalled();
+
+    await user.type(box, "draft");
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    expect(agentSendTurn).not.toHaveBeenCalled();
+  });
+
+  it("sends on Enter while a turn runs", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await submit("first");
+    const box = screen.getByRole("textbox", { name: /^Message / });
+
+    await user.clear(box);
+    await user.type(box, "second{Enter}");
+
+    expect(agentSendTurn).toHaveBeenNthCalledWith(2, WORKER_ID, "second");
+  });
+
   it("stays busy until every queued turn settles, and Cancel targets the running turn", async () => {
     const user = userEvent.setup();
     render(<Harness />);

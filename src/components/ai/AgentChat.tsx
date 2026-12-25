@@ -18,6 +18,7 @@ import {
 } from "#store/agent-sessions";
 import { AIMessageStream } from "./AIMessageStream.tsx";
 import { ApprovalArgList, ApprovalBlockedReason, useApprovalReview } from "./ApprovalArgs.tsx";
+import { Composer } from "./Composer.tsx";
 import { ToolCallDisplay } from "./ToolCallDisplay.tsx";
 
 interface AgentChatProps {
@@ -173,7 +174,7 @@ const SETTLED_NUMBER = "font-mono tabular-nums";
 
 const CAPABILITY_NOTE = "shrink-0 px-3 py-1 font-mono text-(length:--text-xs) text-fg-dim";
 
-const FORM = "flex shrink-0 gap-2 border-t border-[oklch(0.20_0.03_220)] p-2.5";
+const FORM = "flex shrink-0 items-end gap-2 border-t border-[oklch(0.20_0.03_220)] p-2.5";
 
 // ── Rows ─────────────────────────────────────────────
 
@@ -247,7 +248,7 @@ function PermissionRow({
   inputRef,
 }: {
   readonly workerId: string;
-  readonly inputRef: React.RefObject<HTMLInputElement | null>;
+  readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly item: Extract<AgentTranscriptItem, { kind: "permission" }>;
 }): React.ReactElement {
   const { payload, state } = item;
@@ -330,7 +331,7 @@ function TranscriptRow({
   inputRef,
 }: {
   readonly workerId: string;
-  readonly inputRef: React.RefObject<HTMLInputElement | null>;
+  readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly item: AgentTranscriptItem;
 }): React.ReactNode {
   switch (item.kind) {
@@ -432,7 +433,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const transcript = useAgentTranscript(workerId);
   const session = useAgentSessionStore((s) => s.sessions.get(workerId));
   const [draftEmpty, setDraftEmpty] = useState(true);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const provider = session ? PROVIDER_LABELS[session.provider] : "Agent";
   // No session announcement yet → never claim an interrupt it hasn't reported.
@@ -512,14 +513,12 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
       )}
 
       <form action={send} className={FORM}>
-        <input
+        <Composer
           ref={inputRef}
-          name="message"
-          className="swarm-input flex-1"
-          placeholder={`Message ${provider}…`}
-          aria-label={`Message ${provider}`}
-          autoComplete="off"
-          onInput={(e) => setDraftEmpty(!e.currentTarget.value.trim())}
+          label={`Message ${provider}`}
+          placeholder={`Message ${provider}… (Shift+Enter For A New Line)`}
+          canSend={!draftEmpty}
+          onDraftEmptyChange={setDraftEmpty}
         />
         {busy && (
           <Button
