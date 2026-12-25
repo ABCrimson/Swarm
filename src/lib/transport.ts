@@ -555,6 +555,8 @@ export class WsTransport implements Transport {
     let settled = false;
     /** The token this socket's `hello` carried; remembered if swarmd refuses it. */
     let helloToken: string | null = null;
+    /** The cursor that `hello` carried; 0 for a cold attach. */
+    let helloSeq = 0;
     const settle = (outcome: () => void): void => {
       if (settled) return;
       settled = true;
@@ -595,6 +597,7 @@ export class WsTransport implements Transport {
 
     ws.addEventListener("open", () => {
       const lastSeq = getLastSeq();
+      helloSeq = lastSeq;
       helloToken = readToken();
       ws.send(
         JSON.stringify({
@@ -617,6 +620,14 @@ export class WsTransport implements Transport {
 
       if (isControlFrame(raw)) {
         if (raw.frame === "ready") {
+          // The log was deleted or restored from a backup, so everything
+          // this tab shows belongs to another log, and the event bus would
+          // drop each new event as already seen. The new document attaches
+          // cold and hydrates from the daemon as it is now.
+          if (raw.serverSeq < helloSeq) {
+            window.location.reload();
+            return;
+          }
           conn.ready = true;
           this.reconnectAttempt = 0;
           // Before anything else: the replay's events follow this frame.

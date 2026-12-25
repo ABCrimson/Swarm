@@ -9,7 +9,8 @@ import type { DomainEventFrame } from "./tauri-ipc.ts";
  * The frames are the serde shapes of `swarm_core::protocol`
  * (`crates/swarm-core/src/protocol.rs`) and the order is the one
  * `crates/swarmd/src/ws.rs` and `ws/feed.rs` produce: `hello` → `ready` →
- * (a warm `hello`'s replay of every logged event after `lastSeq`) →
+ * (a warm `hello`'s replay of every logged event after `lastSeq`, none
+ * when `lastSeq` is past the head) →
  * `replayEnd` → live events, with every `rpc` answered by an `rpcResult`.
  * A wrong token is closed with 4401 before `ready`, as the daemon does.
  *
@@ -194,6 +195,16 @@ export class FakeSwarmd {
     this.token = token;
   }
 
+  /**
+   * The daemon's event log was deleted and the daemon restarted: the log is
+   * empty and seqs start over, so an open tab's `lastSeq` lies past the
+   * head. Sockets already open stay open until {@link drop}.
+   */
+  resetLog(): void {
+    this.log.length = 0;
+    this.seq = 0;
+  }
+
   /** The `WebSocketRoute` handler: one call per socket the page opens. */
   accept(route: WebSocketRoute): void {
     let conn: Connection | null = null;
@@ -234,7 +245,8 @@ export class FakeSwarmd {
     this.send(conn, { frame: "ready", serverSeq, version: PROTOCOL_VERSION, caps: CAPS });
     let cursor = serverSeq;
     const { lastSeq } = conn.hello;
-    if (lastSeq !== null) {
+    // A cursor past the head belongs to another log: attached cold.
+    if (lastSeq !== null && lastSeq <= serverSeq) {
       cursor = lastSeq;
       for (const event of this.log) {
         if (event.seq <= lastSeq) continue;
