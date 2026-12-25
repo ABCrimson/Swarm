@@ -19,6 +19,9 @@ interface Payload {
   readonly capabilities?: unknown;
   readonly nativeCost?: unknown;
   readonly worktreePath?: unknown;
+  readonly branch?: unknown;
+  readonly repoRoot?: unknown;
+  readonly baseCommit?: unknown;
   readonly disposition?: unknown;
   readonly turnId?: unknown;
   readonly kind?: unknown;

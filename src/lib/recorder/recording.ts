@@ -137,6 +137,8 @@ type RequestOutcome =
 /** A request that blocked an agent until a person answered. */
 export interface PermissionRequest {
   readonly seq: number;
+  /** The provider's own id, which the answer names; null when the event has none. Codex counts from 0 again in every process, so only `seq` is unique. */
+  readonly requestId: string | null;
   readonly at: number;
   readonly worker: string;
   /** The turn of its worker it was asked in; null between turns. */
@@ -286,6 +288,10 @@ export interface Lane {
   readonly priced: boolean | null;
   /** Its worktree. */
   readonly root: string | null;
+  /** The branch checked out there, the repository it belongs to and the commit it began from; null without a `worktree_created`. */
+  readonly branch: string | null;
+  readonly repoRoot: string | null;
+  readonly baseCommit: string | null;
   readonly first: number;
   readonly last: number;
   readonly turns: readonly Turn[];
@@ -549,6 +555,9 @@ class LaneDraft {
   provider: string | null = null;
   priced: boolean | null = null;
   root: string | null = null;
+  branch: string | null = null;
+  repoRoot: string | null = null;
+  baseCommit: string | null = null;
   chats = false;
   /** Whether an agent session runs: it is a process of its own, which its worker's shell can go before. */
   agent = false;
@@ -612,6 +621,9 @@ class LaneDraft {
       models: this.models.slice(),
       priced: this.priced,
       root: this.root,
+      branch: this.branch,
+      repoRoot: this.repoRoot,
+      baseCommit: this.baseCommit,
       first: this.first,
       last: this.last,
       turns: this.turns.map((turn) => turn.publish()),
@@ -927,6 +939,9 @@ class Folding {
         return mark({ kind: "spawned" });
       case "worktree_created":
         lane.root = text(p.worktreePath);
+        lane.branch = text(p.branch);
+        lane.repoRoot = text(p.repoRoot);
+        lane.baseCommit = text(p.baseCommit);
         return true;
       case "worktree_removed":
         lane.kept = p.disposition === "preserved_dirty";
@@ -1153,6 +1168,7 @@ class Folding {
     const known = lane.thread !== null || during !== null;
     this.#requests.set(seq, {
       seq,
+      requestId: text(p.requestId),
       at,
       worker: lane.id,
       turn: turnId,
