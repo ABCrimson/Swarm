@@ -397,6 +397,7 @@ describe("listWorkers", () => {
         branch: "swarm/agent-550e8400",
         lastShippedSeq: null,
         lastShippedCommit: null,
+        windowsBuild: 26_300,
       },
       {
         id: SESSION_UUID,
@@ -406,6 +407,7 @@ describe("listWorkers", () => {
         startedAt: 0,
         worktreePath: null,
         branch: null,
+        windowsBuild: null,
       },
     ]);
 
@@ -418,6 +420,7 @@ describe("listWorkers", () => {
         startedAt: "2025-09-23T00:00:00.000Z",
         worktreePath: "/wt/agent",
         branch: "swarm/agent-550e8400",
+        windowsBuild: 26_300,
       },
       { id: SESSION_UUID, state: "running", name: "Shell", startedAt: "1970-01-01T00:00:00.000Z" },
     ]);
@@ -434,12 +437,50 @@ describe("listWorkers", () => {
     expect((err as Error).cause).toBeInstanceOf(z.ZodError);
   });
 
-  it("rejects a row that omits a key Rust always sends, so a rename cannot pass silently", async () => {
+  it.each(["pid", "worktreePath", "branch"])(
+    "rejects a row that omits %s, which Rust always sends, so a rename cannot pass silently",
+    async (key) => {
+      const row: Record<string, unknown> = {
+        id: WORKER_UUID,
+        state: "running",
+        name: "Shell",
+        pid: null,
+        startedAt: 0,
+        worktreePath: null,
+        branch: null,
+        windowsBuild: null,
+      };
+      delete row[key];
+      vi.mocked(tauriInvoke).mockResolvedValueOnce([row]);
+
+      await expect(listWorkers()).rejects.toThrow(/Unexpected Shape/);
+    },
+  );
+
+  it("accepts a row without windowsBuild, as a daemon older than the field sends it", async () => {
     vi.mocked(tauriInvoke).mockResolvedValueOnce([
-      { id: WORKER_UUID, state: "running", name: "Shell", pid: null, startedAt: 0, branch: null },
+      {
+        id: WORKER_UUID,
+        state: "running",
+        name: "Shell",
+        pid: 4242,
+        startedAt: 0,
+        worktreePath: null,
+        branch: null,
+        lastShippedSeq: null,
+        lastShippedCommit: null,
+      },
     ]);
 
-    await expect(listWorkers()).rejects.toThrow(/Unexpected Shape/);
+    await expect(listWorkers()).resolves.toStrictEqual([
+      {
+        id: WORKER_UUID,
+        state: "running",
+        name: "Shell",
+        pid: 4242,
+        startedAt: "1970-01-01T00:00:00.000Z",
+      },
+    ]);
   });
 
   it("rejects a fractional startedAt", async () => {
@@ -452,6 +493,7 @@ describe("listWorkers", () => {
         startedAt: 1.5,
         worktreePath: null,
         branch: null,
+        windowsBuild: null,
       },
     ]);
 

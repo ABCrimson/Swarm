@@ -9,6 +9,7 @@ import { currentPageAtom } from "#store/ui";
 const PAGES = {
   dashboard: lazy(() => import("#pages/Dashboard").then((m) => ({ default: m.Dashboard }))),
   workers: lazy(() => import("#pages/Workers").then((m) => ({ default: m.Workers }))),
+  recorder: lazy(() => import("#pages/Recorder").then((m) => ({ default: m.Recorder }))),
   sessions: lazy(() => import("#pages/Sessions").then((m) => ({ default: m.Sessions }))),
   metrics: lazy(() => import("#pages/Metrics").then((m) => ({ default: m.Metrics }))),
   logs: lazy(() => import("#pages/Logs").then((m) => ({ default: m.Logs }))),

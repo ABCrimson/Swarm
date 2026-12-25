@@ -14,6 +14,8 @@ use portable_pty::{Child, MasterPty};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::pty::windows_build;
+
 /// Lifecycle state of a worker.
 ///
 /// ```text
@@ -206,6 +208,10 @@ pub struct WorkerInfo {
     /// `last_shipped_seq`.
     #[serde(default)]
     pub last_shipped_commit: Option<String>,
+    /// Build number of the Windows whose ConPTY runs the worker (see
+    /// [`windows_build`]); `None` on every other system.
+    #[serde(default)]
+    pub windows_build: Option<u32>,
 }
 
 /// The shell a worker runs on its PTY, together with the PTY master it
@@ -350,6 +356,7 @@ impl WorkerHandle {
             branch: self.branch.clone(),
             last_shipped_seq: self.last_shipped_seq,
             last_shipped_commit: self.last_shipped_commit.clone(),
+            windows_build: windows_build(),
         }
     }
 }
@@ -360,11 +367,13 @@ mod tests {
 
     use super::*;
 
-    /// A `list_workers` row writes `pid`, `worktreePath` and `branch` as
-    /// `null` when unset, never omits them: `WorkerInfoSchema` in
-    /// `src/lib/tauri.ts` takes each as `.nullable()` and rejects a row
-    /// without one, so a `skip_serializing_if` here would fail every
-    /// unisolated worker's row at runtime.
+    /// A `list_workers` row writes `pid`, `worktreePath`, `branch` and
+    /// `windowsBuild` as `null` when unset, never omits them.
+    /// `WorkerInfoSchema` in `src/lib/tauri.ts` takes the first three as
+    /// `.nullable()` and rejects a row without one, so a
+    /// `skip_serializing_if` on them would fail every unisolated worker's
+    /// row at runtime. It accepts a row without `windowsBuild`, which an
+    /// older daemon sends, so only this test catches a rename of that key.
     #[test]
     fn test_worker_info_writes_unset_fields_as_null() {
         let info = WorkerInfo {
@@ -377,9 +386,10 @@ mod tests {
             branch: None,
             last_shipped_seq: None,
             last_shipped_commit: None,
+            windows_build: None,
         };
         let row = serde_json::to_value(&info).unwrap();
-        for key in ["pid", "worktreePath", "branch"] {
+        for key in ["pid", "worktreePath", "branch", "windowsBuild"] {
             assert_eq!(row.get(key), Some(&Value::Null), "{key} in {row}");
         }
     }

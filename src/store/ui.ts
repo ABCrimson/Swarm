@@ -1,4 +1,4 @@
-import { atom } from "jotai";
+import { atom, type PrimitiveAtom } from "jotai";
 import * as z from "zod";
 import type { CapSync } from "#lib/acknowledged-sync";
 import { DEFAULT_KEYBINDINGS, type Keybindings } from "#lib/keybindings";
@@ -15,24 +15,43 @@ export const selectedWorkerIdAtom = atom<string | null>(null);
 
 /** Active page identifier for client-side routing. */
 export const currentPageAtom = atom<
-  "dashboard" | "workers" | "sessions" | "metrics" | "settings" | "logs" | "tools" | "workspace"
+  | "dashboard"
+  | "workers"
+  | "recorder"
+  | "sessions"
+  | "metrics"
+  | "logs"
+  | "tools"
+  | "workspace"
+  | "settings"
 >("dashboard");
 
-const reducedMotionQuery = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+/**
+ * Whether a media query matches. Starts from the answer at module load, so
+ * the very first frame already honors it, and follows its changes for as
+ * long as any component reads it.
+ */
+function mediaAtom(condition: string): PrimitiveAtom<boolean> {
+  const query = globalThis.matchMedia?.(condition);
+  const matches = atom(query?.matches ?? false);
+  matches.onMount = (set) => {
+    if (!query) return;
+    set(query.matches);
+    const onChange = (e: MediaQueryListEvent): void => set(e.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  };
+  return matches;
+}
+
+/** Whether the user prefers reduced motion. */
+export const reducedMotionAtom = mediaAtom("(prefers-reduced-motion: reduce)");
 
 /**
- * Whether the user prefers reduced motion. Starts from the OS setting at
- * module load, so the very first frame already honors it, and follows
- * OS changes for as long as any component reads it.
+ * Whether the window is too narrow for the expanded sidebar beside a page.
+ * Only the browser build gets there: the desktop window is at least 800 wide.
  */
-export const reducedMotionAtom = atom(reducedMotionQuery?.matches ?? false);
-reducedMotionAtom.onMount = (set) => {
-  if (!reducedMotionQuery) return;
-  set(reducedMotionQuery.matches);
-  const onChange = (e: MediaQueryListEvent): void => set(e.matches);
-  reducedMotionQuery.addEventListener("change", onChange);
-  return () => reducedMotionQuery.removeEventListener("change", onChange);
-};
+export const narrowWindowAtom = mediaAtom("(width < 640px)");
 
 /** Whether the worker detail panel is expanded. */
 export const detailPanelOpenAtom = atom(false);
@@ -94,11 +113,14 @@ export const paneSizesAtom = atomWithSettings(
   { label: "Pane Sizes", schema: z.object({ main: Percent, detail: Percent }) },
 );
 
-/** Whether the sidebar is in its collapsed (icon-only) state. */
+/** Whether the user collapsed the sidebar to icons; {@link sidebarIconsAtom} says what it shows. */
 export const sidebarCollapsedAtom = atomWithSettings("swarm:ui:sidebarCollapsed", false, {
   label: "Sidebar",
   schema: z.boolean(),
 });
+
+/** Whether the sidebar shows icons only: by the user's choice, or for want of room, which leaves the choice as it is. */
+export const sidebarIconsAtom = atom((get) => get(narrowWindowAtom) || get(sidebarCollapsedAtom));
 
 interface ThemePrefs {
   readonly particlesEnabled: boolean;

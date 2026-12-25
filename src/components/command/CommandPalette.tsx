@@ -21,6 +21,7 @@ import {
   detailPanelOpenAtom,
   graphViewAtom,
   keybindingsAtom,
+  narrowWindowAtom,
   selectedWorkerIdAtom,
   sidebarCollapsedAtom,
 } from "#store/ui";
@@ -165,6 +166,7 @@ function PaletteBody({
 }): React.ReactElement {
   const setPage = useSetAtom(currentPageAtom);
   const setSidebarCollapsed = useSetAtom(sidebarCollapsedAtom);
+  const narrow = useAtomValue(narrowWindowAtom);
   const setSelectedWorkerId = useSetAtom(selectedWorkerIdAtom);
   const setDetailPanelOpen = useSetAtom(detailPanelOpenAtom);
   const requestKill = useRequestKill();
@@ -227,19 +229,25 @@ function PaletteBody({
   const commands: readonly CommandDef[] = [
     navigate("dashboard", "Dashboard", ["home"]),
     navigate("workers", "Workers", ["agents"]),
+    navigate("recorder", "Recorder", ["timeline", "replay", "history", "waiting"]),
     navigate("sessions", "Sessions", ["history"]),
     navigate("metrics", "Metrics", ["performance", "stats"]),
     navigate("logs", "Logs", ["output", "console"]),
     navigate("tools", "Tools", ["custom", "builder"]),
     navigate("workspace", "Workspace", ["files", "project"]),
     navigate("settings", "Settings", ["preferences", "config"]),
-    {
-      id: "ui:toggle-sidebar",
-      label: "Toggle Sidebar",
-      group: "UI",
-      keywords: ["panel", "collapse", "expand"],
-      action: () => setSidebarCollapsed((prev) => !prev),
-    },
+    // A narrow window shows the sidebar's icons alone, whatever the choice.
+    ...(narrow
+      ? []
+      : [
+          {
+            id: "ui:toggle-sidebar",
+            label: "Toggle Sidebar",
+            group: "UI",
+            keywords: ["panel", "collapse", "expand"],
+            action: () => setSidebarCollapsed((prev) => !prev),
+          } satisfies CommandDef,
+        ]),
     // The command spawns a webview worker, whose Claude client only the desktop app has;
     // agent CLI workers spawn from the Spawn Worker dialog.
     ...(hasCapability("localAiChat")

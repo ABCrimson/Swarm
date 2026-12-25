@@ -1,7 +1,12 @@
-import { useAtom, useAtomValue } from "jotai";
+import { useAtomValue, useSetAtom } from "jotai";
 import { type PageId, useNavigate } from "#hooks/useNavigate";
 import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
-import { currentPageAtom, sidebarCollapsedAtom } from "#store/ui";
+import {
+  currentPageAtom,
+  narrowWindowAtom,
+  sidebarCollapsedAtom,
+  sidebarIconsAtom,
+} from "#store/ui";
 
 interface NavItem {
   readonly id: PageId;
@@ -56,6 +61,14 @@ const NAV_ITEMS: readonly NavItem[] = [
         <line x1="10" y1="7" x2="14" y2="7" />
         <line x1="7" y1="10" x2="7" y2="14" />
       </>
+    ),
+  },
+  {
+    // A strip of tape with a pleat folded into it.
+    id: "recorder",
+    label: "Recorder",
+    icon: (
+      <path d="M2 6h7l1.7 2L12 6l1.3 2L15 6h7M2 18h7l1.7-2 1.3 2 1.3-2 1.7 2h7M2 6v12M22 6v12M5 12h4M15 12h3" />
     ),
   },
   {
@@ -138,8 +151,9 @@ function nextNavIndex(key: string, index: number): number | null {
 
 /**
  * Sidebar navigation: the logo, one button per page, and a footer with the
- * version and the button that collapses the sidebar to icons. While workers
- * wait for the user's approval, the Workers button shows how many.
+ * version and the button that collapses the sidebar to icons. A narrow window
+ * has room for the icons alone, and no footer. While workers wait for the
+ * user's approval, the Workers button shows how many.
  *
  * Keyboard: the nav is one Tab stop (roving tabindex on the current
  * page's button, or the first button if the current page has none);
@@ -150,7 +164,9 @@ function nextNavIndex(key: string, index: number): number | null {
  */
 export function Sidebar(): React.ReactElement {
   const currentPage = useAtomValue(currentPageAtom);
-  const [collapsed, setCollapsed] = useAtom(sidebarCollapsedAtom);
+  const collapsed = useAtomValue(sidebarIconsAtom);
+  const narrow = useAtomValue(narrowWindowAtom);
+  const setCollapsed = useSetAtom(sidebarCollapsedAtom);
   const navigate = useNavigate();
   const waitingCount = useWaitingWorkers().length;
   const tabStop = Math.max(
@@ -214,27 +230,29 @@ export function Sidebar(): React.ReactElement {
         })}
       </nav>
 
-      <div
-        className={`flex items-center border-border border-t py-2 ${collapsed ? "justify-center" : "justify-between pr-2.5 pl-4"}`}
-      >
-        {!collapsed && (
-          <span className="font-mono text-2xs text-fg-dim tracking-[0.04em]">
-            v{__APP_VERSION__}
-          </span>
-        )}
-        <button
-          type="button"
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
-          title={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
-          onClick={() => setCollapsed((prev) => !prev)}
-          className="flex size-7 cursor-pointer items-center justify-center rounded-md text-fg-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
+      {!narrow && (
+        <div
+          className={`flex items-center border-border border-t py-2 ${collapsed ? "justify-center" : "justify-between pr-2.5 pl-4"}`}
         >
-          <NavIcon>
-            <path d={collapsed ? "m6 17 5-5-5-5m7 10 5-5-5-5" : "m18 17-5-5 5-5m-7 10-5-5 5-5"} />
-          </NavIcon>
-        </button>
-      </div>
+          {!collapsed && (
+            <span className="font-mono text-2xs text-fg-dim tracking-[0.04em]">
+              v{__APP_VERSION__}
+            </span>
+          )}
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+            title={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+            onClick={() => setCollapsed((prev) => !prev)}
+            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-fg-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
+          >
+            <NavIcon>
+              <path d={collapsed ? "m6 17 5-5-5-5m7 10 5-5-5-5" : "m18 17-5-5 5-5m-7 10-5-5 5-5"} />
+            </NavIcon>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

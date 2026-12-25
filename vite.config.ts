@@ -64,6 +64,10 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       // `swarmd --serve-ui dist-web` points at this one.
       outDir: mode === "web" ? "dist-web" : "dist",
       modulePreload: { polyfill: false },
+      // Fonts always stay files: both CSPs say `font-src 'self'`, which blocks
+      // the `data:` URI Vite would make of a font under 4 KiB. Every other
+      // asset follows Vite's default.
+      assetsInlineLimit: (file) => (file.endsWith(".woff2") ? false : undefined),
       // Writes Vite's license summary to `THIRD-PARTY-LICENSES.md` at the
       // root of the output directory: each npm package with code in a JS
       // chunk, the `license` field of its package.json and the text of the
@@ -130,6 +134,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           "./src/main.tsx",
           "./src/pages/Dashboard.tsx",
           "./src/pages/Workers.tsx",
+          "./src/pages/Recorder.tsx",
           "./src/pages/Sessions.tsx",
           "./src/pages/Metrics.tsx",
           "./src/pages/Logs.tsx",

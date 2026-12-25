@@ -17,6 +17,7 @@ const SNAPSHOT_WORKER = {
   startedAt: 1_762_761_600,
   worktreePath: null,
   branch: null,
+  windowsBuild: null,
 };
 
 test.describe("swarmd --serve-ui", () => {
@@ -64,6 +65,27 @@ test.describe("swarmd --serve-ui", () => {
     daemon.publish([before.webviewWorker(AGENT_WORKER, "Live Worker")]);
     await expect(workers.filter({ hasText: "Live Worker" })).toHaveCount(1);
     await expect(workers.filter({ hasText: SNAPSHOT_WORKER.name })).toHaveCount(1);
+  });
+
+  test("the Recorder reads the log behind a cold attach and grows with live events", async ({
+    page,
+  }) => {
+    const before = new EventLog();
+    const daemon = await installSwarmd(page, {
+      token: TOKEN,
+      replies: { list_workers: [SNAPSHOT_WORKER] },
+      log: [before.webviewWorker(SNAPSHOT_WORKER.id, SNAPSHOT_WORKER.name)],
+    });
+    const app = new SwarmApp(page);
+    await page.goto(`/#t=${TOKEN}`);
+    await app.waitUntilReady();
+    await app.goTo("Recorder");
+    const lanes = app.main.getByRole("region", { name: "Workers At The Playhead" });
+    await expect(lanes.getByRole("button")).toHaveText([/^Snapshot Worker/]);
+    expect(daemon.rpcs).toContainEqual({ cmd: "events_since", args: { afterSeq: 0, limit: 1 } });
+
+    daemon.publish([{ ...before.webviewWorker(AGENT_WORKER, "Live Worker"), ts: Date.now() }]);
+    await expect(lanes.getByRole("button", { name: /^Live Worker/ })).toBeVisible();
   });
 
   test("a dropped socket reconnects from lastSeq, and the replay loses and repeats nothing", async ({

@@ -5,11 +5,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Sidebar } from "#components/layout/Sidebar";
 import type { PageId } from "#hooks/useNavigate";
 import { publishToolApprovals } from "#lib/tool-approvals";
-import { currentPageAtom, sidebarCollapsedAtom } from "#store/ui";
+import { currentPageAtom, narrowWindowAtom, sidebarCollapsedAtom } from "#store/ui";
 
 const PAGES = [
   "Dashboard",
   "Workers",
+  "Recorder",
   "Sessions",
   "Metrics",
   "Logs",
@@ -126,6 +127,19 @@ describe("Sidebar", () => {
 
     await user.click(toggle);
     expect(store.get(sidebarCollapsedAtom)).toBe(false);
+  });
+
+  it("is icons only in a narrow window, and keeps the choice made for a wide one", () => {
+    const { store, buttons } = renderSidebar();
+    act(() => store.set(narrowWindowAtom, true));
+    expect(buttons().map((button) => button.textContent)).toEqual(PAGES.map(() => ""));
+    // It could change nothing here.
+    expect(screen.queryByRole("button", { name: /Sidebar$/ })).toBeNull();
+    expect(store.get(sidebarCollapsedAtom)).toBe(false);
+
+    act(() => store.set(narrowWindowAtom, false));
+    expect(buttons().map((button) => button.textContent)).toEqual([...PAGES]);
+    expect(screen.getByRole("button", { name: "Collapse Sidebar" })).toBeVisible();
   });
 
   it("keeps an accessible name on every button when collapsed to icons", () => {

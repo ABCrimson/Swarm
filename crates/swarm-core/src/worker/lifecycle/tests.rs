@@ -902,6 +902,10 @@ fn test_spawn_without_repo_root_is_unisolated() {
         panic!("expected exactly worker_spawned, got {events:?}");
     };
     assert_eq!(p.isolation.as_deref(), Some("none"));
+    // The event and the `list_workers` row name the same ConPTY build, so a
+    // client that restores the worker from either knows it.
+    assert_eq!(p.windows_build, pty::windows_build());
+    assert_eq!(info.windows_build, pty::windows_build());
 
     do_kill_worker(&sink, &registry, &repo_locks, id, Provenance::default()).unwrap();
 }

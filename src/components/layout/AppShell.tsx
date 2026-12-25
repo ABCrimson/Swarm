@@ -1,6 +1,6 @@
 import { useAtomValue } from "jotai";
 import type { ReactNode } from "react";
-import { sidebarCollapsedAtom } from "#store/ui";
+import { sidebarIconsAtom } from "#store/ui";
 import { ParticleBackground } from "./ParticleBackground.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { StatusBar } from "./StatusBar.tsx";
@@ -12,9 +12,9 @@ interface AppShellProps {
 }
 
 /**
- * Root layout: a CSS grid of the sidebar (220px, or 56px collapsed) and
- * the main column (top bar, page area, status bar), over the particle
- * background.
+ * Root layout: a CSS grid of the sidebar (220px, or 56px collapsed, as it
+ * always is in a narrow window) and the main column (top bar, page area,
+ * status bar), over the particle background.
  *
  * The one-time entrance (the sidebar settles 8px in from the left; the
  * top bar and page area fade in) is pure CSS: Tailwind's `starting:` variant compiles to
@@ -25,7 +25,7 @@ interface AppShellProps {
  * instant change.
  */
 export function AppShell({ children }: AppShellProps): React.ReactElement {
-  const sidebarCollapsed = useAtomValue(sidebarCollapsedAtom);
+  const sidebarIcons = useAtomValue(sidebarIconsAtom);
 
   return (
     <>
@@ -37,14 +37,15 @@ export function AppShell({ children }: AppShellProps): React.ReactElement {
       </a>
       <ParticleBackground />
       <div
-        data-sidebar-collapsed={sidebarCollapsed || undefined}
+        data-sidebar-collapsed={sidebarIcons || undefined}
         className="grid h-screen w-screen grid-cols-[220px_1fr] grid-rows-1 overflow-hidden text-fg transition-[grid-template-columns] duration-250 ease-in-out data-sidebar-collapsed:grid-cols-[56px_1fr]"
       >
         <div className="row-span-full transition-[opacity,translate] duration-250 ease-out-cubic starting:-translate-x-2 starting:opacity-0">
           <Sidebar />
         </div>
 
-        <div className="grid min-w-0 grid-rows-[auto_1fr_auto]">
+        {/* An `auto` column would be as wide as the top bar's content asks for, past a narrow window's edge. */}
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr_auto]">
           <div className="transition-opacity delay-100 duration-250 ease-out-cubic starting:opacity-0">
             <TopBar />
           </div>

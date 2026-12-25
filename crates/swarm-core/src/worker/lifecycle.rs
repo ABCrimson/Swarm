@@ -463,6 +463,7 @@ pub fn do_spawn_worker(
             name: config.name,
             pid,
             isolation: Some(isolation_mode.to_string()),
+            windows_build: pty::windows_build(),
         }),
         provenance.clone(),
     );

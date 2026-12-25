@@ -73,6 +73,7 @@ Also on `main`:
 
 - **Claude Code sessions trust no repo configuration.** A Claude Code session loads no settings file (`--setting-sources ""`), and both provider CLIs are found only on absolute `PATH` entries ([ADR-0038](docs/adr/0038-agent-provider-trust-model.md)).
 - **A kill stops the provider session first**, then the worker's shell and worktree ([ADR-0040](docs/adr/0040-kill-stops-the-session-first.md)).
+- **A Recorder page over the event log.** It draws what every worker did as one strip of time and shows the swarm as it was at any moment of it, read-only ([The Flight Recorder](docs/recorder.md)).
 - **A browser build that gates desktop-only controls.** The `pnpm build:web` bundle, served by `swarmd --serve-ui`, reads the transport's capability flags and hides or disables controls that need the desktop app ([daemon guide: What the Browser Build Offers](docs/daemon.md#what-the-browser-build-offers), [ADR-0024](docs/adr/0024-transport-chosen-at-build-time.md)).
 - **React Compiler on Oxc.** The compiler, TypeScript stripping, JSX and Fast Refresh run in one pass through `oxc-transform-react`, with a WASI fallback binding ([ADR-0032](docs/adr/0032-react-compiler-oxc-wasi.md)).
 - **Temporal for dates**, with `temporal-polyfill` loaded at boot only when the runtime lacks `Temporal` ([ADR-0031](docs/adr/0031-temporal-polyfill-boot-entry.md)).
@@ -186,6 +187,7 @@ Also published at <https://abcrimson.github.io/Swarm/>.
 | [Contributing](docs/contributing.md) | Development setup, code standards, and contribution guidelines. |
 | [The `swarmd` Daemon](docs/daemon.md) | Running SWARM Orchestrator headless, as a per-user background program reachable over an authenticated WebSocket. |
 | [End-to-End Testing](docs/e2e.md) | Playwright coverage for the frontend shell, its hard boundary, and the documented (not yet built) path past it. |
+| [The Flight Recorder](docs/recorder.md) | What the Recorder page can and cannot know from the event log, and the traps in drawing and measuring it. |
 | [Performance Architecture](docs/performance.md) | Performance targets, budgets, and implementation details. |
 | [Roadmap](docs/roadmap.md) | The next ten major releases and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions of 2026-12-01. |
 | [Updater Keys](docs/updater-keys.md) | How the in-app updater is signed: the Ed25519 keypair, the CI signing flow, signed-version enforcement, and how each Linux bundle would update. |

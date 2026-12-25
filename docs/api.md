@@ -244,7 +244,7 @@ const workerId = await invoke("spawn_worker", {
 // on branch swarm/research-agent-e5f6a7b8.
 ```
 
-**Emits:** `worker_spawned` envelope on `swarm://events` with payload `{ workerId, name, pid, isolation }`. When isolated, also emits `worktree_created` -- see [Events](#events) below. Both envelopes carry `originWorker`/`causeSeq` when given -- the new worker's own id is the payload's `workerId` (the SUBJECT); `originWorker` is the CAUSER, and for a tool-driven spawn the two differ.
+**Emits:** `worker_spawned` envelope on `swarm://events` with payload `{ workerId, name, pid, isolation, windowsBuild }`. When isolated, also emits `worktree_created` -- see [Events](#events) below. Both envelopes carry `originWorker`/`causeSeq` when given -- the new worker's own id is the payload's `workerId` (the SUBJECT); `originWorker` is the CAUSER, and for a tool-driven spawn the two differ.
 
 ---
 
@@ -374,12 +374,13 @@ Returns a list of all active workers as serializable info snapshots.
 | `branch`       | `string \| null` | Branch checked out in `worktreePath` (`swarm/<slug>-<id8>`), if isolated |
 | `lastShippedSeq` | `number \| null` | Log `seq` the most recent successful ship pushed through; `null` until the first successful `git_push` for this worker (in-memory only, see [`git_stage_commit`](#git_stage_commit)) |
 | `lastShippedCommit` | `string \| null` | Commit sha of that ship |
+| `windowsBuild` | `number \| null` | Build number of the Windows whose ConPTY runs the worker (e.g. `26300`); `null` when the host is another system |
 
 **Example:**
 
 ```typescript
 const workers = await invoke("list_workers");
-// [{ id: "...", state: "running", name: "Agent 1", pid: 1234, startedAt: 1700000000, worktreePath: null, branch: null, lastShippedSeq: null, lastShippedCommit: null }]
+// [{ id: "...", state: "running", name: "Agent 1", pid: 1234, startedAt: 1700000000, worktreePath: null, branch: null, lastShippedSeq: null, lastShippedCommit: null, windowsBuild: null }]
 ```
 
 ---
@@ -1601,13 +1602,13 @@ Every backend event -- worker lifecycle, session lifecycle, agent streaming, met
 ### The Envelope
 
 ```json
-{ "seq": 42, "ts": 1752099600123, "type": "worker_spawned", "payload": { "workerId": "...", "name": "...", "pid": 1234, "isolation": "worktree" } }
+{ "seq": 42, "ts": 1752099600123, "type": "worker_spawned", "payload": { "workerId": "...", "name": "...", "pid": 1234, "isolation": "worktree", "windowsBuild": null } }
 ```
 
 A stamped envelope additionally carries `originWorker`/`causeSeq`:
 
 ```json
-{ "seq": 57, "ts": 1752099601000, "originWorker": "b2c3...", "causeSeq": 55, "type": "worker_spawned", "payload": { "workerId": "a1b2...", "name": "Sub-Agent", "pid": 5678, "isolation": "none" } }
+{ "seq": 57, "ts": 1752099601000, "originWorker": "b2c3...", "causeSeq": 55, "type": "worker_spawned", "payload": { "workerId": "a1b2...", "name": "Sub-Agent", "pid": 5678, "isolation": "none", "windowsBuild": null } }
 ```
 
 | Field          | Type                | Description                                                          |
@@ -1625,11 +1626,11 @@ A stamped envelope additionally carries `originWorker`/`causeSeq`:
 
 ### Type Tags
 
-A field marked `?` is left out when it has no value. These fields are always sent and are `null` when they have no value: `worker_spawned.pid`; `bus_message.toWorker` (a broadcast); `worktree_created.sessionId`; `worktree_removed.headCommit` and `reason`; `ship_progress.detail`; `ship_settled.commitSha`, `pushedRef`, `prUrl` and `error`; `agent_turn_settled.error`, `costUsd`, `usage` and `numTurns`; `agent_model_changed.turnId` (no turn was running); `agent_session_exited.exitCode` and `signal`. `worker_spawned.isolation` is always set today and is missing only on rows logged before worktree isolation existed.
+A field marked `?` is left out when it has no value. These fields are always sent and are `null` when they have no value: `worker_spawned.pid` and `windowsBuild`; `bus_message.toWorker` (a broadcast); `worktree_created.sessionId`; `worktree_removed.headCommit` and `reason`; `ship_progress.detail`; `ship_settled.commitSha`, `pushedRef`, `prUrl` and `error`; `agent_turn_settled.error`, `costUsd`, `usage` and `numTurns`; `agent_model_changed.turnId` (no turn was running); `agent_session_exited.exitCode` and `signal`. `worker_spawned.isolation` is always set today and is missing only on rows logged before worktree isolation existed; `worker_spawned.windowsBuild` is missing on rows logged before that field existed.
 
 | Type                  | Payload                                                        | Persisted |
 |-----------------------|-----------------------------------------------------------------|-----------|
-| `worker_spawned`      | `{ workerId, name, pid, isolation }` -- `isolation` is `"worktree"` or `"none"` | Yes       |
+| `worker_spawned`      | `{ workerId, name, pid, isolation, windowsBuild }` -- `isolation` is `"worktree"` or `"none"`; `windowsBuild` is the build number of the Windows whose ConPTY runs the worker, `null` when the host is another system | Yes       |
 | `worker_killed`       | `{ workerId }`                                                   | Yes       |
 | `worker_output`       | `{ workerId, data }`                                             | No (ephemeral) |
 | `worker_state`        | `{ workerId, state }` -- `state` is `"running"`, `"paused"` or `"error"` (the shell exited on its own) | Yes       |
@@ -1694,7 +1695,7 @@ The frontend's `waitFor` (in `src/lib/event-bus.ts`) is the general primitive fo
 const events = await invoke("events_since", { afterSeq: 100 });
 ```
 
-Returns **persisted** envelopes with `seq > afterSeq`, ascending, in the same shape a live envelope has. Used by the frontend to backfill after a detected sequence gap (`connectEventBus` in `src/lib/event-bus.ts`), and by `swarmd` (which reads the same log directly) to replay history to a reconnecting client. Ephemeral types (`worker_output`, `system_metrics`, `system_log`, `agent_turn_delta`, and `worker_input` rows with `source == "terminal"`) never appear in the result, by construction. An engine with no database file has no history and returns an empty page; a configured database file that is missing is an error.
+Returns **persisted** envelopes with `seq > afterSeq`, ascending, in the same shape a live envelope has. Used by the frontend to backfill after a detected sequence gap (`connectEventBus` in `src/lib/event-bus.ts`) and to read history for the Recorder page (`src/lib/recorder/feed.ts`), and by `swarmd` (which reads the same log directly) to replay history to a reconnecting client. Ephemeral types (`worker_output`, `system_metrics`, `system_log`, `agent_turn_delta`, and `worker_input` rows with `source == "terminal"`) never appear in the result, by construction. An engine with no database file has no history and returns an empty page; a configured database file that is missing is an error.
 
 **Parameters:**
 

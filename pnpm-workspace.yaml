@@ -25,6 +25,9 @@ strictPeerDependencies: true
 # resolves, and keeps those for versions it still resolves (pnpm 12.24.0, #18444).
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
+  - "@fontsource-variable/dm-sans@6.0.0"
+  - "@fontsource-variable/jetbrains-mono@6.0.0"
+  - "@fontsource-variable/syne@6.0.0"
   - "@playwright/test@1.67.0-alpha-2026-12-25"
   - "@radix-ui/react-accessible-icon@1.2.6-rc.1798177536511"
   - "@radix-ui/react-accordion@1.3.7-rc.1798177536511"

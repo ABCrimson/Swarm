@@ -68,7 +68,7 @@ describe("useWorkerEvents", () => {
     seq = 0;
     listeners.clear();
     resetEventBus();
-    useWorkerStore.setState({ workers: new Map() });
+    useWorkerStore.setState({ workers: new Map(), listed: false });
     useWorkerAgentStore.setState({ metadata: new Map() });
     useSessionStore.setState({ sessions: new Map() });
     getDefaultStore().set(selectedWorkerIdAtom, null);
@@ -79,12 +79,19 @@ describe("useWorkerEvents", () => {
 
   describe("startup hydration", () => {
     it("loads the workers the backend is already running", async () => {
-      mockListWorkers.mockResolvedValue([worker(W1), worker(W2, { state: "paused" })]);
+      mockListWorkers.mockResolvedValue([
+        worker(W1),
+        worker(W2, { state: "paused", windowsBuild: 26_300 }),
+      ]);
 
       renderHook(() => useWorkerEvents());
 
       await waitFor(() => expect(useWorkerStore.getState().workers.size).toBe(2));
-      expect(useWorkerStore.getState().workers.get(W2)?.state).toBe("paused");
+      expect(useWorkerStore.getState().workers.get(W2)).toMatchObject({
+        state: "paused",
+        windowsBuild: 26_300,
+      });
+      expect(useWorkerStore.getState().listed).toBe(true);
     });
 
     it("does not bring back a worker killed while the list was in flight", async () => {
@@ -149,6 +156,7 @@ describe("useWorkerEvents", () => {
       );
       emit("worker_spawned", { workerId: W1, name: "Later", pid: null });
       expect(useWorkerStore.getState().workers.has(W1)).toBe(true);
+      expect(useWorkerStore.getState().listed).toBe(false);
     });
   });
 
@@ -173,6 +181,21 @@ describe("useWorkerEvents", () => {
     const stored = useWorkerStore.getState().workers.get(W1);
     expect(stored).toMatchObject({ id: W1, name: "Alpha", state: "running" });
     expect(stored).not.toHaveProperty("pid");
+  });
+
+  it("keeps the Windows build a spawn reports, and none for null or a row that predates the field", () => {
+    renderHook(() => useWorkerEvents());
+    const spawned = (
+      workerId: string,
+      build: { windowsBuild?: number | null },
+    ): Worker | undefined => {
+      emit("worker_spawned", { workerId, name: "W", pid: 7, isolation: "none", ...build });
+      return useWorkerStore.getState().workers.get(workerId);
+    };
+
+    expect(spawned(W1, { windowsBuild: 26_300 })).toHaveProperty("windowsBuild", 26_300);
+    expect(spawned(W1, { windowsBuild: null })).not.toHaveProperty("windowsBuild");
+    expect(spawned(W2, {})).not.toHaveProperty("windowsBuild");
   });
 
   it("applies worker_output, worker_state and worktree_created", () => {

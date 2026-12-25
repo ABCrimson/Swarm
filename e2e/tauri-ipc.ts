@@ -21,6 +21,8 @@ export interface IpcScript {
   readonly replies?: Readonly<Record<string, unknown>>;
   /** `read_config` results per config key (`swarm-config.json`, or the keychain for the API key). */
   readonly config?: Readonly<Record<string, unknown>>;
+  /** The persisted events `events_since` pages through, in seq order; without them the log is empty. */
+  readonly log?: readonly DomainEventFrame[];
 }
 
 /** The Rust `DomainEvent` envelope (`#lib/event-bus`'s `DomainEventSchema`). */
@@ -29,23 +31,24 @@ export interface DomainEventFrame {
   readonly ts: number;
   readonly type: string;
   readonly payload: Record<string, unknown>;
-  readonly originWorker?: string;
-  readonly causeSeq?: number;
+  readonly originWorker?: string | undefined;
+  readonly causeSeq?: number | undefined;
 }
 
 /**
- * A fresh backend: no workers, no sessions, an empty event log, no startup
- * notices, and empty
+ * A fresh backend: no workers, no sessions, no startup notices, and empty
  * store files (`store_entries`; `store_get` falls through to `null`, a
- * missing key).
+ * missing key). `events_since` answers from {@link IpcScript.log}.
  */
 const FRESH_BACKEND: Readonly<Record<string, unknown>> = {
   store_entries: [],
   list_workers: [],
   list_sessions: [],
-  events_since: [],
   startup_notices: [],
 };
+
+/** `PAGE_LIMIT` in `crates/swarm-core/src/commands/orchestration.rs`: the most rows one `events_since` returns. */
+const PAGE_LIMIT = 5000;
 
 /** What the init script leaves on `window` for the spec side. */
 interface IpcProbe {
@@ -62,7 +65,7 @@ declare global {
 /** Installs the bridge on every document the page loads; call before `page.goto`. */
 export async function installTauriIpc(page: Page, script: IpcScript = {}): Promise<void> {
   await page.addInitScript(
-    ({ replies, config }) => {
+    ({ replies, config, log, pageLimit }) => {
       type Callback = (data: unknown) => void;
       const callbacks = new Map<number, Callback>();
       const listeners = new Map<string, Set<number>>();
@@ -93,6 +96,11 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
           case "read_config": {
             const { key } = args;
             return structuredClone(config[String(key)] ?? null);
+          }
+          case "events_since": {
+            const { afterSeq = 0, limit = pageLimit } = args;
+            const after = log.filter(({ seq }) => seq > Number(afterSeq));
+            return structuredClone(after.slice(0, Math.min(Number(limit), pageLimit)));
           }
           default:
             return structuredClone(replies[cmd] ?? null);
@@ -134,7 +142,12 @@ export async function installTauriIpc(page: Page, script: IpcScript = {}): Promi
         } satisfies IpcProbe,
       });
     },
-    { replies: { ...FRESH_BACKEND, ...script.replies }, config: script.config ?? {} },
+    {
+      replies: { ...FRESH_BACKEND, ...script.replies },
+      config: script.config ?? {},
+      log: script.log ?? [],
+      pageLimit: PAGE_LIMIT,
+    },
   );
 }
 

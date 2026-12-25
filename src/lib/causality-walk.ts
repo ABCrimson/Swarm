@@ -26,6 +26,18 @@ export const MAX_CAUSALITY_HOPS = 50;
  */
 const EventsSincePageSchema = z.array(DomainEventSchema);
 
+/** The first persisted event after `afterSeq`; undefined when there is none. */
+type ReadNext = (afterSeq: number) => Promise<DomainEvent | undefined>;
+
+const readNextFromBackend: ReadNext = async (afterSeq) => {
+  const raw = await invoke<unknown>("events_since", { afterSeq, limit: 1 });
+  const parsed = EventsSincePageSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new Error("Events Since Returned An Unexpected Shape.", { cause: parsed.error });
+  }
+  return parsed.data[0];
+};
+
 /**
  * Resolves the event at `seq`: the bySeq ring first (the inspector's
  * fast path — populated by every non-telemetry envelope that has
@@ -40,16 +52,12 @@ const EventsSincePageSchema = z.array(DomainEventSchema);
 async function resolveEvent(
   seq: number,
   ring: ReadonlyMap<number, DomainEvent>,
+  readNext: ReadNext,
 ): Promise<DomainEvent | null> {
   const cached = ring.get(seq);
   if (cached) return cached;
 
-  const raw = await invoke<unknown>("events_since", { afterSeq: seq - 1, limit: 1 });
-  const parsed = EventsSincePageSchema.safeParse(raw);
-  if (!parsed.success) {
-    throw new Error("Events Since Returned An Unexpected Shape.", { cause: parsed.error });
-  }
-  const row = parsed.data[0];
+  const row = await readNext(seq - 1);
   if (!row || row.seq !== seq) return null;
   return row;
 }
@@ -89,11 +97,13 @@ export interface CausalityWalkResult {
  *
  * `signal` stops the walk between hops (no further `events_since` calls)
  * once aborted; the pending promise then rejects with the abort reason.
+ * `readNext` reads another log than the backend's.
  */
 export async function walkCausalityChain(
   startSeq: number,
   ring: ReadonlyMap<number, DomainEvent>,
   signal?: AbortSignal,
+  readNext: ReadNext = readNextFromBackend,
 ): Promise<CausalityWalkResult> {
   const chain: DomainEvent[] = []; // collected most-recent-first
   let currentSeq: number | undefined = startSeq;
@@ -104,7 +114,7 @@ export async function walkCausalityChain(
     signal?.throwIfAborted();
     let event: DomainEvent | null;
     try {
-      event = await resolveEvent(currentSeq, ring);
+      event = await resolveEvent(currentSeq, ring, readNext);
     } catch (err) {
       signal?.throwIfAborted();
       failure = errorMessage(err);

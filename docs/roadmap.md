@@ -415,7 +415,7 @@ Agent blame per hunk, provenance-gated merge, fork from any moment, and a swarm-
 
 - Agent blame per hunk and provenance-gated ship. — W5.1
 - Fork-at-seq: a new worktree from the checkpoint plus a provider-native fork at the recorded message; cross-provider by injecting a summarized transcript; recorded tool results are never replayed. — W5.2
-- Time-travel timeline with the provenance graph hydrated from the log (it is session-scoped today, see [Known Gaps](architecture.md#known-gaps)). — W5.3
+- The provenance graph hydrated from the log (it is session-scoped today, see [Known Gaps](architecture.md#known-gaps)), standing at the time the timeline's playhead is on. The timeline exists: the read-only [Flight Recorder](recorder.md) shows every worker over the persisted log and the swarm at any moment of it, with recorded causes apart from inferred ones. It starts nothing: a fork from a moment is W5.2, blame is W5.1. — W5.3
 - Graph-timeline sync and a ship-readiness strip. — W5.6
 
 ### Acceptance Evidence

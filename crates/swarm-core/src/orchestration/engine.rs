@@ -699,6 +699,7 @@ mod tests {
             name: "w".to_string(),
             pid: None,
             isolation: None,
+            windows_build: None,
         })
     }
 

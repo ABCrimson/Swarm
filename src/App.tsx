@@ -20,6 +20,7 @@ import { escapeForDisplay } from "#lib/display-escape";
 import { connectEventBus } from "#lib/event-bus";
 import { onIdle } from "#lib/idle";
 import { errorMessage } from "#lib/is-error";
+import { watchAbsence } from "#lib/recorder/absence";
 import { validateStoreData } from "#lib/store-integrity";
 import { listen } from "#lib/tauri";
 import { DaemonAuthError, REFUSED_CHANNEL } from "#lib/transport";
@@ -83,6 +84,9 @@ export function App(): React.ReactElement {
       dispose?.();
     };
   }, []);
+
+  // When the window was last hidden, for the recorder: kept whatever page is open.
+  useEffect(watchAbsence, []);
 
   useWorkerEvents();
   useAgentSessionEvents();

@@ -21,6 +21,7 @@ import {
   currentPageAtom,
   detailPanelOpenAtom,
   graphViewAtom,
+  narrowWindowAtom,
   selectedWorkerIdAtom,
 } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
@@ -43,6 +44,7 @@ beforeEach(() => {
   store.set(graphViewAtom, "graph");
   store.set(selectedWorkerIdAtom, null);
   store.set(detailPanelOpenAtom, false);
+  store.set(narrowWindowAtom, false);
   store.set(frecencyAtom, new Map());
   useWorkerStore.setState(useWorkerStore.getInitialState(), true);
   vi.mocked(spawnWorkerFromSpec).mockReset().mockResolvedValue("new-id");
@@ -109,6 +111,14 @@ describe("CommandPalette — snapshots", () => {
 });
 
 describe("CommandPalette", () => {
+  it("offers Toggle Sidebar only where the window has room for more than its icons", async () => {
+    render(<CommandPalette />);
+    act(() => store.set(commandPaletteOpenAtom, true));
+    expect(await screen.findByRole("option", { name: "Toggle Sidebar" })).toBeInTheDocument();
+    act(() => store.set(narrowWindowAtom, true));
+    expect(screen.queryByRole("option", { name: "Toggle Sidebar" })).not.toBeInTheDocument();
+  });
+
   it("handles a Ctrl+K pressed in the first commit's layout phase, before passive effects or paint", () => {
     // The probe is a later sibling, so its layout effect runs after the
     // palette's and before every passive effect of the commit: a

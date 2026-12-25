@@ -197,9 +197,9 @@ snapshots:
 			"dependencies": {
 				"@anthropic-ai/sdk": "1.25.0",
 				"@crimson_dev/use-resize-observer": "1.0.1",
-				"@fontsource-variable/dm-sans": "5.3.1",
-				"@fontsource-variable/jetbrains-mono": "5.3.1",
-				"@fontsource-variable/syne": "5.3.1",
+				"@fontsource-variable/dm-sans": "6.0.0",
+				"@fontsource-variable/jetbrains-mono": "6.0.0",
+				"@fontsource-variable/syne": "6.0.0",
 				"@tauri-apps/api": "3.0.0-alpha.4",
 				"@tauri-apps/plugin-dialog": "3.0.0-alpha.4",
 				"@tauri-apps/plugin-fs": "3.0.0-alpha.3",
@@ -557,16 +557,16 @@ snapshots:
 			"integrity": "sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==",
 		},
 
-		"@fontsource-variable/dm-sans@5.3.1": {
-			"integrity": "sha512-0BcrkzE8zG/6tShi1iXIZ2HXRflTtgtKICxRGOOls/+oxrOhDRbDGdmHvRIe4DY6XcDVP6fukIQJGBSmNEygeg==",
+		"@fontsource-variable/dm-sans@6.0.0": {
+			"integrity": "sha512-4sap7Cq1XKLu7z6Gf2C8+S6uuaUt8m9OJ2uC64agNtA6TVzDkqziPjj2I4A703RBj2Rj/7H7n45ToDKcV5EbFA==",
 		},
 
-		"@fontsource-variable/jetbrains-mono@5.3.1": {
-			"integrity": "sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg==",
+		"@fontsource-variable/jetbrains-mono@6.0.0": {
+			"integrity": "sha512-AT+eaG6UbSPcSRfaavnNI7qQMYWUW8lZEOM88VXM5LnTjCyIcLEkQvq8SK2/tvMpSUnBB3m40Ac6WoqhVR4eXg==",
 		},
 
-		"@fontsource-variable/syne@5.3.1": {
-			"integrity": "sha512-vsLN6OSEUqKJ9xHf5SRUeD7Q+3GQGjxoQUFwX2s9ARtQe6yiCayfhITJVFJ+KAINdxcwM1SbFyMhyFTIPuGjmQ==",
+		"@fontsource-variable/syne@6.0.0": {
+			"integrity": "sha512-W3dfskHWD+DWM8sNOgtzvLQTGbtO0ItKK4aVgUy6vXhQ5rfrSW5Ch1olXaJw35pbOjXjMOh3w1TmHBYtFDbLdQ==",
 		},
 
 		"@jridgewell/gen-mapping@0.3.13": {

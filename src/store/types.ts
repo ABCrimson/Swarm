@@ -30,6 +30,11 @@ export interface Worker {
   worktreePath?: string | undefined;
   /** Branch checked out in `worktreePath` (`swarm/<slug>-<id8>`). */
   branch?: string | undefined;
+  /**
+   * Build number of the Windows whose ConPTY runs the worker, which can be
+   * another machine than this client's. Absent on every other system.
+   */
+  windowsBuild?: number | undefined;
 }
 
 // ── Session schemas ─────────────────────────────────

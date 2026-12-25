@@ -47,8 +47,33 @@
   --color-fg-muted: oklch(0.7 0.04 220);
   --color-fg-dim: oklch(0.62 0.04 220);
 
+  /*
+   * ── The recorder's strip ─────────────────────────
+   * Its surface is the one lit thing on the page. The canvases read these by
+   * computed style (`#lib/recorder/paint`), the rest of the page through CSS.
+   * On strip and strip-lit the marks, a turn's strokes and the idle line clear
+   * 3:1 (WCAG 1.4.11) and the words 4.5:1. The soft tones only back them.
+   */
+  --color-strip: oklch(0.225 0.034 222);
+  --color-strip-lit: oklch(0.255 0.038 222);
+  --color-strip-line: oklch(0.17 0.03 222);
+  --color-strip-edge: oklch(0.42 0.05 220);
+  --color-strip-shade: oklch(0.05 0.02 220 / 0.72);
+  --color-strip-light: oklch(0.88 0.05 215 / 0.3);
+  --color-strip-plate: oklch(from var(--color-strip) l c h / 0.88);
+  --color-work: oklch(0.72 0.13 208);
+  --color-work-soft: oklch(0.38 0.065 212);
+  --color-wait-soft: oklch(0.38 0.085 70);
+  --color-fail-soft: oklch(0.36 0.1 10);
+  --color-still: oklch(0.6 0.03 220);
+  --color-still-soft: oklch(0.36 0.03 220);
+  --color-thread: oklch(0.96 0.03 95);
+  --color-veil: oklch(0.06 0.02 220 / 0.6);
+
   /* ── Typography ──────────────────────────────── */
   --font-sans: "DM Sans Variable", system-ui, sans-serif;
+  /* DM Sans's default optical size, as Google Fonts serves it. The files default to 9, the caption cut, whose wider text wraps the Workers header at 390px; without this line the browser picks a size per font size. Preflight sets it on the root and it inherits; the other faces have no `opsz` axis. */
+  --font-sans--font-variation-settings: "opsz" 14;
   /* The body face by role: the `font-body` utility, and `var(--font-body)` where a rule or an inline style needs it. */
   --font-body: var(--font-sans);
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
