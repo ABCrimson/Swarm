@@ -12,7 +12,14 @@ vi.mock(import("#lib/tauri"), () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
 }));
 
-import { connectEventBus, type DomainEvent, onEvent, resetEventBus, waitFor } from "#lib/event-bus";
+import {
+  connectEventBus,
+  type DomainEvent,
+  onAttached,
+  onEvent,
+  resetEventBus,
+  waitFor,
+} from "#lib/event-bus";
 import { getLastSeq } from "#lib/event-cursor";
 
 function push(e: unknown): void {
@@ -45,6 +52,51 @@ describe("event-bus", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  describe("onAttached", () => {
+    it("runs once the live stream is connected, never before, and at once for a late subscriber", async () => {
+      const early = vi.fn(() => expect(listeners.has("swarm://events")).toBe(true));
+      onAttached(early);
+      expect(early).not.toHaveBeenCalled();
+
+      const off = await connectEventBus();
+      expect(early).toHaveBeenCalledTimes(1);
+      const late = vi.fn();
+      onAttached(late);
+      expect(late).toHaveBeenCalledTimes(1);
+
+      off();
+      const detached = vi.fn();
+      onAttached(detached);
+      expect(detached).not.toHaveBeenCalled();
+    });
+
+    it("runs again after every daemon replay, with the replay already delivered", async () => {
+      await connectEventBus();
+      const seqs: number[] = [];
+      const off = onAttached(() => seqs.push(getLastSeq()));
+
+      marker({ phase: "start" });
+      push(ev(7));
+      expect(seqs).toStrictEqual([0]);
+      marker({ phase: "end", seq: 7 });
+      expect(seqs).toStrictEqual([0, 7]);
+
+      off();
+      marker({ phase: "start" });
+      marker({ phase: "end", seq: 7 });
+      expect(seqs).toStrictEqual([0, 7]);
+    });
+
+    it("outlives one of two overlapping connections, as a remount makes", async () => {
+      const first = await connectEventBus();
+      await connectEventBus();
+      first();
+      const handler = vi.fn();
+      onAttached(handler);
+      expect(handler).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("dispatch", () => {
