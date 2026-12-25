@@ -18,6 +18,11 @@ export interface Worker {
   startedAt: string;
   output?: string | undefined;
   /**
+   * How many code units of output have ever arrived, those the buffer dropped
+   * included: the stream position of `output`'s end. Absent before the first.
+   */
+  outputReceived?: number | undefined;
+  /**
    * Absolute path of this worker's git worktree, mirrored from the
    * `worktree_created` event (`#hooks/useWorkerEvents`). Absent for a
    * worker spawned without isolation.
