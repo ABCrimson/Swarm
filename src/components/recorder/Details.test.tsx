@@ -1,14 +1,17 @@
-// The chain of a moment whose recorded cause lies before what is loaded: it is
-// read from the log, and where the walk ends without a root the card says so.
+// What the card of a moment says, and its chain when the recorded cause lies
+// before what is loaded: that is read from the log, and where the walk ends
+// without a root the card says so.
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Details } from "#components/recorder/Details";
 import type { DomainEvent } from "#lib/event-bus";
+import { turnStart } from "#lib/recorder/as-of";
 import { Deck } from "#lib/recorder/deck";
 import type { LogSource } from "#lib/recorder/feed";
-import { foldLog } from "#lib/recorder/recording";
+import { foldLog, type Moment } from "#lib/recorder/recording";
 import { momentAt } from "#lib/recorder/thread";
+import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
 const DESK = "00000000-0000-4000-8000-00000000000a";
 const OTHER = "00000000-0000-4000-8000-00000000000b";
@@ -76,5 +79,150 @@ describe("a cause that is not loaded", () => {
     show(() => Promise.reject(new Error("database is locked")));
     expect(await screen.findByText("Could Not Be Read")).toBeInTheDocument();
     expect(chain()).toHaveLength(2);
+  });
+});
+
+describe("the card of a moment", () => {
+  const night = recordedNight();
+  const recording = foldLog(night.events);
+  const named = (name: NightMoment) => {
+    const moment = recording.moments.find(({ seq }) => seq === night.seqOf(name));
+    if (moment === undefined) throw new Error(`no moment ${name}`);
+    return moment;
+  };
+
+  /** Shows the card as a press on the strip would, with the playhead at `from` before it. */
+  function card(
+    moment: Moment,
+    { live = null, from }: { live?: ReadonlySet<string> | null; from?: number } = {},
+  ) {
+    const deck = new Deck({ recording, now: recording.to, live, left: null }, { from: null });
+    if (from !== undefined) deck.goTo(from);
+    deck.pick(moment);
+    const onOpenWorker = vi.fn();
+    const onDone = vi.fn();
+    const { unmount } = render(
+      <Details
+        deck={deck}
+        source={{ read: readFrom([]), subscribe: () => () => undefined, head: () => 0 }}
+        moment={moment}
+        ref={null}
+        inside={true}
+        onOpenWorker={onOpenWorker}
+        onDone={onDone}
+      />,
+    );
+    const field = (term: string) => screen.queryByText(term)?.nextElementSibling?.textContent;
+    return { deck, field, onOpenWorker, onDone, unmount };
+  }
+
+  it("says who refused, who allowed and who never answered", () => {
+    const answers = (["codexAsked", "nobodyAnswered", "stillWaiting"] as const).map((name) => {
+      const { field, unmount } = card(named(name), { live: new Set(Object.values(night.workers)) });
+      const said = [field("Asked"), field("Answer")];
+      unmount();
+      return said;
+    });
+    expect(answers).toEqual([
+      ["pnpm add iconv-lite@0.7.2", expect.stringMatching(/^Allowed\. The Answer Itself Is Not/)],
+      [
+        expect.any(String),
+        expect.stringMatching(/^Nobody Answered, So It Was Denied After 10 min$/),
+      ],
+      ["pnpm migrate --database harbor_dev", "Nobody Has Answered Yet"],
+    ]);
+  });
+
+  it("says what stopped a ship and what to do, and leads back to its commit", () => {
+    const { deck, field } = card(named("pushRejected"));
+    expect(field("Error")).toMatch(/Has Commits This Branch Doesn't/);
+    expect(field("To Fix")).toBe("Fetch And Rebase, Then Ship Again");
+    const chain = screen.getByRole("list", { name: "Why It Happened" });
+    fireEvent.click(within(chain).getByRole("button", { name: /^Commit/ }));
+    expect(deck.store.getState().picked?.kind).toBe("commit");
+  });
+
+  it("names the branch a ship went to", () => {
+    expect(card(named("shipped")).field("Branch")).toMatch(/\S/);
+  });
+
+  it("says that a killed worker's work is kept, and what a failed turn failed at", () => {
+    const killed = card(named("killed"));
+    expect(killed.field("Work")).toBe("Its Worktree Had Unsaved Changes And Was Kept");
+    killed.unmount();
+    expect(card(named("failed")).field("Error")).toMatch(/\S/);
+  });
+
+  it("shows what a message carried", () => {
+    expect(card(named("handoff")).field("Message")).toMatch(/\S/);
+  });
+
+  it("says that a chat's prompt is not in the log", () => {
+    expect(card(named("chatStarted")).field("Prompt")).toBe("Prompts Are Not In The Log");
+  });
+
+  it("holds a finished turn's length, cost, files, last words and calls", () => {
+    const turns = [...recording.turns.values()];
+    const turn = turns.find(
+      ({ outcome, dollars, said, calls, worker, start, end }) =>
+        outcome === "finished" &&
+        dollars !== null &&
+        said.length > 0 &&
+        calls.length > 1 &&
+        recording.files.some(
+          (file) => file.worker === worker && file.at >= start && end !== null && file.at <= end,
+        ),
+    );
+    const moment = recording.moments.find(({ seq }) => seq === turn?.endSeq);
+    if (turn === undefined || moment === undefined) throw new Error("the night has such a turn");
+    const { field } = card(moment);
+    expect(field("Turn")).toMatch(new RegExp(`, ${turn.calls.length} Tool Calls$`));
+    expect(field("Cost")).toMatch(/^\$\d/);
+    expect(field("Files")).toMatch(/\.\w+/);
+    expect(screen.getByRole("heading", { name: "Last Thing It Said" })).toBeInTheDocument();
+    const inside = screen.getByRole("region", { name: "Inside This Turn" });
+    expect(within(inside).getAllByRole("listitem")).toHaveLength(turn.calls.length);
+  });
+
+  it("tells only what was known of a turn that still ran at the playhead", () => {
+    const turn = [...recording.turns.values()].find(
+      ({ calls, end, start }) => end !== null && end - start > 120_000 && calls.length > 3,
+    );
+    const middle = turn?.calls[1]?.at;
+    const moment = turn && turnStart(turn);
+    if (moment === undefined || middle === undefined) throw new Error("no long turn");
+    const { field } = card(moment, { from: middle });
+    expect(screen.getByRole("heading", { level: 2, name: /Still Running At/ })).toBeInTheDocument();
+    expect(field("Turn")).toMatch(/, 2 Tool Calls$/);
+    expect(field("Cost")).toBeUndefined();
+  });
+
+  it("opens a worker that exists, and only that", () => {
+    const rateLimiter = night.workers["Rate Limiter"];
+    const gone = card(named("killed"), { live: new Set() });
+    expect(screen.queryByRole("button", { name: "Open Rate Limiter" })).not.toBeInTheDocument();
+    gone.unmount();
+    const { onOpenWorker } = card(named("killed"), { live: new Set([rateLimiter]) });
+    fireEvent.click(screen.getByRole("button", { name: "Open Rate Limiter" }));
+    expect(onOpenWorker).toHaveBeenCalledWith(rateLimiter);
+  });
+
+  it("closes with Escape and with its button, and gives the focus back", () => {
+    for (const close of [
+      () => fireEvent.keyDown(screen.getByRole("region", { name: /^Rate/ }), { key: "Escape" }),
+      () => fireEvent.click(screen.getByRole("button", { name: "Close The Details" })),
+    ]) {
+      const { deck, onDone, unmount } = card(named("killed"));
+      close();
+      expect(deck.store.getState().picked).toBeNull();
+      expect(onDone).toHaveBeenCalledOnce();
+      unmount();
+    }
+  });
+
+  it("zooms to its thread", () => {
+    const { deck } = card(named("pushRejected"), { from: nightTime("23:00:00") });
+    fireEvent.click(screen.getByRole("button", { name: "Zoom To Thread" }));
+    expect(deck.store.getState().said).toMatch(/In View, The Whole Thread$/);
   });
 });

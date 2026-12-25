@@ -13,6 +13,7 @@ import {
   spotsOn,
   stageOf,
   ticksFor,
+  turnReach,
   waitEnd,
 } from "#lib/recorder/layout";
 import { foldLog } from "#lib/recorder/recording";
@@ -105,7 +106,56 @@ describe("hitAt", () => {
   });
 });
 
+describe("a turn under the pointer", () => {
+  it("is found between its marks", () => {
+    const close = fitScale(tape, nightTime("22:30:00"), nightTime("22:50:00"), 900);
+    const found = stage.rows.flatMap((row) =>
+      row.lane.turns
+        .filter(({ start, end }) => end !== null && close.x(end) - close.x(start) > 40)
+        .map((turn) =>
+          hitAt(
+            { rows: stage.rows, spots: [], scale: close, present },
+            (close.x(turn.start) + close.x(turn.end ?? turn.start)) / 2,
+            row.cy,
+          ),
+        ),
+    );
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.every((hit) => hit?.on === "turn" || hit?.on === "wait")).toBe(true);
+    expect(found.some((hit) => hit?.on === "turn")).toBe(true);
+  });
+});
+
+describe("turnReach", () => {
+  const [some] = recording.turns.values();
+  if (some === undefined) throw new Error("the night has a turn");
+  const open = { ...some, end: null, outcome: "open" as const, requests: [7], last: 1_000_000 };
+  const nobody = new Set<number>();
+
+  it("ends where the log says, and else as far as the turn was heard", () => {
+    expect(turnReach({ ...open, end: 5 }, present)).toEqual({ end: 5, frayed: false });
+    expect(turnReach({ ...open, outcome: "unrecorded" }, present).end).toBe(open.last);
+  });
+
+  it("runs to the present while it is heard, stops at its request, and frays in silence", () => {
+    const soon = { now: open.last + 60_000, waiting: nobody };
+    expect(turnReach(open, soon)).toEqual({ end: soon.now, frayed: false });
+    expect(turnReach(open, { ...soon, waiting: new Set([7]) }).end).toBe(open.last);
+    const late = { now: open.last + 3_600_000, waiting: nobody };
+    expect(turnReach(open, late)).toEqual({ end: open.last, frayed: true });
+  });
+});
+
 describe("waitEnd", () => {
+  it("ends an unanswered request when its worker is presumed gone, never after the present", () => {
+    const lane = recording.lanes.get(night.workers["Search Index"]);
+    const request = lane?.requests.find(({ seq }) => seq === night.seqOf("stillWaiting"));
+    if (lane === undefined || request === undefined) throw new Error("the night ends waiting");
+    const far = { now: lane.last + 86_400_000, waiting: new Set<number>() };
+    expect(waitEnd(request, lane, far)).toBe(lane.last + 15 * 60_000);
+    expect(waitEnd(request, lane, { ...far, now: request.at + 1 })).toBe(request.at + 1);
+  });
+
   it("lets a request that waits reach the present", () => {
     const lane = recording.lanes.get(night.workers["Search Index"]);
     const request = lane?.requests.find(({ seq }) => seq === night.seqOf("stillWaiting"));
@@ -123,6 +173,12 @@ describe("tabs and the grip", () => {
     expect(tabs.length).toBe(folds.length);
     for (const a of tabs)
       for (const b of tabs) if (a !== b && a.row === b.row) expect(apart(a, b)).toBe(true);
+  });
+
+  it("moves a tab without room to the second row, and leaves out one that fits on neither", () => {
+    const long = placeTabs(scale, 0, 170, () => "A Label That Is Long");
+    expect(new Set(long.map(({ row }) => row)).size).toBe(long.length);
+    expect(placeTabs(scale, 0, 900, () => "x".repeat(130)).length).toBeLessThanOrEqual(2);
   });
 
   it("leaves out the tab the grip covers, never half of it", () => {

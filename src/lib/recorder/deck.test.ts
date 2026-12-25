@@ -224,3 +224,147 @@ describe("playing", () => {
     expect(state().playing).toBe(false);
   });
 });
+
+describe("the grip's words", () => {
+  const words = () => gripWords(state()).words;
+
+  it("say the present, a time, and the quiet it is in", () => {
+    expect(words()).toBe("Now");
+    deck.goTo(nightTime("23:10:00"));
+    expect(words()).toMatch(/^\d\d:10:00$/);
+    const [quiet] = recording.quiet;
+    if (quiet === undefined) throw new Error("the night has a quiet stretch");
+    deck.goTo((quiet.from + quiet.to) / 2);
+    expect(words()).toMatch(/^\d\d:\d\d, Quiet 1 h 50 min$/);
+    expect(gripWords(state()).inside).not.toBeNull();
+  });
+
+  it("carry the date in the live region when the strip is longer than a day", () => {
+    deck.load({ ...input, now: recording.to + 30 * 3_600_000 });
+    deck.home();
+    expect(state().said).toMatch(/^Dec 23, \d\d:\d\d:\d\d\. Nobody Waiting, 0 Working$/);
+  });
+});
+
+describe("moving", () => {
+  it("hops by the minute and never past an end", () => {
+    deck.goTo(nightTime("23:10:00"));
+    deck.hop(60_000);
+    expect(state().head.at).toBe(nightTime("23:11:00"));
+    deck.hop(-86_400_000);
+    expect(state().head.at).toBe(recording.from);
+    deck.step(-1);
+    deck.step(-1);
+    expect(state().said).toBe("No Earlier Mark");
+    deck.hop(86_400_000);
+    expect(state()).toMatchObject({ atNow: true, head: { at: recording.to, seq: null } });
+  });
+
+  it("goes to where the strip is pressed, and pulls the strip after a playhead that leaves it", () => {
+    deck.moveTo(200);
+    expect(xOf(state().head.at)).toBeCloseTo(200, 3);
+    deck.show(nightTime("22:10:00"), nightTime("22:20:00"));
+    deck.goTo(nightTime("06:00:00"));
+    const x = xOf(nightTime("06:00:00"));
+    expect(x).toBeGreaterThan(0);
+    expect(x).toBeLessThan(WIDTH);
+  });
+
+  it("shows what stands under the strip at a calmer pace, and all of it once the drag is over", () => {
+    deck.drag(100);
+    deck.drag(300);
+    expect(state().desk.at).not.toBe(state().head.at);
+    vi.advanceTimersByTime(60);
+    expect(state().desk.at).toBe(state().head.at);
+    deck.drag(500);
+    deck.drop();
+    expect(state().desk).toEqual(state().head);
+    expect(state().said).toMatch(/Working$/);
+  });
+});
+
+describe("the window by keys and wheel", () => {
+  it("stretches and squeezes in steps, and says how much is in view", () => {
+    deck.stretchStep(1);
+    expect(state().said).toMatch(/ In View, Stretched$/);
+    deck.stretchStep(1);
+    deck.stretchStep(-1);
+    expect(state().said).toMatch(/ In View, Squeezed$/);
+    deck.stretchStep(-1);
+    expect(state().said).toBe("All Of The Recording Is In View");
+    deck.zoomToThread();
+    expect(state().said).toBe("Select A Mark First");
+  });
+
+  it("pulls once a frame, however many turns of the wheel arrive in it", () => {
+    deck.stretch(8, 400);
+    const before = state().offset;
+    const drawn = vi.fn();
+    deck.store.subscribe(drawn);
+    deck.pull(10);
+    deck.pull(15);
+    expect(drawn).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(20);
+    expect(state().offset).toBeCloseTo(before + 25, 3);
+    expect(drawn).toHaveBeenCalledOnce();
+  });
+
+  it("puts a time at its left edge", () => {
+    deck.stretch(8, 400);
+    deck.pullTo(nightTime("23:00:00"));
+    expect(xOf(nightTime("23:00:00"))).toBeCloseTo(0, 3);
+  });
+
+  it("keeps its middle when its width changes, and ignores a hidden page's width of 0", () => {
+    deck.stretch(8, 400);
+    const middle = state().scale.at(state().offset + WIDTH / 2);
+    deck.resize(0);
+    expect(state().width).toBe(WIDTH);
+    deck.resize(600);
+    expect(xOf(middle)).toBeCloseTo(300, 3);
+  });
+});
+
+describe("all folds at once", () => {
+  it("open to true scale and close again, at once when motion is reduced", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    expect(Deck.folded(state())).toBe(true);
+    deck.toggleAllFolds();
+    expect(state().said).toBe("All Quiet Is Open At True Scale");
+    expect(Deck.folded(state())).toBe(false);
+    deck.toggleAllFolds();
+    expect(state().said).toBe("All Quiet Is Folded");
+    expect(Deck.longer(state())).toBe(false);
+  });
+
+  it("leaves a fold it does not know alone", () => {
+    const before = state();
+    deck.toggleFold(-1);
+    expect(state()).toBe(before);
+  });
+});
+
+describe("a log that grows under a selection", () => {
+  it("keeps the mark, and lights the thread of the newer recording", () => {
+    const upTo = night.events.filter(({ seq }) => seq <= night.seqOf("pushRejected"));
+    const early = foldLog(upTo);
+    deck = new Deck({ ...input, recording: early, now: early.to }, { from: null });
+    deck.resize(WIDTH);
+    const picked = early.moments.find(({ kind }) => kind === "commit");
+    if (picked === undefined) throw new Error("the night has a commit");
+    deck.pick(picked);
+    deck.load(input);
+    expect(state().picked).toMatchObject({ kind: "commit", seq: picked.seq });
+    expect(state().picked).not.toBe(picked);
+    expect(state().thread?.moment).toBe(state().picked);
+  });
+
+  it("steps within a count, and keeps counting", () => {
+    const list = recording.moments.filter(({ kind }) => kind === "asked");
+    deck.walk("asked", list);
+    deck.step(1);
+    expect(state().said).toMatch(new RegExp(`^2 Of ${list.length}\\. `));
+    deck.step(-1);
+    expect(state().picked).toBe(list[0]);
+  });
+});

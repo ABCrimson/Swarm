@@ -6,7 +6,20 @@ import { clock, day, elapsed } from "#lib/recorder/clock";
 import { needs } from "#lib/recorder/digest";
 import { keyOf, markOf } from "#lib/recorder/marks";
 import { foldLog } from "#lib/recorder/recording";
-import { needLine, since, spoken, stamp, stateLine, tell, workerName } from "#lib/recorder/words";
+import { momentAt } from "#lib/recorder/thread";
+import {
+  answerWords,
+  costOf,
+  needLine,
+  remedyWords,
+  runsOn,
+  since,
+  spoken,
+  stamp,
+  stateLine,
+  tell,
+  workerName,
+} from "#lib/recorder/words";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
 const night = recordedNight();
@@ -23,6 +36,9 @@ describe("elapsed", () => {
     [41_000, "41 s"],
     [19 * 60_000, "19 min"],
     [110 * 60_000, "1 h 50 min"],
+    [120 * 60_000, "2 h"],
+    [48 * 3_600_000, "2 d"],
+    [51 * 3_600_000, "2 d 3 h"],
   ])("%i ms is %s", (ms, words) => expect(elapsed(ms)).toBe(words));
 });
 
@@ -54,14 +70,117 @@ describe("tell", () => {
   });
 });
 
+describe("tell, for events the night does not have", () => {
+  const DESK = "00000000-0000-4000-8000-00000000000a";
+  const log = (...rows: (readonly [string, Record<string, unknown>])[]) =>
+    foldLog(
+      rows.map(([type, payload], i) => ({
+        seq: i + 1,
+        ts: nightTime("22:00:00") + i * 1000,
+        type,
+        payload: { workerId: DESK, ...payload },
+      })),
+    );
+  const lines = (...rows: Parameters<typeof log>) => {
+    const recorded = log(["worker_spawned", { name: "Desk" }], ...rows);
+    return recorded.moments.map((moment) => spoken(tell(recorded, moment))).slice(1);
+  };
+
+  it("names an event type this build does not know", () => {
+    expect(lines(["worker_teleported", {}])).toEqual(["Recorded worker_teleported"]);
+  });
+
+  it("says a kill without naming a person, because the log names none", () => {
+    expect(lines(["worker_killed", {}])).toEqual(["Killed"]);
+  });
+
+  it("keeps a failure that names no reason whole", () => {
+    expect(
+      lines(
+        ["ship_settled", { shipId: "a", status: "error" }],
+        ["agent_turn_settled", { turnId: "t", status: "error" }],
+      ),
+    ).toEqual(["Could Not Ship", "Turn Failed"]);
+  });
+
+  it("tells the steps of a thread that the strip does not mark", () => {
+    const { calls } = [...recording.turns.values()].find((turn) => turn.calls.length > 1) ?? {};
+    const [call] = calls ?? [];
+    const called = call && momentAt(recording, call.seq);
+    const result = call?.endSeq != null ? momentAt(recording, call.endSeq) : null;
+    if (!(called && result)) throw new Error("the night has a call with a result");
+    expect(tell(recording, result).words).toBe(`Done ${tell(recording, called).words}`);
+    const ship = [...recording.ships.values()][0];
+    const started = ship && momentAt(recording, ship.seq);
+    expect(started && tell(recording, started).words).toBe("Started To Ship");
+  });
+
+  it("shows a control character from the log as an escape", () => {
+    const said = lines(["worker_input", { text: "ls\u001b[2J" }]).join();
+    expect(said).not.toContain("\u001b");
+  });
+});
+
+describe("answerWords", () => {
+  const [request] = recording.requests.values();
+  if (request === undefined) throw new Error("the night has a request");
+  const ended = { ...request, end: request.at + 5000 };
+
+  it.each([
+    ["allowed", /^Allowed\. .* Its Result Arrived 5 s Later$/],
+    ["denied", /^You Denied It Within 5 s$/],
+    ["timedOut", /^Nobody Answered, So It Was Denied After 5 s$/],
+    ["abandoned", /^The Turn Ended Before/],
+    ["unclear", /After 5 s; The Log Does Not Say Who Decided$/],
+    ["waiting", /^No Answer Is Recorded, And It No Longer Waits$/],
+  ] as const)("says how a request ended: %s", (outcome, words) => {
+    expect(answerWords({ ...ended, outcome }, false)).toMatch(words);
+  });
+
+  it("says that a request still waits", () => {
+    expect(answerWords({ ...request, outcome: "waiting", end: null }, true)).toBe(
+      "Nobody Has Answered Yet",
+    );
+  });
+});
+
+describe("remedyWords", () => {
+  it("knows this build's remedies and spells out any other", () => {
+    expect(remedyWords("reAuthenticate")).toBe("Sign In To The Git Host Again, Then Ship Again");
+    expect(remedyWords("openPullRequest")).toBe("Open Pull Request");
+  });
+});
+
+describe("runsOn and costOf", () => {
+  const laneOf = (worker: keyof typeof night.workers) => {
+    const lane = asOf(recording, { at: recording.to }, null).lanes.find(
+      ({ lane: { id } }) => id === night.workers[worker],
+    );
+    if (lane === undefined) throw new Error(`no lane ${worker}`);
+    return lane;
+  };
+
+  it("name the program, and the unit its provider reports", () => {
+    expect(runsOn(laneOf("Invoice PDF").lane)).toBe("Claude Code");
+    expect(costOf(laneOf("Invoice PDF"))).toMatch(/^\$\d+\.\d\d$/);
+    expect(runsOn(laneOf("CSV Importer").lane)).toBe("Codex");
+    expect(costOf(laneOf("CSV Importer"))).toMatch(/ Tokens$/);
+    expect(runsOn(laneOf("Soak Test").lane)).toBe("Plain Terminal");
+    expect(costOf(laneOf("Soak Test"))).toBeNull();
+    expect(runsOn(laneOf("Night Desk").lane)).toBe("Chat");
+    expect(runsOn({ ...laneOf("Invoice PDF").lane, provider: null })).toBe("An Unnamed Agent");
+    expect(runsOn({ ...laneOf("Invoice PDF").lane, provider: "open_code" })).toBe("Open Code");
+  });
+});
+
 describe("stateLine", () => {
-  const says = (worker: keyof typeof night.workers, clockTime: string) => {
+  const says = (worker: keyof typeof night.workers, clockTime: string, short = false) => {
     const time = nightTime(clockTime);
     const lane = asOf(recording, { at: time }, null).lanes.find(
       ({ lane: { id } }) => id === night.workers[worker],
     );
     if (lane === undefined) throw new Error(`no lane ${worker}`);
-    return spoken(stateLine(recording, lane, time));
+    return spoken(stateLine(recording, lane, time, { short }));
   };
 
   it("is true as of the playhead and not of the present", () => {
@@ -69,10 +188,47 @@ describe("stateLine", () => {
     expect(says("CSV Importer", "01:30:00")).toMatch(/^Waiting On You 5\d min$/);
     expect(says("CSV Importer", "07:00:00")).toMatch(/^Silent Mid-Turn Since /);
     expect(says("Rate Limiter", "02:00:00")).toMatch(/^Killed At .* By Night Desk$/);
+    expect(says("Soak Test", "23:00:00")).toBe("Terminal Open");
+  });
+
+  it("is shorter where name and state share a line, and says the same", () => {
+    expect(says("Search Index", "01:30:00", true)).toBe("Not Yet");
+    expect(says("CSV Importer", "01:30:00", true)).toMatch(/^Waiting 5\d min$/);
+    expect(says("CSV Importer", "07:00:00", true)).toMatch(/^Silent Since /);
+    expect(says("Rate Limiter", "02:00:00", true)).toMatch(/^Killed \d\d:\d\d$/);
+    expect(says("API Pagination", "07:00:00", true)).toMatch(/^Heard /);
+  });
+
+  it("names the action of a worker at work, and only its time where that is short", () => {
+    const turn = [...recording.turns.values()].find(({ calls }) => calls.length > 2);
+    const call = turn?.calls[1];
+    if (turn === undefined || call === undefined) throw new Error("no turn with calls");
+    const lane = asOf(recording, { seq: call.seq }, null).lanes.find(
+      ({ lane: { id } }) => id === turn.worker,
+    );
+    if (lane === undefined) throw new Error("no lane");
+    expect(spoken(stateLine(recording, lane, call.at))).toMatch(
+      /^(Running|Reading|Editing|Searching For|Fetching|Using) \S/,
+    );
+    expect(spoken(stateLine(recording, lane, call.at, { short: true }))).toMatch(/^Working /);
   });
 });
 
 describe("needLine", () => {
+  it("has words for each kind of need", () => {
+    const moment = at("killed");
+    const said = (["silent", "exited", "killedWithWork", "turnFailed", "shipFailed"] as const).map(
+      (kind) => needLine(recording, { kind, moment }),
+    );
+    expect(said).toEqual([
+      "Rate Limiter Went Silent Mid-Turn",
+      "Rate Limiter Stopped By Itself",
+      "Rate Limiter Was Killed, Its Work Is Kept",
+      "Rate Limiter Stopped At A Failed Turn",
+      "Rate Limiter Could Not Ship",
+    ]);
+  });
+
   it("names the worker and what is wrong", () => {
     const { others } = needs(recording, { at: recording.to, live: null });
     expect(others.map((need) => needLine(recording, need))).toEqual(
