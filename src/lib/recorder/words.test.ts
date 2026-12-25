@@ -230,7 +230,7 @@ describe("needLine", () => {
   it("has words for each kind of need", () => {
     const moment = at("killed");
     const said = (["silent", "exited", "killedWithWork", "turnFailed", "shipFailed"] as const).map(
-      (kind) => needLine(recording, { kind, moment }),
+      (kind) => needLine(recording, { kind, moment, older: false }),
     );
     expect(said).toEqual([
       "Rate Limiter Went Silent Mid-Turn",
@@ -239,6 +239,13 @@ describe("needLine", () => {
       "Rate Limiter Stopped At A Failed Turn",
       "Rate Limiter Could Not Ship",
     ]);
+  });
+
+  it("gives an older one its day, which tells two of one name apart", () => {
+    const moment = at("pushRejected");
+    expect(needLine(recording, { kind: "shipFailed", moment, older: true })).toBe(
+      `Invoice PDF Could Not Push Its Branch, ${day(moment.at)}`,
+    );
   });
 
   it("names the worker and what is wrong", () => {

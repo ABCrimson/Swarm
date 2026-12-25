@@ -234,8 +234,13 @@ export function costOf({ lane, dollars: spent, tokens: used }: LaneAt): string |
   return lane.priced !== true && used > 0 ? tokens(used) : null;
 }
 
-/** A need besides a waiting request, worker first. */
-export function needLine(recording: Recording, { kind, moment }: Need): string {
+/** A need besides a waiting request, worker first; one from before the time the brief is about says its day. */
+export function needLine(recording: Recording, need: Need): string {
+  const words = needWords(recording, need);
+  return need.older ? `${words}, ${day(need.moment.at)}` : words;
+}
+
+function needWords(recording: Recording, { kind, moment }: Need): string {
   const name = workerName(recording, moment.worker);
   switch (kind) {
     case "shipFailed": {

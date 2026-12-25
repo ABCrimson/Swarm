@@ -71,7 +71,7 @@ export interface DeckState {
   readonly lit: Lit | null;
   /** The worker that Left and Right keep to. */
   readonly lane: string | null;
-  /** When the person was last away from here, for the flag on the ruler. */
+  /** When the person was last away from here: the flag on the ruler, and what counts as an older need. */
   readonly left: number | null;
   /** The last sentence for the live region. */
   readonly said: string;
@@ -96,8 +96,8 @@ interface Opening {
 const calm = (): boolean =>
   globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
-function presentOf(recording: Recording, live: LiveWorkers, now: number) {
-  const needed = needs(recording, { at: now, live });
+function presentOf({ recording, live, now, left }: DeckInput) {
+  const needed = needs(recording, { at: now, live, ...(left !== null && { since: left }) });
   const waiting = new Set(needed.waiting.map(({ request }) => request.seq));
   return { needs: needed, present: { now, waiting } };
 }
@@ -140,7 +140,8 @@ export class Deck {
   #pulled = 0;
   #pulling = 0;
 
-  constructor({ recording, now, live, left }: DeckInput, opening: Opening) {
+  constructor(input: DeckInput, opening: Opening) {
+    const { recording, now, live, left } = input;
     this.#opening = opening;
     const width = UNMEASURED;
     const scale = new Scale(tapeOf(recording, now, new Map()), 1);
@@ -148,7 +149,7 @@ export class Deck {
       recording,
       marks: marksByLane(recording),
       live,
-      ...presentOf(recording, live, now),
+      ...presentOf(input),
       scale,
       offset: -PAD_LEFT,
       width,
@@ -202,7 +203,8 @@ export class Deck {
   }
 
   /** Takes a newer recording or a later present, keeping what the reader was looking at. */
-  load({ recording, now, live, left }: DeckInput): void {
+  load(input: DeckInput): void {
+    const { recording, now, live, left } = input;
     const before = this.#state;
     const changed = recording !== before.recording;
     const { scale, offset, width, atNow } = before;
@@ -218,7 +220,7 @@ export class Deck {
       recording,
       live,
       left,
-      ...presentOf(recording, live, now),
+      ...presentOf(input),
       ...(changed && { marks: marksByLane(recording) }),
       scale: new Scale(tape, scale.ppm),
       picked,

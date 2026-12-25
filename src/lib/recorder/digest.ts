@@ -98,12 +98,14 @@ const RANK: Readonly<Record<NeedKind, number>> = {
 export interface Need {
   readonly kind: NeedKind;
   readonly moment: Moment;
+  /** Whether it is from before the time the needs were asked about. */
+  readonly older: boolean;
 }
 
 export interface Needs {
   /** Requests waiting now, the longest wait first. */
   readonly waiting: readonly { readonly request: PermissionRequest; readonly moment: Moment }[];
-  /** What else needs a look, worst first and then newest first. */
+  /** What else needs a look: the time asked about before what is older, then worst first, then newest first. */
   readonly others: readonly Need[];
 }
 
@@ -129,14 +131,27 @@ function needOf(recording: Recording, moment: Moment, lane: Lane): NeedKind | nu
   }
 }
 
+/** Quiet this long before it makes the newest activity a stretch of its own. */
+const REST_MS = 6 * 3_600_000;
+
+/** When the newest night's work began; the start of what is loaded when nothing sets it apart. */
+export function newestStretch({ quiet, from, to }: Recording): number {
+  return quiet.findLast((gap) => gap.to - gap.from >= REST_MS && gap.to < to)?.to ?? from;
+}
+
 /**
  * What needs a person at the end of the log, never at a playhead. `at` is the
  * present time; `live` the workers that exist, without which a request left
- * behind by a crash cannot be told from one that still waits.
+ * behind by a crash cannot be told from one that still waits. `since` is when
+ * the person left: ten nights of old failures must not hide last night's.
  */
 export function needs(
   recording: Recording,
-  { at = recording.now, live = null }: { at?: number; live?: LiveWorkers } = {},
+  {
+    at = recording.now,
+    live = null,
+    since = newestStretch(recording),
+  }: { at?: number; live?: LiveWorkers; since?: number } = {},
 ): Needs {
   const waiting = asOf(recording, { at }, live).lanes.flatMap((lane) =>
     lane.state === "waiting" && lane.explains !== null
@@ -146,11 +161,16 @@ export function needs(
   const others = recording.moments.flatMap((moment): Need[] => {
     const lane = moment.worker === null ? undefined : recording.lanes.get(moment.worker);
     const kind = lane === undefined ? null : needOf(recording, moment, lane);
-    return kind === null ? [] : [{ kind, moment }];
+    return kind === null ? [] : [{ kind, moment, older: moment.at < since }];
   });
   return {
     waiting: waiting.sort((a, b) => a.request.seq - b.request.seq),
-    others: others.sort((a, b) => RANK[a.kind] - RANK[b.kind] || b.moment.seq - a.moment.seq),
+    others: others.sort(
+      (a, b) =>
+        Number(a.older) - Number(b.older) ||
+        RANK[a.kind] - RANK[b.kind] ||
+        b.moment.seq - a.moment.seq,
+    ),
   };
 }
 
