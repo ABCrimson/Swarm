@@ -9,11 +9,12 @@ import { useSystemStore } from "#store/system";
  *
  * Each `system_metrics` envelope (validated by `#lib/event-bus`) is
  * recorded as one sample in the system store, its history point stamped
- * with the envelope's own `ts` — so samples replayed by the event bus's
- * gap backfill land at the time they were measured, not the time they
- * arrived. The backend payload has no token figure, so Tokens/s is
- * derived here from the AI store's token-usage records over
- * `TOKEN_RATE_WINDOW_MS`.
+ * with the envelope's own `ts`, because the event bus holds live events
+ * back while it backfills a gap ahead of them, so a sample can be
+ * delivered after the time it was measured. Samples lost in a gap are
+ * not recovered: `system_metrics` is never persisted. The backend payload
+ * has no token figure, so Tokens/s is derived here from the AI store's
+ * token-usage records over `TOKEN_RATE_WINDOW_MS`.
  */
 export function useMetrics(): void {
   useEffect(
