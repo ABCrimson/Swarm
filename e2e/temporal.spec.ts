@@ -1,8 +1,9 @@
 import { expect, SwarmApp, test } from "./fixtures.ts";
 
-// WKWebView (macOS) and WebKitGTK (Linux) ship no Temporal; `src/boot.ts`
-// installs temporal-polyfill there before the app loads. Chromium has a
-// native Temporal, so the first spec deletes it to stand in for WebKit.
+// Safari and WKWebView before 27.3, WebKitGTK before 2.54 and WebView2 before
+// 144 ship no Temporal; `src/boot.ts` installs temporal-polyfill there before
+// the app loads. The engines Playwright runs have a native Temporal, so the
+// first spec deletes it to stand in for such an engine.
 // A native method's source reads "[native code]"; the polyfill's does not,
 // which tells the two apart in the dev server and the production bundle alike.
 

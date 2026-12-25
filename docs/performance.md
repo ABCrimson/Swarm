@@ -39,7 +39,7 @@
 
 ### Boot
 
-`index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`. WebView2 144 or newer has `Temporal` and never fetches the polyfill chunk; an older WebView2 (the floor is 136), WKWebView and WebKitGTK load `temporal-polyfill` before the first app module evaluates.
+`index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`. WebView2 144, WKWebView with Safari 27.3 and WebKitGTK 2.54, or newer, have `Temporal` and never fetch the polyfill chunk; older ones (the floors are Chromium 136 and WebKit 18.4) load `temporal-polyfill` before the first app module evaluates.
 
 ### Long Lists
 
@@ -183,7 +183,7 @@ build: {
 
 A release desktop build writes no source maps, because `tauri-codegen` embeds every file in `dist/` and a release webview has no inspector to read them; `pnpm build --sourcemap` turns them back on.
 
-`esnext` is safe because WebView2 is Chromium and WKWebView/WebKitGTK are current WebKit; the one engine gap, Temporal, is polyfilled at boot (`src/boot.ts`). The code also calls iterator helpers, `Error.isError` and `RegExp.escape` unguarded, so the WebKit floor is Safari 18.4: `bundle.macOS.minimumSystemVersion` is `15.4`, the oldest macOS that guarantees it. The Chromium floor is 136 (`RegExp.escape`): `bundle.windows.minimumWebview2Version` makes both Windows installers update an older WebView2. The NSIS installer skips the update without an EdgeUpdate registry path, and when an update fails it asks Abort, Retry or Ignore; only Ignore installs over the old runtime, so the NSIS path has no hard floor. The MSI runs the update as a checked custom action, so a failed update fails the MSI install (`vite.config.ts` states the reasoning).
+`esnext` is safe because WebView2 is Chromium and WKWebView/WebKitGTK are current WebKit; the one engine gap, Temporal (missing in Safari/WKWebView before 27.3, WebKitGTK before 2.54 and WebView2 before 144), is polyfilled at boot (`src/boot.ts`). The code also calls iterator helpers, `Error.isError` and `RegExp.escape` unguarded, so the WebKit floor is Safari 18.4: `bundle.macOS.minimumSystemVersion` is `15.4`, the oldest macOS that guarantees it. The Chromium floor is 136 (`RegExp.escape`): `bundle.windows.minimumWebview2Version` makes both Windows installers update an older WebView2. The NSIS installer skips the update without an EdgeUpdate registry path, and when an update fails it asks Abort, Retry or Ignore; only Ignore installs over the old runtime, so the NSIS path has no hard floor. The MSI runs the update as a checked custom action, so a failed update fails the MSI install (`vite.config.ts` states the reasoning).
 
 Minification is Vite's default (Oxc). `pnpm build` writes `dist/` for the desktop bundle; `pnpm build:web` writes `dist-web/` for `swarmd --serve-ui`.
 

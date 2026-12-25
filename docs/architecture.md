@@ -658,12 +658,13 @@ macOS 15.4 is the minimum system version (`bundle.macOS.minimumSystemVersion`). 
 installer skips the update without an EdgeUpdate registry path and installs over the old runtime
 when the user ignores a failed update, so that floor is not guaranteed there, while the MSI runs the
 update as a checked custom action and fails its install when the update fails. `Temporal`, which
-WebKit and WebView2 before 144 lack, is polyfilled at boot.
+Safari and WKWebView before 27.3, WebKitGTK before 2.54 and WebView2 before 144 lack, is polyfilled at
+boot.
 
 ### Boot
 
 `index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`
-([ADR-0031](adr/0031-temporal-polyfill-boot-entry.md)): WebKit-based webviews have no `Temporal`, so
+([ADR-0031](adr/0031-temporal-polyfill-boot-entry.md)): where the webview has no `Temporal`,
 `temporal-polyfill` is installed (as its own chunk) before any module that uses it evaluates.
 `main.tsx` preloads `swarm-settings.json` in the desktop shell and suspends on it with `use()`, so the
 first render already shows persisted settings, then renders `App`. `App` connects the event bus and mounts
