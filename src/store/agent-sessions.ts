@@ -102,8 +102,11 @@ export interface AgentTranscript {
    */
   readonly pendingTurns: number;
   /**
-   * Permission requests the provider is blocked on (`pending` or `answering`).
-   * Kept as a count, so the shell's Needs Approval marks never scan the rows.
+   * Permission requests still open in the chat (`pending` or `answering`).
+   * No event reports one that ended without the user's answer (Claude Code's
+   * ask timed out, Codex withdrew it), so such a request counts until it is
+   * answered here, its turn settles or the session exits. Kept as a count, so
+   * the shell's Needs Approval marks never scan the rows.
    */
   readonly waitingApprovals: number;
   /**

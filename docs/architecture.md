@@ -823,7 +823,7 @@ whose endpoint is gone without deleting them.
 - **Needs Approval marks** (`useWaitingWorkers`): the graph node, the list row, the sidebar and the top bar
   show which workers wait for an answer in either chat. The top bar is in the startup chunk, so the webview
   chat's pending calls live in the import-free `src/lib/tool-approvals.ts`; reading them through `tools.ts`
-  would pull the Anthropic SDK into it.
+  would add the tool registry and its schemas to that chunk.
 
 ### WebGPU background
 

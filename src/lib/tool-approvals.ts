@@ -3,7 +3,8 @@
  * asks and answers; the prompt and the shell's Needs Approval marks read.
  *
  * It imports nothing, so the shell can watch the list from the startup chunk
- * without pulling in `#lib/tools` and the Anthropic client behind it.
+ * without pulling in `#lib/tools`: the tool registry, its schemas and what
+ * they import.
  *
  * @module tool-approvals
  */
