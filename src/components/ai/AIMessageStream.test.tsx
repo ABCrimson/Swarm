@@ -44,8 +44,49 @@ describe("parseContent", () => {
     });
   });
 
+  it.each([
+    [
+      "three backticks inside a prose line",
+      "Use ```npm i``` here\nThen more.",
+      [
+        ["text", "Use "],
+        ["inline_code", "npm i"],
+        ["text", " here\nThen more."],
+      ],
+    ],
+    [
+      "a shorter fence inside a longer one",
+      "````md\n# Doc\n```ts\nconst a = 1;\n```\n````\nEnd",
+      [
+        ["code_block", "# Doc\n```ts\nconst a = 1;\n```"],
+        ["text", "End"],
+      ],
+    ],
+    [
+      "a fence inside a code line",
+      '```js\nconst a = "```";\nb();\n```\nEnd',
+      [
+        ["code_block", 'const a = "```";\nb();'],
+        ["text", "End"],
+      ],
+    ],
+  ])("ends no block and opens none at %s", (_case, raw, expected) => {
+    expect(parseContent(raw).map(({ type, content }) => [type, content])).toEqual(expected);
+  });
+
+  it.each([
+    ["list item", "1. ```js\n   a\n   ```\nafter"],
+    ["quote", "> ```js\n> a\n> ```\nafter"],
+  ])("reads a fence that opens and closes inside a %s", (_case, raw) => {
+    const segments = parseContent(raw);
+    const blocks = segments.filter(({ type }) => type === "code_block");
+
+    expect(blocks.map(({ language }) => language)).toEqual(["js"]);
+    expect(segments.at(-1)).toMatchObject({ type: "text", content: "after" });
+  });
+
   it("gives every segment a distinct key offset", () => {
-    const starts = parseContent("`a` b `c` ```\nx\n``` d").map((s) => s.start);
+    const starts = parseContent("`a` b `c`\n```\nx\n```\nd").map((s) => s.start);
     expect(new Set(starts).size).toBe(starts.length);
   });
 });

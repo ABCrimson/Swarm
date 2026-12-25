@@ -173,14 +173,20 @@ interface ParsedSegment {
 /**
  * A fenced code block: any info string (` ```ts title=x `, ` ```c++ `),
  * LF or CRLF, and — while a reply is still streaming — an unclosed
- * trailing fence, which renders as code instead of raw backticks. The match
+ * trailing fence, which renders as code instead of raw backticks. A fence
+ * opens only at the start of a line, after any indent, quote or list markers,
+ * and closes only on a line holding a fence at least as long as the opener,
+ * so backticks inside prose or a code line, or a shorter fence inside a
+ * longer one, end nothing. The match
  * takes the line break that ends the closing fence: the prose before a block
  * ends in a line break that draws no line, so the prose after it starts
  * without one, and a block between two blank lines has one blank line's gap
  * on each side.
  */
-const CODE_FENCE = /```([^\n`]*)\r?\n([\s\S]*?)(?:```\r?\n?|$)/g;
-const INLINE_CODE = /`([^`\n]+)`/g;
+const CODE_FENCE =
+  /(?=`{3})(?<=^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,})([^\n`]*)\r?\n([\s\S]*?)(?:^[ \t>]*\1`*[ \t]*(?:\r?\n|(?![\s\S]))|(?![\s\S]))/gm;
+/** Inline code between two runs of the same number of backticks, so a longer run can hold a shorter one. */
+const INLINE_CODE = /(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)/g;
 
 function parseInlineCode(text: string, baseOffset: number): ParsedSegment[] {
   const segments: ParsedSegment[] = [];
@@ -195,7 +201,7 @@ function parseInlineCode(text: string, baseOffset: number): ParsedSegment[] {
     }
     segments.push({
       type: "inline_code",
-      content: match[1] ?? "",
+      content: match[2] ?? "",
       start: baseOffset + match.index,
     });
     last = match.index + match[0].length;
@@ -213,8 +219,8 @@ export function parseContent(raw: string): ParsedSegment[] {
     if (match.index > last) segments.push(...parseInlineCode(raw.slice(last, match.index), last));
     segments.push({
       type: "code_block",
-      content: (match[2] ?? "").replace(/\r?\n$/, ""),
-      language: match[1]?.trim().split(/\s+/)[0]?.toLowerCase() || undefined,
+      content: (match[3] ?? "").replace(/\r?\n$/, ""),
+      language: match[2]?.trim().split(/\s+/)[0]?.toLowerCase() || undefined,
       start: match.index,
     });
     last = match.index + match[0].length;
