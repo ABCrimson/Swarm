@@ -208,6 +208,25 @@ export const AgentTurnSettledPayloadSchema = z.object({
 });
 export type AgentTurnSettledPayload = z.infer<typeof AgentTurnSettledPayloadSchema>;
 
+/** Mirrors Rust's `ModelChangeScope`. */
+export const ModelChangeScopeSchema = z.enum(["session", "turn"]);
+
+/**
+ * `agent_model_changed`: the provider answers with another model than the
+ * session started on. Scope `session` (a Claude Code refusal fallback) holds
+ * for every later turn; `turn` (a Codex reroute) holds for `turnId` alone.
+ */
+export const AgentModelChangedPayloadSchema = z.object({
+  workerId: z.uuid(),
+  turnId: z.string().nullish(),
+  from: z.string(),
+  to: z.string(),
+  scope: ModelChangeScopeSchema,
+  /** The provider's own reason; free-form, not a closed set. */
+  reason: z.string(),
+});
+export type AgentModelChangedPayload = z.infer<typeof AgentModelChangedPayloadSchema>;
+
 /** `agent_session_exited`. */
 export const AgentSessionExitedPayloadSchema = z.object({
   workerId: z.uuid(),

@@ -14,6 +14,7 @@
 import * as z from "zod";
 import {
   AgentBlockPayloadSchema,
+  AgentModelChangedPayloadSchema,
   AgentPermissionRequestPayloadSchema,
   AgentSessionExitedPayloadSchema,
   AgentSessionStartedPayloadSchema,
@@ -137,6 +138,7 @@ export const EVENT_PAYLOAD_SCHEMAS = {
   agent_tool_result: AgentToolResultPayloadSchema.loose(),
   agent_permission_request: AgentPermissionRequestPayloadSchema.loose(),
   agent_turn_settled: AgentTurnSettledPayloadSchema.loose(),
+  agent_model_changed: AgentModelChangedPayloadSchema.loose(),
   agent_session_exited: AgentSessionExitedPayloadSchema.loose(),
 } as const satisfies Record<string, z.ZodType>;
 

@@ -32,6 +32,11 @@ import {
 import { errorMessage } from "#lib/is-error";
 import type { ProvenanceArgs } from "#lib/tauri";
 import { invoke, killWorker, workerInput } from "#lib/tauri";
+import {
+  getPendingToolApprovals,
+  publishToolApprovals,
+  type ToolApprovalRequest,
+} from "#lib/tool-approvals";
 import { zodToTool } from "#lib/tool-schema";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
 import { useCustomToolsStore } from "#store/custom-tools";
@@ -145,18 +150,6 @@ const MetricsSnapshotSchema = z.looseObject({
 /** The user's answer to an approval prompt. */
 export type ApprovalChoice = "once" | "session" | "deny";
 
-/** A tool call waiting for the user's decision. */
-export interface ToolApprovalRequest {
-  readonly id: string;
-  readonly tool: string;
-  /** The call's validated input, shown to the user as structured data. */
-  readonly input: unknown;
-  /** Whether "Allow for session" is offered; it never is for `write_file`. */
-  readonly sessionAllowed: boolean;
-  /** The worker whose AI turn made the call, when it is known. */
-  readonly workerId?: string;
-}
-
 /** How a tool asks for approval: the exact-call key and whether a session grant is offered. */
 interface ApprovalSpec<I> {
   /** Identifies the arguments of one call; equal keys are the same decision. */
@@ -171,33 +164,15 @@ const sessionGrants = new Set<string>();
 const argKeyers = new Map<string, (input: unknown) => string>();
 const grantKeys = new Map<string, string>();
 const resolvers = new Map<string, (choice: ApprovalChoice) => void>();
-const listeners = new Set<() => void>();
-let pending: readonly ToolApprovalRequest[] = [];
 
 /** One grant covers one tool, one worker and one argument set (NUL-separated). */
 function grantKey(tool: string, workerId: string | undefined, argKey: string): string {
   return `${tool}\0${workerId ?? ""}\0${argKey}`;
 }
 
-function publish(next: readonly ToolApprovalRequest[]): void {
-  pending = next;
-  for (const listener of listeners) listener();
-}
-
-/** `useSyncExternalStore` subscription to the pending approval list. */
-export function subscribeToolApprovals(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => void listeners.delete(listener);
-}
-
-/** The pending approvals, oldest first; the same array until it changes. */
-export function getPendingToolApprovals(): readonly ToolApprovalRequest[] {
-  return pending;
-}
-
 function release(requests: readonly ToolApprovalRequest[], choice: ApprovalChoice): void {
   if (requests.length === 0) return;
-  publish(pending.filter((request) => !requests.includes(request)));
+  publishToolApprovals(getPendingToolApprovals().filter((request) => !requests.includes(request)));
   for (const request of requests) {
     resolvers.get(request.id)?.(choice);
     resolvers.delete(request.id);
@@ -213,7 +188,7 @@ function release(requests: readonly ToolApprovalRequest[], choice: ApprovalChoic
  * session grant (`write_file`) it counts as "once".
  */
 export function resolveToolApproval(id: string, choice: ApprovalChoice): void {
-  const request = pending.find((candidate) => candidate.id === id);
+  const request = getPendingToolApprovals().find((candidate) => candidate.id === id);
   if (!request) return;
   const key = grantKeys.get(id);
   if (choice === "session" && request.sessionAllowed && key !== undefined) sessionGrants.add(key);
@@ -227,7 +202,7 @@ export function resolveToolApproval(id: string, choice: ApprovalChoice): void {
  */
 export function denyPendingToolApprovals(workerId?: string): void {
   release(
-    pending.filter(
+    getPendingToolApprovals().filter(
       (request) =>
         workerId === undefined || request.workerId === undefined || request.workerId === workerId,
     ),
@@ -272,7 +247,7 @@ async function requestApproval(
   const { promise, resolve } = Promise.withResolvers<ApprovalChoice>();
   resolvers.set(request.id, resolve);
   grantKeys.set(request.id, key);
-  publish([...pending, request]);
+  publishToolApprovals([...getPendingToolApprovals(), request]);
   return (await promise) !== "deny";
 }
 

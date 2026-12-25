@@ -80,11 +80,10 @@ export function SessionCard({
 
   // `useWorkerEvents`'s `worker_killed` handler prunes `session.workerIds`
   // through `session_remove_worker`, but that round-trip is async and
-  // best-effort — and sessions restored at startup still list the
-  // previous run's workers. Intersecting with the live worker store keeps
-  // the count true regardless. Selecting the derived number (not the
-  // whole `workers` Map, which gets a new reference on every PTY output
-  // chunk) lets Zustand's `Object.is` check skip re-renders.
+  // best-effort. Intersecting with the live worker store keeps the count
+  // true regardless. Selecting the derived number (not the whole `workers`
+  // Map, which gets a new reference on every PTY output chunk) lets
+  // Zustand's `Object.is` check skip re-renders.
   const liveWorkerCount = useWorkerStore((s) =>
     session.workerIds.reduce((count, id) => (s.workers.has(id) ? count + 1 : count), 0),
   );

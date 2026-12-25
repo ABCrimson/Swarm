@@ -1,5 +1,5 @@
 // ResizeObserver (Git Output's tab stop) and scrollIntoView (the notice).
-import "#test/dom-polyfills";
+import "#test/top-layer-shim";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

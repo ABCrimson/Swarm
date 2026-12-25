@@ -25,7 +25,8 @@ import {
 import { isError } from "#lib/is-error";
 import { CLAUDE_MODELS, type ModelInfo, type ModelKey } from "#lib/models";
 import { agentTurnStarted } from "#lib/tauri";
-import { executeTool, getAllAnthropicTools, getPendingToolApprovals } from "#lib/tools";
+import { getPendingToolApprovals } from "#lib/tool-approvals";
+import { executeTool, getAllAnthropicTools } from "#lib/tools";
 import { useAiStore } from "#store/ai";
 import { useMessageHistoryStore } from "#store/message-history";
 import { selectedModelAtom } from "#store/ui";

@@ -15,6 +15,10 @@
 //! `sessions.json.corrupt-<unix ms>`, since the next save rewrites the
 //! array without it. A file that exists but cannot be read is
 //! left untouched — loading fails and saving refuses — until it can be.
+//! [`load`] reports the first two in its [`LoadReport`] and the last as its
+//! error; [`crate::runtime::Runtime::start`] turns each into a startup
+//! notice, so the user learns that sessions are missing and which file
+//! still holds them.
 //!
 //! # Concurrency and durability
 //!
@@ -51,43 +55,64 @@ fn io_at(path: &Path, e: io::Error) -> AppError {
     AppError::Io(io::Error::new(e.kind(), format!("{}: {e}", path.display())))
 }
 
-/// The file's top-level object, with a malformed file moved aside (and
-/// read as empty). `None` when there is no file yet.
-fn read_root(path: &Path) -> Result<Option<Map<String, Value>>, AppError> {
-    let malformed = || -> Result<Option<Map<String, Value>>, AppError> {
+/// The file's top-level JSON object.
+type Root = Map<String, Value>;
+
+/// What [`load`] could not restore; the default when it restored everything.
+#[derive(Debug, Default)]
+pub struct LoadReport {
+    /// Where the file as it was is kept: the malformed file itself, moved
+    /// aside, or a copy of one with skipped entries. `None` with `skipped`
+    /// above zero means that copy could not be made.
+    pub kept_as: Option<PathBuf>,
+    /// Entries left out because they did not parse.
+    pub skipped: usize,
+}
+
+/// The file's top-level object, and where a malformed file was moved (it
+/// then reads as empty). The object is `None` when there is no file yet.
+fn read_root(path: &Path) -> Result<(Option<Root>, Option<PathBuf>), AppError> {
+    let malformed = || {
         let aside = state_file::quarantine(path).map_err(|e| io_at(path, e))?;
         tracing::warn!(
             moved_to = %aside.display(),
             "sessions.json was malformed; moved it aside and started with no sessions"
         );
-        Ok(Some(Map::new()))
+        Ok((Some(Root::new()), Some(aside)))
     };
     match state_file::read_object(path).map_err(|e| io_at(path, e))? {
-        StoredObject::Missing => Ok(None),
+        StoredObject::Missing => Ok((None, None)),
         StoredObject::Malformed => malformed(),
         StoredObject::Object(root) => match root.get(SESSIONS_KEY) {
-            None | Some(Value::Array(_)) => Ok(Some(root)),
+            None | Some(Value::Array(_)) => Ok((Some(root), None)),
             Some(_) => malformed(),
         },
     }
 }
 
 /// Loads the persisted sessions into `manager`. A no-op when the file
-/// does not exist yet (a fresh data directory).
+/// does not exist yet (a fresh data directory). The report says what was
+/// left out and where the file that still holds it is kept. Every session
+/// is restored with no workers: none outlives the process that spawned it,
+/// so a saved membership names only dead workers.
 ///
 /// # Errors
 ///
 /// [`AppError::Io`] when the file exists but cannot be read, or a
 /// malformed file cannot be moved aside.
-pub fn load(paths: &Paths, manager: &SessionManager) -> Result<(), AppError> {
+pub fn load(paths: &Paths, manager: &SessionManager) -> Result<LoadReport, AppError> {
     let _guard = SESSIONS_LOCK.lock();
     let path = sessions_path(paths);
-    let Some(mut root) = read_root(&path)? else {
+    let (root, mut kept_as) = read_root(&path)?;
+    let Some(mut root) = root else {
         tracing::debug!("no sessions.json yet; starting with no sessions");
-        return Ok(());
+        return Ok(LoadReport::default());
     };
     let Some(Value::Array(entries)) = root.remove(SESSIONS_KEY) else {
-        return Ok(());
+        return Ok(LoadReport {
+            kept_as,
+            skipped: 0,
+        });
     };
     let mut skipped = 0_usize;
     let sessions = entries
@@ -99,16 +124,25 @@ pub fn load(paths: &Paths, manager: &SessionManager) -> Result<(), AppError> {
                     tracing::warn!(error = %e, "skipping a sessions.json entry that does not parse");
                 })
                 .ok()
+                // No worker outlives the process that spawned it, so a saved
+                // membership names only dead workers.
+                .map(|mut session| {
+                    session.worker_ids.clear();
+                    session
+                })
         })
         .collect();
     if skipped > 0 {
         let aside = path.with_added_extension(format!("corrupt-{}", crate::clock::unix_millis()));
         match std::fs::copy(&path, &aside) {
-            Ok(_) => tracing::warn!(
-                skipped,
-                copied_to = %aside.display(),
-                "kept a copy of sessions.json before skipping its unparseable entries"
-            ),
+            Ok(_) => {
+                tracing::warn!(
+                    skipped,
+                    copied_to = %aside.display(),
+                    "kept a copy of sessions.json before skipping its unparseable entries"
+                );
+                kept_as = Some(aside);
+            }
             Err(e) => tracing::error!(
                 error = %e,
                 skipped,
@@ -117,7 +151,7 @@ pub fn load(paths: &Paths, manager: &SessionManager) -> Result<(), AppError> {
         }
     }
     manager.restore_sessions(sessions);
-    Ok(())
+    Ok(LoadReport { kept_as, skipped })
 }
 
 /// Writes `manager`'s current sessions to disk, snapshotting them under
@@ -130,7 +164,7 @@ pub fn load(paths: &Paths, manager: &SessionManager) -> Result<(), AppError> {
 pub fn save(paths: &Paths, manager: &SessionManager) -> Result<(), AppError> {
     let _guard = SESSIONS_LOCK.lock();
     let path = sessions_path(paths);
-    let mut root = read_root(&path)?.unwrap_or_default();
+    let mut root = read_root(&path)?.0.unwrap_or_default();
     let sessions = manager.list_sessions();
     root.insert(SESSIONS_KEY.to_owned(), serde_json::to_value(&sessions)?);
     state_file::write_atomic(&path, &serde_json::to_vec_pretty(&root)?)
@@ -172,7 +206,8 @@ mod tests {
     fn test_load_without_a_file_is_a_no_op() {
         let (dir, _cleanup) = temp_dir("sessions");
         let manager = SessionManager::new();
-        load(&paths(&dir), &manager).unwrap();
+        let report = load(&paths(&dir), &manager).unwrap();
+        assert_eq!((report.kept_as, report.skipped), (None, 0));
         assert!(manager.list_sessions().is_empty());
     }
 
@@ -186,7 +221,8 @@ mod tests {
         assert!(!sessions_path(&paths).with_added_extension("tmp").exists());
 
         let restored = SessionManager::new();
-        load(&paths, &restored).unwrap();
+        let report = load(&paths, &restored).unwrap();
+        assert_eq!((report.kept_as, report.skipped), (None, 0));
         let loaded = restored.get_session(&s.id).unwrap();
         assert_eq!(loaded.name, "Research");
         assert_eq!(loaded.config, json!({"a": 1}));
@@ -215,6 +251,29 @@ mod tests {
         assert_eq!(manager.get_session(&id).unwrap().name, "Legacy Session");
     }
 
+    /// A saved membership names workers of the process that wrote it, so a
+    /// restored session starts empty, and the next save drops the old ids.
+    #[test]
+    fn test_load_drops_the_previous_runs_workers() {
+        let (dir, _cleanup) = temp_dir("sessions");
+        let paths = paths(&dir);
+        let manager = SessionManager::new();
+        let id = manager.create_session("Research".to_owned(), json!({})).id;
+        manager.add_worker_to_session(&id, Uuid::new_v4()).unwrap();
+        save(&paths, &manager).unwrap();
+
+        let restored = SessionManager::new();
+        load(&paths, &restored).unwrap();
+        assert_eq!(
+            restored.get_session(&id).unwrap().worker_ids,
+            [] as [Uuid; 0]
+        );
+        save(&paths, &restored).unwrap();
+        let root: Value =
+            serde_json::from_str(&fs::read_to_string(sessions_path(&paths)).unwrap()).unwrap();
+        assert_eq!(root["sessions"][0]["workerIds"], json!([]));
+    }
+
     /// A malformed file is moved aside intact when it is loaded (the
     /// manager starts with no sessions), so the next save never
     /// overwrites it and no session is lost.
@@ -226,13 +285,15 @@ mod tests {
         fs::write(sessions_path(&paths), damaged).unwrap();
 
         let manager = SessionManager::new();
-        load(&paths, &manager).unwrap();
+        let report = load(&paths, &manager).unwrap();
         assert!(manager.list_sessions().is_empty());
         manager.create_session("After".to_string(), json!({}));
         save(&paths, &manager).unwrap();
 
         let quarantined = corrupt_files(&dir);
         assert_eq!(quarantined.len(), 1);
+        assert_eq!(report.kept_as.as_ref(), Some(&quarantined[0]));
+        assert_eq!(report.skipped, 0);
         assert_eq!(fs::read_to_string(&quarantined[0]).unwrap(), damaged);
     }
 
@@ -242,8 +303,9 @@ mod tests {
         let (dir, _cleanup) = temp_dir("sessions");
         let paths = paths(&dir);
         fs::write(sessions_path(&paths), r#"{"sessions": {"oops": true}}"#).unwrap();
-        load(&paths, &SessionManager::new()).unwrap();
-        assert_eq!(corrupt_files(&dir).len(), 1);
+        let report = load(&paths, &SessionManager::new()).unwrap();
+        assert_eq!(corrupt_files(&dir), Vec::from_iter(report.kept_as));
+        assert_eq!(report.skipped, 0);
     }
 
     /// One bad entry costs only itself, never its siblings.
@@ -261,7 +323,9 @@ mod tests {
         fs::write(sessions_path(&paths), file.to_string()).unwrap();
 
         let manager = SessionManager::new();
-        load(&paths, &manager).unwrap();
+        let report = load(&paths, &manager).unwrap();
+        assert_eq!(report.skipped, 1);
+        assert_eq!(corrupt_files(&dir), Vec::from_iter(report.kept_as));
         assert_eq!(manager.list_sessions().len(), 1);
         assert_eq!(manager.get_session(&good).unwrap().name, "Good");
     }

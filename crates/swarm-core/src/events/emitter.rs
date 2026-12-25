@@ -131,6 +131,8 @@ pub enum SwarmEvent {
     /// [`crate::agent::adapter::AgentSession::shutdown`] for the
     /// synthesized-on-kill guarantee.
     AgentTurnSettled(AgentTurnSettledPayload),
+    /// The provider moved a session, or one turn of it, to another model.
+    AgentModelChanged(AgentModelChangedPayload),
     /// A provider-adapter session's underlying process exited.
     AgentSessionExited(AgentSessionExitedPayload),
 }
@@ -196,6 +198,7 @@ swarm_event_tags! {
     AgentToolResult => "agent_tool_result",
     AgentPermissionRequest => "agent_permission_request",
     AgentTurnSettled => "agent_turn_settled",
+    AgentModelChanged => "agent_model_changed",
     AgentSessionExited => "agent_session_exited",
 }
 
@@ -806,6 +809,39 @@ pub struct AgentTurnSettledPayload {
     /// the provider reports one (some providers can take several
     /// internal steps per SWARM-visible turn).
     pub num_turns: Option<u32>,
+}
+
+/// How long a provider's model change lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelChangeScope {
+    /// Every later turn runs on the new model too.
+    Session,
+    /// Only the named turn does; the session's own model is unchanged.
+    Turn,
+}
+
+/// Payload for the `agent_model_changed` event.
+///
+/// Persisted. Emitted when the provider itself answers with another model
+/// than the one [`AgentSessionStartedPayload::model`] names, so a replay
+/// shows the model that really answers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentModelChangedPayload {
+    /// UUID of the worker whose session changed model.
+    pub worker_id: Uuid,
+    /// The turn it happened in; `None` when no SWARM turn was running.
+    /// Always set for [`ModelChangeScope::Turn`].
+    pub turn_id: Option<TurnId>,
+    /// The model the provider moved away from.
+    pub from: String,
+    /// The model that answers now.
+    pub to: String,
+    /// How long the change lasts.
+    pub scope: ModelChangeScope,
+    /// The provider's own reason, verbatim: free-form, not a closed set.
+    pub reason: String,
 }
 
 /// Payload for the `agent_session_exited` event.
@@ -2049,6 +2085,14 @@ mod tests {
                 usage: None,
                 duration_ms: 1,
                 num_turns: None,
+            }),
+            SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
+                worker_id: id,
+                turn_id: None,
+                from: "a".to_string(),
+                to: "b".to_string(),
+                scope: ModelChangeScope::Session,
+                reason: "refusal".to_string(),
             }),
             SwarmEvent::AgentSessionExited(AgentSessionExitedPayload {
                 worker_id: id,

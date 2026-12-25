@@ -14,7 +14,7 @@ import { useMetrics } from "#hooks/useMetrics";
 import { useProvenanceEvents } from "#hooks/useProvenanceEvents";
 import { useSessionEvents } from "#hooks/useSessionEvents";
 import { useSettingsBridge } from "#hooks/useSettingsBridge";
-import { useSystemLogEvents } from "#hooks/useSystemLogEvents";
+import { pullStartupNotices, useSystemLogEvents } from "#hooks/useSystemLogEvents";
 import { useWorkerEvents } from "#hooks/useWorkerEvents";
 import { escapeForDisplay } from "#lib/display-escape";
 import { connectEventBus } from "#lib/event-bus";
@@ -67,8 +67,12 @@ export function App(): React.ReactElement {
     });
     void connectEventBus()
       .then((off) => {
-        if (cancelled) off();
-        else dispose = off;
+        if (cancelled) {
+          off();
+          return;
+        }
+        dispose = off;
+        void pullStartupNotices();
       })
       .catch((err: unknown) => {
         if (!cancelled) reportFailure(err);

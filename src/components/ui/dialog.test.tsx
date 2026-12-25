@@ -1,4 +1,4 @@
-import "#test/dom-polyfills";
+import "#test/top-layer-shim";
 import { describe, expect, it } from "vitest";
 import { isOutside, showModalOnMount } from "#components/ui/dialog";
 

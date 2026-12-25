@@ -52,6 +52,7 @@ pub(super) enum Inbound {
 pub(super) enum System {
     Init(InitLine),
     PermissionDenied(PermissionDeniedLine),
+    ModelRefusalFallback(ModelRefusalFallbackLine),
     /// `status`, `thinking_tokens`, `hook_*`, `task_*`, `api_retry`,
     /// `background_tasks_changed`, and the rest: informational only.
     #[serde(other)]
@@ -89,6 +90,21 @@ pub(super) struct PermissionDeniedLine {
     pub tool_use_id: String,
     pub message: Option<String>,
     pub decision_reason_type: Option<String>,
+}
+
+/// `system/model_refusal_fallback`: the model refused and the request was
+/// retried on a fallback model (`SDKModelRefusalFallbackMessage` of
+/// `@anthropic-ai/claude-agent-sdk` 0.3.358).
+#[derive(Debug, Deserialize)]
+pub(super) struct ModelRefusalFallbackLine {
+    pub original_model: String,
+    pub fallback_model: String,
+    /// `"session"`: the session's model is swapped for good. `"local"`: one
+    /// subagent or side question fell back. Older CLIs omit it and mean
+    /// `"session"`.
+    pub scope: Option<String>,
+    /// Open set (`cyber`, `bio`, ...); often `null`.
+    pub api_refusal_category: Option<String>,
 }
 
 /// `type: "stream_event"`: one raw Messages API streaming event.

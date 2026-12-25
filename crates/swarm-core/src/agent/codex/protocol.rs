@@ -70,6 +70,8 @@ pub mod method {
     pub const COMMAND_EXECUTION_OUTPUT_DELTA: &str = "item/commandExecution/outputDelta";
     /// Token usage for a thread's turn.
     pub const THREAD_TOKEN_USAGE_UPDATED: &str = "thread/tokenUsage/updated";
+    /// The server answers one turn with another model than the thread's.
+    pub const MODEL_REROUTED: &str = "model/rerouted";
     /// The server withdrew one of its own pending requests (for example
     /// an approval whose turn was interrupted).
     pub const SERVER_REQUEST_RESOLVED: &str = "serverRequest/resolved";
@@ -105,6 +107,7 @@ pub mod method {
         REASONING_TEXT_DELTA,
         COMMAND_EXECUTION_OUTPUT_DELTA,
         THREAD_TOKEN_USAGE_UPDATED,
+        MODEL_REROUTED,
         SERVER_REQUEST_RESOLVED,
     ];
     #[cfg(test)]
@@ -546,6 +549,22 @@ pub struct ErrorNotification {
     pub error: TurnError,
     /// `true` while the server is still retrying on its own.
     pub will_retry: bool,
+    /// The affected thread.
+    pub thread_id: String,
+    /// The affected turn.
+    pub turn_id: String,
+}
+
+/// `model/rerouted` parameters.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelReroutedNotification {
+    /// The thread's own model.
+    pub from_model: String,
+    /// The model that answers the turn.
+    pub to_model: String,
+    /// Why, as the server names it (`highRiskCyberActivity`).
+    pub reason: String,
     /// The affected thread.
     pub thread_id: String,
     /// The affected turn.

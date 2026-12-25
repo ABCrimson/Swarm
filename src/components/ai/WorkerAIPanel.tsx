@@ -8,7 +8,7 @@ import { WorkerTerminal } from "#components/worker/WorkerTerminal";
 import { PROVIDER_LABELS } from "#lib/agent-events";
 import { injectInstruction } from "#lib/ai-chat";
 import { hasCapability } from "#lib/tauri";
-import { useAgentSessionStore } from "#store/agent-sessions";
+import { useAgentSessionStore, useSessionModel } from "#store/agent-sessions";
 import { AgentChat } from "./AgentChat.tsx";
 import { AIChat } from "./AIChat.tsx";
 import { AIQueue } from "./AIQueue.tsx";
@@ -174,6 +174,7 @@ export function WorkerAIPanel({
   const [showInject, setShowInject] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const agentSession = useAgentSessionStore((s) => s.sessions.get(workerId));
+  const sessionModel = useSessionModel(workerId);
   const webviewChat = !agentSession && hasCapability("localAiChat");
 
   const handleInject = (instruction: string) => {
@@ -185,7 +186,7 @@ export function WorkerAIPanel({
     <div className={PANEL_CONTAINER}>
       <div className={TOOLBAR}>
         {agentSession ? (
-          <ProviderBadge provider={agentSession.provider} model={agentSession.model} />
+          <ProviderBadge provider={agentSession.provider} model={sessionModel} />
         ) : (
           webviewChat && <ModelSelector workerId={workerId} />
         )}

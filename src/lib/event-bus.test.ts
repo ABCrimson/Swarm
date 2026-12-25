@@ -12,14 +12,8 @@ vi.mock(import("#lib/tauri"), () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
 }));
 
-import {
-  connectEventBus,
-  type DomainEvent,
-  getLastSeq,
-  onEvent,
-  resetEventBus,
-  waitFor,
-} from "#lib/event-bus";
+import { connectEventBus, type DomainEvent, onEvent, resetEventBus, waitFor } from "#lib/event-bus";
+import { getLastSeq } from "#lib/event-cursor";
 
 function push(e: unknown): void {
   listeners.get("swarm://events")?.(e);

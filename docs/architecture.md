@@ -137,7 +137,7 @@ Every handler's logic exists once, in `swarm_core::commands::*`, keyed by name i
 declared `RemotePolicy` ([ADR-0021](adr/0021-command-registry-remote-policy.md)). The desktop shell
 calls `Registry::dispatch`; `swarmd` calls `Registry::dispatch_remote`, which enforces the policy.
 Arguments are one JSON object (omitted or `null` becomes `{}`; anything else is refused). There are
-**36** registry commands, plus **8** native ones that exist only in the desktop shell
+**37** registry commands, plus **8** native ones that exist only in the desktop shell
 (`check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands
 over the webview's store files; `NATIVE_ONLY`).
 
@@ -149,7 +149,7 @@ over the webview's store files; `NATIVE_ONLY`).
 | Provider agents | `agent_turn_started`, `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond`, `set_agent_concurrency` | Allowed |
 | Config | `read_config`, `write_config` | SecretFiltered |
 | Files | `read_file`, `write_file` | Denied |
-| Metrics, log, bus | `get_metrics`, `events_since`, `bus_send`, `bus_list_channels` | Allowed |
+| Metrics, log, bus | `get_metrics`, `events_since`, `startup_notices`, `bus_send`, `bus_list_channels` | Allowed |
 
 `Allowed` includes `spawn_worker` and `worker_input`: an authenticated remote client runs commands as
 the daemon's user. That is the product, not a gap. A contract test pins the `Denied` and
@@ -235,7 +235,7 @@ any thread/task ──EventSink::emit / emit_with / emit_awaiting_seq──▶ o
 
 ### Event catalogue
 
-27 event types, one `snake_case` tag each (`SwarmEvent` in `events/emitter.rs`; `swarm_event_tags!`
+28 event types, one `snake_case` tag each (`SwarmEvent` in `events/emitter.rs`; `swarm_event_tags!`
 keeps the tag list exhaustive). Payload fields are `camelCase`; each type's payload and whether it
 persists are in [api.md](api.md#type-tags), and the rule itself is Persistence by exclusion under
 [Ordered Event Core](#ordered-event-core).
@@ -329,7 +329,7 @@ kill_worker(id)
 
 `worktrees_root` defaults to `~/.swarm/worktrees`. Every mutating call runs under `RepoLocks`, keyed by
 the canonical repo toplevel, with one retry after 200 ms on lock contention. A startup `git --version`
-probe requires 2.32 or newer (a `system_log` event reports otherwise), and a startup
+probe requires 2.32 or newer (a `system_log` event reports otherwise, and `startup_notices` keeps it for clients that attach later), and a startup
 `git worktree prune` runs against `default_repo_root`. With no `repoRoot` the spawn is unisolated, as
 a plain shell at `cwd`. `WorkerConfig`: `name, shell, cwd, env, rows, cols, repoRoot, isolation`.
 
@@ -581,7 +581,7 @@ with a `StoreError` object.
 **Capabilities** (`capabilities/default.json`, [ADR-0030](adr/0030-tauri-3-alpha-capability-scoped-fs.md)):
 from Tauri core only `core:event:allow-listen`, `core:event:allow-unlisten` and
 `core:webview:allow-internal-toggle-devtools` (the injected inspector shortcut), never `core:default`
-(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (40 of the 44; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:allow-open` and `dialog:allow-save` (no message box), and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
+(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (41 of the 45; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:allow-open` and `dialog:allow-save` (no message box), and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
 `write-file` with **no static path scope** (only what the user picks in a dialog), `fs:deny-default` and
 a deny list (app data, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.claude`,
 `.codex`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, `.cargo/credentials.toml`,
@@ -820,6 +820,10 @@ whose endpoint is gone without deleting them.
   requests with no `suggestedDecision`, gated on `interactive_permissions`). Those buttons arm as the
   webview prompt's do: nothing answers for a request's first 500 ms on screen, or for 500 ms after the
   window comes back or a dialog or the command palette closes.
+- **Needs Approval marks** (`useWaitingWorkers`): the graph node, the list row, the sidebar and the top bar
+  show which workers wait for an answer in either chat. The top bar is in the startup chunk, so the webview
+  chat's pending calls live in the import-free `src/lib/tool-approvals.ts`; reading them through `tools.ts`
+  would add the tool registry and its schemas to that chunk.
 
 ### WebGPU background
 

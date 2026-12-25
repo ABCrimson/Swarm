@@ -1,5 +1,5 @@
-import "#test/dom-polyfills";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import "#test/top-layer-shim";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionCard } from "#components/session/SessionCard";
@@ -85,9 +85,8 @@ describe("SessionCard", () => {
 
   // ── live worker count ──
   // `session.workerIds` can name workers that are gone: pruning via
-  // `session_remove_worker` is asynchronous and best-effort, and sessions
-  // restored at startup list the previous run's workers. The card counts
-  // only workers still in the live worker store.
+  // `session_remove_worker` is asynchronous and best-effort. The card
+  // counts only workers still in the live worker store.
 
   it("counts only the workerIds that still exist in the live worker store", () => {
     const liveId = "11111111-2222-4333-8444-555555555555";
@@ -205,7 +204,9 @@ describe("SessionCard", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: /^Test Session/ }), { buttons: 0 });
     const menu = screen.getByRole("menu");
     expect(menu.matches(":popover-open")).toBe(true);
-    expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus();
+    await waitFor(() =>
+      expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus(),
+    );
 
     await user.click(within(menu).getByRole("menuitem", { name: "Save As Template" }));
     expect(props.onCreateTemplate).toHaveBeenCalledExactlyOnceWith(SESSION_ID);
@@ -223,7 +224,9 @@ describe("SessionCard", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve)));
 
     expect(menu.matches(":popover-open")).toBe(true);
-    expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus();
+    await waitFor(() =>
+      expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus(),
+    );
   });
 
   it("opens nothing on a later release once the held right-click's gesture was cancelled", async () => {

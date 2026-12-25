@@ -102,6 +102,23 @@ vi.mock(import("#lib/event-bus"), () => ({
   },
 }));
 
+/** What a terminal was given to write, in order. */
+function written(term: FakeTerminal | undefined): unknown[] {
+  return term?.write.mock.calls.map(([data]) => data) ?? [];
+}
+
+const CURSOR_QUERY = `${String.fromCodePoint(0x1b)}[6n`;
+const CURSOR_REPLY = `${String.fromCodePoint(0x1b)}[1;1R`;
+
+/** Parses everything written so far as xterm.js does: it answers each query through `onData`, then calls the write's callback. */
+function parse(term: FakeTerminal | undefined): void {
+  for (const [data, parsed] of term?.write.mock.calls ?? []) {
+    for (const _ of data.matchAll(/\[6n/g)) term?.typed(CURSOR_REPLY);
+    parsed?.();
+  }
+  term?.write.mockClear();
+}
+
 let seq = 0;
 function emitOutput(workerId: string, data: string): void {
   const event: DomainEvent = {
@@ -163,13 +180,16 @@ describe("useTerminal (via WorkerTerminal)", () => {
     expect(options).not.toHaveProperty("convertEol");
   });
 
-  // A remount (worker switch, page switch) replays the store's buffered
-  // history at once, not a blank terminal until the next chunk.
+  // A terminal opened on a worker that has already printed shows the store's
+  // buffered history at once, not a blank screen until the next chunk.
   it("replays the buffered history on mount", () => {
     addWorker("w1", "$ npm install\nadded 1 package\n");
     render(<WorkerTerminal workerId="w1" />);
 
-    expect(terminals[0]?.write).toHaveBeenCalledWith("$ npm install\nadded 1 package\n");
+    expect(terminals[0]?.write).toHaveBeenCalledWith(
+      "$ npm install\nadded 1 package\n",
+      expect.any(Function),
+    );
   });
 
   // Output is written per worker_output event, never diffed from the
@@ -183,7 +203,7 @@ describe("useTerminal (via WorkerTerminal)", () => {
     emitOutput("w1", "build step 1\n");
     emitOutput("w1", "build step 2\n");
 
-    expect(term?.write.mock.calls).toEqual([["build step 1\n"], ["build step 2\n"]]);
+    expect(written(term)).toEqual(["build step 1\n", "build step 2\n"]);
     expect(useWorkerStore.getState().workers.get("w1")?.output).toHaveLength(10_000);
   });
 
@@ -196,7 +216,58 @@ describe("useTerminal (via WorkerTerminal)", () => {
 
     emitOutput("w1", "AAAA");
 
-    expect(terminals[0]?.write.mock.calls).toEqual([[`${ESC}]`], ["AAAA"]]);
+    expect(written(terminals[0])).toEqual([`${ESC}]`, "AAAA"]);
+  });
+
+  // A shell reads a second cursor report as keystrokes (on Windows, F3).
+  it("answers a query once, though a remount replays it, and still answers one that came in between", () => {
+    addWorker("once", "");
+    emitOutput("once", `${CURSOR_QUERY}$ `);
+    const first = render(<WorkerTerminal workerId="once" />);
+    parse(terminals[0]);
+    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY]]);
+    emitOutput("once", CURSOR_QUERY);
+    parse(terminals[0]);
+    expect(lastInput().write).toHaveBeenCalledTimes(2);
+    first.unmount();
+
+    const second = render(<WorkerTerminal workerId="once" />);
+    expect(written(terminals[1])).toEqual([`${CURSOR_QUERY}$ ${CURSOR_QUERY}`]);
+    parse(terminals[1]);
+    expect(lastInput().write).not.toHaveBeenCalled();
+    terminals[1]?.typed("l");
+    expect(lastInput().write.mock.calls).toEqual([["l"]]);
+    second.unmount();
+
+    emitOutput("once", CURSOR_QUERY);
+    render(<WorkerTerminal workerId="once" />);
+    parse(terminals[2]);
+    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY]]);
+  });
+
+  it("answers a query on the next mount when the terminal closed before parsing it", () => {
+    addWorker("unparsed", "");
+    emitOutput("unparsed", CURSOR_QUERY);
+    render(<WorkerTerminal workerId="unparsed" />).unmount();
+
+    render(<WorkerTerminal workerId="unparsed" />);
+    parse(terminals[1]);
+
+    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY]]);
+  });
+
+  it("answers a query that arrived between mounts once the buffer has dropped its head", () => {
+    addWorker("capped", "");
+    emitOutput("capped", "x".repeat(10_000));
+    const first = render(<WorkerTerminal workerId="capped" />);
+    parse(terminals[0]);
+    first.unmount();
+
+    emitOutput("capped", CURSOR_QUERY);
+    render(<WorkerTerminal workerId="capped" />);
+    parse(terminals[1]);
+
+    expect(lastInput().write.mock.calls).toEqual([[CURSOR_REPLY]]);
   });
 
   it("writes only its own worker's output", () => {
@@ -207,7 +278,7 @@ describe("useTerminal (via WorkerTerminal)", () => {
     emitOutput("w2", "not mine");
     emitOutput("w1", "mine");
 
-    expect(terminals[0]?.write.mock.calls).toEqual([["mine"]]);
+    expect(written(terminals[0])).toEqual(["mine"]);
   });
 
   it("sends each keystroke chunk through the worker's ordered input lane", () => {

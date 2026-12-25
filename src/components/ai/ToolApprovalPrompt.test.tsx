@@ -25,12 +25,13 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   invoke: vi.fn().mockResolvedValue("file text"),
 }));
 
-vi.mock(import("#lib/tools"), async (io) => {
+vi.mock(import("#lib/tool-approvals"), async (io) => {
   const a = await io();
   return { ...a, getPendingToolApprovals: vi.fn(a.getPendingToolApprovals) };
 });
 
-import { executeTool, getPendingToolApprovals, resetToolApprovals } from "#lib/tools";
+import { getPendingToolApprovals } from "#lib/tool-approvals";
+import { executeTool, resetToolApprovals } from "#lib/tools";
 
 const W = "11111111-2222-4333-8444-555555555555";
 const OTHER = "66666666-7777-4888-8999-aaaaaaaaaaaa";

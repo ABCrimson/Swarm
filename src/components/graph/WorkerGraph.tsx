@@ -40,6 +40,7 @@ import { Button } from "#components/ui/Button";
 import { EmptyState } from "#components/ui/EmptyState";
 import { Spinner } from "#components/ui/Spinner";
 import { useElkLayout } from "#hooks/useElkLayout";
+import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
 import { escapeForDisplay } from "#lib/display-escape";
 import type { WorkflowDefinition } from "#lib/workflow";
 import { exportWorkflow } from "#lib/workflow";
@@ -145,19 +146,23 @@ export function withoutRemovedEdges(
 }
 
 /** Accessible name of a worker node's (focusable) xyflow wrapper. */
-function nodeAriaLabel(worker: Worker): string {
+function nodeAriaLabel(worker: Worker, waiting: boolean): string {
   const name = escapeForDisplay(worker.name ?? worker.id.slice(0, 8));
   const pid = worker.pid != null ? `, PID ${worker.pid}` : "";
-  return `Worker ${name}, Status: ${stateLabels[worker.state]}${pid}`;
+  return `Worker ${name}, Status: ${stateLabels[worker.state]}${pid}${waiting ? ", Needs Approval" : ""}`;
 }
 
 /** Name per worker id, raw: the workflow export saves it, so each display use escapes it. */
 const selectNames = (s: { workers: ReadonlyMap<string, Worker> }): Record<string, string> =>
   Object.fromEntries(s.workers.values().map((w) => [w.id, w.name ?? w.id.slice(0, 8)]));
 
-/** Node accessible name per worker id (changes with state and PID). */
-const selectNodeLabels = (s: { workers: ReadonlyMap<string, Worker> }): Record<string, string> =>
-  Object.fromEntries(s.workers.values().map((w) => [w.id, nodeAriaLabel(w)]));
+/** Node accessible name per worker id (changes with state, PID and a waiting approval). */
+const selectNodeLabels =
+  (waiting: readonly string[]) =>
+  (s: { workers: ReadonlyMap<string, Worker> }): Record<string, string> =>
+    Object.fromEntries(
+      s.workers.values().map((w) => [w.id, nodeAriaLabel(w, waiting.includes(w.id))]),
+    );
 
 /** State per worker id, for the minimap's fill (the nodes read their own). */
 const selectStates = (s: {
@@ -165,7 +170,7 @@ const selectStates = (s: {
 }): Record<string, WorkerState | undefined> =>
   Object.fromEntries(s.workers.values().map((w) => [w.id, w.state]));
 
-/** The minimap block's fill per state: the `--node-color` of the node itself (graph.css). */
+/** The minimap block's fill per state: the `--node-color` of the node itself (graph.css), so a waiting worker is amber in both. */
 const STATE_COLOR: Record<WorkerState, string> = {
   idle: "var(--color-border-3)",
   running: "var(--color-plasma)",
@@ -220,9 +225,10 @@ function WorkerGraphInner({
   // Graph-only projections with shallow equality: a PTY output chunk
   // (which replaces the worker object) leaves every record unchanged, so
   // the graph re-renders only when a worker is added, removed, renamed or
-  // changes state/PID. Nodes read their own live fields (see WorkerNode).
+  // changes state/PID, or starts or stops waiting for an approval. Nodes read their own live fields (see WorkerNode).
   const names = useWorkerStore(useShallow(selectNames));
-  const nodeLabels = useWorkerStore(useShallow(selectNodeLabels));
+  const waiting = useWaitingWorkers();
+  const nodeLabels = useWorkerStore(useShallow(selectNodeLabels(waiting)));
   const states = useWorkerStore(useShallow(selectStates));
   const workerIds = Object.keys(nodeLabels);
 
@@ -635,7 +641,11 @@ function WorkerGraphInner({
             position="bottom-left"
             width={160}
             height={110}
-            nodeColor={(node) => STATE_COLOR[states[node.id] ?? "idle"]}
+            nodeColor={(node) =>
+              waiting.includes(node.id)
+                ? "var(--color-amber)"
+                : STATE_COLOR[states[node.id] ?? "idle"]
+            }
           />
         )}
         <GraphControls

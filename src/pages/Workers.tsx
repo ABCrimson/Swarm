@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { type ExtractAtomValue, useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useEffect, useEffectEvent, useId, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { WorkerAIPanel } from "#components/ai/WorkerAIPanel";
@@ -20,12 +20,14 @@ import {
 } from "#components/ui/Tabs";
 import { ProviderBadge } from "#components/worker/ProviderBadge";
 import { SpawnWorkerDialog } from "#components/worker/SpawnWorkerDialog";
+import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
 import { escapeForDisplay } from "#lib/display-escape";
 import { matchesBinding } from "#lib/keybindings";
-import { useAgentSessionStore } from "#store/agent-sessions";
+import { useAgentSessionStore, useSessionModel } from "#store/agent-sessions";
 import {
   causalityInspectorAtom,
   detailPanelOpenAtom,
+  detailTabAtom,
   graphViewAtom,
   keybindingsAtom,
   selectedWorkerIdAtom,
@@ -33,7 +35,7 @@ import {
 import { useWorkerStore } from "#store/workers";
 
 type ViewMode = "graph" | "list";
-type DetailTab = "detail" | "ai" | "ship";
+type DetailTab = ExtractAtomValue<typeof detailTabAtom>;
 
 const VIEW_TABS: ReadonlyArray<TabItem<ViewMode>> = [
   { id: "graph", label: "Graph" },
@@ -52,8 +54,10 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
   const branch = useWorkerStore((s) => s.workers.get(id)?.branch);
   const state = useWorkerStore((s) => s.workers.get(id)?.state);
   const agentSession = useAgentSessionStore((s) => s.sessions.get(id));
+  const sessionModel = useSessionModel(id);
   const [selectedId, setSelectedId] = useAtom(selectedWorkerIdAtom);
   const setDetailOpen = useSetAtom(detailPanelOpenAtom);
+  const waiting = useWaitingWorkers().includes(id);
 
   if (state === undefined) return null;
 
@@ -83,13 +87,17 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
               {escapeForDisplay(branch)}
             </Pill>
           )}
-          {agentSession && (
-            <ProviderBadge provider={agentSession.provider} model={agentSession.model} />
-          )}
+          {agentSession && <ProviderBadge provider={agentSession.provider} model={sessionModel} />}
         </span>
-        <Badge state={state} className="shrink-0">
-          {stateLabels[state]}
-        </Badge>
+        {waiting ? (
+          <Pill tone="warning" className="shrink-0">
+            Needs Approval
+          </Pill>
+        ) : (
+          <Badge state={state} className="shrink-0">
+            {stateLabels[state]}
+          </Badge>
+        )}
       </button>
     </li>
   );
@@ -145,9 +153,9 @@ export function Workers(): React.ReactElement {
   const selectedWorker = useWorkerStore((s) =>
     selectedId ? s.workers.get(selectedId) : undefined,
   );
-  const [detailTab, setDetailTab] = useState<DetailTab>("detail");
+  const [detailTab, setDetailTab] = useAtom(detailTabAtom);
   /** Views and tabs shown at least once; only these stay mounted while hidden. */
-  const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set([viewMode, "detail"]));
+  const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set([viewMode, detailTab]));
   // The spawn dialog is conditionally mounted (not driven by its own
   // `open` prop) so every field/probe/error resets cleanly on each
   // open cycle — see SpawnWorkerDialog's doc.
