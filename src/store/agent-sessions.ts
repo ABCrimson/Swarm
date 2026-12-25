@@ -54,7 +54,17 @@ export type PermissionState = "report" | "pending" | "answering" | PermissionDec
 
 /** One row of an agent chat transcript. */
 export type AgentTranscriptItem =
-  | { readonly id: string; readonly kind: "user"; readonly text: string; readonly failed: boolean }
+  | {
+      readonly id: string;
+      readonly kind: "user";
+      readonly text: string;
+      /**
+       * `unsent`: the backend refused the send, so no turn ran; `turn`:
+       * the send was admitted and its turn settled as an error (a cancel
+       * included); `null`: neither.
+       */
+      readonly failure: "unsent" | "turn" | null;
+    }
   | { readonly id: string; readonly kind: "block"; readonly payload: AgentBlockPayload }
   | {
       readonly id: string;
@@ -274,7 +284,7 @@ function reduce(
       const bubbleId = t.turnBubbles.get(turnId);
       if (status === "error" && bubbleId) {
         const bubble = t.items.find((item) => item.id === bubbleId && item.kind === "user");
-        if (bubble?.kind === "user") bubble.failed = true;
+        if (bubble?.kind === "user") bubble.failure = "turn";
       }
       t.turnBubbles.delete(turnId);
       return;
@@ -323,7 +333,7 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
     addUserTurn(workerId, bubbleId, text) {
       set((s) => {
         const t = transcriptOf(s.transcripts, workerId);
-        t.items.push({ id: bubbleId, kind: "user", text, failed: false });
+        t.items.push({ id: bubbleId, kind: "user", text, failure: null });
         t.unmappedBubbles.push(bubbleId);
         t.pendingTurns += 1;
       });
@@ -337,7 +347,7 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         t.unmappedBubbles = t.unmappedBubbles.filter((id) => id !== bubbleId);
         t.pendingTurns = Math.max(0, t.pendingTurns - 1);
         const bubble = t.items.find((item) => item.id === bubbleId && item.kind === "user");
-        if (bubble?.kind === "user") bubble.failed = true;
+        if (bubble?.kind === "user") bubble.failure = "unsent";
       });
     },
 

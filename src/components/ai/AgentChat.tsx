@@ -251,12 +251,14 @@ function TranscriptRow({
 }): React.ReactNode {
   switch (item.kind) {
     case "user":
-      // The red tint is not the only sign of a failed send: it also says so in words.
-      return item.failed ? (
+      // The red tint is not the only sign of a failure: the words tell a refused send from a turn that ran and failed.
+      return item.failure !== null ? (
         <div className={`${USER_BUBBLE_FAILED} ${ROW}`}>
           <span className="sr-only">You: </span>
           {item.text}
-          <div className={SETTLED_ERROR}>Not Sent</div>
+          <div className={SETTLED_ERROR}>
+            {item.failure === "unsent" ? "Not Sent" : "Turn Failed"}
+          </div>
         </div>
       ) : (
         <div className={`${USER_BUBBLE_OK} ${ROW}`}>

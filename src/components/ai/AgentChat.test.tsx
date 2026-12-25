@@ -568,7 +568,10 @@ describe("AgentChat", () => {
     const failed = "border-[oklch(0.45_0.18_25)]";
     expect(screen.getByText("first")).toHaveClass(failed);
     expect(screen.getByText("second")).not.toHaveClass(failed);
-    expect(screen.getAllByText("Not Sent")).toHaveLength(1);
+    // The turn ran, so the bubble never claims the message was not sent. The
+    // settled row's own text is longer, so the exact match skips it.
+    expect(screen.getAllByText("Turn Failed")).toHaveLength(1);
+    expect(screen.queryByText("Not Sent")).not.toBeInTheDocument();
   });
 
   it("fails the bubble of a send the backend never admitted", async () => {
