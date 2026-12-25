@@ -137,7 +137,7 @@ Every handler's logic exists once, in `swarm_core::commands::*`, keyed by name i
 declared `RemotePolicy` ([ADR-0021](adr/0021-command-registry-remote-policy.md)). The desktop shell
 calls `Registry::dispatch`; `swarmd` calls `Registry::dispatch_remote`, which enforces the policy.
 Arguments are one JSON object (omitted or `null` becomes `{}`; anything else is refused). There are
-**37** registry commands, plus **8** native ones that exist only in the desktop shell
+**38** registry commands, plus **8** native ones that exist only in the desktop shell
 (`check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands
 over the webview's store files; `NATIVE_ONLY`).
 
@@ -146,7 +146,7 @@ over the webview's store files; `NATIVE_ONLY`).
 | Workers | `spawn_worker`, `pause_worker`, `resume_worker`, `kill_worker`, `list_workers`, `worker_input`, `resize_worker`, `set_max_workers` | Allowed |
 | Git and ship | `validate_repo_root`, `git_ship_preflight`, `git_stage_commit`, `git_push`, `ship_compare_url`, `ship_context` | Allowed |
 | Sessions | `create_session`, `delete_session`, `list_sessions`, `get_session`, `session_add_worker`, `session_remove_worker` | Allowed |
-| Provider agents | `agent_turn_started`, `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond`, `set_agent_concurrency` | Allowed |
+| Provider agents | `agent_turn_started`, `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond`, `set_agent_concurrency`, `list_agent_sessions` | Allowed |
 | Config | `read_config`, `write_config` | SecretFiltered |
 | Files | `read_file`, `write_file` | Denied |
 | Metrics, log, bus | `get_metrics`, `events_since`, `startup_notices`, `bus_send`, `bus_list_channels` | Allowed |
@@ -423,7 +423,7 @@ path); `ShipPreview.tsx` renders the table straight from `ShipContext`.
 
 Two provider adapters implement one trait pair ([ADR-0013](adr/0013-provider-adapter-trait-pair.md)):
 `AgentAdapter` (`provider`, `capabilities`, `probe`, `spawn`) and `AgentSession` (`session_key`,
-`send_turn`, `await_turn_completion`, `cancel`, `respond_permission`, `shutdown`). `ProviderId` also
+`snapshot`, `send_turn`, `await_turn_completion`, `cancel`, `respond_permission`, `shutdown`). `ProviderId` also
 reserves `OpenCode`, `Gemini` and `WebviewAnthropic` (the TypeScript chat path) with no adapter.
 `agent_spawn` and `agent_probe` pick the adapter by provider; the commands that act on a live
 session reach its `Arc<dyn AgentSession>` through the
@@ -586,7 +586,7 @@ with a `StoreError` object.
 **Capabilities** (`capabilities/default.json`, [ADR-0030](adr/0030-tauri-3-alpha-capability-scoped-fs.md)):
 from Tauri core only `core:event:allow-listen`, `core:event:allow-unlisten` and
 `core:webview:allow-internal-toggle-devtools` (the injected inspector shortcut), never `core:default`
-(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (41 of the 45; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:allow-open` and `dialog:allow-save` (no message box), and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
+(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (42 of the 46; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:allow-open` and `dialog:allow-save` (no message box), and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
 `write-file` with **no static path scope** (only what the user picks in a dialog), `fs:deny-default` and
 a deny list (app data, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.claude`,
 `.codex`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, `.cargo/credentials.toml`,
@@ -689,9 +689,23 @@ the app-wide subscriptions once (`useWorkerEvents`, `useAgentSessionEvents`,
 `useSettingsBridge`); the auto-snapshot loop and the store integrity check wait for the first idle period.
 `useSessionEvents` restores sessions from a `listSessions` snapshot at startup, recording `session_deleted` and
 worker-membership events that arrive while it is in flight and replaying them over the snapshot before
-`hydrateSessions`, so a late snapshot never undoes them; unmounting discards it. `useSettingsBridge` only
-starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with `store.sub` (a
-settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,
+`hydrateSessions`, so a late snapshot never undoes them; unmounting discards it.
+
+`useAgentSessionEvents` reads `list_agent_sessions` each time the live stream attaches (`onAttached` in
+`src/lib/event-bus.ts`: once connected, and after every daemon replay), with five more tries when that fails
+and then a toast with a Retry, and `hydrate` in `src/store/agent-sessions.ts` merges it: the list is newer
+than every event at or below its `asOfSeq`, and older than every event above it. swarmd sends an `rpcResult`
+ahead of queued events, so an event the list already covers can still arrive after it; such an event adds its
+row and neither starts a turn nor opens a question. A list can miss a session that was still being attached, so
+the first event past the list from a session the store does not know reads the list again. A listed question can
+lack its seq, a part of its input or a file change's patch. `src/hooks/useWholeRequest.ts` takes the seq from
+the next lists and the other two from `events_since`, and Allow is held until all of it is there, because Allow
+runs the input the session holds and not the one on screen. No event says that a question was answered in another
+window, or was denied because nobody answered: until its turn settles, only a list that no longer names it closes
+its row. So a row that has its deadline from a list reads the list again once that has passed.
+
+`useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
+`store.sub` (a settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,
 and runs the once-on-launch update check. It pushes the
 agent concurrency cap ("AI Concurrent Stream Limit") to the backend and waits for the acknowledgement: Settings
 shows "Applying…", and a failure or a 10 s timeout rolls the field back to the last acknowledged value with an
@@ -822,8 +836,9 @@ whose endpoint is gone without deleting them.
   others bill the full window at one rate. Cost is estimated per attempt: with server-side refusal fallbacks
   each `usage.iterations` entry is priced by the model that served it, using a pricing-only table for
   fallback targets the picker never offers; an attempt served by a model with no rates is priced at the requested model's rates, and only a requested model with no rates at all costs 0.
-- **Agent chat** (`AgentChat`): shown when `agent-sessions` holds a live session for the worker
-  (`agent_spawn`); renders the `agent_*` stream and answers permission requests (Allow/Deny only for
+- **Agent chat** (`AgentChat`): shown when `agent-sessions` holds a session (`agent_spawn`) or a
+  transcript for the worker, so it stays readable, and sends nothing, after the session ends until the
+  worker is killed; renders the `agent_*` stream and answers permission requests (Allow/Deny only for
   requests with no `suggestedDecision`, gated on `interactive_permissions`). Those buttons arm as the
   webview prompt's do: nothing answers for a request's first 500 ms on screen, or for 500 ms after the
   window comes back or a dialog or the command palette closes.

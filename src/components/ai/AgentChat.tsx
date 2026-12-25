@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
 import { CodeText } from "#components/ui/CodeText";
 import { Pill, type PillTone } from "#components/ui/Pill";
 import { useArmed } from "#hooks/useArmed";
+import { useWholeRequest, type WholeRequest } from "#hooks/useWholeRequest";
+import { changesOf, readAfterDeadline, readSessionList } from "#lib/agent-attach";
 import type { PermissionDecision } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
@@ -12,12 +14,18 @@ import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import {
   type AgentTranscriptItem,
+  type PermissionItem,
   type PermissionState,
   useAgentSessionStore,
   useAgentTranscript,
 } from "#store/agent-sessions";
 import { AIMessageStream } from "./AIMessageStream.tsx";
-import { ApprovalArgList, ApprovalBlockedReason, useApprovalReview } from "./ApprovalArgs.tsx";
+import {
+  ApprovalArgList,
+  ApprovalBlockedReason,
+  HOLD_REASON,
+  useApprovalReview,
+} from "./ApprovalArgs.tsx";
 import { Composer } from "./Composer.tsx";
 import { ToolCallDisplay } from "./ToolCallDisplay.tsx";
 
@@ -47,6 +55,8 @@ function permissionLabel(state: PermissionState, subclass: string | null | undef
       return "Denied";
     case "expired":
       return "Expired Unanswered";
+    case "gone":
+      return "No Longer Open";
   }
 }
 
@@ -57,6 +67,7 @@ const PERMISSION_TONE: Readonly<Record<PermissionState, PillTone>> = {
   allow: "success",
   deny: "danger",
   expired: "neutral",
+  gone: "neutral",
 };
 
 /** A tool input as a record for `ToolCallDisplay`; a non-object input is wrapped, not dropped. */
@@ -64,12 +75,6 @@ function toRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : { value };
-}
-
-/** The `changes` field of a Codex fileChange tool call's input. */
-function changesOf(input: unknown): unknown {
-  const { changes } = toRecord(input);
-  return changes;
 }
 
 function isTextBlock(value: unknown): value is { readonly type: "text"; readonly text: string } {
@@ -114,7 +119,14 @@ function blockText(kind: string, content: unknown): string {
 
 // ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
-const CONTAINER = "@container-size flex h-full flex-col overflow-hidden";
+/**
+ * `round()` keeps the chat whole pixels tall in a pane the splitter leaves a
+ * fraction tall. The transcript takes its height from here, and WebKit can
+ * unpin a `column-reverse` scroller from its newest row as a row in it grows
+ * when the scroller's height is not whole: in a 1024 by 768 window the line that
+ * says why Allow is held then moves Allow and Deny partly out of sight.
+ */
+const CONTAINER = "@container-size flex h-[round(down,100%,1px)] flex-col overflow-hidden";
 
 /** `column-reverse` pins the scroll position to the newest row natively, and leaves it alone once the user scrolls up. `scroll-area` marks it as a house scroller (`src/styles/components.css`). The container clips overflow, so the focus ring is drawn inside the scroller (`-outline-offset-2`). The top 12px fade out under the pane label, so a row is never cut hard mid-line there; the mask drops while the scroller or a row in it has keyboard focus, so no ring is faded. */
 const SCROLLER =
@@ -150,7 +162,7 @@ const PERMISSION_PENDING = `${PERMISSION} border-[oklch(0.55_0.15_75)] bg-[oklch
 
 const PERMISSION_QUIET = `${PERMISSION} border-border bg-surface-2/60`;
 
-/** The row's frame agrees with its pill: red only for a denial, quiet once allowed or expired. */
+/** The row's frame agrees with its pill: red only for a denial, quiet once allowed or no longer waiting. */
 const PERMISSION_FRAME: Readonly<Record<PermissionState, string>> = {
   report: PERMISSION_DENIED,
   pending: PERMISSION_PENDING,
@@ -158,6 +170,7 @@ const PERMISSION_FRAME: Readonly<Record<PermissionState, string>> = {
   allow: PERMISSION_QUIET,
   deny: PERMISSION_DENIED,
   expired: PERMISSION_QUIET,
+  gone: PERMISSION_QUIET,
 };
 
 const PERMISSION_HEADER = "flex items-center gap-2";
@@ -173,10 +186,9 @@ const SETTLED_ERROR = "self-center font-sans text-(length:--text-xs) text-[oklch
 const SETTLED_NUMBER = "font-mono tabular-nums";
 
 /**
- * `leading-4` keeps the note whole pixels tall. It takes its height from the
- * scroller, and WebKit unpins a `column-reverse` scroller from its newest row
- * as rows arrive when the scroller's fractional height is half a pixel or
- * more: the 16.5 px line this size inherits did that whenever a turn ran.
+ * `leading-4` keeps the note whole pixels tall, where the line this size
+ * inherits is 16.5 px. The note takes its height from the scroller, whose
+ * height must stay whole (see `CONTAINER`).
  */
 const CAPABILITY_NOTE =
   "shrink-0 px-3 py-1 font-mono text-(length:--text-xs) leading-4 text-fg-dim";
@@ -186,65 +198,129 @@ const FORM = "flex shrink-0 items-end gap-2 border-t border-[oklch(0.20_0.03_220
 // ── Rows ─────────────────────────────────────────────
 
 /**
- * Allow and Deny for a request the provider is waiting on. Mounted only while
- * it waits, so every request starts unarmed (`useArmed`): a new row pushes the
+ * The ref for a button an event can take away at any moment: Allow and Deny
+ * when the request closes, Retry when the read succeeds, Cancel when the turn
+ * settles. That would drop its keyboard focus to <body>: a layout effect's
+ * cleanup runs before the button leaves the document, while it still has the
+ * focus to hand to the message box.
+ */
+function useFocusHandoff(
+  inputRef: React.RefObject<HTMLTextAreaElement | null>,
+): React.RefObject<HTMLButtonElement | null> {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const el = button.current;
+    return () => {
+      if (el !== null && document.activeElement === el) inputRef.current?.focus();
+    };
+  }, [inputRef]);
+  return button;
+}
+
+/**
+ * One answer to a request the provider is waiting on. Mounted only while it
+ * waits, so every request starts unarmed (`useArmed`): a new row pushes the
  * others up and puts its buttons where the last ones were, and a press aimed
  * at those must not answer this one.
  */
-function PermissionActions({
-  allowVariant,
-  allowHeld,
+function AnswerButton({
+  children,
+  variant,
+  held = false,
   answering,
   describedBy,
-  onAnswer,
+  inputRef,
+  onPress,
 }: {
-  readonly allowVariant: "primary" | "secondary";
-  /** Allow stays off: a value is still cut, or a patch's own tool call has not arrived. */
-  readonly allowHeld: boolean;
+  readonly children: string;
+  readonly variant: "primary" | "secondary" | "danger";
+  /** The answer stays off, whatever the arming says. */
+  readonly held?: boolean;
   /** An answer is in flight. */
   readonly answering: boolean;
-  /** The id of the text saying why Allow is held. */
-  readonly describedBy: string | undefined;
-  readonly onAnswer: (decision: PermissionDecision, button: HTMLButtonElement) => void;
+  /** The ids of the texts saying why the answer is held. */
+  readonly describedBy?: string | undefined;
+  readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  readonly onPress: () => void;
 }): React.ReactElement {
+  const button = useFocusHandoff(inputRef);
   const { armed, armedNow } = useArmed();
-  // Whether the pointer press under way began while the request was unarmed:
+  // Whether the pointer press under way began while the button was unarmed:
   // the click at pointerup goes to the button as it is then, so a slow press
   // aimed at what was there before would answer the request once it arms.
   const pressedUnarmed = useRef(false);
-  const press = (decision: PermissionDecision, event: React.MouseEvent<HTMLButtonElement>) => {
-    // Nothing answers while unarmed, even before the render that disables the buttons.
-    if (!armedNow.current) return;
-    // A pointer click has detail > 0; a key press has 0 and no pointerdown.
-    if (event.detail > 0 && pressedUnarmed.current) return;
-    onAnswer(decision, event.currentTarget);
-  };
   return (
-    <div
-      className="flex gap-2"
+    // The wrapper takes the pointerdown: a disabled button never gets one.
+    <span
+      className="flex"
       onPointerDownCapture={() => {
         pressedUnarmed.current = !armedNow.current;
       }}
     >
       <Button
+        ref={button}
         size="sm"
-        variant={allowVariant}
+        variant={variant}
         loading={answering}
-        disabled={!armed || allowHeld}
+        disabled={!armed || held}
         aria-describedby={describedBy}
-        onClick={(e) => press("allow", e)}
+        onClick={(event) => {
+          // Nothing answers while unarmed, even before the render that disables the button.
+          if (!armedNow.current || held) return;
+          // A pointer click has detail > 0; a key press has 0 and no pointerdown.
+          if (event.detail > 0 && pressedUnarmed.current) return;
+          onPress();
+        }}
       >
-        Allow
+        {children}
       </Button>
-      <Button
-        size="sm"
-        variant="danger"
-        loading={answering}
-        disabled={!armed}
-        onClick={(e) => press("deny", e)}
-      >
-        Deny
-      </Button>
+    </span>
+  );
+}
+
+/** Cancel and Retry: a plain button that hands its focus on ({@link useFocusHandoff}). */
+function PassingButton({
+  inputRef,
+  ...props
+}: Omit<React.ComponentProps<typeof Button>, "ref"> & {
+  readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
+}): React.ReactElement {
+  const button = useFocusHandoff(inputRef);
+  return <Button ref={button} {...props} />;
+}
+
+/** Why a request is not all here, and the way to try again. */
+function MissingPart({
+  id,
+  whole,
+  inputRef,
+}: {
+  readonly id: string;
+  readonly whole: Exclude<WholeRequest, { kind: "whole" }>;
+  readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
+}): React.ReactElement {
+  const failed = whole.kind === "failed";
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+      {/* The sentence is `shrink-0`, for the webview prompt's column; as a child of this row it would keep its one-line width and be cut. */}
+      <div className="min-w-0">
+        <p id={id} className={HOLD_REASON}>
+          {failed ? `${whole.reason} Deny Still Works.` : "Reading The Whole Request…"}
+        </p>
+      </div>
+      {(failed || whole.retrying) && (
+        <PassingButton
+          size="sm"
+          variant="secondary"
+          // 44 px, a finger's target, in a window under 760 px wide.
+          className="max-[760px]:min-h-11"
+          inputRef={inputRef}
+          loading={!failed}
+          onClick={() => failed && whole.retry()}
+        >
+          Retry
+        </PassingButton>
+      )}
     </div>
   );
 }
@@ -256,7 +332,7 @@ function PermissionRow({
 }: {
   readonly workerId: string;
   readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
-  readonly item: Extract<AgentTranscriptItem, { kind: "permission" }>;
+  readonly item: PermissionItem;
 }): React.ReactElement {
   const { payload, state } = item;
   const waiting = state === "pending" || state === "answering";
@@ -264,11 +340,14 @@ function PermissionRow({
   // Codex's fileChange request names only its item: the paths and diff being approved are on that item's own tool call (same id, sent first).
   const isPatch = payload.tool === "fileChange";
   const request = toRecord(payload.input);
-  const { itemId } = request;
+  const { itemId, command, networkApprovalContext } = request;
   const patch = isPatch
-    ? items.find(
+    ? items.findLast(
         (row): row is Extract<AgentTranscriptItem, { kind: "tool_call" }> =>
-          row.kind === "tool_call" && row.payload.toolUseId === itemId,
+          row.kind === "tool_call" &&
+          row.payload.toolUseId === itemId &&
+          // A result whose call is not here makes a row without the changes.
+          changesOf(row.payload.input) !== null,
       )
     : undefined;
   // The exact arguments are what the user approves; the provider's message
@@ -283,21 +362,45 @@ function PermissionRow({
       : payload.input,
   );
 
-  const answer = async (decision: PermissionDecision, button: HTMLButtonElement) => {
+  const whole = useWholeRequest(item, isPatch && patch === undefined);
+  const missingId = useId();
+  // Codex may leave the command out, which is right only for a request that names a host to reach instead.
+  const unnamed =
+    waiting &&
+    whole.kind === "whole" &&
+    payload.tool === "commandExecution" &&
+    networkApprovalContext == null &&
+    !(typeof command === "string" && command.trim() !== "");
+  const unnamedId = useId();
+  const { expiresAtMs } = item;
+  useEffect(() => {
+    if (!waiting || expiresAtMs == null) return;
+    const stop = new AbortController();
+    void readAfterDeadline(expiresAtMs, stop.signal);
+    return () => stop.abort();
+  }, [waiting, expiresAtMs]);
+  const describedBy =
+    [review.blocked && review.reasonId, whole.kind !== "whole" && missingId, unnamed && unnamedId]
+      .filter((id) => id !== false)
+      .join(" ") || undefined;
+
+  const answer = async (decision: PermissionDecision) => {
     const { setPermissionState } = useAgentSessionStore.getState();
     setPermissionState(workerId, payload.requestId, "answering");
     // Both outcomes move the row only while it is still `answering`: the
     // turn may settle (row -> `expired`) before the answer resolves.
     try {
       await agentPermissionRespond(workerId, payload.requestId, decision);
-      // The buttons unmount once the row leaves `answering`; keep focus in the chat.
-      const hadFocus = document.activeElement === button;
-      if (setPermissionState(workerId, payload.requestId, decision, "answering") && hadFocus) {
-        inputRef.current?.focus();
-      }
+      setPermissionState(workerId, payload.requestId, decision, "answering");
     } catch (err) {
       if (setPermissionState(workerId, payload.requestId, "pending", "answering")) {
         toast.error(`Permission Answer Failed: ${escapeForDisplay(errorMessage(err))}`);
+        // A list that closed the question meanwhile left the row to its answer. Both
+        // providers take a second answer to a closed question without an error, so
+        // the row must not go on offering one.
+        readSessionList().catch((unread: unknown) => {
+          console.warn("AgentChat: the session list could not be read", unread);
+        });
       }
     }
   };
@@ -319,14 +422,37 @@ function PermissionRow({
         <span className={PERMISSION_MESSAGE}>{escapeForDisplay(payload.message)}</span>
       )}
       {waiting && <ApprovalBlockedReason review={review} />}
+      {waiting && whole.kind !== "whole" && (
+        <MissingPart id={missingId} whole={whole} inputRef={inputRef} />
+      )}
+      {unnamed && (
+        <p id={unnamedId} className={HOLD_REASON}>
+          The Request Does Not Say What It Would Run, So It Cannot Be Allowed. Deny Still Works.
+        </p>
+      )}
       {waiting && (
-        <PermissionActions
-          allowVariant={payload.suggestedDecision === "deny" ? "secondary" : "primary"}
-          allowHeld={review.blocked || (isPatch && !patch)}
-          answering={state === "answering"}
-          describedBy={review.blocked ? review.reasonId : undefined}
-          onAnswer={(decision, button) => void answer(decision, button)}
-        />
+        <div className="flex gap-2">
+          {/* Keyed by what the request shows and whether that is all of it, so whatever a read or an event brings is on screen for the arming time before Allow answers it; Deny keeps its focus. */}
+          <AnswerButton
+            key={whole.kind === "whole" ? `whole:${review.revision}` : "part"}
+            variant="primary"
+            held={review.blocked || whole.kind !== "whole" || unnamed}
+            answering={state === "answering"}
+            describedBy={describedBy}
+            inputRef={inputRef}
+            onPress={() => void answer("allow")}
+          >
+            Allow
+          </AnswerButton>
+          <AnswerButton
+            variant="danger"
+            answering={state === "answering"}
+            inputRef={inputRef}
+            onPress={() => void answer("deny")}
+          >
+            Deny
+          </AnswerButton>
+        </div>
       )}
     </fieldset>
   );
@@ -420,41 +546,6 @@ function TranscriptRow({
   }
 }
 
-/**
- * Cancel for the running turn, mounted while one runs. The turn's settle
- * unmounts it at any moment, which would drop its keyboard focus to <body>:
- * a layout effect's cleanup runs before the button leaves the document, while
- * it still has the focus to hand to the message box.
- */
-function CancelTurnButton({
-  inputRef,
-  loading,
-  onCancel,
-}: {
-  readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
-  readonly loading: boolean;
-  readonly onCancel: () => void;
-}): React.ReactElement {
-  const button = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const el = button.current;
-    return () => {
-      if (el !== null && document.activeElement === el) inputRef.current?.focus();
-    };
-  }, [inputRef]);
-  return (
-    <Button
-      ref={button}
-      variant="danger"
-      loading={loading}
-      onClick={onCancel}
-      aria-label="Cancel Turn"
-    >
-      Cancel
-    </Button>
-  );
-}
-
 // ── Component ────────────────────────────────────────
 
 /**
@@ -474,10 +565,12 @@ function CancelTurnButton({
 export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const transcript = useAgentTranscript(workerId);
   const session = useAgentSessionStore((s) => s.sessions.get(workerId));
+  const ended = useAgentSessionStore((s) => s.ended.get(workerId));
   const [draftEmpty, setDraftEmpty] = useState(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  const provider = session ? PROVIDER_LABELS[session.provider] : "Agent";
+  const providerId = session?.provider ?? ended?.provider;
+  const provider = providerId ? PROVIDER_LABELS[providerId] : "Agent";
   // No session announcement yet → never claim an interrupt it hasn't reported.
   const canInterrupt = session?.capabilities.interruptMidturn ?? false;
   // A turn this window did not send (it was reloaded mid-turn, or another client sent it) has no pending count, only an id.
@@ -485,6 +578,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const streaming = [...transcript.streaming].filter(([, block]) => block.text.trim());
 
   const send = (formData: FormData) => {
+    if (ended) return;
     const text = String(formData.get("message") ?? "").trim();
     if (!text) return;
     const bubbleId = crypto.randomUUID();
@@ -554,22 +648,34 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
         </div>
       )}
 
+      {ended && (
+        <div className={CAPABILITY_NOTE}>
+          This Agent Session Has Ended. Its Chat Stays Readable Until The Worker Is Killed.
+        </div>
+      )}
+
+      {/* The message box stays editable after the session ends: disabling it would drop the focus to <body>, and the draft can still be copied. */}
       <form action={send} className={FORM}>
         <Composer
           ref={inputRef}
           label={`Message ${provider}`}
           placeholder={`Message ${provider}… (Shift+Enter For A New Line)`}
-          canSend={!draftEmpty}
+          canSend={!draftEmpty && !ended}
           onDraftEmptyChange={setDraftEmpty}
         />
         {busy && (
-          <CancelTurnButton
+          <PassingButton
+            variant="danger"
             inputRef={inputRef}
-            loading={transcript.cancelRequestedFor !== null}
-            onCancel={cancel}
-          />
+            // The session's own flag also covers a cancel another window asked for.
+            loading={transcript.cancelRequestedFor !== null || (session?.turn?.cancelling ?? false)}
+            onClick={cancel}
+            aria-label="Cancel Turn"
+          >
+            Cancel
+          </PassingButton>
         )}
-        <Button type="submit" variant="primary" disabled={draftEmpty}>
+        <Button type="submit" variant="primary" disabled={draftEmpty || ended !== undefined}>
           {busy ? (canInterrupt ? "Interrupt" : "Queue Next Turn") : "Send"}
         </Button>
       </form>

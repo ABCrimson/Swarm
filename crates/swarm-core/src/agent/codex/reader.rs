@@ -21,12 +21,16 @@ use super::state::{ApprovalKind, BlockStream, Inner, PendingApproval, Shared, Tu
 use super::teardown::{teardown, teardown_on_drop};
 use super::{RECENTLY_SETTLED, TURN_FAILED, TURN_INTERRUPTED};
 
-use crate::agent::adapter::{AgentTurnStatus, PermissionDecision, PermissionId, TurnId};
+use crate::agent::adapter::{
+    AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnId,
+};
+use crate::agent::snapshot::{OpenAsk, bounded_input};
+use crate::clock;
 use crate::error::AppError;
 use crate::events::{
     AgentBlockPayload, AgentModelChangedPayload, AgentPermissionRequestPayload,
     AgentToolCallPayload, AgentToolResultPayload, AgentTurnDeltaPayload, AgentTurnSettledPayload,
-    ModelChangeScope, SwarmEvent,
+    ModelChangeScope, Provenance, SwarmEvent,
 };
 
 /// Drains the child's framed stdout for the session's lifetime, then runs
@@ -208,6 +212,7 @@ fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
         // would leave the slot running until the process exits (Condition B).
         method::TURN_COMPLETED => match TurnNotification::deserialize(params) {
             Ok(TurnNotification { thread_id, turn }) => {
+                end_questions(shared, &turn.id);
                 if shared.is_own_thread(&thread_id) {
                     settle(shared, turn);
                 }
@@ -220,10 +225,12 @@ fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
                 );
                 // Only this path builds a tree, to read the two ids loosely.
                 let params: Value = serde_json::from_str(params.get()).unwrap_or_default();
-                if let (Some(thread_id), Some(turn_id)) = (
-                    params.get("threadId").and_then(Value::as_str),
-                    params.pointer("/turn/id").and_then(Value::as_str),
-                ) && shared.is_own_thread(thread_id)
+                let Some(turn_id) = params.pointer("/turn/id").and_then(Value::as_str) else {
+                    return;
+                };
+                end_questions(shared, turn_id);
+                if let Some(thread_id) = params.get("threadId").and_then(Value::as_str)
+                    && shared.is_own_thread(thread_id)
                 {
                     settle(
                         shared,
@@ -446,6 +453,17 @@ fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: Block
     }));
 }
 
+/// Drops the unanswered questions of a turn that completed, on whichever
+/// thread it ran: a sub-agent's question names the sub-agent's own turn, and
+/// Codex sets no deadline that would end it.
+fn end_questions(shared: &Shared, turn_id: &str) {
+    shared
+        .state
+        .lock()
+        .approvals
+        .retain(|_, approval| approval.open.turn_id() != turn_id);
+}
+
 /// Settles a turn from its `turn/completed`. A completion that overtook
 /// the `turn/start` acknowledgement (slot still `Starting`) settles now
 /// and leaves the slot for the acknowledgement to clear; a duplicate or a
@@ -586,29 +604,37 @@ pub(super) fn permission_id(id: &RequestId) -> PermissionId {
 /// `input`); every other method is answered with JSON-RPC `-32601` so the
 /// server never blocks on it.
 fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &RawValue) {
+    let asked_at_ms = clock::unix_millis();
+    let tool = match method {
+        method::COMMAND_EXECUTION_REQUEST_APPROVAL => Some("commandExecution"),
+        method::FILE_CHANGE_REQUEST_APPROVAL => Some("fileChange"),
+        method::PERMISSIONS_REQUEST_APPROVAL => Some("permissions"),
+        _ => None,
+    };
+    // Before the lock: a large input takes a while to parse and serialize.
+    let parsed = tool.map(|tool| {
+        let params = serde_json::from_str::<Value>(params.get())?;
+        let request = ApprovalRequest::deserialize(&params)?;
+        let listed = bounded_input(&params);
+        Ok::<_, serde_json::Error>((tool, params, listed, request))
+    });
+
     let mut inner = shared.state.lock();
     if inner.closing {
         return;
     }
-    let tool = match method {
-        method::COMMAND_EXECUTION_REQUEST_APPROVAL => "commandExecution",
-        method::FILE_CHANGE_REQUEST_APPROVAL => "fileChange",
-        method::PERMISSIONS_REQUEST_APPROVAL => "permissions",
-        other => {
+    let (tool, params, (listed_input, input_truncated), request) = match parsed {
+        Some(Ok(parsed)) => parsed,
+        None => {
             tracing::warn!(
-                method = other,
+                method,
                 "codex adapter: unsupported server request, answering method-not-found"
             );
-            let message = format!("swarm does not implement {other}");
+            let message = format!("swarm does not implement {method}");
             answer_error(&inner, id, METHOD_NOT_FOUND, &message);
             return;
         }
-    };
-    let parsed = serde_json::from_str::<Value>(params.get())
-        .and_then(|params| ApprovalRequest::deserialize(&params).map(|request| (params, request)));
-    let (params, request) = match parsed {
-        Ok(parsed) => parsed,
-        Err(error) => {
+        Some(Err(error)) => {
             tracing::warn!(method, %error, "codex adapter: approval request does not match the verified codex schema");
             let message = format!("invalid {method} params: {error}");
             answer_error(&inner, id, INVALID_PARAMS, &message);
@@ -623,21 +649,37 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
         _ => ApprovalKind::Command,
     };
     let request_id = permission_id(&id);
-    inner
-        .approvals
-        .insert(request_id.clone(), PendingApproval { id, kind });
-    shared.emit(SwarmEvent::AgentPermissionRequest(
-        AgentPermissionRequestPayload {
+    let mut open = OpenAsk::new(OpenPermission {
+        request_id: request_id.clone(),
+        seq: None,
+        turn_id: request.turn_id.clone(),
+        tool: tool.to_string(),
+        input: listed_input,
+        input_truncated,
+        message: None,
+        asked_at_ms,
+        // Codex sets no deadline for an answer.
+        expires_at_ms: None,
+    });
+    // Still under the lock: no list is read between the event and its
+    // question.
+    let written = shared.sink.emit_awaiting_seq(
+        SwarmEvent::AgentPermissionRequest(AgentPermissionRequestPayload {
             worker_id: shared.worker_id,
             turn_id: request.turn_id,
-            request_id,
+            request_id: request_id.clone(),
             tool: tool.to_string(),
             input: params,
             suggested_decision: None,
             denial_subclass: None,
             message: None,
-        },
-    ));
+        }),
+        Provenance::default(),
+    );
+    open.written_as(written);
+    inner
+        .approvals
+        .insert(request_id, PendingApproval { id, kind, open });
 }
 
 /// Answers a server request with a JSON-RPC error (fire-and-forget: the
@@ -657,15 +699,16 @@ fn answer_error(inner: &Inner, id: RequestId, code: i64, message: &str) {
 
 /// The answer line for an approval.
 pub(super) fn approval_answer(
-    approval: PendingApproval,
+    id: RequestId,
+    kind: ApprovalKind,
     decision: PermissionDecision,
 ) -> Result<String, String> {
     let allow = decision == PermissionDecision::Allow;
-    match approval.kind {
+    match kind {
         // One Allow approves this one request — never a session-long grant
         // (`acceptForSession`), which the prompt does not offer.
         ApprovalKind::Command | ApprovalKind::FileChange => encode_line(&Response {
-            id: approval.id,
+            id,
             result: ApprovalResponse {
                 decision: if allow {
                     ApprovalDecision::Accept
@@ -684,7 +727,7 @@ pub(super) fn approval_answer(
                 _ => serde_json::Map::new(),
             };
             encode_line(&Response {
-                id: approval.id,
+                id,
                 result: PermissionsResponse {
                     permissions: Value::Object(granted),
                     scope: PermissionGrantScope::Turn,

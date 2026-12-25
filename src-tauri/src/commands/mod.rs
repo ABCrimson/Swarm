@@ -33,7 +33,7 @@ use crate::attention::Attention;
 /// next to them: on a `pub` or `pub(..)` function, `#[tauri::command]`
 /// `#[macro_export]`s the two hidden helper macros `generate_handler!`
 /// expands to (`__cmd__<name>` and `__tauri_command_name_<name>`), which
-/// would put 74 macros at the crate root. The [`native`] commands are
+/// would put 76 macros at the crate root. The [`native`] commands are
 /// `pub`, and export their sixteen, because the handler names them from
 /// this module and a private command's helpers are re-exported only inside
 /// its own module.

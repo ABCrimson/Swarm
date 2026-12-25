@@ -21,7 +21,9 @@ type Handler = LooseHandler<{ seq: number; payload: unknown }>;
 
 const registered = new Map<string, Handler>();
 
-vi.mock(import("#lib/event-bus"), () => ({
+vi.mock(import("#lib/event-bus"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  onAttached: vi.fn(() => () => {}),
   onEvent: vi.fn((type: string, handler: Handler) => {
     registered.set(type, handler);
     return () => registered.delete(type);
@@ -355,7 +357,7 @@ describe("AgentChat", () => {
       turnId: "t1",
       requestId: "req-7",
       tool: "commandExecution",
-      input: "rm -rf build",
+      input: { itemId: "c1", command: "rm -rf build" },
       message: "rm -rf build",
     });
 
@@ -423,7 +425,7 @@ describe("AgentChat", () => {
       turnId: "t1",
       toolUseId: "patch-f",
       name: "fileChange",
-      input: { changes: [] },
+      input: { changes: [{ path: "/r/a.ts", kind: "update" }] },
     });
     fire("agent_permission_request", {
       turnId: "t1",
@@ -497,7 +499,7 @@ describe("AgentChat", () => {
       turnId: "t1",
       toolUseId: "patch-11",
       name: "fileChange",
-      input: { changes: "x".repeat(600) },
+      input: { changes: [{ path: "/r/a.ts", kind: "update", diff: "x".repeat(600) }] },
     });
 
     fire("agent_permission_request", {
@@ -537,6 +539,10 @@ describe("AgentChat", () => {
 
     expect(request).toHaveTextContent("/work/.git/hooks/pre-commit");
     expect(request).not.toHaveTextContent("(Not Received Yet)");
+    // The paths have only just appeared: Allow arms again, from now.
+    expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+    arm();
     expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
   });
 
@@ -576,7 +582,7 @@ describe("AgentChat", () => {
       turnId: "t1",
       toolUseId: "patch-r",
       name: "fileChange",
-      input: { changes: [] },
+      input: { changes: [{ path: "/r/a.ts", kind: "update" }] },
     });
     fire("agent_permission_request", {
       turnId: "t1",

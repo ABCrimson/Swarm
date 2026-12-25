@@ -1,7 +1,6 @@
 //! The `claude` CLI's spawn contract: the argv each trust tier maps to,
 //! the probe's argv, the child's environment, and the capabilities the
-//! adapter advertises. The `ClaudeCodeTrustTier` enum stays in the parent
-//! module, where `src/lib/agent-events.contract.test.ts` reads it.
+//! adapter advertises.
 
 use std::collections::HashMap;
 
@@ -12,23 +11,21 @@ use super::ClaudeCodeAdapter;
 #[cfg(doc)]
 use crate::agent::adapter::{AgentAdapter, AgentSpawnSpec};
 
-use super::{
-    ClaudeCodeTrustTier, DISABLE_BACKGROUND_TASKS_ENV, DISABLE_CRON_ENV, MAX_TURNS_PER_TURN,
-};
-use crate::agent::adapter::{CancelGranularity, Capabilities};
+use super::{DISABLE_BACKGROUND_TASKS_ENV, DISABLE_CRON_ENV, MAX_TURNS_PER_TURN};
+use crate::agent::adapter::{CancelGranularity, Capabilities, TrustTier};
 use crate::error::AppError;
 
 // ── Trust tiers ──────────────────────────────────────────────────────
 
 /// Parses [`AgentSpawnSpec::permission_mode`] into a
-/// [`ClaudeCodeTrustTier`]. `None` resolves to
-/// [`ClaudeCodeTrustTier::Standard`]; any string outside the exact
+/// [`TrustTier`]. `None` resolves to
+/// [`TrustTier::Standard`]; any string outside the exact
 /// three-token vocabulary is rejected rather than guessed at.
-pub(super) fn parse_trust_tier(raw: Option<&str>) -> Result<ClaudeCodeTrustTier, AppError> {
+pub(super) fn parse_trust_tier(raw: Option<&str>) -> Result<TrustTier, AppError> {
     match raw {
-        None | Some("standard") => Ok(ClaudeCodeTrustTier::Standard),
-        Some("restricted") => Ok(ClaudeCodeTrustTier::Restricted),
-        Some("write_enabled") => Ok(ClaudeCodeTrustTier::WriteEnabled),
+        None | Some("standard") => Ok(TrustTier::Standard),
+        Some("restricted") => Ok(TrustTier::Restricted),
+        Some("write_enabled") => Ok(TrustTier::WriteEnabled),
         Some(other) => Err(AppError::PermissionDenied(format!(
             "Unrecognized Claude Code Trust Tier {other:?}; Refusing To Spawn Rather Than \
              Guess A Permission Mode (Never bypassPermissions)"
@@ -44,11 +41,33 @@ pub(super) fn parse_trust_tier(raw: Option<&str>) -> Result<ClaudeCodeTrustTier,
 /// `initialize` report `acceptEdits`, and `--permission-mode manual`,
 /// the name the CLI has accepted for its default mode since 2.1.200,
 /// overrode it).
-pub(super) fn permission_mode_flag(tier: ClaudeCodeTrustTier) -> &'static str {
+///
+/// What each tier means for this provider. No tier maps to
+/// `bypassPermissions`, so this adapter cannot construct that flag value
+/// (`tests::bypass_permissions_is_unconstructible`):
+///
+/// - Restricted: read-only exploration. `--restricted` (no command-running
+///   tools, no `WebFetch`, file tools confined to the working directory),
+///   `--permission-mode dontAsk` (anything not pre-approved is denied
+///   without asking), and a deny list for the tools that write (`Write`,
+///   `Edit`, `NotebookEdit`, the worktree tools, `DesignSync`) or send data
+///   out (`WebSearch`, `PushNotification`, `SendMessage`).
+/// - Standard: `--permission-mode manual`, the CLI's default mode, pinned by
+///   the flag. Reads run, anything that needs approval (commands with side
+///   effects, file edits) is asked of the human, the worktree tools are
+///   denied, and the destructive Bash patterns in [`deny_list`] are denied
+///   as a convenience fence (other spellings reach the human).
+/// - WriteEnabled: `--permission-mode acceptEdits`. File edits and the
+///   filesystem commands `mkdir`/`touch`/`rm`/`rmdir`/`cp`/`sed` in the
+///   working directory run without asking; other commands are asked of the
+///   human, and the same deny list as Standard applies. `mv` is asked from
+///   Claude Code 2.1.340 on (its CHANGELOG); an older accepted CLI (2.1.318
+///   to 2.1.339) can still run it unasked.
+pub(super) fn permission_mode_flag(tier: TrustTier) -> &'static str {
     match tier {
-        ClaudeCodeTrustTier::Restricted => "dontAsk",
-        ClaudeCodeTrustTier::Standard => "manual",
-        ClaudeCodeTrustTier::WriteEnabled => "acceptEdits",
+        TrustTier::Restricted => "dontAsk",
+        TrustTier::Standard => "manual",
+        TrustTier::WriteEnabled => "acceptEdits",
     }
 }
 
@@ -56,11 +75,11 @@ pub(super) fn permission_mode_flag(tier: ClaudeCodeTrustTier) -> &'static str {
 /// `tier`. The CLI renamed `default` to "Manual" but still reports
 /// `default` for `--permission-mode manual` (2.1.281); both are
 /// accepted. Any other answer fails the spawn closed.
-pub(super) fn accepted_permission_modes(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
+pub(super) fn accepted_permission_modes(tier: TrustTier) -> &'static [&'static str] {
     match tier {
-        ClaudeCodeTrustTier::Restricted => &["dontAsk"],
-        ClaudeCodeTrustTier::Standard => &["default", "manual"],
-        ClaudeCodeTrustTier::WriteEnabled => &["acceptEdits"],
+        TrustTier::Restricted => &["dontAsk"],
+        TrustTier::Standard => &["default", "manual"],
+        TrustTier::WriteEnabled => &["acceptEdits"],
     }
 }
 
@@ -117,9 +136,9 @@ pub(super) fn accepted_permission_modes(tier: ClaudeCodeTrustTier) -> &'static [
 /// Where the CLI's PowerShell tool is on, `Set-Content`, `Add-Content`,
 /// `Clear-Content` and `Remove-Item` on in-scope paths run unasked too
 /// (permission-modes docs, read 2026-12-25).
-pub(super) fn deny_list(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
+pub(super) fn deny_list(tier: TrustTier) -> &'static [&'static str] {
     match tier {
-        ClaudeCodeTrustTier::Restricted => &[
+        TrustTier::Restricted => &[
             "Bash",
             "PowerShell",
             "Write",
@@ -135,7 +154,7 @@ pub(super) fn deny_list(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
             "WebSearch",
             "PushNotification",
         ],
-        ClaudeCodeTrustTier::Standard | ClaudeCodeTrustTier::WriteEnabled => &[
+        TrustTier::Standard | TrustTier::WriteEnabled => &[
             "EnterWorktree",
             "ExitWorktree",
             "Agent(isolation:*)",
@@ -178,7 +197,7 @@ pub(super) fn deny_list(tier: ClaudeCodeTrustTier) -> &'static [&'static str] {
 /// `enableArtifact: false` keeps publishing to claude.ai off whatever the
 /// CLI's default under `-p` is; no other settings source can turn it back
 /// on.
-pub(super) fn inline_settings_json(tier: ClaudeCodeTrustTier, repo_deny: &[String]) -> String {
+pub(super) fn inline_settings_json(tier: TrustTier, repo_deny: &[String]) -> String {
     let deny: Vec<&str> = deny_list(tier)
         .iter()
         .copied()
@@ -297,7 +316,7 @@ pub(super) fn claude_code_capabilities() -> Capabilities {
 pub(super) fn build_claude_flags(
     worker_id: Uuid,
     model: &str,
-    tier: ClaudeCodeTrustTier,
+    tier: TrustTier,
     resume: Option<&str>,
     repo_deny: &[String],
 ) -> Vec<String> {
@@ -343,7 +362,7 @@ pub(super) fn build_claude_flags(
         inline_settings_json(tier, repo_deny),
     ]);
     argv.extend(["--permission-mode", permission_mode_flag(tier)].map(String::from));
-    if tier == ClaudeCodeTrustTier::Restricted {
+    if tier == TrustTier::Restricted {
         argv.push("--restricted".to_owned());
     }
     match resume {

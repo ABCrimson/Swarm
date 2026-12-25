@@ -27,7 +27,8 @@ became the scheduler, the line splitter became the NDJSON framer). The two AI pa
   ([ADR-0005](0005-provenance-recorded-never-inferred.md)).
 - **The provider adapters** ([ADR-0013](0013-provider-adapter-trait-pair.md)): Rust-side, for workers
   spawned with `agent_spawn`. Their transcript is rendered by `AgentChat.tsx` from the `agent_*` stream.
-  A worker with a live agent session shows `AgentChat`; one without shows `AIChat`.
+  A worker with an agent session, or with the transcript of one that ended, shows `AgentChat`; any other
+  shows `AIChat`.
 
 The two use different identifier spaces (a chat-item `requestId` against a provider `TurnId`), which is
 why the causal record keys off the `agent_*` family ([ADR-0011](0011-pr-body-evidence-before-prose.md)).

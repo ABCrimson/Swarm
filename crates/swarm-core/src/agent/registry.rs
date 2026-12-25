@@ -38,7 +38,7 @@ use dashmap::mapref::entry::Entry;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use super::adapter::AgentSession;
+use super::adapter::{AgentSession, AgentSessionSnapshot};
 use crate::error::AppError;
 
 /// One worker's lifecycle fence. Exists only while a kill is closing the
@@ -421,6 +421,25 @@ impl AgentSessionRegistry {
             })
     }
 
+    /// Every live session as it stands now, oldest first. A session that has
+    /// ended, or whose worker is being killed, is left out: nothing can be
+    /// asked of either. The map is released before the first session is
+    /// asked, because an answer waits for that session's own lock.
+    pub fn snapshot_all(&self) -> Vec<AgentSessionSnapshot> {
+        let sessions: Vec<(Uuid, Arc<dyn AgentSession>)> = self
+            .entries
+            .iter()
+            .map(|entry| (*entry.key(), entry.session.clone()))
+            .collect();
+        let mut snapshots: Vec<AgentSessionSnapshot> = sessions
+            .iter()
+            .filter(|(worker_id, _)| !self.is_closing(worker_id))
+            .filter_map(|(_, session)| session.snapshot())
+            .collect();
+        snapshots.sort_by_key(|session| (session.started_at_ms, session.worker_id));
+        snapshots
+    }
+
     /// Removes `worker_id`'s session, if any, closing or not, and returns
     /// it as a [`SessionStop`]. The caller is responsible for calling
     /// `shutdown()` on it and then dropping the stop (this registry never
@@ -483,6 +502,7 @@ mod tests {
     use crate::agent::scheduler::{
         AgentScheduler, AgentSchedulerConfig, AgentTurnRequest, TurnPriority,
     };
+    use crate::agent::snapshot::listed_session;
 
     /// A session that does nothing except record its `shutdown` calls:
     /// each one counts in `shutdowns` and signals `shut_down`, then, given
@@ -492,6 +512,10 @@ mod tests {
         shutdowns: Arc<AtomicUsize>,
         shut_down: Arc<tokio::sync::Notify>,
         release: Option<Arc<tokio::sync::Notify>>,
+        /// What `snapshot` answers.
+        listed: Option<AgentSessionSnapshot>,
+        /// Runs inside `snapshot`, as a session's own lock would hold it up.
+        while_asked: Option<Box<dyn Fn() + Send + Sync>>,
     }
 
     impl StubSession {
@@ -501,6 +525,8 @@ mod tests {
                 shutdowns: Arc::default(),
                 shut_down: Arc::default(),
                 release: None,
+                listed: None,
+                while_asked: None,
             }
         }
 
@@ -517,6 +543,14 @@ mod tests {
         fn session_key(&self) -> &SessionKey {
             &self.key
         }
+
+        fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+            if let Some(hold) = &self.while_asked {
+                hold();
+            }
+            self.listed.clone()
+        }
+
         fn send_turn(&self, _turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
             Box::pin(async { Ok("t".to_string()) })
         }
@@ -570,6 +604,75 @@ mod tests {
 
         assert!(registry.take_session(&worker_id).is_some());
         assert!(registry.get(&worker_id).is_err());
+    }
+
+    #[tokio::test]
+    async fn test_snapshot_all_lists_live_sessions_oldest_first() {
+        let registry = AgentSessionRegistry::new();
+        let (young, old, ended, closing) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let listed = |id, at| StubSession {
+            listed: Some(listed_session(id, at)),
+            ..StubSession::new("s")
+        };
+        attach(&registry, young, Arc::new(listed(young, 20)));
+        attach(&registry, old, Arc::new(listed(old, 10)));
+        attach(&registry, ended, Arc::new(StubSession::new("s")));
+        attach(&registry, closing, Arc::new(listed(closing, 5)));
+        let _closing = registry.begin_close(closing).await;
+
+        let ids: Vec<Uuid> = registry
+            .snapshot_all()
+            .into_iter()
+            .map(|session| session.worker_id)
+            .collect();
+        assert_eq!(
+            ids,
+            [old, young],
+            "neither an ended session nor one being killed"
+        );
+    }
+
+    /// A session that is slow to answer (its own lock is held) must not keep
+    /// the map locked: kills, attaches and answers go on meanwhile.
+    #[test]
+    fn test_snapshot_all_holds_no_map_lock_while_it_asks_a_session() {
+        let registry = AgentSessionRegistry::new();
+        let id = Uuid::new_v4();
+        let (asked_tx, asked) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = parking_lot::Mutex::new(held);
+        let session = StubSession {
+            listed: Some(listed_session(id, 1)),
+            while_asked: Some(Box::new(move || {
+                asked_tx.send(()).expect("the test listens");
+                held.lock().recv().expect("the test releases it");
+            })),
+            ..StubSession::new("slow")
+        };
+        attach(&registry, id, Arc::new(session));
+
+        std::thread::scope(|scope| {
+            let listing = scope.spawn(|| registry.snapshot_all());
+            let wait = std::time::Duration::from_secs(10);
+            asked.recv_timeout(wait).expect("the session is asked");
+            // The same key, so the same shard of the map.
+            let (taken_tx, taken) = std::sync::mpsc::channel();
+            let registry = &registry;
+            scope.spawn(move || taken_tx.send(registry.take_session(&id).is_some()));
+            let taken = taken.recv_timeout(wait);
+            release.send(()).expect("the session waits");
+            assert_eq!(
+                taken,
+                Ok(true),
+                "the map was locked while a session was asked"
+            );
+            assert_eq!(listing.join().expect("listed").len(), 1);
+        });
     }
 
     /// While a kill holds a worker closing, a new attach and a lookup are
@@ -1026,6 +1129,10 @@ mod tests {
     impl AgentSession for GatedSession {
         fn session_key(&self) -> &SessionKey {
             &self.key
+        }
+
+        fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+            None
         }
 
         fn send_turn(&self, turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {

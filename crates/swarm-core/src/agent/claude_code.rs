@@ -74,9 +74,10 @@
 //! and the probe receive neither. A spawn refuses a working directory that is not an
 //! absolute, existing directory, and starts the `claude` executable
 //! found in an absolute `PATH` entry, cached from the last probe.
-//! A [`ClaudeCodeTrustTier`] fixes the permission mode, the settings deny
-//! list, and (Restricted only) `--restricted` at spawn. Every tier's deny
-//! list refuses the CLI's worktree tools (`EnterWorktree`, `ExitWorktree`)
+//! A [`TrustTier`](crate::agent::adapter::TrustTier) fixes the permission
+//! mode, the settings deny list, and (Restricted only) `--restricted` at
+//! spawn. Every tier's deny list refuses the CLI's
+//! worktree tools (`EnterWorktree`, `ExitWorktree`)
 //! and any Agent call that sets `isolation` (`Agent(isolation:*)`), so a
 //! worker's only checkout is the worktree SWARM gave it, and the tools
 //! that reach other sessions (`SendMessage`, `ListAgents`). Everything the
@@ -129,7 +130,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, oneshot, watch};
 use uuid::Uuid;
 
@@ -143,12 +143,15 @@ use self::tier::{
 };
 use self::wire::{ControlResponse, SignIn};
 use crate::agent::adapter::{
-    AgentAdapter, AgentSession, AgentSpawnSpec, BoxFuture, Capabilities, ExitSummary,
-    PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey, TurnId, TurnInput,
+    AgentAdapter, AgentSession, AgentSessionSnapshot, AgentSpawnSpec, BoxFuture, Capabilities,
+    ExitSummary, OpenTurn, PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey,
+    TurnId, TurnInput,
 };
 use crate::agent::child_leases::ChildLeases;
+use crate::agent::snapshot::SessionFacts;
+use crate::clock;
 use crate::error::AppError;
-use crate::events::{AgentSessionStartedPayload, EventSink, SwarmEvent};
+use crate::events::{EventSink, SwarmEvent};
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -246,42 +249,6 @@ const UNSUPPORTED_REQUEST: &str = "Not Supported By The SWARM Host";
 
 /// Error text for `send_turn` on a session that is shutting down.
 const SESSION_CLOSED: &str = "Claude Code Session Is Shut Down";
-
-/// SWARM's closed vocabulary for Claude Code's spawn-time trust dial.
-///
-/// Deliberately NOT the provider's raw `--permission-mode` strings.
-/// [`AgentSpawnSpec::permission_mode`] is parsed through
-/// `parse_trust_tier`, which recognizes ONLY the three wire tokens
-/// below and fails closed on anything else — including a raw provider
-/// mode (`"acceptEdits"`, `"dontAsk"`) and, above all,
-/// `"bypassPermissions"`. No variant maps to `bypassPermissions`, so the
-/// flag value is unconstructible by this adapter (see
-/// `tests::bypass_permissions_is_unconstructible`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ClaudeCodeTrustTier {
-    /// Read-only exploration: `--restricted` (no command-running tools,
-    /// no `WebFetch`, file tools confined to the working directory),
-    /// `--permission-mode dontAsk` (anything not pre-approved is denied
-    /// without asking), and a deny list for the tools that write
-    /// (`Write`, `Edit`, `NotebookEdit`, the worktree tools,
-    /// `DesignSync`) or send data out (`WebSearch`, `PushNotification`,
-    /// `SendMessage`).
-    Restricted,
-    /// `--permission-mode manual`, the CLI's default mode, pinned by the
-    /// flag: reads run, anything that needs approval (commands with side
-    /// effects, file edits) is asked of the human, the worktree tools are
-    /// denied, and the destructive Bash patterns in `deny_list` are
-    /// denied as a convenience fence (other spellings reach the human).
-    Standard,
-    /// `--permission-mode acceptEdits`: file edits and the filesystem
-    /// commands `mkdir`/`touch`/`rm`/`rmdir`/`cp`/`sed` in the working
-    /// directory run without asking; other commands are asked of the
-    /// human, and the same deny list as Standard applies. `mv` is asked
-    /// from Claude Code 2.1.340 on (its CHANGELOG); an older accepted CLI
-    /// (2.1.318 to 2.1.339) can still run it unasked.
-    WriteEnabled,
-}
 
 /// Display name of a third-party `apiProvider` value (the Agent SDK's
 /// `AccountInfo.apiProvider` union).
@@ -779,18 +746,29 @@ impl ClaudeCodeAdapter {
         // future could leak it.
         let child = DropGuard::dismiss(child);
         let fresh = spec.resume.is_none();
-        let session_key = spec
-            .resume
-            .clone()
-            .unwrap_or_else(|| spec.worker_id.to_string());
+        let facts = SessionFacts {
+            worker_id: spec.worker_id,
+            provider: ProviderId::ClaudeCode,
+            session_key: spec
+                .resume
+                .clone()
+                .unwrap_or_else(|| spec.worker_id.to_string()),
+            model: init.resolve_model(&requested_model),
+            trust_tier: tier,
+            cwd: spec.cwd,
+            capabilities: claude_code_capabilities(),
+            started_at_ms: clock::unix_millis(),
+        };
+        let announced = facts.started();
         let shared = Arc::new(Shared {
             worker_id: spec.worker_id,
             sink: self.sink.clone(),
-            session_key: session_key.clone(),
+            facts,
             state: parking_lot::Mutex::new(Inner {
                 turn: None,
                 lifecycle: None,
                 cost_baseline: fresh.then_some(0.0),
+                model_now: None,
                 asks: HashMap::new(),
                 control_waiters: HashMap::new(),
                 child: Some(child),
@@ -811,16 +789,7 @@ impl ClaudeCodeAdapter {
             drain_signal,
         ));
 
-        self.sink.emit(SwarmEvent::AgentSessionStarted(
-            AgentSessionStartedPayload {
-                worker_id: spec.worker_id,
-                provider: ProviderId::ClaudeCode,
-                session_key,
-                model: init.resolve_model(&requested_model),
-                cwd: spec.cwd,
-                capabilities: claude_code_capabilities(),
-            },
-        ));
+        self.sink.emit(SwarmEvent::AgentSessionStarted(announced));
 
         Ok(ClaudeCodeSession { shared })
     }
@@ -908,7 +877,29 @@ impl ClaudeCodeSession {
 
 impl AgentSession for ClaudeCodeSession {
     fn session_key(&self) -> &SessionKey {
-        &self.shared.session_key
+        &self.shared.facts.session_key
+    }
+
+    fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+        let mut inner = self.shared.state.lock();
+        if inner.closing {
+            return None;
+        }
+        let turn = inner.turn.as_ref().map(|turn| OpenTurn {
+            turn_id: turn.id.clone(),
+            started_at_ms: turn.started_at_ms,
+            cancelling: turn.cancelling,
+        });
+        let open = inner
+            .asks
+            .values_mut()
+            .map(|ask| ask.open.listed())
+            .collect();
+        Some(
+            self.shared
+                .facts
+                .snapshot(inner.model_now.as_deref(), turn, open),
+        )
     }
 
     fn send_turn(&self, turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {

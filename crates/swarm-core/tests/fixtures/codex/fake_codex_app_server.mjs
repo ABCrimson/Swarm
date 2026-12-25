@@ -39,8 +39,8 @@
  * Script format — one entry per line; blank lines and `#` comments are
  * skipped; any other line is written to stdout verbatim after these
  * substitutions: `@THREAD` -> the current thread id, `@TURN` -> the
- * current turn id, `@N` -> the REPEAT counter. Directives
- * (`#DIRECTIVE <NAME> [args]`):
+ * current turn id, `@N` -> the REPEAT counter, `@LONG` -> `LONG_TEXT`.
+ * Directives (`#DIRECTIVE <NAME> [args]`):
  *
  *   EXPECT_REQUEST <method>       next client message must be that request
  *   EXPECT_NOTIFICATION <method>  next client message must be that notification
@@ -77,6 +77,9 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
 const VERSION = "0.156.1";
+
+/** What `@LONG` stands for: 40,000 characters of three bytes each. */
+const LONG_TEXT = "語".repeat(40_000);
 
 /** Sandbox policies as the server reports them, keyed by the mode sent. */
 const SANDBOX_POLICIES = {
@@ -209,7 +212,8 @@ const fill = (line, n = 0) =>
   line
     .replaceAll("@THREAD", state.thread)
     .replaceAll("@TURN", state.turn)
-    .replaceAll("@N", String(n));
+    .replaceAll("@N", String(n))
+    .replaceAll("@LONG", LONG_TEXT);
 
 const respond = (result) => send(JSON.stringify({ id: state.lastRequest?.id, result }));
 
