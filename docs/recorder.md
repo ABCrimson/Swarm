@@ -34,7 +34,9 @@ one of them without breaking a type.
   request of a worker that is gone stops waiting once that worker counts as silent.
 - **A shell that exits does not end the worker's agent session.** `worker_state: error` says only that the
   worker's terminal is gone. An agent's turns and requests go on after it, until `agent_session_exited` or
-  `worker_killed`.
+  `worker_killed`. The exit can also come first: a shell can die while its agent is still starting, and the
+  agent's start can lie before what is loaded. So the agent's next event takes a recorded exit back
+  (`LaneDraft.runs`).
 - **The adapters record no cause.** A link in the details is either the log's own `causeSeq` or a join on an
   id both events carry (tool call, turn, ship), and it always says which. An inferred link must never be
   drawn like a recorded one.
@@ -58,7 +60,8 @@ one of them without breaking a type.
 - The feed starts with the first visit and follows the log until the app closes, so what is loaded grows with
   the live events; nothing is dropped from it.
 - **Sums and names come from what is loaded.** While earlier events are not, the brief and the totals say from
-  when they count, and a worker whose spawn is among them gets its name from the `names` prop.
+  when they count, whether or not it is known when the person left, and a worker whose spawn is among them
+  gets its name from the `names` prop.
 - A stretch of more than five minutes in which no worker recorded anything folds, with its length on the
   crease. Pixels are therefore not proportional to time across a fold. Go through `Scale`, never through a
   factor.

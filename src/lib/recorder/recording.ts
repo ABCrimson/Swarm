@@ -472,6 +472,12 @@ class LaneDraft {
     this.#published = null;
   }
 
+  /** An agent runs: a shell exit recorded before that was known did not end the worker. */
+  runs(): void {
+    this.agent = true;
+    while (this.ends.at(-1)?.how === "exited") this.ends.pop();
+  }
+
   #kind(): Lane["kind"] {
     if (this.provider !== null) return "agent";
     if (this.chats) return "chat";
@@ -705,7 +711,7 @@ class Folding {
 
   /** The CLI turn an event belongs to, which its first event opens. */
   #turn(lane: LaneDraft, id: string, seq: number, at: number): TurnDraft {
-    lane.agent = true;
+    lane.runs();
     let turn = this.#turns.get(id);
     if (turn === undefined) {
       turn = new TurnDraft(lane, id, "open", seq, at);
@@ -796,7 +802,7 @@ class Folding {
       case "commit_created":
         return this.#ship(lane, event, at);
       case "agent_session_started": {
-        lane.agent = true;
+        lane.runs();
         lane.provider = text(p.provider);
         lane.model = text(p.model);
         lane.root ??= text(p.cwd);

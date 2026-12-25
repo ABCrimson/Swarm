@@ -102,6 +102,39 @@ describe("needs", () => {
     }
   });
 
+  it.each([
+    ["claude_code", "Bash", { command: "pnpm migrate" }],
+    ["codex", "commandExecution", { itemId: "c", command: "pnpm migrate" }],
+  ])(
+    "names a request of an agent that was first heard after its shell's exit: %s",
+    (provider, tool, input) => {
+      const spawned = { name: "Probe" };
+      const started = { provider, sessionKey: "s", capabilities: {} };
+      const asks = { turnId: "t", requestId: "r", tool, input };
+      const calls = { turnId: "t", toolUseId: "c", name: tool, input };
+      const exit = { state: "error" };
+      for (const rows of [
+        // The shell dies while the agent is still being started.
+        [
+          row(1, "worker_spawned", spawned),
+          row(2, "worker_state", exit),
+          row(3, "agent_session_started", started),
+          row(4, "agent_permission_request", asks),
+        ],
+        // The agent's start lies before what is loaded.
+        [
+          row(1, "worker_state", exit),
+          row(2, "agent_tool_call", calls),
+          row(3, "agent_permission_request", asks),
+        ],
+      ]) {
+        const { waiting, others } = needs(foldLog(rows));
+        expect(waiting).toHaveLength(1);
+        expect(others).toEqual([]);
+      }
+    },
+  );
+
   it("puts what happened since the person left before what is older, whatever its kind", () => {
     const HOUR = 3_600_000;
     const by = (workerId: string, seq: number, hours: number, type: string, more: object) => ({

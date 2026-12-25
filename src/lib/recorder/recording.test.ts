@@ -274,6 +274,25 @@ describe("a shell that exits under a running agent", () => {
     expect(lanes.get(A)?.ends).toMatchObject([{ how: "exited", seq: 3 }]);
   });
 
+  const ends = (...rows: Parameters<typeof log>) => foldLog(log(...rows)).lanes.get(A)?.ends;
+  const spawned = { type: "worker_spawned", payload: { workerId: A, name: "Probe" } };
+
+  it.each(["claude_code", "codex"])(
+    "did not end a worker whose agent is heard after it: %s",
+    (provider) => {
+      expect(ends(spawned, exit, session(provider), call("c", "Bash"))).toEqual([]);
+      // Its session start can lie before what is loaded.
+      expect(ends(exit, call("c", "Bash"))).toEqual([]);
+      expect(ends(exit, session(provider), exit)).toEqual([]);
+    },
+  );
+
+  it("does not bring back a worker that was killed", () => {
+    const killed = { type: "worker_killed", payload: { workerId: A } };
+    expect(ends(spawned, killed, session("codex"))).toMatchObject([{ how: "killed", seq: 2 }]);
+    expect(ends(exit, killed, call("c", "Bash"))?.at(-1)).toMatchObject({ how: "killed" });
+  });
+
   it("is no sign that the agent is alive", () => {
     const { lanes } = foldLog(log(session("codex"), call("c", "Bash"), exit));
     expect(lanes.get(A)?.heard).toEqual([1, 2]);
