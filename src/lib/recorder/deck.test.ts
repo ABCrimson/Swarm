@@ -49,6 +49,27 @@ describe("opening", () => {
   });
 });
 
+describe("the needs", () => {
+  it("are apart by when the person left, and not by the night", () => {
+    const row = (seq: number, hours: number, workerId: string, type: string, more: object) => ({
+      seq,
+      ts: hours * 3_600_000,
+      type,
+      payload: { workerId, ...more },
+    });
+    const log = foldLog([
+      row(1, 1, "a", "ship_settled", { shipId: "s", status: "error" }),
+      row(2, 3, "b", "worker_state", { state: "error" }),
+    ]);
+    const older = (left: number | null) => {
+      const { store } = new Deck({ recording: log, now: log.to, live: null, left }, { from: null });
+      return store.getState().needs.others.map((need) => need.older);
+    };
+    expect(older(2 * 3_600_000)).toEqual([false, true]);
+    expect(older(null)).toEqual([false, false]);
+  });
+});
+
 describe("the growing log", () => {
   const later = (minutes: number): DeckInput => ({
     ...input,

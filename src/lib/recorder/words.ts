@@ -191,14 +191,17 @@ function byWhom(recording: Recording, by: string | null, worker: string | null):
   return by === null || by === worker ? "" : ` By ${workerName(recording, by)}`;
 }
 
-/** What a lane header says; `short` where name and state share one line. */
+/**
+ * What a lane header says; `short` where name and state share one line. A state
+ * from another day then has only its date, or it would take the name's room.
+ */
 export function stateLine(
   recording: Recording,
   lane: LaneAt,
   at: number,
   { short = false }: { readonly short?: boolean } = {},
 ): Line {
-  const when = (past: number) => since(past, at);
+  const when = (past: number) => (short && at - past > DAY_MS ? day(past) : since(past, at));
   switch (lane.state) {
     case "notStarted":
       return line(short ? "Not Yet" : "Not Started Yet");
@@ -234,10 +237,11 @@ export function costOf({ lane, dollars: spent, tokens: used }: LaneAt): string |
   return lane.priced !== true && used > 0 ? tokens(used) : null;
 }
 
-/** A need besides a waiting request, worker first; one from before the time the brief is about says its day. */
-export function needLine(recording: Recording, need: Need): string {
+/** A need besides a waiting request, worker first; one from before the time the brief is about, or from over a day ago, says its day. */
+export function needLine(recording: Recording, need: Need, now: number): string {
   const words = needWords(recording, need);
-  return need.older ? `${words}, ${day(need.moment.at)}` : words;
+  const { at } = need.moment;
+  return need.older || now - at > DAY_MS ? `${words}, ${day(at)}` : words;
 }
 
 function needWords(recording: Recording, { kind, moment }: Need): string {

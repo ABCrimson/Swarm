@@ -211,6 +211,25 @@ describe("stateLine", () => {
     expect(says("API Pagination", "07:00:00", true)).toMatch(/^Heard /);
   });
 
+  it("gives a past day alone where it is short, and its time as well where there is room", () => {
+    const now = recording.to + 25 * 3_600_000;
+    const { lanes } = asOf(recording, { at: now }, null);
+    const both = (worker: keyof typeof night.workers) => {
+      const lane = lanes.find(({ lane: { id } }) => id === night.workers[worker]);
+      if (lane === undefined || !("since" in lane)) throw new Error(`no lane ${worker}`);
+      const [time, date] = [clock(lane.since), day(lane.since)];
+      return [true, false].map((short) =>
+        spoken(stateLine(recording, lane, now, { short }))
+          .replace(date, "DAY")
+          .replace(time, "TIME"),
+      );
+    };
+    expect(both("API Pagination")).toEqual(["Heard DAY", "Last Heard DAY, TIME"]);
+    expect(both("CSV Importer")).toEqual(["Silent Since DAY", "Silent Mid-Turn Since DAY, TIME"]);
+    expect(both("Rate Limiter")).toEqual(["Killed DAY", "Killed At DAY, TIME By Night Desk"]);
+    expect(both("Soak Test")).toEqual(["Exited DAY", "Exited At DAY, TIME"]);
+  });
+
   it("names the action of a worker at work, and only its time where that is short", () => {
     const turn = [...recording.turns.values()].find(({ calls }) => calls.length > 2);
     const call = turn?.calls[1];
@@ -230,7 +249,7 @@ describe("needLine", () => {
   it("has words for each kind of need", () => {
     const moment = at("killed");
     const said = (["silent", "exited", "killedWithWork", "turnFailed", "shipFailed"] as const).map(
-      (kind) => needLine(recording, { kind, moment, older: false }),
+      (kind) => needLine(recording, { kind, moment, older: false }, recording.to),
     );
     expect(said).toEqual([
       "Rate Limiter Went Silent Mid-Turn",
@@ -243,14 +262,39 @@ describe("needLine", () => {
 
   it("gives an older one its day, which tells two of one name apart", () => {
     const moment = at("pushRejected");
-    expect(needLine(recording, { kind: "shipFailed", moment, older: true })).toBe(
+    expect(needLine(recording, { kind: "shipFailed", moment, older: true }, recording.to)).toBe(
       `Invoice PDF Could Not Push Its Branch, ${day(moment.at)}`,
     );
   });
 
+  it("gives one from over a day ago its day, also when the person was away for longer", () => {
+    const HOUR = 3_600_000;
+    const now = nightTime("12:00:00");
+    const failed = (seq: number, workerId: string, ago: number) => [
+      {
+        seq,
+        ts: now - ago * HOUR,
+        type: "worker_spawned",
+        payload: { workerId, name: "Invoice PDF" },
+      },
+      {
+        seq: seq + 1,
+        ts: now - ago * HOUR,
+        type: "ship_settled",
+        payload: { workerId, shipId: workerId, status: "error" },
+      },
+    ];
+    const log = foldLog([...failed(1, "a", 25), ...failed(3, "b", 1)]);
+    const { others } = needs(log, { at: now, since: now - 48 * HOUR });
+    expect(others.map((need) => needLine(log, need, now))).toEqual([
+      "Invoice PDF Could Not Ship",
+      `Invoice PDF Could Not Ship, ${day(now - 25 * HOUR)}`,
+    ]);
+  });
+
   it("names the worker and what is wrong", () => {
     const { others } = needs(recording, { at: recording.to, live: null });
-    expect(others.map((need) => needLine(recording, need))).toEqual(
+    expect(others.map((need) => needLine(recording, need, recording.to))).toEqual(
       expect.arrayContaining([
         "Invoice PDF Could Not Push Its Branch",
         "CSV Importer Went Silent Mid-Turn",

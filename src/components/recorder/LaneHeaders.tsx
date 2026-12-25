@@ -51,6 +51,7 @@ export function LaneHeaders({
                   lane={lane}
                   name={workerName(recording, row.lane.id)}
                   words={spoken(stateLine(recording, lane, swarm.at, { short: single || slim }))}
+                  whole={spoken(stateLine(recording, lane, swarm.at))}
                   single={single}
                   bar={row}
                   on={picked === row.lane.id}
@@ -70,6 +71,7 @@ function LaneButton({
   lane,
   name,
   words,
+  whole,
   single,
   bar: { h },
   on,
@@ -79,6 +81,8 @@ function LaneButton({
   readonly lane: LaneAt;
   readonly name: string;
   readonly words: string;
+  /** The same with everything the lane has no room for. */
+  readonly whole: string;
   readonly single: boolean;
   readonly bar: Row;
   readonly on: boolean;
@@ -96,7 +100,7 @@ function LaneButton({
       data-on={on || undefined}
       data-kept={kept || undefined}
       aria-disabled={explains === null || undefined}
-      title={`${name}: ${words}`}
+      title={`${name}: ${whole}`}
       onClick={() => explains !== null && deck.pick(explains)}
     >
       <span className="rec-lane-name">{name}</span>

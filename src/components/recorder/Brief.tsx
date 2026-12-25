@@ -124,7 +124,7 @@ function NeedButton({
   return (
     <button type="button" onClick={() => deck.pick(need.moment)}>
       <Glyph of={glyph} />
-      {needLine(recording, need)}
+      {needLine(recording, need, present.now)}
     </button>
   );
 }
