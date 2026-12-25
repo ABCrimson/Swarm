@@ -288,6 +288,7 @@
     h2 {
       font: 700 var(--text-xl) / var(--text-xl--line-height) var(--font-display);
       letter-spacing: -0.02em;
+      text-wrap: balance;
     }
 
     p {
@@ -354,7 +355,10 @@
       background: var(--color-surface-3);
     }
 
+    /* Pressed it has a plate, which must not lie over the spaces beside it. */
     &[aria-pressed="true"] {
+      margin-inline: 1px;
+      padding-inline: 5px;
       background: var(--color-thread);
       color: var(--color-void);
       text-decoration: none;
@@ -601,7 +605,8 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-content: center;
-    column-gap: 8px;
+    /* Both lines fit the lowest lane that has two; a higher one sets them apart. */
+    gap: clamp(0px, 100% - 30px, 4px) 8px;
     width: 100%;
     height: 100%;
     padding: 0 8px;
@@ -629,28 +634,28 @@
   }
 
   .rec-lane-name {
-    overflow: hidden;
+    overflow-x: clip;
     text-overflow: ellipsis;
     white-space: nowrap;
-    line-height: 1.35;
+    line-height: 1.2;
     font-weight: 600;
     color: var(--color-fg-bright);
   }
 
   .rec-lane-cost {
     align-self: center;
-    font: 400 var(--text-xs) / 1.35 var(--font-mono);
+    font: 400 var(--text-xs) / 1.2 var(--font-mono);
     font-variant-numeric: tabular-nums;
     color: var(--color-fg-muted);
   }
 
   .rec-lane-state {
     grid-column: 1 / -1;
-    overflow: hidden;
+    overflow-x: clip;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--text-sm);
-    line-height: 1.35;
+    line-height: 1.2;
     color: var(--color-fg-muted);
 
     /* Ten pixels that say the state without its colour: filled, hatched, open, dotted, crossed. */
@@ -845,7 +850,7 @@
 
   .rec-desk {
     display: grid;
-    grid-template-columns: var(--gutter) minmax(0, 1fr) 264px;
+    grid-template-columns: var(--gutter) minmax(0, 1fr) clamp(264px, 26cqw, 440px);
     height: 190px;
     margin: 0 var(--side);
     padding: 12px 0 12px;
@@ -879,6 +884,15 @@
     min-width: 0;
     padding-right: 28px;
     overflow: hidden auto;
+  }
+
+  /* It comes to rest between two blocks, not in the middle of one. */
+  .rec-desk .rec-moment {
+    scroll-snap-type: y proximity;
+
+    .rec-card > * {
+      scroll-snap-align: start;
+    }
   }
 
   /* What goes on below its edge fades out there. Without anything to scroll
@@ -933,6 +947,10 @@
 
     li:first-child span:last-child {
       color: var(--color-fg-bright);
+    }
+
+    li:nth-child(n + 6) {
+      display: none;
     }
   }
 
@@ -1049,6 +1067,18 @@
       -webkit-line-clamp: 2;
       overflow: hidden;
       max-width: 78ch;
+    }
+  }
+
+  /* One more fact, set like the ones above the chain, so that it is in view with them. */
+  .rec-desk .rec-said {
+    display: flex;
+    gap: 8px;
+
+    h3 {
+      flex: none;
+      font-size: inherit;
+      font-weight: 400;
     }
   }
 
@@ -1219,6 +1249,7 @@
       gap: 8px;
       min-height: 24px;
       color: var(--color-fg-bright);
+      text-align: left;
       cursor: pointer;
     }
 
@@ -1314,6 +1345,19 @@
     }
   }
 
+  /* ── More room ─────────────────────────────────── */
+
+  /* The details of a need are in view whole, down to the last thing its worker said. */
+  @container recorder (width >= 880px) and (height >= 800px) {
+    .rec-desk {
+      height: 228px;
+    }
+
+    .rec-just li:nth-child(n + 6) {
+      display: contents;
+    }
+  }
+
   /* ── Less room ─────────────────────────────────── */
 
   @container recorder (width >= 640px) and (height < 740px) {
@@ -1327,23 +1371,10 @@
     }
 
     .rec-desk {
+      /* A short pane has no line to spare for a long fade. */
+      --rec-fade: 8px;
       height: 164px;
       padding-block: 10px 4px;
-    }
-
-    /* One line of facts, so that the chain under them stays in view. */
-    .rec-desk .rec-card dl {
-      flex-wrap: nowrap;
-
-      > div {
-        flex: 0 1 auto;
-      }
-
-      dd {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
     }
 
     .rec-desk li:nth-child(5):not(.rec-chain *, .rec-inside *) {
@@ -1369,6 +1400,15 @@
 
     .rec-desk {
       grid-template-columns: var(--gutter) minmax(0, 1fr);
+
+      /* The details need the width: with it their facts and their chain are in view. */
+      &:has(.rec-card) {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      &:has(.rec-card) .rec-totals {
+        display: none;
+      }
     }
 
     .rec-transport {
@@ -1744,7 +1784,7 @@
 @keyframes rec-more {
   from,
   90% {
-    --rec-more: 32px;
+    --rec-more: var(--rec-fade, 24px);
   }
   to {
     --rec-more: 0;
