@@ -1,6 +1,6 @@
 import { createStore } from "jotai";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AlertThresholds, MetricsSnapshot } from "#lib/alerts";
+import type { AlertCooldowns, AlertThresholds, MetricsSnapshot } from "#lib/alerts";
 import {
   alertThresholdsAtom,
   DEFAULT_THRESHOLDS,
@@ -94,7 +94,7 @@ describe("evaluateThresholds", () => {
     it("suppresses an alert when within the cooldown window", () => {
       const snapshot: MetricsSnapshot = { cpuPercent: 85, memoryPercent: 50 };
       // Last alert was 10 seconds ago, inside the default cooldown
-      const cooldowns = { cpu: BASE_NOW - 10_000 };
+      const cooldowns: AlertCooldowns = { cpu: { at: BASE_NOW - 10_000, severity: "critical" } };
 
       const alerts = evaluateThresholds(
         snapshot,
@@ -111,7 +111,9 @@ describe("evaluateThresholds", () => {
     it("allows an alert after the cooldown has elapsed", () => {
       const snapshot: MetricsSnapshot = { cpuPercent: 85, memoryPercent: 50 };
       // Last alert was one second past the default cooldown
-      const cooldowns = { cpu: BASE_NOW - COOLDOWN_MS - 1_000 };
+      const cooldowns: AlertCooldowns = {
+        cpu: { at: BASE_NOW - COOLDOWN_MS - 1_000, severity: "critical" },
+      };
 
       const alerts = evaluateThresholds(
         snapshot,
@@ -128,7 +130,7 @@ describe("evaluateThresholds", () => {
     it("suppresses only the cooled-down metric, not others", () => {
       const snapshot: MetricsSnapshot = { cpuPercent: 85, memoryPercent: 92 };
       // CPU is in cooldown, memory is not
-      const cooldowns = { cpu: BASE_NOW - 5_000 };
+      const cooldowns: AlertCooldowns = { cpu: { at: BASE_NOW - 5_000, severity: "critical" } };
 
       const alerts = evaluateThresholds(
         snapshot,
@@ -141,6 +143,33 @@ describe("evaluateThresholds", () => {
       expect(alerts.find((a) => a.metric === "cpu")).toBeUndefined();
       expect(alerts.find((a) => a.metric === "memory")).toBeDefined();
     });
+
+    it("lets a warning rise to critical inside the cooldown", () => {
+      const alerts = evaluateThresholds(
+        { cpuPercent: 95, memoryPercent: 50 },
+        DEFAULT_THRESHOLDS,
+        { cpu: { at: BASE_NOW - 500, severity: "warning" } },
+        BASE_NOW,
+        COOLDOWN_MS,
+      );
+
+      expect(alerts.map((a) => a.severity)).toEqual(["critical"]);
+    });
+
+    it.for(["critical", "warning"] as const)(
+      "holds back a warning that follows a %s alert",
+      (severity) => {
+        const alerts = evaluateThresholds(
+          { cpuPercent: 75, memoryPercent: 50 },
+          DEFAULT_THRESHOLDS,
+          { cpu: { at: BASE_NOW - 500, severity } },
+          BASE_NOW,
+          COOLDOWN_MS,
+        );
+
+        expect(alerts).toEqual([]);
+      },
+    );
 
     it("alerts include timestamp matching the current time", () => {
       const snapshot: MetricsSnapshot = { cpuPercent: 75, memoryPercent: 50 };
@@ -181,14 +210,14 @@ describe("alert cooldown (parametrized)", () => {
   const hotSnapshot: MetricsSnapshot = { cpuPercent: 95, memoryPercent: 10 };
 
   it("suppresses a repeat alert inside a custom cooldown window", () => {
-    const cooldowns = { cpu: 10_000 };
+    const cooldowns: AlertCooldowns = { cpu: { at: 10_000, severity: "critical" } };
     // 55s after the last alert, with a 60s cooldown — still suppressed.
     const alerts = evaluateThresholds(hotSnapshot, thresholds, cooldowns, 65_000, 60_000);
     expect(alerts).toHaveLength(0);
   });
 
   it("fires again once the custom cooldown has elapsed", () => {
-    const cooldowns = { cpu: 10_000 };
+    const cooldowns: AlertCooldowns = { cpu: { at: 10_000, severity: "critical" } };
     const alerts = evaluateThresholds(hotSnapshot, thresholds, cooldowns, 75_000, 60_000);
     expect(alerts).toHaveLength(1);
     expect(alerts[0]?.severity).toBe("critical");
@@ -196,12 +225,18 @@ describe("alert cooldown (parametrized)", () => {
 
   it("fires exactly when the cooldown has just elapsed", () => {
     expect(
-      evaluateThresholds(hotSnapshot, thresholds, { cpu: 10_000 }, 70_000, 60_000),
+      evaluateThresholds(
+        hotSnapshot,
+        thresholds,
+        { cpu: { at: 10_000, severity: "critical" } },
+        70_000,
+        60_000,
+      ),
     ).toHaveLength(1);
   });
 
   it("applies the Settings default cooldown", () => {
-    const cooldowns = { cpu: 0 };
+    const cooldowns: AlertCooldowns = { cpu: { at: 0, severity: "critical" } };
     expect(
       evaluateThresholds(hotSnapshot, thresholds, cooldowns, COOLDOWN_MS - 1_000, COOLDOWN_MS),
     ).toHaveLength(0);
