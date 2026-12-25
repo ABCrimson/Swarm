@@ -449,6 +449,18 @@ describe("WorkerGraph — interactions", () => {
     expect(getDefaultStore().get(detailPanelOpenAtom)).toBe(true);
   });
 
+  it("describes what the keys do on a node, and never claims Delete removes it", async () => {
+    await renderWith(createWorker({ id: "w-a", name: "Alpha" }));
+
+    const description = document.getElementById(
+      nodeFor("w-a").getAttribute("aria-describedby") ?? "",
+    );
+
+    expect(description).toHaveTextContent("Press Enter To Open The Worker's Details");
+    expect(description).toHaveTextContent("Press L To Start An Annotation");
+    expect(description).not.toHaveTextContent(/delete|remove/i);
+  });
+
   it("draws a manual annotation edge from the keyboard: L arms a source, Enter on another node connects", async () => {
     const user = userEvent.setup();
     await renderWith(

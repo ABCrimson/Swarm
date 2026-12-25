@@ -1,6 +1,7 @@
 import "./graph.css";
 
 import type {
+  AriaLabelConfig,
   Connection,
   Dimensions,
   EdgeChangeset,
@@ -54,6 +55,16 @@ import { useWorkerStore } from "#store/workers";
 
 const nodeTypes = { worker: WorkerNode } satisfies NodeTypes;
 const edgeTypes = { provenance: ProvenanceEdge } satisfies EdgeTypes;
+
+// What a screen reader hears on focus. xyflow's defaults say Delete removes a
+// node, which is false here (nodes and measured edges are not deletable), and
+// name neither what Enter opens nor the L shortcut.
+const ARIA_LABELS = {
+  "node.a11yDescription.default":
+    "Press Enter To Open The Worker's Details, Then Use The Arrow Keys To Move The Node. Press L To Start An Annotation, Then Enter On Another Worker To Draw It.",
+  "edge.a11yDescription.default":
+    "Press Enter To Open The Causality Trace Of A Measured Edge, Or To Select A Manual Annotation, Which Delete Removes.",
+} satisfies Partial<AriaLabelConfig>;
 
 const ORIGIN: XYPosition = { x: 0, y: 0 };
 const NO_EDGE_IDS: ReadonlySet<string> = new Set();
@@ -530,6 +541,7 @@ function WorkerGraphInner({
         // edges; this app has no reconnect, so selection keeps 12's stacking.
         elevateEdgesOnSelect={false}
         deleteKeyCode={causalityTarget ? null : ["Backspace", "Delete"]}
+        ariaLabelConfig={ARIA_LABELS}
         proOptions={{ hideAttribution: true }}
       >
         <Background gap={20} size={1} />
