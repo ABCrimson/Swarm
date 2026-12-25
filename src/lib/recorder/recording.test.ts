@@ -1,0 +1,533 @@
+// The fold: what each recorded shape becomes, the traps the log sets, and that
+// folding it in pieces or from the middle gives what folding it whole gives.
+
+import { describe, expect, it } from "vitest";
+import { type DomainEvent, DomainEventSchema } from "#lib/event-bus";
+import { EVENT_PAYLOAD_SCHEMAS, isEventType } from "#lib/event-payloads";
+import { momentOf } from "#lib/recorder/as-of";
+import {
+  FOLD_AFTER_MS,
+  foldLog,
+  LogFold,
+  type Recording,
+  SILENT_AFTER_MS,
+} from "#lib/recorder/recording";
+import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
+
+const night = recordedNight();
+const recording = foldLog(night.events);
+
+const A = "00000000-0000-4000-8000-00000000000a";
+const B = "00000000-0000-4000-8000-00000000000b";
+const MINUTE = 60_000;
+
+/** A log of hand-written events, one seq and one second apart unless a row says otherwise. */
+function log(...rows: (Partial<DomainEvent> & { type: string; payload: object })[]): DomainEvent[] {
+  return rows.map((row, i) => ({ seq: i + 1, ts: (i + 1) * 1000, ...row }));
+}
+const call = (id: string, name: string, input: unknown = {}, turnId = "t") => ({
+  type: "agent_tool_call",
+  payload: { workerId: A, turnId, toolUseId: id, name, input },
+});
+const result = (id: string, content: unknown = "", isError = false, turnId = "t") => ({
+  type: "agent_tool_result",
+  payload: { workerId: A, turnId, toolUseId: id, isError, content },
+});
+const settled = (more: object = {}, turnId = "t") => ({
+  type: "agent_turn_settled",
+  payload: { workerId: A, turnId, status: "ok", durationMs: 0, ...more },
+});
+const session = (provider: string, sessionKey = "s") => ({
+  type: "agent_session_started",
+  payload: {
+    workerId: A,
+    provider,
+    sessionKey,
+    model: "m",
+    cwd: "/w",
+    capabilities: { nativeCost: provider === "claude_code" },
+  },
+});
+
+/** A recording as plain data, for comparing two of them. */
+const plain = ({ log: rows, ...rest }: Recording) => ({ ...rest, rows: [...rows] });
+
+describe("the recorded night", () => {
+  it("is a log the app accepts: valid envelopes and payloads, in order, causes first", () => {
+    let last = { seq: 0, ts: 0 };
+    const seen = new Set<number>();
+    for (const event of night.events) {
+      expect(DomainEventSchema.strict().safeParse(event).success).toBe(true);
+      if (!isEventType(event.type)) throw new Error(`unknown type ${event.type}`);
+      const parsed = EVENT_PAYLOAD_SCHEMAS[event.type].safeParse(event.payload);
+      expect(parsed.error?.issues, `${event.seq} ${event.type}`).toBeUndefined();
+      expect(event.seq).toBeGreaterThan(last.seq);
+      expect(event.ts).toBeGreaterThanOrEqual(last.ts);
+      if (event.causeSeq !== undefined) expect(seen).toContain(event.causeSeq);
+      seen.add(event.seq);
+      last = event;
+    }
+  });
+
+  it.each<[NightMoment, string, string]>([
+    ["chatStarted", "Night Desk", "chat"],
+    ["spawnedByTool", "Soak Test", "spawned"],
+    ["claudeAsked", "Flaky Ledger Test", "asked"],
+    ["threeSubagents", "API Pagination", "subagents"],
+    ["failed", "Flaky Ledger Test", "failed"],
+    ["handoff", "Flaky Ledger Test", "message"],
+    ["claudeInterrupted", "Flaky Ledger Test", "interrupted"],
+    ["goodCommit", "API Pagination", "commit"],
+    ["shipped", "API Pagination", "shipped"],
+    ["cutOff", "Rate Limiter", "cut"],
+    ["killed", "Rate Limiter", "killed"],
+    ["shellExited", "Soak Test", "exited"],
+    ["codexAsked", "CSV Importer", "asked"],
+    ["lastBeforeCrash", "CSV Importer", "silent"],
+    ["firstAfterCrash", "Invoice PDF", "spawned"],
+    ["nobodyAnswered", "Invoice PDF", "asked"],
+    ["fourSubagents", "Docs Sweep", "subagents"],
+    ["codexInterrupted", "Search Index", "interrupted"],
+    ["badCommit", "Invoice PDF", "commit"],
+    ["pushRejected", "Invoice PDF", "shipFailed"],
+    ["alreadyDenied", "Docs Sweep", "refused"],
+    ["stillWaiting", "Search Index", "asked"],
+  ])("marks %s on %s as %s", (label, worker, kind) => {
+    const moment = momentOf(recording, night.seqOf(label));
+    expect(moment?.kind).toBe(kind);
+    const lane = recording.lanes.get(moment?.worker ?? "");
+    expect(lane?.name).toBe(worker);
+  });
+
+  it.each<[NightMoment, NightMoment | null, string, string | null]>([
+    ["claudeAsked", null, "allowed", "22:35:14"],
+    ["codexAsked", "codexAnswered", "allowed", "02:21:17"],
+    ["nobodyAnswered", "deniedByTimeout", "timedOut", "05:50:59.060"],
+    ["stillWaiting", null, "waiting", null],
+  ])("closes the request %s with %s: %s", (asked, answered, outcome, end) => {
+    const request = recording.requests.get(night.seqOf(asked));
+    expect(request?.outcome).toBe(outcome);
+    expect(request?.end).toBe(end === null ? null : nightTime(end));
+    if (answered !== null) expect(request?.endSeq).toBe(night.seqOf(answered));
+  });
+
+  it("folds exactly the two stretches nobody recorded anything in", () => {
+    expect(recording.quiet.map(({ from, to }) => [from, to])).toEqual([
+      [nightTime("00:31:09.030"), nightTime("02:21:17")],
+      [nightTime("02:40:12"), nightTime("05:12:08")],
+    ]);
+    expect(recording.tears).toEqual([]);
+  });
+
+  it("names the session and gives every worker one lane in the order they appear", () => {
+    expect(recording.session).toBe("Harbor Overnight");
+    expect(
+      recording.lanes
+        .values()
+        .map(({ name, kind }) => `${name}: ${kind}`)
+        .toArray(),
+    ).toEqual([
+      "Night Desk: chat",
+      "API Pagination: agent",
+      "Flaky Ledger Test: agent",
+      "CSV Importer: agent",
+      "Rate Limiter: agent",
+      "Soak Test: terminal",
+      "Invoice PDF: agent",
+      "Docs Sweep: agent",
+      "Search Index: agent",
+    ]);
+  });
+
+  it("keeps who killed a worker, what it cut off and that its work was kept", () => {
+    const killed = momentOf(recording, night.seqOf("killed"));
+    const cut = momentOf(recording, night.seqOf("cutOff"));
+    expect(killed).toMatchObject({ by: night.workers["Night Desk"], kept: true });
+    expect(cut?.kind === "cut" && killed?.kind === "killed" && killed.turn === cut.turn).toBe(true);
+  });
+
+  it("ties each commit and settlement to its ship", () => {
+    const good = recording.ships.values().find(({ ok }) => ok === true);
+    const bad = recording.ships.values().find(({ ok }) => ok === false);
+    expect(good).toMatchObject({
+      commit: night.seqOf("goodCommit"),
+      endSeq: night.seqOf("shipped"),
+      error: null,
+    });
+    expect(bad).toMatchObject({
+      commit: night.seqOf("badCommit"),
+      endSeq: night.seqOf("pushRejected"),
+      error: { kind: "pushRejected", remedy: "fetchAndRebase" },
+    });
+  });
+
+  it("groups parallel subagents into one mark", () => {
+    const sizes = recording.moments.flatMap((m) => (m.kind === "subagents" ? m.calls.length : []));
+    expect(sizes).toEqual([3, 4]);
+  });
+});
+
+describe("turns", () => {
+  it("dates a CLI turn's start from its settlement, which nothing else records", () => {
+    const failed = momentOf(recording, night.seqOf("failed"));
+    const turn = recording.turns.get(failed?.kind === "failed" ? failed.turn : "");
+    expect(turn).toMatchObject({ start: nightTime("23:08:00"), startKnown: true });
+    expect(turn?.at).toBe(nightTime("23:13:07"));
+  });
+
+  it("knows an open turn only by its first event", () => {
+    const { turns } = foldLog(log(call("c", "Read"), call("d", "Read")));
+    expect(turns.get("t")).toMatchObject({
+      outcome: "open",
+      start: 1000,
+      startKnown: false,
+      last: 2000,
+      end: null,
+    });
+  });
+
+  it("does not let a turn begin before the one before it ended", () => {
+    const { turns } = foldLog(
+      log(settled({ durationMs: 500 }, "one"), call("c", "Read", {}, "two"), {
+        ts: 60_000,
+        ...settled({ durationMs: 60_000 }, "two"),
+      }),
+    );
+    expect(turns.get("two")?.start).toBe(1000);
+  });
+
+  it("takes a settlement of length 0 as one the adapter wrote, not as a start", () => {
+    const { turns } = foldLog(
+      log(
+        call("c", "Read"),
+        settled({ status: "error", error: "Process Exited Without A Receipt (Signal 9)" }),
+      ),
+    );
+    expect(turns.get("t")).toMatchObject({ outcome: "cut", start: 1000, startKnown: false });
+  });
+
+  it.each([
+    ["Turn Cancelled", "interrupted"],
+    ["Turn Interrupted", "interrupted"],
+    ["API Error: 529 Overloaded.", "failed"],
+    [null, "failed"],
+  ])("tells an interrupted turn from a failed one by its text: %s", (error, outcome) => {
+    const { turns } = foldLog(log(settled({ status: "error", error })));
+    expect(turns.get("t")?.outcome).toBe(outcome);
+  });
+
+  it("lets a chat turn, which never settles, reach as far as what it caused", () => {
+    const { turns } = foldLog(
+      log(
+        { type: "agent_turn_started", payload: { workerId: A, model: "m", requestId: "r" } },
+        { type: "file_written", payload: { path: "/f", bytes: 1 }, originWorker: A, causeSeq: 1 },
+        {
+          type: "worker_spawned",
+          payload: { workerId: B, name: "B" },
+          originWorker: A,
+          causeSeq: 1,
+        },
+        { type: "worker_state", payload: { workerId: B, state: "error" } },
+      ),
+    );
+    expect(turns.get("chat:1")).toMatchObject({ outcome: "unrecorded", last: 3000, end: null });
+  });
+
+  it("closes what a worker had open when it is killed or its session exits", () => {
+    const ask = {
+      type: "agent_permission_request",
+      payload: { workerId: A, turnId: "t", requestId: "r", tool: "Bash", input: {} },
+    };
+    for (const type of ["worker_killed", "agent_session_exited"]) {
+      const { turns, requests } = foldLog(log(ask, { type, payload: { workerId: A } }));
+      expect(turns.get("t")).toMatchObject({ outcome: "cut", end: 2000 });
+      expect(requests.get(1)).toMatchObject({ outcome: "abandoned", end: 2000 });
+    }
+  });
+
+  it("does not blame a kill for a turn that had been cut off long before", () => {
+    const died = settled({ status: "error", error: "Process Exited Without A Receipt" });
+    const { moments } = foldLog(
+      log(died, { ts: 60 * MINUTE, type: "worker_killed", payload: { workerId: A } }),
+    );
+    expect(moments.at(-1)).toMatchObject({ kind: "killed", turn: null });
+  });
+});
+
+describe("a turn that falls silent", () => {
+  const events = log(call("c", "Bash"));
+
+  it("is marked where it was last heard, once it has been quiet long enough", () => {
+    expect(foldLog(events, 1000 + SILENT_AFTER_MS).moments).toEqual([]);
+    expect(foldLog(events, 1001 + SILENT_AFTER_MS).moments).toMatchObject([
+      { kind: "silent", at: 1000, seq: 1, turn: "t" },
+    ]);
+  });
+
+  it("tells when the next one will, and takes the mark back when the turn goes on", () => {
+    const fold = new LogFold();
+    fold.append(events);
+    fold.snapshot();
+    expect(fold.silenceAt).toBe(1000 + SILENT_AFTER_MS);
+    expect(fold.snapshot(fold.silenceAt + 1).moments).toHaveLength(1);
+    fold.append([{ seq: 9, ts: 2000 + SILENT_AFTER_MS, ...result("c") }]);
+    expect(fold.snapshot().moments).toEqual([]);
+  });
+
+  it("is not silent while it waits on a person", () => {
+    const ask = { workerId: A, turnId: "t", requestId: "0", tool: "commandExecution" };
+    const rows = log(session("codex"), {
+      type: "agent_permission_request",
+      payload: { ...ask, input: { itemId: "c" } },
+    });
+    expect(foldLog(rows, 60 * MINUTE).moments).toMatchObject([{ kind: "asked" }]);
+  });
+
+  it("stands in log order among the other marks", () => {
+    const kinds = foldLog(
+      log({ type: "worker_spawned", payload: { workerId: A, name: "A" } }, call("c", "Bash"), {
+        type: "worker_spawned",
+        payload: { workerId: B, name: "B" },
+      }),
+      60 * MINUTE,
+    ).moments.map(({ kind }) => kind);
+    expect(kinds).toEqual(["spawned", "silent", "spawned"]);
+  });
+});
+
+describe("permission requests", () => {
+  const ask = (input: object, more: object = {}) => ({
+    type: "agent_permission_request",
+    payload: { workerId: A, turnId: "t", requestId: "r", tool: "Bash", input, ...more },
+  });
+
+  it("ties a Claude Code request to its call by tool and input, one call each", () => {
+    const { requests } = foldLog(
+      log(
+        call("other", "Bash", { command: "a" }),
+        call("one", "Bash", { command: "b" }),
+        call("two", "Bash", { command: "b" }),
+        ask({ command: "b" }),
+        ask({ command: "b" }),
+        result("two"),
+      ),
+    );
+    expect(requests.get(4)).toMatchObject({ call: "one", outcome: "waiting" });
+    expect(requests.get(5)).toMatchObject({ call: "two", outcome: "allowed" });
+  });
+
+  it("ties it to a call that is recorded after it", () => {
+    const { requests } = foldLog(
+      log(ask({ command: "b" }), call("c", "Bash", { command: "b" }), result("c")),
+    );
+    expect(requests.get(1)).toMatchObject({ call: "c", outcome: "allowed", end: 3000 });
+  });
+
+  it("closes a Codex request whose call lies before the loaded log", () => {
+    const { requests } = foldLog(
+      log(ask({ itemId: "c" }, { tool: "commandExecution" }), result("c", { exitCode: 0 })),
+    );
+    expect(requests.get(1)?.outcome).toBe("allowed");
+  });
+
+  it.each([
+    ["Denied By The User", "denied"],
+    ["No Decision Arrived In Time; Denied Automatically", "timedOut"],
+    [[{ type: "text", text: "Denied By The User" }], "denied"],
+    [{ status: "declined", exitCode: null }, "denied"],
+    [{ status: "failed", exitCode: 2 }, "allowed"],
+    ["Exit code 1\nboom", "allowed"],
+    ["something else", "unclear"],
+  ])("reads the answer from a failed result: %j", (content, outcome) => {
+    const { requests } = foldLog(log(ask({ itemId: "c" }), result("c", content, true)));
+    expect(requests.get(1)?.outcome).toBe(outcome);
+  });
+
+  it("gives up on a request when its turn settles", () => {
+    const { requests } = foldLog(log(ask({ command: "b" }), settled()));
+    expect(requests.get(1)).toMatchObject({ outcome: "abandoned", end: 2000 });
+  });
+
+  it("expires only Claude Code's, whose adapter denies them after ten minutes", () => {
+    const expiry = (provider: string) =>
+      foldLog(log(session(provider), ask({}))).requests.get(2)?.expires;
+    expect(expiry("claude_code")).toBe(2000 + 10 * MINUTE);
+    expect(expiry("codex")).toBeNull();
+  });
+});
+
+describe("files and money", () => {
+  it("counts files from both sources, once each, and none from a failed edit", () => {
+    const { files } = foldLog(
+      log(
+        session("codex"),
+        { type: "file_written", payload: { path: "/w/plan.md", bytes: 1 }, originWorker: A },
+        call("e", "Edit", { file_path: "/w/plan.md" }),
+        result("e"),
+        call("f", "fileChange", { changes: [{ path: "/w/a.ts" }, { path: "/w/b.ts" }] }),
+        result("f"),
+        call("g", "Write", { file_path: "/w/c.ts" }),
+        result("g", "no", true),
+      ),
+    );
+    expect(files.map(({ path, distinct }) => [path, distinct])).toEqual([
+      ["plan.md", 1],
+      ["plan.md", 1],
+      ["a.ts", 2],
+      ["b.ts", 3],
+    ]);
+  });
+
+  it("takes Codex tokens as the thread's last running total, and a turn's as the difference", () => {
+    const total = (totalTokens: number) => ({ costUsd: null, usage: { total: { totalTokens } } });
+    const { lanes, turns, spend } = foldLog(
+      log(
+        session("codex", "one"),
+        settled(total(100), "a"),
+        settled(total(250), "b"),
+        session("codex", "two"),
+        settled(total(40), "c"),
+      ),
+    );
+    expect(lanes.get(A)?.money.map(({ tokens }) => tokens)).toEqual([100, 250, 290]);
+    expect(["a", "b", "c"].map((id) => turns.get(id)?.tokens)).toEqual([100, 150, 40]);
+    expect(lanes.get(A)?.priced).toBe(false);
+    expect(turns.get("a")?.dollars).toBeNull();
+    expect(spend).toEqual([]);
+  });
+
+  it("adds up Claude Code's prices and tokens, and nothing for a killed turn", () => {
+    const usage = { input_tokens: 1, cache_read_input_tokens: 8, output_tokens: 2 };
+    const { lanes, spend } = foldLog(
+      log(
+        session("claude_code"),
+        settled({ costUsd: 0.5, usage }, "a"),
+        settled({ costUsd: null, usage: null }, "b"),
+        settled({ costUsd: 0.25, usage }, "c"),
+      ),
+    );
+    expect(spend.map(({ dollars }) => dollars)).toEqual([0.5, 0.75]);
+    expect(lanes.get(A)?.money.at(-1)).toMatchObject({ dollars: 0.75, tokens: 22 });
+  });
+});
+
+describe("what the log cannot be trusted for", () => {
+  it("does not take a hole in the seqs for missing history, or for quiet", () => {
+    const { quiet, tears } = foldLog(log(call("c", "Read"), { seq: 90_000, ...result("c") }));
+    expect([quiet, tears]).toEqual([[], []]);
+  });
+
+  it("folds only what is longer than the threshold", () => {
+    const quietAfter = (ms: number) =>
+      foldLog(log(call("c", "Read"), { ts: 1000 + ms, ...result("c") })).quiet.length;
+    expect(quietAfter(FOLD_AFTER_MS)).toBe(0);
+    expect(quietAfter(FOLD_AFTER_MS + 1)).toBe(1);
+  });
+
+  it("marks a tear where history is not loaded, however long, and claims no quiet there", () => {
+    const fold = new LogFold();
+    fold.append(log(call("c", "Read")));
+    fold.append([{ seq: 9, ts: 60 * MINUTE, ...result("c") }], true);
+    const { quiet, tears } = fold.snapshot();
+    expect(quiet).toEqual([]);
+    expect(tears).toEqual([{ from: 1000, to: 60 * MINUTE, fromSeq: 1, toSeq: 9 }]);
+  });
+
+  it("keeps an unknown type, and a known one it cannot read, as plain marks", () => {
+    const { moments } = foldLog(
+      log(
+        { type: "quantum_leap", payload: { workerId: A } },
+        { type: "agent_tool_call", payload: { workerId: A } },
+        { type: "ship_settled", payload: {} },
+        { type: "novelty", payload: Object.create(null) },
+      ),
+    );
+    expect(moments.map((m) => (m.kind === "other" ? [m.type, m.worker] : m))).toEqual([
+      ["quantum_leap", A],
+      ["agent_tool_call", A],
+      ["ship_settled", null],
+      ["novelty", null],
+    ]);
+  });
+
+  it("holds time still when the system clock was set back", () => {
+    const { moments, to } = foldLog(
+      log(
+        { ts: 9000, type: "worker_spawned", payload: { workerId: A, name: "A" } },
+        { ts: 4000, type: "worker_killed", payload: { workerId: A } },
+      ),
+    );
+    expect([moments.map(({ at }) => at), to]).toEqual([[9000, 9000], 9000]);
+  });
+
+  it("does not invent a name for a worker whose spawn is not loaded", () => {
+    const { lanes } = foldLog(log({ type: "worker_killed", payload: { workerId: A } }));
+    expect(lanes.get(A)).toMatchObject({ name: null, spawn: null, kind: "unknown" });
+  });
+});
+
+describe("folding in pieces", () => {
+  it.each([1, 7, 400])("gives the same recording when it grows by %i events", (size) => {
+    const fold = new LogFold();
+    for (let from = 0; from < night.events.length; from += size) {
+      fold.append(night.events.slice(from, from + size));
+      if (size > 1) fold.snapshot();
+    }
+    expect(plain(fold.snapshot())).toEqual(plain(recording));
+  });
+
+  it.each(["codexAsked", "shipped", "firstAfterCrash"] as const)(
+    "gives the same recording when what lies before %s comes later",
+    (label) => {
+      const cut = night.events.findIndex(({ seq }) => seq === night.seqOf(label));
+      const fold = new LogFold();
+      fold.append(night.events.slice(cut));
+      const partial = fold.snapshot();
+      const slices = [...fold.prepend(night.events.slice(0, cut), 100)];
+      expect(slices.length).toBeGreaterThan(5);
+      expect(plain(fold.snapshot())).toEqual(plain(recording));
+      expect([...partial.log]).toHaveLength(night.events.length - cut);
+    },
+  );
+
+  it("answers with the log it had until the last slice of an earlier page is in", () => {
+    const fold = new LogFold();
+    fold.append(night.events.slice(500));
+    const before = plain(fold.snapshot());
+    const steps = fold.prepend(night.events.slice(0, 500), 100);
+    steps.next();
+    expect(plain(fold.snapshot())).toEqual(before);
+  });
+
+  it("keeps a tear when an earlier page goes in", () => {
+    const fold = new LogFold();
+    const [first, second, third] = log(call("a", "Read"), call("b", "Read"), call("c", "Read"));
+    if (!first || !second || !third) throw new Error("three rows");
+    fold.append([second]);
+    fold.append([third], true);
+    fold.prepend([first], 10).next();
+    expect(fold.snapshot().tears).toMatchObject([{ fromSeq: 2, toSeq: 3 }]);
+  });
+
+  it("skips an event it already has", () => {
+    const fold = new LogFold();
+    fold.append(night.events);
+    fold.append(night.events.slice(-50));
+    expect(fold.length).toBe(night.events.length);
+  });
+
+  it("leaves an earlier snapshot as it was and shares what did not change", () => {
+    const fold = new LogFold();
+    fold.append(night.events.slice(0, -1));
+    const before = fold.snapshot();
+    const copy = structuredClone(plain(before));
+    fold.append(night.events.slice(-1));
+    const after = fold.snapshot();
+    expect(plain(before)).toEqual(copy);
+    const touched = night.events.at(-1)?.payload;
+    const worker = Reflect.get(Object(touched), "workerId");
+    for (const [id, lane] of after.lanes) {
+      expect(lane === before.lanes.get(id), lane.name ?? id).toBe(id !== worker);
+    }
+  });
+});
