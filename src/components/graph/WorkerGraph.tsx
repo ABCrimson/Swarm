@@ -593,8 +593,8 @@ function WorkerGraphInner({
         onMoveStart={() => {
           userMoved.current = true;
         }}
-        // Below xyflow's default 0.5, so that a fit shows the whole graph in
-        // the narrow pane beside the detail panel.
+        // Below xyflow's default 0.5, where a fit in the narrow pane beside the
+        // detail panel already cuts a graph three nodes wide.
         minZoom={0.2}
         // Focus leaving the graph disarms a pending link. (On the flow
         // wrapper, not the outer div: Biome rejects handlers on static elements.)

@@ -253,7 +253,7 @@ export function WorkerDetail({ worker }: WorkerDetailProps): React.ReactElement 
   return (
     <div
       data-worker-detail={worker.id}
-      className="flex h-full w-80 flex-col overflow-hidden border-l border-border bg-surface-1"
+      className="flex h-full w-full flex-col overflow-hidden border-l border-border bg-surface-1"
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-border p-4">
