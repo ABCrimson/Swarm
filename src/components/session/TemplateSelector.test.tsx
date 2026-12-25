@@ -166,4 +166,13 @@ describe("TemplateSelector — Trojan Source", () => {
 
     expect(await screen.findByText(String.raw`a\u202Eb`)).toBeInTheDocument();
   });
+
+  it("shows a template description with a bidi override as escaped data", async () => {
+    await renderSelector({
+      templates: [{ ...USER_TEMPLATE, description: "c\u202Ed" }],
+      failed: false,
+    });
+
+    expect(await screen.findByText(String.raw`c\u202Ed`)).toBeInTheDocument();
+  });
 });

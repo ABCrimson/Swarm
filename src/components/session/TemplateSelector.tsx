@@ -164,13 +164,15 @@ function TemplateCard({
       disabled={unavailable}
       aria-describedby={unavailable ? unavailableReasonId : undefined}
       onClick={() => onSelect(template)}
-      className={`cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 rounded-lg border border-[oklch(0.26_0.04_220/0.5)] bg-[oklch(0.16_0.03_220/0.6)] p-4 text-left hover:border-border-3 hover:bg-surface-3/60 backdrop-blur-[8px] ${CARD_MOTION_CLASS}`}
+      className={`cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 rounded-lg border border-[oklch(0.26_0.04_220/0.5)] bg-[oklch(0.16_0.03_220/0.6)] p-4 text-left enabled:hover:border-border-3 enabled:hover:bg-surface-3/60 backdrop-blur-[8px] ${CARD_MOTION_CLASS}`}
       style={{ "--i": Math.min(index, MAX_STAGGERED) }}
     >
       <span className="mb-1 block text-sm font-semibold text-[oklch(0.88_0.04_220)] font-display">
         {escapeForDisplay(template.name)}
       </span>
-      <span className="mb-2 line-clamp-2 text-xs text-fg-dim">{template.description}</span>
+      <span className="mb-2 line-clamp-2 text-xs text-fg-dim">
+        {escapeForDisplay(template.description)}
+      </span>
       <Pill tone="info" size="sm">
         {pluralizeWorkers(template.workerConfigs.length)}
       </Pill>
