@@ -21,7 +21,9 @@ type Handler = LooseHandler<{ seq: number; payload: unknown }>;
 
 const registered = new Map<string, Handler>();
 
-vi.mock(import("#lib/event-bus"), () => ({
+vi.mock(import("#lib/event-bus"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  onAttached: vi.fn(() => () => {}),
   onEvent: vi.fn((type: string, handler: Handler) => {
     registered.set(type, handler);
     return () => registered.delete(type);

@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
+import { attachSessions } from "#lib/agent-attach";
 import { escapeForDisplay } from "#lib/display-escape";
-import { onEvent } from "#lib/event-bus";
+import { onAttached, onEvent } from "#lib/event-bus";
 import { errorMessage } from "#lib/is-error";
 import { agentCancel } from "#lib/tauri";
 import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-sessions";
@@ -29,7 +30,11 @@ function sendRequestedCancel(workerId: string): void {
  * Bridges the `agent_*` event family onto `useAgentSessionStore`, the
  * way `#hooks/useWorkerEvents` bridges `worker_*` onto the worker store:
  *
+ * - each time the stream attaches, the server's session list → `hydrate`
+ *   (`#lib/agent-attach`), after the subscriptions, so no event falls between
+ *   the two;
  * - `agent_session_started` → `setSession`, `agent_session_exited` →
+ *   `endSession` (the chat stays readable), `worker_killed` →
  *   `removeSession`, `agent_model_changed` → `changeModel`;
  * - every transcript event (deltas, blocks, tool calls and results,
  *   permission requests, turn receipts) → `applyEvent`, so each
@@ -42,21 +47,28 @@ function sendRequestedCancel(workerId: string): void {
  */
 export function useAgentSessionEvents(): void {
   useEffect(() => {
-    const { setSession, removeSession, changeModel, applyEvent } = useAgentSessionStore.getState();
+    const { setSession, endSession, removeSession, changeModel, applyEvent } =
+      useAgentSessionStore.getState();
+    const stop = new AbortController();
 
     const offs = [
-      onEvent("agent_session_started", ({ payload }) => setSession(payload.workerId, payload)),
-      onEvent("agent_session_exited", ({ payload }) => removeSession(payload.workerId)),
-      onEvent("agent_model_changed", ({ payload }) => changeModel(payload)),
+      onEvent("agent_session_started", ({ seq, payload }) =>
+        setSession(payload.workerId, payload, seq),
+      ),
+      onEvent("agent_session_exited", ({ seq, payload }) => endSession(payload.workerId, seq)),
+      onEvent("worker_killed", ({ payload }) => removeSession(payload.workerId)),
+      onEvent("agent_model_changed", ({ seq, payload }) => changeModel(payload, seq)),
       ...TRANSCRIPT_TYPES.map((type) =>
         onEvent(type, (e) => {
-          applyEvent({ type, seq: e.seq, payload: e.payload } as AgentTranscriptEvent);
+          applyEvent({ type, seq: e.seq, ts: e.ts, payload: e.payload } as AgentTranscriptEvent);
           sendRequestedCancel(e.payload.workerId);
         }),
       ),
+      onAttached(() => void attachSessions(stop.signal)),
     ];
 
     return () => {
+      stop.abort();
       for (const off of offs) off();
     };
   }, []);
