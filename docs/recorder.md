@@ -116,8 +116,8 @@ Intel Core Ultra 9 290HX Plus while other work kept every core busy:
 | Chromium | All 50,000 | 16.8 ms | Five in 2 of 15 sessions of six drags each, the longest 150 ms; cause not found |
 | WebKit in a 4-core Linux container, no GPU | Newest 5,000 | 81 to 173 ms; 29 to 33 ms while the machine was quiet | A fifth to three fifths on the busy machine |
 
-After a garbage collection the JavaScript heap holds 10 MB with 5,000 events and 22 MB with 50,000
-(Chromium).
+After those drags and a garbage collection the JavaScript heap holds 13 MB with 5,000 events and 25 MB with
+50,000 (Chromium).
 
 - **WebKit's long frames are paint, not script.** Layout takes about 1 ms a frame. When text changes, WebKit
   without a GPU also redoes the `backdrop-filter` of the app shell's `glass-panel` surfaces. Nine plain lines
