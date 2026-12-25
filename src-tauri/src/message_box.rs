@@ -82,7 +82,7 @@ impl MessageBox {
         parent: Option<&gtk::ApplicationWindow>,
         then: impl FnOnce(bool) + 'static,
     ) -> gtk::MessageDialog {
-        use gtk::prelude::{DialogExt, GtkWindowExt, MessageDialogExt};
+        use gtk::prelude::{DialogExt, GtkWindowExt, MessageDialogExt, WidgetExt};
         use gtk::{ButtonsType, DialogFlags, MessageType, ResponseType};
 
         let kind = match self.buttons {
@@ -110,12 +110,19 @@ impl MessageBox {
             }
         }
         // `close` answers once more (`DeleteEvent`) before it destroys the
-        // dialog; `take` leaves nothing for that second answer.
-        let then = std::cell::Cell::new(Some(then));
+        // dialog, and a destroyed parent takes the dialog with it unanswered:
+        // `take` leaves exactly one answer, and that last case is a "no".
+        let then = std::rc::Rc::new(std::cell::Cell::new(Some(then)));
+        let unanswered = std::rc::Rc::clone(&then);
         dialog.connect_response(move |dialog, response| {
             if let Some(then) = then.take() {
                 dialog.close();
                 then(response == ResponseType::Accept);
+            }
+        });
+        dialog.connect_destroy(move |_| {
+            if let Some(then) = unanswered.take() {
+                then(false);
             }
         });
         dialog
@@ -162,6 +169,16 @@ mod tests {
         assert_eq!(answers(ask, |d| d.response(ResponseType::Accept)), [true]);
         assert_eq!(answers(ask, |d| d.response(ResponseType::Cancel)), [false]);
         assert_eq!(answers(ask, GtkWindowExt::close), [false]);
+        // A parent that goes away takes the dialog with it. The dialog's modal
+        // grab would drop the parent's close, so the case lifts it first.
+        let parent = gtk::ApplicationWindow::builder().build();
+        parent.show_all();
+        let parent_closes = |d: &gtk::MessageDialog| {
+            d.set_transient_for(Some(&parent));
+            d.set_modal(false);
+            parent.close();
+        };
+        assert_eq!(answers(ask, parent_closes), [false]);
         assert_eq!(
             answers(Buttons::Dismiss, |d| d.response(ResponseType::Close)),
             [false]

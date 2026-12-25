@@ -40,3 +40,19 @@ it("answers no to a click on the backdrop", async () => {
   await userEvent.pointer({ coords: { x: 5, y: 5 }, keys: "[MouseLeft]" });
   await expect.poll(() => onClose.mock.calls).toEqual([[false]]);
 });
+
+it("answers no to the backdrop where the engine lacks `closedby`", async () => {
+  // Hides the feature test and the native light dismiss, as an older WebKit would.
+  const closedBy = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "closedBy");
+  if (closedBy === undefined) throw new Error("this engine lacks closedBy already");
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "closedBy");
+  onTestFinished(() => {
+    Object.defineProperty(HTMLDialogElement.prototype, "closedBy", closedBy);
+  });
+  const onClose = ask();
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog).toBeVisible();
+  dialog.element().removeAttribute("closedby");
+  await userEvent.pointer({ coords: { x: 5, y: 5 }, keys: "[MouseLeft]" });
+  await expect.poll(() => onClose.mock.calls).toEqual([[false]]);
+});

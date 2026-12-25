@@ -1,6 +1,6 @@
-import { useId } from "react";
+import { useId, useRef } from "react";
 import { Button } from "./Button.tsx";
-import { showModalOnMount } from "./dialog.tsx";
+import { isOutside, showModalOnMount } from "./dialog.tsx";
 
 interface ConfirmDialogProps {
   readonly title: string;
@@ -36,13 +36,30 @@ export function ConfirmDialog({
 }: ConfirmDialogProps): React.ReactElement {
   const titleId = useId();
   const descriptionId = useId();
+  const backdropPressRef = useRef(false);
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the keyboard path is Escape (the dialog's native `cancel`); this click handler only adds backdrop dismissal where `closedby` is missing.
     <dialog
       ref={showModalOnMount}
       role="alertdialog"
       closedby="any"
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
+      onPointerDown={(event) => {
+        backdropPressRef.current =
+          event.target === event.currentTarget &&
+          isOutside(event.currentTarget, event.clientX, event.clientY);
+      }}
+      onClick={(event) => {
+        // Only engines without `closedby` (older WKWebView and WebKitGTK) take
+        // this path: a press and a release that both land on the backdrop.
+        const pressed = backdropPressRef.current;
+        backdropPressRef.current = false;
+        if ("closedBy" in HTMLDialogElement.prototype) return;
+        const dialog = event.currentTarget;
+        if (pressed && event.target === dialog && isOutside(dialog, event.clientX, event.clientY))
+          dialog.close();
+      }}
       onClose={(event) => onClose(event.currentTarget.returnValue === CONFIRMED)}
       className={DIALOG_CLASS}
     >
