@@ -102,14 +102,14 @@ function requestMenu(node: HTMLElement, point: { x: number; y: number }, buttons
   );
 }
 
-describe("WorkerGraph viewport (real browser)", () => {
-  /** The viewport's pan and zoom as a matrix (engines spell an untouched one differently). */
-  const viewport = (): DOMMatrixReadOnly => {
-    const element = document.querySelector(".react-flow__viewport");
-    if (element === null) throw new Error("No Viewport");
-    return new DOMMatrixReadOnly(getComputedStyle(element).transform);
-  };
+/** The viewport's pan and zoom as a matrix (engines spell an untouched one differently). */
+function viewport(): DOMMatrixReadOnly {
+  const element = document.querySelector(".react-flow__viewport");
+  if (element === null) throw new Error("No Viewport");
+  return new DOMMatrixReadOnly(getComputedStyle(element).transform);
+}
 
+describe("WorkerGraph viewport (real browser)", () => {
   it("fits the graph again when the last worker left and a new one arrives", async () => {
     mount();
     await nodeA();
@@ -166,24 +166,21 @@ describe("WorkerGraph fit and overlays (real browser)", () => {
     );
   };
 
-  const scale = (): number =>
-    new DOMMatrixReadOnly(
-      getComputedStyle(document.querySelector(".react-flow__viewport") ?? document.body).transform,
-    ).a;
-
-  /** Resolves once the pan/zoom animation has left the scale unchanged for a while. */
+  /**
+   * The scale once the layout has landed, the graph has been fitted and 20
+   * drawn frames (at 60 Hz longer than the 300 ms pan/zoom animation) have
+   * left it alone. It counts frames, not time: WebKit on a runner without a
+   * GPU can take 100 ms and more for each one.
+   */
   const settled = async (): Promise<number> => {
+    const status = () => document.querySelector(".worker-graph [role=status]")?.textContent;
+    await expect.poll(status).toBe("");
+    await expect.poll(() => viewport().isIdentity).toBe(false);
     let last = Number.NaN;
-    await expect
-      .poll(
-        () => {
-          const before = last;
-          last = scale();
-          return last === before;
-        },
-        { interval: 350, timeout: 10_000 },
-      )
-      .toBe(true);
+    for (let now = viewport().a; now !== last; now = viewport().a) {
+      last = now;
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
     return last;
   };
 

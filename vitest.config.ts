@@ -105,6 +105,9 @@ export default defineConfig({
         test: {
           name: "browser",
           include: ["src/**/*.browser.test.tsx"],
+          // Vitest's default of 1 s is too short for the first drawn frame of a
+          // suite: WebKit without a GPU on 4 cores took up to 0.87 s for it.
+          expect: { poll: { timeout: 5_000 } },
           // No setup file: the Tauri mocks and jsdom polyfills are for jsdom,
           // and a browser suite renders against the real platform.
           browser: {
