@@ -84,13 +84,15 @@ export function Totals({
   // Money whose session start is not loaded has no provider to name.
   const priced = known.length === 0 && swarm.dollars > 0 ? ["Agents"] : known;
   const { from } = recording.log;
-  const span = partial ? `From ${stamp(from, recording.to - from)} To` : "By";
+  const start = stamp(from, recording.to - from);
+  // The heading, when there is one, has said the time.
+  const counted = priced.length > 0 ? "Since Then" : `Since ${start}`;
   return (
     <section className="rec-totals" aria-label="Totals At The Playhead">
       {priced.length > 0 && (
         <>
           <h2>
-            Spent On {priced.join(" And ")} {span} {clock(swarm.at)}
+            Spent On {priced.join(" And ")} {partial ? `From ${start} To` : "By"} {clock(swarm.at)}
           </h2>
           <strong>{dollars(swarm.dollars)}</strong>
         </>
@@ -101,7 +103,7 @@ export function Totals({
         </p>
       )}
       <p>
-        {pluralize("File", swarm.files)} Written{partial && " Since Then"}
+        {pluralize("File", swarm.files)} Written{partial && ` ${counted}`}
       </p>
     </section>
   );

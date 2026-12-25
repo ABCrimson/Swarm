@@ -865,6 +865,10 @@
     padding-right: 20px;
     color: var(--color-fg-muted);
 
+    h2 {
+      text-wrap: balance;
+    }
+
     strong {
       display: block;
       font-size: var(--text-2xl);
