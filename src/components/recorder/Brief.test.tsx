@@ -56,9 +56,9 @@ const died = settled({
 });
 
 interface Lack {
-  readonly before?: true;
+  readonly before?: boolean;
   readonly within?: number;
-  readonly after?: true;
+  readonly after?: boolean;
 }
 
 /** The rows a minute apart, read 3 minutes after the last. */

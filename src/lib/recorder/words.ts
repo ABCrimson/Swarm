@@ -203,7 +203,7 @@ export function tell(recording: Recording, moment: Moment): Line {
 }
 
 /** Whether the exit at `seq` is known to be of the worker's shell and no more: its agent ran on, or may have. */
-export function isShellOnly(lane: Lane | undefined, seq: number): boolean {
+function isShellOnly(lane: Lane | undefined, seq: number): boolean {
   if (lane === undefined || lane.kind === "unknown") return true;
   return lane.kind === "agent" && lane.ends.every((end) => end.seq !== seq);
 }

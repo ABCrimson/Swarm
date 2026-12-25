@@ -56,9 +56,9 @@ const typed: Row = ["worker_input", { preview: "ls" }];
 
 /** What a log lacks: what came `before` its rows, what lay `within` them after so many, or what came `after` them. */
 interface Lack {
-  readonly before?: true;
+  readonly before?: boolean;
   readonly within?: number;
-  readonly after?: true;
+  readonly after?: boolean;
 }
 const ALL: Lack = {};
 
