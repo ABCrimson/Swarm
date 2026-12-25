@@ -19,9 +19,9 @@
 // suite pins which engine does which).
 //
 // Except in the legend case, the ELK layout runs in the test-only worker fake,
-// which places node `i` at ((i + 1) × 100, (i + 1) × 50). `#lib/tauri` is mocked in spy mode, as in
-// SessionCard's suite: it sits in an import cycle the browser mocker's
-// `importOriginal` never settles on.
+// which places node `i` at ((i + 1) × 100, (i + 1) × 50). `#lib/tauri` is
+// mocked in spy mode, as in SessionCard's suite: it sits in an import cycle
+// the browser mocker's `importOriginal` never settles on.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";

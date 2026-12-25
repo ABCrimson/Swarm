@@ -20,8 +20,8 @@ export function showsMiniMap(width: number): boolean {
 /**
  * The room a fit leaves around the nodes in a pane of `width` px, so that no
  * node ends up under an overlay: the edge legend above (`top` px, from
- * `legendClearance`), the button column on the right, and the minimap (or, without it, the "No Measured Causality Yet"
- * hint) below.
+ * `legendClearance`), the button column on the right, and the minimap (or,
+ * without it, the "No Measured Causality Yet" hint) below.
  */
 export function fitViewPadding(width: number, top: number) {
   return {
