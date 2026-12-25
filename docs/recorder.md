@@ -29,8 +29,12 @@ one of them without breaking a type.
 - **A crash records nothing.** A worker unheard for 15 minutes in the middle of a turn is drawn as silent,
   not as working or failed.
 - **The log cannot say which workers exist now.** The page passes the ids of the worker store as `live`,
-  and `null` until the backend's list has arrived. With `null` a request is never announced as waiting on
-  you, because its worker may be gone.
+  and `null` until the backend's list has arrived. With `null` every request without a recorded end
+  counts as waiting, so one left behind by a crash can be announced until the list is in; with the list, a
+  request of a worker that is gone stops waiting once that worker counts as silent.
+- **A shell that exits does not end the worker's agent session.** `worker_state: error` says only that the
+  worker's terminal is gone. An agent's turns and requests go on after it, until `agent_session_exited` or
+  `worker_killed`.
 - **The adapters record no cause.** A link in the details is either the log's own `causeSeq` or a join on an
   id both events carry (tool call, turn, ship), and it always says which. An inferred link must never be
   drawn like a recorded one.
@@ -51,6 +55,10 @@ one of them without breaking a type.
   as "Not Loaded". Drawing it as quiet would claim that nothing happened.
 - The live subscription and the event bus's cursor are taken in the same tick: what the cursor covers is
   read from the log, everything after it arrives live.
+- The feed starts with the first visit and follows the log until the app closes, so what is loaded grows with
+  the live events; nothing is dropped from it.
+- **Sums and names come from what is loaded.** While earlier events are not, the brief and the totals say from
+  when they count, and a worker whose spawn is among them gets its name from the `names` prop.
 - A stretch of more than five minutes in which no worker recorded anything folds, with its length on the
   crease. Pixels are therefore not proportional to time across a fold. Go through `Scale`, never through a
   factor.
@@ -73,6 +81,8 @@ more is an absence. Do not reduce this to `visibilitychange`.
 - The lower canvas is drawn again only when the view changes, never when the playhead moves. The playhead,
   the veil and the grip are elements that move by `transform`. The upper canvas holds the selection and its
   thread.
+- **The ruler's height follows from the view, never from the playhead** (`rulerOf`). The grip has a row of its
+  own above the folds' tabs; a tab that made way for it in the same row would have to move under a drag.
 - While dragging, the lane headers follow on every frame, and what stands under the strip at most every
   60 ms (`desk` in `DeckState`). A component picks its pace through `useSwarmAt`.
 - **The veil is cut off by its box, not by `clip-path`.** A `clip-path` inside a group that has `opacity`
@@ -86,8 +96,11 @@ more is an absence. Do not reduce this to `visibilitychange`.
 
 `Recorder` (`src/components/recorder/Recorder.tsx`) measures its own box and never the window. Its layout
 changes at 640 and 880 pixels of its own width, by container queries, so it works beside something else.
-`workers` narrows it to some workers and `source` gives it another log. Its box needs a height: the
-container is sized by its parent, not by its content.
+`workers` narrows it to some workers, `names` names those whose spawn is not loaded, and `source` gives it
+another log. Its box needs a height: the container is sized by its parent, not by its content.
+
+What is pressed can take itself off the page (a row that selects, a stretch that opens). `Recorder` then gives
+the focus to the details or to the strip, because on `document.body` the strip's keys are dead.
 
 ## Measuring It
 
