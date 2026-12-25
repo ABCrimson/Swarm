@@ -125,7 +125,7 @@ mod tests {
     #[tokio::test]
     async fn test_a_blocked_write_is_recorded_until_a_write_completes() {
         // A 16-byte pipe: writes block once it is full until it is read.
-        let (mut reader, writer) = tokio::io::simplex(16);
+        let (writer, mut reader) = tokio_util::io::simplex::new(16);
         let (mut watched, stall) = StallWatch::new(writer);
         assert_eq!(stall.blocked_for(Instant::now()), None);
 

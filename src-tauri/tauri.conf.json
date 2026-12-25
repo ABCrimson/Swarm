@@ -1,5 +1,5 @@
 {
-  "$schema": "https://schema.tauri.app/config/3.0.0-alpha.6",
+  "$schema": "https://schema.tauri.app/config/3.0.0-alpha.7",
   "productName": "SWARM Orchestrator",
   "identifier": "dev.crimson.swarm-orchestrator",
   "version": "../package.json",
@@ -52,6 +52,12 @@
     "category": "DeveloperTool",
     "shortDescription": "Run teams of AI coding agents.",
     "longDescription": "SWARM Orchestrator runs teams of AI coding agents (Claude Code and Codex) in isolated worktrees, with a replayable event log, as a desktop app or a headless daemon.",
+    "linux": {
+      "deb": {
+        "depends": ["zenity"],
+        "recommends": ["xdg-desktop-portal"]
+      }
+    },
     "macOS": {
       "minimumSystemVersion": "15.4"
     },
