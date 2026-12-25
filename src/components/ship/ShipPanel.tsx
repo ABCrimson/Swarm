@@ -164,10 +164,15 @@ function WorkerShipFlow({ workerId }: ShipPanelProps): React.ReactElement {
   if (ship.state === "idle" || ship.state === "preflighting") {
     return (
       <div className={CONTAINER_CLASS}>
-        <div className={CENTERED_CLASS}>
+        <section
+          ref={focusIfLost}
+          tabIndex={-1}
+          aria-label="Ship Preflight"
+          className={CENTERED_CLASS}
+        >
           <Spinner size="md" />
           <span className={MESSAGE_CLASS}>Running Ship Preflight…</span>
-        </div>
+        </section>
       </div>
     );
   }
@@ -226,7 +231,13 @@ function WorkerShipFlow({ workerId }: ShipPanelProps): React.ReactElement {
     );
   }
 
-  return <div className={CONTAINER_CLASS}>{preview}</div>;
+  return (
+    <div className={CONTAINER_CLASS}>
+      <section ref={focusIfLost} tabIndex={-1} aria-label="Ship Preview">
+        {preview}
+      </section>
+    </div>
+  );
 }
 
 /**

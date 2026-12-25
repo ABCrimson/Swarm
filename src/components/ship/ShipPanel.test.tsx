@@ -350,6 +350,65 @@ describe("ShipPanel", () => {
     expect(mockGitShipPreflight.mock.calls.length).toBeGreaterThan(callsBefore);
   });
 
+  it("moves focus from Refresh Preflight to the spinner step, then to the preview", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    mockGitStageCommit.mockRejectedValue(new ShipCommandError(HOOK_FAILED));
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    await user.click(await screen.findByRole("button", { name: "Commit Only" }));
+    const refresh = await screen.findByRole("button", { name: "Refresh Preflight" });
+
+    const next = Promise.withResolvers<ShipPreflight>();
+    mockGitShipPreflight.mockReturnValue(next.promise);
+    await user.click(refresh);
+    expect(screen.getByRole("region", { name: "Ship Preflight" })).toHaveFocus();
+
+    await act(async () => next.resolve(makePreflight()));
+    expect(screen.getByRole("region", { name: "Ship Preview" })).toHaveFocus();
+  });
+
+  it("moves focus from Retry Preflight to the spinner step, then to the preview", async () => {
+    const user = userEvent.setup();
+    mockGitShipPreflight.mockRejectedValueOnce(new Error("task 7 panicked"));
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    const retry = await screen.findByRole("button", { name: "Retry Preflight" });
+
+    const next = Promise.withResolvers<ShipPreflight>();
+    mockGitShipPreflight.mockReturnValue(next.promise);
+    await user.click(retry);
+    expect(screen.getByRole("region", { name: "Ship Preflight" })).toHaveFocus();
+
+    await act(async () => next.resolve(makePreflight()));
+    expect(screen.getByRole("region", { name: "Ship Preview" })).toHaveFocus();
+  });
+
+  it("moves focus from Ship Again to the spinner step, then to the preview", async () => {
+    const user = userEvent.setup();
+    await renderShipped(user);
+
+    const next = Promise.withResolvers<ShipPreflight>();
+    mockGitShipPreflight.mockReturnValue(next.promise);
+    await user.click(await screen.findByRole("button", { name: "Ship Again" }));
+    expect(screen.getByRole("region", { name: "Ship Preflight" })).toHaveFocus();
+
+    await act(async () => next.resolve(makePreflight()));
+    expect(screen.getByRole("region", { name: "Ship Preview" })).toHaveFocus();
+  });
+
+  it("leaves focus on a control outside the panel while the preview loads", async () => {
+    mockGitShipPreflight.mockResolvedValue(makePreflight());
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    onTestFinished(() => outside.remove());
+    outside.focus();
+
+    render(<ShipPanel workerId={WORKER_A} />);
+    expect(await screen.findByRole("region", { name: "Ship Preview" })).toBeInTheDocument();
+    expect(outside).toHaveFocus();
+  });
+
   it("gives Git Output and the remedy command a border under forced colours only", async () => {
     const user = userEvent.setup();
     mockGitShipPreflight.mockResolvedValue(makePreflight());
