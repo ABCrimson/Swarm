@@ -283,7 +283,7 @@ export function WorkerDetail({ worker }: WorkerDetailProps): React.ReactElement 
 
       {/* Content */}
       <div className="scroll-area flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-        <span className="font-display text-[1rem] font-semibold text-fg-bright">
+        <span className="font-display text-[1rem] font-semibold wrap-anywhere text-fg-bright">
           {escapeForDisplay(worker.name ?? worker.id.slice(0, 8))}
         </span>
 
