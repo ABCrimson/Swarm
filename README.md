@@ -108,7 +108,7 @@ flowchart TB
     RT --> GIT
 ```
 
-One Rust core, two shells. `swarm-desktop` forwards Tauri IPC calls to the core; `swarmd` serves the same 36 registry commands and the event stream over an authenticated WebSocket (the desktop app has 44: eight native commands, `NATIVE_ONLY`, need the webview or the OS), and the frontend reaches it with the `pnpm build:web` bundle. CI checks that `cargo tree -p swarm-core` and `cargo tree -p swarmd` contain no `tauri` crate. Full reference: [docs/architecture.md](docs/architecture.md).
+One Rust core, two shells. `swarm-desktop` forwards Tauri IPC calls to the core; `swarmd` serves the same 37 registry commands and the event stream over an authenticated WebSocket (the desktop app has 45: eight native commands, `NATIVE_ONLY`, need the webview or the OS), and the frontend reaches it with the `pnpm build:web` bundle. CI checks that `cargo tree -p swarm-core` and `cargo tree -p swarmd` contain no `tauri` crate. Full reference: [docs/architecture.md](docs/architecture.md).
 
 ## Providers and Trust Tiers
 
@@ -116,8 +116,8 @@ Each worker's tier maps onto the provider's own permission settings ([ADR-0015](
 
 | Tier | What it maps to |
 | --- | --- |
-| `restricted` | **Claude Code:** `--restricted`, `--permission-mode dontAsk`, deny list for `Bash, PowerShell, Write, Edit, NotebookEdit, EnterWorktree, ExitWorktree, Agent(isolation:*), DesignSync, WebSearch, PushNotification`<br />**Codex:** `untrusted` approvals, `read-only` sandbox |
-| `standard` | **Claude Code:** `--permission-mode manual`, deny list of `EnterWorktree`, `ExitWorktree`, `Agent(isolation:*)` and destructive Bash patterns<br />**Codex:** `untrusted` approvals, `workspace-write` sandbox |
+| `restricted` | **Claude Code:** `--restricted`, `--permission-mode dontAsk`, deny list for `Bash, PowerShell, Write, Edit, NotebookEdit, EnterWorktree, ExitWorktree, Agent(isolation:*), SendMessage, ListAgents, ScheduleWakeup, DesignSync, WebSearch, PushNotification`<br />**Codex:** `untrusted` approvals, `read-only` sandbox |
+| `standard` | **Claude Code:** `--permission-mode manual`, deny list of `EnterWorktree`, `ExitWorktree`, `Agent(isolation:*)`, `SendMessage`, `ListAgents`, `ScheduleWakeup`, `Monitor` and destructive Bash patterns<br />**Codex:** `untrusted` approvals, `workspace-write` sandbox |
 | `write_enabled` | **Claude Code:** `--permission-mode acceptEdits`, the same deny list as `standard`<br />**Codex:** `on-request` approvals, `workspace-write` sandbox |
 
 No tier maps to Claude Code's `bypassPermissions`, and the Codex types have no `never` or `danger-full-access` variants, so those values cannot be put on the wire.
@@ -181,7 +181,7 @@ Also published at <https://abcrimson.github.io/Swarm/>.
 
 | Page | Summary |
 | --- | --- |
-| [API Reference](docs/api.md) | The command, event and wire-protocol contract of the backend: 44 commands, one ordered event stream, two transports. |
+| [API Reference](docs/api.md) | The command, event and wire-protocol contract of the backend: 45 commands, one ordered event stream, two transports. |
 | [Architecture](docs/architecture.md) | The current-state reference: how the system is put together at this commit. |
 | [Contributing](docs/contributing.md) | Development setup, code standards, and contribution guidelines. |
 | [The `swarmd` Daemon](docs/daemon.md) | Running SWARM Orchestrator headless, as a per-user background program reachable over an authenticated WebSocket. |

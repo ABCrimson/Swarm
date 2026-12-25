@@ -26,13 +26,12 @@ export interface ProvenanceEdgeRecord {
 }
 
 /**
- * Wire-frequent telemetry types excluded from the `bySeq` ring. Nothing
- * in this codebase ever attributes causation to a raw output chunk, a
- * streaming delta, or a metrics/log tick — `causeSeq` only ever cites a
- * sparse event like `agent_turn_started` or `worker_spawned`. Excluding
- * these costs nothing (a lookup for one of their seqs would never
- * happen) and keeps the bounded ring from being flushed by telemetry
- * within seconds of a real session starting.
+ * Types excluded from the `bySeq` ring. With terminal-source
+ * `worker_input` ({@link isTerminalInput}) they are exactly the events
+ * the backend never persists (`docs/architecture.md`, Persistence by
+ * exclusion). No `causeSeq` cites one of them, so a lookup for its seq
+ * never happens, while ringing them would flush the bounded ring within
+ * seconds of a real session starting.
  */
 const RING_EXCLUDED_TYPES = new Set<string>([
   "worker_output",
@@ -48,6 +47,17 @@ const RING_EXCLUDED_TYPES = new Set<string>([
  * for bounded memory, never correctness.
  */
 export const RING_LIMIT = 2000;
+
+/** Human keystrokes: the one `worker_input` source the backend never persists. */
+function isTerminalInput({ type, payload }: DomainEvent): boolean {
+  return (
+    type === "worker_input" &&
+    typeof payload === "object" &&
+    payload !== null &&
+    "source" in payload &&
+    payload.source === "terminal"
+  );
+}
 
 function edgeKey(from: string, to: string, kind: ProvenanceEdgeKind): string {
   return `${from}->${to}:${kind}`;
@@ -125,7 +135,7 @@ interface ProvenanceStoreActions {
 
 /** Rings `event` in place, evicting the oldest entry past {@link RING_LIMIT}. */
 function ring(bySeq: Map<number, DomainEvent>, event: DomainEvent): void {
-  if (RING_EXCLUDED_TYPES.has(event.type)) return;
+  if (RING_EXCLUDED_TYPES.has(event.type) || isTerminalInput(event)) return;
   bySeq.set(event.seq, event);
   if (bySeq.size > RING_LIMIT) {
     // The ring only ever grows one entry past its bound before this trims

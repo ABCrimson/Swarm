@@ -14,6 +14,7 @@
 import * as z from "zod";
 import {
   AgentBlockPayloadSchema,
+  AgentModelChangedPayloadSchema,
   AgentPermissionRequestPayloadSchema,
   AgentSessionExitedPayloadSchema,
   AgentSessionStartedPayloadSchema,
@@ -41,6 +42,8 @@ export const EVENT_PAYLOAD_SCHEMAS = {
     pid: Count.nullish(),
     /** `"worktree"` or `"none"`; absent on rows from builds before worktree isolation. */
     isolation: z.string().nullish(),
+    /** Build of the Windows that hosts the PTY; `null` on other systems, absent on older rows. */
+    windowsBuild: Count.nullish(),
   }),
   worker_killed: z.looseObject({ workerId: z.uuid() }),
   worker_output: z.looseObject({ workerId: z.uuid(), data: z.string() }),
@@ -137,6 +140,7 @@ export const EVENT_PAYLOAD_SCHEMAS = {
   agent_tool_result: AgentToolResultPayloadSchema.loose(),
   agent_permission_request: AgentPermissionRequestPayloadSchema.loose(),
   agent_turn_settled: AgentTurnSettledPayloadSchema.loose(),
+  agent_model_changed: AgentModelChangedPayloadSchema.loose(),
   agent_session_exited: AgentSessionExitedPayloadSchema.loose(),
 } as const satisfies Record<string, z.ZodType>;
 

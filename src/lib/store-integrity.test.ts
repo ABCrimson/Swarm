@@ -56,6 +56,16 @@ describe("validateStoreData", () => {
     expect(stores.templatesStore.delete).not.toHaveBeenCalled();
   });
 
+  it("keeps a session's snapshots when one entry among them is invalid", async () => {
+    const key = `swarm:snapshots:${SESSION}`;
+    stores.snapshotsStore.entries.mockResolvedValue([[key, [validSnapshot, { id: "nope" }]]]);
+
+    const results = await validateStoreData();
+
+    expect(results).toStrictEqual([{ file: "swarm-snapshots.json", key, valid: true }]);
+    expect(stores.snapshotsStore.delete).not.toHaveBeenCalled();
+  });
+
   it("reaches the files only through the three store handles, never with a command of its own", async () => {
     await validateStoreData();
     expect(invoke).not.toHaveBeenCalled();
@@ -69,7 +79,7 @@ describe("validateStoreData", () => {
     ]);
     stores.snapshotsStore.entries.mockResolvedValue([
       [`swarm:snapshots:${SESSION}`, [validSnapshot]],
-      ["swarm:snapshots:broken", [{ id: "nope" }]],
+      ["swarm:snapshots:broken", "not-an-array"],
     ]);
     stores.templatesStore.entries.mockResolvedValue([["swarm:templates", "not-an-array"]]);
     using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -135,8 +145,8 @@ describe("validateStoreData", () => {
 
   it("records a failed delete per key and keeps validating the later keys", async () => {
     stores.snapshotsStore.entries.mockResolvedValue([
-      ["swarm:snapshots:a", [{ id: "nope" }]],
-      ["swarm:snapshots:b", [{ id: "nope" }]],
+      ["swarm:snapshots:a", "not-an-array"],
+      ["swarm:snapshots:b", "not-an-array"],
     ]);
     stores.snapshotsStore.delete.mockRejectedValueOnce(new Error("disk full"));
     using _warn = vi.spyOn(console, "warn").mockImplementation(() => {});

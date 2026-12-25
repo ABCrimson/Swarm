@@ -8,11 +8,11 @@ import { escapeForDisplay } from "#lib/display-escape";
  * `.swarm-pill[data-tone]` rules in the `components` layer).
  */
 const PROVIDER_BADGE_CLASS =
-  "border-[oklch(0.45_0.14_290)] bg-[oklch(0.16_0.06_290/0.5)] text-[oklch(0.80_0.14_290)]";
+  "max-w-full border-[oklch(0.45_0.14_290)] bg-[oklch(0.16_0.06_290/0.5)] text-[oklch(0.80_0.14_290)]";
 
 interface ProviderBadgeProps {
   readonly provider: ProviderId;
-  /** The session's model; empty when the provider runs its own default. */
+  /** The model that answers now (`useSessionModel`); empty when the provider runs its own default. */
   readonly model: string;
 }
 

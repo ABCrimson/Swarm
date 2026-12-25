@@ -11,6 +11,8 @@ import { useWorkerStore } from "#store/workers";
 interface SessionCardProps {
   readonly session: Session;
   readonly isActive: boolean;
+  /** The current time (epoch ms) the card tells its last update against. */
+  readonly now: number;
   readonly onActivate: (id: string) => void;
   readonly onExport: (id: string) => void;
   readonly onCreateTemplate: (id: string) => void;
@@ -59,6 +61,7 @@ const CARD_MOTION_CLASS =
 export function SessionCard({
   session,
   isActive,
+  now,
   onActivate,
   onExport,
   onCreateTemplate,
@@ -77,16 +80,18 @@ export function SessionCard({
 
   // `useWorkerEvents`'s `worker_killed` handler prunes `session.workerIds`
   // through `session_remove_worker`, but that round-trip is async and
-  // best-effort — and sessions restored at startup still list the
-  // previous run's workers. Intersecting with the live worker store keeps
-  // the count true regardless. Selecting the derived number (not the
-  // whole `workers` Map, which gets a new reference on every PTY output
-  // chunk) lets Zustand's `Object.is` check skip re-renders.
+  // best-effort. Intersecting with the live worker store keeps the count
+  // true regardless. Selecting the derived number (not the whole `workers`
+  // Map, which gets a new reference on every PTY output chunk) lets
+  // Zustand's `Object.is` check skip re-renders.
   const liveWorkerCount = useWorkerStore((s) =>
     session.workerIds.reduce((count, id) => (s.workers.has(id) ? count + 1 : count), 0),
   );
 
-  const relativeTime = formatRelativeTime(Temporal.Instant.from(session.updatedAt));
+  const relativeTime = formatRelativeTime(
+    Temporal.Instant.from(session.updatedAt),
+    Temporal.Instant.fromEpochMilliseconds(now),
+  );
   const tags = session.metadata?.tags ?? [];
 
   const runMenuAction = (action: (id: string) => void) => {

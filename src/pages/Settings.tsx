@@ -194,8 +194,8 @@ function Toggle({
  * Numeric setting with a unit.
  *
  * Edits are staged in a local draft and committed only on blur or Enter,
- * clamped to [min, max] (blank input restores the current value). Never
- * commits per keystroke: several consumers apply values destructively the
+ * clamped to [min, max] and rounded to a whole number (blank input restores
+ * the current value). Never commits per keystroke: several consumers apply values destructively the
  * moment they change (log retention trims entries, the history cap evicts
  * workers), so a half-typed "1" on the way to "1000" must never reach them.
  */
@@ -237,7 +237,7 @@ function NumberField({
 
   const commit = (raw: string): void => {
     setDraft(null);
-    const next = clampNumberInput(raw, min, max, value);
+    const next = Math.round(clampNumberInput(raw, min, max, value));
     if (next !== value) onChange(next);
   };
 
@@ -330,7 +330,11 @@ function KeybindingField({
     <SettingRow id={id} label={label} description={description}>
       <button
         type="button"
-        onClick={() => setListening(true)}
+        onClick={(e) => {
+          // WebKit on macOS does not focus a clicked button; without focus, onBlur never ends the capture.
+          e.currentTarget.focus();
+          setListening(true);
+        }}
         onBlur={() => setListening(false)}
         aria-label={`Change Shortcut For ${label}`}
         aria-describedby={`${id}-binding ${id}-description`}
@@ -402,7 +406,7 @@ function ModelPicker({ labelledBy }: { readonly labelledBy: string }): React.Rea
                 </span>
                 {model.gated !== undefined && (
                   <Pill tone="warning" size="sm">
-                    Requires Project Glasswing
+                    Requires Verification
                   </Pill>
                 )}
               </span>
@@ -664,7 +668,7 @@ function ApiKeyForm({
       try {
         await writeConfig(ANTHROPIC_API_KEY_CONFIG_KEY, key);
         setApiKeySaved(key);
-        toast.success("API Key Saved");
+        toast.success(key === "" ? "API Key Removed" : "API Key Saved");
       } catch (err) {
         toast.error("Failed To Save API Key", { description: escapeForDisplay(errorMessage(err)) });
       }
@@ -697,7 +701,7 @@ function ApiKeyForm({
         <p id="anthropic-api-key-description" className="mt-1 text-xs text-fg-dim">
           Your Anthropic API Key. Required To Use Webview AI Chat. Stored In Your OS Keychain, Or In
           An Owner-Only File In App Data Where There Is None — Never Logged Or Displayed In Clear
-          Text.
+          Text. Save An Empty Field To Remove It.
         </p>
         {!canUseWebviewChat && (
           <p id={apiKeyReasonId} className="mt-1 text-xs text-fg-dim">
@@ -781,8 +785,10 @@ export function Settings(): React.ReactElement {
               : "Not Saved Outside The Desktop App"
         }
       />
-      {/* Only the column's first group (inside the API-key form) sits on the header without a top pad. */}
-      <div className="flex flex-col divide-y divide-border px-7 pb-6 [&>:first-child>section]:pt-0">
+      {/* One ground under the whole column keeps its text off the particles. No backdrop-blur: it
+          would blur the full column again on every frame the particles draw. The first group
+          (inside the API-key form) takes its top pad from the ground. */}
+      <div className="mx-7 mb-6 flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-0/85 px-4 pt-4 [&>:first-child>section]:pt-0">
         {savedApiKey === null ? (
           <ApiKeyForm savedKey="" />
         ) : (
@@ -844,6 +850,12 @@ export function Settings(): React.ReactElement {
               onChange={setShownMaxWorkers}
               busy={maxWorkersSync.status === "pending"}
               feedback={capSyncFeedback(maxWorkersSync, "Workers")}
+            />
+            <Toggle
+              checked={appSettings.terminalScreenReader}
+              onChange={(v) => patchSettings({ terminalScreenReader: v })}
+              label="Terminal Screen Reader Support"
+              description="Expose Worker Terminal Output To Screen Readers Such As NVDA And VoiceOver."
             />
           </div>
         </SettingsSection>

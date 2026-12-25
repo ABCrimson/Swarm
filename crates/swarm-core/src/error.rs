@@ -30,7 +30,7 @@ use serde::Serialize;
 /// | `ChannelClosed`    | A Tokio mpsc or broadcast channel was dropped             |
 /// | `EventLog`         | SQLite event-log operation failed, or the engine is down  |
 /// | `QueueFull`        | The agent-turn scheduler's queue is full (backpressure)   |
-/// | `Config`           | `swarm-config.json` could not be read, parsed or written  |
+/// | `Config`           | Settings or secret store I/O failed, or a value was refused |
 /// | `Git`              | A `git` invocation failed, or `git` is missing or too old |
 /// | `GitTimeout`       | A `git` invocation exceeded its wall-clock budget         |
 /// | `AgentSessionBusy` | A turn was sent while another was in flight               |
@@ -123,10 +123,15 @@ pub enum AppError {
         capacity: usize,
     },
 
-    /// `swarm-config.json` could not be read, parsed, or written.
+    /// `swarm-config.json` or the secret store (the OS keychain or
+    /// `swarm-secrets.json`) could not be read or written, or a setting's
+    /// value was refused (an API key that is not a string, a worker cap
+    /// out of range). A malformed file is not an error: it reads as unset
+    /// and is moved aside before the next write.
     ///
-    /// Never carries secret values (e.g. API keys) in its message —
-    /// only path/IO context, so it is safe to log and display.
+    /// Never carries secret values (e.g. API keys) in its message, only
+    /// a path, a key name, the store's own error or a rejected worker
+    /// cap, so it is safe to log and display.
     #[error("Config Error: {0}")]
     Config(String),
 

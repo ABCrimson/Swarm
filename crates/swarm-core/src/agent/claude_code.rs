@@ -55,10 +55,13 @@
 //! `result` settles the in-flight turn when it echoes that turn's id, or
 //! when it echoes nothing while the turn is running (a zeroed crash
 //! result); anything else belongs to work SWARM did not start and is
-//! dropped. Background tasks are switched off for the child
-//! (`DISABLE_BACKGROUND_TASKS_ENV`) so subagents run inside the turn
-//! that launched them; their frames carry a `parent_tool_use_id` and are
-//! kept out of the top-level transcript.
+//! dropped. What would start a later turn is switched off for the child:
+//! background tasks (`DISABLE_BACKGROUND_TASKS_ENV`) and scheduled
+//! prompts (`DISABLE_CRON_ENV`) by environment, `Monitor` and
+//! `ScheduleWakeup` by the deny list, and workflows and messages from
+//! other sessions by the inline settings. Subagents therefore run inside
+//! the turn that launched them; their frames carry a
+//! `parent_tool_use_id` and are kept out of the top-level transcript.
 //!
 //! ## Permissions: trust tier at spawn, human in the loop mid-turn
 //!
@@ -75,7 +78,8 @@
 //! list, and (Restricted only) `--restricted` at spawn. Every tier's deny
 //! list refuses the CLI's worktree tools (`EnterWorktree`, `ExitWorktree`)
 //! and any Agent call that sets `isolation` (`Agent(isolation:*)`), so a
-//! worker's only checkout is the worktree SWARM gave it. Everything the
+//! worker's only checkout is the worktree SWARM gave it, and the tools
+//! that reach other sessions (`SendMessage`, `ListAgents`). Everything the
 //! tier neither allows nor denies is asked of the host:
 //! `--permission-prompt-tool stdio` makes the CLI send a `can_use_tool`
 //! control request and block until it is answered. The session surfaces
@@ -153,7 +157,9 @@ use crate::events::{AgentSessionStartedPayload, EventSink, SwarmEvent};
 /// the probe and tier argv, a planted repo `.claude/settings.json` ran no
 /// `apiKeyHelper`, applied no `env` and loaded no agents or skills). The
 /// newest flag it passes, `--permission-prompts`, arrived in 2.1.259.
-/// [`ClaudeCodeAdapter::probe`] reports anything older as unavailable.
+/// [`ClaudeCodeAdapter::probe`] reports anything older as unavailable, and
+/// so a CLI whose version is missing or unreadable: 2.1.110, for one,
+/// answers `get_binary_version` with an error.
 const MIN_CLI_VERSION: (u32, u32, u32) = (2, 1, 318);
 
 /// Bound on the `initialize` handshake that opens every session.
@@ -162,8 +168,9 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Bound on the whole probe, cold CLI start included (about 1s warm on
-/// the 2.1.281 reference machine).
+/// Bound on the probe's handshake, the CLI's cold start included (about
+/// 1s warm on the 2.1.281 reference machine). Stopping the CLI comes on
+/// top: up to [`SHUTDOWN_GRACE`] for a clean exit, then the kill.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How long [`AgentSession::cancel`] waits for the CLI to acknowledge an
@@ -211,6 +218,11 @@ const MAX_TURNS_PER_TURN: &str = "50";
 /// launched it.
 const DISABLE_BACKGROUND_TASKS_ENV: &str = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
 
+/// Switches off scheduled prompts (the Cron tools and `/loop`) for the
+/// child: one that fires while the session is idle starts a turn SWARM
+/// did not send. It also stops the scheduled tasks a `--resume` restores.
+const DISABLE_CRON_ENV: &str = "CLAUDE_CODE_DISABLE_CRON";
+
 /// Settlement error for a turn [`AgentSession::cancel`] interrupted.
 const TURN_CANCELLED: &str = "Turn Cancelled";
 
@@ -253,7 +265,8 @@ pub enum ClaudeCodeTrustTier {
     /// `--permission-mode dontAsk` (anything not pre-approved is denied
     /// without asking), and a deny list for the tools that write
     /// (`Write`, `Edit`, `NotebookEdit`, the worktree tools,
-    /// `DesignSync`) or send data out (`WebSearch`, `PushNotification`).
+    /// `DesignSync`) or send data out (`WebSearch`, `PushNotification`,
+    /// `SendMessage`).
     Restricted,
     /// `--permission-mode manual`, the CLI's default mode, pinned by the
     /// flag: reads run, anything that needs approval (commands with side
@@ -262,9 +275,11 @@ pub enum ClaudeCodeTrustTier {
     /// denied as a convenience fence (other spellings reach the human).
     Standard,
     /// `--permission-mode acceptEdits`: file edits and the filesystem
-    /// commands `mkdir`/`touch`/`rm`/`rmdir`/`mv`/`cp`/`sed` in the
-    /// working directory run without asking; other commands are asked of
-    /// the human, and the same deny list as Standard applies.
+    /// commands `mkdir`/`touch`/`rm`/`rmdir`/`cp`/`sed` in the working
+    /// directory run without asking; other commands are asked of the
+    /// human, and the same deny list as Standard applies. `mv` is asked
+    /// from Claude Code 2.1.340 on (its CHANGELOG); an older accepted CLI
+    /// (2.1.318 to 2.1.339) can still run it unasked.
     WriteEnabled,
 }
 
@@ -283,10 +298,13 @@ fn provider_label(provider: &str) -> &str {
     }
 }
 
-/// `"2.1.318"` or `"2.1.318 (Claude Code)"` -> `(2, 1, 318)`.
+/// `"2.1.318"` or `"2.1.318 (Claude Code)"` -> `(2, 1, 318)`. A
+/// pre-release or build suffix (`"2.1.400-beta.1+b5"`) is ignored.
 fn parse_version(raw: &str) -> Option<(u32, u32, u32)> {
     let mut parts = raw
         .split_whitespace()
+        .next()?
+        .split(['-', '+'])
         .next()?
         .split('.')
         .map(|part| part.parse::<u32>().ok());
@@ -628,8 +646,10 @@ impl ClaudeCodeAdapter {
                 return unavailable(None, "Claude Code CLI Probe Timed Out".to_owned());
             }
         };
-        if let Some(found) = version.as_deref().and_then(parse_version)
-            && found < MIN_CLI_VERSION
+        if version
+            .as_deref()
+            .and_then(parse_version)
+            .is_none_or(|found| found < MIN_CLI_VERSION)
         {
             let (major, minor, patch) = MIN_CLI_VERSION;
             return unavailable(
@@ -818,8 +838,9 @@ impl AgentAdapter for ClaudeCodeAdapter {
     /// Starts the CLI with the control protocol only, asks `initialize`
     /// (account and models) and `get_binary_version`, and stops it: no
     /// API call, no session on disk. `available` is `false` when the CLI
-    /// is missing, older than `MIN_CLI_VERSION`, or signed out; the
-    /// account's email is never kept.
+    /// is missing, older than `MIN_CLI_VERSION`, of a missing or
+    /// unreadable version, or signed out; the account's email is never
+    /// kept.
     async fn probe(&self) -> Result<ProbeReport, AppError> {
         Ok(self.run_probe().await)
     }

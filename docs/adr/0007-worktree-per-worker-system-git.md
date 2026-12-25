@@ -31,7 +31,7 @@ toplevel, with one retry after 200 ms when the failure looks like transient lock
 repositories run in parallel.
 
 **A startup capability probe** runs `git --version` against a minimum of 2.32 and reports a missing or
-too-old git as a `system_log` event rather than letting the first spawn fail mysteriously. A startup
+too-old git as a `system_log` event and a startup notice (`startup_notices`) rather than letting the first spawn fail mysteriously. A startup
 `git worktree prune` runs against the configured `default_repo_root`.
 
 ## Consequences

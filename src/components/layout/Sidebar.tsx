@@ -1,5 +1,6 @@
-import { useAtomValue } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { type PageId, useNavigate } from "#hooks/useNavigate";
+import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
 import { currentPageAtom, sidebarCollapsedAtom } from "#store/ui";
 
 interface NavItem {
@@ -144,18 +145,22 @@ function nextNavIndex(key: string, index: number): number | null {
 }
 
 /**
- * Sidebar navigation: the logo, one button per page, and the version.
+ * Sidebar navigation: the logo, one button per page, and a footer with the
+ * version and the button that collapses the sidebar to icons. While workers
+ * wait for the user's approval, the Workers button shows how many.
  *
  * Keyboard: the nav is one Tab stop (roving tabindex on the current
  * page's button, or the first button if the current page has none);
- * Arrow Up/Down, Home and End move between buttons. Navigation runs in
+ * Arrow Up/Down, Home and End move between buttons, and the collapse button
+ * is a Tab stop of its own after it. Navigation runs in
  * a transition (`useNavigate`), so the current page stays on screen
  * until the next one is ready.
  */
 export function Sidebar(): React.ReactElement {
   const currentPage = useAtomValue(currentPageAtom);
-  const collapsed = useAtomValue(sidebarCollapsedAtom);
+  const [collapsed, setCollapsed] = useAtom(sidebarCollapsedAtom);
   const navigate = useNavigate();
+  const waitingCount = useWaitingWorkers().length;
   const tabStop = Math.max(
     0,
     NAV_ITEMS.findIndex((item) => item.id === currentPage),
@@ -184,6 +189,11 @@ export function Sidebar(): React.ReactElement {
       <nav className="flex flex-1 flex-col gap-0.5 px-2.5 py-3" aria-label="Page Navigation">
         {NAV_ITEMS.map((item, index) => {
           const isActive = item.id === currentPage;
+          const waiting = item.id === "workers" ? waitingCount : 0;
+          const name =
+            waiting > 0
+              ? `${item.label}, ${waiting} ${waiting === 1 ? "Needs" : "Need"} Approval`
+              : item.label;
           return (
             <button
               key={item.id}
@@ -192,21 +202,46 @@ export function Sidebar(): React.ReactElement {
               onKeyDown={(e) => handleKeyDown(e, index)}
               aria-current={isActive ? "page" : undefined}
               tabIndex={index === tabStop ? 0 : -1}
-              title={collapsed ? item.label : undefined}
-              aria-label={collapsed ? item.label : undefined}
-              className="group flex w-full cursor-pointer items-center gap-2.5 whitespace-nowrap rounded-lg border-transparent border-l-2 px-3 py-2.25 text-left font-[450] text-fg-muted text-md tracking-[0.01em] transition-colors duration-150 hover:bg-surface-2 hover:text-fg aria-[current=page]:border-plasma aria-[current=page]:bg-plasma/8 aria-[current=page]:font-semibold aria-[current=page]:text-fg-bright"
+              title={collapsed ? name : undefined}
+              aria-label={collapsed || waiting > 0 ? name : undefined}
+              className="group relative flex w-full cursor-pointer items-center gap-2.5 whitespace-nowrap rounded-lg border-transparent border-l-2 px-3 py-2.25 text-left font-[450] text-fg-muted text-md tracking-[0.01em] transition-colors duration-150 hover:bg-surface-2 hover:text-fg aria-[current=page]:border-plasma aria-[current=page]:bg-plasma/8 aria-[current=page]:font-semibold aria-[current=page]:text-fg-bright"
             >
               <span className="flex opacity-60 transition-opacity duration-150 group-aria-[current=page]:opacity-100">
                 <NavIcon>{item.icon}</NavIcon>
               </span>
               {!collapsed && item.label}
+              {waiting > 0 && (
+                <span
+                  className={`flex h-4 min-w-4 items-center justify-center rounded-full bg-amber px-1 font-semibold text-2xs text-void tabular-nums ${collapsed ? "-top-0.5 -right-1 absolute" : "ml-auto"}`}
+                >
+                  {waiting}
+                </span>
+              )}
             </button>
           );
         })}
       </nav>
 
-      <div className="border-border border-t px-4 py-3 font-mono text-2xs text-fg-dim tracking-[0.04em]">
-        {collapsed ? "v" : `v${__APP_VERSION__}`}
+      <div
+        className={`flex items-center border-border border-t py-2 ${collapsed ? "justify-center" : "justify-between pr-2.5 pl-4"}`}
+      >
+        {!collapsed && (
+          <span className="font-mono text-2xs text-fg-dim tracking-[0.04em]">
+            v{__APP_VERSION__}
+          </span>
+        )}
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+          title={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+          onClick={() => setCollapsed((prev) => !prev)}
+          className="flex size-7 cursor-pointer items-center justify-center rounded-md text-fg-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
+        >
+          <NavIcon>
+            <path d={collapsed ? "m6 17 5-5-5-5m7 10 5-5-5-5" : "m18 17-5-5 5-5m-7 10-5-5 5-5"} />
+          </NavIcon>
+        </button>
       </div>
     </div>
   );

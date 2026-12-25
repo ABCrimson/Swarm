@@ -38,6 +38,7 @@
 //! | `agent_tool_result`  | [`AgentToolResultPayload`] | The result of a provider-agent tool call |
 //! | `agent_permission_request` | [`AgentPermissionRequestPayload`] | A tool call awaits approval, or was denied |
 //! | `agent_turn_settled` | [`AgentTurnSettledPayload`] | Terminal receipt for one provider-adapter turn |
+//! | `agent_model_changed` | [`AgentModelChangedPayload`] | The provider moved a session or one turn to another model |
 //! | `agent_session_exited` | [`AgentSessionExitedPayload`] | A provider-adapter session's process exited |
 //!
 //! ## Provenance
@@ -53,14 +54,14 @@
 pub mod emitter;
 
 pub use emitter::{
-    AgentBlockPayload, AgentPermissionRequestPayload, AgentSessionExitedPayload,
-    AgentSessionStartedPayload, AgentToolCallPayload, AgentToolResultPayload,
-    AgentTurnDeltaPayload, AgentTurnSettledPayload, AgentTurnStartedPayload, BusMessagePayload,
-    CommitCreatedPayload, EventSink, FileWrittenPayload, InputSource, Provenance,
-    SessionCreatedPayload, SessionDeletedPayload, SessionWorkerAddedPayload,
-    SessionWorkerRemovedPayload, ShipProgressPayload, ShipSettledPayload, ShipStepStatus,
-    SwarmEvent, SystemLogPayload, SystemMetricsPayload, WorkerInputPayload, WorkerKilledPayload,
-    WorkerOutputPayload, WorkerSpawnedPayload, WorkerStatePayload, WorktreeCreatedPayload,
-    WorktreeRemovedPayload,
+    AgentBlockPayload, AgentModelChangedPayload, AgentPermissionRequestPayload,
+    AgentSessionExitedPayload, AgentSessionStartedPayload, AgentToolCallPayload,
+    AgentToolResultPayload, AgentTurnDeltaPayload, AgentTurnSettledPayload,
+    AgentTurnStartedPayload, BusMessagePayload, CommitCreatedPayload, EventSink,
+    FileWrittenPayload, InputSource, ModelChangeScope, Provenance, SessionCreatedPayload,
+    SessionDeletedPayload, SessionWorkerAddedPayload, SessionWorkerRemovedPayload,
+    ShipProgressPayload, ShipSettledPayload, ShipStepStatus, SwarmEvent, SystemLogPayload,
+    SystemMetricsPayload, WorkerInputPayload, WorkerKilledPayload, WorkerOutputPayload,
+    WorkerSpawnedPayload, WorkerStatePayload, WorktreeCreatedPayload, WorktreeRemovedPayload,
 };
 pub(crate) use emitter::{Backlog, WriterCmd, WriterMsg};

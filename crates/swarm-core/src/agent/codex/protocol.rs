@@ -4,10 +4,10 @@
 //! Transcribed from the schema codex-cli 0.156.1 generates
 //! (`codex app-server generate-json-schema`) and re-checked at
 //! [`VERIFIED_CODEX_VERSION`]: that release's schema and the stable npm
-//! `latest`'s (0.172.0 on 2026-12-01) are checked in under
+//! `latest`'s (0.180.0 on 2026-12-25) are checked in under
 //! `tests/fixtures/codex/schema/<version>/`,
 //! a test fails when a name in [`method`] or [`OPTED_OUT_NOTIFICATIONS`] is
-//! missing from the newest one, and the handshake was run against a live
+//! missing from any of them, and the handshake was run against a live
 //! server of that release. Field names and casing follow the schema
 //! exactly. Everything the adapter does not read is left out — serde
 //! ignores unknown fields — so a newer server that adds fields stays
@@ -26,7 +26,7 @@ use serde_json::value::RawValue;
 
 /// The codex-cli release these shapes were verified against: the newest
 /// schema snapshot under `tests/fixtures/codex/schema/`.
-pub const VERIFIED_CODEX_VERSION: &str = "0.174.0-alpha.15";
+pub const VERIFIED_CODEX_VERSION: &str = "0.181.0-alpha.18";
 
 /// Method names, grouped by direction.
 pub mod method {
@@ -70,6 +70,8 @@ pub mod method {
     pub const COMMAND_EXECUTION_OUTPUT_DELTA: &str = "item/commandExecution/outputDelta";
     /// Token usage for a thread's turn.
     pub const THREAD_TOKEN_USAGE_UPDATED: &str = "thread/tokenUsage/updated";
+    /// The server answers one turn with another model than the thread's.
+    pub const MODEL_REROUTED: &str = "model/rerouted";
     /// The server withdrew one of its own pending requests (for example
     /// an approval whose turn was interrupted).
     pub const SERVER_REQUEST_RESOLVED: &str = "serverRequest/resolved";
@@ -105,6 +107,7 @@ pub mod method {
         REASONING_TEXT_DELTA,
         COMMAND_EXECUTION_OUTPUT_DELTA,
         THREAD_TOKEN_USAGE_UPDATED,
+        MODEL_REROUTED,
         SERVER_REQUEST_RESOLVED,
     ];
     #[cfg(test)]
@@ -338,7 +341,9 @@ impl SandboxMode {
 
 /// `approvalsReviewer` values this adapter sends. `auto_review` and
 /// `guardian_subagent` route approvals to Codex's own reviewer, bypassing
-/// SWARM, so they cannot be built.
+/// SWARM, so they cannot be built. Codex may default an eligible OpenAI
+/// session to `auto_review` when the field is absent, so `user` is always
+/// sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalsReviewer {
@@ -544,6 +549,22 @@ pub struct ErrorNotification {
     pub error: TurnError,
     /// `true` while the server is still retrying on its own.
     pub will_retry: bool,
+    /// The affected thread.
+    pub thread_id: String,
+    /// The affected turn.
+    pub turn_id: String,
+}
+
+/// `model/rerouted` parameters.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelReroutedNotification {
+    /// The thread's own model.
+    pub from_model: String,
+    /// The model that answers the turn.
+    pub to_model: String,
+    /// Why, as the server names it (`highRiskCyberActivity`).
+    pub reason: String,
     /// The affected thread.
     pub thread_id: String,
     /// The affected turn.

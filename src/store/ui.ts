@@ -13,9 +13,6 @@ export const commandPaletteOpenAtom = atom(false);
 /** Currently selected worker UUID, or `null` if none selected. */
 export const selectedWorkerIdAtom = atom<string | null>(null);
 
-/** Whether the sidebar is in its collapsed (icon-only) state. */
-export const sidebarCollapsedAtom = atom(false);
-
 /** Active page identifier for client-side routing. */
 export const currentPageAtom = atom<
   | "dashboard"
@@ -48,6 +45,9 @@ reducedMotionAtom.onMount = (set) => {
 /** Whether the worker detail panel is expanded. */
 export const detailPanelOpenAtom = atom(false);
 
+/** The worker detail panel's tab, shared so the top bar can open a worker on its chat. */
+export const detailTabAtom = atom<"detail" | "ai" | "ship">("detail");
+
 /** Workers page view mode: dependency graph or flat list. */
 export const graphViewAtom = atom<"graph" | "list">("graph");
 
@@ -62,6 +62,16 @@ export const graphViewAtom = atom<"graph" | "list">("graph");
  * page level.
  */
 export const causalityInspectorAtom = atom<{ readonly startSeq: number } | null>(null);
+
+/**
+ * The kill waiting for the user's answer in `KillWorkerDialog`, or `null`:
+ * the worker it ends and the asking surface's own kill, run on a yes. Set it
+ * through `useRequestKill`, which knows when no question is needed.
+ */
+export const killRequestAtom = atom<{
+  readonly workerId: string;
+  readonly run: () => void;
+} | null>(null);
 
 // ── Backend cap sync (ephemeral) ────────────────────
 
@@ -91,6 +101,12 @@ export const paneSizesAtom = atomWithSettings(
   { main: 60, detail: 40 },
   { label: "Pane Sizes", schema: z.object({ main: Percent, detail: Percent }) },
 );
+
+/** Whether the sidebar is in its collapsed (icon-only) state. */
+export const sidebarCollapsedAtom = atomWithSettings("swarm:ui:sidebarCollapsed", false, {
+  label: "Sidebar",
+  schema: z.boolean(),
+});
 
 interface ThemePrefs {
   readonly particlesEnabled: boolean;
@@ -128,10 +144,11 @@ export const themeAtom = atomWithSettings<ThemePrefs>(
 
 /**
  * Tunable app behavior. Every field is consumed live — see useAlerts
- * (cooldown, native notifications), useAutoSnapshot (interval), and
- * useSettingsBridge, which pushes the rest into the logs store (retention),
- * the ai store and backend agent concurrency (concurrent limit), and
- * message-history (LRU cap), and runs the update-on-launch check.
+ * (cooldown, native notifications), useAutoSnapshot (interval),
+ * useTerminal (screen reader support), and useSettingsBridge, which
+ * pushes the rest into the logs store (retention), the ai store and
+ * backend agent concurrency (concurrent limit), and message-history
+ * (LRU cap), and runs the update-on-launch check.
  */
 export interface AppSettings {
   /** Seconds between repeat alerts for the same metric. */
@@ -148,6 +165,8 @@ export interface AppSettings {
   readonly updateCheckOnLaunch: boolean;
   /** Also send native OS notifications when an alert fires. */
   readonly nativeAlertNotifications: boolean;
+  /** Expose terminal output to screen readers (xterm's `screenReaderMode`). */
+  readonly terminalScreenReader: boolean;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -158,6 +177,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   historyMaxWorkers: 50,
   updateCheckOnLaunch: false,
   nativeAlertNotifications: false,
+  terminalScreenReader: false,
 };
 
 /** Bounds of the Settings page's AI Concurrent Stream Limit field; the persisted value is clamped to them. */
@@ -190,6 +210,7 @@ const AppSettingsSchema = z.object({
   historyMaxWorkers: boundedInt(5, 200, DEFAULT_APP_SETTINGS.historyMaxWorkers),
   updateCheckOnLaunch: z.boolean().catch(DEFAULT_APP_SETTINGS.updateCheckOnLaunch),
   nativeAlertNotifications: z.boolean().catch(DEFAULT_APP_SETTINGS.nativeAlertNotifications),
+  terminalScreenReader: z.boolean().catch(DEFAULT_APP_SETTINGS.terminalScreenReader),
 });
 
 export const appSettingsAtom = atomWithSettings<AppSettings>(

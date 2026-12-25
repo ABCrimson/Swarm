@@ -47,7 +47,7 @@ test.describe("Settings", () => {
     await expect(page.getByText("Switched To Claude Haiku 5.5")).toBeVisible();
   });
 
-  test("selecting the gated model shows a Project Glasswing warning instead of the plain switch toast", async ({
+  test("selecting the gated model shows a verification warning instead of the plain switch toast", async ({
     page,
   }) => {
     // Matched by family, not the exact label, so a point release (e.g.
@@ -58,7 +58,7 @@ test.describe("Settings", () => {
       .click();
 
     await expect(
-      page.getByText(/^Claude Mythos \d[\d.]* Requires Project Glasswing Access$/),
+      page.getByText(/^Claude Mythos \d[\d.]* Requires Anthropic Verification$/),
     ).toBeVisible();
     await expect(page.getByText(/^Switched To Claude Mythos/)).toHaveCount(0);
   });

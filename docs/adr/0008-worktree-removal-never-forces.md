@@ -32,12 +32,14 @@ The shapes are pinned by tests that prove `--force` and `-D` are not constructib
 
 ## Consequences
 
-- Killing a worker signals only its shell. Jobs normally go down with it (the terminal session is
-  hung up on Unix; closing the pseudoconsole closes every console client on Windows), but a process
-  that detached from the terminal can survive and keep the worktree busy. Removal then reports
-  `failed` (correctly, never laundered into `preserved_dirty`) and the worktree stays on disk until
-  the process exits and the removal is retried or cleaned up by hand. A job object (Windows) or a
-  process-group kill (Unix) at spawn time would close the gap; neither is implemented.
+- Killing a worker signals only its shell. Jobs normally go down with it (macOS revokes the terminal
+  when the shell exits; closing the pseudoconsole closes every console client on Windows), but on
+  Linux a background job outlives the shell until it next writes to the terminal, and on every
+  platform a process that detached from the terminal can survive. Either can keep the worktree busy.
+  Removal then reports `failed` (correctly, never laundered into `preserved_dirty`) and the worktree
+  stays on disk until the process exits and the removal is retried or cleaned up by hand. A job
+  object (Windows) or a process-group kill (Unix) at spawn time would close the gap; neither is
+  implemented.
 - Quitting the app does not kill workers or touch their worktrees; PTYs close with the process.
 
 See [Worktree Isolation](../architecture.md#worktree-isolation).

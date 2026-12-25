@@ -6,9 +6,10 @@
 // (`oklch(from var(--color-plasma) l c h / 0.15)`).
 //
 // biome.json scopes it: src/**/*.{ts,tsx}, without the colocated tests (they
-// assert rendered values) and without the canvas, xterm, WebGPU and syntax
+// assert rendered values), without the canvas, xterm, WebGPU and syntax
 // highlighter consumers, which need concrete colors (useTerminal.ts,
-// chart-theme.ts, particles.ts, postprocess.ts, syntax-highlight.ts).
+// particles.ts, postprocess.ts, syntax-highlight.ts), and without
+// chart-theme.ts, for the chart colors no token matches.
 //
 // Known exceptions are keyed on file path plus literal value, not line, so
 // moving code never breaks them: the literals the stage-1 token sweep left
@@ -23,10 +24,6 @@ predicate known_raw_oklch($color) {
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]AIChat\.tsx",
       $color <: r"(?s)0\.10_0\.02_220/0\.9\).*"
-    },
-    and {
-      $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]AIChat\.tsx",
-      $color <: r"(?s)0\.12_0\.03_220\).*"
     },
     and {
       $filename <: r".*[/\x5C]src[/\x5C]components[/\x5C]ai[/\x5C]AIChat\.tsx",

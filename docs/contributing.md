@@ -73,7 +73,7 @@ A bundled build lets one instance run: a second launch focuses the first and exi
 
 `SWARM_BUNDLED_DEV=1 pnpm dev` (or `pnpm tauri:dev`) serves the client from one Rolldown bundle, Vite's experimental full-bundle dev mode: a cold start to the first page heading took a median 2177 ms against 2496 ms unbundled (Vite 8.4.0, 2026-12-01, three runs each). HMR boundaries are then computed in the browser, so an accept in a dead branch reloads the page; it stays opt-in while Vite marks it experimental.
 
-Two opt-in cargo features of `swarm-desktop` change what a build carries: `devtools` ships the web inspector in a release build (debug builds always have it), and `tracing` turns on the spans Tauri and tauri-runtime-wry open around setup, IPC, event emission (`app::emit`) and webview script evaluation, for measuring event delivery (`pnpm tauri dev --features tracing`, then `RUST_LOG=tauri=trace,swarm_desktop=debug`; the default filters leave those targets out; the shell's log subscriber prints events, not span timings, so attach a span-aware layer (for example fmt with `with_span_events(FmtSpan::CLOSE)`) to measure). Neither is on in a signed release.
+Two opt-in cargo features of `swarm-desktop` change what a build carries: `devtools` ships the web inspector in a release build (debug builds always have it; a release build writes no source maps, so for readable sources run, in a POSIX shell (Git Bash on Windows; PowerShell drops the JSON's quotes), `pnpm tauri build --features devtools --config '{"build":{"beforeBuildCommand":"pnpm build --sourcemap"}}'`), and `tracing` turns on the spans Tauri and tauri-runtime-wry open around setup, IPC, event emission (`app::emit`) and webview script evaluation, for measuring event delivery (`pnpm tauri dev --features tracing`, then `RUST_LOG=tauri=trace,swarm_desktop=debug`; the default filters leave those targets out; the shell's log subscriber prints events, not span timings, so attach a span-aware layer (for example fmt with `with_span_events(FmtSpan::CLOSE)`) to measure). Neither is on in a signed release.
 
 ### Editor Setup
 
@@ -102,7 +102,7 @@ Two opt-in cargo features of `swarm-desktop` change what a build carries: `devto
 
 ### TypeScript / React
 
-**Formatter/Linter:** Biome 2.6.12 (the only one; no ESLint, no Prettier). Its nursery rules in `biome.json` (`noFloatingPromises`, `noReactObjectTypeAsDefaultProp`, `noMeaninglessVoidOperator`, `useReactCompiler` and others) are part of the standard.
+**Formatter/Linter:** Biome (the only one; no ESLint, no Prettier). Its nursery rules in `biome.json` (`noFloatingPromises`, `noReactObjectTypeAsDefaultProp`, `noMeaninglessVoidOperator`, `useReactCompiler` and others) are part of the standard.
 
 ```bash
 # Lint + format (auto-fix)
@@ -155,7 +155,7 @@ color: rgb(59, 130, 246);
 color: hsl(217, 91%, 60%);
 ```
 
-The raw-OKLCH gate is two Biome GritQL plugins, `biome-plugins/no-raw-oklch.grit` (TS/TSX) and `no-raw-oklch-css.grit` (CSS), wired in `biome.json` `plugins`. They skip tests, `tokens.css` and the consumers that need concrete colors (`useTerminal.ts`, `chart-theme.ts`, `particles.ts`, `postprocess.ts`, `syntax-highlight.ts`). The literals that predate the gate are known exceptions keyed on file and value, not line: delete an entry when its literal becomes a token, and never add one for new code. `pnpm check:raw-oklch` proves that the fixtures in `biome-plugins/fixtures/` still fail and that every exception still matches a literal; CI runs it.
+The raw-OKLCH gate is two Biome GritQL plugins, `biome-plugins/no-raw-oklch.grit` (TS/TSX) and `no-raw-oklch-css.grit` (CSS), wired in `biome.json` `plugins`. They skip tests, `tokens.css`, the consumers that need concrete colors (`useTerminal.ts`, `particles.ts`, `postprocess.ts`, `syntax-highlight.ts`) and `chart-theme.ts`, for the chart colors no token matches. The literals that predate the gate are known exceptions keyed on file and value, not line: delete an entry when its literal becomes a token, and never add one for new code. `pnpm check:raw-oklch` proves that the fixtures in `biome-plugins/fixtures/` still fail and that every exception still matches a literal; CI runs it.
 
 Every user-facing UI string is Title Case.
 
@@ -169,7 +169,7 @@ Every user-facing UI string is Title Case.
 # From the repository root
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo test --workspace --locked --all-targets
 cargo deny check
 ```
 
@@ -301,7 +301,7 @@ docs(api): document the ship_context causal record
 2. **Run all checks locally** (the same gates CI runs, from `AGENTS.md`):
    ```bash
    # Frontend
-   pnpm typecheck          # app, worker, node, e2e and browser-test tsconfigs
+   pnpm typecheck          # app, worker, node, e2e, browser-test and unit-test tsconfigs
    pnpm exec biome ci .
    pnpm check:raw-oklch    # the raw-OKLCH gate still fails its fixtures; no stale exception
    pnpm test:coverage
@@ -315,7 +315,9 @@ docs(api): document the ship_context causal record
    # Backend, from the repository root
    cargo fmt --all --check
    cargo clippy --workspace --all-targets --locked -- -D warnings
-   cargo test --workspace --locked
+   cargo test --workspace --locked --all-targets
+   cargo test --locked --doc -p swarm-core -p swarmd   # doctests: Tauri-free crates only (ci.yml says why)
+   RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked -p swarm-core -p swarmd
    cargo deny check
    # swarm-core and swarmd stay Tauri-free (ci.yml `rust-policy`): no line may match ^tauri
    for crate in swarm-core swarmd; do
@@ -369,13 +371,13 @@ docs(api): document the ship_context causal record
 
 ```bash
 # From the repository root
-cargo test --workspace --locked
+cargo test --workspace --locked --all-targets
 
 # Run a specific test
 cargo test -p swarm-core test_registry_insert_get_remove
 
 # Run tests with output
-cargo test --workspace -- --nocapture
+cargo test --workspace --locked --all-targets -- --nocapture
 
 # Run doc-tests only
 cargo test --locked --doc -p swarm-core -p swarmd
@@ -414,7 +416,7 @@ Tests are **colocated**: `X.test.ts(x)` sits next to the `X.ts(x)` it covers, an
 | `src/pages/*.test.tsx` | The pages with their own control surface (`Sessions`, `Settings`, `Tools`, `Workers`) |
 | `src/store/*.test.ts` | The Zustand stores and persisted settings |
 
-Tauri IPC is mocked globally in `src/test/setup.ts`: `vi.mock` stubs `@tauri-apps/api/core` (`invoke`, `isTauri`) and `@tauri-apps/api/event` (`listen`), plus the `dialog`, `fs` and `opener` plugins, `#lib/lazy-store` (its three handles as empty stores; `src/lib/lazy-store.test.ts` tests the real module) and `sonner`, each with only the members production code imports (for `fs`: `readDir`, `readTextFile`, `stat`, `writeTextFile`); a test that needs another member mocks it itself. Individual tests override the default rejected/no-op behavior with `vi.mocked(invoke).mockResolvedValueOnce(...)` as needed. `src/test/dom-polyfills.ts` fills the jsdom gaps.
+Tauri IPC is mocked globally in `src/test/setup.ts`: `vi.mock` stubs `@tauri-apps/api/core` (`invoke`, `isTauri`) and `@tauri-apps/api/event` (`listen`), plus the `dialog`, `fs` and `opener` plugins, `#lib/lazy-store` (its three handles as empty stores; `src/lib/lazy-store.test.ts` tests the real module) and `sonner`, each with only the members production code imports (for `fs`: `readDir`, `readTextFile`, `stat`, `writeTextFile`); a test that needs another member mocks it itself. Individual tests override the default rejected/no-op behavior with `vi.mocked(invoke).mockResolvedValueOnce(...)` as needed. `src/test/top-layer-shim.ts` fills the jsdom gaps (dialogs, popovers, `ResizeObserver`, `scrollIntoView`); the suites that need it import it.
 
 The `unit` project clears call history and restores spies, global stubs and env stubs before every test (`clearMocks`, `restoreMocks`, `unstubGlobals`, `unstubEnvs`), so a suite needs no cleanup hook of its own (the `vi.unstubAllGlobals()` calls left in a few suites drop a stub in the middle of a test on purpose); a module-level `vi.stubGlobal` is undone before the first test, so stub in a `beforeEach`. An override a test sets on a plain `vi.fn()` (`mockResolvedValue`, `mockImplementation`) stays for the file's later tests, since `mockReset` is off: reseed it in that file's `beforeEach`. Mock a repository module with `vi.mock(import("#lib/x"), factory)`, so tsc checks the fake against the module; the string form stays only where the fake cannot be typed (a partial `NativeStore`), with a comment saying so.
 

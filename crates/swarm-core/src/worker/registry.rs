@@ -41,7 +41,7 @@ pub type WorkerId = Uuid;
 /// Lowest accepted `max_workers` value.
 pub const MIN_MAX_WORKERS: usize = 1;
 /// Highest accepted `max_workers` value. Every worker is a shell on its
-/// own PTY plus two threads; anything beyond this is almost certainly a
+/// own PTY plus three threads; anything beyond this is almost certainly a
 /// misconfiguration.
 pub const MAX_MAX_WORKERS: usize = 256;
 
@@ -207,8 +207,8 @@ impl WorkerRegistry {
     /// and the live cap disagreeing (`write_config` can still write the
     /// key without applying it), and they apply in the order they reach
     /// this lock: tokio's `Mutex` hands it out in request order ("Tokio's
-    /// Mutex operates on a guaranteed FIFO basis", tokio 1.54
-    /// `sync/mutex.rs`).
+    /// Mutex operates on a guaranteed FIFO basis", the
+    /// [`tokio::sync::Mutex`] docs).
     pub async fn lock_max_workers_setting(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.max_workers_setting.lock().await
     }

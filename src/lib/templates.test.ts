@@ -11,6 +11,7 @@ import {
   applyTemplate,
   BUILT_IN_TEMPLATES,
   createTemplateFromSession,
+  deleteUserTemplate,
   invalidateUserTemplates,
   loadUserTemplates,
   saveUserTemplate,
@@ -233,6 +234,30 @@ describe("user template persistence", () => {
     await Promise.all([saveUserTemplate(first), saveUserTemplate(second)]);
 
     expect(await loadUserTemplates()).toEqual([first, second]);
+  });
+
+  it("deletes one template, keeps every other entry and tells subscribers once", async () => {
+    const first = userTemplate({ name: "First" });
+    const second = userTemplate({ name: "Second" });
+    templateStore.data.set(STORE_KEY, [first, "junk", null, second]);
+    const listener = vi.fn();
+    const unsubscribe = subscribeUserTemplates(listener);
+
+    await deleteUserTemplate(first.id);
+    unsubscribe();
+
+    expect(templateStore.data.get(STORE_KEY)).toEqual(["junk", null, second]);
+    expect(listener).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a delete whose read fails and writes nothing", async () => {
+    const saved = userTemplate();
+    templateStore.data.set(STORE_KEY, [saved]);
+    templateStore.failReads = true;
+
+    await expect(deleteUserTemplate(saved.id)).rejects.toThrow("store unavailable");
+
+    expect(templateStore.data.get(STORE_KEY)).toEqual([saved]);
   });
 
   it("caches the user-template read until a write invalidates it", async () => {

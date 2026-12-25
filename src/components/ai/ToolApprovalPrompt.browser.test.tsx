@@ -13,12 +13,13 @@ import { getDefaultStore } from "jotai";
 import { Activity } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type TestContext, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { AIChat } from "#components/ai/AIChat";
 import { CommandPalette } from "#components/command/CommandPalette";
 import { hasCapability } from "#lib/tauri";
-import { executeTool, getPendingToolApprovals, resetToolApprovals } from "#lib/tools";
+import { getPendingToolApprovals } from "#lib/tool-approvals";
+import { executeTool, resetToolApprovals } from "#lib/tools";
 import { commandPaletteOpenAtom, currentPageAtom } from "#store/ui";
 
 vi.mock(import("#lib/tauri"), { spy: true });
@@ -127,7 +128,22 @@ function overflows(el: HTMLElement): boolean {
   return el.scrollHeight > el.clientHeight;
 }
 
+/** When the last pointer press reached the page. */
+let pressedAt = Number.NaN;
+window.addEventListener("pointerdown", () => (pressedAt = performance.now()), true);
+
+/**
+ * Skips a case whose press landed after the arming that restarted at
+ * `restartedAt` had ended: on a busy machine the driver can take over 500 ms to
+ * send it (534 to 663 ms measured), so it met a rightly armed call and shows
+ * nothing about an unarmed one.
+ */
+function skipLatePress(context: TestContext, restartedAt: number): void {
+  context.skip(pressedAt - restartedAt >= 500, "The driver's press landed after the call armed");
+}
+
 beforeEach(() => {
+  pressedAt = Number.NaN;
   // The desktop build: the webview chat is only offered there.
   vi.mocked(hasCapability).mockReturnValue(true);
 });
@@ -455,7 +471,8 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     );
     const { args } = await prompt("write_file");
     args.focus();
-    await userEvent.keyboard("{End}");
+    // Set, not pressed: a slow Chromium still scrolls for an End key after Show All has grown the list, to its new end.
+    args.scrollTop = args.scrollHeight;
     await userEvent.keyboard("{Tab}");
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("button", { name: "Show Less" })).toHaveFocus();
@@ -596,7 +613,7 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
     ["a window focus event", () => window.dispatchEvent(new FocusEvent("focus"))],
     ["a visibilitychange to visible", () => document.dispatchEvent(new Event("visibilitychange"))],
   ] as const) {
-    it(`disarms an armed call on ${label}, answers nothing meanwhile, and arms it again no sooner than 500 ms after`, async () => {
+    it(`disarms an armed call on ${label}, answers nothing meanwhile, and arms it again no sooner than 500 ms after`, async (context) => {
       mount(330);
       void executeTool("read_file", { path: "/home/u/a.txt" }, PROV);
       await prompt("read_file");
@@ -609,6 +626,7 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       await expect.element(allowOnce).toBeDisabled();
       await expect.element(allowSession).toBeDisabled();
       await userEvent.click(deny, { force: true });
+      skipLatePress(context, restarted);
       expect(getPendingToolApprovals()).toHaveLength(1);
 
       await expect.element(deny, { timeout: 2000 }).toBeEnabled();
@@ -652,7 +670,7 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       },
     ],
   ] as const) {
-    it(`answers nothing from ${label} when the call armed under a modal dialog`, async () => {
+    it(`answers nothing from ${label} when the call armed under a modal dialog`, async (context) => {
       mount(330);
       // A modal dialog in the viewport's corner, away from the band: its backdrop covers the prompt.
       const dialog = document.createElement("dialog");
@@ -673,6 +691,7 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
 
         expect(dialog.open).toBe(false);
+        skipLatePress(context, dismissedAt);
         expect(getPendingToolApprovals()).toHaveLength(1);
         await expect.element(allowOnce, { timeout: 2000 }).toBeEnabled();
         expect(performance.now() - dismissedAt).toBeGreaterThanOrEqual(500);
@@ -691,7 +710,7 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       () => userEvent.click(page.getByRole("option", { name: "Go To Workers" })),
     ],
   ] as const) {
-    it(`answers nothing from ${label} and then a click on Allow Once when the call is armed under the command palette`, async () => {
+    it(`answers nothing from ${label} and then a click on Allow Once when the call is armed under the command palette`, async (context) => {
       const pane = mount(330);
       // A real press first: the frame starts without focus, and the palette's
       // focus() on its input would then fire a window focus event that restarts the arming.
@@ -718,6 +737,11 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
       const store = getDefaultStore();
       const shownPage = store.get(currentPageAtom);
       store.set(commandPaletteOpenAtom, true);
+      // Read as the palette closes, which is when the arming restarts: close()
+      // returns a driver round trip after Escape, and before a clicked item's
+      // command, which runs in a later frame.
+      let closedAt = Number.NaN;
+      const unsubscribe = store.sub(commandPaletteOpenAtom, () => (closedAt = performance.now()));
       try {
         await expect
           .element(page.getByRole("dialog", { name: "SWARM Command Palette" }))
@@ -731,16 +755,17 @@ describe("ToolApprovalPrompt in AIChat (real browser)", () => {
         expect(allowUnder()?.disabled).toBe(false);
 
         await close();
-        const closedAt = performance.now();
         await userEvent.click(allowOnce, { force: true });
 
-        expect(store.get(commandPaletteOpenAtom)).toBe(false);
+        await expect.poll(() => store.get(commandPaletteOpenAtom)).toBe(false);
+        skipLatePress(context, closedAt);
         expect(getPendingToolApprovals()).toHaveLength(1);
         await expect.element(allowOnce, { timeout: 2000 }).toBeEnabled();
         expect(performance.now() - closedAt).toBeGreaterThanOrEqual(500);
         await userEvent.click(allowOnce);
         expect(getPendingToolApprovals()).toHaveLength(0);
       } finally {
+        unsubscribe();
         store.set(commandPaletteOpenAtom, false);
         store.set(currentPageAtom, shownPage);
         palette.unmount();

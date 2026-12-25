@@ -19,3 +19,8 @@ export function pluralize(word: string, count: number, pluralWord?: string): str
 export function pluralizeWorkers(count: number): string {
   return pluralize("Worker", count);
 }
+
+/** `1 Worker Needs Approval`, `3 Workers Need Approval`. */
+export function workersNeedApproval(count: number): string {
+  return `${pluralizeWorkers(count)} ${count === 1 ? "Needs" : "Need"} Approval`;
+}

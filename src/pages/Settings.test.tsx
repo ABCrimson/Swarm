@@ -218,6 +218,22 @@ describe("Settings — API key", () => {
     }
   });
 
+  it("says the key was removed when an emptied field is saved", async () => {
+    const user = userEvent.setup();
+    vi.mocked(readConfig).mockResolvedValue("sk-ant-old");
+    await renderPage(<Settings />);
+    const input = screen.getByLabelText("API Key");
+    expect(input).toHaveValue("sk-ant-old");
+    expect(input).toHaveAccessibleDescription(/Save An Empty Field To Remove It\./);
+
+    await user.clear(input);
+    await user.click(screen.getByRole("button", { name: "Save API Key" }));
+
+    await waitFor(() => expect(writeConfig).toHaveBeenCalledWith("anthropic_api_key", ""));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("API Key Removed"));
+    expect(toast.success).not.toHaveBeenCalledWith("API Key Saved");
+  });
+
   it("keeps Save enabled and reports a failed write", async () => {
     const user = userEvent.setup();
     vi.mocked(writeConfig).mockRejectedValue(new Error("disk\u202E full"));
@@ -264,7 +280,7 @@ describe("Settings — AI model", () => {
     await user.click(screen.getByRole("radio", { name: gated.label }));
 
     expect(toast.warning).toHaveBeenCalledTimes(1);
-    expect(toast.warning).toHaveBeenCalledWith(`${gated.label} Requires Project Glasswing Access`);
+    expect(toast.warning).toHaveBeenCalledWith(`${gated.label} Requires Anthropic Verification`);
     expect(toast.success).not.toHaveBeenCalled();
   });
 });
@@ -284,6 +300,19 @@ describe("Settings — switches and number fields", () => {
 
     expect(toggle).toHaveAttribute("aria-checked", "true");
     expect(store.get(appSettingsAtom).updateCheckOnLaunch).toBe(true);
+  });
+
+  it("turns terminal screen reader support on from its switch", async () => {
+    const user = userEvent.setup();
+    await renderPage(<Settings />);
+
+    const toggle = screen.getByRole("switch", { name: "Terminal Screen Reader Support" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+
+    await user.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(store.get(appSettingsAtom).terminalScreenReader).toBe(true);
   });
 
   it("commits a number field once, clamped, on blur — never per keystroke", async () => {
@@ -328,6 +357,19 @@ describe("Settings — worker registry cap", () => {
       expect(toast.success).toHaveBeenCalledWith("Worker Registry Cap Set To 12"),
     );
     expect(cap).toHaveValue(12);
+  });
+
+  it("rounds a typed decimal to a whole number before it is sent", async () => {
+    const user = userEvent.setup();
+    await renderPage(<SettingsWithBridge />);
+
+    const cap = screen.getByLabelText("Worker Registry Cap");
+    await user.clear(cap);
+    await user.type(cap, "2.6{Enter}");
+
+    await waitFor(() => expect(setMaxWorkers).toHaveBeenCalledWith(3));
+    expect(setMaxWorkers).not.toHaveBeenCalledWith(2.6);
+    expect(cap).toHaveValue(3);
   });
 
   it("shows and announces the cap the backend reports when it differs from the request", async () => {
@@ -602,6 +644,22 @@ describe("Settings — keybindings", () => {
     expect(chip).toHaveTextContent("Alt+J");
     expect(toast.success).toHaveBeenCalledTimes(1);
     expect(toast.success).toHaveBeenCalledWith("Performance Overlay Bound To Alt+J");
+  });
+
+  // fireEvent.click moves no focus, like a mouse click on a button in WebKit on macOS.
+  it("focuses the clicked chip, so clicking another one ends its capture", async () => {
+    await renderPage(<Settings />);
+    const overlay = screen.getByRole("button", { name: "Change Shortcut For Performance Overlay" });
+    const toggle = screen.getByRole("button", { name: "Change Shortcut For Graph / List Toggle" });
+    const binding = overlay.textContent;
+
+    fireEvent.click(overlay);
+    expect(overlay).toHaveFocus();
+    expect(overlay).toHaveTextContent("Press Keys…");
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveTextContent("Press Keys…");
+    expect(overlay.textContent).toBe(binding);
   });
 
   it("rejects a binding another shortcut already uses", async () => {

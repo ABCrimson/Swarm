@@ -65,7 +65,8 @@
         "useConst": "error"
       },
       "suspicious": {
-        "noExplicitAny": "error"
+        "noExplicitAny": "error",
+        "noImportCycles": "error"
       },
       "nursery": {
         "noAccidentalBitwiseOperators": "error",

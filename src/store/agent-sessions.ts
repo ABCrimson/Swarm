@@ -9,6 +9,8 @@
  *   to the session via `agent_send_turn`) instead of the webview
  *   `AIChat`; a worker's PTY and its agent session are independent
  *   resources.
+ * - `turnModels`: the model of a turn the provider moved to another one,
+ *   until that turn settles. `useSessionModel` reads it before the session's.
  * - `transcripts`: each session's chat, reduced from its events here
  *   rather than inside `AgentChat`, so it survives the chat unmounting
  *   (tab switches) and is rebuilt from the backfilled event log.
@@ -24,6 +26,7 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import type {
   AgentBlockPayload,
+  AgentModelChangedPayload,
   AgentPermissionRequestPayload,
   AgentSessionStartedPayload,
   AgentToolCallPayload,
@@ -54,7 +57,17 @@ export type PermissionState = "report" | "pending" | "answering" | PermissionDec
 
 /** One row of an agent chat transcript. */
 export type AgentTranscriptItem =
-  | { readonly id: string; readonly kind: "user"; readonly text: string; readonly failed: boolean }
+  | {
+      readonly id: string;
+      readonly kind: "user";
+      readonly text: string;
+      /**
+       * `unsent`: the backend refused the send, so no turn ran; `turn`:
+       * the send was admitted and its turn settled as an error (a cancel
+       * included); `null`: neither.
+       */
+      readonly failure: "unsent" | "turn" | null;
+    }
   | { readonly id: string; readonly kind: "block"; readonly payload: AgentBlockPayload }
   | {
       readonly id: string;
@@ -89,11 +102,27 @@ export interface AgentTranscript {
    */
   readonly pendingTurns: number;
   /**
+   * Permission requests still open in the chat (`pending` or `answering`).
+   * No event reports one that ended without the user's answer (Claude Code's
+   * ask timed out, Codex withdrew it), so such a request counts until it is
+   * answered here, its turn settles or the session exits. Kept as a count, so
+   * the shell's Needs Approval marks never scan the rows.
+   */
+  readonly waitingApprovals: number;
+  /**
    * The turn currently producing events — what Cancel targets.
    * `agent_send_turn` returns no turn id, but a session runs its turns
-   * strictly in order, so the latest event's `turnId` is the running one.
+   * strictly in order, so the latest event's `turnId` is the running one. A
+   * sub-agent's permission request never sets it (`isSubAgentRequest`).
    */
   readonly currentTurnId: string | null;
+  /**
+   * The user bubble whose turn a Cancel is waiting for, pressed before that
+   * turn's first event gave it an id; `null` when none waits. It names the
+   * bubble, so it is dropped when that bubble's turn settles or its send is
+   * refused, and never carries over to this window's next message.
+   */
+  readonly cancelRequestedFor: string | null;
   /**
    * Optimistic user bubbles still waiting for their turn's first event,
    * oldest first: turns run in submission order, so the first event
@@ -109,7 +138,9 @@ const EMPTY_TRANSCRIPT: AgentTranscript = {
   items: [],
   streaming: new Map(),
   pendingTurns: 0,
+  waitingApprovals: 0,
   currentTurnId: null,
+  cancelRequestedFor: null,
   unmappedBubbles: [],
   turnBubbles: new Map(),
 };
@@ -145,6 +176,7 @@ export type AgentTranscriptEvent =
 
 interface AgentSessionStoreState {
   readonly sessions: Map<string, AgentSessionStartedPayload>;
+  readonly turnModels: Map<string, { readonly turnId: string; readonly model: string }>;
   readonly transcripts: Map<string, AgentTranscript>;
 }
 
@@ -152,12 +184,27 @@ interface AgentSessionStoreActions {
   readonly setSession: (workerId: string, info: AgentSessionStartedPayload) => void;
   /** Drops a worker's session and its transcript (the chat falls back to the webview `AIChat`). */
   readonly removeSession: (workerId: string) => void;
+  /**
+   * Shows the model that really answers: for the rest of the session (scope
+   * `session`) or until the named turn settles (scope `turn`).
+   */
+  readonly changeModel: (change: AgentModelChangedPayload) => void;
   /** Reduces one `agent_*` event into its worker's transcript. */
   readonly applyEvent: (event: AgentTranscriptEvent) => void;
   /** Appends the caller's own message as an optimistic bubble and counts its turn as pending. */
   readonly addUserTurn: (workerId: string, bubbleId: string, text: string) => void;
   /** Reconciles a send the backend never admitted: no settle will come, so the bubble fails now. */
   readonly failUserTurn: (workerId: string, bubbleId: string) => void;
+  /**
+   * Remembers a Cancel pressed while no turn has an id yet, for the oldest
+   * message still waiting for its turn's first event.
+   */
+  readonly requestCancel: (workerId: string) => void;
+  /**
+   * The id of the running turn when a remembered Cancel was meant for it, and
+   * forgets that Cancel; `null` otherwise. The caller sends the cancel.
+   */
+  readonly takeCancelRequest: (workerId: string) => string | null;
   /**
    * Moves a permission request (by `requestId`) to `state`. With `from`,
    * only a request still in that state moves — so an answer resolving
@@ -185,10 +232,36 @@ function mapTurn(t: TranscriptDraft, turnId: string): void {
   if (bubbleId) t.turnBubbles.set(turnId, bubbleId);
 }
 
+/**
+ * Whether Codex forwarded this request for a sub-agent, whose thread shares the
+ * session's connection. Its turn is not one of this session's: no output or
+ * settle arrives for it, and Cancel cannot stop it.
+ */
+function isSubAgentRequest(
+  { input }: AgentPermissionRequestPayload,
+  session: AgentSessionStartedPayload | undefined,
+): boolean {
+  return (
+    session?.provider === "codex" &&
+    typeof input === "object" &&
+    input !== null &&
+    "threadId" in input &&
+    input.threadId !== session.sessionKey
+  );
+}
+
+/** Recounts `waitingApprovals`; for the only changes that can move it: a request, its answer, a settle. */
+function recountWaiting(t: TranscriptDraft): void {
+  t.waitingApprovals = t.items.filter(
+    (item) =>
+      item.kind === "permission" && (item.state === "pending" || item.state === "answering"),
+  ).length;
+}
+
 function reduce(
   t: TranscriptDraft,
   event: AgentTranscriptEvent,
-  interactivePermissions: boolean,
+  session: AgentSessionStartedPayload | undefined,
 ): void {
   const id = `${event.seq}`;
   switch (event.type) {
@@ -241,14 +314,21 @@ function reduce(
     }
     case "agent_permission_request": {
       const request = event.payload;
-      mapTurn(t, request.turnId);
+      // A turn's first event can be a request, and that turn must be cancellable.
+      if (!isSubAgentRequest(request, session)) {
+        t.currentTurnId = request.turnId;
+        mapTurn(t, request.turnId);
+      }
       // A request that carries a suggested decision reports one the
       // provider already made (a Claude Code denial, classified or not);
       // one without it, from a session with interactive permissions, is a
       // question the provider is blocked on until it is answered.
       const state: PermissionState =
-        interactivePermissions && request.suggestedDecision == null ? "pending" : "report";
+        session?.capabilities.interactivePermissions && request.suggestedDecision == null
+          ? "pending"
+          : "report";
       t.items.push({ id, kind: "permission", payload: request, state });
+      recountWaiting(t);
       return;
     }
     case "agent_turn_settled": {
@@ -269,13 +349,15 @@ function reduce(
       for (const item of unanswered) {
         if (item.kind === "permission") item.state = "expired";
       }
+      recountWaiting(t);
       t.pendingTurns = Math.max(0, t.pendingTurns - 1);
       t.currentTurnId = null;
       const bubbleId = t.turnBubbles.get(turnId);
       if (status === "error" && bubbleId) {
         const bubble = t.items.find((item) => item.id === bubbleId && item.kind === "user");
-        if (bubble?.kind === "user") bubble.failed = true;
+        if (bubble?.kind === "user") bubble.failure = "turn";
       }
+      if (bubbleId && t.cancelRequestedFor === bubbleId) t.cancelRequestedFor = null;
       t.turnBubbles.delete(turnId);
       return;
     }
@@ -295,35 +377,49 @@ function transcriptOf(
 }
 
 export const useAgentSessionStore = create<AgentSessionStoreState & AgentSessionStoreActions>()(
-  immer((set) => ({
+  immer((set, get) => ({
     sessions: new Map(),
+    turnModels: new Map(),
     transcripts: new Map(),
 
     setSession(workerId, info) {
       set((s) => {
         s.sessions.set(workerId, info);
+        s.turnModels.delete(workerId);
       });
     },
 
     removeSession(workerId) {
       set((s) => {
         s.sessions.delete(workerId);
+        s.turnModels.delete(workerId);
         s.transcripts.delete(workerId);
+      });
+    },
+
+    changeModel({ workerId, turnId, to, scope }) {
+      set((s) => {
+        const session = s.sessions.get(workerId);
+        if (!session) return;
+        if (scope === "session") session.model = to;
+        else if (turnId != null) s.turnModels.set(workerId, { turnId, model: to });
       });
     },
 
     applyEvent(event) {
       set((s) => {
-        const { workerId } = event.payload;
-        const interactive = s.sessions.get(workerId)?.capabilities.interactivePermissions ?? false;
-        reduce(transcriptOf(s.transcripts, workerId), event, interactive);
+        const { workerId, turnId } = event.payload;
+        if (event.type === "agent_turn_settled" && s.turnModels.get(workerId)?.turnId === turnId) {
+          s.turnModels.delete(workerId);
+        }
+        reduce(transcriptOf(s.transcripts, workerId), event, s.sessions.get(workerId));
       });
     },
 
     addUserTurn(workerId, bubbleId, text) {
       set((s) => {
         const t = transcriptOf(s.transcripts, workerId);
-        t.items.push({ id: bubbleId, kind: "user", text, failed: false });
+        t.items.push({ id: bubbleId, kind: "user", text, failure: null });
         t.unmappedBubbles.push(bubbleId);
         t.pendingTurns += 1;
       });
@@ -337,8 +433,28 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         t.unmappedBubbles = t.unmappedBubbles.filter((id) => id !== bubbleId);
         t.pendingTurns = Math.max(0, t.pendingTurns - 1);
         const bubble = t.items.find((item) => item.id === bubbleId && item.kind === "user");
-        if (bubble?.kind === "user") bubble.failed = true;
+        if (bubble?.kind === "user") bubble.failure = "unsent";
+        if (t.cancelRequestedFor === bubbleId) t.cancelRequestedFor = null;
       });
+    },
+
+    requestCancel(workerId) {
+      set((s) => {
+        const t = s.transcripts.get(workerId);
+        if (t?.currentTurnId === null) t.cancelRequestedFor = t.unmappedBubbles[0] ?? null;
+      });
+    },
+
+    takeCancelRequest(workerId) {
+      // Read first: this runs after every event, and an ordinary delta must not cost a second `set`.
+      const t = get().transcripts.get(workerId);
+      if (!t || t.cancelRequestedFor === null || t.currentTurnId === null) return null;
+      if (t.turnBubbles.get(t.currentTurnId) !== t.cancelRequestedFor) return null;
+      set((s) => {
+        const draft = s.transcripts.get(workerId);
+        if (draft) draft.cancelRequestedFor = null;
+      });
+      return t.currentTurnId;
     },
 
     setPermissionState(workerId, requestId, state, from) {
@@ -351,6 +467,7 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         );
         if (item?.kind !== "permission" || (from !== undefined && item.state !== from)) return;
         item.state = state;
+        recountWaiting(t);
         moved = true;
       });
       return moved;
@@ -361,4 +478,11 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
 /** Subscribes a component to one worker's agent transcript. */
 export function useAgentTranscript(workerId: string): AgentTranscript {
   return useAgentSessionStore((s) => s.transcripts.get(workerId)) ?? EMPTY_TRANSCRIPT;
+}
+
+/** The model that answers a worker's agent session now; `""` when the provider runs its own default. */
+export function useSessionModel(workerId: string): string {
+  return useAgentSessionStore(
+    (s) => s.turnModels.get(workerId)?.model ?? s.sessions.get(workerId)?.model ?? "",
+  );
 }

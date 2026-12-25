@@ -17,6 +17,7 @@ const SNAPSHOT_WORKER = {
   startedAt: 1_762_761_600,
   worktreePath: null,
   branch: null,
+  windowsBuild: null,
 };
 
 test.describe("swarmd --serve-ui", () => {
@@ -139,6 +140,44 @@ test.describe("swarmd --serve-ui", () => {
     expect(backfills.map((rpc) => rpc.args)).toEqual(
       ready.serverSeq > replayEnd.seq ? [{ afterSeq: replayEnd.seq }] : [],
     );
+  });
+
+  // The daemon's event log is deleted while a tab is open. The tab's
+  // `lastSeq` is past the new head, where the event bus would drop every new
+  // event as already seen, so the transport reloads the page and the new
+  // document attaches cold.
+  test("a tab whose cursor is past a replaced log reloads and follows the new log", async ({
+    page,
+  }) => {
+    const events = new EventLog();
+    const daemon = await installSwarmd(page, {
+      token: TOKEN,
+      // Far enough ahead that the new log's heartbeats cannot reach it before the reconnect.
+      log: [{ ...events.webviewWorker(SNAPSHOT_WORKER.id, SNAPSHOT_WORKER.name), seq: 1000 }],
+    });
+    const app = new SwarmApp(page);
+    await page.goto(`/#t=${TOKEN}`);
+    await app.waitUntilReady();
+    await app.goTo("Workers");
+    await app.main.getByRole("tab", { name: "List" }).click();
+    const workers = app.main.getByRole("listitem");
+    daemon.publish([events.webviewWorker(SNAPSHOT_WORKER.id, "Old Log Worker")]);
+    await expect(workers.filter({ hasText: "Old Log Worker" })).toHaveCount(1);
+
+    daemon.resetLog();
+    await daemon.drop(1001, "Daemon Shutting Down.");
+    await expect.poll(() => daemon.hellos.length).toBe(3);
+    const [cold, stale, reloaded] = daemon.hellos;
+    expect(cold?.lastSeq).toBeNull();
+    expect(stale?.lastSeq).toBeGreaterThan(1000);
+    expect(reloaded).toEqual({ frame: "hello", lastSeq: null, token: TOKEN });
+
+    await app.waitUntilReady();
+    await app.goTo("Workers");
+    await app.main.getByRole("tab", { name: "List" }).click();
+    daemon.publish([events.webviewWorker(AGENT_WORKER, "New Log Worker")]);
+    await expect(workers.filter({ hasText: "New Log Worker" })).toHaveCount(1);
+    await expect(workers.filter({ hasText: "Old Log Worker" })).toHaveCount(0);
   });
 
   // A refused token (close code 4401) fails the event bus's subscription with

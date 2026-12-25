@@ -1,0 +1,4 @@
+# An unterminated line past the framer's 10 MiB cap before initialize is answered.
+#DIRECTIVE IGNORE_STDIN_EOF
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE EMIT_OVERSIZED_LINE

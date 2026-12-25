@@ -22,9 +22,7 @@
 // tall) and the viewport point (5, 5) lies on its backdrop.
 //
 // `#lib/tauri`, `#lib/ai-chat` and `#lib/project-root` are mocked in spy
-// mode, not with an `importOriginal` factory: `#lib/tauri` sits in an import
-// cycle (`#lib/transport` → `#lib/event-bus` → `#lib/tauri`), and the
-// browser mocker's `importOriginal` never settles on it.
+// mode: every export keeps its real implementation until a case stubs it.
 
 import { useState } from "react";
 import { flushSync } from "react-dom";
@@ -263,4 +261,14 @@ describe.for(CASES)("$title (real browser)", ({ ui, opener, dialog, dragFrom }) 
       if (draft) await expect.element(draft).toHaveValue("keep me");
     });
   });
+});
+
+it("SpawnWorkerDialog opens on its name field with the suggested name selected", async () => {
+  mount(<SpawnWorkerDialog onClose={() => {}} />);
+  const name = page.getByRole("textbox", { name: "Name" });
+  await expect.element(name).toHaveFocus();
+
+  await userEvent.keyboard("Lint Fixer");
+
+  await expect.element(name).toHaveValue("Lint Fixer");
 });

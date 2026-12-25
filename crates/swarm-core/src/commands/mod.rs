@@ -51,6 +51,7 @@ use crate::events::{EventSink, Provenance};
 use crate::git::RepoLocks;
 use crate::metrics::SharedSystem;
 use crate::orchestration::OrchestrationEngine;
+use crate::runtime::StartupNotices;
 use crate::session::SessionManager;
 use crate::worker::registry::WorkerRegistry;
 
@@ -120,6 +121,8 @@ pub struct CtxInner {
     pub agent_session_registry: AgentSessionRegistry,
     /// The agent-turn scheduler.
     pub scheduler: Arc<AgentScheduler>,
+    /// Problems found while the runtime started.
+    pub startup_notices: StartupNotices,
 }
 
 impl std::ops::Deref for Ctx {
@@ -157,6 +160,7 @@ impl Ctx {
             codex_adapter: Arc::clone(&rt.codex_adapter),
             agent_session_registry: rt.agent_session_registry.clone(),
             scheduler: Arc::clone(&rt.scheduler),
+            startup_notices: Arc::clone(&rt.startup_notices),
         }
         .into()
     }
@@ -303,6 +307,7 @@ impl Registry {
             // Metrics, event log, bus
             entry("get_metrics", metrics::get_metrics, Allowed),
             entry("events_since", orchestration::events_since, Allowed),
+            entry("startup_notices", orchestration::startup_notices, Allowed),
             entry("bus_send", bus::bus_send, Allowed),
             entry("bus_list_channels", bus::bus_list_channels, Allowed),
         ]);
@@ -442,10 +447,10 @@ mod tests {
         assert!(keys.is_sorted());
     }
 
-    /// 44 desktop commands minus the 8 [`NATIVE_ONLY`] ones.
+    /// 45 desktop commands minus the 8 [`NATIVE_ONLY`] ones.
     #[test]
-    fn test_registry_has_36_entries() {
-        assert_eq!(Registry::new().keys().len(), 36);
+    fn test_registry_has_37_entries() {
+        assert_eq!(Registry::new().keys().len(), 37);
     }
 
     #[tokio::test]

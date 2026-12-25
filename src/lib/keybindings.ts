@@ -4,8 +4,8 @@
 // "ctrl" matches either Ctrl or Cmd. The terminal key is the typed
 // character when that is a Latin letter or digit, otherwise the
 // physical key (`KeyboardEvent.code`), so a shortcut still works on a
-// Cyrillic or Greek layout, with macOS Option (Option+G types "©") and
-// with Shift+digit (which types "!").
+// Cyrillic or Greek layout, with macOS Option (Option+G types "©",
+// Option+E is a dead key) and with Shift+digit (which types "!").
 
 /** The app's remappable shortcuts. */
 export interface Keybindings {
@@ -28,12 +28,13 @@ const MODIFIER_KEYS = new Set(["control", "shift", "alt", "meta", "altgraph"]);
 
 /**
  * The terminal key of `e` in binding form: `e.key` lower-cased, except
- * that a single character outside a–z/0–9 on a letter or digit key
- * (`KeyG`, `Digit1`) becomes that key's Latin letter or digit.
+ * that a single character outside a–z/0–9, or a dead key (`e.key`
+ * "Dead"), on a letter or digit key (`KeyG`, `Digit1`) becomes that key's
+ * Latin letter or digit.
  */
 function terminalKey(e: KeyboardEvent): string {
   const key = e.key.toLowerCase();
-  if (key.length !== 1 || /^[a-z0-9]$/.test(key)) return key;
+  if (key !== "dead" && (key.length !== 1 || /^[a-z0-9]$/.test(key))) return key;
   const { letter, digit } =
     /^(?:Key(?<letter>[A-Z])|Digit(?<digit>\d))$/.exec(e.code)?.groups ?? {};
   return (letter ?? digit ?? key).toLowerCase();
@@ -43,15 +44,16 @@ function terminalKey(e: KeyboardEvent): string {
  * Builds a normalized binding string from a keydown event, or `null`
  * when the event can't form a complete binding: a keystroke that is
  * part of an IME composition, a bare modifier press, a bare
- * letter/digit with no modifier (would hijack typing), or a terminal
- * key that can't round-trip through the "+"-joined format ("+" itself
- * and space).
+ * letter/digit with no modifier (would hijack typing), a dead key on any
+ * key but a letter or digit (every such key reports the same "Dead"), or a
+ * terminal key that can't round-trip through the "+"-joined format ("+"
+ * itself and space).
  */
 export function bindingFromEvent(e: KeyboardEvent): string | null {
   if (e.isComposing) return null;
   const key = terminalKey(e);
   if (MODIFIER_KEYS.has(key)) return null;
-  if (key === "+" || key === " ") return null;
+  if (key === "+" || key === " " || key === "dead") return null;
 
   const hasModifier = e.ctrlKey || e.metaKey || e.altKey;
   const isFunctionKey = /^f\d{1,2}$/.test(key);

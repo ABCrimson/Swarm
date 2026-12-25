@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { getLastSeq, setLastSeq } from "#lib/event-cursor";
 import {
   EVENT_PAYLOAD_SCHEMAS,
   type EventPayload,
@@ -64,7 +65,6 @@ type Handler = (e: DomainEvent) => void;
 
 const handlers = new Map<string, Set<Handler>>();
 const wildcard = new Set<Handler>();
-let lastSeq = 0;
 let backfilling = false;
 /** Live events that arrive while a backfill is in flight or waiting to retry, flushed seq-sorted after. */
 let pending: DomainEvent[] = [];
@@ -78,21 +78,6 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
  * persisted), so no gap in it is backfilled.
  */
 let replaying = false;
-
-/**
- * The highest seq dispatched so far: the cursor `dispatch()` dedups
- * against, including after an ephemeral-gap skip-ahead or the end of a
- * daemon replay (whose seq can pass the last event). `wsTransport`
- * (`#lib/transport`) sends it as `hello{lastSeq}` on every reconnect, so
- * the daemon replays exactly what this tab has not processed.
- *
- * A function, not an exported `let`: it is only called from function
- * bodies, which keeps the `transport` → `event-bus` → `tauri` import
- * cycle safe whatever the module evaluation order.
- */
-export function getLastSeq(): number {
-  return lastSeq;
-}
 
 /**
  * Subscribes to one event type. The handler receives only events whose
@@ -132,8 +117,8 @@ function deliver(subscribers: Iterable<Handler>, e: DomainEvent): void {
 }
 
 function dispatch(e: DomainEvent): void {
-  if (e.seq <= lastSeq) return; // already seen (live/backfill race)
-  lastSeq = e.seq;
+  if (e.seq <= getLastSeq()) return; // already seen (live/backfill race)
+  setLastSeq(e.seq);
 
   const typed = handlers.get(e.type);
   if (typed?.size && isEventType(e.type)) {
@@ -162,9 +147,9 @@ function handleIncoming(e: DomainEvent): void {
     pending.push(e);
     return;
   }
-  if (lastSeq > 0 && e.seq > lastSeq + 1) {
+  if (getLastSeq() > 0 && e.seq > getLastSeq() + 1) {
     pending.push(e);
-    void backfill(lastSeq);
+    void backfill(getLastSeq());
     return;
   }
   dispatch(e);
@@ -199,7 +184,7 @@ function handleReplayMarker(marker: z.output<typeof ReplayMarkerSchema>): void {
   }
   replaying = false;
   dispatchPendingBefore(Number.POSITIVE_INFINITY);
-  lastSeq = Math.max(lastSeq, marker.seq);
+  setLastSeq(Math.max(getLastSeq(), marker.seq));
 }
 
 /**
@@ -210,9 +195,11 @@ function handleReplayMarker(marker: z.output<typeof ReplayMarkerSchema>): void {
  */
 function skipGap(buffered: readonly DomainEvent[], why: string): void {
   const first = buffered[0];
-  if (first === undefined || first.seq <= lastSeq + 1) return;
-  console.debug(`event-bus: gap after seq ${lastSeq} ${why}; skipping ahead to seq ${first.seq}`);
-  lastSeq = first.seq - 1;
+  if (first === undefined || first.seq <= getLastSeq() + 1) return;
+  console.debug(
+    `event-bus: gap after seq ${getLastSeq()} ${why}; skipping ahead to seq ${first.seq}`,
+  );
+  setLastSeq(first.seq - 1);
 }
 
 async function backfill(afterSeq: number): Promise<void> {
@@ -281,7 +268,7 @@ async function backfill(afterSeq: number): Promise<void> {
       retryTimer = setTimeout(
         () => {
           retryTimer = null;
-          void backfill(lastSeq);
+          void backfill(getLastSeq());
         },
         BACKFILL_RETRY_BASE_MS * 2 ** (failedBackfills - 1),
       );
@@ -291,11 +278,15 @@ async function backfill(afterSeq: number): Promise<void> {
   const toFlush = pending.splice(0).sort((a, b) => a.seq - b.seq);
   if (outcome === "failed") {
     console.error(
-      `event-bus: backfill after seq ${lastSeq} failed ${failedBackfills} times; giving up on the missing events`,
+      `event-bus: backfill after seq ${getLastSeq()} failed ${failedBackfills} times; giving up on the missing events`,
     );
     skipGap(toFlush, "could not be backfilled");
   } else if (outcome === "ephemeral") {
     skipGap(toFlush, "is entirely ephemeral");
+  } else if (getLastSeq() === afterSeq) {
+    // A pass that dispatched nothing would find the same gap below the
+    // flushed events and ask for the same page forever.
+    skipGap(toFlush, "holds only invalid rows");
   }
   failedBackfills = 0;
   // Through the gap check again: a gap that opened during the backfill
@@ -389,7 +380,7 @@ export function waitFor(
 export function resetEventBus(): void {
   handlers.clear();
   wildcard.clear();
-  lastSeq = 0;
+  setLastSeq(0);
   backfilling = false;
   replaying = false;
   pending = [];

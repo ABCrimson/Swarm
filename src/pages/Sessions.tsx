@@ -15,7 +15,12 @@ import { errorMessage } from "#lib/is-error";
 import { deleteSession, exportSessionToFile } from "#lib/session-lifecycle";
 import { createSnapshot } from "#lib/snapshots";
 import { DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
-import { applyTemplate, createTemplateFromSession, saveUserTemplate } from "#lib/templates";
+import {
+  applyTemplate,
+  createTemplateFromSession,
+  deleteUserTemplate,
+  saveUserTemplate,
+} from "#lib/templates";
 import { useSessionStore } from "#store/sessions";
 import { useSystemStore } from "#store/system";
 import type { Session, SessionTemplate } from "#store/types";
@@ -41,6 +46,15 @@ async function deleteSessionWithReport(session: Session): Promise<void> {
     toast.success(`Session "${escapeForDisplay(session.name)}" Deleted`);
   } catch (err) {
     toast.error(`Failed To Delete Session: ${escapeForDisplay(errorMessage(err))}`);
+  }
+}
+
+async function deleteTemplateWithReport(template: SessionTemplate): Promise<void> {
+  try {
+    await deleteUserTemplate(template.id);
+    toast.success(`Template "${escapeForDisplay(template.name)}" Deleted`);
+  } catch (err) {
+    toast.error(`Failed To Delete Template: ${escapeForDisplay(errorMessage(err))}`);
   }
 }
 
@@ -184,6 +198,7 @@ export function Sessions(): React.ReactElement {
   const [view, setView] = useState<SessionView>("list");
   const [templateSourceId, setTemplateSourceId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [templateToDelete, setTemplateToDelete] = useState<SessionTemplate | null>(null);
   const templateOpenerRef = useRef<HTMLElement | null>(null);
   // Every export goes through a native save dialog; without one the buttons
   // stay visible but disabled, described by the reason.
@@ -319,6 +334,25 @@ export function Sessions(): React.ReactElement {
           </ConfirmDialog>
         )}
 
+        {templateToDelete != null && (
+          <ConfirmDialog
+            title="Delete Template?"
+            confirmLabel="Delete Template"
+            onClose={(confirmed) => {
+              setTemplateToDelete(null);
+              if (!confirmed) return;
+              // The pressed Delete button unmounts with its card, and the re-read hides the
+              // other cards for a moment, so focus moves to a control that stays.
+              document
+                .querySelector<HTMLElement>('button[aria-label="Close Template Selector"]')
+                ?.focus();
+              void deleteTemplateWithReport(templateToDelete);
+            }}
+          >
+            "{escapeForDisplay(templateToDelete.name)}" Will Be Deleted. This Cannot Be Undone.
+          </ConfirmDialog>
+        )}
+
         <div className="min-h-0 flex-1">
           <Activity mode={view === "list" ? "visible" : "hidden"}>
             <SessionList
@@ -331,7 +365,11 @@ export function Sessions(): React.ReactElement {
             <HistorySearch onResultSelect={handleSearchResultSelect} />
           </Activity>
           <Activity mode={view === "templates" ? "visible" : "hidden"}>
-            <TemplateSelector onSelect={handleTemplateSelect} onClose={() => setView("list")} />
+            <TemplateSelector
+              onSelect={handleTemplateSelect}
+              onDelete={setTemplateToDelete}
+              onClose={() => setView("list")}
+            />
           </Activity>
         </div>
       </div>

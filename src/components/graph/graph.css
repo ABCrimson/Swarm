@@ -66,7 +66,14 @@
   }
 
   /* ── Worker node ───────────────────────────────────────────────── */
+  /* The border and glow say the worker's state, in the colours its pill uses,
+     and amber while it waits for an approval (the minimap fills with the same ones: STATE_COLOR in WorkerGraph.tsx).
+     The worker's own colour is on its two handles only. */
   .worker-node {
+    --node-color: var(--color-border-3);
+    --node-border: oklch(from var(--node-color) l c h / 0.5);
+    --node-glow: oklch(from var(--node-color) l c h / 0.3);
+    --node-glow-far: oklch(from var(--node-color) l c h / 0.15);
     position: relative;
     width: 220px;
     min-height: 100px;
@@ -86,11 +93,25 @@
       scale 0.15s var(--ease-out);
   }
 
+  .worker-node[data-state="paused"] {
+    --node-color: var(--color-amber);
+  }
+
+  .worker-node[data-state="error"] {
+    --node-color: var(--color-rose);
+  }
+
   .worker-node[data-state="running"] {
+    --node-color: var(--color-plasma);
     box-shadow:
       0 0 0 1px var(--node-border),
       0 0 20px var(--node-glow),
       0 0 40px var(--node-glow-far);
+  }
+
+  /* After the state rules: a running worker blocked on an approval is amber. */
+  .worker-node[data-waiting] {
+    --node-color: var(--color-amber);
   }
 
   .worker-node__glow {

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * Stand-in for the `claude` CLI in ClaudeCodeAdapter's unit tests
- * (crates/swarm-core/src/agent/claude_code/tests.rs) and in the worker
- * commands' handshake tests (crates/swarm-core/src/commands/agent.rs),
- * which play the `"held"` initialize mode and repeat HELD_MARKER and
- * RELEASE_MARKER as Rust constants, so the two change together:
+ * Stand-in for the `claude` CLI in swarm-core's tests: the adapter's
+ * (crates/swarm-core/src/agent/claude_code/tests.rs and
+ * instructions/tests.rs beside it) and the worker commands'
+ * (crates/swarm-core/src/commands/agent.rs). They repeat the names of the
+ * files it writes and waits for (`swarm-fake-claude*`) as Rust literals,
+ * so grep crates/ for `swarm-fake-claude` before renaming one:
  *
  *   node fake_claude_cli.mjs <scenario.mjs> <claude flags...>
  *
@@ -44,6 +45,7 @@ const DEFAULTS = {
   /**
    * `get_binary_version` answer and `system/init.claude_code_version`:
    * the adapter's `MIN_CLI_VERSION`, so the default probe sits on the floor.
+   * `null` plays a CLI that does not know `get_binary_version`.
    */
   version: "2.1.318",
   /** `initialize` account; this is the signed-in (OAuth) shape. */
@@ -463,6 +465,9 @@ const handleControlRequest = ({ request_id: requestId, request }) => {
       if (config.recordInitialize) recordInitialize(request);
       return answerInitialize(requestId, config.initialize);
     case "get_binary_version":
+      if (config.version === null) {
+        return controlError(requestId, "Unsupported control request subtype: get_binary_version");
+      }
       return controlSuccess(requestId, {
         version: config.version,
         buildTime: "2026-09-23T02:22:43Z",

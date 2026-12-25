@@ -22,6 +22,7 @@ import {
   setAgentConcurrency,
   setMaxWorkers,
   spawnWorker,
+  startupNotices,
   validateRepoRoot,
 } from "#lib/tauri";
 
@@ -311,6 +312,35 @@ describe("listSessions", () => {
   });
 });
 
+describe("startupNotices", () => {
+  const NOTICE = {
+    level: "warn",
+    message: "Git Unavailable",
+    target: "swarm_core::git",
+    timestamp: 1_700_000_000_000,
+  };
+
+  it("returns the backend's notices", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce([NOTICE]);
+
+    await expect(startupNotices()).resolves.toEqual([NOTICE]);
+    expect(vi.mocked(tauriInvoke).mock.lastCall?.[0]).toBe("startup_notices");
+  });
+
+  it("rejects a malformed notice", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce([{ level: "warn" }]);
+
+    await expect(startupNotices()).rejects.toThrow(/Unexpected Shape/);
+  });
+
+  it("returns an empty list without invoking IPC when there is no Tauri bridge", async () => {
+    disableTauri();
+
+    await expect(startupNotices()).resolves.toEqual([]);
+    expect(tauriInvoke).not.toHaveBeenCalled();
+  });
+});
+
 // ── validateRepoRoot ─────────────────────────────────
 //
 // The Project Root picker must confirm a directory is a real git repo
@@ -367,6 +397,7 @@ describe("listWorkers", () => {
         branch: "swarm/agent-550e8400",
         lastShippedSeq: null,
         lastShippedCommit: null,
+        windowsBuild: 26_300,
       },
       {
         id: SESSION_UUID,
@@ -376,6 +407,7 @@ describe("listWorkers", () => {
         startedAt: 0,
         worktreePath: null,
         branch: null,
+        windowsBuild: null,
       },
     ]);
 
@@ -388,6 +420,7 @@ describe("listWorkers", () => {
         startedAt: "2025-09-23T00:00:00.000Z",
         worktreePath: "/wt/agent",
         branch: "swarm/agent-550e8400",
+        windowsBuild: 26_300,
       },
       { id: SESSION_UUID, state: "running", name: "Shell", startedAt: "1970-01-01T00:00:00.000Z" },
     ]);
@@ -404,12 +437,50 @@ describe("listWorkers", () => {
     expect((err as Error).cause).toBeInstanceOf(z.ZodError);
   });
 
-  it("rejects a row that omits a key Rust always sends, so a rename cannot pass silently", async () => {
+  it.each(["pid", "worktreePath", "branch"])(
+    "rejects a row that omits %s, which Rust always sends, so a rename cannot pass silently",
+    async (key) => {
+      const row: Record<string, unknown> = {
+        id: WORKER_UUID,
+        state: "running",
+        name: "Shell",
+        pid: null,
+        startedAt: 0,
+        worktreePath: null,
+        branch: null,
+        windowsBuild: null,
+      };
+      delete row[key];
+      vi.mocked(tauriInvoke).mockResolvedValueOnce([row]);
+
+      await expect(listWorkers()).rejects.toThrow(/Unexpected Shape/);
+    },
+  );
+
+  it("accepts a row without windowsBuild, as a daemon older than the field sends it", async () => {
     vi.mocked(tauriInvoke).mockResolvedValueOnce([
-      { id: WORKER_UUID, state: "running", name: "Shell", pid: null, startedAt: 0, branch: null },
+      {
+        id: WORKER_UUID,
+        state: "running",
+        name: "Shell",
+        pid: 4242,
+        startedAt: 0,
+        worktreePath: null,
+        branch: null,
+        lastShippedSeq: null,
+        lastShippedCommit: null,
+      },
     ]);
 
-    await expect(listWorkers()).rejects.toThrow(/Unexpected Shape/);
+    await expect(listWorkers()).resolves.toStrictEqual([
+      {
+        id: WORKER_UUID,
+        state: "running",
+        name: "Shell",
+        pid: 4242,
+        startedAt: "1970-01-01T00:00:00.000Z",
+      },
+    ]);
   });
 
   it("rejects a fractional startedAt", async () => {
@@ -422,6 +493,7 @@ describe("listWorkers", () => {
         startedAt: 1.5,
         worktreePath: null,
         branch: null,
+        windowsBuild: null,
       },
     ]);
 

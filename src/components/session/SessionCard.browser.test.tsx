@@ -12,9 +12,8 @@
 //
 // No layout assertions: the anchored placement is Tailwind utilities, and this
 // suite imports no stylesheet, so they would be inert here.
-// `#lib/tauri` is mocked in spy mode, not with an `importOriginal` factory:
-// it sits in an import cycle (`#lib/transport` → `#lib/event-bus` →
-// `#lib/tauri`), and the browser mocker's `importOriginal` never settles on it.
+// `#lib/tauri` is mocked in spy mode: every export keeps its real
+// implementation until a case stubs it.
 
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -46,6 +45,7 @@ function mount(): void {
             updatedAt: "2026-01-15T10:30:00.000Z",
           }}
           isActive={false}
+          now={Date.parse("2026-01-15T10:30:00.000Z")}
           onActivate={vi.fn()}
           onExport={vi.fn()}
           onCreateTemplate={vi.fn()}

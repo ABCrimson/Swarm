@@ -10,13 +10,15 @@ mod store;
 // re-exports beside each, so the handler names them from this module.
 pub use store::*;
 
+use std::time::Duration;
+
 use serde::Serialize;
 use swarm_core::commands::Ctx;
 use swarm_core::worker::registry::{WorkerId, WorkerRegistry};
 use tauri::{AppHandle, State};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
-use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_updater::{UpdaterBuilder, UpdaterExt};
 
 /// Opens worker `worker_id`'s worktree directory in the system file
 /// manager.
@@ -118,6 +120,11 @@ pub struct UpdateCheck {
     pub date: Option<String>,
 }
 
+/// How long an update check may take. The plugin sets no timeout by
+/// default, so an endpoint or proxy that accepts the connection and never
+/// answers would leave the check pending.
+const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Asks the endpoint in `plugins.updater` whether a newer release exists.
 ///
 /// Check only: the app tells the user an update is available and never
@@ -128,14 +135,21 @@ pub struct UpdateCheck {
 /// # Errors
 ///
 /// A message when the updater is not configured or the check fails
-/// (network error, malformed manifest).
+/// (network error, no answer within 30 s, malformed manifest).
 #[tauri::command]
 #[tracing::instrument(level = "debug", skip_all)]
 pub async fn check_for_updates<R: tauri::Runtime>(
     app: AppHandle<R>,
 ) -> Result<UpdateCheck, String> {
-    let update = app
-        .updater()
+    check_within(app.updater_builder(), UPDATE_CHECK_TIMEOUT).await
+}
+
+/// The check behind [`check_for_updates`], ended with an error after
+/// `timeout`.
+async fn check_within(builder: UpdaterBuilder, timeout: Duration) -> Result<UpdateCheck, String> {
+    let update = builder
+        .timeout(timeout)
+        .build()
         .map_err(|error| {
             tracing::warn!(%error, "the updater is unavailable");
             error.to_string()
@@ -262,6 +276,30 @@ mod tests {
             worker_directory(&registry, unknown),
             Err(format!("Worker `{unknown}` Not Found"))
         );
+    }
+
+    /// An endpoint that accepts the connection and never answers ends the
+    /// check with an error, so the Settings button does not stay pending.
+    #[tokio::test]
+    async fn an_update_check_that_gets_no_answer_fails() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/latest.json", silent.local_addr().unwrap());
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(tauri::generate_context!(test = true))
+            .unwrap();
+        let builder = app
+            .updater_builder()
+            .endpoints(vec![endpoint.parse().unwrap()])
+            .unwrap()
+            .no_proxy();
+
+        let check = check_within(builder, Duration::from_millis(200));
+        let outcome = tokio::time::timeout(Duration::from_secs(10), check)
+            .await
+            .expect("the check ends at its own timeout");
+
+        assert!(outcome.is_err(), "{outcome:?}");
     }
 
     #[test]

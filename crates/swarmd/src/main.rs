@@ -37,10 +37,12 @@
 //! address and a `swarmd connect-url` command instead. A status line after
 //! it names the networks plaintext clients are served on.
 //!
-//! SIGINT/SIGTERM (Ctrl-C, console close, logoff or shutdown on Windows)
-//! start a graceful shutdown: clients get `1001 Going Away`, every worker
-//! is stopped as `kill_worker` would stop it, the event writer drains, and
-//! the lock is released.
+//! SIGINT/SIGTERM (Ctrl-C on Windows) start a graceful shutdown: clients
+//! get `1001 Going Away`, every worker is stopped as `kill_worker` would
+//! stop it, the event writer drains, and the lock is released. Closing the
+//! console on Windows starts the same shutdown, but Windows ends the
+//! process after about 5 s. Signing out or shutting down normally ends it
+//! with no signal: Windows delivers those events only to services.
 
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};

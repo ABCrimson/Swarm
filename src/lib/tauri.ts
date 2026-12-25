@@ -3,7 +3,11 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import * as z from "zod";
 import type { PermissionDecision, ProbeReport, ProviderId, TrustTier } from "#lib/agent-events";
 import { ProbeReportSchema } from "#lib/agent-events";
-import type { WorkerInputSource } from "#lib/event-payloads";
+import {
+  EVENT_PAYLOAD_SCHEMAS,
+  type EventPayload,
+  type WorkerInputSource,
+} from "#lib/event-payloads";
 import { isError } from "#lib/is-error";
 import { type TransportCapabilities, transport } from "#lib/transport";
 import type {
@@ -111,6 +115,25 @@ function parseResponse<S extends z.ZodType>(schema: S, raw: unknown, message: st
 /** Wraps a rejection value that is not already an `Error`, keeping it as the `cause`. */
 function asError(err: unknown): Error {
   return isError(err) ? err : new Error(String(err), { cause: err });
+}
+
+// ── Startup notices ──────────────────────────────────
+
+/**
+ * What the backend found wrong while it started (Rust's
+ * `startup_notices`), oldest first, the same list on every call; `[]`
+ * without a backend transport. Each entry has a `system_log` payload's
+ * shape: those events are never replayed, so a page that attached after
+ * the backend started learns of a startup problem only here.
+ */
+export async function startupNotices(): Promise<EventPayload<"system_log">[]> {
+  if (!hasTransport()) return [];
+  const raw = await invoke("startup_notices");
+  return parseResponse(
+    z.array(EVENT_PAYLOAD_SCHEMAS.system_log),
+    raw,
+    "Startup Notices Returned An Unexpected Shape.",
+  );
 }
 
 // ── Worker commands ──────────────────────────────────
@@ -272,7 +295,7 @@ export async function agentCancel(workerId: string, turnId: string): Promise<voi
 }
 
 /**
- * Checks whether `provider`'s CLI is installed and answers `--version`
+ * Checks whether `provider`'s CLI is installed, new enough and signed in
  * (Rust's `agent_probe`, bounded, never hangs). Resolves
  * `{ available: false, detail }` rather than throwing when the provider
  * is unusable or there is no backend transport; `detail` is a
@@ -336,7 +359,8 @@ const UnixSecondsAsIso = z.int().transform((seconds) => new Date(seconds * 1000)
  * (`crates/swarm-core/src/worker/handle.rs`). `startedAt` is Unix
  * seconds; it becomes the ISO string `Worker.startedAt` holds. Rust
  * writes `pid`, `worktreePath` and `branch` as `null` when unset and
- * never omits them, so a renamed key fails the parse.
+ * never omits them, so a renamed key fails the parse. `windowsBuild` may
+ * be missing, because a daemon older than the field can serve this bundle.
  */
 const WorkerInfoSchema = z
   .object({
@@ -347,9 +371,10 @@ const WorkerInfoSchema = z
     startedAt: UnixSecondsAsIso,
     worktreePath: z.string().nullable(),
     branch: z.string().nullable(),
+    windowsBuild: z.int().nonnegative().nullish(),
   })
   .transform(
-    ({ id, state, name, pid, startedAt, worktreePath, branch }): Worker => ({
+    ({ id, state, name, pid, startedAt, worktreePath, branch, windowsBuild }): Worker => ({
       id,
       state,
       name,
@@ -357,6 +382,7 @@ const WorkerInfoSchema = z
       ...(pid == null ? {} : { pid }),
       ...(worktreePath == null ? {} : { worktreePath }),
       ...(branch == null ? {} : { branch }),
+      ...(windowsBuild == null ? {} : { windowsBuild }),
     }),
   );
 

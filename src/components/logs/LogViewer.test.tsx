@@ -321,5 +321,23 @@ describe("LogViewer", () => {
     render(<LogViewer />);
     await user.type(screen.getByRole("searchbox", { name: "Search Log Messages" }), "zzz");
     expect(await screen.findByText("No Entries Match Current Filters")).toBeInTheDocument();
+    expect(
+      screen.getByText("Turn On More Levels, Choose All Sources Or Clear The Search To See More"),
+    ).toBeInTheDocument();
+  });
+
+  it("clears the source filter with the log", async () => {
+    const user = userEvent.setup();
+    add("b1", "info", "backend");
+    add("a1", "info", "ai");
+    render(<LogViewer />);
+    const source = screen.getByRole("combobox", { name: "Filter By Source" });
+    await user.selectOptions(source, "ai");
+
+    await user.click(screen.getByRole("button", { name: "Clear All Logs" }));
+    add("b2", "info", "backend");
+
+    expect(source).toHaveDisplayValue("All Sources");
+    expect(screen.getByText("b2")).toBeInTheDocument();
   });
 });

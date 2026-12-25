@@ -79,12 +79,18 @@ describe("useWorkerEvents", () => {
 
   describe("startup hydration", () => {
     it("loads the workers the backend is already running", async () => {
-      mockListWorkers.mockResolvedValue([worker(W1), worker(W2, { state: "paused" })]);
+      mockListWorkers.mockResolvedValue([
+        worker(W1),
+        worker(W2, { state: "paused", windowsBuild: 26_300 }),
+      ]);
 
       renderHook(() => useWorkerEvents());
 
       await waitFor(() => expect(useWorkerStore.getState().workers.size).toBe(2));
-      expect(useWorkerStore.getState().workers.get(W2)?.state).toBe("paused");
+      expect(useWorkerStore.getState().workers.get(W2)).toMatchObject({
+        state: "paused",
+        windowsBuild: 26_300,
+      });
       expect(useWorkerStore.getState().listed).toBe(true);
     });
 
@@ -98,6 +104,30 @@ describe("useWorkerEvents", () => {
 
       await waitFor(() => expect(useWorkerStore.getState().workers.has(W2)).toBe(true));
       expect(useWorkerStore.getState().workers.has(W1)).toBe(false);
+    });
+
+    it("applies a state and worktree change that landed while the list was in flight", async () => {
+      const list = Promise.withResolvers<Worker[]>();
+      mockListWorkers.mockReturnValue(list.promise);
+      renderHook(() => useWorkerEvents());
+
+      emit("worker_state", { workerId: W1, state: "error" });
+      emit("worktree_created", {
+        workerId: W1,
+        sessionId: null,
+        repoRoot: "C:/repo",
+        worktreePath: "C:/worktrees/alpha",
+        branch: "swarm/alpha-11111111",
+        baseCommit: "deadbeef",
+      });
+      list.resolve([worker(W1)]);
+
+      await waitFor(() => expect(useWorkerStore.getState().workers.has(W1)).toBe(true));
+      expect(useWorkerStore.getState().workers.get(W1)).toMatchObject({
+        state: "error",
+        worktreePath: "C:/worktrees/alpha",
+        branch: "swarm/alpha-11111111",
+      });
     });
 
     it("keeps a worker that a live event added before the list arrived", async () => {
@@ -151,6 +181,21 @@ describe("useWorkerEvents", () => {
     const stored = useWorkerStore.getState().workers.get(W1);
     expect(stored).toMatchObject({ id: W1, name: "Alpha", state: "running" });
     expect(stored).not.toHaveProperty("pid");
+  });
+
+  it("keeps the Windows build a spawn reports, and none for null or a row that predates the field", () => {
+    renderHook(() => useWorkerEvents());
+    const spawned = (
+      workerId: string,
+      build: { windowsBuild?: number | null },
+    ): Worker | undefined => {
+      emit("worker_spawned", { workerId, name: "W", pid: 7, isolation: "none", ...build });
+      return useWorkerStore.getState().workers.get(workerId);
+    };
+
+    expect(spawned(W1, { windowsBuild: 26_300 })).toHaveProperty("windowsBuild", 26_300);
+    expect(spawned(W1, { windowsBuild: null })).not.toHaveProperty("windowsBuild");
+    expect(spawned(W2, {})).not.toHaveProperty("windowsBuild");
   });
 
   it("applies worker_output, worker_state and worktree_created", () => {

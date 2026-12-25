@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
 import { CodeText } from "#components/ui/CodeText";
 import { Pill, type PillTone } from "#components/ui/Pill";
+import { useArmed } from "#hooks/useArmed";
 import type { PermissionDecision } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
@@ -17,6 +18,7 @@ import {
 } from "#store/agent-sessions";
 import { AIMessageStream } from "./AIMessageStream.tsx";
 import { ApprovalArgList, ApprovalBlockedReason, useApprovalReview } from "./ApprovalArgs.tsx";
+import { Composer } from "./Composer.tsx";
 import { ToolCallDisplay } from "./ToolCallDisplay.tsx";
 
 interface AgentChatProps {
@@ -70,9 +72,29 @@ function changesOf(input: unknown): unknown {
   return changes;
 }
 
-/** Tool result content: strings verbatim, anything else as JSON for `ToolCallDisplay`'s viewer. */
+function isTextBlock(value: unknown): value is { readonly type: "text"; readonly text: string } {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "type" in value &&
+    value.type === "text" &&
+    "text" in value &&
+    typeof value.text === "string"
+  );
+}
+
+/**
+ * Tool result content for `ToolCallDisplay`'s viewer: a string verbatim, an
+ * array of only text blocks as their texts joined with newlines (the rule of
+ * Rust's `tool_result_text`), anything else as JSON, so an image block beside
+ * the text is never dropped.
+ */
 function toResultString(content: unknown): string {
-  return typeof content === "string" ? content : JSON.stringify(content);
+  if (typeof content === "string") return content;
+  if (Array.isArray(content) && content.length > 0 && content.every(isTextBlock)) {
+    return content.map((block) => block.text).join("\n");
+  }
+  return JSON.stringify(content);
 }
 
 /** Compact duration — milliseconds under a second, else one decimal of seconds. */
@@ -92,7 +114,7 @@ function blockText(kind: string, content: unknown): string {
 
 // ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
-const CONTAINER = "flex h-full flex-col overflow-hidden";
+const CONTAINER = "@container-size flex h-full flex-col overflow-hidden";
 
 /** `column-reverse` pins the scroll position to the newest row natively, and leaves it alone once the user scrolls up. `scroll-area` marks it as a house scroller (`src/styles/components.css`). The container clips overflow, so the focus ring is drawn inside the scroller (`-outline-offset-2`). The top 12px fade out under the pane label, so a row is never cut hard mid-line there; the mask drops while the scroller or a row in it has keyboard focus, so no ring is faded. */
 const SCROLLER =
@@ -126,6 +148,18 @@ const PERMISSION = "m-0 flex min-w-0 flex-col gap-1.5 self-stretch rounded-md bo
 const PERMISSION_DENIED = `${PERMISSION} border-[oklch(0.45_0.18_25)] bg-[oklch(0.16_0.08_25/0.4)]`;
 const PERMISSION_PENDING = `${PERMISSION} border-[oklch(0.55_0.15_75)] bg-[oklch(0.18_0.06_75/0.4)]`;
 
+const PERMISSION_QUIET = `${PERMISSION} border-border bg-surface-2/60`;
+
+/** The row's frame agrees with its pill: red only for a denial, quiet once allowed or expired. */
+const PERMISSION_FRAME: Readonly<Record<PermissionState, string>> = {
+  report: PERMISSION_DENIED,
+  pending: PERMISSION_PENDING,
+  answering: PERMISSION_PENDING,
+  allow: PERMISSION_QUIET,
+  deny: PERMISSION_DENIED,
+  expired: PERMISSION_QUIET,
+};
+
 const PERMISSION_HEADER = "flex items-center gap-2";
 
 const PERMISSION_TOOL = "font-mono text-(length:--text-xs) text-[oklch(0.85_0.12_60)]";
@@ -138,11 +172,82 @@ const SETTLED = "self-center font-sans text-(length:--text-xs) text-fg-dim";
 const SETTLED_ERROR = "self-center font-sans text-(length:--text-xs) text-[oklch(0.72_0.20_25)]";
 const SETTLED_NUMBER = "font-mono tabular-nums";
 
-const CAPABILITY_NOTE = "shrink-0 px-3 py-1 font-mono text-(length:--text-xs) text-fg-dim";
+/**
+ * `leading-4` keeps the note whole pixels tall. It takes its height from the
+ * scroller, and WebKit unpins a `column-reverse` scroller from its newest row
+ * as rows arrive when the scroller's fractional height is half a pixel or
+ * more: the 16.5 px line this size inherits did that whenever a turn ran.
+ */
+const CAPABILITY_NOTE =
+  "shrink-0 px-3 py-1 font-mono text-(length:--text-xs) leading-4 text-fg-dim";
 
-const FORM = "flex shrink-0 gap-2 border-t border-[oklch(0.20_0.03_220)] p-2.5";
+const FORM = "flex shrink-0 items-end gap-2 border-t border-[oklch(0.20_0.03_220)] p-2.5";
 
 // ── Rows ─────────────────────────────────────────────
+
+/**
+ * Allow and Deny for a request the provider is waiting on. Mounted only while
+ * it waits, so every request starts unarmed (`useArmed`): a new row pushes the
+ * others up and puts its buttons where the last ones were, and a press aimed
+ * at those must not answer this one.
+ */
+function PermissionActions({
+  allowVariant,
+  allowHeld,
+  answering,
+  describedBy,
+  onAnswer,
+}: {
+  readonly allowVariant: "primary" | "secondary";
+  /** Allow stays off: a value is still cut, or a patch's own tool call has not arrived. */
+  readonly allowHeld: boolean;
+  /** An answer is in flight. */
+  readonly answering: boolean;
+  /** The id of the text saying why Allow is held. */
+  readonly describedBy: string | undefined;
+  readonly onAnswer: (decision: PermissionDecision, button: HTMLButtonElement) => void;
+}): React.ReactElement {
+  const { armed, armedNow } = useArmed();
+  // Whether the pointer press under way began while the request was unarmed:
+  // the click at pointerup goes to the button as it is then, so a slow press
+  // aimed at what was there before would answer the request once it arms.
+  const pressedUnarmed = useRef(false);
+  const press = (decision: PermissionDecision, event: React.MouseEvent<HTMLButtonElement>) => {
+    // Nothing answers while unarmed, even before the render that disables the buttons.
+    if (!armedNow.current) return;
+    // A pointer click has detail > 0; a key press has 0 and no pointerdown.
+    if (event.detail > 0 && pressedUnarmed.current) return;
+    onAnswer(decision, event.currentTarget);
+  };
+  return (
+    <div
+      className="flex gap-2"
+      onPointerDownCapture={() => {
+        pressedUnarmed.current = !armedNow.current;
+      }}
+    >
+      <Button
+        size="sm"
+        variant={allowVariant}
+        loading={answering}
+        disabled={!armed || allowHeld}
+        aria-describedby={describedBy}
+        onClick={(e) => press("allow", e)}
+      >
+        Allow
+      </Button>
+      <Button
+        size="sm"
+        variant="danger"
+        loading={answering}
+        disabled={!armed}
+        onClick={(e) => press("deny", e)}
+      >
+        Deny
+      </Button>
+    </div>
+  );
+}
 
 function PermissionRow({
   workerId,
@@ -150,7 +255,7 @@ function PermissionRow({
   inputRef,
 }: {
   readonly workerId: string;
-  readonly inputRef: React.RefObject<HTMLInputElement | null>;
+  readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly item: Extract<AgentTranscriptItem, { kind: "permission" }>;
 }): React.ReactElement {
   const { payload, state } = item;
@@ -201,7 +306,7 @@ function PermissionRow({
     // A fieldset groups the request with its answer buttons; `loading`, not `disabled`, holds them while an answer is in flight, so keyboard focus stays on the pressed button.
     <fieldset
       aria-label={`Permission Request: ${escapeForDisplay(payload.tool)}`}
-      className={`${waiting ? PERMISSION_PENDING : PERMISSION_DENIED} ${ROW}`}
+      className={`${PERMISSION_FRAME[state]} ${ROW}`}
     >
       <div className={PERMISSION_HEADER}>
         <Pill tone={PERMISSION_TONE[state]} size="sm">
@@ -215,26 +320,13 @@ function PermissionRow({
       )}
       {waiting && <ApprovalBlockedReason review={review} />}
       {waiting && (
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            variant={payload.suggestedDecision === "deny" ? "secondary" : "primary"}
-            loading={state === "answering"}
-            disabled={review.blocked || (isPatch && !patch)}
-            aria-describedby={review.blocked ? review.reasonId : undefined}
-            onClick={(e) => void answer("allow", e.currentTarget)}
-          >
-            Allow
-          </Button>
-          <Button
-            size="sm"
-            variant="danger"
-            loading={state === "answering"}
-            onClick={(e) => void answer("deny", e.currentTarget)}
-          >
-            Deny
-          </Button>
-        </div>
+        <PermissionActions
+          allowVariant={payload.suggestedDecision === "deny" ? "secondary" : "primary"}
+          allowHeld={review.blocked || (isPatch && !patch)}
+          answering={state === "answering"}
+          describedBy={review.blocked ? review.reasonId : undefined}
+          onAnswer={(decision, button) => void answer(decision, button)}
+        />
       )}
     </fieldset>
   );
@@ -246,17 +338,19 @@ function TranscriptRow({
   inputRef,
 }: {
   readonly workerId: string;
-  readonly inputRef: React.RefObject<HTMLInputElement | null>;
+  readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly item: AgentTranscriptItem;
 }): React.ReactNode {
   switch (item.kind) {
     case "user":
-      // The red tint is not the only sign of a failed send: it also says so in words.
-      return item.failed ? (
+      // The red tint is not the only sign of a failure: the words tell a refused send from a turn that ran and failed.
+      return item.failure !== null ? (
         <div className={`${USER_BUBBLE_FAILED} ${ROW}`}>
           <span className="sr-only">You: </span>
           {item.text}
-          <div className={SETTLED_ERROR}>Not Sent</div>
+          <div className={SETTLED_ERROR}>
+            {item.failure === "unsent" ? "Not Sent" : "Turn Failed"}
+          </div>
         </div>
       ) : (
         <div className={`${USER_BUBBLE_OK} ${ROW}`}>
@@ -326,6 +420,41 @@ function TranscriptRow({
   }
 }
 
+/**
+ * Cancel for the running turn, mounted while one runs. The turn's settle
+ * unmounts it at any moment, which would drop its keyboard focus to <body>:
+ * a layout effect's cleanup runs before the button leaves the document, while
+ * it still has the focus to hand to the message box.
+ */
+function CancelTurnButton({
+  inputRef,
+  loading,
+  onCancel,
+}: {
+  readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  readonly loading: boolean;
+  readonly onCancel: () => void;
+}): React.ReactElement {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const el = button.current;
+    return () => {
+      if (el !== null && document.activeElement === el) inputRef.current?.focus();
+    };
+  }, [inputRef]);
+  return (
+    <Button
+      ref={button}
+      variant="danger"
+      loading={loading}
+      onClick={onCancel}
+      aria-label="Cancel Turn"
+    >
+      Cancel
+    </Button>
+  );
+}
+
 // ── Component ────────────────────────────────────────
 
 /**
@@ -346,12 +475,13 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const transcript = useAgentTranscript(workerId);
   const session = useAgentSessionStore((s) => s.sessions.get(workerId));
   const [draftEmpty, setDraftEmpty] = useState(true);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const provider = session ? PROVIDER_LABELS[session.provider] : "Agent";
   // No session announcement yet → never claim an interrupt it hasn't reported.
   const canInterrupt = session?.capabilities.interruptMidturn ?? false;
-  const busy = transcript.pendingTurns > 0;
+  // A turn this window did not send (it was reloaded mid-turn, or another client sent it) has no pending count, only an id.
+  const busy = transcript.pendingTurns > 0 || transcript.currentTurnId !== null;
   const streaming = [...transcript.streaming].filter(([, block]) => block.text.trim());
 
   const send = (formData: FormData) => {
@@ -369,10 +499,14 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   };
 
   const cancel = () => {
-    // Between one queued turn's settle and the next one's first event
-    // there is briefly nothing to target; Cancel is then a no-op.
+    // A turn has no id until its first event. A Cancel pressed before that is
+    // kept in the store, and `useAgentSessionEvents` sends it when the id
+    // arrives; the button is busy meanwhile.
     const turnId = transcript.currentTurnId;
-    if (!turnId) return;
+    if (!turnId) {
+      useAgentSessionStore.getState().requestCancel(workerId);
+      return;
+    }
     agentCancel(workerId, turnId).catch((err: unknown) => {
       toast.error(`Cancel Failed: ${escapeForDisplay(errorMessage(err))}`);
     });
@@ -421,19 +555,19 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
       )}
 
       <form action={send} className={FORM}>
-        <input
+        <Composer
           ref={inputRef}
-          name="message"
-          className="swarm-input flex-1"
-          placeholder={`Message ${provider}…`}
-          aria-label={`Message ${provider}`}
-          autoComplete="off"
-          onInput={(e) => setDraftEmpty(!e.currentTarget.value.trim())}
+          label={`Message ${provider}`}
+          placeholder={`Message ${provider}… (Shift+Enter For A New Line)`}
+          canSend={!draftEmpty}
+          onDraftEmptyChange={setDraftEmpty}
         />
         {busy && (
-          <Button variant="danger" onClick={cancel} aria-label="Cancel Turn">
-            Cancel
-          </Button>
+          <CancelTurnButton
+            inputRef={inputRef}
+            loading={transcript.cancelRequestedFor !== null}
+            onCancel={cancel}
+          />
         )}
         <Button type="submit" variant="primary" disabled={draftEmpty}>
           {busy ? (canInterrupt ? "Interrupt" : "Queue Next Turn") : "Send"}

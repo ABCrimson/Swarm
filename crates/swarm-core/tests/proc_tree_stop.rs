@@ -9,7 +9,10 @@
 //!   `codex.cmd` runs the fake Codex app-server the same way; on Unix its
 //!   twin `codex.sh` is a shell that runs node as its child.
 //! - **A grandchild.** `grandchild.mjs` starts a sleeping process the way
-//!   a Bash tool call does.
+//!   a Bash tool call does. It outlives a plain kill on Unix only: on
+//!   Windows node's libuv job object already ends a non-detached child
+//!   with its parent, so there the shim test
+//!   (`test_stop_ends_a_hung_app_server_beneath_its_shim`) is the red one.
 //!
 //! Every test needs `node` on `PATH`, as the adapter tests do.
 
@@ -167,8 +170,7 @@ async fn stop(
     .expect("the stop task completes")
 }
 
-/// The Windows premise of F-08: a hung app-server behind its shim ends
-/// with the shim, `node` included.
+/// A hung app-server behind its shim ends with the shim, `node` included.
 #[tokio::test]
 async fn test_stop_ends_a_hung_app_server_beneath_its_shim() {
     let scratch = Scratch::new();

@@ -15,7 +15,7 @@ the UI renders its empty states.
 `src/lib/transport.ts` exports a `Transport` interface (`invoke`, `listen`, `connect`, `capabilities`)
 with two implementations: `tauriTransport` (Tauri IPC, a no-op outside the shell) and `wsTransport` (a
 WebSocket client of `swarmd`'s wire protocol with backoff and jitter reconnect, `hello{lastSeq}` on
-every reconnect from `event-bus.ts`'s `getLastSeq()`, an RPC timeout, and the token read from the URL
+every reconnect from `event-cursor.ts`'s `getLastSeq()`, an RPC timeout, and the token read from the URL
 fragment on first load then scrubbed). The choice is made **once, at module load**, from the Vite
 define `__SWARM_TRANSPORT__`, set to `"ws"` only by `pnpm build:web`.
 

@@ -70,7 +70,11 @@ fn is_claude_settings_json(rel_path: &str) -> bool {
 ///   holding a token from one holding only registry settings, so those
 ///   are not on it;
 /// - an **untracked** `.claude/settings.json` (`is_untracked`, from a
-///   `?` status entry).
+///   `?` status entry);
+/// - a nested git repository: with `--untracked-files=all`, git lists an
+///   untracked path with a trailing slash only for one. `git add` would
+///   record it as a gitlink with no `.gitmodules` (a commit id nobody
+///   else can fetch), or fail when it has no commit.
 ///
 /// The size rule is not here: it needs the bytes the commit would
 /// contain, which [`partition`] measures per [`SizeBasis`].
@@ -87,6 +91,9 @@ fn is_claude_settings_json(rel_path: &str) -> bool {
 /// this basis. The rule therefore reflects the status snapshot a ship
 /// takes, not a standing guarantee about the file.
 fn name_deny_reason(rel_path: &str, is_untracked: bool) -> Option<String> {
+    if is_untracked && rel_path.ends_with('/') {
+        return Some("Skipped — Nested Git Repository".to_owned());
+    }
     if is_untracked && is_claude_settings_json(rel_path) {
         return Some("Skipped — SWARM Configuration File".to_owned());
     }
@@ -230,11 +237,12 @@ fn index_blob_sizes(
 
 /// Splits `candidates` into the paths that may be committed and the
 /// ones the deny list keeps out. A candidate counts as untracked when
-/// it is in `untracked`. Names are screened first (see
+/// it is in `untracked`. A candidate in `deletions` always survives: a
+/// deletion adds no bytes, and denying it would keep a tracked secret in
+/// the tree instead of out of it. The other names are screened first (see
 /// [`name_deny_reason`]); a surviving path is denied when the bytes the
 /// commit would contain, per `basis`, exceed [`MAX_STAGED_FILE_BYTES`].
-/// A path with nothing to measure (deleted in the working tree, or a
-/// staged deletion) has no size to deny.
+/// A path with nothing to measure has no size to deny.
 ///
 /// A non-UTF-8 name that is oversized and staged is matched here (names
 /// decode lossily, like the status snapshot's), but `stage_and_commit`
@@ -249,11 +257,17 @@ pub(super) fn partition(
     worktree: &Path,
     candidates: Vec<String>,
     untracked: &HashSet<&str>,
+    deletions: &HashSet<&str>,
     basis: SizeBasis,
 ) -> Result<(Vec<String>, Vec<SkippedFile>), AppError> {
+    let mut survivors = Vec::new();
     let mut skipped = Vec::new();
     let mut unmeasured = Vec::new();
     for path in candidates {
+        if deletions.contains(path.as_str()) {
+            survivors.push(path);
+            continue;
+        }
         match name_deny_reason(&path, untracked.contains(path.as_str())) {
             Some(reason) => skipped.push(SkippedFile { path, reason }),
             None => unmeasured.push(path),
@@ -267,7 +281,6 @@ pub(super) fn partition(
         }
         SizeBasis::WorkingCopy => HashMap::new(),
     };
-    let mut survivors = Vec::new();
     for path in unmeasured {
         let size = match basis {
             SizeBasis::Index => index_sizes.get(&path).copied(),
@@ -360,6 +373,7 @@ mod tests {
                 "gone.bin".to_owned(),
             ],
             &HashSet::new(),
+            &HashSet::new(),
             SizeBasis::WorkingCopy,
         )
         .unwrap();
@@ -395,6 +409,7 @@ mod tests {
                 "never-staged.bin".to_owned(),
             ],
             &HashSet::new(),
+            &HashSet::new(),
             SizeBasis::Index,
         )
         .unwrap();
@@ -408,7 +423,7 @@ mod tests {
         );
     }
 
-    /// S3: git reports the raw bytes of a non-UTF-8 name; status decodes
+    /// Git reports the raw bytes of a non-UTF-8 name; status decodes
     /// it lossily, so the index listing must decode the same way to
     /// match the candidate. The entry is staged through the index alone,
     /// so the test also runs on macOS, whose APFS cannot hold the name.
@@ -426,6 +441,7 @@ mod tests {
         let (survivors, skipped) = partition(
             repo.root(),
             vec![lossy.clone()],
+            &HashSet::new(),
             &HashSet::new(),
             SizeBasis::Index,
         )
@@ -459,6 +475,15 @@ mod tests {
     }
 
     #[test]
+    fn test_name_deny_reason_skips_an_untracked_nested_repository() {
+        assert_eq!(
+            name_deny_reason("sub/", true).as_deref(),
+            Some("Skipped — Nested Git Repository")
+        );
+        assert_eq!(name_deny_reason("sub", false), None);
+    }
+
+    #[test]
     fn test_partition_splits_survivors_from_skipped() {
         let repo = TempRepo::new("deny-partition");
         let untracked = HashSet::from([".claude/settings.json"]);
@@ -470,6 +495,7 @@ mod tests {
                 ".claude/settings.json".to_owned(),
             ],
             &untracked,
+            &HashSet::new(),
             SizeBasis::WorkingCopy,
         )
         .unwrap();

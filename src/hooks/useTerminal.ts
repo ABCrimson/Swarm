@@ -1,15 +1,17 @@
 import { useResizeObserver } from "@crimson_dev/use-resize-observer";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { Terminal } from "@xterm/xterm";
+import { type IWindowsPty, Terminal } from "@xterm/xterm";
+import { useAtomValue } from "jotai";
 import type { RefObject } from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { toast } from "sonner";
 import { escapeForDisplay } from "#lib/display-escape";
 import { onEvent } from "#lib/event-bus";
 import { errorMessage } from "#lib/is-error";
 import { syncPtySize } from "#lib/pty-size";
 import { openTerminalInput } from "#lib/tauri";
+import { appSettingsAtom, reducedMotionAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
 /**
@@ -46,6 +48,15 @@ const TERMINAL_THEME = {
   brightWhite: "oklch(0.92 0.02 220)",
 } as const;
 
+/**
+ * Per worker, the stream position (`Worker.outputReceived`) up to which a
+ * terminal has parsed the output, and so answered the queries in it.
+ */
+const parsedUpTo = new Map<string, number>();
+
+/** What xterm.js must know of a PTY on Windows build `buildNumber`, all of which are ConPTY. */
+const conPty = (buildNumber: number): IWindowsPty => ({ backend: "conpty", buildNumber });
+
 interface UseTerminalOptions {
   /** Worker whose PTY this terminal shows and types into. */
   readonly workerId: string;
@@ -66,6 +77,11 @@ interface UseTerminalOptions {
  *   path never diffs the store's capped string (`OUTPUT_BUFFER_CHARS` in
  *   `#store/workers`): once it is full, old and new strings have equal
  *   length, so a diff would always be empty.
+ * - Queries: xterm.js answers a query in the output (ConPTY opens with a
+ *   cursor position request) through `onData`, like typed text. A program
+ *   reads a second answer as keystrokes, so while the replay repeats output
+ *   that an earlier mount has parsed, nothing is sent; output that arrived
+ *   with no terminal mounted is still answered.
  * - Input: keystrokes go through the worker's terminal input lane
  *   (`openTerminalInput`: human input, no provenance, never persisted;
  *   one `worker_input` in flight per worker, later keystrokes coalesced
@@ -80,14 +96,38 @@ interface UseTerminalOptions {
  *   written late, and toasts nothing.
  * - Size: the worker's PTY follows the terminal's grid (`syncPtySize`),
  *   so full-screen programs lay out for the box the user sees.
+ * - ConPTY: a worker on a Windows host names its build (`windowsBuild`),
+ *   and only then is xterm told (`windowsPty`). ConPTY reprints its screen
+ *   after a resize, over any scrollback lines xterm had pulled into a taller
+ *   viewport; told, xterm adds blank rows instead. Below build 21376, whose
+ *   ConPTY does not reflow, it also stops rewrapping lines when the width
+ *   changes. The worker's host decides, never the client's own system: a
+ *   browser can be attached to a daemon on another one.
  * - Rendering: the WebGL renderer when the context is available (it
  *   disposes itself on context loss and xterm falls back to the DOM
  *   renderer); the grid is refit whenever the container resizes.
+ * - Cursor: it blinks unless the user prefers reduced motion, which is read
+ *   here because the CSS rule for it cannot reach a script-driven blink. A
+ *   program can still request a blinking cursor by escape sequence.
+ * - Screen readers: the WebGL renderer paints to a canvas, so with the
+ *   Terminal Screen Reader Support setting on, xterm also mirrors its text
+ *   into the DOM (`screenReaderMode`). Off by default.
  *
  * Everything is disposed on unmount or when `workerId` changes.
  */
 export function useTerminal({ workerId, containerRef }: UseTerminalOptions): void {
+  const reducedMotion = useAtomValue(reducedMotionAtom);
+  const { terminalScreenReader } = useAtomValue(appSettingsAtom);
+  const windowsBuild = useWorkerStore((s) => s.workers.get(workerId)?.windowsBuild);
+  const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  // Read at construction without being dependencies of the mount effect:
+  // a change must not replace the terminal.
+  const cursorBlinks = useEffectEvent(() => !reducedMotion);
+  const screenReaderMode = useEffectEvent(() => terminalScreenReader);
+  const windowsPty = useEffectEvent(() =>
+    windowsBuild === undefined ? {} : { windowsPty: conPty(windowsBuild) },
+  );
 
   useResizeObserver({
     ref: containerRef,
@@ -104,11 +144,14 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
       fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', monospace",
       fontSize: 13,
       lineHeight: 1.5,
-      cursorBlink: true,
+      cursorBlink: cursorBlinks(),
       cursorStyle: "bar",
+      screenReaderMode: screenReaderMode(),
       theme: TERMINAL_THEME,
       scrollback: 10_000,
+      ...windowsPty(),
     });
+    termRef.current = term;
 
     // Load order: FitAddon -> open -> WebglAddon (it needs the DOM).
     const fitAddon = new FitAddon();
@@ -130,10 +173,28 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
     // History first, then the live stream. Both happen in this one
     // synchronous block, so no chunk can land in between and be lost
     // or written twice.
-    const history = useWorkerStore.getState().workers.get(workerId)?.output;
-    if (history) term.write(history);
+    const { workers } = useWorkerStore.getState();
+    for (const id of parsedUpTo.keys()) if (!workers.has(id)) parsedUpTo.delete(id);
+    const { output: history = "", outputReceived } = workers.get(workerId) ?? {};
+    let position = outputReceived ?? history.length;
+    /** Writes `data`, which ends at the current position, and records it once it is parsed. */
+    const write = (data: string): void => {
+      const end = position;
+      term.write(data, () => parsedUpTo.set(workerId, end));
+    };
+    const unparsed = Math.max(0, position - (parsedUpTo.get(workerId) ?? 0));
+    const split = Math.max(0, history.length - unparsed);
+    let replaying = split > 0;
+    if (replaying) {
+      term.write(history.slice(0, split), () => {
+        replaying = false;
+      });
+    }
+    if (split < history.length) write(history.slice(split));
     const offOutput = onEvent("worker_output", ({ payload }) => {
-      if (payload.workerId === workerId) term.write(payload.data);
+      if (payload.workerId !== workerId) return;
+      position += payload.data.length;
+      write(payload.data);
     });
 
     const inputLane = openTerminalInput(workerId);
@@ -141,7 +202,7 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
     /** The error the last toast reported: every keystroke a failed write dropped rejects with it. */
     let reportedFailure: unknown;
     const input = term.onData((data) => {
-      if (useWorkerStore.getState().workers.get(workerId)?.state === "error") return;
+      if (replaying || useWorkerStore.getState().workers.get(workerId)?.state === "error") return;
       inputLane.write(data).catch((err: unknown) => {
         if (disposed || err === reportedFailure) return;
         reportedFailure = err;
@@ -159,7 +220,23 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
       inputLane.close();
       ptySize.dispose();
       term.dispose();
+      termRef.current = null;
       fitAddonRef.current = null;
     };
   }, [workerId, containerRef]);
+
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.cursorBlink = !reducedMotion;
+  }, [reducedMotion]);
+
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.screenReaderMode = terminalScreenReader;
+  }, [terminalScreenReader]);
+
+  // A worker this client spawned is stored before `worker_spawned` brings its build.
+  useEffect(() => {
+    if (termRef.current && windowsBuild !== undefined) {
+      termRef.current.options.windowsPty = conPty(windowsBuild);
+    }
+  }, [windowsBuild]);
 }

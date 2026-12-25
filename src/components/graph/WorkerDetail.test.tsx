@@ -7,12 +7,15 @@
 // Related Workers lineage list (rows as buttons, Tab order, selection,
 // paging, the failed count).
 
+// Kill's question is a native modal dialog (see the shim's header).
+import "#test/top-layer-shim";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getDefaultStore, useAtomValue } from "jotai";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkerDetail } from "#components/graph/WorkerDetail";
+import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
 import { useProvenanceStore } from "#store/provenance";
 import type { Worker } from "#store/types";
 import { detailPanelOpenAtom, selectedWorkerIdAtom } from "#store/ui";
@@ -77,15 +80,22 @@ describe("WorkerDetail", () => {
     expect(killButton).toHaveAttribute("data-interactive", "true");
   });
 
-  it("invokes the kill IPC handler when Kill is clicked", async () => {
+  it("invokes the kill IPC handler once Kill is confirmed", async () => {
     const user = userEvent.setup();
     const worker = createWorker();
     seedWorker(worker);
-    render(<WorkerDetail worker={worker} />);
+    render(
+      <>
+        <WorkerDetail worker={worker} />
+        <KillWorkerDialog />
+      </>,
+    );
 
     await user.click(screen.getByRole("button", { name: "Kill" }));
+    expect(mockKillWorker).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Kill Worker" }));
 
-    expect(mockKillWorker).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(mockKillWorker).toHaveBeenCalledTimes(1));
     expect(mockKillWorker).toHaveBeenCalledWith(worker.id);
   });
 

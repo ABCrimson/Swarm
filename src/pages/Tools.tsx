@@ -13,6 +13,15 @@ import { useCustomToolsStore } from "#store/custom-tools";
 type View =
   { readonly mode: "list" } | { readonly mode: "build"; readonly tool?: CustomToolDef | undefined };
 
+/** Focuses the Edit button of the tool named `toolName`, or New Tool (the content's first button) without one. */
+function focusToolOrNew(content: HTMLElement | null, toolName: string | undefined): void {
+  const edit =
+    toolName === undefined
+      ? null
+      : content?.querySelector<HTMLElement>(`button[aria-label="Edit ${CSS.escape(toolName)}"]`);
+  (edit ?? content?.querySelector<HTMLElement>("button"))?.focus();
+}
+
 /**
  * Tools page for managing built-in and custom tool definitions: a list
  * of every tool, and a builder form with a live Anthropic JSON preview.
@@ -28,7 +37,7 @@ export function Tools(): React.ReactElement {
   const contentRef = useRef<HTMLDivElement>(null);
   const pendingEditFocus = useRef<string | null>(null);
 
-  // saveTool commits after a microtask (mutate waits on hydration), so the saved tool's row renders after showList returns.
+  // saveTool commits asynchronously (it waits for the stored list and earlier changes), so the saved tool's row renders after showList returns.
   useEffect(() => {
     const name = pendingEditFocus.current;
     if (name === null || customTools.every((tool) => tool.name !== name)) return;
@@ -45,19 +54,21 @@ export function Tools(): React.ReactElement {
   };
   const showList = (toolName: string | undefined): void => {
     flushSync(() => setView({ mode: "list" }));
-    const content = contentRef.current;
-    if (!content) return;
-    const edit =
-      toolName === undefined
-        ? null
-        : content.querySelector<HTMLElement>(`button[aria-label="Edit ${CSS.escape(toolName)}"]`);
-    (edit ?? content.querySelector<HTMLElement>("button"))?.focus();
+    focusToolOrNew(contentRef.current, toolName);
   };
 
-  const handleDelete = (tool: CustomToolDef) => {
-    deleteTool(tool.id);
+  const handleDelete = async (tool: CustomToolDef): Promise<void> => {
+    const pressed = document.activeElement;
+    const index = customTools.findIndex((t) => t.id === tool.id);
+    const neighbour = (customTools[index + 1] ?? customTools[index - 1])?.name;
+    // A refused delete has already told the user why, and its row stays.
+    if (!(await deleteTool(tool.id))) return;
+    // The pressed Delete button goes with its row. Focus the user has moved since stays put.
+    const active = document.activeElement;
+    if (active === pressed || active === document.body)
+      focusToolOrNew(contentRef.current, neighbour);
     toast.success(`Deleted ${escapeForDisplay(tool.name)}`, {
-      action: { label: "Undo", onClick: () => saveTool(tool) },
+      action: { label: "Undo", onClick: () => void saveTool(tool) },
     });
   };
 
@@ -79,7 +90,7 @@ export function Tools(): React.ReactElement {
             takenNames={takenNamesFor(view.tool)}
             onSave={(tool) => {
               pendingEditFocus.current = tool.name;
-              saveTool(tool);
+              void saveTool(tool);
               showList(tool.name);
             }}
             onCancel={() => showList(view.tool?.name)}
@@ -88,7 +99,7 @@ export function Tools(): React.ReactElement {
           <ToolList
             customTools={customTools}
             onEdit={(tool) => showBuilder(tool)}
-            onDelete={handleDelete}
+            onDelete={(tool) => void handleDelete(tool)}
             onCreateNew={() => showBuilder()}
           />
         )}

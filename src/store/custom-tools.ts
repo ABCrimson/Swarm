@@ -1,15 +1,19 @@
 /**
  * Persisted registry of user-authored tools from the Tools page builder.
- * Hydrates once from the Tauri settings store at module load; every
- * mutation writes the whole list back. Consumed by the Tools page
+ * Loads once from the Tauri settings store, at module load; every
+ * mutation writes the whole list back, so none runs before the stored
+ * list has been read. Consumed by the Tools page
  * (display/edit) and the AI request path (`#lib/tools`: schemas sent to
  * Claude, execution on `tool_use`).
  *
  * @module custom-tools-store
  */
 
+import { toast } from "sonner";
 import { create } from "zustand";
 import { type CustomToolDef, parsePersistedCustomTools } from "#lib/custom-tools";
+import { escapeForDisplay } from "#lib/display-escape";
+import { errorMessage } from "#lib/is-error";
 import { settingsStore } from "#lib/lazy-store";
 import { isTauri } from "#lib/tauri";
 
@@ -20,29 +24,41 @@ interface CustomToolsState {
 }
 
 interface CustomToolsActions {
-  /** Inserts a tool, or replaces the one with the same `id`. */
-  readonly saveTool: (tool: CustomToolDef) => void;
-  readonly deleteTool: (id: string) => void;
+  /**
+   * Inserts a tool, or replaces the one with the same `id`. Resolves
+   * `true` once the list holds it, `false` when the stored list could not
+   * be read and nothing changed (a toast says so and offers a retry).
+   * Never rejects.
+   */
+  readonly saveTool: (tool: CustomToolDef) => Promise<boolean>;
+  /** Removes a tool; resolves like `saveTool`. */
+  readonly deleteTool: (id: string) => Promise<boolean>;
 }
 
-function persist(tools: readonly CustomToolDef[]): void {
+/**
+ * Writes the whole list to the settings file. Never rejects: a refused or
+ * failed write (a size bound, a full disk) is logged and shown as a toast,
+ * because the list on screen then differs from the one a restart loads.
+ */
+async function persist(tools: readonly CustomToolDef[]): Promise<void> {
   if (!isTauri()) return;
-  // save() writes the file immediately and rejects on an I/O error (disk
-  // full, unwritable app data dir); report it instead of leaving an
-  // unhandled rejection.
-  void settingsStore
-    .set(STORE_KEY, tools)
-    .then(() => settingsStore.save())
-    .catch((err: unknown) => {
-      console.error("[custom-tools] Saving custom tools failed:", err);
+  try {
+    await settingsStore.set(STORE_KEY, tools);
+    await settingsStore.save();
+  } catch (err) {
+    console.error("[custom-tools] Saving custom tools failed:", err);
+    toast.error(`Could Not Save Custom Tools: ${escapeForDisplay(errorMessage(err))}`, {
+      // The id `#lib/lazy-store` uses for a failed save, so the two do not stack.
+      id: "store-save-failed",
     });
+  }
 }
 
 export const useCustomToolsStore = create<CustomToolsState & CustomToolsActions>()(() => ({
   customTools: [],
 
   saveTool(tool) {
-    mutate((tools) =>
+    return mutate((tools) =>
       tools.some((t) => t.id === tool.id)
         ? tools.map((t) => (t.id === tool.id ? tool : t))
         : [...tools, tool],
@@ -50,37 +66,63 @@ export const useCustomToolsStore = create<CustomToolsState & CustomToolsActions>
   },
 
   deleteTool(id) {
-    mutate((tools) => tools.filter((t) => t.id !== id));
+    return mutate((tools) => tools.filter((t) => t.id !== id));
   },
 }));
 
-/**
- * Settles once the persisted list has been loaded (or skipped outside
- * Tauri). Never rejects. Mutations wait for it, so a save made in the
- * first moments after launch can never be overwritten by — or persist
- * over — the collection still being read from disk.
- */
-const hydrated: Promise<void> = isTauri()
-  ? settingsStore
-      .get<unknown>(STORE_KEY)
-      .then((raw) => {
-        // Entries are validated individually — a corrupted or
-        // invalid-named entry drops only itself (see parsePersistedCustomTools).
-        useCustomToolsStore.setState({ customTools: parsePersistedCustomTools(raw) });
-      })
-      .catch(() => {})
-  : Promise.resolve();
+/** Whether the store holds the persisted list (or there is none to read, outside Tauri). */
+let loaded = false;
 
-/** Applies a list transform once hydration has settled, then persists the result. */
-function mutate(next: (tools: readonly CustomToolDef[]) => readonly CustomToolDef[]): void {
-  void hydrated.then(() => {
-    const tools = next(useCustomToolsStore.getState().customTools);
-    useCustomToolsStore.setState({ customTools: tools });
-    persist(tools);
-  });
+/** Reads the persisted list into the store, unless an earlier call did. Rejects when it cannot be read. */
+async function load(): Promise<void> {
+  if (loaded) return;
+  if (isTauri()) {
+    // Entries are validated individually — a corrupted or
+    // invalid-named entry drops only itself (see parsePersistedCustomTools).
+    const customTools = parsePersistedCustomTools(await settingsStore.get<unknown>(STORE_KEY));
+    useCustomToolsStore.setState({ customTools });
+  }
+  loaded = true;
 }
 
-/** Resolves once the custom tools have been loaded from disk (tests await it after mutating). */
-export function customToolsReady(): Promise<void> {
-  return hydrated;
+/** The load at launch, then every mutation, one at a time. Never rejects. */
+let queue: Promise<unknown> = load().catch((err: unknown) => {
+  console.error("[custom-tools] Reading custom tools failed:", err);
+});
+
+/** The settings writes, in mutation order: the shell runs each command on its own thread. */
+let writes: Promise<void> = Promise.resolve();
+
+/**
+ * Applies a list transform, then queues the write of the result. The
+ * stored list must have been read first, because the write replaces it: a
+ * load that failed is tried again here, and while it still fails the
+ * mutation changes nothing and resolves `false`.
+ */
+function mutate(
+  next: (tools: readonly CustomToolDef[]) => readonly CustomToolDef[],
+): Promise<boolean> {
+  const run = queue.then(async () => {
+    try {
+      await load();
+    } catch (err) {
+      console.error("[custom-tools] Reading custom tools failed:", err);
+      toast.error("Custom Tools Could Not Be Read, So Nothing Was Changed", {
+        description: escapeForDisplay(errorMessage(err)),
+        action: { label: "Try Again", onClick: () => void mutate(next) },
+      });
+      return false;
+    }
+    const tools = next(useCustomToolsStore.getState().customTools);
+    useCustomToolsStore.setState({ customTools: tools });
+    writes = writes.then(() => persist(tools));
+    return true;
+  });
+  queue = run;
+  return run;
+}
+
+/** Resolves once the load at launch and every mutation so far have settled (tests await it after mutating). */
+export async function customToolsReady(): Promise<void> {
+  await queue;
 }

@@ -20,10 +20,15 @@
  *   (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`): a
  *   declined request is re-run on the model Anthropic recommends for
  *   that refusal category inside the same call. Models without the
- *   capability get a plain request with no beta header.
+ *   capability get a plain request, with no beta header unless the
+ *   history holds a `fallback` marker, which the API accepts only with it.
  * - Failures surface as {@link AiRequestError} with a Title Case message
  *   and a `kind` derived from the SDK's typed error classes (never from
  *   message substrings); the SDK error stays on `cause`.
+ *
+ * The SDK loads with the first request, not with this module, so a page
+ * that only shows the chat (and the browser build, which cannot call the
+ * API) never downloads it.
  *
  * Requests carry no `temperature`/`top_p`/`top_k`: API version
  * 2026-10-21 removed the sampling parameters, and SDK 1.x has no field
@@ -32,10 +37,11 @@
  * @module anthropic
  */
 
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import type {
   BetaContentBlock,
   BetaContentBlockParam,
+  BetaFallbackBlock,
   BetaMessage,
   BetaMessageParam,
   BetaMessageStreamParams,
@@ -53,6 +59,15 @@ import { isError } from "#lib/is-error";
 import { estimateCostUsd, getModelById, hasPricing, type UsageTokens } from "#lib/models";
 import { readConfig } from "#lib/tauri";
 import { useAiStore } from "#store/ai";
+
+/** The SDK, once a request has loaded it; until then nothing can have thrown one of its errors. */
+let sdk: typeof Anthropic | undefined;
+
+/** Loads the SDK. Only a successful load is kept, so a failed one is tried again. */
+async function loadSdk(): Promise<typeof Anthropic> {
+  sdk ??= (await import("@anthropic-ai/sdk")).default;
+  return sdk;
+}
 
 /** Beta header for the scalar `fallbacks: "default"` form of server-side refusal fallbacks. */
 const REFUSAL_FALLBACK_BETA = "server-side-fallback-2026-07-01";
@@ -226,10 +241,19 @@ export class AiRefusalError extends AiRequestError {
   }
 }
 
-/** Seconds to wait before retrying, from a 429/529 response's `retry-after` header. */
+/** Seconds to wait before retrying, from a 429 response's `retry-after` header. */
 function retryAfterSeconds(err: InstanceType<typeof Anthropic.APIError>): number | undefined {
   const seconds = Number(err.headers?.get("retry-after") ?? Number.NaN);
   return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : undefined;
+}
+
+/** An error no SDK class describes, such as a failed load of the SDK itself. */
+function unknownError(err: unknown): AiRequestError {
+  return new AiRequestError(
+    "unknown",
+    isError(err) ? err.message : "Unexpected AI Request Failure",
+    { cause: err },
+  );
 }
 
 /**
@@ -239,35 +263,37 @@ function retryAfterSeconds(err: InstanceType<typeof Anthropic.APIError>): number
  */
 export function toAiRequestError(err: unknown): AiRequestError {
   if (err instanceof AiRequestError) return err;
-  const requestId = err instanceof Anthropic.APIError ? (err.requestID ?? undefined) : undefined;
+  const Sdk = sdk;
+  if (Sdk === undefined) return unknownError(err);
+  const requestId = err instanceof Sdk.APIError ? (err.requestID ?? undefined) : undefined;
   const opts = { cause: err, requestId };
 
-  if (err instanceof Anthropic.APIUserAbortError) {
+  if (err instanceof Sdk.APIUserAbortError) {
     return new AiRequestError("aborted", "Request Cancelled", opts);
   }
-  if (err instanceof Anthropic.APIConnectionTimeoutError) {
+  if (err instanceof Sdk.APIConnectionTimeoutError) {
     return new AiRequestError("timeout", "Request Timed Out — Check Your Connection", {
       ...opts,
       retryable: true,
     });
   }
-  if (err instanceof Anthropic.APIConnectionError) {
+  if (err instanceof Sdk.APIConnectionError) {
     return new AiRequestError("connection", "Network Connection Failed — Check Your Connection", {
       ...opts,
       retryable: true,
     });
   }
-  if (err instanceof Anthropic.AuthenticationError) {
+  if (err instanceof Sdk.AuthenticationError) {
     return new AiRequestError("auth", "API Key Rejected (401) — Update It In Settings", opts);
   }
-  if (err instanceof Anthropic.PermissionDeniedError) {
+  if (err instanceof Sdk.PermissionDeniedError) {
     return new AiRequestError(
       "permission",
       "Permission Denied (403) — This API Key Cannot Use This Model",
       opts,
     );
   }
-  if (err instanceof Anthropic.NotFoundError) {
+  if (err instanceof Sdk.NotFoundError) {
     return new AiRequestError("not_found", "Model Not Found (404) — Pick Another Model", opts);
   }
   // Spend limits and payment failures are not transient: the SDK types the
@@ -276,9 +302,9 @@ export function toAiRequestError(err: unknown): AiRequestError {
   // matched before RateLimitError. RampLimitExceededError (429; its docs say to
   // retry after the `retry-after` header) stays an ordinary retryable rate limit.
   if (
-    err instanceof Anthropic.ContractSpendLimitReachedError ||
-    err instanceof Anthropic.EnforcedSpendLimitReachedError ||
-    err instanceof Anthropic.PaymentRequiredError
+    err instanceof Sdk.ContractSpendLimitReachedError ||
+    err instanceof Sdk.EnforcedSpendLimitReachedError ||
+    err instanceof Sdk.PaymentRequiredError
   ) {
     return new AiRequestError(
       "billing",
@@ -286,7 +312,7 @@ export function toAiRequestError(err: unknown): AiRequestError {
       opts,
     );
   }
-  if (err instanceof Anthropic.RateLimitError) {
+  if (err instanceof Sdk.RateLimitError) {
     const wait = retryAfterSeconds(err);
     return new AiRequestError(
       "rate_limit",
@@ -294,19 +320,19 @@ export function toAiRequestError(err: unknown): AiRequestError {
       { ...opts, retryable: true },
     );
   }
-  if (err instanceof Anthropic.APIError && err.type === "overloaded_error") {
+  if (err instanceof Sdk.APIError && err.type === "overloaded_error") {
     return new AiRequestError("overloaded", "Anthropic API Overloaded — Try Again Shortly", {
       ...opts,
       retryable: true,
     });
   }
-  if (err instanceof Anthropic.InternalServerError) {
+  if (err instanceof Sdk.InternalServerError) {
     return new AiRequestError("server", `Anthropic API Error (${err.status}) — Try Again Shortly`, {
       ...opts,
       retryable: true,
     });
   }
-  if (err instanceof Anthropic.APIError && err.status !== undefined && err.status < 500) {
+  if (err instanceof Sdk.APIError && err.status !== undefined && err.status < 500) {
     const detail = err.apiMessage;
     return new AiRequestError(
       "bad_request",
@@ -314,7 +340,7 @@ export function toAiRequestError(err: unknown): AiRequestError {
       opts,
     );
   }
-  if (err instanceof Anthropic.APIError) {
+  if (err instanceof Sdk.APIError) {
     return new AiRequestError("server", "Anthropic API Error — Try Again Shortly", {
       ...opts,
       retryable: true,
@@ -323,17 +349,13 @@ export function toAiRequestError(err: unknown): AiRequestError {
   // Every other SDK error is raised client-side while reading the event
   // stream (e.g. tool-input JSON it could not parse at
   // `content_block_stop`): nothing was committed, so a re-send can work.
-  if (err instanceof Anthropic.AnthropicError) {
+  if (err instanceof Sdk.AnthropicError) {
     return new AiRequestError("stream", "The Response Stream Broke Off — Try Again", {
       ...opts,
       retryable: true,
     });
   }
-  return new AiRequestError(
-    "unknown",
-    isError(err) ? err.message : "Unexpected AI Request Failure",
-    opts,
-  );
+  return unknownError(err);
 }
 
 // ── Client ───────────────────────────────────────────
@@ -353,7 +375,8 @@ async function getClient(): Promise<Anthropic> {
     throw new AiRequestError("missing_key", "API Key Not Configured — Add It In Settings");
   }
   if (cached?.key !== key) {
-    cached = { key, client: new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true }) };
+    const Sdk = await loadSdk();
+    cached = { key, client: new Sdk({ apiKey: key, dangerouslyAllowBrowser: true }) };
   }
   return cached.client;
 }
@@ -367,6 +390,14 @@ const fallbackRejected = new Set<string>();
 /** Builds the request body; capability-gated fields are dropped for models that reject them. */
 function buildRequest(params: StreamParams, withFallbacks: boolean): BetaMessageStreamParams {
   const model = getModelById(params.model);
+  // A replayed `fallback` marker is accepted only under its beta header,
+  // even on a request that does not opt into fallbacks itself.
+  const hasMarker = params.messages.some(
+    (message) =>
+      message.role === "assistant" &&
+      Array.isArray(message.content) &&
+      message.content.some((block) => block.type === "fallback"),
+  );
   return {
     model: params.model,
     max_tokens: Math.min(params.maxTokens, model?.maxOutputTokens ?? params.maxTokens),
@@ -387,7 +418,8 @@ function buildRequest(params: StreamParams, withFallbacks: boolean): BetaMessage
       : {}),
     ...(params.effort && model?.effort ? { output_config: { effort: params.effort } } : {}),
     ...(params.cache ? { cache_control: { type: "ephemeral" } as const } : {}),
-    ...(withFallbacks ? { betas: [REFUSAL_FALLBACK_BETA], fallbacks: "default" as const } : {}),
+    ...(withFallbacks || hasMarker ? { betas: [REFUSAL_FALLBACK_BETA] } : {}),
+    ...(withFallbacks ? { fallbacks: "default" as const } : {}),
   };
 }
 
@@ -439,17 +471,27 @@ function recordUsage(requestedModel: string, message: ChatResponse): void {
 // ── Replay ───────────────────────────────────────────
 
 type ReplayableBlock =
-  BetaTextBlock | BetaThinkingBlock | BetaRedactedThinkingBlock | BetaToolUseBlock;
+  | BetaTextBlock
+  | BetaThinkingBlock
+  | BetaRedactedThinkingBlock
+  | BetaToolUseBlock
+  | BetaFallbackBlock;
 
 const REPLAYABLE_TYPES: ReadonlySet<BetaContentBlock["type"]> = new Set([
   "text",
   "thinking",
   "redacted_thinking",
   "tool_use",
+  "fallback",
 ]);
 
 function isReplayable(block: BetaContentBlock): block is ReplayableBlock {
   return REPLAYABLE_TYPES.has(block.type);
+}
+
+/** Whether `content` holds nothing but `fallback` markers (or nothing at all). */
+function onlyMarkers(content: readonly { readonly type: string }[]): boolean {
+  return content.every((block) => block.type === "fallback");
 }
 
 /**
@@ -457,15 +499,19 @@ function isReplayable(block: BetaContentBlock): block is ReplayableBlock {
  * — the blocks exactly as received, never rebuilt. After a mid-output
  * refusal fallback only the declined partial's `text` blocks may be
  * echoed (its `thinking`/`tool_use` blocks belong to a model that did
- * not finish the turn), everything after the last `fallback` marker
- * echoes normally, and the markers themselves are dropped.
+ * not finish the turn) and everything after the last `fallback` marker
+ * echoes normally. The markers stay in place: the API validates thinking
+ * against that boundary and rejects a turn whose thinking runs merged
+ * across it. Markers alone are no turn, so they replay as nothing.
  */
 export function replayableContent(message: ChatResponse): ReplayableBlock[] {
   const boundary = message.content.findLastIndex((block) => block.type === "fallback");
-  return message.content.filter(
+  const content = message.content.filter(
     (block, index): block is ReplayableBlock =>
-      isReplayable(block) && (index > boundary || block.type === "text"),
+      isReplayable(block) &&
+      (index > boundary || block.type === "text" || block.type === "fallback"),
   );
+  return onlyMarkers(content) ? [] : content;
 }
 
 /**
@@ -479,12 +525,19 @@ export function toolUseBlocks(message: ChatResponse): BetaToolUseBlock[] {
   );
 }
 
-/** Content blocks stripped of `thinking`/`redacted_thinking` — for replaying a history that no longer matches the prefix those blocks were bound to. */
+/**
+ * Content blocks stripped of `thinking`/`redacted_thinking` — for replaying
+ * a history that no longer matches the prefix those blocks were bound to.
+ * Returns nothing when only `fallback` markers would be left.
+ */
 export function withoutThinking(
   content: string | readonly BetaContentBlockParam[],
 ): string | BetaContentBlockParam[] {
   if (typeof content === "string") return content;
-  return content.filter((block) => block.type !== "thinking" && block.type !== "redacted_thinking");
+  const kept = content.filter(
+    (block) => block.type !== "thinking" && block.type !== "redacted_thinking",
+  );
+  return onlyMarkers(kept) ? [] : kept;
 }
 
 // ── Streaming ────────────────────────────────────────
@@ -573,7 +626,7 @@ export async function* streamMessage(
       if (signal?.aborted) {
         throw new AiRequestError("aborted", "Request Cancelled", { cause: err });
       }
-      if (withFallbacks && !yielded && err instanceof Anthropic.BadRequestError) {
+      if (withFallbacks && !yielded && sdk !== undefined && err instanceof sdk.BadRequestError) {
         withFallbacks = false;
         retriedWithoutFallbacks = true;
         continue;
@@ -602,21 +655,4 @@ export async function* streamMessage(
   recordUsage(params.model, message);
   if (message.stop_reason === "refusal") throw new AiRefusalError(message);
   return message;
-}
-
-// ── Tool schema conversion ───────────────────────────
-
-/**
- * Converts a Zod schema into an Anthropic tool definition via
- * `z.toJSONSchema()`. The JSON Schema `$schema` dialect marker is
- * dropped: the API assumes draft 2020-12 and it would only add request
- * bytes to every call.
- */
-export function zodToTool(name: string, description: string, schema: z.ZodType): ChatTool {
-  const { $schema: _dialect, ...inputSchema } = z.toJSONSchema(schema);
-  return {
-    name,
-    description,
-    input_schema: { ...inputSchema, type: "object" },
-  };
 }

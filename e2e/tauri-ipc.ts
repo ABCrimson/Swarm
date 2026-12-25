@@ -36,14 +36,15 @@ export interface DomainEventFrame {
 }
 
 /**
- * A fresh backend: no workers, no sessions, an empty event log, and empty
+ * A fresh backend: no workers, no sessions, no startup notices, and empty
  * store files (`store_entries`; `store_get` falls through to `null`, a
- * missing key).
+ * missing key). `events_since` answers from {@link IpcScript.log}.
  */
 const FRESH_BACKEND: Readonly<Record<string, unknown>> = {
   store_entries: [],
   list_workers: [],
   list_sessions: [],
+  startup_notices: [],
 };
 
 /** `PAGE_LIMIT` in `crates/swarm-core/src/commands/orchestration.rs`: the most rows one `events_since` returns. */

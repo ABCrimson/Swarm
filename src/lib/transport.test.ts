@@ -97,7 +97,7 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
 });
 
-vi.mock(import("#lib/event-bus"), () => ({
+vi.mock(import("#lib/event-cursor"), () => ({
   getLastSeq: () => mockLastSeq,
 }));
 let mockLastSeq = 0;
@@ -304,6 +304,19 @@ describe("wsTransport", () => {
       await connectPromise;
     });
 
+    // The daemon's log was deleted or restored. jsdom implements no
+    // navigation, so its reload leaves this document as it was; the reload
+    // itself is proven by the replaced-log spec in e2e/serve-ui.spec.ts.
+    it("starts no replay when the daemon's head is behind the cursor its hello carried", async () => {
+      mockLastSeq = 41;
+      const markers: unknown[] = [];
+      await transport.listen(REPLAY_CHANNEL, (m) => markers.push(m));
+      transport.connect().catch(() => {}); // stays pending until dispose()
+      openAndReady(3);
+
+      expect(markers).toStrictEqual([]);
+    });
+
     it("shares one socket between concurrent connect() callers", async () => {
       const first = transport.connect();
       const second = transport.connect();
@@ -332,6 +345,26 @@ describe("wsTransport", () => {
       await assertion;
       expect(latestSocket().readyState).toBe(FakeWebSocket.CLOSED);
 
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(FakeWebSocket.instances).toHaveLength(2);
+    });
+
+    it("reconnects after a stalled handshake whose close event never fires", async () => {
+      vi.useFakeTimers();
+      const assertion = expect(transport.connect()).rejects.toThrow(
+        "The SWARM Daemon Did Not Complete The Handshake In Time.",
+      );
+      const socket = latestSocket();
+      socket.close = () => socket.simulateClosing();
+      socket.simulateOpen();
+
+      await vi.advanceTimersByTimeAsync(DEFAULT_RPC_DEADLINE_MS);
+      await assertion;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(FakeWebSocket.instances).toHaveLength(2);
+
+      // The late close arms no second reconnect.
+      socket.simulateAbruptClose(1005);
       await vi.advanceTimersByTimeAsync(1_000);
       expect(FakeWebSocket.instances).toHaveLength(2);
     });

@@ -30,8 +30,8 @@
 //! provider, one [`registry::AgentSessionRegistry`] and one
 //! [`scheduler::AgentScheduler`], which both shells (the desktop app and
 //! `swarmd`) share. `agent_spawn`/`agent_probe` pick the adapter by
-//! [`adapter::ProviderId`]; every other agent command reaches the live
-//! session through the registry by worker id.
+//! [`adapter::ProviderId`]; the commands that act on a live session reach
+//! it through the registry by worker id.
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -156,14 +156,15 @@ pub(crate) fn strip_ansi(text: &str) -> Cow<'_, str> {
 /// because the snippet lands in persisted settlement errors. A full tail
 /// (`STDERR_TAIL_CAP` bytes) may have lost its front to the ring, possibly
 /// inside a token, and a token's tail alone matches no redaction pattern
-/// (`ant-api03-…`, `//u:tok@h`). Every pattern but `Bearer <token>` excludes
-/// whitespace, so the leading run of non-whitespace bytes is dropped before
-/// redacting (a ring cut inside the word `Bearer` or the whitespace after
-/// it leaves the token that follows shown); a full tail with nothing but
-/// whitespace left after that run yields `Stderr: [Truncated]`. An
-/// unterminated trailing run is dropped too (the drain thread can sit
-/// between two reads of one write, so it may be the front half of a
-/// token), and the rest is cleaned by [`stderr_snippet_text`].
+/// (`ant-api03-…`, `//u:tok@h`). Every pattern but `Bearer <token>` and
+/// `Authorization: Basic <credentials>` excludes whitespace, so the leading
+/// run of non-whitespace bytes is dropped before redacting (a ring cut
+/// inside either header, before its credential, leaves that credential
+/// shown); a full tail with nothing but whitespace left after that run
+/// yields `Stderr: [Truncated]`. An unterminated trailing run is dropped
+/// too (the drain thread can sit between two reads of one write, so it may
+/// be the front half of a token), and the rest is cleaned by
+/// [`stderr_snippet_text`].
 pub(crate) fn stderr_snippet(tail: &Mutex<VecDeque<u8>>) -> String {
     let mut tail = tail.lock();
     let full = tail.len() >= STDERR_TAIL_CAP;

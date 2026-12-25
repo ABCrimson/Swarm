@@ -62,4 +62,18 @@ describe("SwarmToaster", () => {
       }
     }
   });
+
+  it("opens toasts at the top centre, 8 px below the top bar", async () => {
+    render(<SwarmToaster />);
+
+    act(() => {
+      toast.error("Failed");
+    });
+
+    const toaster = (await findToast("Failed")).closest<HTMLElement>("[data-sonner-toaster]");
+    expect(toaster).toHaveAttribute("data-y-position", "top");
+    expect(toaster).toHaveAttribute("data-x-position", "center");
+    expect(toaster?.style.getPropertyValue("--offset-top")).toBe("56px");
+    expect(toaster?.style.getPropertyValue("--mobile-offset-top")).toBe("56px");
+  });
 });

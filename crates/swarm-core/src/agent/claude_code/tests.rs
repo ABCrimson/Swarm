@@ -407,6 +407,32 @@ async fn api_error_reported_as_success_settles_as_an_error() {
     );
 }
 
+/// A refusal fallback of the main thread swaps the session's model, with or
+/// without a scope; a subagent's (`"local"`) reports nothing.
+#[tokio::test]
+async fn a_session_refusal_fallback_reports_the_new_model_and_a_local_one_does_not() {
+    let harness = Harness::new();
+    let session = harness.spawn("model_refusal_fallback.mjs").await;
+    let turn = send(session.as_ref(), "hi").await;
+    harness.recorder.wait_for("agent_turn_settled", 1).await;
+    session.shutdown().await.expect("shutdown");
+
+    let mut changes = harness.recorder.payloads("agent_model_changed");
+    for change in &mut changes {
+        change
+            .as_object_mut()
+            .expect("an object payload")
+            .remove("workerId");
+    }
+    assert_eq!(
+        changes,
+        [
+            json!({ "turnId": turn, "from": "model-a", "to": "model-b", "scope": "session", "reason": "cyber" }),
+            json!({ "turnId": turn, "from": "model-b", "to": "model-c", "scope": "session", "reason": "refusal" }),
+        ]
+    );
+}
+
 /// A subagent's frames (`parent_tool_use_id` set) never reach the
 /// top-level transcript, not even when they arrive inside an open
 /// top-level block.
@@ -1584,6 +1610,25 @@ async fn probe_reports_an_outdated_cli_as_unavailable() {
     );
 }
 
+/// The floor fails closed: a CLI that refuses `get_binary_version`, or
+/// answers it with something that is not a version, may be older.
+#[tokio::test]
+async fn probe_reports_a_cli_without_a_readable_version_as_unavailable() {
+    for (scenario, version) in [
+        ("probe_no_version.mjs", None),
+        ("probe_unreadable_version.mjs", Some("x.y.z")),
+    ] {
+        let report = probe(scenario).await;
+        assert!(!report.available, "{scenario}: {report:?}");
+        assert_eq!(report.version.as_deref(), version, "{scenario}");
+        assert_eq!(
+            report.detail.as_deref(),
+            Some("Claude Code 2.1.318 Or Newer Required"),
+            "{scenario}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn probe_reports_a_missing_binary_as_unavailable() {
     let report = ClaudeCodeAdapter::with_test_binary(
@@ -1656,6 +1701,9 @@ fn settings_are_inline_json_with_the_tier_deny_list_never_a_path() {
             let parsed: Value = serde_json::from_str(settings).expect("valid JSON");
             assert_eq!(parsed["permissions"]["deny"], json!(deny_list(tier)));
             assert_eq!(parsed["disableAllHooks"], json!(true));
+            assert_eq!(parsed["crossSessionInbound"], json!("refuse"));
+            assert_eq!(parsed["disableWorkflows"], json!(true));
+            assert_eq!(parsed["enableArtifact"], json!(false));
             assert_eq!(
                 parsed["permissions"]["disableBypassPermissionsMode"],
                 json!("disable")
@@ -1707,21 +1755,22 @@ fn repo_deny_entries_take_only_deny_strings() {
 }
 
 /// Text that is not a JSON object is reported as `None` (so the caller can
-/// warn), never read as an empty list: invalid JSON, a byte-order mark and
-/// a non-object root.
+/// warn), never read as an empty list: invalid JSON and a non-object root.
 #[test]
 fn repo_deny_entries_report_malformed_settings() {
-    let bom = format!("\u{feff}{}", r#"{"permissions":{"deny":["Bash"]}}"#);
-    for malformed in [
-        "",
-        "not json",
-        "{ not json",
-        "[\"Bash\"]",
-        "null",
-        bom.as_str(),
-    ] {
+    for malformed in ["", "not json", "{ not json", "[\"Bash\"]", "null"] {
         assert_eq!(repo_deny_entries(malformed), None, "{malformed:?}");
     }
+}
+
+/// Windows PowerShell 5.1's `Set-Content -Encoding utf8` starts the file
+/// with a byte-order mark, and the CLI honours such a file.
+#[test]
+fn repo_deny_entries_read_past_a_byte_order_mark() {
+    assert_eq!(
+        repo_deny_entries("\u{feff}{\"permissions\":{\"deny\":[\"Bash\"]}}"),
+        Some(vec!["Bash".to_owned()])
+    );
 }
 
 #[test]
@@ -1743,16 +1792,18 @@ fn the_probe_never_persists_a_session_or_loads_user_config() {
     assert!(argv.iter().any(|arg| arg == "--strict-mcp-config"));
 }
 
-/// Background tasks stay off in every child, so a subagent runs inside
-/// the turn that launched it (module doc, "Turn ownership").
+/// Background tasks and scheduled prompts stay off in every child, so a
+/// subagent runs inside the turn that launched it and no prompt fires
+/// later (module doc, "Turn ownership").
 #[test]
-fn every_child_runs_with_background_tasks_disabled() {
+fn every_child_runs_without_background_or_scheduled_turns() {
     let env = child_env();
-    assert_eq!(
-        env.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")
-            .map(String::as_str),
-        Some("1")
-    );
+    for name in [
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+        "CLAUDE_CODE_DISABLE_CRON",
+    ] {
+        assert_eq!(env.get(name).map(String::as_str), Some("1"), "{name}");
+    }
 }
 
 #[test]
@@ -1863,6 +1914,9 @@ fn every_trust_tier_pins_its_literal_mode_and_deny_list() {
             "EnterWorktree",
             "ExitWorktree",
             "Agent(isolation:*)",
+            "SendMessage",
+            "ListAgents",
+            "ScheduleWakeup",
             "DesignSync",
             "WebSearch",
             "PushNotification",
@@ -1872,6 +1926,10 @@ fn every_trust_tier_pins_its_literal_mode_and_deny_list() {
         "EnterWorktree",
         "ExitWorktree",
         "Agent(isolation:*)",
+        "SendMessage",
+        "ListAgents",
+        "ScheduleWakeup",
+        "Monitor",
         "Bash(rm -rf*)",
         "Bash(git push --force*)",
         "Bash(git push -f*)",
@@ -1936,8 +1994,12 @@ fn capabilities_are_honest() {
 /// The JSON line `report_launch.mjs` wrote to stderr, out of the failure
 /// detail that quotes it.
 fn launch_report(detail: &str) -> Value {
-    let start = detail.find('{').expect("a launch report in {detail}");
-    let end = detail.rfind('}').expect("a launch report in {detail}");
+    let start = detail
+        .find('{')
+        .unwrap_or_else(|| panic!("a launch report in {detail}"));
+    let end = detail
+        .rfind('}')
+        .unwrap_or_else(|| panic!("a launch report in {detail}"));
     serde_json::from_str(&detail[start..=end]).expect("the launch report is JSON")
 }
 
@@ -2668,6 +2730,8 @@ fn an_ask_shows_its_reason_else_its_title_else_its_description() {
 #[test]
 fn helpers_parse_versions_classify_denials_and_strip_ansi() {
     assert_eq!(parse_version("2.1.318 (Claude Code)"), Some((2, 1, 318)));
+    assert_eq!(parse_version("2.1.317-beta.1"), Some((2, 1, 317)));
+    assert_eq!(parse_version("2.1.400-beta.1+b5"), Some((2, 1, 400)));
     assert_eq!(parse_version("2.1"), None);
     assert_eq!(parse_version("x.y.z"), None);
     assert_eq!(MIN_CLI_VERSION, (2, 1, 318));

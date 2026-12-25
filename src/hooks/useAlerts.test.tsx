@@ -87,6 +87,23 @@ describe("useAlerts", () => {
     expect(toast.error).toHaveBeenCalledTimes(1);
   });
 
+  it("announces a warning that rises to critical inside the cooldown, once", () => {
+    renderAlerts();
+    act(() => tick(75));
+    act(() => tick(95));
+    act(() => tick(96));
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not announce a critical reading easing to a warning inside the cooldown", () => {
+    renderAlerts();
+    act(() => tick(95));
+    act(() => tick(75));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
   it("uses thresholds changed after mount without re-subscribing", () => {
     const store = renderAlerts();
     act(() => tick(60));

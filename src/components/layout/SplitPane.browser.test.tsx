@@ -1,9 +1,9 @@
 // SplitPane in real Chromium and WebKit (vitest.config.ts, project
-// `browser`). jsdom has no layout and no pointer capture, so the unit suite
-// fakes the container's box, stubs setPointerCapture and dispatches
-// lostpointercapture itself. Here the drag is real pointer input: the
-// divider captures the pointer on press, so a move that leaves the divider
-// still reaches it, and the engine fires lostpointercapture after the
+// `browser`). jsdom has no layout, and its setPointerCapture accepts the call
+// but captures nothing, so the unit suite fakes the container's box and
+// dispatches lostpointercapture itself. Here the drag is real pointer input:
+// the divider captures the pointer on press, so a move that leaves the
+// divider still reaches it, and the engine fires lostpointercapture after the
 // release, which is the one place a drag persists. SplitPane imports no
 // stylesheet and this suite imports no stylesheet, so the grid is a
 // plain block and the divider a UA-styled <hr>; the drag maths read only the

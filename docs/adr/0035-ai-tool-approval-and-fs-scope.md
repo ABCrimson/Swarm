@@ -20,9 +20,9 @@ forever; and the prompt was a sentence interpolating model text, which a crafted
 `toolRegistry.get(name).execute()` cannot act unapproved. `get_metrics` and the sandboxed custom tools
 have no backend side effect and are not gated. Answers are Allow Once, Allow For Session and Deny.
 
-- A session grant is keyed by tool, worker and the exact argument (the command string, the path as
-  given, the worker id, the spawn name). It never releases another pending call, and `write_file`
-  is never offered one.
+- A session grant is keyed by tool, worker and the exact arguments (the command string, the path as
+  given and `read_file`'s line limit, the worker id, the spawn name). It never releases another
+  pending call, and `write_file` is never offered one.
 - `ToolApprovalPrompt` shows one waiting call at a time, the oldest, with the count of the others
   beside its tool name. It shows the tool and every field of the validated input as escaped data:
   backslashes doubled, newline/CR/tab spelled out, every other control, bidi and zero-width
@@ -44,7 +44,9 @@ have no backend side effect and are not gated. Answers are Allow Once, Allow For
   `close()` call (a dialog's own button, or the backdrop fallback where `closedby` is missing) and
   its queued `close`, up to a frame later, is not covered), and fails closed (a frame or timer that
   never comes arms nothing); a pointer press that began before the call armed answers nothing when
-  it is released after.
+  it is released after. The agent permission row (Allow and Deny on a Claude Code or Codex request, in
+  `AgentChat`) arms the same way through the same hook (`src/hooks/useArmed.ts`): its transcript is
+  pinned to the newest row, so a new request's buttons land where the last one's were.
 - Once the call is armed, Deny is live, and Allow Once and Allow For Session stay off until each cut
   value has been expanded with Show All and the end of the arguments, with no value cut, has been on
   screen. The arguments scroll in a box above the buttons that shrinks with the pane, so without
@@ -61,10 +63,13 @@ the parent and, when it exists, the target) and the scope and deny checks run on
 deny list is `swarm-config.json`, `swarm-secrets.json` and `daemon-token` (and names prefixed with them,
 such as `.daemon-token.<rand>` and `.corrupt-<ms>` backups) in the data directory, compared
 case-insensitively, every path under the data directory's `codex-home/` (the Codex workers' private
-homes; canonical prefix match), and `~/.ssh`, `~/.gnupg`, `~/.aws`. On Windows a write is also
-refused for a file name with `:` (alternate data streams), a trailing `.` or space, or a reserved
-device name. The lexical form only
-chooses the error once canonicalization fails.
+homes; canonical prefix match), and the home credential stores in `DENIED_HOME_ENTRIES`
+([File System Commands](../api.md#file-system-commands) lists them). A write to the app's own state
+files (`DENIED_WRITE_DATA_FILE_PREFIXES`) is refused too. On Windows a write is also refused for a
+file name with `:` (alternate data streams), a trailing `.` or space, or a reserved device name.
+Canonicalizing opens the path, which for a Windows UNC path contacts the server it names,
+so a path on a share that holds no scope root, or in a device namespace, is refused before that.
+Otherwise the lexical form only chooses the error once canonicalization fails.
 
 ## Consequences
 
@@ -72,8 +77,10 @@ chooses the error once canonicalization fails.
   the session. That is the price of an agent that can type into a shell.
 - Approval is not a sandbox: an approved `run_command` runs with the user's rights, and a grant keyed
   by the path as given does not follow later changes to what that path resolves to.
-- The Rust deny list is narrower than the webview `fs` plugin's static deny scope
-  ([ADR-0030](0030-tauri-3-alpha-capability-scoped-fs.md)); the plugin only reaches dialog-picked paths.
+- The Rust commands and the webview `fs` plugin's static deny scope
+  ([ADR-0030](0030-tauri-3-alpha-capability-scoped-fs.md)) deny the same 18 home stores. In the data
+  directory the plugin denies everything, the Rust commands only the credential files and `codex-home/`
+  (and writes to the app's own state files); the plugin only reaches dialog-picked paths.
 - A hard link to a secret is not detected. The Windows 8.3 and stream cases have `#[cfg(windows)]`
   tests that run only on the Windows CI runner.
 - `read_file` and `write_file` stay `Denied` over `swarmd`

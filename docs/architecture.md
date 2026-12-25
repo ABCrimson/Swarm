@@ -137,7 +137,7 @@ Every handler's logic exists once, in `swarm_core::commands::*`, keyed by name i
 declared `RemotePolicy` ([ADR-0021](adr/0021-command-registry-remote-policy.md)). The desktop shell
 calls `Registry::dispatch`; `swarmd` calls `Registry::dispatch_remote`, which enforces the policy.
 Arguments are one JSON object (omitted or `null` becomes `{}`; anything else is refused). There are
-**36** registry commands, plus **8** native ones that exist only in the desktop shell
+**37** registry commands, plus **8** native ones that exist only in the desktop shell
 (`check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands
 over the webview's store files; `NATIVE_ONLY`).
 
@@ -149,7 +149,7 @@ over the webview's store files; `NATIVE_ONLY`).
 | Provider agents | `agent_turn_started`, `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond`, `set_agent_concurrency` | Allowed |
 | Config | `read_config`, `write_config` | SecretFiltered |
 | Files | `read_file`, `write_file` | Denied |
-| Metrics, log, bus | `get_metrics`, `events_since`, `bus_send`, `bus_list_channels` | Allowed |
+| Metrics, log, bus | `get_metrics`, `events_since`, `startup_notices`, `bus_send`, `bus_list_channels` | Allowed |
 
 `Allowed` includes `spawn_worker` and `worker_input`: an authenticated remote client runs commands as
 the daemon's user. That is the product, not a gap. A contract test pins the `Denied` and
@@ -235,7 +235,7 @@ any thread/task ──EventSink::emit / emit_with / emit_awaiting_seq──▶ o
 
 ### Event catalogue
 
-27 event types, one `snake_case` tag each (`SwarmEvent` in `events/emitter.rs`; `swarm_event_tags!`
+28 event types, one `snake_case` tag each (`SwarmEvent` in `events/emitter.rs`; `swarm_event_tags!`
 keeps the tag list exhaustive). Payload fields are `camelCase`; each type's payload and whether it
 persists are in [api.md](api.md#type-tags), and the rule itself is Persistence by exclusion under
 [Ordered Event Core](#ordered-event-core).
@@ -258,11 +258,17 @@ until it is killed).
 
 The shell runs on a `portable-pty` pair (ConPTY on Windows). `spawn_pty` keeps the master for the
 worker's life (it resizes the terminal and, on Windows, owns the pseudoconsole) and hands the slave to
-the shell, then drops it. Two named threads per worker start parked and run only after `worker_spawned`
-is emitted: `pty-<id8>` (blocking 8 KiB reads, UTF-8 decoded across chunk boundaries, emitted as
-`worker_output`) and `pty-exit-<id8>` (polls the shell; a shell that exits by itself moves the worker
+the shell, then drops it. Three named threads per worker act only after `worker_spawned` is emitted:
+`pty-<id8>` (blocking reads of up to 8 KiB, UTF-8 decoded across chunk boundaries), `pty-emit-<id8>`
+(emits that text as `worker_output`, the first piece after a pause at once and the rest gathered for
+8 ms per event) and `pty-exit-<id8>` (polls the shell; a shell that exits by itself moves the worker
 to `error`). On Windows the first output is a cursor-position query (`ESC [ 6 n`) that the terminal
 must answer before the shell renders, which xterm.js does once attached.
+
+ConPTY reprints its whole screen after a resize, and builds before 21376 do not reflow wrapped lines, so
+xterm.js must know the build or an open terminal made taller loses scrollback. `worker_spawned` and
+`list_workers` carry it as `windowsBuild`, and `useTerminal` sets `windowsPty` from that alone: the
+daemon's host decides, not the system the browser runs on.
 
 `kill_worker` stops the worker's provider session before it touches the worker, so no provider runs
 against a checkout being removed:
@@ -315,7 +321,8 @@ spawn_worker(config)
   ─▶ spawn_pty(cwd = worktree) ─▶ register ─▶ emit worker_spawned, then worktree_created
   any step failing ─▶ roll back the shell, worktree and unchanged branch; the spawn fails (no fallback cwd)
     (a refused `git worktree add -b` deletes the branch it created with `git branch -d` when the tip is
-     still the base; a timed-out add returns without that rollback)
+     still the base; a timed-out add, or one whose post-checkout hook failed, also removes the
+     directory and the worktree entry it created)
 
 kill_worker(id)
   mark closing + wait for attaches ─▶ shut the provider session down
@@ -327,7 +334,7 @@ kill_worker(id)
 
 `worktrees_root` defaults to `~/.swarm/worktrees`. Every mutating call runs under `RepoLocks`, keyed by
 the canonical repo toplevel, with one retry after 200 ms on lock contention. A startup `git --version`
-probe requires 2.32 or newer (a `system_log` event reports otherwise), and a startup
+probe requires 2.32 or newer (a `system_log` event reports otherwise, and `startup_notices` keeps it for clients that attach later), and a startup
 `git worktree prune` runs against `default_repo_root`. With no `repoRoot` the spawn is unisolated, as
 a plain shell at `cwd`. `WorkerConfig`: `name, shell, cwd, env, rows, cols, repoRoot, isolation`.
 
@@ -351,8 +358,9 @@ the mechanics ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md)). The lo
   **B3**; `setMode` refetches). The base branch is `origin/HEAD`, else `init.defaultBranch`, else
   `main`, never the primary checkout's current branch.
 - **Deny list:** a credential-shaped name (the case-insensitive heuristic `name_deny_reason` in
-  `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path; a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what SWARM stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked `.claude/settings.json`. Denied paths
-  are returned as `skipped[]` with a Title Case reason and never committed.
+  `git/ship/deny.rs`; the exact list is in api.md under `SkippedFile`); `secret` anywhere in the path; a file over 5 MiB, measured on the bytes the commit would contain (the index blob in `staged` mode, via `git ls-files --stage` and `git cat-file --batch-check`; the working-tree file `all` mode is about to stage; the index blob again in the final check before `git commit`; the guard holds for what SWARM stages, before hooks run, because a pre-commit hook runs inside `git commit` and can stage a file it never measured); an untracked nested git repository, which `git add` would commit as a gitlink with no `.gitmodules`; an untracked `.claude/settings.json`. Denied paths
+  are returned as `skipped[]` with a Title Case reason and never committed. A deletion is never
+  denied, so a ship can remove a tracked secret.
 - **Trailers:** `Swarm-Seq-Range: <from>..<to>` (omitted when unknown or degenerate) and the configured
   `Co-Authored-By` (`shipCoAuthoredBy`; dropped if it contains a newline). The range `(seqFrom, seqTo]`
   runs from the worker's last shipped seq, or its `worktree_created` row, to the log's current maximum.
@@ -391,7 +399,9 @@ the flow running as Awaiting Confirmation and reconciles from the persisted ship
 then returns to idle for a preflight reload. The post-ship auto-open of the compare page runs only inside the Tauri bridge; failing to open it
 there is a warning toast and never flips the outcome. The browser build opens nothing on its own: the
 receipt's Open Compare Page button opens a tab with `window.open`. The default commit message is deterministic
-(`src/lib/ship-message.ts`: a Conventional Commit inferred from paths and the diff stat).
+(`src/lib/ship-message.ts`: a Conventional Commit inferred from the paths the staging mode would commit and the diff
+stat), and each preflight regenerates it until the user edits it; a clean tree keeps the text, because the compare
+page's title comes from it.
 
 ### The Causal Record
 
@@ -415,14 +425,14 @@ Two provider adapters implement one trait pair ([ADR-0013](adr/0013-provider-ada
 `AgentAdapter` (`provider`, `capabilities`, `probe`, `spawn`) and `AgentSession` (`session_key`,
 `send_turn`, `await_turn_completion`, `cancel`, `respond_permission`, `shutdown`). `ProviderId` also
 reserves `OpenCode`, `Gemini` and `WebviewAnthropic` (the TypeScript chat path) with no adapter.
-`agent_spawn` and `agent_probe` pick the adapter by provider; every other agent command reaches the
-live `Arc<dyn AgentSession>` through the
+`agent_spawn` and `agent_probe` pick the adapter by provider; the commands that act on a live
+session reach its `Arc<dyn AgentSession>` through the
 `AgentSessionRegistry` by worker id. `AgentSpawnSpec` is `workerId, cwd, model, resume, permissionMode`.
 
 | | Claude Code ([ADR-0016](adr/0016-claude-code-control-protocol.md)) | Codex ([ADR-0017](adr/0017-codex-app-server-protocol.md)) |
 | --- | --- | --- |
 | Process | `claude -p --input-format stream-json --output-format stream-json`, one child per session | `codex app-server`, JSON-RPC 2.0 without the `jsonrpc` member, one child per session (the binary is found on absolute `PATH` entries only; on Windows the `codex.cmd` npm shim is resolved through `PATHEXT`) |
-| Verified against | `claude` 2.1.280 and 2.1.281 (the protocol, turn frames); 2.1.296 (the settings sources, deny lists and `disable*Mode` settings keys of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 2.1.318 (the settings sources and the `initialize`, `get_settings` and `get_binary_version` control requests); oldest accepted CLI 2.1.318 | codex-cli 0.174.0-alpha.15 (protocol, `VERIFIED_CODEX_VERSION`; schema snapshots of 0.172.0 and 0.174.0-alpha.15 under `crates/swarm-core/tests/fixtures/codex/schema/`, method names tested against the newest); 0.168.0-alpha.1, 0.172.0 and 0.174.0-alpha.15 (the private `CODEX_HOME` of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 0.163.0-alpha.5 (repo-config trust measured) |
+| Verified against | `claude` 2.1.280 and 2.1.281 (the protocol, turn frames); 2.1.296 (the settings sources, deny lists and `disable*Mode` settings keys of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 2.1.318 (the settings sources and the `initialize`, `get_settings` and `get_binary_version` control requests); oldest accepted CLI 2.1.318 | codex-cli 0.181.0-alpha.18 (protocol, `VERIFIED_CODEX_VERSION`; schema snapshots of 0.180.0 and 0.181.0-alpha.18 under `crates/swarm-core/tests/fixtures/codex/schema/`, method names tested against both); 0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 (the private `CODEX_HOME` of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 0.163.0-alpha.5 (repo-config trust measured) |
 | Handshake | `initialize` control request (30 s) opens every session | `initialize`, `initialized`, then `thread/start` or `thread/resume` (30 s) |
 | A turn | user line stamped with the turn id as `uuid`; the `result` line settles it | `turn/start` (acknowledged within 30 s); `turn/completed` settles it |
 | Permissions | `can_use_tool` over `--permission-prompt-tool stdio`; an unanswered ask is denied after 10 min | server requests `…/requestApproval`, answered by `respond_permission`; any other server request is answered `-32601` |
@@ -529,7 +539,7 @@ with a `StoreError` object.
 - `lib.rs` installs the process's one Tokio runtime (threads named `swarm-tokio`) as Tauri's async runtime
   and builds `tauri::Builder::default().runtime(Wry::default())` with the plugins `fs`, `dialog`,
   `opener` (link-click handling off), `updater`, `notification`, `window-state` and the app's own `swarm-lifecycle`. Release builds log JSON at
-  `info` to `swarm-desktop.log` in the app log directory (rotated past 8 MiB); `RUST_LOG` overrides.
+  `info` to `swarm-desktop.log` in the app log directory (moved to `.log.1` at the next start once past 8 MiB); `RUST_LOG` overrides.
 - In bundled builds only (`!tauri::is_dev()`), `single-instance` is the first plugin: a second launch hands over
   to the running instance, which shows, unminimizes and focuses `main` (`focus_main`), and exits 0. Dev
   builds leave it out because the instance is keyed by the bundle identifier the installed app shares, so a
@@ -539,8 +549,9 @@ with a `StoreError` object.
   visibility: `main` is declared hidden and `startup.rs` shows it, and a restored `visible` would show it
   before the app runs. The capability grants none of its commands; `config_contract.rs` pins the flags.
 - `startup.rs` runs in `setup`: resolve the data directory, `Runtime::start` with an `emit` closure that
-  forwards each envelope to the webview on `swarm://events` from the writer thread (a slow webview backs
-  up the writer instead of losing events), manage `Ctx`, `Registry`, the webview's store files
+  forwards each envelope to the webview on `swarm://events` from the writer thread (each is posted to
+  the main thread's unbounded event-loop queue, so a slow webview loses nothing and does not slow the writer;
+  its backlog is held in memory), manage `Ctx`, `Registry`, the webview's store files
   (`WebviewStores`, once the runtime holds the data directory's lock) and the runtime, then show the main
   window (created hidden). A start failure is shown in a non-blocking dialog and the app exits.
 - `message_box.rs`: the startup error and the quit question. On Linux they are GTK dialogs drawn here, not the
@@ -551,13 +562,17 @@ with a `StoreError` object.
 - `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
   (`RunEvent::ExitRequested` with no code) and, on macOS, Cmd+Q / the app menu's Quit are held and a native
-  dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"; `registry.count()` counts idle
-  shells too, so it never says agents are running). "Quit" exits 0 through the cleanup hook; "Keep Running"
-  changes nothing. Exits that carry a code (`exit`, `restart`, the startup failure) pass. On macOS the menu
-  is Tauri's default with the predefined Quit swapped for a plain `swarm-quit` item (same label,
-  CmdOrCtrl+Q); if the default has no Quit, the app logs a warning once at startup. The Dock's Quit, logout and
-  shutdown send `terminate:` straight to `NSApp` (tao implements no `applicationShouldTerminate:`), so
-  they are not asked, but they still end in `cleanup_before_exit`. Windows and Linux have no app menu.
+  dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"). Every registered worker holds the
+  quit; the message counts those whose shell has not exited (idle shells included, so it never says agents are
+  running) and names exited workers only when no other is left. "Quit" closes `main`, so no window freezes on
+  screen while the cleanup hook blocks the main thread; `exit(0)` is the fallback with no window. "Keep
+  Running" changes nothing. Exits that carry a code (`exit`, `restart`, the startup failure) pass. A window
+  still open at `RunEvent::Exit` is hidden before the hook (best effort on Linux, where hiding goes through
+  the event loop). On macOS the menu is Tauri's default with the predefined Quit swapped for a plain
+  `swarm-quit` item (same label, CmdOrCtrl+Q); if the default has no Quit, the app logs a warning once at
+  startup. The Dock's Quit, logout and shutdown send `terminate:` straight to `NSApp` (tao implements no
+  `applicationShouldTerminate:`), so they are not asked, but they still end in `cleanup_before_exit`. Windows
+  and Linux have no app menu.
 - `attention.rs`: the open permission questions, keyed by worker and request id. One opens on an
   `agent_permission_request` with no suggested decision (from the `startup.rs` event callback), closes
   when `agent_permission_respond` for it succeeds (from the forwarder), and every question of a worker
@@ -571,10 +586,11 @@ with a `StoreError` object.
 **Capabilities** (`capabilities/default.json`, [ADR-0030](adr/0030-tauri-3-alpha-capability-scoped-fs.md)):
 from Tauri core only `core:event:allow-listen`, `core:event:allow-unlisten` and
 `core:webview:allow-internal-toggle-devtools` (the injected inspector shortcut), never `core:default`
-(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (40 of the 44; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:allow-open` and `dialog:allow-save` (no message box), and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
+(pinned by `core_grants_are_events_and_the_devtools_shortcut`); one `allow-<command>` grant per app command the frontend calls (41 of the 45; the four registry commands with no frontend caller, `get_session`, `agent_shutdown`, `bus_send` and `bus_list_channels`, get none; nothing else is invocable; pinned by `app_commands_are_granted_one_by_one` against the `NOT_WIRED` list), `dialog:allow-open` and `dialog:allow-save` (no message box), and no `store:` permission (pinned by `no_store_plugin_permission_is_granted`); fs `read-file`, `read-dir`, `stat` and
 `write-file` with **no static path scope** (only what the user picks in a dialog), `fs:deny-default` and
 a deny list (app data, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.claude`,
-`.codex`, `.git-credentials`, `.netrc`); opener `openUrl` for `https://*/*/*/compare/*` and no
+`.codex`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, `.cargo/credentials.toml`,
+`.cargo/credentials`, `.config/gcloud`, `AppData/Roaming/GitHub CLI`, `AppData/Roaming/gcloud`); opener `openUrl` for `https://*/*/*/compare/*` and no
 `openPath` grant: a worker's worktree folder opens through the native `open_worker_directory`, by
 worker id, so no file an agent writes under the worktrees can be opened from the webview. **CSP:** `default-src 'self'; script-src 'self'; style-src 'self'
 'unsafe-inline'; img-src 'self'; connect-src ipc: http://ipc.localhost https://api.anthropic.com;
@@ -644,25 +660,27 @@ without a cast by the `--*` key that `src/react-css.d.ts` adds to React's `CSSPr
 `oklch(` literals remain where no token matches yet: the semantic tokens for them wait for the light-theme
 design direction, and the Biome GritQL plugins `biome-plugins/no-raw-oklch.grit` (TS/TSX) and
 `no-raw-oklch-css.grit` (CSS) fail `biome ci` on any new one. Their known exceptions are keyed on file and
-value (166 at this head); `pnpm check:raw-oklch` proves the fixtures still fail and no exception is stale.
-The canvas, xterm, WebGPU, SVG-attribute and syntax-highlight consumers (`useTerminal.ts`,
-`chart-theme.ts`, `particles.ts`, `postprocess.ts`, `syntax-highlight.ts`) are outside the gate, because
-they need concrete colours, and `tokens.css` itself is too.
+value; `pnpm check:raw-oklch` prints how many there are and proves the fixtures still fail and no exception
+is stale.
+The canvas, xterm, WebGPU and syntax-highlight consumers (`useTerminal.ts`, `particles.ts`,
+`postprocess.ts`, `syntax-highlight.ts`) are outside the gate, because they need concrete colours;
+`chart-theme.ts` is, for the chart colours no token matches; and `tokens.css` itself is too.
 
-The bundle targets `esnext` and calls recent APIs (iterator helpers, `Error.isError`, `RegExp.escape`)
-unguarded, so the webview must be WebKit 18.4 or Chromium 136 class or newer: WebView2 (Chromium) on
+The bundle targets `esnext` and calls recent APIs (iterator helpers, `Error.isError`, `RegExp.escape`,
+`JSON.rawJSON`) unguarded, so the webview must be WebKit 18.4 or Chromium 136 class or newer: WebView2 (Chromium) on
 Windows, WKWebView on macOS, WebKitGTK on Linux ([ADR-0037](adr/0037-webkit-floor-and-macos-15-4.md)).
 macOS 15.4 is the minimum system version (`bundle.macOS.minimumSystemVersion`). On Windows
 `bundle.windows.minimumWebview2Version` makes both installers update an older WebView2: the NSIS
 installer skips the update without an EdgeUpdate registry path and installs over the old runtime
 when the user ignores a failed update, so that floor is not guaranteed there, while the MSI runs the
 update as a checked custom action and fails its install when the update fails. `Temporal`, which
-WebKit and WebView2 before 144 lack, is polyfilled at boot.
+Safari and WKWebView before 27.3, WebKitGTK before 2.54 and WebView2 before 144 lack, is polyfilled at
+boot.
 
 ### Boot
 
 `index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`
-([ADR-0031](adr/0031-temporal-polyfill-boot-entry.md)): WebKit-based webviews have no `Temporal`, so
+([ADR-0031](adr/0031-temporal-polyfill-boot-entry.md)): where the webview has no `Temporal`,
 `temporal-polyfill` is installed (as its own chunk) before any module that uses it evaluates.
 `main.tsx` preloads `swarm-settings.json` in the desktop shell and suspends on it with `use()`, so the
 first render already shows persisted settings, then renders `App`. `App` connects the event bus and mounts
@@ -745,13 +763,15 @@ area, status bar) over the particle background; its entrance is pure CSS (`@star
 
 The Workers page is the centre: a graph/list switch (`WorkerGraph`, XYFlow with ELK layout in
 `workers/elk.worker.ts`), a detail panel with three tabs (`WorkerDetail`, `WorkerAIPanel`, `ShipPanel`),
-`WorkerTerminal` (xterm.js with the WebGL addon), `SpawnWorkerDialog` (a native modal `<dialog>` with
-probed provider status and trust-tier copy), and `CausalityPanel`. `WorkerDetail` also lists Related Workers
+`WorkerTerminal` (xterm.js with the WebGL addon; its canvas is opaque to screen readers, so the Terminal
+Screen Reader Support setting turns on xterm's DOM mirror, `screenReaderMode`), `SpawnWorkerDialog` (a native modal `<dialog>` with
+probed provider status and trust-tier copy), and `CausalityPanel`. The panel, the graph's menu and the
+palette kill a worker only through `useRequestKill`, which asks in the app root's `KillWorkerDialog`. `WorkerDetail` also lists Related Workers
 (Spawned By, Spawned, Caused By, from the provenance edges and a backward causality walk in
 `src/lib/lineage.ts`) as a labelled list of buttons in one sub-list per relation, so the cause chain is reachable as text and by keyboard.
-The settings API key field, the spawn dialog's provider probes and the workspace file tree read keyed module-level promise caches with `use()`, under a
+The settings API key field, the spawn dialog's saved project root and the workspace file tree read keyed module-level promise caches with `use()`, under a
 Suspense boundary around only the reading field or row; `ui/Reveal` cross-fades that boundary with a
-`ViewTransition`. The Recorder page draws the persisted event log over time, read-only
+`ViewTransition`. The dialog's probe answers land in state instead, so its provider radios are never replaced and keep focus. The Recorder page draws the persisted event log over time, read-only
 ([recorder.md](recorder.md)). Other component groups: `ai/`,
 `session/`, `metrics/`, `logs/`, `workspace/` (file tree and viewer, desktop only), `tools/` (custom
 tool builder), `ship/`, `ui/`.
@@ -788,7 +808,7 @@ whose endpoint is gone without deleting them.
   `custom-tools.ts`); input is validated against zod schemas before any side effect. The five tools that
   act on the machine (`spawn_worker`, `kill_worker`, `run_command`, `read_file`, `write_file`) also wait
   for the user's answer inside their own `execute` ([ADR-0035](adr/0035-ai-tool-approval-and-fs-scope.md)):
-  Allow Once, Allow For Session (one grant per tool, worker and exact argument; never offered for
+  Allow Once, Allow For Session (one grant per tool, worker and exact arguments; never offered for
   `write_file`) or Deny, in a prompt that shows one waiting call at a time with every validated field
   escaped. No button answers for a call's first 500 ms, or for 500 ms after the window comes back or a dialog or the command palette closes, and Allow stays off until every cut value has
   been expanded and the end of the arguments has been on screen (scrolled to, or fitting). Stopping a turn or killing its worker denies the turn's pending tool
@@ -804,7 +824,13 @@ whose endpoint is gone without deleting them.
   fallback targets the picker never offers; an attempt served by a model with no rates is priced at the requested model's rates, and only a requested model with no rates at all costs 0.
 - **Agent chat** (`AgentChat`): shown when `agent-sessions` holds a live session for the worker
   (`agent_spawn`); renders the `agent_*` stream and answers permission requests (Allow/Deny only for
-  requests with no `suggestedDecision`, gated on `interactive_permissions`).
+  requests with no `suggestedDecision`, gated on `interactive_permissions`). Those buttons arm as the
+  webview prompt's do: nothing answers for a request's first 500 ms on screen, or for 500 ms after the
+  window comes back or a dialog or the command palette closes.
+- **Needs Approval marks** (`useWaitingWorkers`): the graph node, the list row, the sidebar and the top bar
+  show which workers wait for an answer in either chat. The top bar is in the startup chunk, so the webview
+  chat's pending calls live in the import-free `src/lib/tool-approvals.ts`; reading them through `tools.ts`
+  would add the tool registry and its schemas to that chunk.
 
 ### WebGPU background
 
@@ -826,7 +852,7 @@ total.
 | Remote clients of `swarmd` | Token, exposure gate, `Host`/`Origin` allow-list, non-loopback gate, `RemotePolicy` ([ADR-0021](adr/0021-command-registry-remote-policy.md), [ADR-0022](adr/0022-swarmd-authentication-and-exposure.md)). An authenticated client can run commands as the daemon's user. |
 | Webview to OS | Capability file (per-command `allow-*` ACL, no static fs scope, deny list, opener URL scope) and CSP ([ADR-0030](adr/0030-tauri-3-alpha-capability-scoped-fs.md)). |
 | `read_file` / `write_file` commands | Absolute paths, canonicalized (symlinks, 8.3 short names) before the scope and deny checks; reads limited to the data directory and `$HOME`, writes to the data directory and `~/.swarm`; `swarm-config.json` and `swarm-secrets.json` (the API key), every path under `<data dir>/codex-home/` (the Codex workers' homes), the daemon token and its temp form, and eighteen home credential stores (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.claude`, `~/.codex`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.config/gcloud`, `~/AppData/Roaming/GitHub CLI`, `~/AppData/Roaming/gcloud`) are never accessible; the app's own state files in the data directory (`swarm-events.db`, `sessions.json`, `daemon.lock`, `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json`, and names with those prefixes) are never writable; Windows writes refuse `:`, a trailing `.` or space and device names; `Denied` remotely ([ADR-0035](adr/0035-ai-tool-approval-and-fs-scope.md)). |
-| Webview AI tools | Every tool that acts on the machine, `kill_worker` included, needs the user's per-call answer inside its own `execute`; session grants are exact to tool, worker and argument ([ADR-0035](adr/0035-ai-tool-approval-and-fs-scope.md)). |
+| Webview AI tools | Every tool that acts on the machine, `kill_worker` included, needs the user's per-call answer inside its own `execute`; session grants are exact to tool, worker and arguments ([ADR-0035](adr/0035-ai-tool-approval-and-fs-scope.md)). |
 | Provider permissions | Closed trust tiers, no bypass modes ([ADR-0015](adr/0015-trust-tiers-closed-vocabulary.md)). |
 | Git | No force push, no hook bypass, deny list, primary-checkout guard, secret redaction ([ADR-0009](adr/0009-ship-chain-structural-guarantees.md), [ADR-0012](adr/0012-single-git-runner.md)). |
 | Data files | Atomic writes, quarantine of damaged files, owner-only config and token ([ADR-0026](adr/0026-rust-owns-config-and-sessions.md)). |

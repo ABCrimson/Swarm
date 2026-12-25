@@ -39,6 +39,7 @@
     "allow-write-file",
     "allow-get-metrics",
     "allow-events-since",
+    "allow-startup-notices",
     "allow-check-for-updates",
     "allow-send-notification",
     "allow-open-worker-directory",
@@ -65,7 +66,14 @@
         { "path": "$HOME/.claude/**" },
         { "path": "$HOME/.codex/**" },
         { "path": "$HOME/.git-credentials" },
-        { "path": "$HOME/.netrc" }
+        { "path": "$HOME/.netrc" },
+        { "path": "$HOME/AppData/Roaming/GitHub CLI/**" },
+        { "path": "$HOME/.npmrc" },
+        { "path": "$HOME/.pypirc" },
+        { "path": "$HOME/.cargo/credentials.toml" },
+        { "path": "$HOME/.cargo/credentials" },
+        { "path": "$HOME/.config/gcloud/**" },
+        { "path": "$HOME/AppData/Roaming/gcloud/**" }
       ]
     },
     "fs:deny-default",

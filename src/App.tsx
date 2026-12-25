@@ -6,6 +6,7 @@ import { PageHost } from "#components/layout/PageHost";
 import { PerformanceOverlay } from "#components/metrics/PerformanceOverlay";
 import { ErrorBoundary } from "#components/ui/ErrorBoundary";
 import { SwarmToaster } from "#components/ui/Toast";
+import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import { useAlerts } from "#hooks/useAlerts";
 import { useAutoSnapshot } from "#hooks/useAutoSnapshot";
@@ -13,7 +14,7 @@ import { useMetrics } from "#hooks/useMetrics";
 import { useProvenanceEvents } from "#hooks/useProvenanceEvents";
 import { useSessionEvents } from "#hooks/useSessionEvents";
 import { useSettingsBridge } from "#hooks/useSettingsBridge";
-import { useSystemLogEvents } from "#hooks/useSystemLogEvents";
+import { pullStartupNotices, useSystemLogEvents } from "#hooks/useSystemLogEvents";
 import { useWorkerEvents } from "#hooks/useWorkerEvents";
 import { escapeForDisplay } from "#lib/display-escape";
 import { connectEventBus } from "#lib/event-bus";
@@ -67,8 +68,12 @@ export function App(): React.ReactElement {
     });
     void connectEventBus()
       .then((off) => {
-        if (cancelled) off();
-        else dispose = off;
+        if (cancelled) {
+          off();
+          return;
+        }
+        dispose = off;
+        void pullStartupNotices();
       })
       .catch((err: unknown) => {
         if (!cancelled) reportFailure(err);
@@ -112,6 +117,7 @@ export function App(): React.ReactElement {
         </AppShell>
         <PerformanceOverlay />
         <CommandPalette />
+        <KillWorkerDialog />
         {startupIdle && <DeferredAutoSnapshot />}
       </ErrorBoundary>
       <SwarmToaster />

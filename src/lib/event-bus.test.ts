@@ -12,14 +12,8 @@ vi.mock(import("#lib/tauri"), () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
 }));
 
-import {
-  connectEventBus,
-  type DomainEvent,
-  getLastSeq,
-  onEvent,
-  resetEventBus,
-  waitFor,
-} from "#lib/event-bus";
+import { connectEventBus, type DomainEvent, onEvent, resetEventBus, waitFor } from "#lib/event-bus";
+import { getLastSeq } from "#lib/event-cursor";
 
 function push(e: unknown): void {
   listeners.get("swarm://events")?.(e);
@@ -308,6 +302,27 @@ describe("event-bus", () => {
         "event-bus: skipped an invalid backfill row",
         expect.any(Array),
       );
+    });
+
+    it("skips a gap that holds only invalid rows after one backfill", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.spyOn(console, "debug").mockImplementation(() => {});
+      invokeMock.mockResolvedValueOnce([{ seq: 3, ts: -1, type: "worker_killed", payload: {} }]);
+      // A second pass would read an empty page, so a repeat fails the call count instead of hanging.
+      invokeMock.mockResolvedValue([]);
+      await connectEventBus();
+      const seen: number[] = [];
+      onEvent("worker_spawned", (e) => seen.push(e.seq));
+
+      push(ev(1));
+      push(ev(2));
+      push(ev(4)); // gap: the only persisted row in it is invalid
+      await vi.waitFor(() => expect(seen).toStrictEqual([1, 2, 4]));
+      expect(invokeMock).toHaveBeenCalledExactlyOnceWith("events_since", { afterSeq: 2 });
+
+      push(ev(5));
+      expect(seen).toStrictEqual([1, 2, 4, 5]);
+      expect(invokeMock).toHaveBeenCalledOnce();
     });
 
     it("retries a failed backfill after a backoff, with the original afterSeq, and delivers in order", async () => {

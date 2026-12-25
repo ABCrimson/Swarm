@@ -5,19 +5,23 @@ import { useEffectEvent, useLayoutEffect, useState } from "react";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import type { PageId } from "#hooks/useNavigate";
+import { useRequestKill } from "#hooks/useRequestKill";
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { matchesBinding } from "#lib/keybindings";
 import { createSnapshot } from "#lib/snapshots";
 import { hasCapability, killWorker } from "#lib/tauri";
+import { nextWorkerName } from "#lib/worker-name";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
 import { type FrecencyEntry, frecencyAtom } from "#store/frecency";
 import { useSessionStore } from "#store/sessions";
 import {
   commandPaletteOpenAtom,
   currentPageAtom,
+  detailPanelOpenAtom,
   graphViewAtom,
   keybindingsAtom,
+  selectedWorkerIdAtom,
   sidebarCollapsedAtom,
 } from "#store/ui";
 import { useWorkerAgentStore } from "#store/worker-agents";
@@ -46,19 +50,11 @@ function toRecord(entry: FrecencyEntry): { frequency: number; lastUsed: number }
   };
 }
 
-/** The first `Worker N` no current worker is named — never reuses a live worker's name after a kill. */
-function nextWorkerName(names: Iterable<string | undefined>): string {
-  const taken = new Set(names);
-  let n = 1;
-  while (taken.has(`Worker ${n}`)) n++;
-  return `Worker ${n}`;
-}
-
 /**
  * Global command palette (the remappable Command Palette binding,
  * Ctrl+K by default) built on `modern-cmdk`: navigation, worker spawn
- * (a real backend spawn under the first free `Worker N` name) and kill
- * (a real backend kill, confirmed from a toast first), the graph/list
+ * (a real backend spawn under the first free `Worker N` name), open and kill
+ * (a real backend kill, asked first through `useRequestKill`), the graph/list
  * view toggle and session snapshots.
  *
  * Ranking uses `modern-cmdk`'s own frecency engine, persisted through
@@ -69,8 +65,9 @@ function nextWorkerName(names: Iterable<string | undefined>): string {
  *
  * The open/close shortcut is registered in a layout effect, so it is
  * live before the first paint — a Ctrl+K pressed the moment the window
- * appears is never lost. (The graph/list toggle shortcut belongs to the
- * Workers page, the only place it applies.)
+ * appears is never lost. It opens nothing while a native modal dialog is
+ * open. (The graph/list toggle shortcut belongs to the Workers page, the
+ * only place it applies.)
  */
 export function CommandPalette(): React.ReactElement {
   const store = useStore();
@@ -81,12 +78,26 @@ export function CommandPalette(): React.ReactElement {
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
     if (!matchesBinding(e, keybindings.commandPalette)) return;
     e.preventDefault();
+    // A native modal makes the rest of the page inert, so a palette opened
+    // under it could be neither seen nor used; closing still works.
+    if (!open && document.querySelector("dialog[open]")) return;
     setOpen((prev) => !prev);
   });
   useLayoutEffect(() => {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  // Radix returns focus only to its own trigger, and this dialog has none: the
+  // palette opens from an atom. So it goes back to whatever held it, the top
+  // bar's button or a field, before a dialog the command opened takes it.
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const opener = document.activeElement;
+    return () => {
+      if (opener instanceof HTMLElement && opener !== document.body) opener.focus();
+    };
+  }, [open]);
 
   const frecencyStorage: FrecencyStorage = {
     load: () => ({
@@ -154,6 +165,9 @@ function PaletteBody({
 }): React.ReactElement {
   const setPage = useSetAtom(currentPageAtom);
   const setSidebarCollapsed = useSetAtom(sidebarCollapsedAtom);
+  const setSelectedWorkerId = useSetAtom(selectedWorkerIdAtom);
+  const setDetailPanelOpen = useSetAtom(detailPanelOpenAtom);
+  const requestKill = useRequestKill();
   const [graphView, setGraphView] = useAtom(graphViewAtom);
   // Only what the list renders: ids and names are plain values, so `useShallow`
   // keeps the palette still while `worker_output` chunks replace the Map.
@@ -186,19 +200,6 @@ function PaletteBody({
     } catch (err) {
       toast.error(`Kill Failed: ${escapeForDisplay(errorMessage(err))}`);
     }
-  };
-
-  // Killing is destructive and a palette selection is one keystroke, so
-  // it only asks: the kill runs from the confirmation toast's action.
-  const confirmKill = (id: string, name: string) => {
-    toast.warning(`Kill ${name}?`, {
-      id: `kill:${id}`,
-      description: "This Stops Its Terminal Process",
-      // Long enough to reach the action from the keyboard (Alt+T focuses toasts).
-      duration: 10_000,
-      action: { label: "Kill", onClick: () => void kill(id) },
-      cancel: { label: "Keep", onClick: () => {} },
-    });
   };
 
   const snapshot = async () => {
@@ -253,15 +254,28 @@ function PaletteBody({
           } satisfies CommandDef,
         ]
       : []),
-    ...workerIds.map((id, index): CommandDef => {
+    ...workerIds.flatMap((id, index): CommandDef[] => {
       const name = escapeForDisplay(workerNames[index] ?? id.slice(0, 8));
-      return {
-        id: `worker:kill:${id}`,
-        label: `Kill ${name}`,
-        group: "Workers",
-        keywords: ["remove", "stop", "terminate"],
-        action: () => confirmKill(id, name),
-      };
+      return [
+        {
+          id: `worker:open:${id}`,
+          label: `Open ${name}`,
+          group: "Workers",
+          keywords: ["show", "inspect", "select"],
+          action: () => {
+            setPage("workers");
+            setSelectedWorkerId(id);
+            setDetailPanelOpen(true);
+          },
+        },
+        {
+          id: `worker:kill:${id}`,
+          label: `Kill ${name}`,
+          group: "Workers",
+          keywords: ["remove", "stop", "terminate"],
+          action: () => requestKill(id, () => void kill(id)),
+        },
+      ];
     }),
     {
       id: "graph:toggle-view",

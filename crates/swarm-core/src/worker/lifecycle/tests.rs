@@ -741,6 +741,49 @@ fn test_reap_returns_for_a_shell_whose_output_nobody_reads() {
         .expect("the kill path reaps the shell");
 }
 
+/// A killed worker's background job cannot keep its output pump running:
+/// once the kill has reaped the shell, the pump stops at the job's next
+/// output, so every sender of the event channel is gone. Only Linux fails
+/// without that stop: macOS revokes the terminal when the shell exits,
+/// which ends the pump by itself. The job is `yes`, which the hangup ends;
+/// a shell's own echo loop survives it.
+#[cfg(unix)]
+#[test]
+fn test_kill_ends_the_output_of_a_background_job() {
+    let registry = WorkerRegistry::new();
+    let repo_locks = RepoLocks::new();
+    let (sink, rx) = test_sink();
+    let id = do_spawn_worker(
+        &sink,
+        &registry,
+        &repo_locks,
+        WorkerConfig {
+            shell: "/bin/sh".to_owned(),
+            ..WorkerConfig::default()
+        },
+        Provenance::default(),
+    )
+    .expect("/bin/sh spawns");
+    type_into(&sink, &registry, id, "yes swarm-probe &\n");
+    wait_for_output(&rx, "\nswarm-probe\r\nswarm-probe");
+
+    do_kill_worker(&sink, &registry, &repo_locks, id, Provenance::default()).unwrap();
+    drop(sink);
+
+    let deadline = Instant::now() + SHELL_TIMEOUT;
+    loop {
+        // Checked here because a flood never lets `recv_timeout` time out.
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .expect("the output pump ends after the kill");
+        match rx.recv_timeout(left) {
+            Ok(_) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => panic!("the output pump outlived the kill"),
+        }
+    }
+}
+
 /// The PTY master is kept, so the terminal can be resized after the
 /// spawn and the shell sees the new size.
 #[test]
@@ -859,6 +902,10 @@ fn test_spawn_without_repo_root_is_unisolated() {
         panic!("expected exactly worker_spawned, got {events:?}");
     };
     assert_eq!(p.isolation.as_deref(), Some("none"));
+    // The event and the `list_workers` row name the same ConPTY build, so a
+    // client that restores the worker from either knows it.
+    assert_eq!(p.windows_build, pty::windows_build());
+    assert_eq!(info.windows_build, pty::windows_build());
 
     do_kill_worker(&sink, &registry, &repo_locks, id, Provenance::default()).unwrap();
 }

@@ -126,7 +126,9 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
       appendOutput(id, data) {
         set((s) => {
           const w = s.workers.get(id);
-          if (w) w.output = keepOutputTail(`${w.output ?? ""}${data}`);
+          if (!w) return;
+          w.outputReceived = (w.outputReceived ?? w.output?.length ?? 0) + data.length;
+          w.output = keepOutputTail(`${w.output ?? ""}${data}`);
         });
       },
 

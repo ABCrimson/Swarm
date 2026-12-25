@@ -14,7 +14,8 @@
 // only that tells an event that was missed from one that was never persisted.
 
 import * as z from "zod";
-import { type DomainEvent, DomainEventSchema, getLastSeq, onEvent } from "#lib/event-bus";
+import { type DomainEvent, DomainEventSchema, onEvent } from "#lib/event-bus";
+import { getLastSeq } from "#lib/event-cursor";
 import { errorMessage } from "#lib/is-error";
 import { fields } from "#lib/recorder/payload";
 import { LogFold, type Recording } from "#lib/recorder/recording";

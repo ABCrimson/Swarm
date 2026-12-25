@@ -57,6 +57,7 @@ use crate::worker::handle::WorkerState;
 ///     name: "agent-1".to_string(),
 ///     pid: Some(42),
 ///     isolation: None,
+///     windows_build: None,
 /// });
 /// let json = serde_json::to_string(&event).unwrap();
 /// assert!(json.contains("\"type\":\"worker_spawned\""));
@@ -131,6 +132,8 @@ pub enum SwarmEvent {
     /// [`crate::agent::adapter::AgentSession::shutdown`] for the
     /// synthesized-on-kill guarantee.
     AgentTurnSettled(AgentTurnSettledPayload),
+    /// The provider moved a session, or one turn of it, to another model.
+    AgentModelChanged(AgentModelChangedPayload),
     /// A provider-adapter session's underlying process exited.
     AgentSessionExited(AgentSessionExitedPayload),
 }
@@ -196,6 +199,7 @@ swarm_event_tags! {
     AgentToolResult => "agent_tool_result",
     AgentPermissionRequest => "agent_permission_request",
     AgentTurnSettled => "agent_turn_settled",
+    AgentModelChanged => "agent_model_changed",
     AgentSessionExited => "agent_session_exited",
 }
 
@@ -220,6 +224,11 @@ pub struct WorkerSpawnedPayload {
     /// older persisted rows without it still deserialize.
     #[serde(default)]
     pub isolation: Option<String>,
+    /// Build number of the Windows whose ConPTY runs the worker (see
+    /// [`crate::worker::pty::windows_build`]); `None` on every other
+    /// system, and on a row persisted before the field existed.
+    #[serde(default)]
+    pub windows_build: Option<u32>,
 }
 
 /// Payload for the `worker_killed` event.
@@ -808,6 +817,39 @@ pub struct AgentTurnSettledPayload {
     pub num_turns: Option<u32>,
 }
 
+/// How long a provider's model change lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelChangeScope {
+    /// Every later turn runs on the new model too.
+    Session,
+    /// Only the named turn does; the session's own model is unchanged.
+    Turn,
+}
+
+/// Payload for the `agent_model_changed` event.
+///
+/// Persisted. Emitted when the provider itself answers with another model
+/// than the one [`AgentSessionStartedPayload::model`] names, so a replay
+/// shows the model that really answers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentModelChangedPayload {
+    /// UUID of the worker whose session changed model.
+    pub worker_id: Uuid,
+    /// The turn it happened in; `None` when no SWARM turn was running.
+    /// Always set for [`ModelChangeScope::Turn`].
+    pub turn_id: Option<TurnId>,
+    /// The model the provider moved away from.
+    pub from: String,
+    /// The model that answers now.
+    pub to: String,
+    /// How long the change lasts.
+    pub scope: ModelChangeScope,
+    /// The provider's own reason, verbatim: free-form, not a closed set.
+    pub reason: String,
+}
+
 /// Payload for the `agent_session_exited` event.
 ///
 /// Persisted. Emitted once a session's underlying provider process has
@@ -1116,6 +1158,7 @@ mod tests {
             name: "test-worker".to_string(),
             pid: Some(42),
             isolation: Some("worktree".to_string()),
+            windows_build: Some(26_300),
         });
         let json = serde_json::to_string(&event).expect("serialize");
         let deserialized: SwarmEvent = serde_json::from_str(&json).expect("deserialize");
@@ -1123,6 +1166,7 @@ mod tests {
             assert_eq!(p.name, "test-worker");
             assert_eq!(p.pid, Some(42));
             assert_eq!(p.isolation.as_deref(), Some("worktree"));
+            assert_eq!(p.windows_build, Some(26_300));
         } else {
             panic!("expected WorkerSpawned variant");
         }
@@ -1252,6 +1296,7 @@ mod tests {
             name: "test".to_string(),
             pid: None,
             isolation: Some("none".to_string()),
+            windows_build: None,
         });
         let json = serde_json::to_string(&event).expect("serialize");
         assert!(json.contains("\"type\":\"worker_spawned\""));
@@ -1259,14 +1304,15 @@ mod tests {
     }
 
     #[test]
-    fn test_worker_spawned_isolation_field_absent_deserializes_as_none() {
-        // Backward compatibility: a persisted row from before this
-        // field existed has no `isolation` key at all — it must still
-        // deserialize rather than fail replay.
+    fn test_worker_spawned_later_fields_absent_deserialize_as_none() {
+        // Backward compatibility: a persisted row from before
+        // `isolation` or `windowsBuild` existed has no such key at all —
+        // it must still deserialize rather than fail replay.
         let json =
             r#"{"workerId":"00000000-0000-0000-0000-000000000000","name":"legacy","pid":null}"#;
         let payload: WorkerSpawnedPayload = serde_json::from_str(json).expect("deserialize");
         assert_eq!(payload.isolation, None);
+        assert_eq!(payload.windows_build, None);
     }
 
     #[test]
@@ -1505,9 +1551,11 @@ mod tests {
             name: "test".to_string(),
             pid: Some(100),
             isolation: None,
+            windows_build: Some(26_300),
         });
         let json = serde_json::to_string(&event).expect("serialize");
         assert!(json.contains("\"workerId\""));
+        assert!(json.contains("\"windowsBuild\":26300"));
     }
 
     // ── Provenance ───────────────────────────────────────────────────
@@ -1888,6 +1936,7 @@ mod tests {
                 name: "w".to_string(),
                 pid: Some(1),
                 isolation: None,
+                windows_build: None,
             }),
             SwarmEvent::WorkerKilled(WorkerKilledPayload { worker_id: id }),
             SwarmEvent::WorkerOutput(WorkerOutputPayload {
@@ -2049,6 +2098,14 @@ mod tests {
                 usage: None,
                 duration_ms: 1,
                 num_turns: None,
+            }),
+            SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
+                worker_id: id,
+                turn_id: None,
+                from: "a".to_string(),
+                to: "b".to_string(),
+                scope: ModelChangeScope::Session,
+                reason: "refusal".to_string(),
             }),
             SwarmEvent::AgentSessionExited(AgentSessionExitedPayload {
                 worker_id: id,

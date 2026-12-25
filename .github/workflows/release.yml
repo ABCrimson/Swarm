@@ -111,17 +111,19 @@ jobs:
           cp --version | head -1
           cp --version | grep -q 'GNU coreutils'
 
+      # Node goes first: pnpm/action-setup bootstraps pnpm with `npm ci`, and
+      # the Linux container has no npm but the one in this Node.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
       # No caches anywhere in this job: it holds the signing key, so it
       # must not restore anything another workflow could have written. That
       # rules out pnpm/setup (the one-step setup ci.yml and deps.yml use):
       # v3 restores its cached lockfile-verification verdict on every run,
       # whatever its `cache` input says. pnpm/action-setup restores nothing.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: package.json
-          package-manager-cache: false
 
       # rust-toolchain.toml pins the nightly; CI already denied warnings,
       # so a platform-only warning here must not block shipping.

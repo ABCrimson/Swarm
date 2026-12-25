@@ -5,9 +5,10 @@ import type { listen as tauriListen } from "#lib/tauri";
 import { DaemonAuthError, REFUSED_CHANNEL } from "#lib/transport";
 import { App } from "./App.tsx";
 
-const { connectEventBus, listen } = vi.hoisted(() => ({
+const { connectEventBus, listen, pullStartupNotices } = vi.hoisted(() => ({
   connectEventBus: vi.fn<() => Promise<() => void>>(),
   listen: vi.fn<typeof tauriListen>(),
+  pullStartupNotices: vi.fn(async () => {}),
 }));
 vi.mock(import("#lib/event-bus"), () => ({ connectEventBus }) as never);
 // A Mock is not assignable to the generic `listen`, so the factory is cast as the event-bus one is.
@@ -18,8 +19,8 @@ vi.mock(
 );
 
 // The shell, the pages and the app-wide subscriptions are out of scope: this
-// suite covers only what App does when the event bus fails to connect or the
-// daemon later refuses the token on a reconnect.
+// suite covers only what App does when the event bus connects or fails to, or
+// the daemon later refuses the token on a reconnect.
 vi.mock(import("#components/command/CommandPalette"), () => ({ CommandPalette: () => <></> }));
 vi.mock(import("#components/layout/AppShell"), () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -35,9 +36,28 @@ vi.mock(import("#hooks/useMetrics"), () => ({ useMetrics: () => {} }) as never);
 vi.mock(import("#hooks/useProvenanceEvents"), () => ({ useProvenanceEvents: () => {} }));
 vi.mock(import("#hooks/useSessionEvents"), () => ({ useSessionEvents: () => {} }));
 vi.mock(import("#hooks/useSettingsBridge"), () => ({ useSettingsBridge: () => {} }) as never);
-vi.mock(import("#hooks/useSystemLogEvents"), () => ({ useSystemLogEvents: () => {} }));
+vi.mock(import("#hooks/useSystemLogEvents"), () => ({
+  pullStartupNotices,
+  useSystemLogEvents: () => {},
+}));
 vi.mock(import("#hooks/useWorkerEvents"), () => ({ useWorkerEvents: () => {} }));
 vi.mock(import("#lib/idle"), () => ({ onIdle: () => () => {} }));
+
+describe("App (startup notices)", () => {
+  // A notice raised between an earlier pull and the backend subscription
+  // would reach neither.
+  it("pulls the startup notices once, only after the event bus is connected", async () => {
+    listen.mockResolvedValue(() => {});
+    const connected = Promise.withResolvers<() => void>();
+    connectEventBus.mockReturnValueOnce(connected.promise);
+    render(<App />);
+    await vi.waitFor(() => expect(connectEventBus).toHaveBeenCalledOnce());
+    expect(pullStartupNotices).not.toHaveBeenCalled();
+
+    connected.resolve(() => {});
+    await vi.waitFor(() => expect(pullStartupNotices).toHaveBeenCalledOnce());
+  });
+});
 
 describe("App (event bus connection failure)", () => {
   beforeEach(() => {

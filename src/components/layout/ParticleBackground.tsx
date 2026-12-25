@@ -104,6 +104,7 @@ interface PostProcessTargets {
  *   throwing frame can never stop it.
  * - Per frame the loop writes only the simulation clock (`time`) and runs
  *   fixed-size steps; everything else in the uniform belongs to the sync.
+ *   A frame with no step due (displays above 60 Hz) draws nothing.
  * - The adaptive count and the status bar's "GPU" readout use the real
  *   GPU latency: submit → `queue.onSubmittedWorkDone()`.
  */
@@ -183,25 +184,31 @@ function ParticleCanvas(): React.ReactElement {
     };
   }, [targets]);
 
+  // The readouts describe the running canvas, so they reset when it unmounts.
+  // Separate from the render loop's cleanup, which also runs on every resize.
+  useEffect(
+    () => () => {
+      setGpuFrameTime(0);
+      setParticleCount(PARTICLE_CAPACITY);
+    },
+    [setGpuFrameTime, setParticleCount],
+  );
+
   // ── Render loop ──
   useEffect(() => {
     if (!device || !context || !system) return;
-    // One effect-local object, not `let`s: the React Compiler skips a
-    // component whose effect reassigns a captured variable from a callback
-    // that runs after render (here every animation frame).
-    const loop = {
-      raf: 0,
-      lastFrame: null as number | null,
-      backlogMs: 0,
-      measuring: false,
-      samples: [] as number[],
-    };
+    let raf = 0;
+    let stopped = false;
+    let lastFrame: number | null = null;
+    let backlogMs = 0;
+    let measuring = false;
+    let samples: number[] = [];
 
     const recordLatency = (ms: number): void => {
-      loop.samples.push(ms);
-      if (loop.samples.length < SAMPLE_WINDOW) return;
-      const avg = loop.samples.reduce((sum, ms) => sum + ms, 0) / loop.samples.length;
-      loop.samples = [];
+      samples.push(ms);
+      if (samples.length < SAMPLE_WINDOW) return;
+      const avg = samples.reduce((sum, ms) => sum + ms, 0) / samples.length;
+      samples = [];
       setGpuFrameTime(avg);
 
       const current = drawCountRef.current;
@@ -219,17 +226,21 @@ function ParticleCanvas(): React.ReactElement {
 
     const frame = (now: number): void => {
       // Scheduled first: nothing below can stop the loop.
-      loop.raf = requestAnimationFrame(frame);
+      raf = requestAnimationFrame(frame);
 
-      loop.backlogMs += loop.lastFrame === null ? STEP_MS : now - loop.lastFrame;
-      loop.lastFrame = now;
-      let steps = Math.floor(loop.backlogMs / STEP_MS);
+      backlogMs += lastFrame === null ? STEP_MS : now - lastFrame;
+      lastFrame = now;
+      let steps = Math.floor(backlogMs / STEP_MS);
       if (steps > MAX_STEPS_PER_FRAME) {
         steps = MAX_STEPS_PER_FRAME;
-        loop.backlogMs = 0;
+        backlogMs = 0;
       } else {
-        loop.backlogMs -= steps * STEP_MS;
+        backlogMs -= steps * STEP_MS;
       }
+      // Nothing moved since the last frame, and a WebGPU canvas keeps its
+      // presented image when getCurrentTexture is not called; a resize clears
+      // it until the next step, at most STEP_MS later.
+      if (steps === 0) return;
 
       try {
         const submitted = performance.now();
@@ -254,15 +265,16 @@ function ParticleCanvas(): React.ReactElement {
         }
         device.queue.submit([encoder.finish()]);
 
-        if (!loop.measuring) {
-          loop.measuring = true;
+        if (!measuring) {
+          measuring = true;
           device.queue.onSubmittedWorkDone().then(
             () => {
-              loop.measuring = false;
-              recordLatency(performance.now() - submitted);
+              measuring = false;
+              // A measurement can outlive the loop that started it.
+              if (!stopped) recordLatency(performance.now() - submitted);
             },
             () => {
-              loop.measuring = false;
+              measuring = false;
             },
           );
         }
@@ -272,8 +284,11 @@ function ParticleCanvas(): React.ReactElement {
       }
     };
 
-    loop.raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(loop.raf);
+    raf = requestAnimationFrame(frame);
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(raf);
+    };
   }, [device, context, system, targets, setGpuFrameTime, setParticleCount]);
 
   return (

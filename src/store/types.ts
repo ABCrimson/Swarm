@@ -9,26 +9,33 @@ export const WorkerStateSchema = z.enum(["idle", "running", "paused", "error"]);
 /** Lifecycle state of a SWARM worker process. */
 export type WorkerState = z.infer<typeof WorkerStateSchema>;
 
-/** Zod schema for a SWARM worker entity. */
-const WorkerSchema = z.object({
-  id: z.uuid(),
-  state: WorkerStateSchema,
-  name: z.string().optional(),
-  pid: z.int().optional(),
-  startedAt: z.iso.datetime(),
-  output: z.string().optional(),
+/** A SWARM worker process with its current state and metadata. */
+export interface Worker {
+  id: string;
+  state: WorkerState;
+  name?: string | undefined;
+  pid?: number | undefined;
+  startedAt: string;
+  output?: string | undefined;
+  /**
+   * How many code units of output have ever arrived, those the buffer dropped
+   * included: the stream position of `output`'s end. Absent before the first.
+   */
+  outputReceived?: number | undefined;
   /**
    * Absolute path of this worker's git worktree, mirrored from the
    * `worktree_created` event (`#hooks/useWorkerEvents`). Absent for a
    * worker spawned without isolation.
    */
-  worktreePath: z.string().optional(),
+  worktreePath?: string | undefined;
   /** Branch checked out in `worktreePath` (`swarm/<slug>-<id8>`). */
-  branch: z.string().optional(),
-});
-
-/** A SWARM worker process with its current state and metadata. */
-export type Worker = z.infer<typeof WorkerSchema>;
+  branch?: string | undefined;
+  /**
+   * Build number of the Windows whose ConPTY runs the worker, which can be
+   * another machine than this client's. Absent on every other system.
+   */
+  windowsBuild?: number | undefined;
+}
 
 // ── Session schemas ─────────────────────────────────
 
@@ -138,99 +145,80 @@ export const SessionTemplateSchema = z.object({
 /** Reusable session template defining a preset worker configuration. */
 export type SessionTemplate = z.infer<typeof SessionTemplateSchema>;
 
-// ── System metrics schemas ──────────────────────────
-
-/** Zod schema for a single system metric data point. */
-const MetricPointSchema = z.object({
-  time: z.number(),
-  cpu: z.number(),
-  memory: z.number(),
-  workerCount: z.int(),
-});
+// ── System metrics ──────────────────────────────────
 
 /** A single time-series data point for system metrics. */
-export type MetricPoint = z.infer<typeof MetricPointSchema>;
-
-/** Zod schema for aggregate system metrics with history. */
-const SystemMetricsSchema = z.object({
-  cpuPercent: z.number(),
-  memoryMb: z.number(),
-  memoryTotalMb: z.number(),
-  workerCount: z.int(),
-  tokensPerSec: z.number(),
-  history: z.array(MetricPointSchema),
-});
+export interface MetricPoint {
+  time: number;
+  cpu: number;
+  memory: number;
+  workerCount: number;
+}
 
 /** Aggregate system metrics including CPU, memory, and AI throughput. */
-export type SystemMetrics = z.infer<typeof SystemMetricsSchema>;
+export interface SystemMetrics {
+  cpuPercent: number;
+  memoryMb: number;
+  memoryTotalMb: number;
+  workerCount: number;
+  tokensPerSec: number;
+  history: MetricPoint[];
+}
 
-// ── AI schemas ──────────────────────────────────────
-
-/** Zod schema for an AI conversation message with optional tool calls. */
-const AiMessageSchema = z.object({
-  id: z.uuid(),
-  role: z.enum(["user", "assistant"]),
-  content: z.string(),
-  timestamp: z.iso.datetime(),
-  toolCalls: z
-    .array(
-      z.object({
-        id: z.string().optional(),
-        name: z.string(),
-        input: z.record(z.string(), z.unknown()),
-        result: z.string().optional(),
-      }),
-    )
-    .optional(),
-});
+// ── AI ──────────────────────────────────────────────
 
 /** A single AI conversation message (user or assistant) with optional tool calls. */
-export type AiMessage = z.infer<typeof AiMessageSchema>;
-
-/** Zod schema for a priority-queued AI request item. */
-const AiQueueItemSchema = z.object({
-  id: z.uuid(),
-  priority: z.enum(["critical", "high", "normal", "low"]),
-  workerId: z.uuid(),
-  messages: z.array(AiMessageSchema),
-  status: z.enum(["pending", "streaming", "complete", "error"]),
-});
+export interface AiMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  timestamp: string;
+  toolCalls?:
+    | {
+        id?: string | undefined;
+        name: string;
+        input: Record<string, unknown>;
+        result?: string | undefined;
+      }[]
+    | undefined;
+}
 
 /** A queued AI request with priority, status, and associated worker. */
-export type AiQueueItem = z.infer<typeof AiQueueItemSchema>;
-
-/** Zod schema for a single token usage record. */
-const TokenUsageRecordSchema = z.object({
-  inputTokens: z.number(),
-  outputTokens: z.number(),
-  model: z.string(),
-  provider: z.string(),
-  costUsd: z.number(),
-  timestamp: z.number(),
-});
+export interface AiQueueItem {
+  id: string;
+  priority: "critical" | "high" | "normal" | "low";
+  workerId: string;
+  messages: AiMessage[];
+  status: "pending" | "streaming" | "complete" | "error";
+}
 
 /** A single token usage record with cost tracking. */
-export type TokenUsageRecord = z.infer<typeof TokenUsageRecordSchema>;
-
-/** Zod schema for cumulative token usage statistics. */
-const CumulativeUsageSchema = z.object({
-  totalInputTokens: z.number(),
-  totalOutputTokens: z.number(),
-  totalCostUsd: z.number(),
-  history: z.array(TokenUsageRecordSchema),
-});
+export interface TokenUsageRecord {
+  inputTokens: number;
+  outputTokens: number;
+  model: string;
+  provider: string;
+  costUsd: number;
+  timestamp: number;
+}
 
 /** Cumulative token usage and cost tracking across sessions. */
-export type CumulativeUsage = z.infer<typeof CumulativeUsageSchema>;
+export interface CumulativeUsage {
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCostUsd: number;
+  history: TokenUsageRecord[];
+}
 
 // ── Ship schemas ─────────────────────────────────────
 //
 // Mirror Rust's `swarm_core::git::ship` types
 // (`crates/swarm-core/src/git/ship/`) and, for `ship_context`, the
 // `swarm_core::git::causal` types (`crates/swarm-core/src/git/causal.rs`)
-// exactly: `ShipError`
-// is a documented divergence from the rest of the IPC surface's
-// `Result<T, String>` convention — it serializes as a structured
+// field for field, except that `PushOutcomeSchema` leaves out the `remote`
+// and `remoteRef` the backend also sends. `ShipError` is a documented
+// divergence from the rest of the IPC surface's `Result<T, String>`
+// convention — it serializes as a structured
 // `{ kind, message, remedy, output }` object so the UI can branch on `kind`.
 
 /** Zod schema mirroring Rust's `ShipErrorKind` (camelCased variant names). */
@@ -261,8 +249,10 @@ export type ShipRemedy = z.infer<typeof ShipRemedySchema>;
 
 /**
  * Zod schema for a typed ship failure. Every ship command
- * (`git_stage_commit`, `git_push`, `ship_compare_url`) rejects with
- * this shape rather than a bare string on error — see
+ * (`git_ship_preflight`, `git_stage_commit`, `git_push`,
+ * `ship_compare_url`, `ship_context`) can reject with this shape;
+ * arguments that do not deserialize, a panicked task, and an event log
+ * `ship_context` cannot read reject with a plain string instead. See
  * `#lib/tauri`'s `ShipCommandError`, which wraps a parsed instance of
  * this in a real `Error` subclass so callers can `catch` normally
  * while still reading `.shipError.kind`. `message` is one Title Case
@@ -329,11 +319,8 @@ export const ShipPreflightSchema = z.object({
 /** Ship preflight state for a worker's worktree. */
 export type ShipPreflight = z.infer<typeof ShipPreflightSchema>;
 
-/** Zod schema for the staging strategy sent to `git_stage_commit`. */
-const StagingModeSchema = z.enum(["all", "staged"]);
-
 /** Staging strategy: stage every changed file, or commit exactly what's already staged. */
-export type StagingMode = z.infer<typeof StagingModeSchema>;
+export type StagingMode = "all" | "staged";
 
 /** Zod schema for the `git_stage_commit` response. */
 export const CommitOutcomeSchema = z.object({

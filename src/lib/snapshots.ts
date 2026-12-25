@@ -1,6 +1,6 @@
 import { snapshotsStore } from "#lib/lazy-store";
 import { useSessionStore } from "#store/sessions";
-import type { Session, Snapshot } from "#store/types";
+import { type Session, type Snapshot, SnapshotSchema } from "#store/types";
 import { useWorkerStore } from "#store/workers";
 
 /** Snapshot store key prefix; one key per session. */
@@ -33,8 +33,10 @@ function serialized<T>(op: () => Promise<T>): Promise<T> {
  * write (a size bound, see `StoreFile::limits` in
  * `crates/swarm-core/src/stores.rs`), this rejects with the
  * shell's error and nothing changes: the session keeps every snapshot it
- * had. The session's `snapshotIds` are rewritten to exactly the retained
- * snapshots, on the session as it is in the store once the write lands.
+ * had. An invalid stored entry (a hand-edited file) stays in the list
+ * until it is the oldest. The session's `snapshotIds` are rewritten to
+ * exactly the retained valid snapshots, on the session as it is in the
+ * store once the write lands.
  */
 export function createSnapshot(session: Session): Promise<Snapshot> {
   const workers = useWorkerStore.getState().workers;
@@ -55,14 +57,17 @@ export function createSnapshot(session: Session): Promise<Snapshot> {
 
   return serialized(async () => {
     const key = snapshotKey(session.id);
-    const retained = [...((await snapshotsStore.get<Snapshot[]>(key)) ?? []), snapshot].slice(
+    const retained = [...((await snapshotsStore.get<unknown[]>(key)) ?? []), snapshot].slice(
       -MAX_SNAPSHOTS_PER_SESSION,
     );
     await snapshotsStore.set(key, retained);
 
     if (useSessionStore.getState().sessions.has(session.id)) {
       useSessionStore.getState().updateSession(session.id, {
-        snapshotIds: retained.map((s) => s.id),
+        snapshotIds: retained.flatMap((s) => {
+          const parsed = SnapshotSchema.safeParse(s);
+          return parsed.success ? [parsed.data.id] : [];
+        }),
         updatedAt: new Date().toISOString(),
       });
     }

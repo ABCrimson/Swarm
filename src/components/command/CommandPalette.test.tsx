@@ -4,7 +4,7 @@
 // the graph/list shortcut is left to the Workers page, and selections
 // feed modern-cmdk's frecency engine through the persisted frecency atom.
 
-import "#test/dom-polyfills";
+import "#test/top-layer-shim";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getDefaultStore } from "jotai";
@@ -12,10 +12,17 @@ import { Profiler, useLayoutEffect } from "react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "#components/command/CommandPalette";
+import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
 import { killWorker } from "#lib/tauri";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
 import { frecencyAtom } from "#store/frecency";
-import { commandPaletteOpenAtom, currentPageAtom, graphViewAtom } from "#store/ui";
+import {
+  commandPaletteOpenAtom,
+  currentPageAtom,
+  detailPanelOpenAtom,
+  graphViewAtom,
+  selectedWorkerIdAtom,
+} from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
 vi.mock(import("#lib/worker-spawn"), () => ({ spawnWorkerFromSpec: vi.fn() }));
@@ -34,6 +41,8 @@ beforeEach(() => {
   store.set(commandPaletteOpenAtom, false);
   store.set(currentPageAtom, "dashboard");
   store.set(graphViewAtom, "graph");
+  store.set(selectedWorkerIdAtom, null);
+  store.set(detailPanelOpenAtom, false);
   store.set(frecencyAtom, new Map());
   useWorkerStore.setState(useWorkerStore.getInitialState(), true);
   vi.mocked(spawnWorkerFromSpec).mockReset().mockResolvedValue("new-id");
@@ -63,18 +72,22 @@ function CtrlKBeforePaint(): null {
   return null;
 }
 
-/** Selects "Kill <name>" and runs the confirmation toast's Kill action. */
+/** Selects "Kill <name>" and confirms it in the dialog the palette opens. */
 async function killFromPalette(name: string): Promise<void> {
   const user = userEvent.setup();
-  render(<CommandPalette />);
+  render(
+    <>
+      <CommandPalette />
+      <KillWorkerDialog />
+    </>,
+  );
   act(() => store.set(commandPaletteOpenAtom, true));
   await user.click(await screen.findByRole("option", { name: `Kill ${name}` }));
 
-  await vi.waitFor(() => expect(toast.warning).toHaveBeenCalledOnce());
+  expect(await screen.findByRole("alertdialog", { name: `Kill ${name}?` })).toBeVisible();
+  expect(store.get(commandPaletteOpenAtom)).toBe(false);
   expect(killWorker).not.toHaveBeenCalled();
-  const options = vi.mocked(toast.warning).mock.lastCall?.[1];
-  const action = options?.action as { onClick: () => void } | undefined;
-  action?.onClick();
+  await user.click(screen.getByRole("button", { name: "Kill Worker" }));
 }
 
 describe("CommandPalette — snapshots", () => {
@@ -117,6 +130,21 @@ describe("CommandPalette", () => {
     expect(store.get(commandPaletteOpenAtom)).toBe(false);
   });
 
+  it("does not open under a native modal dialog, but still closes", () => {
+    render(
+      <>
+        <CommandPalette />
+        <dialog open />
+      </>,
+    );
+    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+    expect(store.get(commandPaletteOpenAtom)).toBe(false);
+
+    act(() => store.set(commandPaletteOpenAtom, true));
+    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+    expect(store.get(commandPaletteOpenAtom)).toBe(false);
+  });
+
   it("leaves the graph/list shortcut to the Workers page (one press, one toggle)", () => {
     render(<CommandPalette />);
     fireEvent.keyDown(document, { key: "G", ctrlKey: true, shiftKey: true });
@@ -152,12 +180,25 @@ describe("CommandPalette", () => {
     );
   });
 
+  it("Open <worker> shows the worker's detail panel on the Workers page", async () => {
+    addWorker("w-1", "Builder");
+    const user = userEvent.setup();
+    render(<CommandPalette />);
+    act(() => store.set(commandPaletteOpenAtom, true));
+
+    await user.click(await screen.findByRole("option", { name: "Open Builder" }));
+
+    await vi.waitFor(() => expect(store.get(currentPageAtom)).toBe("workers"));
+    expect(store.get(selectedWorkerIdAtom)).toBe("w-1");
+    expect(store.get(detailPanelOpenAtom)).toBe(true);
+    expect(store.get(commandPaletteOpenAtom)).toBe(false);
+  });
+
   it("Kill <worker> asks first, then kills the backend process before dropping the worker", async () => {
     addWorker("w-1", "Builder");
 
     await killFromPalette("Builder");
 
-    expect(vi.mocked(toast.warning).mock.lastCall?.[0]).toBe("Kill Builder?");
     await vi.waitFor(() => expect(killWorker).toHaveBeenCalledExactlyOnceWith("w-1"));
     await vi.waitFor(() => expect(useWorkerStore.getState().workers.has("w-1")).toBe(false));
   });
@@ -226,7 +267,6 @@ describe("CommandPalette — Trojan Source", () => {
     addWorker("w-rlo", "a\u202Eb");
     await killFromPalette(String.raw`a\u202Eb`);
 
-    expect(vi.mocked(toast.warning).mock.lastCall?.[0]).toBe(String.raw`Kill a\u202Eb?`);
     // The kill itself addresses the raw id, never the display form.
     expect(killWorker).toHaveBeenCalledExactlyOnceWith("w-rlo");
   });

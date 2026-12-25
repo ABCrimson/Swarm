@@ -1,12 +1,16 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getDefaultStore } from "jotai";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { TopBar } from "#components/layout/TopBar";
 import { DEFAULT_KEYBINDINGS } from "#lib/keybindings";
+import { publishToolApprovals } from "#lib/tool-approvals";
 import { Workers } from "#pages/Workers";
+import { useAgentSessionStore } from "#store/agent-sessions";
 import type { Worker } from "#store/types";
 import {
   detailPanelOpenAtom,
+  detailTabAtom,
   graphViewAtom,
   keybindingsAtom,
   selectedWorkerIdAtom,
@@ -56,6 +60,7 @@ beforeEach(() => {
   useWorkerStore.setState({ workers: new Map() });
   store.set(graphViewAtom, "graph");
   store.set(detailPanelOpenAtom, false);
+  store.set(detailTabAtom, "detail");
   store.set(selectedWorkerIdAtom, null);
   store.set(keybindingsAtom, DEFAULT_KEYBINDINGS);
 });
@@ -184,6 +189,85 @@ describe("Workers — list and detail panel", () => {
     await user.click(screen.getByRole("tab", { name: "Ship" }));
 
     expect(screen.getByRole("tabpanel", { name: "Ship" })).toHaveTextContent("Ship View");
+  });
+});
+
+describe("Workers — model badge", () => {
+  it("names the model that answers on the list row", () => {
+    const { setSession, changeModel, removeSession } = useAgentSessionStore.getState();
+    setSession(ID, {
+      workerId: ID,
+      provider: "codex",
+      sessionKey: "thread",
+      model: "model-a",
+      cwd: "/repo",
+      capabilities: {
+        partialDeltas: true,
+        resume: true,
+        nativeCost: false,
+        permissionModes: [],
+        cancelGranularity: "graceful",
+        interruptMidturn: false,
+        worktreeAware: true,
+        interactivePermissions: true,
+      },
+    });
+    onTestFinished(() => act(() => removeSession(ID)));
+    addWorker();
+    store.set(graphViewAtom, "list");
+    render(<Workers />);
+    expect(screen.getByTitle("Codex, model-a")).toBeInTheDocument();
+
+    act(() =>
+      changeModel({
+        workerId: ID,
+        turnId: "t1",
+        from: "model-a",
+        to: "model-b",
+        scope: "turn",
+        reason: "highRiskCyberActivity",
+      }),
+    );
+    expect(screen.getByTitle("Codex, model-b")).toBeInTheDocument();
+  });
+});
+
+describe("Workers — waiting approvals", () => {
+  const call = { id: "r1", tool: "run_command", input: {}, sessionAllowed: true, workerId: ID };
+  afterEach(() => act(() => publishToolApprovals([])));
+
+  it("marks the waiting worker's row instead of its state, until the answer", () => {
+    addWorker();
+    store.set(graphViewAtom, "list");
+    render(<Workers />);
+    const row = screen.getByRole("button", { name: /Builder/ });
+    expect(row).toHaveTextContent("Running");
+
+    act(() => publishToolApprovals([call]));
+    expect(row).toHaveTextContent("Needs Approval");
+    expect(row).not.toHaveTextContent("Running");
+
+    act(() => publishToolApprovals([]));
+    expect(row).toHaveTextContent("Running");
+  });
+
+  it("opens the waiting worker on AI Chat from the top bar", async () => {
+    const user = userEvent.setup();
+    addWorker();
+    publishToolApprovals([call]);
+    render(
+      <>
+        <TopBar />
+        <Workers />
+      </>,
+    );
+    expect(screen.queryByRole("tab", { name: "AI Chat" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "1 Worker Needs Approval" }));
+
+    expect(store.get(selectedWorkerIdAtom)).toBe(ID);
+    expect(screen.getByRole("tab", { name: "AI Chat" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("Chat Draft")).toBeVisible();
   });
 });
 

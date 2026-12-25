@@ -87,6 +87,17 @@ describe("ToolCallDisplay", () => {
     expect(details).not.toHaveAttribute("open");
   });
 
+  it.each([
+    ["a trailing zero", "1.10", "1.10"],
+    ["an id past 2^53", '{"id":12345678901234567890}', '{\n  "id": 12345678901234567890\n}'],
+  ])("shows a JSON result's number as the tool printed it: %s", (_case, result, shown) => {
+    const { container } = render(
+      <ToolCallDisplay name="run_command" input={{}} result={result} status="complete" />,
+    );
+
+    expect([...container.querySelectorAll("pre")].at(-1)?.textContent).toBe(shown);
+  });
+
   // Trojan Source: the card is the only record of a call that ran without an
   // approval, so no invisible character in it may reach the screen raw, as none
   // does in the escaped approval row.
@@ -199,6 +210,27 @@ describe("ToolCallDisplay", () => {
       expect(result?.textContent).toBe(String.raw`{
   "text": "a\u2067b"
 }`);
+    });
+
+    it("expands and collapses a long result from the keyboard, focus staying on the button", async () => {
+      const user = userEvent.setup();
+      const long = "a".repeat(600);
+      const { container } = render(
+        <ToolCallDisplay name="read_file" input={{}} result={long} status="complete" />,
+      );
+      await user.click(screen.getByLabelText("Tool Call: read_file, Complete"));
+      const button = screen.getByRole("button", { name: "Show Full Result" });
+
+      button.focus();
+      await user.keyboard("{Enter}");
+      expect(blocks(container)[1]?.textContent).toBe(long);
+      expect(button).toHaveFocus();
+      expect(button).toHaveTextContent("Show Less");
+
+      await user.keyboard("{Enter}");
+      expect(blocks(container)[1]?.textContent).toBe(`${"a".repeat(200)}…`);
+      expect(button).toHaveFocus();
+      expect(button).toHaveTextContent("Show Full Result");
     });
 
     it("escapes a collapsed result's preview and keeps an emoji that fits whole", () => {

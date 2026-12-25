@@ -49,7 +49,7 @@ resume.
 ## Consequences
 
 - Adding a provider is one adapter module and one arm in the `with_adapter!` mapping in
-  `commands/agent.rs`; every other agent command reaches the session through the registry by worker id.
+  `commands/agent.rs`; the commands that act on a live session reach it through the registry by worker id.
 - Three conditions, found by a measurement spike on the Claude CLI in the first adapter, are
   invariants for every provider: (A) run provider CLIs in a controlled config environment, because an
   operator's own plugin and hook loadout added several seconds to the first token; (B) synthesise the

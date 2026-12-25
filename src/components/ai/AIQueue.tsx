@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { PillTone } from "#components/ui/Pill";
 import { Pill } from "#components/ui/Pill";
 import { Spinner } from "#components/ui/Spinner";
@@ -125,6 +125,8 @@ export function AIQueue({ workerId }: AIQueueProps): React.ReactElement {
   const concurrentLimit = useAiStore((s) => s.concurrentLimit);
   const cancelItem = useAiStore((s) => s.cancelItem);
 
+  const section = useRef<HTMLElement>(null);
+
   const queue = allItems.filter((q) => q.workerId === workerId);
 
   // Rows outlive their queue item: the store drops an item at once, so the
@@ -144,7 +146,7 @@ export function AIQueue({ workerId }: AIQueueProps): React.ReactElement {
   }
 
   return (
-    <section className={QUEUE_CONTAINER} aria-label="AI Queue">
+    <section ref={section} tabIndex={-1} className={QUEUE_CONTAINER} aria-label="AI Queue">
       <div className={HEADER}>
         <h3 className={HEADER_TITLE}>AI Queue</h3>
         <span className={STREAM_COUNT}>
@@ -199,7 +201,12 @@ export function AIQueue({ workerId }: AIQueueProps): React.ReactElement {
               interactive
               tone="danger"
               size="sm"
-              onClick={() => cancelItem(row.item.id)}
+              onClick={(event) => {
+                // The button unmounts as its row leaves. Focus goes to the queue,
+                // never to the next Cancel: a held Enter would cancel that item too.
+                if (document.activeElement === event.currentTarget) section.current?.focus();
+                cancelItem(row.item.id);
+              }}
               aria-label={`Cancel Queue Item ${row.position}`}
               className="ml-auto shrink-0"
             >

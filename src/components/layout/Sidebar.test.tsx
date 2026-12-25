@@ -1,9 +1,10 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { Sidebar } from "#components/layout/Sidebar";
 import type { PageId } from "#hooks/useNavigate";
+import { publishToolApprovals } from "#lib/tool-approvals";
 import { currentPageAtom, sidebarCollapsedAtom } from "#store/ui";
 
 const PAGES = [
@@ -27,10 +28,33 @@ function renderSidebar(page: PageId = "dashboard") {
     </Provider>,
   );
   const nav = screen.getByRole("navigation", { name: "Page Navigation" });
-  return { store, nav, buttons: () => screen.getAllByRole("button") };
+  return { store, nav, buttons: () => within(nav).getAllByRole("button") };
 }
 
 describe("Sidebar", () => {
+  afterEach(() => act(() => publishToolApprovals([])));
+
+  it("counts the workers that need approval on the Workers button, collapsed or not", () => {
+    const { store } = renderSidebar();
+    const ask = (workerId: string) => ({
+      id: workerId,
+      tool: "run_command",
+      input: {},
+      sessionAllowed: true,
+      workerId,
+    });
+    act(() => publishToolApprovals([ask("a")]));
+    const button = screen.getByRole("button", { name: "Workers, 1 Needs Approval" });
+    expect(button).toHaveTextContent("Workers1");
+
+    act(() => {
+      publishToolApprovals([ask("a"), ask("b")]);
+      store.set(sidebarCollapsedAtom, true);
+    });
+    expect(button).toHaveAccessibleName("Workers, 2 Need Approval");
+    expect(button).toHaveTextContent("2");
+  });
+
   it("lists every page, in order", () => {
     const { buttons } = renderSidebar();
 
@@ -86,6 +110,23 @@ describe("Sidebar", () => {
     expect(all.at(-1)).toHaveFocus();
     await user.keyboard("{Home}");
     expect(all[0]).toHaveFocus();
+  });
+
+  it("collapses and expands from the footer button, outside the nav's Tab stop", async () => {
+    const user = userEvent.setup();
+    const { store, nav } = renderSidebar();
+    const toggle = screen.getByRole("button", { name: "Collapse Sidebar" });
+    expect(nav).not.toContainElement(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(toggle);
+
+    expect(store.get(sidebarCollapsedAtom)).toBe(true);
+    expect(toggle).toHaveAccessibleName("Expand Sidebar");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(toggle);
+    expect(store.get(sidebarCollapsedAtom)).toBe(false);
   });
 
   it("keeps an accessible name on every button when collapsed to icons", () => {

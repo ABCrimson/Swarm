@@ -21,10 +21,10 @@ vi.mock(import("#lib/worker-spawn"), () => ({
 }));
 
 import { killWorker, workerInput } from "#lib/tauri";
+import { getPendingToolApprovals } from "#lib/tool-approvals";
 import {
   denyPendingToolApprovals,
   executeTool,
-  getPendingToolApprovals,
   resetToolApprovals,
   resolveToolApproval,
   toolRegistry,
@@ -131,6 +131,22 @@ describe("tool approval", () => {
     expect(getPendingToolApprovals()[0]?.input).toEqual({ path: "/home/u/b.txt" });
     resolveToolApproval(firstPendingId(), "deny");
     expect((await b).success).toBe(false);
+  });
+
+  it("allow for session on a line-limited read does not approve the whole file", async () => {
+    const limited = { path: "/home/u/a.txt", maxLines: 2 };
+    const first = executeTool("read_file", limited);
+    await vi.waitFor(() => expect(getPendingToolApprovals()).toHaveLength(1));
+    resolveToolApproval(firstPendingId(), "session");
+    expect((await first).success).toBe(true);
+
+    expect((await executeTool("read_file", limited)).success).toBe(true);
+    expect(getPendingToolApprovals()).toHaveLength(0);
+
+    const whole = executeTool("read_file", { path: "/home/u/a.txt" });
+    await vi.waitFor(() => expect(getPendingToolApprovals()).toHaveLength(1));
+    resolveToolApproval(firstPendingId(), "deny");
+    expect((await whole).success).toBe(false);
   });
 
   it("allow for session for worker W does not approve the same call from OTHER", async () => {

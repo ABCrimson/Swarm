@@ -30,7 +30,7 @@ interface TreeNode {
   readonly path: string;
   readonly kind: "dir" | "file" | "link";
   readonly expanded: boolean;
-  /** Loaded children; `undefined` until the directory was listed. */
+  /** Children from the last listing, shown until the next one lands; `undefined` until the directory was listed. */
   readonly children?: readonly TreeNode[];
   /** Why listing this directory failed, if it did. */
   readonly error?: string | undefined;
@@ -81,6 +81,23 @@ function toNodes(dirPath: string, entries: readonly DirEntry[]): TreeNode[] {
     });
 }
 
+/**
+ * A fresh listing with the nodes already known from the last one, so a
+ * folder below keeps its expansion and children. A path that changed kind
+ * takes the fresh node, except that `readDir` reports a symlink as a `link`
+ * every time, also after opening it resolved it to a folder or a file.
+ */
+function keepKnown(
+  known: readonly TreeNode[] | undefined,
+  listed: readonly TreeNode[],
+): readonly TreeNode[] {
+  const byPath = new Map(known?.map((node) => [node.path, node]));
+  return listed.map((node) => {
+    const old = byPath.get(node.path);
+    return old && (old.kind === node.kind || node.kind === "link") ? old : node;
+  });
+}
+
 function flatten(
   nodes: readonly TreeNode[],
   depth = 0,
@@ -117,8 +134,8 @@ type RootListing =
 /**
  * Root listings in flight, keyed by root path. Each mount pins the promise
  * it was handed (see {@link FileTree}); a settled listing leaves the cache,
- * so the next mount (a new root, or the panel mounting again) lists
- * afresh, while reads of one root that overlap — Strict Mode's double
+ * so the next mount (a new root, a refresh, or the panel mounting again)
+ * lists afresh, while reads of one root that overlap — Strict Mode's double
  * mount — share a single `readDir`.
  */
 const rootListings = new Map<string, Promise<RootListing>>();
@@ -157,17 +174,18 @@ interface Viewport {
  * scroll container renders from the first commit — also while the root
  * is loading — so its height is measured before any rows are laid out.
  * The root listing is read with `use()` under a {@link Reveal} boundary
- * inside that container; directory listings below it load lazily on first
- * expand. A failed listing is shown under its folder (or instead of the
- * tree for the root), never swallowed. Key it by `rootPath` so a new root
- * starts fresh.
+ * inside that container; a directory below it is listed each time it is
+ * expanded, and its known rows stay until the new listing lands. A failed
+ * listing is shown under its folder (or instead of the tree for the root),
+ * never swallowed. The root is listed once per mount: give the tree a new
+ * `key` for a new root, or to list the same one again.
  */
 export function FileTree({
   rootPath,
   onSelectFile,
   selectedPath,
 }: FileTreeProps): React.ReactElement {
-  // Pinned for this mount; the parent's `rootPath` key mounts a new root afresh.
+  // Pinned for this mount; the parent's `key` mounts a new root, or a refresh, afresh.
   const [listing] = useState(() => listRoot(rootPath));
   const [firstRow, setFirstRow] = useState(0);
   const { ref: containerRef, height = 0 } = useResizeObserver<HTMLDivElement>();
@@ -240,7 +258,11 @@ function Tree({
   const patch = (path: string, update: (node: TreeNode) => TreeNode): void =>
     setNodes((prev) => updateNode(prev, path, update));
 
-  /** Lists a directory once; the result keeps whatever expanded state the user has set since. */
+  /**
+   * Lists a directory, unless its listing is already in flight. The rows it
+   * had stay until the result lands, which keeps the state of every entry
+   * that is still there and whatever expanded state the user has set since.
+   */
   const loadChildren = (path: string): void => {
     if (inFlightRef.current.has(path)) return;
     inFlightRef.current.add(path);
@@ -250,7 +272,7 @@ function Tree({
           patch(path, (node) => ({
             ...node,
             kind: "dir",
-            children: toNodes(path, entries),
+            children: keepKnown(node.children, toNodes(path, entries)),
             error: undefined,
           })),
         (err: unknown) => patch(path, (node) => ({ ...node, error: errorMessage(err) })),
@@ -260,7 +282,7 @@ function Tree({
 
   const setExpanded = (node: TreeNode, expanded: boolean): void => {
     patch(node.path, (n) => ({ ...n, expanded }));
-    if (expanded && !node.children) loadChildren(node.path);
+    if (expanded) loadChildren(node.path);
   };
 
   /** Opens a file; a symlink is probed by listing it, and opened as a file if that fails. */

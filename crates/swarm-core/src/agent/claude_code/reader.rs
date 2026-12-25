@@ -13,7 +13,8 @@ use super::state::{PendingAsk, Shared, Stop};
 use super::teardown::teardown;
 use super::wire::{
     self, Block, CanUseTool, CommandLifecycleLine, ControlRequest, ControlRequestLine, Inbound,
-    InitLine, MessageLine, PermissionDeniedLine, ResultLine, StreamEvent, StreamEventLine, System,
+    InitLine, MessageLine, ModelRefusalFallbackLine, PermissionDeniedLine, ResultLine, StreamEvent,
+    StreamEventLine, System,
 };
 use super::{
     NO_SWARM_TURN, PERMISSION_DECISION_TIMEOUT, PERMISSION_TIMED_OUT, TURN_CANCELLED,
@@ -22,8 +23,9 @@ use super::{
 use crate::agent::adapter::{AgentTurnStatus, PermissionDecision, PermissionId, TurnId};
 use crate::error::AppError;
 use crate::events::{
-    AgentBlockPayload, AgentPermissionRequestPayload, AgentToolCallPayload, AgentToolResultPayload,
-    AgentTurnDeltaPayload, AgentTurnSettledPayload, SwarmEvent,
+    AgentBlockPayload, AgentModelChangedPayload, AgentPermissionRequestPayload,
+    AgentToolCallPayload, AgentToolResultPayload, AgentTurnDeltaPayload, AgentTurnSettledPayload,
+    ModelChangeScope, SwarmEvent,
 };
 
 /// Best-effort classification of a CLI-decided denial into the three
@@ -142,6 +144,9 @@ fn dispatch(shared: &Arc<Shared>, frame: Inbound) {
         Inbound::System(System::Init(init)) => handle_init(shared, &init),
         Inbound::System(System::PermissionDenied(denied)) => {
             handle_permission_denied(shared, denied);
+        }
+        Inbound::System(System::ModelRefusalFallback(fallback)) => {
+            handle_model_fallback(shared, fallback);
         }
         Inbound::StreamEvent(event) => handle_stream_event(shared, event),
         Inbound::Assistant(message) => handle_assistant(shared, &message),
@@ -454,6 +459,33 @@ fn handle_permission_denied(shared: &Arc<Shared>, denied: PermissionDeniedLine) 
     shared.sink.emit(report);
 }
 
+/// A `"local"` fallback answered one subagent or side question and leaves
+/// the session's model alone, so only the other scope is reported.
+fn handle_model_fallback(shared: &Arc<Shared>, fallback: ModelRefusalFallbackLine) {
+    if fallback.scope.as_deref() == Some("local") {
+        return;
+    }
+    let turn_id = shared
+        .state
+        .lock()
+        .turn
+        .as_ref()
+        .filter(|turn| turn.running)
+        .map(|turn| turn.id.clone());
+    shared
+        .sink
+        .emit(SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
+            worker_id: shared.worker_id,
+            turn_id,
+            from: fallback.original_model,
+            to: fallback.fallback_model,
+            scope: ModelChangeScope::Session,
+            reason: fallback
+                .api_refusal_category
+                .unwrap_or_else(|| "refusal".to_owned()),
+        }));
+}
+
 fn handle_control_request(shared: &Arc<Shared>, request: ControlRequestLine) {
     match request.request {
         ControlRequest::CanUseTool(ask) => handle_can_use_tool(shared, request.request_id, ask),
@@ -631,8 +663,9 @@ fn handle_result(shared: &Arc<Shared>, result: ResultLine) {
         }));
 }
 
-/// Maps framed NDJSON lines through [`handle_line`] until stdout closes
-/// (the child exited) or [`watch_framer_errors`] raises `drain_signal`,
+/// Maps framed NDJSON lines through [`handle_line`] until stdout reaches
+/// end of stream (the child and every process that inherited it have
+/// exited or closed it) or [`watch_framer_errors`] raises `drain_signal`,
 /// then runs [`teardown`].
 ///
 /// On a framer error the loop first drains every line already buffered

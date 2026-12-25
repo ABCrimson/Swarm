@@ -1,0 +1,4 @@
+# The server prints an error and dies before initialize is answered.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE STDERR boom at startup
+#DIRECTIVE EXIT 1

@@ -254,7 +254,13 @@ fn spawn_worker_threads(
         move |status| on_shell_exit(&sink, &registry, worker_id, &status)
     })?;
     let wake = watcher.thread().clone();
-    let pump = pty::spawn_output_pump(sink.clone(), worker_id, reader, move || wake.unpark())?;
+    let pump = pty::spawn_output_pump(
+        sink.clone(),
+        worker_id,
+        Arc::downgrade(process),
+        reader,
+        move || wake.unpark(),
+    )?;
     Ok((pump, watcher))
 }
 
@@ -375,8 +381,9 @@ fn worktrees_root(registry: &WorkerRegistry) -> Result<PathBuf, AppError> {
 ///
 /// - [`AppError::RegistryFull`]: the registry is at capacity; nothing
 ///   was created.
-/// - [`AppError::Git`]: repo discovery, `HEAD` resolution, or `worktree
-///   add`/`lock` failed (only with `repo_root`).
+/// - [`AppError::Git`] or [`AppError::GitTimeout`]: repo discovery,
+///   `HEAD` resolution, or `worktree add`/`lock` failed or exceeded its
+///   budget (only with `repo_root`).
 /// - [`AppError::Io`]: worktree isolation with no configured
 ///   `worktrees_root` on a host with no resolvable home directory
 ///   ([`std::io::ErrorKind::NotFound`]); nothing was created.
@@ -456,6 +463,7 @@ pub fn do_spawn_worker(
             name: config.name,
             pid,
             isolation: Some(isolation_mode.to_string()),
+            windows_build: pty::windows_build(),
         }),
         provenance.clone(),
     );
@@ -604,10 +612,14 @@ pub fn do_resize_worker(
 ///
 /// 1. Removes the worker, so nothing else can reach it.
 /// 2. Kills and reaps its shell (unless the shell already exited). Only
-///    the shell is signalled; its jobs normally go down with it (Unix:
-///    the terminal's session is hung up; Windows: closing the
-///    pseudoconsole closes every console client). A process that
-///    detached from the terminal can survive and keep the worktree
+///    the shell is signalled; its jobs normally go down with it (macOS
+///    revokes the terminal when the shell exits; Windows: closing the
+///    pseudoconsole closes every console client). On Linux the shell's
+///    exit hangs up only the foreground job: a background job can outlive
+///    the shell until its next output, at which the output pump closes
+///    the last master handle and so hangs the terminal up, and a silent
+///    one keeps the terminal until it writes or exits. Such a job, or a
+///    process that detached from the terminal, can keep the worktree
 ///    busy, in which case its removal below reports `failed`. A shell
 ///    still running after its kill gets its terminal drained before the
 ///    wait (macOS holds a dying session leader until its unread output

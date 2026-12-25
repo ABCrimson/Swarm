@@ -75,6 +75,16 @@ async fn stream_events(
     page_size: u32,
 ) -> Result<!, FeedEnd> {
     let mut cursor = match last_seq {
+        // The log was deleted or restored under a client that kept its
+        // cursor: every new event would be at or below it, and be dropped.
+        Some(last_seq) if last_seq > server_seq => {
+            tracing::warn!(
+                last_seq,
+                server_seq,
+                "client cursor is past the log head; attaching cold"
+            );
+            server_seq
+        }
         Some(last_seq) => replay(log_path, last_seq, events, page_size).await?,
         None => server_seq,
     };
@@ -149,8 +159,9 @@ async fn replay(
         let last_page = page.len() < page_size as usize;
         for stored in page {
             let seq = stored.seq;
-            // Serialized straight from the row: the same JSON as a live
-            // `DomainEvent`, with no intermediate `Value` tree.
+            // The envelope is serialized straight from the row; its payload was parsed into a
+            // `Value` when the row was read, so only the key order inside `payload` can differ
+            // from the live `DomainEvent`.
             let text =
                 serde_json::to_string(&stored).map_err(|e| FeedEnd::Replay(e.to_string()))?;
             events
@@ -271,6 +282,27 @@ mod tests {
             "replayEnd follows the replayed events: {frames:?}"
         );
         assert_eq!(frames[replay_end].0, Some(5));
+    }
+
+    /// A cursor past the head comes from another log (this one was deleted or
+    /// restored): the client is attached cold at the head, so live events
+    /// reach it instead of being dropped until the head passes its cursor.
+    #[tokio::test]
+    async fn test_a_cursor_past_the_head_attaches_cold() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = log_with(dir.path(), 1..=3);
+        let (live_tx, live_rx) = broadcast::channel(16);
+        live_tx.send(Arc::new(persisted(4))).unwrap();
+        let (tx, mut rx) = mpsc::channel(64);
+        let feeder = tokio::spawn(feed(live_rx, Some(path), Some(10), 3, tx, 2));
+        tokio::task::yield_now().await;
+        drop(live_tx);
+        assert_matches!(feeder.await.unwrap(), FeedEnd::EngineStopped);
+
+        assert_eq!(
+            drain(&mut rx),
+            [(Some(3), Some("replayEnd".to_owned())), (Some(4), None)]
+        );
     }
 
     /// A receiver that lagged the fanout is healed from the log, with no gap

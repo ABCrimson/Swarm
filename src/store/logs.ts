@@ -23,7 +23,7 @@ export interface LogEntry {
   readonly id: string;
   readonly timestamp: number;
   readonly level: LogLevel;
-  /** Source identifier, e.g. "backend", "worker:uuid", "ai". */
+  /** Who logged it: "backend" (`system_log` events), "react" (render errors) or "particles" (why the particle background is off). */
   readonly source: string;
   readonly message: string;
   readonly metadata?: Record<string, unknown>;
