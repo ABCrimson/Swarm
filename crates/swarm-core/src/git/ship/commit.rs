@@ -281,7 +281,10 @@ fn still_staged(paths: &[&str]) -> ShipError {
 /// 3. The deny list over the mode's candidates. A denied path that is
 ///    already staged is unstaged (`git restore --staged`) in **either**
 ///    mode; if that fails, nothing is committed.
-/// 4. "all" mode stages the survivors (`git add`).
+/// 4. "all" mode stages the survivors that still differ from the index
+///    (`git add`), and the source of each one that is a working-tree
+///    rename; a change that is only staged is already in the index, and
+///    `git add` refuses the path of a staged deletion.
 /// 5. A second snapshot: an empty index is
 ///    [`ShipErrorKind::NothingToCommit`], and a denied path still in the
 ///    index aborts the commit.
@@ -354,16 +357,31 @@ pub fn stage_and_commit(
         }
     }
 
-    if request.mode == StagingMode::All && !survivors.is_empty() {
-        let output = mutate(
-            repo_locks,
-            repo_root,
-            &add_args(wt),
-            Some(&literal_pathspecs(survivors.iter().map(String::as_str))),
-            MUTATE_TIMEOUT,
-        )?;
-        if !output.success() {
-            return Err(stage_failure(&output));
+    if request.mode == StagingMode::All {
+        let pending: HashSet<&str> = classified
+            .unstaged
+            .iter()
+            .chain(&classified.untracked)
+            .map(String::as_str)
+            .collect();
+        let mut to_add: Vec<&str> = survivors
+            .iter()
+            .map(String::as_str)
+            .filter(|path| pending.contains(path))
+            .collect();
+        let adding: HashSet<&str> = to_add.iter().copied().collect();
+        to_add.extend(before.worktree_rename_sources_of(&adding));
+        if !to_add.is_empty() {
+            let output = mutate(
+                repo_locks,
+                repo_root,
+                &add_args(wt),
+                Some(&literal_pathspecs(to_add)),
+                MUTATE_TIMEOUT,
+            )?;
+            if !output.success() {
+                return Err(stage_failure(&output));
+            }
         }
     }
 

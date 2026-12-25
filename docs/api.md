@@ -625,7 +625,7 @@ Emits `ship_progress` for the `"staging"` then `"commit"` step, `commit_created`
 | `workerId`  | `string`        | Yes      | UUID of the worker                                        |
 | `shipId`    | `string`        | Yes      | Correlation ID for this ship attempt (client-generated, e.g. `crypto.randomUUID()`) |
 | `message`   | `string`        | Yes      | Commit message (before trailers are appended)              |
-| `mode`      | `"all" \| "staged"` | Yes | `"all"`: stage every changed file minus the deny list (`git add -- <survivors>`, never `-A`). `"staged"`: commit the index, with denied paths actively unstaged first (see above) |
+| `mode`      | `"all" \| "staged"` | Yes | `"all"`: commit every changed file minus the deny list. The survivors that still differ from the index are staged by explicit path (`git add`, never `-A`); a change that is only staged is already in the index, and `git add` refuses the path of a staged deletion. `"staged"`: commit the index, with denied paths actively unstaged first (see above) |
 | `finalStep` | `boolean`       | Yes      | `true` for "Commit Only" (no push/compare follows)          |
 
 **Returns:** `CommitOutcome`

@@ -25,7 +25,7 @@ use crate::git::cli::SCAN_TIMEOUT;
 pub(super) struct StatusEntry {
     /// The path, relative to the worktree root.
     pub path: String,
-    /// A staged rename's or copy's source path.
+    /// A rename's or copy's source path.
     pub orig_path: Option<String>,
     /// Porcelain v2's `X` (index) column: `.` unchanged, `?` untracked.
     pub index: u8,
@@ -176,6 +176,20 @@ impl StatusSnapshot {
         classified
     }
 
+    /// The source paths of working-tree renames whose destination is in
+    /// `paths`: `mv b c` followed by `git add -N c` is one entry for `c`,
+    /// and the deletion of `b` appears nowhere else in the snapshot. A
+    /// staged rename's source is already deleted in the index.
+    pub(super) fn worktree_rename_sources_of<'a>(
+        &'a self,
+        paths: &HashSet<&str>,
+    ) -> impl Iterator<Item = &'a str> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.worktree == b'R' && paths.contains(entry.path.as_str()))
+            .filter_map(|entry| entry.orig_path.as_deref())
+    }
+
     /// Paths with unresolved merge conflicts.
     pub(super) fn unmerged(&self) -> impl Iterator<Item = &str> {
         self.entries
@@ -184,7 +198,7 @@ impl StatusSnapshot {
             .map(|entry| entry.path.as_str())
     }
 
-    /// The source paths of staged renames whose destination is in
+    /// The source paths of renames whose destination is in
     /// `paths` — a rename is a deletion plus an addition, and both
     /// halves belong to the same change.
     pub(super) fn rename_sources_of<'a>(

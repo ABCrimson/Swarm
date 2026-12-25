@@ -1072,6 +1072,101 @@ fn test_preview_diff_stat_matches_the_commit() {
     assert_eq!(skipped_paths(&preview.skipped), [".env"]);
 }
 
+/// Commits `files` on the worktree's branch, so they are tracked.
+fn track(worktree: &Path, files: &[(&str, &str)]) {
+    for (path, contents) in files {
+        write_file(worktree, path, contents);
+        git_in(worktree, &["add", "--", path]);
+    }
+    git_in(
+        worktree,
+        &["commit", "-m", "chore: track the fixture files"],
+    );
+}
+
+/// Previews and ships in `mode`, asserting that both skip the same files
+/// and count the same diff.
+#[track_caller]
+fn ship_as_previewed(registry: &WorkerRegistry, id: WorkerId, mode: StagingMode) -> CommitOutcome {
+    let preview = preflight(registry, id, mode).unwrap();
+    let outcome = stage_and_commit(
+        registry,
+        &RepoLocks::new(),
+        id,
+        &request(mode, "feat: ship"),
+    )
+    .unwrap();
+    assert_eq!(preview.skipped, outcome.skipped, "{mode:?}");
+    assert_eq!(
+        preview.diff_stat,
+        DiffStat {
+            files_changed: outcome.files_changed,
+            insertions: outcome.insertions,
+            deletions: outcome.deletions,
+        },
+        "{mode:?}"
+    );
+    outcome
+}
+
+/// "all" mode ships a deletion that is already staged: `git add` would
+/// refuse its path, which is in neither the index nor the working tree.
+#[test]
+fn test_all_mode_ships_a_staged_deletion_beside_an_edit() {
+    let (_repo, worktree, registry, id) = fixture("rm-and-edit", "swarm/rm-edit-abcd1234");
+    track(&worktree, &[("a.txt", "a\n")]);
+    git_in(&worktree, &["rm", "a.txt"]);
+    write_file(&worktree, "README.md", "hello\nmore\n");
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(
+        committed_paths(&worktree, &outcome.sha),
+        ["README.md", "a.txt"]
+    );
+}
+
+#[test]
+fn test_all_mode_ships_a_staged_deletion_alone() {
+    let (_repo, worktree, registry, id) = fixture("rm-alone", "swarm/rm-alone-abcd1234");
+    track(&worktree, &[("a.txt", "a\n")]);
+    git_in(&worktree, &["rm", "a.txt"]);
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["a.txt"]);
+}
+
+/// Untracking a file and ignoring it ships both changes: `git add` would
+/// refuse the path as ignored. The copy on disk stays.
+#[test]
+fn test_all_mode_ships_an_untracked_and_ignored_file_as_a_deletion() {
+    let (_repo, worktree, registry, id) = fixture("rm-cached", "swarm/rm-cached-abcd1234");
+    track(&worktree, &[("a.txt", "a\n")]);
+    git_in(&worktree, &["rm", "--cached", "a.txt"]);
+    write_file(&worktree, ".gitignore", "a.txt\n");
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(
+        committed_paths(&worktree, &outcome.sha),
+        [".gitignore", "a.txt"]
+    );
+    assert!(worktree.join("a.txt").exists());
+}
+
+/// A rename git sees only in the working tree (`mv`, then `git add -N` of
+/// the new name) is one status entry; both of its halves ship.
+#[test]
+fn test_all_mode_ships_both_halves_of_a_working_tree_rename() {
+    let (_repo, worktree, registry, id) = fixture("wt-rename", "swarm/wt-rename-abcd1234");
+    track(&worktree, &[("b.txt", "one\ntwo\nthree\n")]);
+    std::fs::rename(worktree.join("b.txt"), worktree.join("c.txt")).unwrap();
+    git_in(&worktree, &["add", "-N", "c.txt"]);
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(outcome.files_changed, 2);
+    let after = status::StatusSnapshot::read(&worktree).unwrap();
+    assert_eq!(after.entries, [], "nothing is left behind");
+}
+
 #[test]
 fn test_preflight_nothing_to_ship_blocker_when_clean_and_ahead_zero() {
     let (repo, _worktree, registry, id) = fixture("preflight-clean", "swarm/clean-abcd1234");
