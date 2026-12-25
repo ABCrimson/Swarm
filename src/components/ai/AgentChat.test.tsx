@@ -539,6 +539,10 @@ describe("AgentChat", () => {
 
     expect(request).toHaveTextContent("/work/.git/hooks/pre-commit");
     expect(request).not.toHaveTextContent("(Not Received Yet)");
+    // The paths have only just appeared: Allow arms again, from now.
+    expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled();
+    arm();
     expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
   });
 

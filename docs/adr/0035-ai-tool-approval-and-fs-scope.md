@@ -46,7 +46,10 @@ have no backend side effect and are not gated. Answers are Allow Once, Allow For
   never comes arms nothing); a pointer press that began before the call armed answers nothing when
   it is released after. The agent permission row (Allow and Deny on a Claude Code or Codex request, in
   `AgentChat`) arms the same way through the same hook (`src/hooks/useArmed.ts`): its transcript is
-  pinned to the newest row, so a new request's buttons land where the last one's were.
+  pinned to the newest row, so a new request's buttons land where the last one's were. Its Allow also
+  stays off while the request is not all there (`src/hooks/useWholeRequest.ts`: no seq yet, an input
+  the session list cut, a file change without its patch), because the provider runs the whole input,
+  not what the page shows. It arms again once the last part is on screen; Deny waits for none of it.
 - Once the call is armed, Deny is live, and Allow Once and Allow For Session stay off until each cut
   value has been expanded with Show All and the end of the arguments, with no value cut, has been on
   screen. The arguments scroll in a box above the buttons that shrinks with the pane, so without

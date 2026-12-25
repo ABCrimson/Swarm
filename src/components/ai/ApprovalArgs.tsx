@@ -9,7 +9,9 @@ import { escapeForDisplay } from "#lib/display-escape";
 // gate from here, so a change to the rule lands on both. Both also answer
 // nothing for a call's first 500 ms on screen (`#hooks/useArmed`). The webview
 // prompt also holds Allow until the end of its arguments has been on screen;
-// that hold is the prompt's own, and only its sentence is shared here.
+// that hold is the prompt's own, and only its sentence is shared here. The
+// permission row's own hold is `#hooks/useWholeRequest`: Allow waits until the
+// whole request is on this page.
 
 /** Keys in DM Sans, values in JetBrains Mono, one rule per row across both columns. */
 const ARGS = "m-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] text-[12px] leading-normal";
@@ -21,7 +23,8 @@ const LABEL =
 const VALUE =
   "m-0 min-w-0 border-t border-border py-1 font-mono whitespace-pre-wrap wrap-anywhere text-[oklch(0.88_0.03_220)] first-of-type:border-t-0";
 
-const REASON = "mt-1.5 mb-0 mx-0 shrink-0 text-[12px] text-[oklch(0.78_0.1_75)]";
+/** Every sentence that says why Allow is off, the agent chat's own included. */
+export const HOLD_REASON = "mt-1.5 mb-0 mx-0 shrink-0 text-[12px] text-[oklch(0.78_0.1_75)]";
 
 /** Show All and the hidden count sit on their own line below the value, in the sans face. */
 const SHOW_ALL_ROW = "mt-1.5 mb-0.5 flex items-center gap-2 font-sans whitespace-normal";
@@ -159,21 +162,36 @@ interface ApprovalReview {
   toggle(key: string): void;
 }
 
-/** Tracks which shortened values are expanded and which have been seen; `blocked` clears once every one has been expanded. */
+/** Whether `values` holds this argument exactly as it is now. */
+function holds(values: ReadonlyMap<string, string>, arg: ApprovalArg): boolean {
+  return values.get(arg.key) === arg.value;
+}
+
+/**
+ * Tracks which shortened values are expanded and which have been seen;
+ * `blocked` clears once every one has been expanded. Both are remembered by
+ * value: a field whose value changes under the review (the whole input taking
+ * the place of a part of it) is cut and unseen again.
+ */
 export function useApprovalReview(tool: string, input: unknown): ApprovalReview {
-  const [showing, setShowing] = useState<ReadonlySet<string>>(new Set());
-  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
+  const [shown, setShown] = useState<ReadonlyMap<string, string>>(new Map());
+  const [seen, setSeen] = useState<ReadonlyMap<string, string>>(new Map());
   const [expansions, setExpansions] = useState(0);
   const reasonId = useId();
   const args = approvalArgs(tool, input);
-  const unseen = args.filter((arg) => isTruncated(arg) && !seen.has(arg.key));
+  const showing = new Set(args.filter((arg) => holds(shown, arg)).map((arg) => arg.key));
+  const unseen = args.filter((arg) => isTruncated(arg) && !holds(seen, arg));
   const collapsed = args.filter((arg) => isTruncated(arg) && !showing.has(arg.key));
   const toggle = (key: string): void => {
-    if (!showing.has(key)) setExpansions((count) => count + 1);
-    setShowing((prev) =>
-      prev.has(key) ? prev.difference(new Set([key])) : prev.union(new Set([key])),
-    );
-    setSeen((prev) => prev.union(new Set([key])));
+    const arg = args.find((candidate) => candidate.key === key);
+    if (arg === undefined) return;
+    if (showing.has(key)) {
+      setShown((prev) => new Map([...prev].filter(([shownKey]) => shownKey !== key)));
+      return;
+    }
+    setExpansions((count) => count + 1);
+    setShown((prev) => new Map(prev).set(key, arg.value));
+    setSeen((prev) => new Map(prev).set(key, arg.value));
   };
   return {
     args,
@@ -234,7 +252,7 @@ export function ApprovalBlockedReason({
   const named = review.blocked ? review.unseen : scrollHeld ? review.collapsed : [];
   if (named.length > 0) {
     return (
-      <p id={review.reasonId} className={REASON}>
+      <p id={review.reasonId} className={HOLD_REASON}>
         Allow Is Off Until You Have Used Show All On Every Shortened Value (
         {named.map((arg) => arg.label).join(", ")}).
       </p>
@@ -242,14 +260,14 @@ export function ApprovalBlockedReason({
   }
   if (scrollHeld) {
     return (
-      <p id={review.reasonId} className={REASON}>
+      <p id={review.reasonId} className={HOLD_REASON}>
         {SCROLL_REASON}
       </p>
     );
   }
   if (!keepBox) return null;
   return (
-    <p aria-hidden="true" className={`${REASON} invisible`}>
+    <p aria-hidden="true" className={`${HOLD_REASON} invisible`}>
       {SCROLL_REASON}
     </p>
   );

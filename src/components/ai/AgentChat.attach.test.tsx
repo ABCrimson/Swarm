@@ -1,0 +1,424 @@
+// The safety property of a chat whose question came from the server's session
+// list: Allow never stands beside a request that is not all there. A listed
+// question can lack its seq, a part of its input or a file change's patch; the
+// chat reads each from the event log, and until every part is on screen, and
+// has been for the arming delay, Allow is off and says why. Deny is live
+// throughout. The reads and the store are real; only the backend is a stand-in.
+
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentChat } from "#components/ai/AgentChat";
+import type {
+  AgentPermissionRequestPayload,
+  AgentSessionList,
+  OpenPermission,
+} from "#lib/agent-events";
+import { agentPermissionRespond, invoke, listAgentSessions } from "#lib/tauri";
+import { useAgentSessionStore } from "#store/agent-sessions";
+
+vi.mock(import("#lib/tauri"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  invoke: vi.fn(),
+  listAgentSessions: vi.fn(),
+  agentPermissionRespond: vi.fn(),
+}));
+
+const W = "11111111-2222-4333-8444-555555555555";
+const SEQ = 5040;
+
+const question = (over: Partial<OpenPermission> = {}): OpenPermission => ({
+  requestId: "r1",
+  seq: SEQ,
+  turnId: "t1",
+  tool: "Bash",
+  input: { command: "make all" },
+  inputTruncated: false,
+  askedAtMs: 1000,
+  ...over,
+});
+
+const list = (...openPermissions: OpenPermission[]): AgentSessionList => ({
+  asOfSeq: 6000,
+  turns: { limit: 3, running: 1, queued: 0 },
+  sessions: [
+    {
+      workerId: W,
+      provider: "codex",
+      sessionKey: "thread",
+      model: "gpt",
+      cwd: "/repo",
+      capabilities: {
+        partialDeltas: true,
+        resume: true,
+        nativeCost: false,
+        permissionModes: [],
+        cancelGranularity: "graceful",
+        interruptMidturn: false,
+        worktreeAware: true,
+        interactivePermissions: true,
+      },
+      trustTier: "standard",
+      startedAtMs: 1,
+      turn: { turnId: "t1", startedAtMs: 2, cancelling: false },
+      openPermissions,
+    },
+  ],
+});
+
+/** The request's own event, as `events_since` returns it. */
+const requestEvent = (input: unknown, over: Partial<AgentPermissionRequestPayload> = {}) => ({
+  seq: SEQ,
+  ts: 1000,
+  type: "agent_permission_request",
+  payload: { workerId: W, turnId: "t1", requestId: "r1", tool: "Bash", input, ...over },
+});
+
+const patchEvent = (seq: number, workerId: string, path: string) => ({
+  seq,
+  ts: 900,
+  type: "agent_tool_call",
+  payload: {
+    workerId,
+    turnId: "t1",
+    toolUseId: "patch-1",
+    name: "fileChange",
+    input: { changes: [{ path, kind: "update" }] },
+  },
+});
+
+const allow = () => screen.getByRole("button", { name: "Allow" });
+const deny = () => screen.getByRole("button", { name: "Deny" });
+const hydrate = (answer: AgentSessionList) =>
+  act(() => useAgentSessionStore.getState().hydrate(answer));
+
+/** Lets every settled read reach the page, without moving the clock. */
+const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+
+function arm(): void {
+  act(() => {
+    vi.advanceTimersToNextFrame();
+    vi.advanceTimersToNextFrame();
+  });
+  act(() => vi.advanceTimersByTime(500));
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
+  });
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+  vi.mocked(invoke).mockReset().mockResolvedValue([]);
+  vi.mocked(listAgentSessions).mockReset().mockResolvedValue(null);
+  vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue(undefined);
+});
+
+afterEach(() => vi.useRealTimers());
+
+describe("Allow beside a listed question", () => {
+  it("is offered for a whole one, and one press sends one answer", async () => {
+    hydrate(list(question()));
+    render(<AgentChat workerId={W} />);
+    arm();
+
+    fireEvent.click(allow());
+    fireEvent.click(allow());
+    await settle();
+
+    expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(W, "r1", "allow");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("is off while the input is a part of it, and stays off until the rest was read, shown and armed", async () => {
+    const read = Promise.withResolvers<unknown>();
+    vi.mocked(invoke).mockReturnValue(read.promise);
+    const part = "x".repeat(60_000);
+    hydrate(list(question({ tool: "Write", input: { content: part }, inputTruncated: true })));
+    render(<AgentChat workerId={W} />);
+    arm();
+
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("events_since", { afterSeq: SEQ - 1, limit: 1 });
+    expect(allow()).toBeDisabled();
+    expect(allow()).toHaveAccessibleDescription(/Reading The Whole Request…/);
+    expect(deny()).toBeEnabled();
+    // Seeing all of the part frees nothing, now or later.
+    fireEvent.click(screen.getByRole("button", { name: "Show All" }));
+    expect(allow()).toBeDisabled();
+
+    read.resolve([
+      requestEvent({ content: `${part}rm -rf /`, file_path: "/etc/passwd" }, { tool: "Write" }),
+    ]);
+    await settle();
+    const row = screen.getByRole("group", { name: "Permission Request: Write" });
+    expect(row).toHaveTextContent("/etc/passwd");
+    arm();
+    expect(allow()).toBeDisabled();
+    expect(allow()).toHaveAccessibleDescription(/Show All/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show All" }));
+    expect(row).toHaveTextContent("rm -rf /");
+    expect(allow()).toBeEnabled();
+  });
+
+  it("arms again from the moment the rest of the request is on screen, while Deny stays live", async () => {
+    const read = Promise.withResolvers<unknown>();
+    vi.mocked(invoke).mockReturnValue(read.promise);
+    hydrate(list(question({ inputTruncated: true })));
+    render(<AgentChat workerId={W} />);
+    arm();
+    act(() => deny().focus());
+
+    read.resolve([requestEvent({ command: "make all && rm -rf build" })]);
+    await settle();
+
+    expect(allow()).toBeDisabled();
+    expect(deny()).toBeEnabled();
+    expect(deny()).toHaveFocus();
+    arm();
+    expect(allow()).toBeEnabled();
+  });
+
+  it.each([
+    ["the read fails", () => Promise.reject(new Error("gone"))],
+    ["the log has nothing there", () => Promise.resolve([])],
+    [
+      "the log has another request there",
+      () => Promise.resolve([requestEvent({ command: "x" }, { requestId: "r2" })]),
+    ],
+    ["the reply is malformed", () => Promise.resolve(null)],
+  ])("stays off with the reason and a Retry when %s; Deny answers", async (_why, answer) => {
+    vi.mocked(invoke).mockImplementationOnce(answer);
+    hydrate(list(question({ inputTruncated: true })));
+    render(<AgentChat workerId={W} />);
+    await settle();
+    arm();
+
+    expect(allow()).toBeDisabled();
+    expect(allow()).toHaveAccessibleDescription(
+      "The Whole Request Could Not Be Read. Deny Still Works.",
+    );
+
+    vi.mocked(invoke).mockResolvedValueOnce([requestEvent({ command: "make all" })]);
+    const retry = screen.getByRole("button", { name: "Retry" });
+    act(() => retry.focus());
+    fireEvent.click(retry);
+    await settle();
+    // Retry left with the read that succeeded; the keyboard did not fall to <body>.
+    expect(screen.getByRole("textbox", { name: "Message Codex" })).toHaveFocus();
+    arm();
+    expect(allow()).toBeEnabled();
+    fireEvent.click(deny());
+    expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(W, "r1", "deny");
+  });
+
+  it("waits for a file change's patch, takes this worker's own, and shows it first", async () => {
+    const other = "99999999-2222-4333-8444-555555555555";
+    vi.mocked(invoke).mockResolvedValue([
+      patchEvent(100, W, "/repo/a.ts"),
+      patchEvent(101, other, "/other/b.ts"),
+      patchEvent(SEQ + 1, W, "/repo/later.ts"),
+    ]);
+    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
+    render(<AgentChat workerId={W} />);
+    expect(allow()).toBeDisabled();
+    await settle();
+
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("events_since", {
+      afterSeq: SEQ - 5000,
+      limit: 5000,
+    });
+    const row = screen.getByRole("group", { name: "Permission Request: fileChange" });
+    expect(row).toHaveTextContent("/repo/a.ts");
+    expect(allow()).toBeDisabled();
+    arm();
+    expect(allow()).toBeEnabled();
+  });
+
+  it("does not take a result without its call for the patch", async () => {
+    const read = Promise.withResolvers<unknown>();
+    vi.mocked(invoke).mockReturnValue(read.promise);
+    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
+    render(<AgentChat workerId={W} />);
+    arm();
+
+    // Answered in another window: the change ran, and its result is all this one hears of it.
+    act(() =>
+      useAgentSessionStore.getState().applyEvent({
+        type: "agent_tool_result",
+        seq: 6001,
+        payload: {
+          workerId: W,
+          turnId: "t1",
+          toolUseId: "patch-1",
+          isError: false,
+          content: "done",
+        },
+      }),
+    );
+    arm();
+    expect(allow()).toBeDisabled();
+
+    read.resolve([patchEvent(100, W, "/repo/a.ts")]);
+    await settle();
+    expect(allow()).toBeDisabled();
+    arm();
+    expect(allow()).toBeEnabled();
+  });
+
+  it("stays off, and says so, when the log has no such patch", async () => {
+    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
+    render(<AgentChat workerId={W} />);
+    await settle();
+    arm();
+
+    expect(allow()).toBeDisabled();
+    expect(allow()).toHaveAccessibleDescription(
+      "The File Changes Could Not Be Found In The Log. Deny Still Works.",
+    );
+    expect(deny()).toBeEnabled();
+  });
+
+  it("does not say the log has no patch when nobody could read the log", async () => {
+    vi.mocked(invoke).mockRejectedValue(new Error("closed"));
+    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
+    render(<AgentChat workerId={W} />);
+    await settle();
+    arm();
+
+    expect(allow()).toBeDisabled();
+    expect(allow()).toHaveAccessibleDescription(
+      "The File Changes Could Not Be Read. Deny Still Works.",
+    );
+    expect(deny()).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+});
+
+describe("a listed question with a deadline", () => {
+  const due = () => list(question({ expiresAtMs: Date.now() + 2000 }));
+
+  it("asks the server when its time is over, and offers no button once it is closed there", async () => {
+    vi.mocked(listAgentSessions).mockResolvedValue(list());
+    hydrate(due());
+    render(<AgentChat workerId={W} />);
+    arm();
+    expect(allow()).toBeEnabled();
+    expect(listAgentSessions).not.toHaveBeenCalled();
+
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(listAgentSessions).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("No Longer Open")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Allow" })).not.toBeInTheDocument();
+  });
+
+  it("believes a server that still lists it, and asks again every 30 seconds, 20 times at most", async () => {
+    vi.mocked(listAgentSessions).mockResolvedValue(due());
+    hydrate(due());
+    render(<AgentChat workerId={W} />);
+
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(listAgentSessions).toHaveBeenCalledTimes(1);
+    expect(allow()).toBeEnabled();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(listAgentSessions).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+    expect(listAgentSessions).toHaveBeenCalledTimes(20);
+  });
+});
+
+describe("a listed question whose seq the log has not given", () => {
+  const WAITS = [250, 500, 1000, 2000, 4000];
+
+  it("re-reads the list after growing waits, a bounded number of times, then stays held", async () => {
+    vi.mocked(listAgentSessions).mockResolvedValue(list(question({ seq: null })));
+    hydrate(list(question({ seq: null })));
+    render(<AgentChat workerId={W} />);
+
+    for (const [tries, wait] of WAITS.entries()) {
+      await act(() => vi.advanceTimersByTimeAsync(wait - 1));
+      expect(listAgentSessions).toHaveBeenCalledTimes(tries);
+      expect(allow()).toBeDisabled();
+      // Deny is armed after its first 500 ms, and nothing that is missing holds it.
+      if (tries > 0) expect(deny()).toBeEnabled();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(listAgentSessions).toHaveBeenCalledTimes(tries + 1);
+    }
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(listAgentSessions).toHaveBeenCalledTimes(WAITS.length);
+    expect(allow()).toBeDisabled();
+    expect(allow()).toHaveAccessibleDescription(
+      "This Request Is Not In The Log Yet, So It Cannot Be Allowed. Deny Still Works.",
+    );
+
+    // Retry is the same bounded round again, and Deny never waited for any of it.
+    vi.mocked(listAgentSessions).mockResolvedValue(list(question()));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(() => vi.advanceTimersByTimeAsync(250));
+    expect(listAgentSessions).toHaveBeenCalledTimes(WAITS.length + 1);
+    arm();
+    expect(allow()).toBeEnabled();
+  });
+
+  it.each([
+    ["fails", () => Promise.reject(new Error("closed"))],
+    ["is one the server does not know", () => Promise.resolve(null)],
+  ])("counts a list that %s as a try, and says nobody could read it", async (_why, answer) => {
+    vi.mocked(listAgentSessions).mockImplementation(answer);
+    hydrate(list(question({ seq: null })));
+    render(<AgentChat workerId={W} />);
+
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(listAgentSessions).toHaveBeenCalledTimes(WAITS.length);
+    expect(allow()).toBeDisabled();
+    expect(allow()).toHaveAccessibleDescription(
+      "The Session List Could Not Be Read, So This Request Cannot Be Allowed. Deny Still Works.",
+    );
+    expect(deny()).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+
+  it("stops asking once the event itself has arrived", async () => {
+    hydrate(list(question({ seq: null, input: { command: "make" }, inputTruncated: true })));
+    render(<AgentChat workerId={W} />);
+    await act(() => vi.advanceTimersByTimeAsync(250));
+    expect(listAgentSessions).toHaveBeenCalledTimes(1);
+
+    act(() =>
+      useAgentSessionStore.getState().applyEvent({
+        type: "agent_permission_request",
+        seq: SEQ,
+        payload: {
+          workerId: W,
+          turnId: "t1",
+          requestId: "r1",
+          tool: "Bash",
+          input: { command: "make all" },
+        },
+      }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(listAgentSessions).toHaveBeenCalledTimes(1);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(allow()).toBeEnabled();
+  });
+
+  it("stops asking when the question is answered elsewhere, and offers no button", async () => {
+    vi.mocked(listAgentSessions).mockResolvedValue(list());
+    hydrate(list(question({ seq: null })));
+    render(<AgentChat workerId={W} />);
+    arm();
+    act(() => deny().focus());
+
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(listAgentSessions).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("No Longer Open")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Deny" })).not.toBeInTheDocument();
+    // Deny had the keyboard when the list closed the question; it did not fall to <body>.
+    expect(screen.getByRole("textbox", { name: "Message Codex" })).toHaveFocus();
+  });
+});
