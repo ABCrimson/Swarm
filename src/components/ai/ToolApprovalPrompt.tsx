@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "#components/ui/Button";
 import { useArmed } from "#hooks/useArmed";
+import { useShownToEnd } from "#hooks/useShownToEnd";
 import {
   getPendingToolApprovals,
   subscribeToolApprovals,
@@ -43,49 +44,6 @@ const COUNTER =
 const ARGS_SCROLLER =
   "approval-args scroll-area -mx-4 mt-1 min-h-[calc(1lh+0.5rem)] shrink overflow-y-auto px-4 text-[12px] leading-normal -outline-offset-2";
 
-/**
- * The scroll hold on Allow. `seen` is true once both 1 px corners of `end`
- * (laid over the list's last pixel row: a zero-height row on a fractional
- * clip edge never intersects) have been on screen at once since the last Show All
- * growth (`grown`), judged by an IntersectionObserver with no root, so every
- * clip counts; it stays true when scrolled back. No observer runs
- * while a value is shown cut (`whole` false: a cut list's end is not the
- * value's) or without IntersectionObserver, so the hold stays on. `known` is
- * true while a value is cut, without IntersectionObserver, or once the
- * current content's first observation has arrived; it is false from mount
- * for a call with nothing cut and from each growth that leaves nothing cut,
- * until that observation, so the hold's sentence waits and arguments that
- * fit never flash it.
- */
-function useEndSeen(grown: number, whole: boolean) {
-  const end = useRef<HTMLDivElement>(null);
-  const [seenAt, setSeenAt] = useState<number | null>(null);
-  // The `grown` count of the last observation, so a growth waits for its own.
-  const [observedAt, setObservedAt] = useState<number | null>(null);
-  useEffect(() => {
-    const edge = end.current;
-    if (!whole || edge === null || typeof IntersectionObserver !== "function") return;
-    const corners = [...edge.children];
-    // Each corner's latest entry: the row counts as seen only while both are on screen at once.
-    const onScreen = new Map<Element, boolean>();
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) onScreen.set(entry.target, entry.isIntersecting);
-      if (onScreen.size < corners.length) return;
-      setObservedAt(grown);
-      if (![...onScreen.values()].every(Boolean)) return;
-      setSeenAt(grown);
-      observer.disconnect();
-    });
-    for (const corner of corners) observer.observe(corner);
-    return () => observer.disconnect();
-  }, [grown, whole]);
-  return {
-    seen: seenAt === grown,
-    known: !whole || observedAt === grown || typeof IntersectionObserver !== "function",
-    end,
-  };
-}
-
 function ApprovalRow({
   request,
   waiting,
@@ -102,8 +60,13 @@ function ApprovalRow({
 }): React.ReactElement {
   const review = useApprovalReview(request.tool, request.input);
   const { armed, armedNow } = useArmed();
-  const { seen, known, end } = useEndSeen(review.expansions, review.collapsed.length === 0);
-  const scrollHeld = review.args.length > 0 && !seen;
+  const scroller = useRef<HTMLDivElement>(null);
+  const { shown, known, end } = useShownToEnd(scroller, {
+    revision: review.expansions,
+    whole: review.collapsed.length === 0,
+    dwell: 0,
+  });
+  const scrollHeld = review.args.length > 0 && !shown;
   const held = review.blocked || scrollHeld;
   // The scroll hold's reason line, and the buttons' description pointing at it, wait for `known`.
   const explained = review.blocked || (scrollHeld && known);
@@ -114,7 +77,6 @@ function ApprovalRow({
   if (explained && !boxKept) setBoxKept(true);
   const row = useRef<HTMLFieldSetElement>(null);
   const heading = useRef<HTMLDivElement>(null);
-  const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (takeFocus) (scroller.current ?? heading.current)?.focus();
   }, [takeFocus]);
