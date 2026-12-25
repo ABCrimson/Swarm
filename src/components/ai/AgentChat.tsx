@@ -70,9 +70,29 @@ function changesOf(input: unknown): unknown {
   return changes;
 }
 
-/** Tool result content: strings verbatim, anything else as JSON for `ToolCallDisplay`'s viewer. */
+function isTextBlock(value: unknown): value is { readonly type: "text"; readonly text: string } {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "type" in value &&
+    value.type === "text" &&
+    "text" in value &&
+    typeof value.text === "string"
+  );
+}
+
+/**
+ * Tool result content for `ToolCallDisplay`'s viewer: a string verbatim, an
+ * array of only text blocks as their texts joined with newlines (the rule of
+ * Rust's `tool_result_text`), anything else as JSON, so an image block beside
+ * the text is never dropped.
+ */
 function toResultString(content: unknown): string {
-  return typeof content === "string" ? content : JSON.stringify(content);
+  if (typeof content === "string") return content;
+  if (Array.isArray(content) && content.length > 0 && content.every(isTextBlock)) {
+    return content.map((block) => block.text).join("\n");
+  }
+  return JSON.stringify(content);
 }
 
 /** Compact duration — milliseconds under a second, else one decimal of seconds. */

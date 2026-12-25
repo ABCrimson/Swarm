@@ -189,6 +189,46 @@ describe("AgentChat", () => {
     expect(screen.getByText("Input")).not.toBeVisible();
   });
 
+  it("shows a result of text blocks as their text, one block per line", () => {
+    render(<Harness />);
+
+    fire("agent_tool_call", { turnId: "t1", toolUseId: "tool-3", name: "Bash", input: {} });
+    fire("agent_tool_result", {
+      turnId: "t1",
+      toolUseId: "tool-3",
+      isError: false,
+      content: [
+        { type: "text", text: "line one" },
+        { type: "text", text: "line two" },
+      ],
+    });
+
+    const card = screen.getByLabelText("Tool Call: Bash, Complete").closest("details");
+    expect([...(card?.querySelectorAll("pre") ?? [])].at(-1)?.textContent).toBe(
+      "line one\nline two",
+    );
+    expect(card).not.toHaveTextContent('"type"');
+  });
+
+  it("keeps a result with an image block as JSON, so the image is not dropped", () => {
+    render(<Harness />);
+
+    fire("agent_tool_call", { turnId: "t1", toolUseId: "tool-4", name: "Read", input: {} });
+    fire("agent_tool_result", {
+      turnId: "t1",
+      toolUseId: "tool-4",
+      isError: false,
+      content: [
+        { type: "text", text: "a picture" },
+        { type: "image", source: { type: "base64", media_type: "image/png", data: "AA==" } },
+      ],
+    });
+
+    const card = screen.getByLabelText("Tool Call: Read, Complete").closest("details");
+    expect(card).toHaveTextContent('"image"');
+    expect(card).toHaveTextContent("a picture");
+  });
+
   it("shows an is_error tool result via the error status", () => {
     render(<Harness />);
 
