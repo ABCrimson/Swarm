@@ -1956,8 +1956,12 @@ fn capabilities_are_honest() {
 /// The JSON line `report_launch.mjs` wrote to stderr, out of the failure
 /// detail that quotes it.
 fn launch_report(detail: &str) -> Value {
-    let start = detail.find('{').expect("a launch report in {detail}");
-    let end = detail.rfind('}').expect("a launch report in {detail}");
+    let start = detail
+        .find('{')
+        .unwrap_or_else(|| panic!("a launch report in {detail}"));
+    let end = detail
+        .rfind('}')
+        .unwrap_or_else(|| panic!("a launch report in {detail}"));
     serde_json::from_str(&detail[start..=end]).expect("the launch report is JSON")
 }
 
