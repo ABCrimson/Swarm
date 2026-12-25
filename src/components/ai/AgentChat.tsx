@@ -119,7 +119,14 @@ function blockText(kind: string, content: unknown): string {
 
 // ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
-const CONTAINER = "@container-size flex h-full flex-col overflow-hidden";
+/**
+ * `round()` keeps the chat whole pixels tall in a pane the splitter leaves a
+ * fraction tall. The transcript takes its height from here, and WebKit can
+ * unpin a `column-reverse` scroller from its newest row as a row in it grows
+ * when the scroller's height is not whole: in a 1024 by 768 window the line that
+ * says why Allow is held then moves Allow and Deny partly out of sight.
+ */
+const CONTAINER = "@container-size flex h-[round(down,100%,1px)] flex-col overflow-hidden";
 
 /** `column-reverse` pins the scroll position to the newest row natively, and leaves it alone once the user scrolls up. `scroll-area` marks it as a house scroller (`src/styles/components.css`). The container clips overflow, so the focus ring is drawn inside the scroller (`-outline-offset-2`). The top 12px fade out under the pane label, so a row is never cut hard mid-line there; the mask drops while the scroller or a row in it has keyboard focus, so no ring is faded. */
 const SCROLLER =
@@ -179,10 +186,9 @@ const SETTLED_ERROR = "self-center font-sans text-(length:--text-xs) text-[oklch
 const SETTLED_NUMBER = "font-mono tabular-nums";
 
 /**
- * `leading-4` keeps the note whole pixels tall. It takes its height from the
- * scroller, and WebKit unpins a `column-reverse` scroller from its newest row
- * as rows arrive when the scroller's fractional height is half a pixel or
- * more: the 16.5 px line this size inherits did that whenever a turn ran.
+ * `leading-4` keeps the note whole pixels tall, where the line this size
+ * inherits is 16.5 px. The note takes its height from the scroller, whose
+ * height must stay whole (see `CONTAINER`).
  */
 const CAPABILITY_NOTE =
   "shrink-0 px-3 py-1 font-mono text-(length:--text-xs) leading-4 text-fg-dim";

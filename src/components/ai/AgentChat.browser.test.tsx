@@ -37,8 +37,11 @@ afterEach(() => {
   useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
 });
 
-/** The chat, `width` pixels wide, of a session with one question whose seq the list did not have. */
-function mount(width: number): void {
+/**
+ * The chat, `width` by `height` pixels, of a session with one question whose
+ * seq the list did not have.
+ */
+function mount(width: number, height = 600): void {
   useAgentSessionStore.getState().hydrate({
     asOfSeq: 9,
     turns: { limit: 3, running: 1, queued: 0 },
@@ -77,7 +80,7 @@ function mount(width: number): void {
     ],
   });
   host = document.createElement("div");
-  host.style.cssText = `position: fixed; inset: 0 auto auto 0; inline-size: ${width}px; block-size: 600px`;
+  host.style.cssText = `position: fixed; inset: 0 auto auto 0; inline-size: ${width}px; block-size: ${height}px`;
   document.body.append(host);
   root = createRoot(host);
   const mounted = root;
@@ -117,5 +120,15 @@ describe("the reason why Allow is held", () => {
     const retry = page.getByRole("button", { name: "Retry" });
     await expect.element(retry).toBeInTheDocument();
     expect(retry.element().getBoundingClientRect().height).toBe(height);
+  });
+});
+
+describe("the transcript's height", () => {
+  it.each([180.5, 191.7])("is whole pixels in a pane %f px tall", (height) => {
+    vi.mocked(listAgentSessions).mockReturnValue(new Promise(() => {}));
+    mount(480, height);
+    const { height: scroller } = page.getByRole("log").element().getBoundingClientRect();
+    expect(scroller).toBeGreaterThan(0);
+    expect(scroller % 1).toBe(0);
   });
 });
