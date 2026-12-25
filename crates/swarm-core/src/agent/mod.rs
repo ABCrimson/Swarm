@@ -64,7 +64,7 @@ pub use codex::{CodexAdapter, CodexSession};
 pub use registry::AgentSessionRegistry;
 pub use scheduler::{
     AgentScheduler, AgentSchedulerConfig, AgentTurnRequest, MAX_AGENT_CONCURRENCY,
-    MIN_AGENT_CONCURRENCY, TurnPriority,
+    MIN_AGENT_CONCURRENCY, TurnPriority, TurnSlots,
 };
 
 /// Prefix of the synthesized settlement error for every ungraceful exit of
