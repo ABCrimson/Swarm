@@ -2,12 +2,14 @@
 // by #hooks/useAgentSessionEvents): live deltas, tool calls, permission
 // reports vs. interactive requests answered over agent_permission_respond,
 // settled receipts, queued-turn accounting, and a transcript that
-// outlives the component.
+// outlives the component. A permission request's buttons arm 500 ms after its
+// first paint (two animation frames, then a `setTimeout`), all of which these
+// tests fake (`arm()` moves past them).
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentChat } from "#components/ai/AgentChat";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import type { Capabilities, ProviderId } from "#lib/agent-events";
@@ -32,6 +34,9 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   agentCancel: vi.fn(),
   agentPermissionRespond: vi.fn(),
 }));
+
+/** The red border of a denied permission row and a failed message. */
+const RED_BORDER = "border-[oklch(0.45_0.18_25)]";
 
 const WORKER_ID = "11111111-2222-3333-8444-555555555555";
 
@@ -85,12 +90,33 @@ async function submit(text: string): Promise<void> {
   await user.click(screen.getByRole("button", { name: /^(Send|Queue Next Turn|Interrupt)$/ }));
 }
 
+/** How long a shown permission request answers nothing. */
+const ARMING_DELAY_MS = 500;
+
+/** Moves the clock past the shown request's two frames and its arming delay. */
+function arm(): void {
+  act(() => {
+    vi.advanceTimersToNextFrame();
+    vi.advanceTimersToNextFrame();
+  });
+  act(() => vi.advanceTimersByTime(ARMING_DELAY_MS));
+}
+
 beforeEach(() => {
+  // Only the timers and frames the arming runs on; the clock also follows real time.
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
+    shouldAdvanceTime: true,
+  });
   registered.clear();
   useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
   vi.mocked(agentSendTurn).mockReset().mockResolvedValue(undefined);
   vi.mocked(agentCancel).mockReset().mockResolvedValue(undefined);
   vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("AgentChat", () => {
@@ -189,6 +215,46 @@ describe("AgentChat", () => {
     expect(screen.getByText("Input")).not.toBeVisible();
   });
 
+  it("shows a result of text blocks as their text, one block per line", () => {
+    render(<Harness />);
+
+    fire("agent_tool_call", { turnId: "t1", toolUseId: "tool-3", name: "Bash", input: {} });
+    fire("agent_tool_result", {
+      turnId: "t1",
+      toolUseId: "tool-3",
+      isError: false,
+      content: [
+        { type: "text", text: "line one" },
+        { type: "text", text: "line two" },
+      ],
+    });
+
+    const card = screen.getByLabelText("Tool Call: Bash, Complete").closest("details");
+    expect([...(card?.querySelectorAll("pre") ?? [])].at(-1)?.textContent).toBe(
+      "line one\nline two",
+    );
+    expect(card).not.toHaveTextContent('"type"');
+  });
+
+  it("keeps a result with an image block as JSON, so the image is not dropped", () => {
+    render(<Harness />);
+
+    fire("agent_tool_call", { turnId: "t1", toolUseId: "tool-4", name: "Read", input: {} });
+    fire("agent_tool_result", {
+      turnId: "t1",
+      toolUseId: "tool-4",
+      isError: false,
+      content: [
+        { type: "text", text: "a picture" },
+        { type: "image", source: { type: "base64", media_type: "image/png", data: "AA==" } },
+      ],
+    });
+
+    const card = screen.getByLabelText("Tool Call: Read, Complete").closest("details");
+    expect(card).toHaveTextContent('"image"');
+    expect(card).toHaveTextContent("a picture");
+  });
+
   it("shows an is_error tool result via the error status", () => {
     render(<Harness />);
 
@@ -270,9 +336,14 @@ describe("AgentChat", () => {
       input: { file_path: "notes.md" },
       message: "Claude wants to write notes.md",
     });
+    arm();
     await user.click(screen.getByRole("button", { name: "Deny" }));
 
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "ctl-3", "deny");
+    expect(await screen.findByText("Denied")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Permission Request: Write" })).toHaveClass(
+      RED_BORDER,
+    );
   });
 
   it("answers an interactive permission request over agent_permission_respond", async () => {
@@ -290,11 +361,58 @@ describe("AgentChat", () => {
 
     const request = screen.getByRole("group", { name: "Permission Request: commandExecution" });
     expect(request).toHaveTextContent("Permission Requested");
+    arm();
     await user.click(screen.getByRole("button", { name: "Allow" }));
 
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req-7", "allow");
     expect(await screen.findByText("Allowed")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Deny" })).not.toBeInTheDocument();
+    expect(request).toHaveClass("border-border");
+    expect(request).not.toHaveClass(RED_BORDER);
+  });
+
+  it("answers nothing the moment a request appears, and takes the answer once it has been on screen", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("claude_code", { interactivePermissions: true });
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "req-arm",
+      tool: "Bash",
+      input: { command: "ls" },
+    });
+
+    const allow = screen.getByRole("button", { name: "Allow" });
+    expect(allow).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+    fireEvent.click(allow);
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+
+    arm();
+    await user.click(allow);
+    expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req-arm", "allow");
+  });
+
+  it("ignores a press that began before the request armed and ended after", () => {
+    render(<Harness />);
+    startSession("claude_code", { interactivePermissions: true });
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "req-press",
+      tool: "Bash",
+      input: { command: "ls" },
+    });
+    const allow = screen.getByRole("button", { name: "Allow" });
+
+    fireEvent.pointerDown(allow);
+    arm();
+    expect(allow).toBeEnabled();
+    fireEvent.click(allow, { detail: 1 });
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(allow);
+    fireEvent.click(allow, { detail: 1 });
+    expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req-press", "allow");
   });
 
   it("returns keyboard focus to the message input after a keyboard answer", async () => {
@@ -314,6 +432,7 @@ describe("AgentChat", () => {
       input: { itemId: "patch-f" },
     });
 
+    arm();
     screen.getByRole("button", { name: "Allow" }).focus();
     await user.keyboard("{Enter}");
 
@@ -388,6 +507,7 @@ describe("AgentChat", () => {
       input: { itemId: "patch-11" },
     });
 
+    arm();
     expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Show All" }));
     expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
@@ -405,6 +525,7 @@ describe("AgentChat", () => {
 
     const request = screen.getByRole("group", { name: "Permission Request: fileChange" });
     expect(request).toHaveTextContent("(Not Received Yet)");
+    arm();
     expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
 
     fire("agent_tool_call", {
@@ -431,6 +552,7 @@ describe("AgentChat", () => {
       input: {},
     });
 
+    arm();
     await user.click(screen.getByRole("button", { name: "Deny" }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Deny" })).not.toHaveAttribute("aria-disabled"),
@@ -439,6 +561,9 @@ describe("AgentChat", () => {
     fire("agent_turn_settled", { turnId: "t1", status: "ok", durationMs: 1 });
     expect(screen.getByText("Expired Unanswered")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Deny" })).not.toBeInTheDocument();
+    const request = screen.getByRole("group", { name: "Permission Request: fileChange" });
+    expect(request).toHaveClass("border-border");
+    expect(request).not.toHaveClass(RED_BORDER);
   });
 
   it("leaves a request expired when its turn settles while the answer is in flight", async () => {
@@ -460,6 +585,7 @@ describe("AgentChat", () => {
       input: { itemId: "patch-r" },
     });
 
+    arm();
     await user.click(screen.getByRole("button", { name: "Allow" }));
     fire("agent_turn_settled", { turnId: "t1", status: "ok", durationMs: 1 });
     await act(async () => {
@@ -539,6 +665,56 @@ describe("AgentChat", () => {
     expect(agentSendTurn).toHaveBeenNthCalledWith(2, WORKER_ID, "second");
   });
 
+  it("keeps a newline typed with Shift+Enter in the draft, and sends it with the message", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const box = screen.getByRole("textbox", { name: /^Message / });
+
+    await user.type(box, "one{Shift>}{Enter}{/Shift}two");
+    expect(box).toHaveValue("one\ntwo");
+    expect(agentSendTurn).not.toHaveBeenCalled();
+
+    await user.keyboard("{Enter}");
+    expect(agentSendTurn).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "one\ntwo");
+  });
+
+  it("sends a pasted prompt with its line breaks", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await user.click(screen.getByRole("textbox", { name: /^Message / }));
+    await user.paste("a\nb");
+    await user.keyboard("{Enter}");
+
+    expect(agentSendTurn).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "a\nb");
+  });
+
+  it("sends nothing on the Enter of an input-method composition, or on a blank draft", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const box = screen.getByRole("textbox", { name: /^Message / });
+
+    await user.type(box, "  {Enter}");
+    expect(agentSendTurn).not.toHaveBeenCalled();
+    expect(box).toHaveValue("  ");
+
+    await user.type(box, "draft");
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    expect(agentSendTurn).not.toHaveBeenCalled();
+  });
+
+  it("sends on Enter while a turn runs", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await submit("first");
+    const box = screen.getByRole("textbox", { name: /^Message / });
+
+    await user.clear(box);
+    await user.type(box, "second{Enter}");
+
+    expect(agentSendTurn).toHaveBeenNthCalledWith(2, WORKER_ID, "second");
+  });
+
   it("stays busy until every queued turn settles, and Cancel targets the running turn", async () => {
     const user = userEvent.setup();
     render(<Harness />);
@@ -557,6 +733,154 @@ describe("AgentChat", () => {
     expect(screen.queryByRole("button", { name: "Cancel Turn" })).not.toBeInTheDocument();
   });
 
+  it("holds a Cancel pressed before the turn's first event, and sends it once with the turn's id", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await submit("first");
+
+    const cancel = screen.getByRole("button", { name: "Cancel Turn" });
+    await user.click(cancel);
+    expect(agentCancel).not.toHaveBeenCalled();
+    expect(cancel).toHaveAttribute("aria-busy", "true");
+
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "a" });
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "b" });
+    expect(agentCancel).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "t1");
+    expect(cancel).not.toHaveAttribute("aria-busy");
+  });
+
+  it("drops a held Cancel when its turn settles first, and never cancels the next one", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await submit("first");
+    await submit("second");
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+
+    fire("agent_turn_settled", { turnId: "t1", status: "error", error: "boom", durationMs: 1 });
+    expect(screen.getByRole("button", { name: "Cancel Turn" })).not.toHaveAttribute("aria-busy");
+
+    fire("agent_turn_delta", { turnId: "t2", blockIndex: 0, kind: "text", text: "next" });
+    expect(agentCancel).not.toHaveBeenCalled();
+  });
+
+  it("drops a held Cancel when the backend refuses the send", async () => {
+    const sent = Promise.withResolvers<undefined>();
+    vi.mocked(agentSendTurn).mockReturnValueOnce(sent.promise);
+    const user = userEvent.setup();
+    render(<Harness />);
+    await submit("first");
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+
+    await act(async () => {
+      sent.reject(new Error("queue full"));
+      await sent.promise.catch(() => undefined);
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Cancel Turn" })).not.toBeInTheDocument(),
+    );
+    await submit("again");
+    expect(screen.getByRole("button", { name: "Cancel Turn" })).not.toHaveAttribute("aria-busy");
+  });
+
+  it("cancels a turn whose first event is a permission request", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+    await submit("first");
+
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "req-first",
+      tool: "commandExecution",
+      input: { threadId: WORKER_ID, command: "ls" },
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+
+    expect(agentCancel).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "t1");
+  });
+
+  it("keeps Cancel on the running turn when a request names another turn", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+    await submit("first");
+
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "working" });
+    fire("agent_permission_request", {
+      turnId: "child",
+      requestId: "req-child",
+      tool: "commandExecution",
+      input: { threadId: "child-thread", command: "ls" },
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+
+    expect(agentCancel).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "t1");
+  });
+
+  it("stays idle when a sub-agent asks after the session's turn settled", async () => {
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+    await submit("first");
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "working" });
+    fire("agent_turn_settled", { turnId: "t1", status: "ok", durationMs: 1 });
+
+    fire("agent_permission_request", {
+      turnId: "child",
+      requestId: "req-child",
+      tool: "commandExecution",
+      input: { threadId: "child-thread", command: "ls" },
+    });
+
+    expect(screen.getByRole("button", { name: "Allow" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel Turn" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Working…")).not.toBeInTheDocument();
+  });
+
+  it("holds a Cancel for a queued message whose turn a sub-agent's request came before", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+    await submit("first");
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "working" });
+    await submit("second");
+    fire("agent_permission_request", {
+      turnId: "child",
+      requestId: "req-child",
+      tool: "commandExecution",
+      input: { threadId: "child-thread", command: "ls" },
+    });
+    fire("agent_turn_settled", { turnId: "t1", status: "ok", durationMs: 1 });
+
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+    fire("agent_turn_delta", { turnId: "t2", blockIndex: 0, kind: "text", text: "two" });
+
+    expect(agentCancel).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "t2");
+  });
+
+  it("offers Cancel Turn for a running turn this window did not send", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    fire("agent_turn_delta", { turnId: "t9", blockIndex: 0, kind: "text", text: "working" });
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+    expect(agentCancel).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "t9");
+
+    fire("agent_turn_settled", { turnId: "t9", status: "ok", durationMs: 1 });
+    expect(screen.queryByRole("button", { name: "Cancel Turn" })).not.toBeInTheDocument();
+  });
+
+  it("hands focus from Cancel Turn to the message box when the turn settles", async () => {
+    render(<Harness />);
+    await submit("first");
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "working" });
+    screen.getByRole("button", { name: "Cancel Turn" }).focus();
+
+    fire("agent_turn_settled", { turnId: "t1", status: "ok", durationMs: 1 });
+
+    expect(screen.getByRole("textbox", { name: /^Message / })).toHaveFocus();
+  });
+
   it("marks the bubble of the turn that failed — the first of two queued — never the last", async () => {
     render(<Harness />);
     await submit("first");
@@ -565,10 +889,12 @@ describe("AgentChat", () => {
     fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "working" });
     fire("agent_turn_settled", { turnId: "t1", status: "error", error: "boom", durationMs: 100 });
 
-    const failed = "border-[oklch(0.45_0.18_25)]";
-    expect(screen.getByText("first")).toHaveClass(failed);
-    expect(screen.getByText("second")).not.toHaveClass(failed);
-    expect(screen.getAllByText("Not Sent")).toHaveLength(1);
+    expect(screen.getByText("first")).toHaveClass(RED_BORDER);
+    expect(screen.getByText("second")).not.toHaveClass(RED_BORDER);
+    // The turn ran, so the bubble never claims the message was not sent. The
+    // settled row's own text is longer, so the exact match skips it.
+    expect(screen.getAllByText("Turn Failed")).toHaveLength(1);
+    expect(screen.queryByText("Not Sent")).not.toBeInTheDocument();
   });
 
   it("fails the bubble of a send the backend never admitted", async () => {
@@ -577,9 +903,7 @@ describe("AgentChat", () => {
 
     await submit("hello");
 
-    await vi.waitFor(() =>
-      expect(screen.getByText("hello")).toHaveClass("border-[oklch(0.45_0.18_25)]"),
-    );
+    await vi.waitFor(() => expect(screen.getByText("hello")).toHaveClass(RED_BORDER));
     expect(screen.getByText("Not Sent")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
   });
@@ -602,6 +926,7 @@ describe("AgentChat", () => {
       tool: "fileChange",
       input: {},
     });
+    arm();
     await user.click(screen.getByRole("button", { name: "Deny" }));
     await vi.waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(

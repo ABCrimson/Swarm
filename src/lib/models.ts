@@ -34,7 +34,7 @@ export const MODEL_KEYS = ["fable", "mythos", "opus", "sonnet", "haiku"] as cons
 export type ModelKey = (typeof MODEL_KEYS)[number];
 
 /** An access gate a model requires beyond a valid API key. */
-type ModelGate = "glasswing";
+type ModelGate = "verification";
 
 /**
  * The long-prompt price tier. A request whose prompt is longer than
@@ -101,7 +101,7 @@ export interface ModelInfo {
    * Haiku 5.5 and Sonnet 5.5; of this catalog, only Haiku 5.5 needs it.
    */
   readonly injectAsUserText?: true;
-  /** Access gate required beyond a valid API key, if any (Mythos 5.2 → Anthropic verification programs; `glasswing` is a persisted legacy key). */
+  /** Access gate required beyond a valid API key, if any (Mythos 5.2: Anthropic's verification programs). */
   readonly gated?: ModelGate;
 }
 
@@ -124,7 +124,7 @@ export const CLAUDE_MODELS: Readonly<Record<ModelKey, ModelInfo>> = {
   mythos: {
     id: "claude-mythos-5-2",
     label: "Claude Mythos 5.2",
-    description: "Most Capable — Available Exclusively Through Project Glasswing",
+    description: "Claude Fable 5.2 For Verified Organizations",
     contextWindow: 1_000_000,
     maxOutputTokens: 128_000,
     inputPerMTok: 8,
@@ -135,7 +135,7 @@ export const CLAUDE_MODELS: Readonly<Record<ModelKey, ModelInfo>> = {
     effort: true,
     refusalFallback: true,
     systemMessages: true,
-    gated: "glasswing",
+    gated: "verification",
   },
   opus: {
     id: "claude-opus-5-6",
@@ -306,6 +306,6 @@ export function formatMaxOutputLabel(maxOutputTokens: number): string {
  */
 export function warnIfModelGated(model: ModelInfo): boolean {
   if (!model.gated) return false;
-  toast.warning(`${model.label} Requires Project Glasswing Access`);
+  toast.warning(`${model.label} Requires Anthropic Verification`);
   return true;
 }

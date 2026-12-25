@@ -6,9 +6,10 @@ import { escapeForDisplay } from "#lib/display-escape";
 // labelled data, and the gate on Allow: while any shortened value has not been
 // expanded with Show All, `useApprovalReview` reports `blocked`. Both approval
 // surfaces (the webview tool prompt and the agent permission row) take the
-// gate from here, so a change to the rule lands on both. The webview prompt
-// also holds Allow until the end of its arguments has been on screen; that
-// hold is the prompt's own, and only its sentence is shared here.
+// gate from here, so a change to the rule lands on both. Both also answer
+// nothing for a call's first 500 ms on screen (`#hooks/useArmed`). The webview
+// prompt also holds Allow until the end of its arguments has been on screen;
+// that hold is the prompt's own, and only its sentence is shared here.
 
 /** Keys in DM Sans, values in JetBrains Mono, one rule per row across both columns. */
 const ARGS = "m-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] text-[12px] leading-normal";
