@@ -11,7 +11,7 @@ import { onEvent } from "#lib/event-bus";
 import { errorMessage } from "#lib/is-error";
 import { syncPtySize } from "#lib/pty-size";
 import { openTerminalInput } from "#lib/tauri";
-import { reducedMotionAtom } from "#store/ui";
+import { appSettingsAtom, reducedMotionAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
 /**
@@ -88,16 +88,21 @@ interface UseTerminalOptions {
  * - Cursor: it blinks unless the user prefers reduced motion, which is read
  *   here because the CSS rule for it cannot reach a script-driven blink. A
  *   program can still request a blinking cursor by escape sequence.
+ * - Screen readers: the WebGL renderer paints to a canvas, so with the
+ *   Terminal Screen Reader Support setting on, xterm also mirrors its text
+ *   into the DOM (`screenReaderMode`). Off by default.
  *
  * Everything is disposed on unmount or when `workerId` changes.
  */
 export function useTerminal({ workerId, containerRef }: UseTerminalOptions): void {
   const reducedMotion = useAtomValue(reducedMotionAtom);
+  const { terminalScreenReader } = useAtomValue(appSettingsAtom);
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
-  // Read at construction without being a dependency of the mount effect:
+  // Read at construction without being dependencies of the mount effect:
   // a change must not replace the terminal.
   const cursorBlinks = useEffectEvent(() => !reducedMotion);
+  const screenReaderMode = useEffectEvent(() => terminalScreenReader);
 
   useResizeObserver({
     ref: containerRef,
@@ -116,6 +121,7 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
       lineHeight: 1.5,
       cursorBlink: cursorBlinks(),
       cursorStyle: "bar",
+      screenReaderMode: screenReaderMode(),
       theme: TERMINAL_THEME,
       scrollback: 10_000,
     });
@@ -178,4 +184,8 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
   useEffect(() => {
     if (termRef.current) termRef.current.options.cursorBlink = !reducedMotion;
   }, [reducedMotion]);
+
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.screenReaderMode = terminalScreenReader;
+  }, [terminalScreenReader]);
 }

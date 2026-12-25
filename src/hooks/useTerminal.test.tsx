@@ -6,7 +6,7 @@ import { WorkerTerminal } from "#components/worker/WorkerTerminal";
 import type { DomainEvent } from "#lib/event-bus";
 import { openTerminalInput, resizeWorker } from "#lib/tauri";
 import type { Worker } from "#store/types";
-import { reducedMotionAtom } from "#store/ui";
+import { appSettingsAtom, DEFAULT_APP_SETTINGS, reducedMotionAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
 const bus = vi.hoisted(() => ({
@@ -349,13 +349,13 @@ describe("useTerminal (via WorkerTerminal)", () => {
         <WorkerTerminal workerId="w1" />
       </Provider>,
     );
-    expect(terminals[0]?.options["cursorBlink"]).toBe(true);
+    expect(terminals[0]?.options).toMatchObject({ cursorBlink: true });
 
     act(() => store.set(reducedMotionAtom, true));
-    expect(terminals[0]?.options["cursorBlink"]).toBe(false);
+    expect(terminals[0]?.options).toMatchObject({ cursorBlink: false });
 
     act(() => store.set(reducedMotionAtom, false));
-    expect(terminals[0]?.options["cursorBlink"]).toBe(true);
+    expect(terminals[0]?.options).toMatchObject({ cursorBlink: true });
     expect(terminals).toHaveLength(1);
   });
 
@@ -369,7 +369,35 @@ describe("useTerminal (via WorkerTerminal)", () => {
       </Provider>,
     );
 
-    expect(terminals[0]?.initialOptions["cursorBlink"]).toBe(false);
+    expect(terminals[0]?.initialOptions).toMatchObject({ cursorBlink: false });
+  });
+
+  it("exposes output to screen readers only with the setting on, and follows a change in place", () => {
+    addWorker("w1", "");
+    const store = createStore();
+    render(
+      <Provider store={store}>
+        <WorkerTerminal workerId="w1" />
+      </Provider>,
+    );
+    expect(terminals[0]?.options).toMatchObject({ screenReaderMode: false });
+
+    act(() => store.set(appSettingsAtom, { ...DEFAULT_APP_SETTINGS, terminalScreenReader: true }));
+    expect(terminals[0]?.options).toMatchObject({ screenReaderMode: true });
+    expect(terminals).toHaveLength(1);
+  });
+
+  it("opens in screen reader mode when the setting is on", () => {
+    addWorker("w1", "");
+    const store = createStore();
+    store.set(appSettingsAtom, { ...DEFAULT_APP_SETTINGS, terminalScreenReader: true });
+    render(
+      <Provider store={store}>
+        <WorkerTerminal workerId="w1" />
+      </Provider>,
+    );
+
+    expect(terminals[0]?.initialOptions).toMatchObject({ screenReaderMode: true });
   });
 
   it("does not opt into xterm's proposed API", () => {

@@ -745,7 +745,8 @@ area, status bar) over the particle background; its entrance is pure CSS (`@star
 
 The Workers page is the centre: a graph/list switch (`WorkerGraph`, XYFlow with ELK layout in
 `workers/elk.worker.ts`), a detail panel with three tabs (`WorkerDetail`, `WorkerAIPanel`, `ShipPanel`),
-`WorkerTerminal` (xterm.js with the WebGL addon), `SpawnWorkerDialog` (a native modal `<dialog>` with
+`WorkerTerminal` (xterm.js with the WebGL addon; its canvas is opaque to screen readers, so the Terminal
+Screen Reader Support setting turns on xterm's DOM mirror, `screenReaderMode`), `SpawnWorkerDialog` (a native modal `<dialog>` with
 probed provider status and trust-tier copy), and `CausalityPanel`. `WorkerDetail` also lists Related Workers
 (Spawned By, Spawned, Caused By, from the provenance edges and a backward causality walk in
 `src/lib/lineage.ts`) as a labelled list of buttons in one sub-list per relation, so the cause chain is reachable as text and by keyboard.
