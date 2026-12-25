@@ -14,6 +14,8 @@
  *   permissive one: `dangerFullAccess`, and `auto_review` approvals), exactly
  *   as the live server answered a request that used the wrong
  *   `sandboxPolicy` key.
+ * - `login status` writes nothing to stdout: a startup warning, then the
+ *   status, go to stderr.
  * - Stdin EOF ends the process (exit 0), unless IGNORE_STDIN_EOF or ON_STDIN_EOF was given.
  *
  * Every message the client writes is appended to the `--record` file as
@@ -106,7 +108,8 @@ if (options.version) {
   process.exit(0);
 }
 if (positionals[0] === "login" && positionals[1] === "status") {
-  console.log(options["logged-out"] ? "Not logged in" : "Logged in using ChatGPT");
+  console.error("WARNING: proceeding, even though we could not create PATH aliases: test");
+  console.error(options["logged-out"] ? "Not logged in" : "Logged in using ChatGPT");
   process.exit(options["logged-out"] ? 1 : 0);
 }
 if (positionals[0] !== "app-server" || options.script === undefined) {

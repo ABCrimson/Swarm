@@ -422,7 +422,10 @@ fn probe_blocking(
 /// The first non-empty output line (stdout, else stderr), with recognized
 /// credentials redacted: it becomes `ProbeReport::version` or `detail`,
 /// which every `agent_probe` caller receives, remote `swarmd` clients
-/// included.
+/// included. A `WARNING:` line is skipped: the Codex CLI writes its startup
+/// warnings to stderr ahead of `login status`'s own line, which is on stderr
+/// too. An API-key login adds a notice line after its status, so the status is
+/// the first other line, not the last.
 pub(super) fn first_line(output: &std::process::Output) -> Option<String> {
     [&output.stdout, &output.stderr]
         .into_iter()
@@ -430,7 +433,7 @@ pub(super) fn first_line(output: &std::process::Output) -> Option<String> {
             String::from_utf8_lossy(bytes)
                 .lines()
                 .map(str::trim)
-                .find(|line| !line.is_empty())
+                .find(|line| !line.is_empty() && !line.starts_with("WARNING:"))
                 .map(crate::redact::redact)
         })
 }

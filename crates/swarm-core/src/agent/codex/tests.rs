@@ -711,20 +711,35 @@ fn capabilities_promise_resume_graceful_cancel_and_interactive_approvals() {
     );
 }
 
-#[test]
-fn first_line_redacts_credentials_from_probe_output() {
+/// The output of a CLI that exited 0 and wrote only `stderr`.
+fn stderr_output(stderr: &str) -> std::process::Output {
     #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt;
     #[cfg(windows)]
     use std::os::windows::process::ExitStatusExt;
-    let output = std::process::Output {
+    std::process::Output {
         status: std::process::ExitStatus::from_raw(0),
         stdout: Vec::new(),
-        stderr: b"key sk-ant-api03-SECRETSECRET\n".to_vec(),
-    };
-    let line = first_line(&output).expect("stderr has a line");
+        stderr: stderr.as_bytes().to_vec(),
+    }
+}
+
+#[test]
+fn first_line_redacts_credentials_from_probe_output() {
+    let line =
+        first_line(&stderr_output("key sk-ant-api03-SECRETSECRET\n")).expect("stderr has a line");
     assert!(!line.contains("SECRET"), "{line}");
     assert!(line.starts_with("key "), "{line}");
+}
+
+#[test]
+fn first_line_is_the_login_status_between_a_warning_and_the_api_key_notice() {
+    let line = first_line(&stderr_output(
+        "WARNING: x\nAPI key configured - sk-dummy***00000\n\
+         Authentication is checked when you send a request.\n",
+    ))
+    .expect("stderr has a status line");
+    assert!(line.starts_with("API key configured"), "{line}");
 }
 
 // ── Handshake ────────────────────────────────────────────────────────
