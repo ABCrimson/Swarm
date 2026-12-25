@@ -106,7 +106,22 @@ export async function readWholeRequest(
   return same ? payload : null;
 }
 
-/** The tool call `toolUseId` of a worker, among the events before `seq`; `null` when it is not there. */
+/**
+ * The changes a Codex `fileChange` call names, or `null` when it names none:
+ * the field is left out, empty, or `null`, as the adapter logs an item that
+ * came without it. Allow must not stand beside such a call, so the chat and
+ * the read of the log both go by this.
+ */
+export function changesOf(input: unknown): readonly unknown[] | null {
+  const changes =
+    typeof input === "object" && input !== null && "changes" in input ? input.changes : null;
+  return Array.isArray(changes) && changes.length > 0 ? changes : null;
+}
+
+/**
+ * The newest call `toolUseId` of a worker that names its changes, among the
+ * events before `seq`; `null` when none is there.
+ */
 export async function readPatchCall(
   seq: number,
   workerId: string,
@@ -117,7 +132,8 @@ export async function readPatchCall(
     if (event.type !== "agent_tool_call" || event.seq >= seq) continue;
     const payload = AgentToolCallPayloadSchema.safeParse(event.payload);
     if (!payload.success) continue;
-    if (payload.data.workerId === workerId && payload.data.toolUseId === toolUseId) {
+    const { workerId: owner, toolUseId: id, input } = payload.data;
+    if (owner === workerId && id === toolUseId && changesOf(input) !== null) {
       return { seq: event.seq, payload: payload.data };
     }
   }

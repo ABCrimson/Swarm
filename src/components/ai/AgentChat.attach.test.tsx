@@ -26,6 +26,7 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
 }));
 
 const W = "11111111-2222-4333-8444-555555555555";
+const OTHER = "99999999-2222-4333-8444-555555555555";
 const SEQ = 5040;
 
 const question = (over: Partial<OpenPermission> = {}): OpenPermission => ({
@@ -75,18 +76,15 @@ const requestEvent = (input: unknown, over: Partial<AgentPermissionRequestPayloa
   payload: { workerId: W, turnId: "t1", requestId: "r1", tool: "Bash", input, ...over },
 });
 
-const patchEvent = (seq: number, workerId: string, path: string) => ({
+/** The file change's own call, with `input` as the log holds it. */
+const callEvent = (seq: number, workerId: string, input: unknown) => ({
   seq,
   ts: 900,
-  type: "agent_tool_call",
-  payload: {
-    workerId,
-    turnId: "t1",
-    toolUseId: "patch-1",
-    name: "fileChange",
-    input: { changes: [{ path, kind: "update" }] },
-  },
+  type: "agent_tool_call" as const,
+  payload: { workerId, turnId: "t1", toolUseId: "patch-1", name: "fileChange", input },
 });
+const patchEvent = (seq: number, workerId: string, path: string) =>
+  callEvent(seq, workerId, { changes: [{ path, kind: "update" }] });
 
 const allow = () => screen.getByRole("button", { name: "Allow" });
 const deny = () => screen.getByRole("button", { name: "Deny" });
@@ -166,13 +164,22 @@ describe("Allow beside a listed question", () => {
   it("arms again from the moment the rest of the request is on screen, while Deny stays live", async () => {
     const read = Promise.withResolvers<unknown>();
     vi.mocked(invoke).mockReturnValue(read.promise);
-    hydrate(list(question({ inputTruncated: true })));
+    hydrate(list(question({ message: "Needed For", inputTruncated: true })));
     render(<AgentChat workerId={W} />);
     arm();
     act(() => deny().focus());
 
-    read.resolve([requestEvent({ command: "make all && rm -rf build" })]);
+    read.resolve([
+      requestEvent(
+        { command: "make all && rm -rf build" },
+        { message: "Needed For A Clean Build" },
+      ),
+    ]);
     await settle();
+    // The message can be cut for the list as well.
+    expect(screen.getByRole("group", { name: "Permission Request: Bash" })).toHaveTextContent(
+      "Needed For A Clean Build",
+    );
 
     expect(allow()).toBeDisabled();
     expect(deny()).toBeEnabled();
@@ -187,6 +194,18 @@ describe("Allow beside a listed question", () => {
     [
       "the log has another request there",
       () => Promise.resolve([requestEvent({ command: "x" }, { requestId: "r2" })]),
+    ],
+    [
+      "the log has another worker's there",
+      () => Promise.resolve([requestEvent({ command: "x" }, { workerId: OTHER })]),
+    ],
+    [
+      "the log has another turn's there",
+      () => Promise.resolve([requestEvent({ command: "x" }, { turnId: "t2" })]),
+    ],
+    [
+      "the log answers with a later event",
+      () => Promise.resolve([{ ...requestEvent({ command: "x" }), seq: SEQ + 1 }]),
     ],
     ["the reply is malformed", () => Promise.resolve(null)],
   ])("stays off with the reason and a Retry when %s; Deny answers", async (_why, answer) => {
@@ -215,10 +234,9 @@ describe("Allow beside a listed question", () => {
   });
 
   it("waits for a file change's patch, takes this worker's own, and shows it first", async () => {
-    const other = "99999999-2222-4333-8444-555555555555";
     vi.mocked(invoke).mockResolvedValue([
       patchEvent(100, W, "/repo/a.ts"),
-      patchEvent(101, other, "/other/b.ts"),
+      patchEvent(101, OTHER, "/other/b.ts"),
       patchEvent(SEQ + 1, W, "/repo/later.ts"),
     ]);
     hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
@@ -281,6 +299,49 @@ describe("Allow beside a listed question", () => {
     expect(deny()).toBeEnabled();
   });
 
+  it.each([
+    ["null, as the adapter logs an item without them", { changes: null }],
+    ["empty", { changes: [] }],
+    ["left out", {}],
+  ])("does not take a call whose changes are %s for the patch", async (_what, input) => {
+    vi.mocked(invoke).mockResolvedValue([callEvent(100, W, input)]);
+    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
+    render(<AgentChat workerId={W} />);
+    await settle();
+    // Nor when the call arrives as an event of its own.
+    act(() => useAgentSessionStore.getState().applyEvent(callEvent(6001, W, input)));
+    arm();
+
+    expect(allow()).toBeDisabled();
+    expect(allow()).toHaveAccessibleDescription(
+      "The File Changes Could Not Be Found In The Log. Deny Still Works.",
+    );
+    expect(deny()).toBeEnabled();
+
+    vi.mocked(invoke).mockResolvedValue([patchEvent(100, W, "/repo/a.ts")]);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await settle();
+    arm();
+    expect(screen.getByRole("group", { name: /fileChange/ })).toHaveTextContent("/repo/a.ts");
+    expect(allow()).toBeEnabled();
+  });
+
+  it("shows the newest call of a file change, read back or heard", async () => {
+    vi.mocked(invoke).mockResolvedValue([
+      patchEvent(100, W, "/repo/older.ts"),
+      patchEvent(200, W, "/repo/newer.ts"),
+    ]);
+    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
+    render(<AgentChat workerId={W} />);
+    await settle();
+    const row = screen.getByRole("group", { name: /fileChange/ });
+    expect(row).toHaveTextContent("/repo/newer.ts");
+    expect(row).not.toHaveTextContent("/repo/older.ts");
+
+    act(() => useAgentSessionStore.getState().applyEvent(patchEvent(6001, W, "/repo/newest.ts")));
+    expect(row).toHaveTextContent("/repo/newest.ts");
+  });
+
   it("does not say the log has no patch when nobody could read the log", async () => {
     vi.mocked(invoke).mockRejectedValue(new Error("closed"));
     hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
@@ -294,6 +355,82 @@ describe("Allow beside a listed question", () => {
     );
     expect(deny()).toBeEnabled();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+});
+
+describe("an answer to a listed question", () => {
+  it("is not sent by a press that lands before the disarming is drawn", async () => {
+    hydrate(list(question()));
+    render(<AgentChat workerId={W} />);
+    arm();
+
+    act(() => {
+      // The window comes forward, and the same task's click finds the button as it was drawn.
+      window.dispatchEvent(new Event("focus"));
+      expect(allow()).toBeEnabled();
+      allow().click();
+    });
+    await settle();
+
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+    expect(allow()).toBeDisabled();
+  });
+
+  it("reads the list when it failed, and offers nothing the server has closed", async () => {
+    const answered = Promise.withResolvers<void>();
+    vi.mocked(agentPermissionRespond).mockReturnValue(answered.promise);
+    vi.mocked(listAgentSessions).mockResolvedValue(list());
+    hydrate(list(question()));
+    render(<AgentChat workerId={W} />);
+    arm();
+    fireEvent.click(allow());
+    // The list that closed it came while the answer was in flight, and left the row alone.
+    hydrate(list());
+    expect(listAgentSessions).not.toHaveBeenCalled();
+
+    answered.reject(new Error("The pipe is being closed."));
+    await settle();
+
+    expect(listAgentSessions).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("No Longer Open")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Allow" })).not.toBeInTheDocument();
+  });
+
+  it("can be given again when it failed and the server still asks", async () => {
+    vi.mocked(agentPermissionRespond).mockRejectedValueOnce(new Error("busy"));
+    vi.mocked(listAgentSessions).mockResolvedValue(list(question()));
+    hydrate(list(question()));
+    render(<AgentChat workerId={W} />);
+    arm();
+    fireEvent.click(allow());
+    await settle();
+
+    fireEvent.click(allow());
+    await settle();
+    expect(agentPermissionRespond).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Allowed")).toBeInTheDocument();
+  });
+
+  it("does not let the key still held down send the draft its focus lands on", async () => {
+    hydrate(list(question()));
+    render(<AgentChat workerId={W} />);
+    const box = screen.getByRole("textbox", { name: "Message Codex" });
+    fireEvent.input(box, { target: { value: "half a thought" } });
+    arm();
+    act(() => allow().focus());
+    fireEvent.click(allow());
+    await settle();
+    expect(box).toHaveFocus();
+
+    // Not swallowed only: a repeat must not start a new line either.
+    expect(fireEvent.keyDown(box, { key: "Enter", repeat: true })).toBe(false);
+    await settle();
+    expect(agentSendTurn).not.toHaveBeenCalled();
+    expect(box).toHaveValue("half a thought");
+
+    fireEvent.keyDown(box, { key: "Enter" });
+    await settle();
+    expect(agentSendTurn).toHaveBeenCalledExactlyOnceWith(W, "half a thought");
   });
 });
 

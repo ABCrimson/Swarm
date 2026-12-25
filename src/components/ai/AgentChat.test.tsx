@@ -425,7 +425,7 @@ describe("AgentChat", () => {
       turnId: "t1",
       toolUseId: "patch-f",
       name: "fileChange",
-      input: { changes: [] },
+      input: { changes: [{ path: "/r/a.ts", kind: "update" }] },
     });
     fire("agent_permission_request", {
       turnId: "t1",
@@ -499,7 +499,7 @@ describe("AgentChat", () => {
       turnId: "t1",
       toolUseId: "patch-11",
       name: "fileChange",
-      input: { changes: "x".repeat(600) },
+      input: { changes: [{ path: "/r/a.ts", kind: "update", diff: "x".repeat(600) }] },
     });
 
     fire("agent_permission_request", {
@@ -582,7 +582,7 @@ describe("AgentChat", () => {
       turnId: "t1",
       toolUseId: "patch-r",
       name: "fileChange",
-      input: { changes: [] },
+      input: { changes: [{ path: "/r/a.ts", kind: "update" }] },
     });
     fire("agent_permission_request", {
       turnId: "t1",

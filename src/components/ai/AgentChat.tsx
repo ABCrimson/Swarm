@@ -5,7 +5,7 @@ import { CodeText } from "#components/ui/CodeText";
 import { Pill, type PillTone } from "#components/ui/Pill";
 import { useArmed } from "#hooks/useArmed";
 import { useWholeRequest, type WholeRequest } from "#hooks/useWholeRequest";
-import { readAfterDeadline } from "#lib/agent-attach";
+import { changesOf, readAfterDeadline, readSessionList } from "#lib/agent-attach";
 import type { PermissionDecision } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
@@ -75,12 +75,6 @@ function toRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : { value };
-}
-
-/** The `changes` field of a Codex fileChange tool call's input. */
-function changesOf(input: unknown): unknown {
-  const { changes } = toRecord(input);
-  return changes;
 }
 
 function isTextBlock(value: unknown): value is { readonly type: "text"; readonly text: string } {
@@ -302,9 +296,12 @@ function MissingPart({
   const failed = whole.kind === "failed";
   return (
     <div className="flex flex-wrap items-end gap-2">
-      <p id={id} className={HOLD_REASON}>
-        {failed ? `${whole.reason} Deny Still Works.` : "Reading The Whole Request…"}
-      </p>
+      {/* The sentence is `shrink-0`, for the webview prompt's column; as a child of this row it would keep its one-line width and be cut. */}
+      <div className="min-w-0">
+        <p id={id} className={HOLD_REASON}>
+          {failed ? `${whole.reason} Deny Still Works.` : "Reading The Whole Request…"}
+        </p>
+      </div>
       {(failed || whole.retrying) && (
         <PassingButton
           size="sm"
@@ -337,12 +334,12 @@ function PermissionRow({
   const request = toRecord(payload.input);
   const { itemId } = request;
   const patch = isPatch
-    ? items.find(
+    ? items.findLast(
         (row): row is Extract<AgentTranscriptItem, { kind: "tool_call" }> =>
           row.kind === "tool_call" &&
           row.payload.toolUseId === itemId &&
           // A result whose call is not here makes a row without the changes.
-          changesOf(row.payload.input) !== undefined,
+          changesOf(row.payload.input) !== null,
       )
     : undefined;
   // The exact arguments are what the user approves; the provider's message
@@ -382,6 +379,12 @@ function PermissionRow({
     } catch (err) {
       if (setPermissionState(workerId, payload.requestId, "pending", "answering")) {
         toast.error(`Permission Answer Failed: ${escapeForDisplay(errorMessage(err))}`);
+        // A list that closed the question meanwhile left the row to its answer. Both
+        // providers take a second answer to a closed question without an error, so
+        // the row must not go on offering one.
+        readSessionList().catch((unread: unknown) => {
+          console.warn("AgentChat: the session list could not be read", unread);
+        });
       }
     }
   };
