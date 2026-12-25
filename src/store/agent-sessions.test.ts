@@ -1,6 +1,11 @@
+import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgentSessionStartedPayload } from "#lib/agent-events";
-import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-sessions";
+import {
+  type AgentTranscriptEvent,
+  useAgentSessionStore,
+  useSessionModel,
+} from "#store/agent-sessions";
 
 const W = "11111111-2222-4333-8444-555555555555";
 
@@ -78,5 +83,60 @@ describe("waitingApprovals", () => {
     });
 
     expect(waiting()).toBe(0);
+  });
+});
+
+describe("useSessionModel", () => {
+  const model = () => renderHook(() => useSessionModel(W)).result.current;
+  const change = (scope: "session" | "turn", to: string): void =>
+    store().changeModel({ workerId: W, turnId: "t1", from: "opus", to, scope, reason: "cyber" });
+
+  it("keeps a session change after the turn settles", () => {
+    change("session", "haiku");
+    expect(model()).toBe("haiku");
+
+    store().applyEvent(settle(1, "t1"));
+    expect(model()).toBe("haiku");
+  });
+
+  it("reverts a turn change when that turn settles, and only then", () => {
+    change("turn", "haiku");
+    expect(model()).toBe("haiku");
+
+    store().applyEvent(settle(1, "t0"));
+    expect(model()).toBe("haiku");
+    store().applyEvent(settle(2, "t1"));
+    expect(model()).toBe("opus");
+  });
+
+  it("shows the same model after a replay of the log", () => {
+    const play = (): void => {
+      store().setSession(W, SESSION);
+      change("session", "sonnet");
+      store().applyEvent(settle(1, "t1"));
+      store().changeModel({
+        workerId: W,
+        turnId: "t2",
+        from: "sonnet",
+        to: "haiku",
+        scope: "turn",
+        reason: "x",
+      });
+    };
+    play();
+    const live = model();
+    store().removeSession(W);
+    expect(model()).toBe("");
+    play();
+
+    expect(live).toBe("haiku");
+    expect(model()).toBe(live);
+  });
+
+  it("forgets a turn's model when the session is replaced", () => {
+    change("turn", "haiku");
+    store().setSession(W, SESSION);
+
+    expect(model()).toBe("opus");
   });
 });

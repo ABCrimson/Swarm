@@ -30,7 +30,7 @@ function sendRequestedCancel(workerId: string): void {
  * way `#hooks/useWorkerEvents` bridges `worker_*` onto the worker store:
  *
  * - `agent_session_started` → `setSession`, `agent_session_exited` →
- *   `removeSession`;
+ *   `removeSession`, `agent_model_changed` → `changeModel`;
  * - every transcript event (deltas, blocks, tool calls and results,
  *   permission requests, turn receipts) → `applyEvent`, so each
  *   session's chat is kept whether or not its `AgentChat` is mounted. Each
@@ -42,11 +42,12 @@ function sendRequestedCancel(workerId: string): void {
  */
 export function useAgentSessionEvents(): void {
   useEffect(() => {
-    const { setSession, removeSession, applyEvent } = useAgentSessionStore.getState();
+    const { setSession, removeSession, changeModel, applyEvent } = useAgentSessionStore.getState();
 
     const offs = [
       onEvent("agent_session_started", ({ payload }) => setSession(payload.workerId, payload)),
       onEvent("agent_session_exited", ({ payload }) => removeSession(payload.workerId)),
+      onEvent("agent_model_changed", ({ payload }) => changeModel(payload)),
       ...TRANSCRIPT_TYPES.map((type) =>
         onEvent(type, (e) => {
           applyEvent({ type, seq: e.seq, payload: e.payload } as AgentTranscriptEvent);

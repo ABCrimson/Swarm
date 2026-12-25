@@ -797,10 +797,11 @@ mod tests {
             AgentTurnStatus, CancelGranularity, Capabilities, PermissionDecision, ProviderId,
         };
         use crate::events::{
-            AgentBlockPayload, AgentPermissionRequestPayload, AgentSessionExitedPayload,
-            AgentSessionStartedPayload, AgentToolCallPayload, AgentToolResultPayload,
-            AgentTurnSettledPayload, AgentTurnStartedPayload, FileWrittenPayload,
-            SessionWorkerAddedPayload, SessionWorkerRemovedPayload,
+            AgentBlockPayload, AgentModelChangedPayload, AgentPermissionRequestPayload,
+            AgentSessionExitedPayload, AgentSessionStartedPayload, AgentToolCallPayload,
+            AgentToolResultPayload, AgentTurnSettledPayload, AgentTurnStartedPayload,
+            FileWrittenPayload, ModelChangeScope, SessionWorkerAddedPayload,
+            SessionWorkerRemovedPayload,
         };
 
         let worker_id = Uuid::nil();
@@ -919,6 +920,14 @@ mod tests {
                 usage: None,
                 duration_ms: 10,
                 num_turns: Some(1),
+            }),
+            SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
+                worker_id,
+                turn_id: Some("t1".to_string()),
+                from: "a".to_string(),
+                to: "b".to_string(),
+                scope: ModelChangeScope::Turn,
+                reason: "highRiskCyberActivity".to_string(),
             }),
             SwarmEvent::AgentSessionExited(AgentSessionExitedPayload {
                 worker_id,

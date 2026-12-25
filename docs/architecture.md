@@ -235,7 +235,7 @@ any thread/task ──EventSink::emit / emit_with / emit_awaiting_seq──▶ o
 
 ### Event catalogue
 
-27 event types, one `snake_case` tag each (`SwarmEvent` in `events/emitter.rs`; `swarm_event_tags!`
+28 event types, one `snake_case` tag each (`SwarmEvent` in `events/emitter.rs`; `swarm_event_tags!`
 keeps the tag list exhaustive). Payload fields are `camelCase`; each type's payload and whether it
 persists are in [api.md](api.md#type-tags), and the rule itself is Persistence by exclusion under
 [Ordered Event Core](#ordered-event-core).

@@ -23,7 +23,7 @@ import { SpawnWorkerDialog } from "#components/worker/SpawnWorkerDialog";
 import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
 import { escapeForDisplay } from "#lib/display-escape";
 import { matchesBinding } from "#lib/keybindings";
-import { useAgentSessionStore } from "#store/agent-sessions";
+import { useAgentSessionStore, useSessionModel } from "#store/agent-sessions";
 import {
   causalityInspectorAtom,
   detailPanelOpenAtom,
@@ -54,6 +54,7 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
   const branch = useWorkerStore((s) => s.workers.get(id)?.branch);
   const state = useWorkerStore((s) => s.workers.get(id)?.state);
   const agentSession = useAgentSessionStore((s) => s.sessions.get(id));
+  const sessionModel = useSessionModel(id);
   const [selectedId, setSelectedId] = useAtom(selectedWorkerIdAtom);
   const setDetailOpen = useSetAtom(detailPanelOpenAtom);
   const waiting = useWaitingWorkers().includes(id);
@@ -87,9 +88,7 @@ function WorkerRow({ id }: { readonly id: string }): React.ReactElement | null {
               {escapeForDisplay(branch)}
             </Pill>
           )}
-          {agentSession && (
-            <ProviderBadge provider={agentSession.provider} model={agentSession.model} />
-          )}
+          {agentSession && <ProviderBadge provider={agentSession.provider} model={sessionModel} />}
         </span>
         {waiting ? (
           <Pill tone="warning">Needs Approval</Pill>

@@ -64,6 +64,32 @@ describe("useAgentSessionEvents", () => {
     expect(session?.model).toBe("claude-sonnet-5");
   });
 
+  it("moves the session to the new model on agent_model_changed", () => {
+    const workerId = "33333333-4444-4555-8666-777777777777";
+    useAgentSessionStore.getState().setSession(workerId, {
+      workerId,
+      provider: "claude_code",
+      sessionKey: workerId,
+      model: "opus",
+      cwd: "/repo",
+      capabilities: CAPABILITIES,
+    });
+
+    renderHook(() => useAgentSessionEvents());
+    registered.get("agent_model_changed")?.({
+      payload: {
+        workerId,
+        turnId: null,
+        from: "opus",
+        to: "sonnet",
+        scope: "session",
+        reason: "refusal",
+      },
+    });
+
+    expect(useAgentSessionStore.getState().sessions.get(workerId)?.model).toBe("sonnet");
+  });
+
   it("removes the session on agent_session_exited", () => {
     const workerId = "22222222-3333-4444-8555-666666666666";
     useAgentSessionStore.getState().setSession(workerId, {

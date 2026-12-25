@@ -12,7 +12,7 @@ const PROVIDER_BADGE_CLASS =
 
 interface ProviderBadgeProps {
   readonly provider: ProviderId;
-  /** The session's model; empty when the provider runs its own default. */
+  /** The model that answers now (`useSessionModel`); empty when the provider runs its own default. */
   readonly model: string;
 }
 

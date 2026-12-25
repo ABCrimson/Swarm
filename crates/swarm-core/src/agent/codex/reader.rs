@@ -13,8 +13,8 @@ use tokio::sync::mpsc;
 use super::protocol::{
     ApprovalDecision, ApprovalRequest, ApprovalResponse, DeltaNotification, ErrorNotification,
     ErrorObject, ErrorResponse, INVALID_PARAMS, Incoming, Item, ItemNotification, METHOD_NOT_FOUND,
-    PermissionGrantScope, PermissionsResponse, RequestId, Response, RpcError,
-    ServerRequestResolved, TokenUsageNotification, Turn, TurnError, TurnNotification,
+    ModelReroutedNotification, PermissionGrantScope, PermissionsResponse, RequestId, Response,
+    RpcError, ServerRequestResolved, TokenUsageNotification, Turn, TurnError, TurnNotification,
     TurnStartResponse, TurnStatus, encode_line, method,
 };
 use super::state::{ApprovalKind, BlockStream, Inner, PendingApproval, Shared, TurnSlot};
@@ -24,8 +24,9 @@ use super::{RECENTLY_SETTLED, TURN_FAILED, TURN_INTERRUPTED};
 use crate::agent::adapter::{AgentTurnStatus, PermissionDecision, PermissionId, TurnId};
 use crate::error::AppError;
 use crate::events::{
-    AgentBlockPayload, AgentPermissionRequestPayload, AgentToolCallPayload, AgentToolResultPayload,
-    AgentTurnDeltaPayload, AgentTurnSettledPayload, SwarmEvent,
+    AgentBlockPayload, AgentModelChangedPayload, AgentPermissionRequestPayload,
+    AgentToolCallPayload, AgentToolResultPayload, AgentTurnDeltaPayload, AgentTurnSettledPayload,
+    ModelChangeScope, SwarmEvent,
 };
 
 /// Drains the child's framed stdout for the session's lifetime, then runs
@@ -259,6 +260,11 @@ fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
                 shared.state.lock().usage = Some((notification.turn_id, notification.token_usage));
             }
         }
+        method::MODEL_REROUTED => {
+            if let Some(notification) = parse(method, params) {
+                on_model_rerouted(shared, notification);
+            }
+        }
         method::SERVER_REQUEST_RESOLVED => {
             if let Some(ServerRequestResolved { request_id }) = parse(method, params) {
                 shared
@@ -270,6 +276,26 @@ fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
         }
         other => tracing::trace!(method = other, "codex adapter: notification not mapped"),
     }
+}
+
+/// `model/rerouted`: the server swaps the model of this turn only; the
+/// thread's model, and so every later turn, is unchanged.
+fn on_model_rerouted(shared: &Shared, notification: ModelReroutedNotification) {
+    if !shared.is_own_thread(&notification.thread_id) {
+        return;
+    }
+    let inner = shared.state.lock();
+    if inner.closing {
+        return;
+    }
+    shared.emit(SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
+        worker_id: shared.worker_id,
+        turn_id: Some(notification.turn_id),
+        from: notification.from_model,
+        to: notification.to_model,
+        scope: ModelChangeScope::Turn,
+        reason: notification.reason,
+    }));
 }
 
 /// `item/started`: tool-like items become `agent_tool_call`; text items
