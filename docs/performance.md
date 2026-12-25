@@ -170,7 +170,7 @@ The frontend builds with Vite 8.5 (beta) using the Rolldown bundler. The React C
 
 ```ts
 build: {
-  sourcemap: true,
+  sourcemap: mode === "web" || TAURI_ENV_DEBUG === "true",
   target: "esnext",
   modulePreload: { polyfill: false },
   rolldownOptions: {
@@ -180,6 +180,8 @@ build: {
   },
 }
 ```
+
+A release desktop build writes no source maps, because `tauri-codegen` embeds every file in `dist/` and a release webview has no inspector to read them; `pnpm build --sourcemap` turns them back on.
 
 `esnext` is safe because WebView2 is Chromium and WKWebView/WebKitGTK are current WebKit; the one engine gap, Temporal, is polyfilled at boot (`src/boot.ts`). The code also calls iterator helpers, `Error.isError` and `RegExp.escape` unguarded, so the WebKit floor is Safari 18.4: `bundle.macOS.minimumSystemVersion` is `15.4`, the oldest macOS that guarantees it. The Chromium floor is 136 (`RegExp.escape`): `bundle.windows.minimumWebview2Version` makes both Windows installers update an older WebView2. The NSIS installer skips the update without an EdgeUpdate registry path, and when an update fails it asks Abort, Retry or Ignore; only Ignore installs over the old runtime, so the NSIS path has no hard floor. The MSI runs the update as a checked custom action, so a failed update fails the MSI install (`vite.config.ts` states the reasoning).
 
