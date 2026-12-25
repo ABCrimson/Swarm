@@ -187,7 +187,11 @@ export function LogViewer(): React.ReactElement {
         onSelectSource={setSelectedSource}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        onClear={clear}
+        onClear={() => {
+          clear();
+          // The cleared store lists no sources, so a kept selection would filter invisibly.
+          setSelectedSource(null);
+        }}
       />
 
       {!autoScroll && filteredEntries.length > 0 && (
@@ -240,7 +244,7 @@ export function LogViewer(): React.ReactElement {
               body={
                 entries.length === 0
                   ? "Workers And The App Write Here As They Run"
-                  : "Clear A Level Or The Search To See More"
+                  : "Turn On More Levels, Choose All Sources Or Clear The Search To See More"
               }
             />
           </div>
