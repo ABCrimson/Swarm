@@ -1,4 +1,4 @@
-import "#test/dom-polyfills";
+import "#test/top-layer-shim";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";

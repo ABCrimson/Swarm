@@ -2,7 +2,7 @@
 // (top layer, light dismiss, Escape), keyboard-reachable with a roving
 // focus, per-worker model pinning, and the verification gating toast.
 
-import "#test/dom-polyfills";
+import "#test/top-layer-shim";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getDefaultStore } from "jotai";

@@ -1,4 +1,4 @@
-import "#test/dom-polyfills";
+import "#test/top-layer-shim";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";

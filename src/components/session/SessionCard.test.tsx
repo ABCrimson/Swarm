@@ -1,5 +1,5 @@
-import "#test/dom-polyfills";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import "#test/top-layer-shim";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionCard } from "#components/session/SessionCard";
@@ -205,7 +205,9 @@ describe("SessionCard", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: /^Test Session/ }), { buttons: 0 });
     const menu = screen.getByRole("menu");
     expect(menu.matches(":popover-open")).toBe(true);
-    expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus();
+    await waitFor(() =>
+      expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus(),
+    );
 
     await user.click(within(menu).getByRole("menuitem", { name: "Save As Template" }));
     expect(props.onCreateTemplate).toHaveBeenCalledExactlyOnceWith(SESSION_ID);
@@ -223,7 +225,9 @@ describe("SessionCard", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve)));
 
     expect(menu.matches(":popover-open")).toBe(true);
-    expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus();
+    await waitFor(() =>
+      expect(within(menu).getByRole("menuitem", { name: "Export As JSON" })).toHaveFocus(),
+    );
   });
 
   it("opens nothing on a later release once the held right-click's gesture was cancelled", async () => {

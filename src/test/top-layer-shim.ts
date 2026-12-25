@@ -1,12 +1,14 @@
 /**
- * Test-only stand-ins for the top-layer APIs jsdom 31 does not implement:
+ * Test-only stand-ins for the platform APIs jsdom 31 does not implement:
  * `HTMLDialogElement.showModal()/close()` (Escape fires `cancel`, then
  * closes) and the Popover API (`showPopover`/`hidePopover`,
- * `:popover-open`, `toggle` events with `newState`, and light dismiss of
- * `popover="auto"` on Escape or an outside pointer press). As in
+ * `:popover-open`, `toggle` events, `popovertarget` buttons, and light dismiss of
+ * `popover="auto"` on Escape or an outside pointer press), plus no-op
+ * `ResizeObserver` and `scrollIntoView`. As in
  * browsers, `close` and `toggle` arrive as queued tasks, not
  * synchronously, and pending toggles coalesce. Import it from
- * a test file that renders a native dialog or popover. Each shim installs
+ * a test file that renders a native dialog, a popover or a widget that
+ * observes layout. Each shim installs
  * only where jsdom lacks the API, so a jsdom that ships it takes over.
  */
 
@@ -53,7 +55,7 @@ if (typeof (HTMLElement.prototype as Partial<Popover>).showPopover !== "function
     const first = queued?.oldState ?? oldState;
     const timer = setTimeout(() => {
       pending.delete(element);
-      element.dispatchEvent(Object.assign(new Event("toggle"), { oldState: first, newState }));
+      element.dispatchEvent(new ToggleEvent("toggle", { oldState: first, newState }));
     });
     pending.set(element, { oldState: first, timer });
   };
@@ -96,10 +98,32 @@ if (typeof (HTMLElement.prototype as Partial<Popover>).showPopover !== "function
       }
     }
   };
-  document.addEventListener("pointerdown", (event) =>
-    lightDismiss((popover) => popover.contains(event.target as Node)),
-  );
+  /** The id of the popover that a click on `target` toggles, if it is in a `popovertarget` button. */
+  const invokedId = (target: EventTarget | null): string | null | undefined =>
+    target instanceof Element
+      ? target.closest("[popovertarget]")?.getAttribute("popovertarget")
+      : undefined;
+  // A press on a popover's own button keeps it, or the click after it would reopen it.
+  document.addEventListener("pointerdown", (event) => {
+    const invoked = invokedId(event.target);
+    lightDismiss((popover) => popover.contains(event.target as Node) || popover.id === invoked);
+  });
+  document.addEventListener("click", (event) => {
+    const popover = document.getElementById(invokedId(event.target) ?? "") as Popover | null;
+    if (!popover) return;
+    if (open.has(popover)) popover.hidePopover();
+    else popover.showPopover();
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") lightDismiss(() => false);
   });
 }
+
+// jsdom does no layout, so an observer that never fires is faithful.
+globalThis.ResizeObserver ??= class {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+};
+
+Element.prototype.scrollIntoView ??= function scrollIntoView(): void {};

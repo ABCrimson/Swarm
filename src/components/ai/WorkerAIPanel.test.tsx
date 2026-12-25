@@ -6,7 +6,7 @@
 // page), the desktop-only notice in place of the webview chat's model
 // selector, Inject Instruction and Queue buttons and instruction input.
 
-import "#test/dom-polyfills";
+import "#test/top-layer-shim";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
