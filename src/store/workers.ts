@@ -54,6 +54,8 @@ function keepOutputTail(output: string): string {
 /** Reactive state slice for the worker registry. */
 interface WorkerStoreState {
   readonly workers: Map<string, Worker>;
+  /** Whether the backend's own list is in: before it is, an id that is missing here may still be alive. */
+  readonly listed: boolean;
 }
 
 /** Mutation actions for managing workers in the store. */
@@ -92,6 +94,7 @@ export const useWorkerStore = create<WorkerStoreState & WorkerStoreActions>()(
   subscribeWithSelector(
     immer((set) => ({
       workers: new Map(),
+      listed: false,
 
       addWorker(worker) {
         set((s) => {

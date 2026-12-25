@@ -68,7 +68,7 @@ describe("useWorkerEvents", () => {
     seq = 0;
     listeners.clear();
     resetEventBus();
-    useWorkerStore.setState({ workers: new Map() });
+    useWorkerStore.setState({ workers: new Map(), listed: false });
     useWorkerAgentStore.setState({ metadata: new Map() });
     useSessionStore.setState({ sessions: new Map() });
     getDefaultStore().set(selectedWorkerIdAtom, null);
@@ -85,6 +85,7 @@ describe("useWorkerEvents", () => {
 
       await waitFor(() => expect(useWorkerStore.getState().workers.size).toBe(2));
       expect(useWorkerStore.getState().workers.get(W2)?.state).toBe("paused");
+      expect(useWorkerStore.getState().listed).toBe(true);
     });
 
     it("does not bring back a worker killed while the list was in flight", async () => {
@@ -125,6 +126,7 @@ describe("useWorkerEvents", () => {
       );
       emit("worker_spawned", { workerId: W1, name: "Later", pid: null });
       expect(useWorkerStore.getState().workers.has(W1)).toBe(true);
+      expect(useWorkerStore.getState().listed).toBe(false);
     });
   });
 

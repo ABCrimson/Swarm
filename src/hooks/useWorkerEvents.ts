@@ -94,7 +94,9 @@ export function useWorkerEvents(): void {
     let unmounted = false;
     listWorkers()
       .then((workers) => {
-        if (!unmounted) addMissingWorkers(workers.filter((w) => !killedWhileHydrating.has(w.id)));
+        if (unmounted) return;
+        addMissingWorkers(workers.filter((w) => !killedWhileHydrating.has(w.id)));
+        useWorkerStore.setState({ listed: true });
       })
       .catch((err: unknown) => console.error("useWorkerEvents: could not load workers", err))
       .finally(() => {
