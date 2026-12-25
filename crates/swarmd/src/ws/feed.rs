@@ -159,8 +159,9 @@ async fn replay(
         let last_page = page.len() < page_size as usize;
         for stored in page {
             let seq = stored.seq;
-            // Serialized straight from the row: the same JSON as a live
-            // `DomainEvent`, with no intermediate `Value` tree.
+            // The envelope is serialized straight from the row; its payload was parsed into a
+            // `Value` when the row was read, so only the key order inside `payload` can differ
+            // from the live `DomainEvent`.
             let text =
                 serde_json::to_string(&stored).map_err(|e| FeedEnd::Replay(e.to_string()))?;
             events
