@@ -85,14 +85,23 @@ function buildFileRows(preflight: ShipPreflight): FileRow[] {
 }
 
 /**
- * The literal argv sequence one *specific* action will run — never a
+ * The git steps one *specific* action runs, in order, without the options
+ * that only harden them (the paths go to `git add` on stdin; the push names
+ * the commit id, so the upstream is set by a separate command) — never a
  * blanket plan shared across all three buttons, so "Commit Only" never
  * shows a `git push` line it isn't about to execute.
  */
 function commandPlanFor(mode: StagingMode, includePush: boolean, includeCompare: boolean): string {
   const steps =
-    mode === "all" ? ["git add -- <files>", "git commit"] : ["git commit (Already-Staged Index)"];
-  if (includePush) steps.push("git push -u origin <branch>");
+    mode === "all"
+      ? ["git add (Every File Not Skipped)", "git commit"]
+      : ["git commit (Already-Staged Index)"];
+  if (includePush) {
+    steps.push(
+      "git push origin <commit>:refs/heads/<branch>",
+      "git branch --set-upstream-to=origin/<branch>",
+    );
+  }
   if (includeCompare) steps.push("Open Compare Page");
   return `Will Run: ${steps.join(", ")}`;
 }
@@ -246,7 +255,7 @@ function CausalRecordSection({
  * The confirm step of the ship flow: branch/base/remote summary,
  * ahead/behind, diff stat + per-file rows (including Skipped), the
  * editable commit message, and the three ship actions — each labeled
- * with its own literal command plan. Commit Only / Commit + Push are
+ * with its own abridged command plan. Commit Only / Commit + Push are
  * disabled until `preflight.canShip` and the message is non-empty; the
  * compare action additionally requires `preflight.hostSupportsCompare`
  * — a non-GitHub remote disables *only* that one action, since the

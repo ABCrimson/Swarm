@@ -370,15 +370,11 @@ describe("ShipPreview — ship action gating", () => {
 
   it("labels each action with only the commands that action runs", () => {
     renderPreview();
-    expect(screen.getByText("Will Run: git add -- <files>, git commit")).toBeInTheDocument();
-    expect(
-      screen.getByText("Will Run: git add -- <files>, git commit, git push -u origin <branch>"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Will Run: git add -- <files>, git commit, git push -u origin <branch>, Open Compare Page",
-      ),
-    ).toBeInTheDocument();
+    const commit = "Will Run: git add (Every File Not Skipped), git commit";
+    const push = `${commit}, git push origin <commit>:refs/heads/<branch>, git branch --set-upstream-to=origin/<branch>`;
+    expect(screen.getByText(commit)).toBeInTheDocument();
+    expect(screen.getByText(push)).toBeInTheDocument();
+    expect(screen.getByText(`${push}, Open Compare Page`)).toBeInTheDocument();
   });
 });
 
