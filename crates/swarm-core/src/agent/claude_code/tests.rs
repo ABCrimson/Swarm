@@ -1726,21 +1726,22 @@ fn repo_deny_entries_take_only_deny_strings() {
 }
 
 /// Text that is not a JSON object is reported as `None` (so the caller can
-/// warn), never read as an empty list: invalid JSON, a byte-order mark and
-/// a non-object root.
+/// warn), never read as an empty list: invalid JSON and a non-object root.
 #[test]
 fn repo_deny_entries_report_malformed_settings() {
-    let bom = format!("\u{feff}{}", r#"{"permissions":{"deny":["Bash"]}}"#);
-    for malformed in [
-        "",
-        "not json",
-        "{ not json",
-        "[\"Bash\"]",
-        "null",
-        bom.as_str(),
-    ] {
+    for malformed in ["", "not json", "{ not json", "[\"Bash\"]", "null"] {
         assert_eq!(repo_deny_entries(malformed), None, "{malformed:?}");
     }
+}
+
+/// Windows PowerShell 5.1's `Set-Content -Encoding utf8` starts the file
+/// with a byte-order mark, and the CLI honours such a file.
+#[test]
+fn repo_deny_entries_read_past_a_byte_order_mark() {
+    assert_eq!(
+        repo_deny_entries("\u{feff}{\"permissions\":{\"deny\":[\"Bash\"]}}"),
+        Some(vec!["Bash".to_owned()])
+    );
 }
 
 #[test]

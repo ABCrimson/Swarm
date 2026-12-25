@@ -165,12 +165,14 @@ pub(super) fn inline_settings_json(tier: ClaudeCodeTrustTier, repo_deny: &[Strin
 
 /// The `permissions.deny` string entries of a repo's
 /// `.claude/settings.json` text, in order, or `None` when the text is not
-/// a JSON object (invalid JSON, a byte-order mark, a non-object root), so
-/// the caller can say so. Anything else in the file (`env`,
-/// `apiKeyHelper`, hooks, `allow`, `defaultMode`, ...) is never read;
-/// non-string entries and empty strings are skipped, and an object
-/// without a deny list yields an empty one.
+/// a JSON object (invalid JSON, a non-object root), so the caller can say
+/// so. A leading byte-order mark is dropped, as the CLI itself does
+/// (2.1.358). Anything else in the file (`env`, `apiKeyHelper`, hooks,
+/// `allow`, `defaultMode`, ...) is never read; non-string entries and
+/// empty strings are skipped, and an object without a deny list yields an
+/// empty one.
 pub(super) fn repo_deny_entries(settings: &str) -> Option<Vec<String>> {
+    let settings = settings.strip_prefix('\u{feff}').unwrap_or(settings);
     let Ok(serde_json::Value::Object(root)) = serde_json::from_str(settings) else {
         return None;
     };

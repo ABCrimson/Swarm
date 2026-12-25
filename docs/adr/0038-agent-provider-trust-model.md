@@ -43,7 +43,7 @@ still fits (about 13 KiB in the worst case). SWARM uses at most
 1 MiB of the file: the read stops one byte past the cap to tell a file of exactly 1 MiB from a longer
 one, because the reported length cannot be trusted (a symlink to `/proc/self/pagemap` reports a
 regular file of length 0 and then yields zeros without end). A longer, unreadable, non-UTF-8 or
-non-object file contributes no entries and is logged.
+non-object file contributes no entries and is logged. A leading BOM is dropped.
 
 **Deny lists.** Every tier denies `EnterWorktree`, `ExitWorktree` and `Agent(isolation:*)` (the Agent tool's `isolation` parameter gives a subagent its own branch and checkout, or with `remote` a cloud sandbox). Restricted also denies
 `PowerShell` (the flag removes it; the entry is a second fence, like `Bash`), `DesignSync` (writes to
