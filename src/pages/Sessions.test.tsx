@@ -544,6 +544,7 @@ describe("deleting a template", () => {
     expect(toast.success).toHaveBeenCalledWith(String.raw`Template "a\u202Eb" Deleted`);
     expect(mockApplyTemplate).not.toHaveBeenCalled();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close Template Selector" })).toHaveFocus();
   });
 
   it("deletes nothing on Cancel", async () => {

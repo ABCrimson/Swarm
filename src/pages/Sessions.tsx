@@ -340,7 +340,13 @@ export function Sessions(): React.ReactElement {
             confirmLabel="Delete Template"
             onClose={(confirmed) => {
               setTemplateToDelete(null);
-              if (confirmed) void deleteTemplateWithReport(templateToDelete);
+              if (!confirmed) return;
+              // The pressed Delete button unmounts with its card, and the re-read hides the
+              // other cards for a moment, so focus moves to a control that stays.
+              document
+                .querySelector<HTMLElement>('button[aria-label="Close Template Selector"]')
+                ?.focus();
+              void deleteTemplateWithReport(templateToDelete);
             }}
           >
             "{escapeForDisplay(templateToDelete.name)}" Will Be Deleted. This Cannot Be Undone.
