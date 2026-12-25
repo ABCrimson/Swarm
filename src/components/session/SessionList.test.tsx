@@ -1,4 +1,5 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { Activity } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionList } from "#components/session/SessionList";
 import { useSessionStore } from "#store/sessions";
@@ -19,6 +20,7 @@ function addSession(name: string, updatedAt: string, tags?: string[]): Session {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   const state = useSessionStore.getState();
   for (const [id] of state.sessions) state.removeSession(id);
   state.setActiveSession(null);
@@ -51,6 +53,26 @@ describe("SessionList", () => {
       "aria-current",
       "true",
     );
+  });
+
+  it("keeps the relative times current, at once when a hidden list is shown again", () => {
+    vi.useFakeTimers({ now: Date.parse("2026-09-01T10:00:00.000Z") });
+    addSession("Sprint", "2026-09-01T10:00:00.000Z");
+    const list = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <SessionList onDelete={vi.fn()} onExport={vi.fn()} onCreateTemplate={vi.fn()} />
+      </Activity>
+    );
+    const { rerender } = render(list("visible"));
+    expect(screen.getByText("now")).toBeInTheDocument();
+
+    act(() => vi.advanceTimersByTime(5 * 60_000));
+    expect(screen.getByText("5 minutes ago")).toBeInTheDocument();
+
+    rerender(list("hidden"));
+    act(() => vi.advanceTimersByTime(55 * 60_000));
+    rerender(list("visible"));
+    expect(screen.getByText("1 hour ago")).toBeInTheDocument();
   });
 
   // Rows must stay in normal flow and size to their card. An absolutely

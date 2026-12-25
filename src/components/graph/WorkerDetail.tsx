@@ -8,6 +8,7 @@ import { useShallow } from "zustand/react/shallow";
 import { Badge, stateLabels } from "#components/ui/Badge";
 import { CodeText } from "#components/ui/CodeText";
 import { Pill } from "#components/ui/Pill";
+import { useNow } from "#hooks/useNow";
 import { useWorker } from "#hooks/useWorker";
 import { stripAnsi } from "#lib/ansi";
 import { walkCausalityChain } from "#lib/causality-walk";
@@ -73,16 +74,6 @@ const selectNames = (s: { workers: ReadonlyMap<string, Worker> }): Record<string
 interface CauseChain {
   readonly startSeq: number;
   readonly rows: readonly DomainEvent[];
-}
-
-/** The current time, refreshed every `intervalMs`. */
-function useNow(intervalMs: number): number {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(id);
-  }, [intervalMs]);
-  return now;
 }
 
 function DetailRow({
