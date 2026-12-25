@@ -330,6 +330,19 @@ describe("Settings — worker registry cap", () => {
     expect(cap).toHaveValue(12);
   });
 
+  it("rounds a typed decimal to a whole number before it is sent", async () => {
+    const user = userEvent.setup();
+    await renderPage(<SettingsWithBridge />);
+
+    const cap = screen.getByLabelText("Worker Registry Cap");
+    await user.clear(cap);
+    await user.type(cap, "2.6{Enter}");
+
+    await waitFor(() => expect(setMaxWorkers).toHaveBeenCalledWith(3));
+    expect(setMaxWorkers).not.toHaveBeenCalledWith(2.6);
+    expect(cap).toHaveValue(3);
+  });
+
   it("shows and announces the cap the backend reports when it differs from the request", async () => {
     vi.mocked(setMaxWorkers).mockResolvedValue(10);
     const user = userEvent.setup();

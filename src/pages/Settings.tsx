@@ -194,8 +194,8 @@ function Toggle({
  * Numeric setting with a unit.
  *
  * Edits are staged in a local draft and committed only on blur or Enter,
- * clamped to [min, max] (blank input restores the current value). Never
- * commits per keystroke: several consumers apply values destructively the
+ * clamped to [min, max] and rounded to a whole number (blank input restores
+ * the current value). Never commits per keystroke: several consumers apply values destructively the
  * moment they change (log retention trims entries, the history cap evicts
  * workers), so a half-typed "1" on the way to "1000" must never reach them.
  */
@@ -237,7 +237,7 @@ function NumberField({
 
   const commit = (raw: string): void => {
     setDraft(null);
-    const next = clampNumberInput(raw, min, max, value);
+    const next = Math.round(clampNumberInput(raw, min, max, value));
     if (next !== value) onChange(next);
   };
 
