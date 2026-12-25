@@ -101,13 +101,15 @@ export interface AgentTranscript {
   /**
    * The turn currently producing events — what Cancel targets.
    * `agent_send_turn` returns no turn id, but a session runs its turns
-   * strictly in order, so the latest event's `turnId` is the running one.
+   * strictly in order, so the latest output event's `turnId` is the running
+   * one. A permission request sets it only when no turn has an id yet.
    */
   readonly currentTurnId: string | null;
   /**
    * The user bubble whose turn a Cancel is waiting for, pressed before that
    * turn's first event gave it an id; `null` when none waits. It names the
-   * bubble, so it can never cancel another turn.
+   * bubble, so it is dropped when that bubble's turn settles or its send is
+   * refused, and never carries over to this window's next message.
    */
   readonly cancelRequestedFor: string | null;
   /**
@@ -268,8 +270,11 @@ function reduce(
     }
     case "agent_permission_request": {
       const request = event.payload;
-      // A turn's first event can be a request, and that turn must be cancellable.
-      t.currentTurnId = request.turnId;
+      // A turn's first event can be a request, and that turn must be
+      // cancellable. A turn already running keeps its id: Codex forwards a
+      // sub-agent's request with the sub-agent's own turn id, which Cancel
+      // cannot stop.
+      t.currentTurnId ??= request.turnId;
       mapTurn(t, request.turnId);
       // A request that carries a suggested decision reports one the
       // provider already made (a Claude Code denial, classified or not);

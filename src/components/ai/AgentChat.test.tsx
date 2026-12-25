@@ -696,6 +696,7 @@ describe("AgentChat", () => {
 
     await user.type(box, "  {Enter}");
     expect(agentSendTurn).not.toHaveBeenCalled();
+    expect(box).toHaveValue("  ");
 
     await user.type(box, "draft");
     fireEvent.keyDown(box, { key: "Enter", isComposing: true });
@@ -791,6 +792,24 @@ describe("AgentChat", () => {
     fire("agent_permission_request", {
       turnId: "t1",
       requestId: "req-first",
+      tool: "commandExecution",
+      input: { command: "ls" },
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+
+    expect(agentCancel).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "t1");
+  });
+
+  it("keeps Cancel on the running turn when a request names another turn", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+    await submit("first");
+
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 0, kind: "text", text: "working" });
+    fire("agent_permission_request", {
+      turnId: "child",
+      requestId: "req-child",
       tool: "commandExecution",
       input: { command: "ls" },
     });
