@@ -15,11 +15,11 @@ use swarm_core::commands::{Ctx, Registry};
 use swarm_core::orchestration::EVENT_CHANNEL;
 use swarm_core::runtime::{Runtime, RuntimeConfig, RuntimeStartError};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
-use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::MAIN_WINDOW;
 use crate::attention::Attention;
 use crate::commands::native::WebviewStores;
+use crate::message_box::{Buttons, MessageBox};
 
 /// Why SWARM Orchestrator could not start. `Display` is the Title Case
 /// text the startup dialog shows.
@@ -153,16 +153,13 @@ fn report_with_dialog<R: tauri::Runtime>(
 ) {
     tracing::error!(%error, "SWARM Orchestrator failed to start");
     eprintln!("{error}");
-    let mut dialog = app
-        .dialog()
-        .message(error.to_string())
-        .title("SWARM Orchestrator")
-        .kind(MessageDialogKind::Error);
-    if let Some(parent) = parent {
-        dialog = dialog.parent(parent);
-    }
     let exit = app.clone();
-    dialog.show(move |_| exit.exit(1));
+    MessageBox {
+        title: "SWARM Orchestrator",
+        text: error.to_string(),
+        buttons: Buttons::Dismiss,
+    }
+    .show(app, parent, move |_| exit.exit(1));
 }
 
 #[cfg(test)]

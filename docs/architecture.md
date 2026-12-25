@@ -543,6 +543,10 @@ with a `StoreError` object.
   up the writer instead of losing events), manage `Ctx`, `Registry`, the webview's store files
   (`WebviewStores`, once the runtime holds the data directory's lock) and the runtime, then show the main
   window (created hidden). A start failure is shown in a non-blocking dialog and the app exits.
+- `message_box.rs`: the startup error and the quit question. On Linux they are GTK dialogs drawn here, not the
+  dialog plugin's: without its `gtk3` feature the plugin runs `zenity`, and reports a missing `zenity` as the
+  user declining, so a quit could never be confirmed. The webview has no message-box permission
+  (`dialog:allow-open` and `dialog:allow-save` only) and asks with `ConfirmDialog` for the same reason.
 - `commands/command_list.rs` is the one list of app command names (registry, then native). `commands/mod.rs` expands it through `commands!` into one forwarder per registry command (arguments in, registry JSON out, untouched); `build.rs` hands the same names to `tauri_build::AppManifest::commands`, which generates `allow-<command>`/`deny-<command>` for each. `commands/native.rs` holds `check_for_updates`, `open_worker_directory` and `send_notification`, and `commands/native/store.rs` the five `store_*` commands with their per-file debounced save.
 - `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit

@@ -224,11 +224,12 @@ jobs:
       # system libraries the workspace links on Linux (rustls: no OpenSSL;
       # no tray, so no appindicator). The bare container also lacks a C
       # toolchain and pkg-config (build-essential, pkgconf) and `ps`/`kill`
-      # (procps), which the swarm-core and swarmd tests call.
+      # (procps), which the swarm-core and swarmd tests call, and a display
+      # (xvfb) for the message box test.
       - uses: $/.github/actions/ubuntu-container
         if: runner.os == 'Linux'
         with:
-          packages: build-essential pkgconf procps libwebkit2gtk-4.1-dev
+          packages: build-essential pkgconf procps libwebkit2gtk-4.1-dev xvfb
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -252,6 +253,11 @@ jobs:
 
       - name: Tests
         run: cargo test --workspace --locked --all-targets
+
+      # The GTK message boxes need a display; the container has none.
+      - name: Message Boxes (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a cargo test --locked -p swarm-desktop message_box -- --ignored
 
       # Doctests run for the Tauri-free crates only. On Windows, tauri-build's
       # static VC runtime support writes a stub msvcrt.lib into the desktop

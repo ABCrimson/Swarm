@@ -31,9 +31,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use swarm_core::commands::Ctx;
 use tauri::menu::{MenuEvent, MenuId};
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::MAIN_WINDOW;
+use crate::message_box::{Buttons, MessageBox};
 
 /// The dialog's title.
 const TITLE: &str = "Quit SWARM Orchestrator?";
@@ -219,25 +219,22 @@ fn guard<R: tauri::Runtime>(
 /// Asks whether to quit, over the main window. The dialog does not block
 /// the event loop; the answer arrives in its callback.
 fn confirm<R: tauri::Runtime>(app: &AppHandle<R>, workers: usize) {
-    let mut dialog = app
-        .dialog()
-        .message(body(workers))
-        .title(TITLE)
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "Quit".to_owned(),
-            "Keep Running".to_owned(),
-        ));
-    if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
-        dialog = dialog.parent(&main);
-    }
-    let app = app.clone();
-    dialog.show(move |quit| {
-        if let Some(state) = app.try_state::<QuitGuard>() {
+    let question = MessageBox {
+        title: TITLE,
+        text: body(workers),
+        buttons: Buttons::Choice {
+            accept: "Quit",
+            decline: "Keep Running",
+        },
+    };
+    let main = app.get_webview_window(MAIN_WINDOW);
+    let handle = app.clone();
+    question.show(app, main.as_ref(), move |quit| {
+        if let Some(state) = handle.try_state::<QuitGuard>() {
             state.answer(quit);
         }
         if quit {
-            app.exit(0);
+            handle.exit(0);
         }
     });
 }

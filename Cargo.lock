@@ -4102,6 +4102,7 @@ name = "swarm-desktop"
 version = "0.14.1"
 dependencies = [
  "glob",
+ "gtk",
  "parking_lot 0.13.0",
  "serde",
  "serde_json",

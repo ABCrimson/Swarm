@@ -91,12 +91,16 @@ swarm-core                = { path = "crates/swarm-core" }
 tauri                     = { version = "=3.0.0-alpha.7", features = ["dynamic-acl", "image-png"] }
 tauri-runtime-wry         = "=3.0.0-alpha.7"
 tauri-build               = "=3.0.0-alpha.5"
+# Linux only: the GTK 3 bindings tauri-runtime-wry links, for swarm-desktop's
+# message boxes. It has to be the version tauri resolves.
+gtk                       = "=0.19.0"
 tauri-plugin-fs           = "=3.0.0-alpha.3"
 # The XDG Desktop Portal backend on Linux, not the default `gtk3` one: that
 # links rfd's gtk-sys 0.18, and tauri 3.0.0-alpha.7 links gtk-sys 0.19 (cargo
-# allows one `links = "gtk-3"` crate). It draws message dialogs with `zenity`,
-# and pickers too when no portal answers, so the .deb depends on that package
-# (tauri.conf.json `bundle.linux.deb`). No effect on Windows or macOS.
+# allows one `links = "gtk-3"` crate). File pickers fall back to `zenity` when
+# no portal answers, so the .deb depends on that package (tauri.conf.json
+# `bundle.linux.deb`). It would draw message boxes with `zenity` alone, so
+# swarm-desktop draws its own (`message_box.rs`). No effect on Windows or macOS.
 tauri-plugin-dialog       = { version = "=3.0.0-alpha.4", default-features = false, features = ["xdg-portal"] }
 tauri-plugin-opener       = "=3.0.0-alpha.3"
 # Default features minus zip (v1 .zip/.AppImage.tar.gz only); createUpdaterArtifacts ships raw .exe/.msi/.AppImage.
