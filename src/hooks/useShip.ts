@@ -35,7 +35,7 @@ import { errorMessage } from "#lib/is-error";
 import { CLAUDE_MODELS } from "#lib/models";
 import { composeShipBody, generateCausalProse } from "#lib/ship-causal";
 import { plainLead } from "#lib/ship-lead";
-import { generateCommitMessage } from "#lib/ship-message";
+import { generateCommitMessage, shippableCandidatePaths } from "#lib/ship-message";
 import {
   gitPush,
   gitShipPreflight,
@@ -77,6 +77,8 @@ export interface ShipSnapshot {
   readonly state: ShipState;
   readonly preflight: ShipPreflight | null;
   readonly message: string;
+  /** The last generated `message`; while the two are equal the user has not edited it, so a new preflight may regenerate it. */
+  readonly seededMessage: string;
   readonly mode: StagingMode;
   readonly progress: readonly ShipProgressRow[];
   readonly error: ShipError | null;
@@ -128,11 +130,12 @@ type ShipAction =
 
 type ShipDispatch = (action: ShipAction) => void;
 
-/** The state a worker's ship flow starts in (and returns to on `reset`, minus message/mode). */
+/** The state a worker's ship flow starts in (and returns to on `reset`, minus message/seededMessage/mode). */
 export const INITIAL_SHIP_SNAPSHOT: ShipSnapshot = {
   state: "idle",
   preflight: null,
   message: "",
+  seededMessage: "",
   mode: "all",
   progress: [],
   error: null,
@@ -143,6 +146,23 @@ export const INITIAL_SHIP_SNAPSHOT: ShipSnapshot = {
   aiProseState: "idle",
   aiProseError: null,
 };
+
+/**
+ * The commit message for a newly fetched preflight: regenerated for the
+ * snapshot's mode while the user has not edited it, or left it blank. An
+ * edit always stays. So does an unedited message once nothing is left to
+ * commit (a commit landed and its push failed): the compare page's title
+ * comes from it on the retry.
+ */
+function reseed(
+  { message, seededMessage, mode }: ShipSnapshot,
+  preflight: ShipPreflight,
+): Pick<ShipSnapshot, "message" | "seededMessage"> {
+  const keep = message !== seededMessage || shippableCandidatePaths(preflight, mode).length === 0;
+  if (message.trim() !== "" && keep) return { message, seededMessage };
+  const generated = generateCommitMessage(preflight, mode);
+  return { message: generated, seededMessage: generated };
+}
 
 /**
  * The ship state machine: idle → preflighting → previewing → running →
@@ -159,11 +179,7 @@ export function shipReducer(snapshot: ShipSnapshot, action: ShipAction): ShipSna
         ...snapshot,
         state: "previewing",
         preflight: action.preflight,
-        // Seed the deterministic message once; never overwrite an edit.
-        message:
-          snapshot.message.trim() !== ""
-            ? snapshot.message
-            : generateCommitMessage(action.preflight),
+        ...reseed(snapshot, action.preflight),
       };
     case "preflightFailed":
       return { ...snapshot, state: "failed", error: action.error };
@@ -172,7 +188,7 @@ export function shipReducer(snapshot: ShipSnapshot, action: ShipAction): ShipSna
       // stale — out-of-order responses must never show the other mode's
       // files (B3).
       return action.mode === snapshot.mode
-        ? { ...snapshot, preflight: action.preflight }
+        ? { ...snapshot, preflight: action.preflight, ...reseed(snapshot, action.preflight) }
         : snapshot;
     case "modeChanged":
       return { ...snapshot, mode: action.mode };
@@ -211,6 +227,7 @@ export function shipReducer(snapshot: ShipSnapshot, action: ShipAction): ShipSna
       return {
         ...INITIAL_SHIP_SNAPSHOT,
         message: snapshot.message,
+        seededMessage: snapshot.seededMessage,
         mode: snapshot.mode,
       };
   }
@@ -222,7 +239,7 @@ export interface UseShipReturn extends ShipSnapshot {
   /** Changes the staging mode and, when a preview is already showing, refetches preflight for the new mode (B3: the skipped/diffStat preview must be accurate per mode). */
   readonly setMode: (mode: StagingMode) => void;
   readonly setAiProse: (prose: string) => void;
-  /** Runs preflight and (on success) seeds `message` with the deterministic template, moving to `"previewing"`, then loads the causal record. */
+  /** Runs preflight and (on success) seeds `message` with the deterministic template (or regenerates one the user has not edited), moving to `"previewing"`, then loads the causal record. */
   readonly runPreflight: () => Promise<void>;
   /** Refetches the causal record after a failed load. */
   readonly retryContext: () => Promise<void>;
@@ -231,7 +248,7 @@ export interface UseShipReturn extends ShipSnapshot {
   readonly commitOnly: () => Promise<void>;
   readonly commitAndPush: () => Promise<void>;
   readonly commitPushAndOpenCompare: () => Promise<void>;
-  /** Returns to `"idle"` and clears all transient state — keeps `message`/`mode`. */
+  /** Returns to `"idle"` and clears all transient state — keeps `message`/`mode`, and whether the message was edited. */
   readonly reset: () => void;
   /** `composeShipBody(context, preflight.diffStat, aiProse)` — `null` until both `context` and `preflight` are loaded. This is what `commitPushAndOpenCompare` sends as the compare URL's `body`. */
   readonly composedBody: string | null;

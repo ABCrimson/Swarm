@@ -187,6 +187,61 @@ describe("shipReducer", () => {
     expect(reloaded.message).toBe("fix: my words");
   });
 
+  it("regenerates an unedited message for the mode a refresh was fetched for", () => {
+    const preflight = makePreflight({ staged: ["a.ts"], unstaged: ["b.ts"] });
+    const loaded = shipReducer(INITIAL_SHIP_SNAPSHOT, { type: "preflightLoaded", preflight });
+    expect(loaded.message).toContain("b.ts");
+
+    const toggled = shipReducer(loaded, { type: "modeChanged", mode: "staged" });
+    const refreshed = shipReducer(toggled, {
+      type: "preflightRefreshed",
+      preflight,
+      mode: "staged",
+    });
+    expect(refreshed.message).toContain("a.ts");
+    expect(refreshed.message).not.toContain("b.ts");
+  });
+
+  it("keeps an edited message through a refresh", () => {
+    const loaded = shipReducer(INITIAL_SHIP_SNAPSHOT, {
+      type: "preflightLoaded",
+      preflight: makePreflight(),
+    });
+    const edited = shipReducer(loaded, { type: "messageChanged", message: "fix: my words" });
+    const refreshed = shipReducer(edited, {
+      type: "preflightRefreshed",
+      preflight: makePreflight({ unstaged: ["other.ts"] }),
+      mode: "all",
+    });
+    expect(refreshed.message).toBe("fix: my words");
+  });
+
+  it("keeps the generated message when a refresh finds nothing left to commit", () => {
+    const loaded = shipReducer(INITIAL_SHIP_SNAPSHOT, {
+      type: "preflightLoaded",
+      preflight: makePreflight(),
+    });
+    const refreshed = shipReducer(loaded, {
+      type: "preflightRefreshed",
+      preflight: makePreflight({ unstaged: [], ahead: 1 }),
+      mode: "all",
+    });
+    expect(refreshed.message).toBe(loaded.message);
+  });
+
+  it("regenerates an unedited message for the next ship's files after a reset", () => {
+    const loaded = shipReducer(INITIAL_SHIP_SNAPSHOT, {
+      type: "preflightLoaded",
+      preflight: makePreflight(),
+    });
+    const next = shipReducer(shipReducer(loaded, { type: "reset" }), {
+      type: "preflightLoaded",
+      preflight: makePreflight({ unstaged: ["next.ts"] }),
+    });
+    expect(next.message).toContain("next.ts");
+    expect(next.message).not.toContain("src/main.ts");
+  });
+
   it("drops a refreshed preflight fetched for a mode the user has since left (B3)", () => {
     const previewing: ShipSnapshot = {
       ...INITIAL_SHIP_SNAPSHOT,

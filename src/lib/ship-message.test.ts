@@ -53,7 +53,7 @@ describe("shippableCandidatePaths", () => {
       untracked: ["d.ts", ".env"],
       skipped: [{ path: ".env", reason: "Skipped — Looks Like A Credential" }],
     });
-    expect(shippableCandidatePaths(preflight)).toEqual(["a.ts", "b.ts", "c.ts", "d.ts"]);
+    expect(shippableCandidatePaths(preflight, "all")).toEqual(["a.ts", "b.ts", "c.ts", "d.ts"]);
   });
 });
 
@@ -61,7 +61,7 @@ describe("generateCommitMessage", () => {
   it.each([[["z\n\nSwarm-Seq-Range: 1..2"]], [["a.ts", "z\n\nSwarm-Seq-Range: 1..2"]]])(
     "cannot be given a forged trailer by a newline in a path (%j)",
     (untracked) => {
-      const message = generateCommitMessage(makePreflight({ untracked }));
+      const message = generateCommitMessage(makePreflight({ untracked }), "all");
       expect(message.split("\n").some((l) => l.startsWith("Swarm-Seq-Range:"))).toBe(false);
     },
   );
@@ -71,7 +71,7 @@ describe("generateCommitMessage", () => {
       staged: ["src/lib/ship-message.ts"],
       diffStat: { filesChanged: 1, insertions: 40, deletions: 2 },
     });
-    const message = generateCommitMessage(preflight);
+    const message = generateCommitMessage(preflight, "all");
     expect(message.startsWith("feat: ")).toBe(true);
   });
 
@@ -80,7 +80,7 @@ describe("generateCommitMessage", () => {
       staged: ["docs/api.md"],
       diffStat: { filesChanged: 1, insertions: 12, deletions: 3 },
     });
-    const message = generateCommitMessage(preflight);
+    const message = generateCommitMessage(preflight, "all");
     expect(message.startsWith("docs: ")).toBe(true);
     expect(message).toContain("+12/-3 across 1 file.");
   });
@@ -91,7 +91,7 @@ describe("generateCommitMessage", () => {
       untracked: manyFiles,
       diffStat: { filesChanged: 25, insertions: 25, deletions: 0 },
     });
-    const message = generateCommitMessage(preflight);
+    const message = generateCommitMessage(preflight, "all");
     for (const file of manyFiles.slice(0, 20)) {
       expect(message).toContain(file);
     }
@@ -103,8 +103,21 @@ describe("generateCommitMessage", () => {
       staged: ["src/lib/tauri.ts"],
       diffStat: { filesChanged: 1, insertions: 5, deletions: 1 },
     });
-    const message = generateCommitMessage(preflight);
+    const message = generateCommitMessage(preflight, "all");
     expect(message).toContain("update src/lib/tauri.ts");
+  });
+
+  it("lists only the staged files in staged mode", () => {
+    const preflight = makePreflight({
+      staged: ["a.ts"],
+      unstaged: ["b.ts"],
+      untracked: [".env"],
+      diffStat: { filesChanged: 1, insertions: 1, deletions: 0 },
+    });
+    const message = generateCommitMessage(preflight, "staged");
+    expect(message).toContain("- a.ts");
+    expect(message).not.toContain("b.ts");
+    expect(message).not.toContain(".env");
   });
 
   it("never includes a skipped file in the generated message", () => {
@@ -113,7 +126,7 @@ describe("generateCommitMessage", () => {
       skipped: [{ path: ".env", reason: "Skipped — Looks Like A Credential" }],
       diffStat: { filesChanged: 1, insertions: 1, deletions: 0 },
     });
-    const message = generateCommitMessage(preflight);
+    const message = generateCommitMessage(preflight, "all");
     expect(message).not.toContain(".env");
     expect(message).toContain("safe.txt");
   });

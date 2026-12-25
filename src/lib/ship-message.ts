@@ -18,7 +18,7 @@
  */
 
 import { pluralize } from "#lib/format";
-import type { ShipPreflight } from "#store/types";
+import type { ShipPreflight, StagingMode } from "#store/types";
 
 const MAX_LISTED_FILES = 20;
 
@@ -63,9 +63,18 @@ export function inferCommitType(paths: readonly string[]): "docs" | "chore" | "f
   return "feat";
 }
 
-/** The deduplicated set of paths a `mode: "all"` ship would actually stage, minus anything the deny list skipped. */
-export function shippableCandidatePaths(preflight: ShipPreflight): string[] {
-  const changed = new Set([...preflight.staged, ...preflight.unstaged, ...preflight.untracked]);
+/**
+ * The deduplicated set of paths a ship in `mode` would commit, minus
+ * anything the deny list skipped: only the index in `"staged"` mode, every
+ * changed file in `"all"` mode. A preflight lists the unstaged and
+ * untracked files in both modes, so the mode has to be applied here.
+ */
+export function shippableCandidatePaths(preflight: ShipPreflight, mode: StagingMode): string[] {
+  const changed = new Set(
+    mode === "staged"
+      ? preflight.staged
+      : [...preflight.staged, ...preflight.unstaged, ...preflight.untracked],
+  );
   const skipped = new Set(preflight.skipped.map((s) => s.path));
   return [...changed.difference(skipped)];
 }
@@ -73,10 +82,10 @@ export function shippableCandidatePaths(preflight: ShipPreflight): string[] {
 /**
  * Generates a deterministic Conventional-Commit message from a ship
  * preflight: `<type>: <summary>` followed by a diff-stat line and a
- * capped file list.
+ * capped list of the files a commit in `mode` would contain.
  */
-export function generateCommitMessage(preflight: ShipPreflight): string {
-  const paths = shippableCandidatePaths(preflight);
+export function generateCommitMessage(preflight: ShipPreflight, mode: StagingMode): string {
+  const paths = shippableCandidatePaths(preflight, mode);
   const type = inferCommitType(paths);
   const { filesChanged, insertions, deletions } = preflight.diffStat;
   const files = pluralize("file", filesChanged);

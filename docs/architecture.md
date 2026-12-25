@@ -391,7 +391,9 @@ the flow running as Awaiting Confirmation and reconciles from the persisted ship
 then returns to idle for a preflight reload. The post-ship auto-open of the compare page runs only inside the Tauri bridge; failing to open it
 there is a warning toast and never flips the outcome. The browser build opens nothing on its own: the
 receipt's Open Compare Page button opens a tab with `window.open`. The default commit message is deterministic
-(`src/lib/ship-message.ts`: a Conventional Commit inferred from paths and the diff stat).
+(`src/lib/ship-message.ts`: a Conventional Commit inferred from the paths the staging mode would commit and the diff
+stat), and each preflight regenerates it until the user edits it; a clean tree keeps the text, because the compare
+page's title comes from it.
 
 ### The Causal Record
 
