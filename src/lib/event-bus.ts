@@ -296,6 +296,10 @@ async function backfill(afterSeq: number): Promise<void> {
     skipGap(toFlush, "could not be backfilled");
   } else if (outcome === "ephemeral") {
     skipGap(toFlush, "is entirely ephemeral");
+  } else if (lastSeq === afterSeq) {
+    // A pass that dispatched nothing would find the same gap below the
+    // flushed events and ask for the same page forever.
+    skipGap(toFlush, "holds only invalid rows");
   }
   failedBackfills = 0;
   // Through the gap check again: a gap that opened during the backfill
