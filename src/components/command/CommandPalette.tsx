@@ -226,6 +226,7 @@ function PaletteBody({
   const commands: readonly CommandDef[] = [
     navigate("dashboard", "Dashboard", ["home"]),
     navigate("workers", "Workers", ["agents"]),
+    navigate("recorder", "Recorder", ["timeline", "replay", "history", "waiting"]),
     navigate("sessions", "Sessions", ["history"]),
     navigate("metrics", "Metrics", ["performance", "stats"]),
     navigate("logs", "Logs", ["output", "console"]),

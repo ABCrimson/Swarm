@@ -18,7 +18,15 @@ export const sidebarCollapsedAtom = atom(false);
 
 /** Active page identifier for client-side routing. */
 export const currentPageAtom = atom<
-  "dashboard" | "workers" | "sessions" | "metrics" | "settings" | "logs" | "tools" | "workspace"
+  | "dashboard"
+  | "workers"
+  | "recorder"
+  | "sessions"
+  | "metrics"
+  | "logs"
+  | "tools"
+  | "workspace"
+  | "settings"
 >("dashboard");
 
 const reducedMotionQuery = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");

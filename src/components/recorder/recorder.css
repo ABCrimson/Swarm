@@ -1,0 +1,1729 @@
+/*
+ * The recorder. It sizes itself by its own box (`recorder` container), never
+ * by the window, so any shell can mount it at any width. Two breakpoints: 880
+ * is where the third column and the two-line lane headers fit, 640 where the
+ * gutter does; `Recorder.tsx` reads the same two for what the canvases need.
+ *
+ * Colours are roles of tokens.css only. Everything that moves is under
+ * `prefers-reduced-motion: no-preference`; what the playhead moves has no
+ * transition at all, because it follows a pointer.
+ */
+
+/* biome-ignore-all lint/style/noDescendingSpecificity: the rules are grouped by part, and two parts never share an element */
+@layer components {
+  .rec {
+    --gutter: 236px;
+    --side: 28px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    /* The strip is the one lit thing here, so the shell's particles stay behind a plain ground. */
+    background: var(--color-void);
+    container: recorder / size;
+    font-size: var(--text-md);
+    line-height: var(--text-md--line-height);
+
+    h1 {
+      font: 700 var(--text-2xl) / var(--text-2xl--line-height) var(--font-display);
+      letter-spacing: -0.025em;
+      color: var(--color-fg-bright);
+    }
+
+    h2 {
+      font-weight: 600;
+      color: var(--color-fg-bright);
+    }
+
+    time,
+    .rec-grip,
+    .rec-lane-state {
+      font-variant-numeric: tabular-nums;
+    }
+
+    code,
+    q[data-code] {
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      font-feature-settings: "calt" 0;
+    }
+
+    q {
+      quotes: none;
+    }
+  }
+
+  .rec-page {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .rec-page > * {
+    flex: none;
+  }
+
+  /* ── Controls ──────────────────────────────────── */
+
+  .rec-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--color-border-2);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-2);
+    color: var(--color-fg);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--color-surface-3);
+      border-color: var(--color-border-3);
+    }
+
+    &:is([aria-pressed="true"], [aria-expanded="true"]) {
+      color: var(--color-fg-bright);
+      border-color: var(--color-border-control);
+      background: var(--color-surface-3);
+    }
+
+    &[aria-pressed="false"] {
+      color: var(--color-fg-muted);
+    }
+
+    &[aria-disabled] {
+      cursor: progress;
+    }
+
+    &[data-quiet] {
+      border-color: transparent;
+      background: none;
+      color: var(--color-fg-muted);
+    }
+
+    &[data-quiet]:hover {
+      background: var(--color-surface-3);
+      color: var(--color-fg-bright);
+    }
+
+    svg {
+      width: 14px;
+      height: 14px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    &[data-round] {
+      width: 28px;
+      padding: 0;
+      border-radius: 50%;
+    }
+
+    &[data-round="main"] {
+      width: 34px;
+      height: 34px;
+      border-color: var(--color-fg-bright);
+      background: var(--color-fg-bright);
+      color: var(--color-void);
+    }
+
+    &[data-round="main"]:hover {
+      background: var(--color-fg);
+    }
+
+    &[data-round="main"] svg {
+      fill: currentColor;
+    }
+  }
+
+  .rec-group {
+    display: flex;
+
+    .rec-btn {
+      margin-left: -1px;
+      border-radius: 0;
+    }
+
+    .rec-btn:first-of-type {
+      margin-left: 0;
+      border-radius: var(--radius-md) 0 0 var(--radius-md);
+    }
+
+    .rec-btn:last-of-type {
+      border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    }
+
+    .rec-btn:is(:hover, [aria-pressed="true"], :focus-visible) {
+      position: relative;
+      z-index: 1;
+    }
+  }
+
+  .rec-glyph {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--color-fg);
+
+    &[data-tone="work"] {
+      color: var(--color-work);
+    }
+    &[data-tone="wait"] {
+      color: var(--color-amber);
+    }
+    &[data-tone="fail"] {
+      color: var(--color-rose);
+    }
+    &[data-tone="good"] {
+      color: var(--color-lime);
+    }
+    &[data-tone="still"] {
+      color: var(--color-still);
+    }
+
+    [data-part="solid"] {
+      fill: currentColor;
+    }
+
+    :is(path, [data-part="ring"]) {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    [data-part="cut"] {
+      stroke: var(--color-void);
+    }
+  }
+
+  .rec-hatch,
+  .rec-lane[data-state="waiting"] .rec-lane-state::before {
+    border: 1.5px solid var(--color-amber);
+    border-radius: 2px;
+    background: repeating-linear-gradient(
+      135deg,
+      var(--color-amber) 0 1.5px,
+      var(--color-wait-soft) 1.5px 5px
+    );
+  }
+
+  /* ── Head ──────────────────────────────────────── */
+
+  .rec-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 22px var(--side) 10px;
+
+    p {
+      color: var(--color-fg-muted);
+    }
+
+    .rec-note {
+      margin-top: 4px;
+    }
+
+    .rec-note .rec-btn {
+      margin-left: 6px;
+    }
+  }
+
+  .rec-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 4px;
+  }
+
+  /* ── The brief ─────────────────────────────────── */
+
+  .rec-brief {
+    display: grid;
+    gap: 4px;
+    padding: 0 var(--side) 14px;
+    color: var(--color-fg-muted);
+  }
+
+  .rec-calm {
+    font-size: var(--text-xl);
+    line-height: var(--text-xl--line-height);
+  }
+
+  .rec-headline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    color: var(--color-fg);
+
+    .rec-hatch {
+      display: inline-block;
+      margin-right: 10px;
+      width: 22px;
+      height: 12px;
+    }
+
+    h2 {
+      font: 700 var(--text-xl) / var(--text-xl--line-height) var(--font-display);
+      letter-spacing: -0.02em;
+    }
+
+    p {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    code {
+      padding: 3px 7px;
+      border-radius: 5px;
+      background: var(--color-surface-2);
+      color: var(--color-fg-bright);
+      overflow-wrap: anywhere;
+    }
+
+    > div {
+      display: flex;
+      gap: 4px;
+    }
+  }
+
+  .rec-needs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    margin-left: -6px;
+
+    button {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 24px;
+      padding: 1px 8px 1px 6px;
+      border-radius: 6px;
+      color: var(--color-fg);
+      text-align: left;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: var(--color-surface-3);
+      color: var(--color-fg-bright);
+    }
+  }
+
+  .rec-digest b {
+    font-weight: 600;
+    color: var(--color-fg);
+  }
+
+  .rec-count {
+    /* A target of 24 pixels in a line of 20. */
+    margin: -2px -4px;
+    padding: 2px 4px;
+    border-radius: 5px;
+    color: var(--color-fg-bright);
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-color: var(--color-border-control);
+    text-underline-offset: 3px;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--color-surface-3);
+    }
+
+    &[aria-pressed="true"] {
+      background: var(--color-thread);
+      color: var(--color-void);
+      text-decoration: none;
+    }
+  }
+
+  /* ── The strip ─────────────────────────────────── */
+
+  /* The strip stands before its lane headers in the document: it is the
+     first of the two for a keyboard, and to its left for the eye. */
+  .rec-body {
+    display: grid;
+    grid-template: minmax(300px, 1fr) 44px / var(--gutter) minmax(0, 1fr);
+    padding: 0 var(--side);
+  }
+
+  .rec-page > .rec-body {
+    flex: 1 0 344px;
+  }
+
+  /* The grip's and the tabs' order is their own affair: a sheet over the strip covers them all. */
+  .rec-body {
+    isolation: isolate;
+  }
+
+  .rec-window {
+    position: relative;
+    grid-area: 1 / 2;
+    min-width: 0;
+  }
+
+  .rec-stage {
+    position: absolute;
+    inset: 0 0 auto;
+    cursor: crosshair;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+
+    canvas {
+      position: absolute;
+      inset: 0 auto auto 0;
+      pointer-events: none;
+    }
+  }
+
+  .rec-over {
+    opacity: 0;
+
+    &[data-on] {
+      opacity: 1;
+    }
+  }
+
+  /* What the playhead has not reached. It moves by `transform` and is cut off
+     by its box: `clip-path` inside a group that has `opacity` leaves the whole
+     group blank in WebKit. */
+  .rec-stage:has(> .rec-veil) {
+    overflow: clip;
+    overflow-clip-margin: 4px;
+  }
+
+  .rec-veil {
+    position: absolute;
+    inset: var(--ruler) 0 0;
+    background: var(--color-veil);
+    pointer-events: none;
+    will-change: transform;
+  }
+
+  .rec-line {
+    position: absolute;
+    inset: 20px auto 3px -1px;
+    width: 2px;
+    background: var(--color-fg-bright);
+    pointer-events: none;
+    will-change: transform;
+  }
+
+  .rec-grip,
+  .rec-tab,
+  .rec-left {
+    position: absolute;
+    inset: 0 auto auto 0;
+    height: 24px;
+    font-size: var(--text-sm);
+    line-height: 24px;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .rec-grip {
+    z-index: 2;
+    height: 23px;
+    line-height: 23px;
+    border-radius: 6px;
+    background: var(--color-fg-bright);
+    color: var(--color-void);
+    font-weight: 650;
+    cursor: ew-resize;
+    touch-action: none;
+    will-change: transform;
+
+    &[data-away] {
+      background: var(--color-fg-muted);
+    }
+  }
+
+  .rec-tab {
+    border-radius: 5px;
+    background: var(--color-surface-3);
+    background-clip: padding-box;
+    color: var(--color-fg-bright);
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover {
+      background-color: var(--color-border-2);
+    }
+
+    &[aria-pressed="false"],
+    &[data-kind="tear"] {
+      background: none;
+      box-shadow: inset 0 0 0 1px var(--color-border-control);
+      color: var(--color-fg);
+    }
+
+    /* The grip is over it and says what it said. It stays a Tab stop. */
+    &[data-covered]:not(:focus-visible) {
+      opacity: 0;
+    }
+
+    &:focus-visible {
+      z-index: 3;
+    }
+  }
+
+  .rec-left {
+    padding: 0 7px;
+    border-left: 1.5px solid var(--color-fg-muted);
+    color: var(--color-fg-muted);
+    cursor: pointer;
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0 auto auto -1.5px;
+      height: var(--ruler);
+      border-left: 1.5px solid var(--color-fg-muted);
+      pointer-events: none;
+    }
+
+    &:hover {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  .rec-cluster {
+    position: absolute;
+    inset: 0 auto auto 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    overflow: hidden;
+    font-size: var(--text-sm);
+    line-height: 1.35;
+    text-align: left;
+    white-space: nowrap;
+    color: var(--color-fg-muted);
+    cursor: pointer;
+
+    b {
+      font-weight: 600;
+      color: var(--color-fg-bright);
+    }
+
+    [data-tone="wait"] {
+      color: var(--color-amber);
+    }
+
+    &:hover {
+      border-color: var(--color-border-control);
+      background: oklch(from var(--color-fg-bright) l c h / 0.06);
+    }
+  }
+
+  .rec-tip {
+    position: absolute;
+    z-index: 4;
+    display: grid;
+    width: max-content;
+    max-width: 300px;
+    padding: 7px 10px;
+    border: 1px solid var(--color-border-3);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-1);
+    color: var(--color-fg);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+
+    b {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+      overflow: hidden;
+      font-weight: 600;
+      color: var(--color-fg-bright);
+    }
+  }
+
+  /* ── Lane headers ──────────────────────────────── */
+
+  .rec-gutter {
+    position: relative;
+    grid-area: 1 / 1;
+
+    li {
+      position: absolute;
+      inset: 0 14px auto -8px;
+    }
+  }
+
+  .rec-asof {
+    padding-top: 2px;
+
+    p {
+      font-size: var(--text-sm);
+      color: var(--color-fg-muted);
+    }
+  }
+
+  .rec-lane {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center;
+    column-gap: 8px;
+    width: 100%;
+    height: 100%;
+    padding: 0 8px;
+    border-radius: 6px;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover,
+    &[data-on] {
+      background: var(--color-surface-2);
+    }
+
+    &[data-kept] {
+      background: var(--color-surface-3);
+      box-shadow: inset 2px 0 0 var(--color-thread);
+    }
+
+    &[aria-disabled] {
+      cursor: default;
+    }
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+  }
+
+  .rec-lane-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.35;
+    font-weight: 600;
+    color: var(--color-fg-bright);
+  }
+
+  .rec-lane-cost {
+    align-self: center;
+    font: 400 var(--text-xs) / 1.35 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-fg-muted);
+  }
+
+  .rec-lane-state {
+    grid-column: 1 / -1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-sm);
+    line-height: 1.35;
+    color: var(--color-fg-muted);
+
+    /* Ten pixels that say the state without its colour: filled, hatched, open, dotted, crossed. */
+    &::before {
+      content: "";
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      margin-right: 6px;
+      border: 1.5px solid var(--color-still);
+      border-radius: 50%;
+      vertical-align: -0.5px;
+    }
+
+    [data-state="working"] & {
+      color: var(--color-fg);
+    }
+
+    [data-state="working"] &::before {
+      border-color: var(--color-work);
+      background: var(--color-work);
+    }
+
+    [data-state="waiting"] & {
+      color: var(--color-amber);
+      font-weight: 600;
+    }
+
+    [data-state="waiting"] &::before {
+      width: 14px;
+    }
+
+    [data-state="silent"] & {
+      color: var(--color-fg);
+    }
+
+    [data-state="silent"] &::before {
+      border: 2px dotted var(--color-rose);
+    }
+
+    [data-state="lastHeard"] &::before {
+      border-style: dotted;
+    }
+
+    [data-state="terminal"] &::before {
+      border-radius: 1px;
+    }
+
+    [data-state="ended"] &::before {
+      border: 0;
+      border-radius: 0;
+      background:
+        linear-gradient(45deg, transparent 42%, var(--color-still) 42% 58%, transparent 58%),
+        linear-gradient(-45deg, transparent 42%, var(--color-still) 42% 58%, transparent 58%);
+    }
+
+    [data-state="notStarted"] &::before,
+    [data-state="unknown"] &::before {
+      display: none;
+    }
+
+    .rec-lane:is([data-state="notStarted"], [data-state="unknown"]) & {
+      color: var(--color-fg-dim);
+    }
+  }
+
+  .rec-lane:is([data-state="notStarted"], [data-state="unknown"]) .rec-lane-name {
+    font-weight: 500;
+    color: var(--color-fg-dim);
+  }
+
+  .rec-lane[data-single] {
+    align-items: center;
+
+    .rec-lane-name {
+      font-size: var(--text-sm);
+    }
+
+    .rec-lane-cost {
+      display: none;
+    }
+
+    .rec-lane-state {
+      grid-column: 2;
+    }
+  }
+
+  .rec-crowd {
+    position: absolute;
+    left: 0;
+    padding-right: 24px;
+    color: var(--color-fg-muted);
+
+    b {
+      display: block;
+      font-weight: 600;
+      color: var(--color-fg-bright);
+    }
+  }
+
+  /* ── Transport ─────────────────────────────────── */
+
+  .rec-transport {
+    grid-area: 2 / 1 / auto / -1;
+    display: grid;
+    grid-template-columns: var(--gutter) minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .rec-play {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .rec-play:last-child {
+    margin-left: 12px;
+  }
+
+  .rec-hint {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-sm);
+    color: var(--color-fg-dim);
+  }
+
+  .rec-reel {
+    position: relative;
+    height: 32px;
+    overflow: clip;
+    overflow-clip-margin: 4px;
+    cursor: grab;
+    touch-action: none;
+
+    &:active {
+      cursor: grabbing;
+    }
+
+    canvas {
+      position: absolute;
+      inset: 0 auto auto 0;
+    }
+
+    > div {
+      position: absolute;
+      inset: -3px auto -3px 0;
+      border: 1.5px solid var(--color-fg-bright);
+      border-radius: 5px;
+      background: oklch(from var(--color-fg-bright) l c h / 0.08);
+    }
+
+    > i {
+      position: absolute;
+      inset: -3px auto -3px 0;
+      width: 1.5px;
+      background: var(--color-fg-bright);
+    }
+  }
+
+  .rec-keys {
+    margin: auto;
+    padding: 18px 22px;
+    border: 1px solid var(--color-border-2);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface-1);
+    color: var(--color-fg);
+
+    &::backdrop {
+      background: var(--color-veil);
+    }
+
+    h2 {
+      margin-bottom: 8px;
+      font-size: var(--text-lg);
+    }
+
+    div {
+      display: grid;
+      grid-template-columns: 170px 1fr;
+      padding: 4px 0;
+    }
+
+    dt {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  /* ── The desk ──────────────────────────────────── */
+
+  .rec-desk {
+    display: grid;
+    grid-template-columns: var(--gutter) minmax(0, 1fr) 264px;
+    height: 190px;
+    margin: 0 var(--side);
+    padding: 12px 0 12px;
+    border-top: 1px solid var(--color-border);
+
+    > * {
+      min-height: 0;
+    }
+  }
+
+  .rec-totals {
+    padding-right: 20px;
+    color: var(--color-fg-muted);
+
+    strong {
+      display: block;
+      font-size: var(--text-2xl);
+      font-weight: 600;
+      line-height: 1.35;
+      font-variant-numeric: tabular-nums;
+      color: var(--color-fg-bright);
+    }
+
+    p:last-child {
+      margin-top: 8px;
+      color: var(--color-fg);
+    }
+  }
+
+  .rec-moment {
+    min-width: 0;
+    padding-right: 28px;
+    overflow: hidden auto;
+  }
+
+  /* What goes on below its edge fades out there. Without anything to scroll
+     the timeline is inactive, and with it the mask. */
+  @supports (animation-timeline: scroll()) {
+    .rec-desk .rec-moment {
+      mask-image: linear-gradient(to top, transparent, black var(--rec-more));
+      animation: rec-more linear both;
+      animation-timeline: scroll(self);
+    }
+  }
+
+  .rec-just {
+    display: grid;
+    grid-template-columns: auto 132px minmax(0, 1fr);
+    column-gap: 14px;
+    margin-top: 4px;
+
+    li {
+      display: contents;
+    }
+
+    button {
+      display: grid;
+      grid-column: 1 / -1;
+      grid-template-columns: subgrid;
+      width: calc(100% + 8px);
+      margin-left: -8px;
+      padding: 2.5px 8px;
+      border-radius: 5px;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: var(--color-surface-2);
+    }
+
+    button:focus-visible {
+      outline-offset: -2px;
+    }
+
+    :is(time, time + span) {
+      color: var(--color-fg-muted);
+    }
+
+    span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    li:first-child span:last-child {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  .rec-files {
+    min-width: 0;
+    overflow: hidden;
+
+    ol {
+      margin-top: 4px;
+    }
+
+    li {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 2.5px 0;
+    }
+
+    /* The end of a path tells files apart, so the start is what gives way. */
+    code {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      direction: rtl;
+      text-align: left;
+      line-height: 20px;
+    }
+
+    time {
+      flex: none;
+      color: var(--color-fg-muted);
+    }
+  }
+
+  /* ── The details ───────────────────────────────── */
+
+  .rec-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 8px;
+    transition:
+      opacity 160ms var(--ease-out-cubic),
+      translate 160ms var(--ease-out-cubic);
+
+    @starting-style {
+      opacity: 0;
+      translate: 0 4px;
+    }
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+
+    > header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    header h2 {
+      font-size: var(--text-lg);
+      line-height: var(--text-lg--line-height);
+    }
+
+    header > div:first-child {
+      min-width: 0;
+    }
+
+    header p {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    header p,
+    .rec-alone,
+    dt,
+    h3 {
+      color: var(--color-fg-muted);
+    }
+
+    dl {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 20px;
+    }
+
+    dl > div {
+      display: flex;
+      gap: 8px;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    dt {
+      flex: none;
+    }
+
+    dd {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    h3 {
+      font-size: var(--text-sm);
+      font-weight: 500;
+    }
+
+    blockquote {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+      max-width: 78ch;
+    }
+  }
+
+  .rec-card-actions {
+    display: flex;
+    flex: none;
+    gap: 6px;
+  }
+
+  .rec-chain {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 0;
+
+    li {
+      display: flex;
+      align-items: center;
+    }
+  }
+
+  .rec-node {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 3px 8px 3px 7px;
+    border: 1px solid var(--color-border-2);
+    border-radius: 6px;
+    text-align: left;
+    line-height: 1.35;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover {
+      border-color: var(--color-border-control);
+      background: var(--color-surface-2);
+    }
+
+    &[aria-current] {
+      border-color: var(--color-thread);
+      cursor: default;
+    }
+
+    &[data-missing] {
+      border-style: dashed;
+      color: var(--color-fg-muted);
+      cursor: default;
+    }
+
+    b {
+      display: block;
+      font-weight: 600;
+      color: var(--color-fg-bright);
+    }
+
+    small {
+      font-size: var(--text-sm);
+      font-variant-numeric: tabular-nums;
+      color: var(--color-fg-muted);
+    }
+  }
+
+  .rec-link {
+    position: relative;
+    min-width: 68px;
+    padding: 0 6px 17px;
+    text-align: center;
+    font-size: var(--text-sm);
+    color: var(--color-fg-muted);
+    white-space: nowrap;
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: calc(50% + 3px) 0 auto;
+      border-top: 2px solid var(--color-thread);
+    }
+
+    &[data-joined]::after {
+      border-top-style: dashed;
+    }
+  }
+
+  .rec-inside {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+
+    ol {
+      flex: 1;
+      min-height: 0;
+      margin-top: 4px;
+      overflow: hidden auto;
+    }
+
+    li {
+      display: grid;
+      grid-template-columns: 60px minmax(0, 1fr);
+      gap: 8px;
+      font-size: var(--text-sm);
+      line-height: 20px;
+    }
+
+    span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    time {
+      color: var(--color-fg-muted);
+    }
+
+    [data-failed] span::after {
+      content: " Failed";
+      color: var(--color-rose);
+    }
+  }
+
+  /* ── The list ──────────────────────────────────── */
+
+  .rec-list {
+    margin: 0 var(--side) 14px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    overflow: auto;
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    th {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      padding: 8px 12px;
+      background: var(--color-surface-1);
+      text-align: left;
+      font-weight: 600;
+      color: var(--color-fg-muted);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 4px 12px;
+      border-top: 1px solid var(--color-surface-3);
+      color: var(--color-fg-muted);
+      white-space: nowrap;
+    }
+
+    td:nth-child(4) {
+      width: 99%;
+      max-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--color-fg);
+    }
+
+    :is(th, td):nth-child(n + 5) {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    td > button:not(.rec-btn) {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 24px;
+      color: var(--color-fg-bright);
+      cursor: pointer;
+    }
+
+    td > button:not(.rec-btn):hover {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    tr[aria-current] {
+      background: var(--color-surface-3);
+    }
+  }
+
+  .rec-page > .rec-list {
+    flex: 1 0 300px;
+    height: 0;
+  }
+
+  .rec-list tr.rec-list-gap td {
+    width: auto;
+    max-width: none;
+    padding-block: 8px;
+    background: var(--color-surface-1);
+  }
+
+  /* ── Nothing on the strip ──────────────────────── */
+
+  .rec-blank {
+    position: relative;
+    display: grid;
+    align-content: center;
+    justify-items: start;
+    gap: 14px;
+    height: 238px;
+    margin: 12px 0 0 var(--side);
+    padding: 0 40px;
+    border-top: 1px solid var(--color-strip-edge);
+    background:
+      repeating-linear-gradient(90deg, var(--color-void) 0 2px, transparent 2px 18px) 0 0 / 100% 5px
+      no-repeat,
+      var(--color-strip);
+    overflow: hidden;
+
+    h2 {
+      font-size: var(--text-xl);
+      line-height: var(--text-xl--line-height);
+    }
+
+    p {
+      max-width: 62ch;
+      margin-top: 4px;
+    }
+
+    &[data-state="loading"]::before {
+      content: "";
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 180px;
+      background: linear-gradient(90deg, transparent, var(--color-strip-light), transparent);
+      opacity: 0.5;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .rec-btn,
+    .rec-node,
+    .rec-lane {
+      transition:
+        background-color 0.12s var(--ease-out-cubic),
+        border-color 0.12s var(--ease-out-cubic);
+    }
+
+    .rec-btn[data-round] {
+      transition: scale 500ms var(--ease-spring);
+
+      &:hover {
+        scale: 1.06;
+      }
+    }
+
+    .rec-over {
+      transition: opacity 120ms linear;
+    }
+
+    .rec-blank[data-state="loading"]::before {
+      animation: rec-read 1.6s linear infinite;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .rec-card {
+      transition: none;
+    }
+  }
+
+  /* ── Less room ─────────────────────────────────── */
+
+  @container recorder (width >= 640px) and (height < 740px) {
+    .rec-head {
+      padding-block: 12px 6px;
+    }
+
+    .rec-brief {
+      gap: 2px;
+      padding-bottom: 10px;
+    }
+
+    .rec-desk {
+      height: 164px;
+      padding-block: 10px 4px;
+    }
+
+    /* One line of facts, so that the chain under them stays in view. */
+    .rec-desk .rec-card dl {
+      flex-wrap: nowrap;
+
+      > div {
+        flex: 0 1 auto;
+      }
+
+      dd {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
+
+    .rec-desk li:nth-child(5):not(.rec-chain *, .rec-inside *) {
+      display: none;
+    }
+  }
+
+  @container recorder (640px <= width < 880px) and (height < 740px) {
+    .rec-body {
+      grid-template-rows: minmax(280px, 1fr) 42px;
+    }
+
+    .rec-page > .rec-body {
+      flex-basis: 322px;
+    }
+  }
+
+  @container recorder (640px <= width < 880px) {
+    .rec-body,
+    .rec-desk {
+      --gutter: 224px;
+    }
+
+    .rec-desk {
+      grid-template-columns: var(--gutter) minmax(0, 1fr);
+    }
+
+    .rec-transport {
+      --gutter: 224px;
+    }
+
+    .rec-hint {
+      visibility: hidden;
+    }
+
+    .rec-moment {
+      padding-right: 0;
+    }
+
+    .rec-just {
+      grid-template-columns: auto 104px minmax(0, 1fr);
+      column-gap: 10px;
+    }
+
+    .rec-list :is(th, td):nth-child(5):not([colspan]) {
+      display: none;
+    }
+  }
+
+  @container recorder (width < 640px) {
+    .rec-page {
+      display: block;
+    }
+
+    .rec-head {
+      --side: 16px;
+      padding: 14px var(--side) 8px;
+    }
+
+    .rec-brief {
+      --side: 16px;
+      padding-bottom: 12px;
+
+      p code {
+        display: block;
+        margin-top: 4px;
+      }
+    }
+
+    .rec-needs {
+      flex-direction: column;
+    }
+
+    /* The strip runs from edge to edge, and the page scrolls under a thumb that moves up or down. */
+    .rec-body {
+      display: block;
+      position: relative;
+      padding: 0;
+    }
+
+    .rec-stage {
+      position: relative;
+      touch-action: pan-y;
+    }
+
+    .rec-gutter {
+      position: absolute;
+      inset: 0 0 auto;
+      pointer-events: none;
+
+      li {
+        inset: 0 auto auto 0;
+        max-width: 100%;
+      }
+    }
+
+    .rec-asof {
+      visibility: hidden;
+    }
+
+    /* The name lies on the strip, over whatever is folded there. */
+    .rec-gutter .rec-lane {
+      text-shadow:
+        0 0 2px var(--color-strip),
+        0 0 4px var(--color-strip),
+        0 0 6px var(--color-strip);
+    }
+
+    .rec-gutter .rec-lane {
+      display: flex;
+      align-items: baseline;
+      width: auto;
+      max-width: 100%;
+      height: auto;
+      min-height: 24px;
+      padding: 4px 10px 0;
+      background: none;
+      box-shadow: none;
+      pointer-events: auto;
+
+      .rec-lane-cost {
+        display: none;
+      }
+
+      .rec-lane-name {
+        flex: none;
+      }
+    }
+
+    .rec-transport {
+      display: block;
+      padding: 10px 16px;
+    }
+
+    .rec-hint {
+      display: none;
+    }
+
+    .rec-list {
+      margin-inline: 16px;
+      max-height: 70cqh;
+
+      :is(th, td):nth-child(n + 4):not([colspan]) {
+        display: none;
+      }
+
+      td {
+        white-space: normal;
+      }
+    }
+
+    .rec-blank {
+      margin-left: 0;
+      padding: 0 20px;
+    }
+  }
+
+  /* ── The bar and the sheet of a small window ───── */
+
+  .rec-dock {
+    position: relative;
+    flex: none;
+    border-top: 1px solid var(--color-border-2);
+    background: var(--color-surface-0);
+  }
+
+  .rec-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+
+    > div:first-child {
+      flex: 1;
+      display: grid;
+      min-width: 0;
+    }
+
+    time {
+      font-size: var(--text-xl);
+      line-height: 1.3;
+      font-weight: 600;
+      color: var(--color-fg-bright);
+      white-space: nowrap;
+    }
+
+    span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: var(--text-xs);
+      color: var(--color-fg-muted);
+    }
+  }
+
+  .rec-sheet {
+    position: absolute;
+    inset: auto 0 100%;
+    max-height: 50cqh;
+    padding: 14px 16px 16px;
+    border-top: 1px solid var(--color-border-2);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    background: var(--color-surface-1);
+    box-shadow: 0 -16px 32px var(--color-veil);
+    overflow: hidden auto;
+    transition: translate 160ms var(--ease-out-cubic);
+
+    &:not([hidden]) {
+      @starting-style {
+        translate: 0 12px;
+      }
+    }
+
+    .rec-moment {
+      padding: 0;
+      overflow: visible;
+    }
+
+    .rec-card > header {
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .rec-card > header > div:first-child {
+      max-width: calc(100% - 36px);
+    }
+
+    /* Closing is in the corner, where a sheet is closed. */
+    .rec-card-actions > :last-child {
+      position: absolute;
+      inset: 12px 12px auto auto;
+    }
+
+    .rec-card dl {
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .rec-card dt {
+      width: 56px;
+    }
+
+    .rec-card dl > div:has(> dt:only-child) {
+      display: none;
+    }
+
+    /* The chain reads downwards, its links beside the line. */
+    .rec-chain,
+    .rec-chain li {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .rec-chain {
+      gap: 0;
+    }
+
+    .rec-link {
+      min-width: 0;
+      padding: 4px 0 4px 26px;
+
+      &::after {
+        inset: 0 auto 0 15px;
+        border-top: 0;
+        border-left: 2px solid var(--color-thread);
+      }
+
+      &[data-joined]::after {
+        border-left-style: dashed;
+      }
+    }
+
+    .rec-totals {
+      margin-top: 12px;
+      padding: 12px 0 0;
+      border-top: 1px solid var(--color-border);
+    }
+
+    .rec-lane {
+      height: auto;
+      min-height: 44px;
+    }
+  }
+
+  /* Room to bring the last lane above the sheet. */
+  .rec:has(.rec-sheet:not([hidden])) .rec-page {
+    padding-bottom: 50cqh;
+  }
+
+  .rec-lane-list {
+    margin: 0 -8px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .rec-sheet {
+      transition: none;
+    }
+  }
+
+  /* ── Forced colours ────────────────────────────── */
+
+  /* The roles become the system's, and the canvases read them from here too. The
+     strip keeps its shapes: which mark is which never depended on a colour. */
+  @media (forced-colors: active) {
+    .rec {
+      --color-strip: Canvas;
+      --color-strip-lit: Canvas;
+      --color-strip-line: GrayText;
+      --color-strip-edge: CanvasText;
+      --color-strip-shade: Canvas;
+      --color-strip-light: GrayText;
+      --color-work: CanvasText;
+      --color-work-soft: GrayText;
+      --color-amber: Highlight;
+      --color-wait-soft: Canvas;
+      --color-rose: LinkText;
+      --color-fail-soft: GrayText;
+      --color-lime: CanvasText;
+      --color-still: GrayText;
+      --color-still-soft: GrayText;
+      --color-thread: Highlight;
+      --color-void: Canvas;
+      --color-fg: CanvasText;
+      --color-fg-bright: CanvasText;
+      --color-fg-muted: CanvasText;
+    }
+
+    .rec-veil {
+      background: none;
+    }
+
+    /* Its text is a system colour by the roles above, so its ground has to be one too. */
+    .swarm-btn {
+      forced-color-adjust: none;
+      background: ButtonText;
+      color: ButtonFace;
+    }
+
+    .rec-line,
+    .rec-reel > i {
+      forced-color-adjust: none;
+      background: Highlight;
+    }
+
+    .rec-grip,
+    .rec-hatch,
+    .rec-lane-state::before {
+      forced-color-adjust: none;
+    }
+
+    .rec-grip {
+      background: Highlight;
+      color: HighlightText;
+    }
+
+    .rec-tab,
+    .rec-tip {
+      border: 1px solid ButtonBorder;
+      line-height: 22px;
+    }
+
+    .rec-lane:is([data-on], [data-kept]) {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+
+    .rec-count[aria-pressed="true"],
+    .rec-tools [aria-pressed="true"] {
+      forced-color-adjust: none;
+      background: Highlight;
+      color: HighlightText;
+    }
+  }
+}
+
+@property --rec-more {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@keyframes rec-more {
+  from,
+  90% {
+    --rec-more: 32px;
+  }
+  to {
+    --rec-more: 0;
+  }
+}
+
+@keyframes rec-read {
+  from {
+    translate: -200px 0;
+  }
+  to {
+    translate: 1600px 0;
+  }
+}

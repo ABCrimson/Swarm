@@ -1,0 +1,294 @@
+import "./recorder.css";
+
+import { useResizeObserver } from "@crimson_dev/use-resize-observer";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { BlankStrip } from "#components/recorder/BlankStrip";
+import { Brief } from "#components/recorder/Brief";
+import { Desk } from "#components/recorder/Desk";
+import { Dock } from "#components/recorder/Dock";
+import { LaneHeaders } from "#components/recorder/LaneHeaders";
+import { ListView } from "#components/recorder/ListView";
+import { RecorderTitle, RecorderTools, rangeWords } from "#components/recorder/RecorderHead";
+import { Stage, useTabs } from "#components/recorder/Stage";
+import { Keys, Transport } from "#components/recorder/Transport";
+import { useDeck } from "#hooks/useDeck";
+import { usePresent } from "#hooks/usePresent";
+import { useRecorderFeed } from "#hooks/useRecorderFeed";
+import { escapeForDisplay } from "#lib/display-escape";
+import { type Absence, lastAbsence, onAbsence } from "#lib/recorder/absence";
+import type { LiveWorkers } from "#lib/recorder/as-of";
+import { clock, DAY_MS, day } from "#lib/recorder/clock";
+import { Deck, type DeckInput } from "#lib/recorder/deck";
+import { narrow } from "#lib/recorder/digest";
+import { type FeedState, type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
+import { stageOf } from "#lib/recorder/layout";
+import type { Moment, Recording } from "#lib/recorder/recording";
+
+/** The recorder's own width from which it has a gutter, and three columns under the strip. */
+const GUTTER_FROM = 640;
+const WIDE_FROM = 880;
+/** Until the strip is measured, and at the least; the stylesheet says the same of its box. */
+const STAGE_MIN = 280;
+
+interface RecorderProps {
+  /** The workers to show; without it all of them. */
+  readonly workers?: ReadonlySet<string>;
+  /** Which workers exist now; null while that is not known. */
+  readonly live: LiveWorkers;
+  /** The log to read; without it the app's. */
+  readonly source?: LogSource;
+  readonly title?: string;
+  readonly onOpenWorker: (id: string) => void;
+  /** Goes to where a first worker is spawned. */
+  readonly onSpawn: () => void;
+}
+
+/**
+ * The flight recorder: the persisted event log as one strip of time, a lane
+ * per worker. It measures the box it is mounted in and not the window, so it
+ * works as a page, beside something else, and for some of the workers.
+ */
+export function Recorder({
+  workers,
+  live,
+  source,
+  title = "Recorder",
+  onOpenWorker,
+  onSpawn,
+}: RecorderProps): React.ReactElement {
+  const { state, retry, loadEarlier } = useRecorderFeed(source);
+  const absence = useSyncExternalStore(onAbsence, lastAbsence);
+  const { recording: whole } = state;
+  const recording = whole === null || workers === undefined ? whole : narrow(whole, workers);
+  const blank =
+    recording === null ? state.status : recording.lanes.size === 0 ? ("empty" as const) : null;
+  if (recording === null || blank !== null) {
+    return (
+      <section className="rec" aria-label={title}>
+        <BlankStrip
+          title={title}
+          state={blank === "ready" || blank === null ? "empty" : blank}
+          onSpawn={onSpawn}
+          onRetry={retry}
+        />
+      </section>
+    );
+  }
+  return (
+    <Recorded
+      title={title}
+      recording={recording}
+      live={live}
+      absence={absence}
+      feed={state}
+      onRetry={retry}
+      onEarlier={loadEarlier}
+      onOpenWorker={onOpenWorker}
+    />
+  );
+}
+
+interface RecordedProps {
+  readonly title: string;
+  readonly recording: Recording;
+  readonly live: LiveWorkers;
+  readonly absence: Absence | null;
+  readonly feed: FeedState;
+  readonly onRetry: () => void;
+  readonly onEarlier: () => void;
+  readonly onOpenWorker: (id: string) => void;
+}
+
+/** What the list shows, while it is open. */
+interface Listed {
+  readonly only: readonly Moment[] | null;
+  readonly pages: number;
+}
+
+function Recorded({
+  title,
+  recording,
+  live,
+  absence,
+  feed,
+  onRetry,
+  onEarlier,
+  onOpenWorker,
+}: RecordedProps): React.ReactElement {
+  const now = usePresent(recording.now);
+  const left = absence === null || absence.left <= recording.from ? null : absence.left;
+  const input: DeckInput = { recording, now, live, left };
+  const [deck] = useState(() => new Deck(input, { from: opensAt(recording, left) }));
+  const [listed, setListed] = useState<Listed | null>(null);
+  const rootRef = useRef<HTMLElement>(null);
+  const windowRef = useRef<HTMLDivElement>(null);
+  const gripRef = useRef<HTMLDivElement>(null);
+  const detailsRef = useRef<HTMLElement>(null);
+  const keysId = useId();
+  const root = useBox(rootRef);
+  const strip = useBox(windowRef);
+  const slim = root.width > 0 && root.width < GUTTER_FROM;
+  const wide = root.width === 0 || root.width >= WIDE_FROM;
+
+  useLayoutEffect(() => {
+    deck.load({ recording, now, live, left });
+  }, [deck, recording, now, live, left]);
+  useLayoutEffect(() => deck.resize(strip.width), [deck, strip.width]);
+  useEffect(() => () => deck.rest(), [deck]);
+
+  const rows = useDeck(deck, (state) => state.rows);
+  const shown = useDeck(deck, (state) => state.recording);
+  const tabs = useTabs(deck);
+  const stacked = tabs.some(({ row }) => row === 1);
+  const layout = stageOf(shown, rows, { height: Math.max(STAGE_MIN, strip.height), stacked, slim });
+  const { earlier } = feed;
+  const history =
+    earlier === null ? null : <History recording={shown} feed={feed} onEarlier={onEarlier} />;
+  const toStrip = () => gripRef.current?.focus({ preventScroll: true });
+  const list = listed !== null;
+
+  return (
+    <section ref={rootRef} className="rec" aria-label={title}>
+      <div className="rec-page">
+        <RecorderTitle
+          title={title}
+          range={rangeWords(
+            shown.session === null ? null : escapeForDisplay(shown.session),
+            shown.from,
+            shown.to,
+          )}
+          note={history}
+        >
+          <RecorderTools
+            deck={deck}
+            list={list}
+            onList={(on) => setListed(on ? { only: null, pages: 1 } : null)}
+          />
+        </RecorderTitle>
+        <Brief
+          deck={deck}
+          absence={absence}
+          room={slim ? 3 : wide ? 4 : 3}
+          onOpenWorker={onOpenWorker}
+          onList={(only) => setListed({ only, pages: 1 })}
+        />
+        {listed === null ? (
+          <div className="rec-body">
+            <div ref={windowRef} className="rec-window">
+              <Stage
+                deck={deck}
+                layout={layout}
+                tabs={tabs}
+                slim={slim}
+                torn={earlier !== null}
+                gripRef={gripRef}
+                keysId={keysId}
+                onEnter={() => detailsRef.current?.focus()}
+                onReload={onRetry}
+              />
+            </div>
+            <Transport deck={deck} slim={slim} keysId={keysId} />
+            <LaneHeaders deck={deck} layout={layout} slim={slim} single={!wide} />
+          </div>
+        ) : (
+          <ListView
+            deck={deck}
+            only={listed.only}
+            shown={listed.pages}
+            onMore={() => setListed({ ...listed, pages: listed.pages + 1 })}
+            onAll={() => setListed({ only: null, pages: 1 })}
+            history={history}
+          />
+        )}
+        {!slim && (
+          <Desk
+            deck={deck}
+            wide={wide}
+            detailsRef={detailsRef}
+            onOpenWorker={onOpenWorker}
+            onDone={toStrip}
+          />
+        )}
+      </div>
+      {slim && (
+        <Dock
+          deck={deck}
+          layout={layout}
+          stageRef={windowRef}
+          detailsRef={detailsRef}
+          onOpenWorker={onOpenWorker}
+          onDone={toStrip}
+        />
+      )}
+      <Keys id={keysId} />
+      <Said deck={deck} />
+    </section>
+  );
+}
+
+/** Where the strip opens: at the time the person left, else on the newest night. */
+function opensAt({ from, to, quiet }: Recording, left: number | null): number | null {
+  if (left !== null) return left < to ? left : null;
+  if (to - from <= DAY_MS) return null;
+  return quiet.findLast((gap) => gap.to - gap.from >= NIGHT_APART_MS && gap.to < to)?.to ?? null;
+}
+const NIGHT_APART_MS = 6 * 3_600_000;
+
+/** That the log goes further back, and the way there. How many events lie before is not known. */
+function History({
+  recording,
+  feed,
+  onEarlier,
+}: {
+  readonly recording: Recording;
+  readonly feed: FeedState;
+  readonly onEarlier: () => void;
+}): React.ReactElement {
+  const count = PAGE_EVENTS.toLocaleString("en-US");
+  const { earlierError, loadingEarlier } = feed;
+  return (
+    <>
+      <span role={earlierError === null ? undefined : "alert"}>
+        {earlierError === null
+          ? `History Before ${day(recording.from)}, ${clock(recording.from)} Is Not Loaded`
+          : "Earlier Events Could Not Be Read"}
+      </span>{" "}
+      <button
+        type="button"
+        className="rec-btn"
+        aria-disabled={loadingEarlier || undefined}
+        aria-busy={loadingEarlier || undefined}
+        title={earlierError === null ? undefined : escapeForDisplay(earlierError)}
+        onClick={() => !loadingEarlier && onEarlier()}
+      >
+        {loadingEarlier ? "Reading Earlier Events" : `Load Up To ${count} Earlier Events`}
+      </button>
+    </>
+  );
+}
+
+/** The one polite live region: every step, fold, stretch and jump says itself here. */
+function Said({ deck }: { readonly deck: Deck }): React.ReactElement {
+  const said = useDeck(deck, (state) => state.said);
+  return (
+    <p className="sr-only" role="status">
+      {said}
+    </p>
+  );
+}
+
+interface Box {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** An element's size: read before the first paint, then observed. */
+function useBox(ref: React.RefObject<HTMLElement | null>): Box {
+  const [first, setFirst] = useState<Box>({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element !== null) setFirst({ width: element.clientWidth, height: element.clientHeight });
+  }, [ref]);
+  const seen = useResizeObserver({ ref });
+  return { width: seen.width ?? first.width, height: seen.height ?? first.height };
+}

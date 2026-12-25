@@ -121,6 +121,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           "./src/main.tsx",
           "./src/pages/Dashboard.tsx",
           "./src/pages/Workers.tsx",
+          "./src/pages/Recorder.tsx",
           "./src/pages/Sessions.tsx",
           "./src/pages/Metrics.tsx",
           "./src/pages/Logs.tsx",

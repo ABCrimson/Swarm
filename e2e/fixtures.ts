@@ -4,6 +4,7 @@ import { test as base, expect, type Locator, type Page } from "@playwright/test"
 export const SIDEBAR_PAGES = [
   "Dashboard",
   "Workers",
+  "Recorder",
   "Sessions",
   "Metrics",
   "Logs",

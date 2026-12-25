@@ -21,6 +21,7 @@ function FakePage({ title }: { readonly title: string }): React.ReactElement {
 
 vi.mock(import("#pages/Dashboard"), () => ({ Dashboard: () => <FakePage title="Dashboard" /> }));
 vi.mock(import("#pages/Workers"), () => ({ Workers: () => <FakePage title="Workers" /> }));
+vi.mock(import("#pages/Recorder"), () => ({ Recorder: () => <FakePage title="Recorder" /> }));
 vi.mock(import("#pages/Sessions"), () => ({ Sessions: () => <FakePage title="Sessions" /> }));
 vi.mock(import("#pages/Metrics"), () => ({ Metrics: () => <FakePage title="Metrics" /> }));
 vi.mock(import("#pages/Logs"), () => ({ Logs: () => <FakePage title="Logs" /> }));

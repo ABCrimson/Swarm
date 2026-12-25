@@ -9,6 +9,7 @@ import { currentPageAtom, sidebarCollapsedAtom } from "#store/ui";
 const PAGES = [
   "Dashboard",
   "Workers",
+  "Recorder",
   "Sessions",
   "Metrics",
   "Logs",

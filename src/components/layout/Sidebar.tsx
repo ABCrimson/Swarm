@@ -58,6 +58,14 @@ const NAV_ITEMS: readonly NavItem[] = [
     ),
   },
   {
+    // A strip of tape with a pleat folded into it.
+    id: "recorder",
+    label: "Recorder",
+    icon: (
+      <path d="M2 6h7l1.7 2L12 6l1.3 2L15 6h7M2 18h7l1.7-2 1.3 2 1.3-2 1.7 2h7M2 6v12M22 6v12M5 12h4M15 12h3" />
+    ),
+  },
+  {
     id: "sessions",
     label: "Sessions",
     icon: (
