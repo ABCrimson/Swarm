@@ -163,7 +163,7 @@ jobs:
       # root container Playwright runs `sh -c "apt-get update && apt-get
       # install ..."` itself, without sudo, and reads the apt retry and timeout
       # settings the bootstrap action writes to /etc/apt/apt.conf.d.
-      # Playwright 1.66 maps Ubuntu 26.10 to its ubuntu26.04 builds and
+      # Playwright maps Ubuntu 26.10 to its ubuntu26.04 builds and
       # dependency list (it prints "BEWARE: your OS is not officially supported
       # by Playwright; installing dependencies for ubuntu26.04-x64 as a
       # fallback."); every package of that list resolves on 26.10. The list
