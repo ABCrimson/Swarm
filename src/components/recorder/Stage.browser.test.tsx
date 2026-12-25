@@ -1,7 +1,7 @@
 // The words on the strip that depend on how much of it is in view.
 
-import { act, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Stage, useRuler } from "#components/recorder/Stage";
 import type { DomainEvent } from "#lib/event-bus";
 import { Deck } from "#lib/recorder/deck";
@@ -41,6 +41,9 @@ function show(recording: Recording, left: number | null = null): Deck {
   render(<Strip deck={deck} />);
   return deck;
 }
+
+// Testing Library cleans up by itself only where `afterEach` is a global.
+afterEach(cleanup);
 
 describe("a time on the strip", () => {
   it.each([

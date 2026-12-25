@@ -4,7 +4,7 @@
 // loaded part, and one whose agents died. `claims.test.ts` holds the sentences
 // about one worker against the same logs.
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, within as inside, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Brief } from "#components/recorder/Brief";
 import { Desk } from "#components/recorder/Desk";
@@ -13,7 +13,8 @@ import type { DomainEvent } from "#lib/event-bus";
 import type { Absence } from "#lib/recorder/absence";
 import { clock, day } from "#lib/recorder/clock";
 import { Deck } from "#lib/recorder/deck";
-import { LogFold, type Recording } from "#lib/recorder/recording";
+import { foldLog, LogFold, type Moment, type Recording } from "#lib/recorder/recording";
+import { recordedNight } from "#test/recorded-night";
 
 const MINUTE = 60_000;
 const START = new Date(2026, 11, 24, 12).getTime();
@@ -411,5 +412,118 @@ describe("the list", () => {
       />,
     );
     expect(screen.getByRole("table", { name: new RegExp(`^${words} With`) })).toBeInTheDocument();
+  });
+});
+
+describe("a night of work", () => {
+  const night = recordedNight();
+  const recording = foldLog(night.events);
+  const open = (at = recording.to): Deck =>
+    new Deck({ recording, now: at, live: null, left: null }, { from: null });
+  const mount = (deck: Deck, room: number) => {
+    const onList = vi.fn<(only: readonly Moment[]) => void>();
+    const onOpenWorker = vi.fn<(id: string) => void>();
+    render(
+      <Brief deck={deck} absence={null} room={room} onOpenWorker={onOpenWorker} onList={onList} />,
+    );
+    return { onList, onOpenWorker };
+  };
+
+  it("sums what ended, shipped, was asked and was paid", () => {
+    const { digest } = brief(recording);
+    expect(digest).toMatch(
+      /\d+ Turns Finished And \d+ Did Not\. 1 Ship Went Out, 1 Did Not, From 2/,
+    );
+    expect(digest).toMatch(/You Were Asked 4 Times\. Claude Code Cost \$[\d.]+; Codex Reports No/);
+  });
+
+  it("opens the worker that waits, and shows its question", () => {
+    const deck = open();
+    const { onOpenWorker } = mount(deck, 4);
+    const waiting = night.workers["Search Index"];
+    fireEvent.click(screen.getByRole("button", { name: "Open Search Index" }));
+    expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(waiting);
+    fireEvent.click(screen.getByRole("button", { name: "Show It" }));
+    expect(deck.store.getState().picked).toMatchObject({ kind: "asked", worker: waiting });
+  });
+
+  it("lists every need where it has no room for all, and picks the one that is pressed", () => {
+    const deck = open();
+    const { others } = deck.store.getState().needs;
+    const { onList } = mount(deck, 2);
+    const [first, more] = inside(screen.getByRole("list")).getAllByRole("button");
+    expect(more).toHaveTextContent(new RegExp(`^And ${others.length - 1} (More|Older Ones)$`));
+    if (first === undefined || more === undefined) throw new Error("two needs are named");
+    fireEvent.click(more);
+    expect(onList).toHaveBeenCalledExactlyOnceWith(others.map(({ moment }) => moment));
+    fireEvent.click(first);
+    expect(deck.store.getState().picked).toEqual(others[0]?.moment);
+  });
+
+  it("walks the marks of a number", () => {
+    mount(open(), 4);
+    const times = screen.getByRole("button", { name: "4 Times" });
+    expect(times).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(times);
+    expect(times).toHaveTextContent("1 Of 4");
+    fireEvent.click(times);
+    expect(times).toHaveTextContent("2 Of 4");
+    expect(times).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("lists the newest marks with what they took and cost, and the quiet between them", () => {
+    const deck = open();
+    const list = (only: readonly Moment[] | null) => (
+      <ListView
+        deck={deck}
+        ref={null}
+        only={only}
+        shown={1}
+        onMore={vi.fn()}
+        onAll={vi.fn()}
+        history="History Before This"
+      />
+    );
+    const { rerender } = render(list(null));
+    expect(screen.getByText("History Before This")).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: /^1 h 50 min Of Quiet, / })).toBeInTheDocument();
+    expect(screen.getAllByRole("cell", { name: /^\$\d+\.\d\d$/ }).length).toBeGreaterThan(0);
+
+    const asked = recording.moments.filter(({ kind }) => kind === "asked");
+    rerender(list(asked));
+    const rows = screen.getAllByRole("row").slice(2);
+    expect(rows).toHaveLength(asked.length);
+    const [button] = screen.getAllByRole("button", { name: /Asked/ });
+    if (button === undefined) throw new Error("a mark has a button");
+    fireEvent.click(button);
+    expect(deck.store.getState().picked).toEqual(asked[0]);
+    expect(rows[0]).toHaveAttribute("aria-current", "true");
+  });
+});
+
+describe("a list of more than one page", () => {
+  const rows = Array.from({ length: 450 }, (): Row => ["a", "worker_input", { preview: "ls" }]);
+
+  it.each<[string, Lack, RegExp]>([
+    ["a whole log", {}, /^51 Earlier Marks Show 51 More$/],
+    ["loaded in part", { before: true }, /^51 Earlier Marks Loaded Show 51 More$/],
+  ])("says how many marks it leaves out, and offers them: %s", (_, lack, words) => {
+    Element.prototype.scrollIntoView ??= () => undefined;
+    const onMore = vi.fn();
+    render(
+      <ListView
+        deck={deckOf(read([spawned("a"), ...rows], lack))}
+        ref={null}
+        only={null}
+        shown={1}
+        onMore={onMore}
+        onAll={vi.fn()}
+        history="History Before This"
+      />,
+    );
+    expect(screen.getByRole("cell", { name: words })).toBeInTheDocument();
+    expect(screen.queryByText("History Before This")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show 51 More" }));
+    expect(onMore).toHaveBeenCalledOnce();
   });
 });
