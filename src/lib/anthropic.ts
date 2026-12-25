@@ -226,7 +226,7 @@ export class AiRefusalError extends AiRequestError {
   }
 }
 
-/** Seconds to wait before retrying, from a 429/529 response's `retry-after` header. */
+/** Seconds to wait before retrying, from a 429 response's `retry-after` header. */
 function retryAfterSeconds(err: InstanceType<typeof Anthropic.APIError>): number | undefined {
   const seconds = Number(err.headers?.get("retry-after") ?? Number.NaN);
   return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : undefined;
