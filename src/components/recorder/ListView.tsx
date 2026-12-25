@@ -5,7 +5,7 @@ import { pluralize } from "#lib/format";
 import { elapsed } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
 import { keyOf, markOf } from "#lib/recorder/marks";
-import type { Moment, Recording } from "#lib/recorder/recording";
+import { type Moment, type Recording, waitedUntil } from "#lib/recorder/recording";
 import type { Fold } from "#lib/recorder/scale";
 import { dollars, spanWords, spoken, stamp, tell, tokens, workerName } from "#lib/recorder/words";
 
@@ -188,7 +188,7 @@ function lengthOf(
 ): { readonly lasted: string; readonly cost: string } {
   if (moment.kind === "asked") {
     const request = recording.requests.get(moment.seq);
-    const end = request?.end ?? null;
+    const end = request === undefined ? null : waitedUntil(request);
     return { lasted: end === null ? "" : elapsed(end - moment.at), cost: "" };
   }
   if (!(SETTLED.has(moment.kind) && "turn" in moment) || moment.turn === null) {

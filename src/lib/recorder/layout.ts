@@ -12,6 +12,7 @@ import {
   SILENT_AFTER_MS,
   search,
   type Turn,
+  waitedUntil,
 } from "#lib/recorder/recording";
 import type { Fold, Scale, Segment } from "#lib/recorder/scale";
 
@@ -187,7 +188,8 @@ export function spotsOn(
 
 /** When a wait ends on the strip. One the log never closes ends when its worker is presumed gone. */
 export function waitEnd(request: PermissionRequest, lane: Lane, { now, waiting }: Present): number {
-  if (request.end !== null) return request.end;
+  const until = waitedUntil(request);
+  if (until !== null) return Math.min(until, now);
   if (waiting.has(request.seq)) return now;
   return Math.min(request.expires ?? Math.max(request.at, lane.last) + SILENT_AFTER_MS, now);
 }

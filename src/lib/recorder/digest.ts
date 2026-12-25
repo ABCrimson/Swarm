@@ -2,6 +2,7 @@
 
 import { asOf, type LiveWorkers } from "#lib/recorder/as-of";
 import {
+  countTo,
   type FileWrite,
   FOLD_AFTER_MS,
   type Lane,
@@ -11,6 +12,7 @@ import {
   SILENT_AFTER_MS,
   type Stretch,
   subjectOf,
+  tornAfter,
   tornIn,
 } from "#lib/recorder/recording";
 
@@ -226,8 +228,9 @@ export function needs(
  * The recording with what the chats know of its requests: each one's seq, and
  * when it was answered, or null while it is open; the same object when that
  * changes nothing. The log holds no answer, only the result that can follow
- * long after it, or never does for a sub-agent's request. Its turn goes on from
- * the answer, so that is when the turn was last heard of. And by the clock an
+ * long after it, or never does for a sub-agent's request, so the answer stays
+ * the end of the wait once there is a result. The turn goes on from the
+ * answer, so that is when it was last heard of. And by the clock an
  * open Claude Code request has run out when the machine slept meanwhile,
  * although its adapter's timer stood still: its denial would have come back as
  * the result of the call, so where that is known and missing, the request waits on.
@@ -241,17 +244,24 @@ export function answered(
   const workers = new Set<string>();
   /** The turns that are not silent, whatever the log says: held by an open request, or answered lately. */
   const awake = new Set<string | null>();
+  /** The open turns that an answer let go on. */
+  const freed = new Set<string>();
   for (const [seq, at] of chats.flatMap((asks) => [...asks])) {
     const request = requests.get(seq);
-    if (request?.outcome !== "waiting" && request?.outcome !== "unanswered") continue;
-    if (at === null && (request.expires === null || request.call === null)) continue;
+    if (request === undefined) continue;
+    const open = request.outcome === "waiting" || request.outcome === "unanswered";
+    if (at === null && (!open || request.expires === null || request.call === null)) continue;
     const until = at === null ? null : Math.max(request.at, at);
-    requests.set(seq, { ...request, expires: until });
+    const answeredAt =
+      until === null ? null : Math.min(until, request.end ?? Number.POSITIVE_INFINITY);
+    requests.set(seq, { ...request, expires: until, answeredAt });
     workers.add(request.worker);
+    if (!open) continue;
     if (until === null || recording.now - until <= SILENT_AFTER_MS) awake.add(request.turn);
     const turn = turns.get(request.turn ?? "");
-    if (turn?.outcome === "open" && until !== null && until > turn.last) {
-      turns.set(turn.id, { ...turn, last: until });
+    if (turn?.outcome === "open" && until !== null) {
+      freed.add(turn.id);
+      if (until > turn.last) turns.set(turn.id, { ...turn, last: until });
     }
   }
   if (workers.size === 0) return recording;
@@ -266,6 +276,22 @@ export function answered(
     });
   }
   const moments = recording.moments.filter((m) => m.kind !== "silent" || !awake.has(m.turn));
+  // The fold makes no silent mark of a turn that a request without an expiry holds.
+  for (const id of freed) {
+    const turn = turns.get(id);
+    if (turn === undefined || recording.now - turn.last <= SILENT_AFTER_MS) continue;
+    if (tornAfter(recording, turn.lastSeq)) continue;
+    if (moments.some((m) => m.kind === "silent" && m.turn === id)) continue;
+    const held = turn.requests.some((seq) => {
+      const request = requests.get(seq);
+      return request?.outcome === "waiting" && request.expires === null;
+    });
+    if (held) continue;
+    const { worker, lastSeq: seq } = turn;
+    const at = recording.log.timeOf(seq);
+    const silent = { kind: "silent", turn: id, worker, seq, at, cause: null, by: null } as const;
+    moments.splice(countTo(moments, seq), 0, silent);
+  }
   return { ...recording, requests, turns, lanes, moments };
 }
 

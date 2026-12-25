@@ -4,7 +4,7 @@
 
 import { escapeForDisplay } from "#lib/display-escape";
 import { elapsed } from "#lib/recorder/clock";
-import { type Moment, type Recording, tornAfter } from "#lib/recorder/recording";
+import { type Moment, type Recording, tornAfter, waitedUntil } from "#lib/recorder/recording";
 
 /** The colour roles of a mark: the strip's inks and the stylesheet's `data-tone`. */
 export type Tone = "text" | "work" | "wait" | "fail" | "good" | "still";
@@ -120,7 +120,7 @@ export function markOf(
   switch (moment.kind) {
     case "asked": {
       const request = recording.requests.get(moment.seq);
-      const lasted = (request?.end ?? moment.at) - moment.at;
+      const lasted = ((request && waitedUntil(request)) ?? moment.at) - moment.at;
       if (waiting.has(moment.seq)) {
         const label = tornAfter(recording, moment.seq)
           ? "Asked You"

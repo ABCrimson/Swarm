@@ -3,7 +3,7 @@ import { asOf } from "#lib/recorder/as-of";
 import { day, elapsed } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
 import type { Hit, Present } from "#lib/recorder/layout";
-import type { Recording } from "#lib/recorder/recording";
+import { type Recording, waitedUntil } from "#lib/recorder/recording";
 import {
   askLine,
   callLine,
@@ -92,7 +92,7 @@ function cardFor(
     case "wait": {
       const { request, row } = hit;
       const waiting = present.waiting.has(request.seq);
-      const end = waiting ? present.now : request.end;
+      const end = waiting ? present.now : waitedUntil(request);
       const length = end === null ? "" : `, ${elapsed(end - request.at)}`;
       return {
         title: `Asked You ${spoken(askLine(recording, request))}`,

@@ -157,6 +157,8 @@ export interface PermissionRequest {
    * person did in a chat (`answered`). Null when neither is known.
    */
   readonly expires: number | null;
+  /** When a person answered it in a chat of this window (`answered`); null when that is not known. No event says it. */
+  readonly answeredAt: number | null;
 }
 
 interface Ship {
@@ -457,8 +459,8 @@ export function partlyLoaded({ earlier, lanes, tears }: Recording, turn: Turn): 
 
 /**
  * Whether `request` was still waiting after event `seq`, at the time `at`. A
- * wait with no recorded end is over once its adapter, or a person in the chat,
- * has answered.
+ * wait is over before its recorded end, or without one, once its adapter or a
+ * person in the chat has answered.
  */
 export function isWaiting(request: PermissionRequest, seq: number, at: number): boolean {
   return (
@@ -466,6 +468,14 @@ export function isWaiting(request: PermissionRequest, seq: number, at: number): 
     (request.endSeq === null || request.endSeq > seq) &&
     (request.expires === null || at < request.expires)
   );
+}
+
+/**
+ * When the wait ended, as far as is known: at the answer, else at the first
+ * sign of one in the log. Null when neither is known.
+ */
+export function waitedUntil({ answeredAt, end }: PermissionRequest): number | null {
+  return answeredAt ?? end;
 }
 
 // ── The fold ────────────────────────────────────────
@@ -1155,6 +1165,7 @@ class Folding {
         (lane.provider ?? "claude_code") === "claude_code" && !CODEX_ASKS.has(tool)
           ? at + CLAUDE_ASK_EXPIRES_MS
           : null,
+      answeredAt: null,
     });
     if (call !== null) this.#heldUp.set(call, seq);
     if (turn === null) lane.loose.add(seq);

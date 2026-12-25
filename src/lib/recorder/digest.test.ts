@@ -5,6 +5,7 @@ import type { DomainEvent } from "#lib/event-bus";
 import { asOf } from "#lib/recorder/as-of";
 import { answered, digest, named, narrow, needs } from "#lib/recorder/digest";
 import { turnReach, waitEnd } from "#lib/recorder/layout";
+import { markOf } from "#lib/recorder/marks";
 import { foldLog, LogFold } from "#lib/recorder/recording";
 import { foldsOf } from "#lib/recorder/scale";
 import { thread } from "#lib/recorder/thread";
@@ -151,6 +152,137 @@ describe("answered", () => {
     // Until then nobody knew.
     const known = answered(asked, [new Map([[4, 6 * MINUTE]])]);
     expect(asOf(known, { at: 5 * MINUTE }).unanswered).toBe(true);
+  });
+
+  /** Asked at minute 1 in the turn `t`, with `after` behind it, answered in the chat at minute 3. */
+  const settledLater = (
+    provider: string,
+    after: readonly (readonly [minute: number, type: string, payload: object])[],
+    request: object = { turnId: "t", tool: "Bash", input: {} },
+  ) =>
+    answered(
+      foldLog(
+        [
+          [0, "worker_spawned", { name: "Probe" }] as const,
+          [0, "agent_session_started", { provider, sessionKey: "own", capabilities: {} }] as const,
+          [1, "agent_tool_call", { turnId: "t", toolUseId: "c", name: "Bash", input: {} }] as const,
+          [1, "agent_permission_request", { requestId: "r", ...request }] as const,
+          ...after,
+        ].map(([minute, type, payload], i) => ({
+          seq: i + 1,
+          ts: minute * MINUTE,
+          type,
+          payload: { workerId: W, ...payload },
+        })),
+        after.length === 0 ? 60 * MINUTE : 0,
+      ),
+      [new Map([[4, 3 * MINUTE]])],
+    );
+  const result = { turnId: "t", toolUseId: "c", content: "Done", isError: false };
+  const cancelled = { turnId: "t", status: "error", error: "Turn Cancelled" };
+  const child = {
+    turnId: "u",
+    tool: "commandExecution",
+    input: { threadId: "child", turnId: "u", itemId: "i", command: "ls" },
+  };
+
+  it.each([
+    ["codex", "its result came an hour later", [[60, "agent_tool_result", result]], undefined],
+    [
+      "claude_code",
+      "its result came an hour later",
+      [[60, "agent_tool_result", result]],
+      undefined,
+    ],
+    ["codex", "its turn was cancelled later", [[30, "agent_turn_settled", cancelled]], undefined],
+    [
+      "claude_code",
+      "its turn was cancelled later",
+      [[30, "agent_turn_settled", cancelled]],
+      undefined,
+    ],
+    [
+      "codex",
+      "a sub-agent asked, and its worker's turn settled later",
+      [[5, "agent_turn_settled", { turnId: "t", status: "ok" }]],
+      child,
+    ],
+    ["codex", "nothing followed it", [], undefined],
+    ["claude_code", "nothing followed it", [], undefined],
+  ] as const)(
+    "keeps the answer's time as the end of the wait: %s, %s",
+    (provider, _, after, ask) => {
+      const known = settledLater(provider, after, ask);
+      const now = 61 * MINUTE;
+      const [request, lane, moment] = [
+        known.requests.get(4),
+        known.lanes.get(W),
+        known.moments.find(({ kind }) => kind === "asked"),
+      ];
+      if (request === undefined || lane === undefined || moment === undefined) {
+        throw new Error("the log holds a request");
+      }
+      expect(asOf(known, { at: 2 * MINUTE }).waiting).toBe(1);
+      for (const minute of [3, 5, 30, 60]) {
+        expect(asOf(known, { at: minute * MINUTE }).waiting, `minute ${minute}`).toBe(0);
+      }
+      const present = { now, waiting: new Set<number>() };
+      expect(waitEnd(request, lane, present)).toBe(3 * MINUTE);
+      expect(lane.requests).toContain(request);
+      expect(markOf(known, moment, present).label).toBe("Waited 2 min");
+    },
+  );
+
+  it("knows after the result, too, that a request was open past its ten minutes and until when", () => {
+    const asked = settledLater("claude_code", [[60, "agent_tool_result", result]]);
+    const known = answered(asked, [new Map([[4, 20 * MINUTE]])]);
+    expect(asOf(known, { at: 15 * MINUTE }).waiting).toBe(1);
+    expect(asOf(known, { at: 20 * MINUTE }).waiting).toBe(0);
+  });
+
+  it("puts no answer after the result that it led to", () => {
+    const asked = settledLater("codex", [[2, "agent_tool_result", result]]);
+    expect(asked.requests.get(4)?.answeredAt).toBe(2 * MINUTE);
+  });
+
+  it("counts the silence of a playhead in the past from the answer, and says so", () => {
+    const at = 17 * MINUTE;
+    for (const after of [[], [[60, "agent_tool_result", result]]] as const) {
+      const known = settledLater("codex", after);
+      expect(asOf(known, { at }).working).toBe(1);
+      const [lane] = asOf(known, { at: 40 * MINUTE }).lanes;
+      expect(lane).toMatchObject({
+        state: "silent",
+        since: 3 * MINUTE,
+        explains: { at: 1 * MINUTE },
+      });
+    }
+  });
+
+  it.each(["codex", "claude_code"])(
+    "counts a turn that fell silent after an answer as unfinished: %s",
+    (provider) => {
+      const known = settledLater(provider, []);
+      expect(digest(known, 0).unfinished.map(({ kind, seq }) => [kind, seq])).toEqual([
+        ["silent", 4],
+      ]);
+      const { others } = needs(known, { live: new Set([W]) });
+      expect(others.map(({ kind }) => kind)).toEqual(["silent"]);
+      // It lies behind the mark of the event it stands for, which its seq finds first.
+      expect(known.moments.at(-1)?.kind).toBe("silent");
+    },
+  );
+
+  it("makes no silent mark of a turn that another request holds, or that a gap follows", () => {
+    const more = { turnId: "t", requestId: "r2", tool: "Bash", input: { command: "ls" } };
+    const held = settledLater("codex", [[4, "agent_permission_request", more]]);
+    const late = { ...held, now: 60 * MINUTE };
+    const kinds = (of: typeof held) => of.moments.map(({ kind }) => kind);
+    const again = answered(late, [new Map([[4, 3 * MINUTE]])]);
+    expect(kinds(again)).not.toContain("silent");
+    const tear = { from: MINUTE, to: 2 * MINUTE, fromSeq: 4, toSeq: Number.POSITIVE_INFINITY };
+    const torn = { ...log("codex", {}), tears: [tear] };
+    expect(kinds(answered(torn, [new Map([[4, 3 * MINUTE]])]))).not.toContain("silent");
   });
 
   it("changes nothing where the chats know no more than the log", () => {

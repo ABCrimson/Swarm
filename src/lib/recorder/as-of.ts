@@ -127,7 +127,13 @@ function laneState(
   const heardSeq = lane.heard[search(lane.heard.length, (i) => (lane.heard[i] ?? seq) <= seq) - 1];
   const heard = heardSeq === undefined ? lane.first : recording.log.timeOf(heardSeq);
   // An answer in a chat is no event, but the turn goes on from it (`answered`).
-  const awake = turn?.outcome === "open" && turn.last <= at ? Math.max(heard, turn.last) : heard;
+  const awake = lane.requests.reduce(
+    (last, { turn: asker, answeredAt }) =>
+      asker !== null && asker === turn?.id && answeredAt !== null && answeredAt <= at
+        ? Math.max(last, answeredAt)
+        : last,
+    heard,
+  );
   const quiet = at - awake > SILENT_AFTER_MS;
   const torn = recording.tears.some(
     (tear) =>
@@ -173,7 +179,7 @@ function laneState(
       cause: null,
       by: null,
     };
-    return { state: "silent", since: heard, turn, call, explains };
+    return { state: "silent", since: awake, turn, call, explains };
   }
 
   if (lane.kind === "terminal") {
