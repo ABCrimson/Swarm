@@ -373,7 +373,7 @@ pub fn stage_and_commit(
             repo_locks,
             repo_root,
             &restore_staged_args(wt),
-            Some(&literal_pathspecs(denied_staged)),
+            Some(&literal_pathspecs(denied_staged.iter().copied())),
             MUTATE_TIMEOUT,
         )?;
         if !output.success() {
@@ -394,7 +394,20 @@ pub fn stage_and_commit(
             .filter(|path| pending.contains(path))
             .collect();
         let adding: HashSet<&str> = to_add.iter().copied().collect();
-        to_add.extend(before.worktree_rename_sources_of(&adding));
+        // Unstaging a denied path that `HEAD` lacks took it out of the
+        // index, so `git add` would refuse it.
+        let left_the_index: HashSet<&str> = before
+            .entries
+            .iter()
+            .filter(|entry| matches!(entry.index, b'A' | b'R' | b'C'))
+            .map(|entry| entry.path.as_str())
+            .filter(|path| denied_staged.contains(path))
+            .collect();
+        to_add.extend(
+            before
+                .worktree_rename_sources_of(&adding)
+                .filter(|source| !left_the_index.contains(source)),
+        );
         if !to_add.is_empty() {
             let output = mutate(
                 repo_locks,

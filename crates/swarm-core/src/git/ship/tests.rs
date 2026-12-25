@@ -1357,6 +1357,37 @@ fn test_all_mode_ships_both_halves_of_a_working_tree_rename() {
     assert_eq!(after.entries, [], "nothing is left behind");
 }
 
+/// Unstaging a denied name that `HEAD` lacks takes it out of the index,
+/// so `git add` must not be given it as the source of a working-tree
+/// rename.
+#[test]
+fn test_all_mode_ships_a_rename_away_from_a_staged_denied_name() {
+    let (_repo, worktree, registry, id) = fixture("mv-from-secret", "swarm/mv-from-abcd1234");
+    write_file(&worktree, "secret_utils.rs", "one\ntwo\nthree\n");
+    git_in(&worktree, &["add", "secret_utils.rs"]);
+    std::fs::rename(worktree.join("secret_utils.rs"), worktree.join("utils.rs")).unwrap();
+    git_in(&worktree, &["add", "-N", "utils.rs"]);
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(skipped_paths(&outcome.skipped), ["secret_utils.rs"]);
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["utils.rs"]);
+}
+
+/// The same when the denied name is itself the target of a staged rename.
+#[test]
+fn test_all_mode_ships_a_rename_through_a_staged_denied_name() {
+    let (_repo, worktree, registry, id) = fixture("mv-via-secret", "swarm/mv-via-abcd1234");
+    track(&worktree, &[("b.txt", "one\ntwo\nthree\n")]);
+    git_in(&worktree, &["mv", "b.txt", "secret.txt"]);
+    std::fs::rename(worktree.join("secret.txt"), worktree.join("d.txt")).unwrap();
+    git_in(&worktree, &["add", "-N", "d.txt"]);
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(skipped_paths(&outcome.skipped), ["secret.txt"]);
+    assert_eq!(outcome.files_changed, 2);
+    assert_eq!(tracked_paths(&worktree), ["README.md", "d.txt"]);
+}
+
 #[test]
 fn test_preflight_nothing_to_ship_blocker_when_clean_and_ahead_zero() {
     let (repo, _worktree, registry, id) = fixture("preflight-clean", "swarm/clean-abcd1234");
