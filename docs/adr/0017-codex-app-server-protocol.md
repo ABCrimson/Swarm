@@ -74,5 +74,5 @@ without a model turn. The output of
 checked in under
 `crates/swarm-core/tests/fixtures/codex/schema/<version>/`. One test asserts that the verified version is
 the newest snapshot; another walks every method and notification name the adapter sends or matches and
-fails with the name missing from the newest schema, so a renamed method fails in CI instead of at
+fails with the name missing from any checked-in schema, so a renamed method fails in CI instead of at
 runtime. The schema generator is marked experimental, and its output layout may move between alphas.

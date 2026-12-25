@@ -8,7 +8,7 @@
 //! generates (`codex app-server generate-json-schema`); every method name
 //! they use is present in the schemas of 0.180.0 (npm `latest` on
 //! 2026-12-25) and 0.181.0-alpha.18, checked in under
-//! `tests/fixtures/codex/schema/` and tested against the newest. The
+//! `tests/fixtures/codex/schema/` and tested against both. The
 //! handshake, thread-open, resume, interrupt and stdin-EOF behavior below
 //! was checked against live 0.180.0 and 0.181.0-alpha.18 servers on
 //! 2026-12-25 (no model turns). Turn and item notifications come from the

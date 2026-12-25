@@ -1396,22 +1396,7 @@ fn the_verified_codex_version_is_the_newest_schema_snapshot() {
 }
 
 #[test]
-fn every_method_the_adapter_speaks_exists_in_the_newest_codex_schema() {
-    let path = schema_dir()
-        .join(VERIFIED_CODEX_VERSION)
-        .join("codex_app_server_protocol.schemas.json");
-    let schema: Value = serde_json::from_str(
-        &std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
-    )
-    .expect("the schema bundle is JSON");
-    let methods = |union: &str| -> Vec<&str> {
-        schema["definitions"][union]["oneOf"]
-            .as_array()
-            .unwrap_or_else(|| panic!("{union} has no oneOf in {}", path.display()))
-            .iter()
-            .filter_map(|variant| variant["properties"]["method"]["enum"][0].as_str())
-            .collect()
-    };
+fn every_method_the_adapter_speaks_exists_in_every_codex_schema_snapshot() {
     let directions = [
         ("ClientRequest", method::CLIENT_REQUESTS),
         ("ClientNotification", method::CLIENT_NOTIFICATIONS),
@@ -1419,20 +1404,38 @@ fn every_method_the_adapter_speaks_exists_in_the_newest_codex_schema() {
         ("ServerNotification", method::SERVER_NOTIFICATIONS),
         ("ServerNotification", OPTED_OUT_NOTIFICATIONS),
     ];
-    let missing: Vec<String> = directions
-        .iter()
-        .flat_map(|(union, names)| {
-            let known = methods(union);
-            names
+    for version in entries(&schema_dir()) {
+        let path = schema_dir()
+            .join(&version)
+            .join("codex_app_server_protocol.schemas.json");
+        let schema: Value = serde_json::from_str(
+            &std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
+        )
+        .expect("the schema bundle is JSON");
+        let methods = |union: &str| -> Vec<&str> {
+            schema["definitions"][union]["oneOf"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{union} has no oneOf in {}", path.display()))
                 .iter()
-                .filter(move |name| !known.contains(name))
-                .map(move |name| format!("{name} ({union})"))
-        })
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "missing from the codex-cli {VERIFIED_CODEX_VERSION} schema: {missing:?}"
-    );
+                .filter_map(|variant| variant["properties"]["method"]["enum"][0].as_str())
+                .collect()
+        };
+        let missing: Vec<String> = directions
+            .iter()
+            .flat_map(|(union, names)| {
+                let known = methods(union);
+                names
+                    .iter()
+                    .filter(move |name| !known.contains(name))
+                    .map(move |name| format!("{name} ({union})"))
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "missing from the codex-cli {version} schema: {missing:?}"
+        );
+    }
 
     // A method constant added to `protocol::method` must join a list above.
     let module = include_str!("protocol.rs")
