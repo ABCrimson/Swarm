@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import type * as z from "zod";
 import {
   AgentBlockPayloadSchema,
+  AgentModelChangedPayloadSchema,
   AgentPermissionRequestPayloadSchema,
   AgentSessionExitedPayloadSchema,
   AgentSessionStartedPayloadSchema,
@@ -20,6 +21,7 @@ import {
   AgentTurnStatusSchema,
   CancelGranularitySchema,
   CapabilitiesSchema,
+  ModelChangeScopeSchema,
   PermissionDecisionSchema,
   ProbeReportSchema,
   ProviderIdSchema,
@@ -38,6 +40,7 @@ const STRUCTS: readonly [string, string, z.ZodObject][] = [
   [emitter, "AgentToolResultPayload", AgentToolResultPayloadSchema],
   [emitter, "AgentPermissionRequestPayload", AgentPermissionRequestPayloadSchema],
   [emitter, "AgentTurnSettledPayload", AgentTurnSettledPayloadSchema],
+  [emitter, "AgentModelChangedPayload", AgentModelChangedPayloadSchema],
   [emitter, "AgentSessionExitedPayload", AgentSessionExitedPayloadSchema],
   [adapter, "Capabilities", CapabilitiesSchema],
   [adapter, "ProbeReport", ProbeReportSchema],
@@ -48,6 +51,7 @@ const ENUMS: readonly [string, string, z.ZodEnum][] = [
   [adapter, "CancelGranularity", CancelGranularitySchema],
   [adapter, "PermissionDecision", PermissionDecisionSchema],
   [adapter, "AgentTurnStatus", AgentTurnStatusSchema],
+  [emitter, "ModelChangeScope", ModelChangeScopeSchema],
   [source("agent/claude_code.rs"), "ClaudeCodeTrustTier", TrustTierSchema],
   [source("agent/codex/tier.rs"), "CodexTrustTier", TrustTierSchema],
 ];

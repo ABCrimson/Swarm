@@ -5,13 +5,8 @@
 // scope-denial wording asserted below is exactly what FsScopes returns.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  getPendingToolApprovals,
-  resetToolApprovals,
-  resolveToolApproval,
-  subscribeToolApprovals,
-  toolRegistry,
-} from "#lib/tools";
+import { getPendingToolApprovals, subscribeToolApprovals } from "#lib/tool-approvals";
+import { resetToolApprovals, resolveToolApproval, toolRegistry } from "#lib/tools";
 
 const invokeMock = vi.fn();
 

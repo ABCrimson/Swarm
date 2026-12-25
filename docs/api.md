@@ -1625,7 +1625,7 @@ A stamped envelope additionally carries `originWorker`/`causeSeq`:
 
 ### Type Tags
 
-A field marked `?` is left out when it has no value. These fields are always sent and are `null` when they have no value: `worker_spawned.pid`; `bus_message.toWorker` (a broadcast); `worktree_created.sessionId`; `worktree_removed.headCommit` and `reason`; `ship_progress.detail`; `ship_settled.commitSha`, `pushedRef`, `prUrl` and `error`; `agent_turn_settled.error`, `costUsd`, `usage` and `numTurns`; `agent_session_exited.exitCode` and `signal`. `worker_spawned.isolation` is always set today and is missing only on rows logged before worktree isolation existed.
+A field marked `?` is left out when it has no value. These fields are always sent and are `null` when they have no value: `worker_spawned.pid`; `bus_message.toWorker` (a broadcast); `worktree_created.sessionId`; `worktree_removed.headCommit` and `reason`; `ship_progress.detail`; `ship_settled.commitSha`, `pushedRef`, `prUrl` and `error`; `agent_turn_settled.error`, `costUsd`, `usage` and `numTurns`; `agent_model_changed.turnId` (no turn was running); `agent_session_exited.exitCode` and `signal`. `worker_spawned.isolation` is always set today and is missing only on rows logged before worktree isolation existed.
 
 | Type                  | Payload                                                        | Persisted |
 |-----------------------|-----------------------------------------------------------------|-----------|
@@ -1655,6 +1655,7 @@ A field marked `?` is left out when it has no value. These fields are always sen
 | `agent_tool_result`   | `{ workerId, turnId, toolUseId, isError, content }` -- `toolUseId` correlates with the originating `agent_tool_call` | Yes |
 | `agent_permission_request` | `{ workerId, turnId, requestId, tool, input, suggestedDecision?, denialSubclass?, message? }` -- two shapes. **Pending** (no `suggestedDecision`): the provider is blocked until [`agent_permission_respond`](#agent_permission_respond) answers `requestId`; `message` is the provider's dialog text when it has one (Claude Code) and absent otherwise (Codex); `denialSubclass` is absent. **Report** (`suggestedDecision: "deny"`, Claude Code only): a denial already made, with `denialSubclass` one of `"mode"` / `"ungranted_write"` / `"redirection_guard"` (absent when unclassified) and `message` the provider's text, or `Not Supported By The SWARM Host` when SWARM refused an ask that needs the CLI's own dialog; nothing is left to answer | Yes |
 | `agent_turn_settled`  | `{ workerId, turnId, status, error, costUsd, usage, durationMs, numTurns }` -- terminal receipt, exactly once per turn, synthesized on ungraceful child exit too; `status` is `"ok"` or `"error"` | Yes |
+| `agent_model_changed` | `{ workerId, turnId, from, to, scope, reason }` -- the provider answers with another model than `agent_session_started.model`. `scope` is `"session"` (a Claude Code refusal fallback: every later turn too) or `"turn"` (a Codex `model/rerouted`: `turnId` alone, the session's model is unchanged); `reason` is the provider's own text | Yes |
 | `agent_session_exited` | `{ workerId, exitCode, signal }`                                | Yes |
 
 ### Unified Bus Event Contract

@@ -37,6 +37,9 @@ reducedMotionAtom.onMount = (set) => {
 /** Whether the worker detail panel is expanded. */
 export const detailPanelOpenAtom = atom(false);
 
+/** The worker detail panel's tab, shared so the top bar can open a worker on its chat. */
+export const detailTabAtom = atom<"detail" | "ai" | "ship">("detail");
+
 /** Workers page view mode: dependency graph or flat list. */
 export const graphViewAtom = atom<"graph" | "list">("graph");
 

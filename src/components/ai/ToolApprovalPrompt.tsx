@@ -2,12 +2,11 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "#components/ui/Button";
 import { useArmed } from "#hooks/useArmed";
 import {
-  type ApprovalChoice,
   getPendingToolApprovals,
-  resolveToolApproval,
   subscribeToolApprovals,
   type ToolApprovalRequest,
-} from "#lib/tools";
+} from "#lib/tool-approvals";
+import { type ApprovalChoice, resolveToolApproval } from "#lib/tools";
 import { ApprovalArgList, ApprovalBlockedReason, useApprovalReview } from "./ApprovalArgs.tsx";
 
 /**

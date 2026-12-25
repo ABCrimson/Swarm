@@ -18,7 +18,8 @@ import { page, userEvent } from "vitest/browser";
 import { AIChat } from "#components/ai/AIChat";
 import { CommandPalette } from "#components/command/CommandPalette";
 import { hasCapability } from "#lib/tauri";
-import { executeTool, getPendingToolApprovals, resetToolApprovals } from "#lib/tools";
+import { getPendingToolApprovals } from "#lib/tool-approvals";
+import { executeTool, resetToolApprovals } from "#lib/tools";
 import { commandPaletteOpenAtom, currentPageAtom } from "#store/ui";
 
 vi.mock(import("#lib/tauri"), { spy: true });

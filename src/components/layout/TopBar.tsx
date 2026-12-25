@@ -1,13 +1,24 @@
-import { useAtom, useAtomValue } from "jotai";
-import { pluralizeWorkers } from "#lib/format";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { Pill } from "#components/ui/Pill";
+import { useNavigate } from "#hooks/useNavigate";
+import { useWaitingWorkers } from "#hooks/useWaitingWorkers";
+import { pluralizeWorkers, workersNeedApproval } from "#lib/format";
 import { formatBinding } from "#lib/keybindings";
 import { useSystemStore } from "#store/system";
-import { commandPaletteOpenAtom, keybindingsAtom } from "#store/ui";
+import {
+  commandPaletteOpenAtom,
+  detailPanelOpenAtom,
+  detailTabAtom,
+  keybindingsAtom,
+  selectedWorkerIdAtom,
+} from "#store/ui";
 
 /**
  * Top bar: a button that opens the command palette and shows its shortcut,
- * and the live worker count. The product name is there for screen readers
- * only; the visible SWARM wordmark lives in the sidebar.
+ * a button that appears while workers wait for the user's approval and opens
+ * the first of them on its chat, and the live worker count. The product name
+ * is there for screen readers only; the visible SWARM wordmark lives in the
+ * sidebar.
  *
  * The window keeps its native title bar (`decorations: true` in
  * tauri.conf.json), so this is ordinary page chrome, not a drag region.
@@ -17,9 +28,23 @@ export function TopBar(): React.ReactElement {
   const workerCount = useSystemStore((s) => s.metrics.workerCount) ?? 0;
   const { commandPalette } = useAtomValue(keybindingsAtom);
   const [paletteOpen, setPaletteOpen] = useAtom(commandPaletteOpenAtom);
+  const setSelectedWorkerId = useSetAtom(selectedWorkerIdAtom);
+  const setDetailOpen = useSetAtom(detailPanelOpenAtom);
+  const setDetailTab = useSetAtom(detailTabAtom);
+  const navigate = useNavigate();
+  const waiting = useWaitingWorkers();
+  const [firstWaiting] = waiting;
+  const notice = firstWaiting === undefined ? "" : workersNeedApproval(waiting.length);
+
+  const openWaiting = (workerId: string): void => {
+    setSelectedWorkerId(workerId);
+    setDetailOpen(true);
+    setDetailTab("ai");
+    navigate("workers");
+  };
 
   return (
-    <header className="glass-panel flex h-12 items-center justify-between border-border border-b px-6">
+    <header className="glass-panel flex h-12 items-center justify-between gap-4 border-border border-b px-6">
       <span className="sr-only">SWARM Orchestrator</span>
       <button
         type="button"
@@ -47,10 +72,22 @@ export function TopBar(): React.ReactElement {
         </kbd>
       </button>
 
-      <p className="flex shrink-0 items-center gap-2 text-fg-muted text-sm tabular-nums">
-        <span aria-hidden="true" className="size-1.5 rounded-full bg-lime" />
-        {pluralizeWorkers(workerCount)}
-      </p>
+      {/* Always mounted: a live region announces only what changes inside it. */}
+      <span role="status" className="sr-only">
+        {notice}
+      </span>
+
+      <div className="flex shrink-0 items-center gap-4">
+        {firstWaiting !== undefined && (
+          <Pill interactive tone="warning" size="md" onClick={() => openWaiting(firstWaiting)}>
+            {notice}
+          </Pill>
+        )}
+        <p className="flex items-center gap-2 text-fg-muted text-sm tabular-nums">
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-lime" />
+          {pluralizeWorkers(workerCount)}
+        </p>
+      </div>
     </header>
   );
 }

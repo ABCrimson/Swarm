@@ -66,8 +66,8 @@
   }
 
   /* ── Worker node ───────────────────────────────────────────────── */
-  /* The border and glow say the worker's state, in the colours its pill uses
-     (the minimap fills with the same ones: STATE_COLOR in WorkerGraph.tsx).
+  /* The border and glow say the worker's state, in the colours its pill uses,
+     and amber while it waits for an approval (the minimap fills with the same ones: STATE_COLOR in WorkerGraph.tsx).
      The worker's own colour is on its two handles only. */
   .worker-node {
     --node-color: var(--color-border-3);
@@ -107,6 +107,11 @@
       0 0 0 1px var(--node-border),
       0 0 20px var(--node-glow),
       0 0 40px var(--node-glow-far);
+  }
+
+  /* After the state rules: a running worker blocked on an approval is amber. */
+  .worker-node[data-waiting] {
+    --node-color: var(--color-amber);
   }
 
   .worker-node__glow {

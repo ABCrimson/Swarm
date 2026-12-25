@@ -4,7 +4,7 @@
 // the graph/list shortcut is left to the Workers page, and selections
 // feed modern-cmdk's frecency engine through the persisted frecency atom.
 
-import "#test/dom-polyfills";
+import "#test/top-layer-shim";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { getDefaultStore } from "jotai";

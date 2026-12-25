@@ -1,9 +1,10 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { Sidebar } from "#components/layout/Sidebar";
 import type { PageId } from "#hooks/useNavigate";
+import { publishToolApprovals } from "#lib/tool-approvals";
 import { currentPageAtom, sidebarCollapsedAtom } from "#store/ui";
 
 const PAGES = [
@@ -30,6 +31,29 @@ function renderSidebar(page: PageId = "dashboard") {
 }
 
 describe("Sidebar", () => {
+  afterEach(() => act(() => publishToolApprovals([])));
+
+  it("counts the workers that need approval on the Workers button, collapsed or not", () => {
+    const { store } = renderSidebar();
+    const ask = (workerId: string) => ({
+      id: workerId,
+      tool: "run_command",
+      input: {},
+      sessionAllowed: true,
+      workerId,
+    });
+    act(() => publishToolApprovals([ask("a")]));
+    const button = screen.getByRole("button", { name: "Workers, 1 Needs Approval" });
+    expect(button).toHaveTextContent("Workers1");
+
+    act(() => {
+      publishToolApprovals([ask("a"), ask("b")]);
+      store.set(sidebarCollapsedAtom, true);
+    });
+    expect(button).toHaveAccessibleName("Workers, 2 Need Approval");
+    expect(button).toHaveTextContent("2");
+  });
+
   it("lists every page, in order", () => {
     const { buttons } = renderSidebar();
 

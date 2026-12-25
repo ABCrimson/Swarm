@@ -407,6 +407,32 @@ async fn api_error_reported_as_success_settles_as_an_error() {
     );
 }
 
+/// A refusal fallback of the main thread swaps the session's model, with or
+/// without a scope; a subagent's (`"local"`) reports nothing.
+#[tokio::test]
+async fn a_session_refusal_fallback_reports_the_new_model_and_a_local_one_does_not() {
+    let harness = Harness::new();
+    let session = harness.spawn("model_refusal_fallback.mjs").await;
+    let turn = send(session.as_ref(), "hi").await;
+    harness.recorder.wait_for("agent_turn_settled", 1).await;
+    session.shutdown().await.expect("shutdown");
+
+    let mut changes = harness.recorder.payloads("agent_model_changed");
+    for change in &mut changes {
+        change
+            .as_object_mut()
+            .expect("an object payload")
+            .remove("workerId");
+    }
+    assert_eq!(
+        changes,
+        [
+            json!({ "turnId": turn, "from": "model-a", "to": "model-b", "scope": "session", "reason": "cyber" }),
+            json!({ "turnId": turn, "from": "model-b", "to": "model-c", "scope": "session", "reason": "refusal" }),
+        ]
+    );
+}
+
 /// A subagent's frames (`parent_tool_use_id` set) never reach the
 /// top-level transcript, not even when they arrive inside an open
 /// top-level block.

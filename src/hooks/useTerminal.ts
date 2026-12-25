@@ -48,6 +48,12 @@ const TERMINAL_THEME = {
   brightWhite: "oklch(0.92 0.02 220)",
 } as const;
 
+/**
+ * Per worker, the stream position (`Worker.outputReceived`) up to which a
+ * terminal has parsed the output, and so answered the queries in it.
+ */
+const parsedUpTo = new Map<string, number>();
+
 interface UseTerminalOptions {
   /** Worker whose PTY this terminal shows and types into. */
   readonly workerId: string;
@@ -68,6 +74,11 @@ interface UseTerminalOptions {
  *   path never diffs the store's capped string (`OUTPUT_BUFFER_CHARS` in
  *   `#store/workers`): once it is full, old and new strings have equal
  *   length, so a diff would always be empty.
+ * - Queries: xterm.js answers a query in the output (ConPTY opens with a
+ *   cursor position request) through `onData`, like typed text. A program
+ *   reads a second answer as keystrokes, so while the replay repeats output
+ *   that an earlier mount has parsed, nothing is sent; output that arrived
+ *   with no terminal mounted is still answered.
  * - Input: keystrokes go through the worker's terminal input lane
  *   (`openTerminalInput`: human input, no provenance, never persisted;
  *   one `worker_input` in flight per worker, later keystrokes coalesced
@@ -147,10 +158,28 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
     // History first, then the live stream. Both happen in this one
     // synchronous block, so no chunk can land in between and be lost
     // or written twice.
-    const history = useWorkerStore.getState().workers.get(workerId)?.output;
-    if (history) term.write(history);
+    const { workers } = useWorkerStore.getState();
+    for (const id of parsedUpTo.keys()) if (!workers.has(id)) parsedUpTo.delete(id);
+    const { output: history = "", outputReceived } = workers.get(workerId) ?? {};
+    let position = outputReceived ?? history.length;
+    /** Writes `data`, which ends at the current position, and records it once it is parsed. */
+    const write = (data: string): void => {
+      const end = position;
+      term.write(data, () => parsedUpTo.set(workerId, end));
+    };
+    const unparsed = Math.max(0, position - (parsedUpTo.get(workerId) ?? 0));
+    const split = Math.max(0, history.length - unparsed);
+    let replaying = split > 0;
+    if (replaying) {
+      term.write(history.slice(0, split), () => {
+        replaying = false;
+      });
+    }
+    if (split < history.length) write(history.slice(split));
     const offOutput = onEvent("worker_output", ({ payload }) => {
-      if (payload.workerId === workerId) term.write(payload.data);
+      if (payload.workerId !== workerId) return;
+      position += payload.data.length;
+      write(payload.data);
     });
 
     const inputLane = openTerminalInput(workerId);
@@ -158,7 +187,7 @@ export function useTerminal({ workerId, containerRef }: UseTerminalOptions): voi
     /** The error the last toast reported: every keystroke a failed write dropped rejects with it. */
     let reportedFailure: unknown;
     const input = term.onData((data) => {
-      if (useWorkerStore.getState().workers.get(workerId)?.state === "error") return;
+      if (replaying || useWorkerStore.getState().workers.get(workerId)?.state === "error") return;
       inputLane.write(data).catch((err: unknown) => {
         if (disposed || err === reportedFailure) return;
         reportedFailure = err;

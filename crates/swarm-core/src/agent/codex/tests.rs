@@ -97,6 +97,7 @@ fn worker_of(event: &SwarmEvent) -> Option<Uuid> {
         SwarmEvent::AgentToolResult(p) => p.worker_id,
         SwarmEvent::AgentPermissionRequest(p) => p.worker_id,
         SwarmEvent::AgentTurnSettled(p) => p.worker_id,
+        SwarmEvent::AgentModelChanged(p) => p.worker_id,
         SwarmEvent::AgentSessionExited(p) => p.worker_id,
         _ => return None,
     })
@@ -1699,6 +1700,44 @@ async fn an_adapter_without_a_data_dir_never_starts_codex() {
 }
 
 // ── Turns ────────────────────────────────────────────────────────────
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reroute_on_the_own_thread_reports_the_turns_model() {
+    let h = Harness::new("model_rerouted.script");
+    let session = h.spawn().await;
+    let turn = session
+        .send_turn(TurnInput {
+            prompt: "hello".to_string(),
+        })
+        .await
+        .expect("turn/start acknowledged");
+    let events = h
+        .wait_until("the turn to settle", |events| {
+            !settlements(events).is_empty()
+        })
+        .await;
+
+    let changes: Vec<Value> = events
+        .iter()
+        .filter_map(|event| match event {
+            SwarmEvent::AgentModelChanged(p) => {
+                Some(serde_json::to_value(p).expect("payload serializes"))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        [json!({
+            "workerId": h.worker_id,
+            "turnId": turn,
+            "from": "model-a",
+            "to": "model-b",
+            "scope": "turn",
+            "reason": "highRiskCyberActivity",
+        })]
+    );
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_streams_deltas_emits_blocks_and_settles_ok_with_usage() {

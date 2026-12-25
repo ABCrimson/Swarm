@@ -235,7 +235,7 @@ any thread/task ──EventSink::emit / emit_with / emit_awaiting_seq──▶ o
 
 ### Event catalogue
 
-27 event types, one `snake_case` tag each (`SwarmEvent` in `events/emitter.rs`; `swarm_event_tags!`
+28 event types, one `snake_case` tag each (`SwarmEvent` in `events/emitter.rs`; `swarm_event_tags!`
 keeps the tag list exhaustive). Payload fields are `camelCase`; each type's payload and whether it
 persists are in [api.md](api.md#type-tags), and the rule itself is Persistence by exclusion under
 [Ordered Event Core](#ordered-event-core).
@@ -820,6 +820,10 @@ whose endpoint is gone without deleting them.
   requests with no `suggestedDecision`, gated on `interactive_permissions`). Those buttons arm as the
   webview prompt's do: nothing answers for a request's first 500 ms on screen, or for 500 ms after the
   window comes back or a dialog or the command palette closes.
+- **Needs Approval marks** (`useWaitingWorkers`): the graph node, the list row, the sidebar and the top bar
+  show which workers wait for an answer in either chat. The top bar is in the startup chunk, so the webview
+  chat's pending calls live in the import-free `src/lib/tool-approvals.ts`; reading them through `tools.ts`
+  would add the tool registry and its schemas to that chunk.
 
 ### WebGPU background
 

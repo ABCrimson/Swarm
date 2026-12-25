@@ -31,6 +31,9 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - **Settings has a Terminal Screen Reader Support switch.** With it on, a worker terminal exposes its output to screen readers such as NVDA and VoiceOver. It is off by default, and changing it takes effect in an open terminal.
 - **Saved session templates can be deleted.** Each card under Your Templates has a Delete button that asks first; other templates are left as they are.
 - **Refresh Files in the Workspace explorer.** The new header button reloads the file tree and leaves the open file on screen; Change Project Directory now has a folder icon.
+- **`startup_notices` command.** It returns the problems the backend found while it started, so a client that attaches later still learns of them. The registry holds 37 commands and the desktop app 45.
+- **A worker that waits for your approval says so everywhere.** Its graph node turns amber and its node and list row read Needs Approval instead of Running, and the sidebar's Workers button counts the waiting workers. A button in the top bar, such as "2 Workers Need Approval", opens the first one on its AI Chat, and screen readers hear it when it appears.
+- **The model badge follows the model that answers.** When Claude Code falls back to another model after a refusal, the worker's badge shows the new model for the rest of the session. When Codex reroutes one turn, the badge shows that turn's model until the turn ends. Both changes are in the event log as `agent_model_changed`, so a replay shows them too.
 
 ### Changed
 
@@ -232,6 +235,11 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - **Clearing the API key says "API Key Removed".** The field's description now says that saving it empty removes the key.
 - **macOS Option shortcuts on E, I, N and U are told apart.** Each is recorded as its own letter instead of one "Alt+Dead" shortcut that all of them triggered; a shortcut already saved as Alt+Dead has to be set again.
 - **The docs site navigation shows the current page on tablet widths.** Where the navigation row is wider than the screen, it opens scrolled to the highlighted link instead of leaving it out of view.
+- **The "Git Unavailable" warning reaches the Logs page of every client that opens after the backend started.** It was sent once at startup, before a `swarmd` browser tab could be connected, and was then lost.
+- **A damaged `sessions.json` is reported instead of showing an empty session list.** A toast and a Logs entry say what could not be read and name the file it was kept as; before, only the backend's own log mentioned it.
+- **Exporting a session after a restart no longer lists dead workers.** Restored sessions start with no workers, because none outlives the process; before, the previous run's worker ids stayed in `sessions.json` and each was exported as "Worker Data Not Available".
+- **An open browser tab recovers when `swarmd`'s event log is deleted or restored from a backup.** The page reloads and follows the new log; before, it dropped every new event and kept reconnecting until the log passed its old position.
+- **Reopening a terminal types nothing into the shell.** Switching back to a worker's terminal replays its output, and the terminal answered the queries in it a second time; on Windows the shell read that answer as F3 and typed its last command at the prompt. Each query is now answered once.
 
 ### Security
 

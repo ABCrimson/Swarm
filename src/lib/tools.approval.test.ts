@@ -21,10 +21,10 @@ vi.mock(import("#lib/worker-spawn"), () => ({
 }));
 
 import { killWorker, workerInput } from "#lib/tauri";
+import { getPendingToolApprovals } from "#lib/tool-approvals";
 import {
   denyPendingToolApprovals,
   executeTool,
-  getPendingToolApprovals,
   resetToolApprovals,
   resolveToolApproval,
   toolRegistry,

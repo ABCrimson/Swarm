@@ -9,6 +9,8 @@
  *   to the session via `agent_send_turn`) instead of the webview
  *   `AIChat`; a worker's PTY and its agent session are independent
  *   resources.
+ * - `turnModels`: the model of a turn the provider moved to another one,
+ *   until that turn settles. `useSessionModel` reads it before the session's.
  * - `transcripts`: each session's chat, reduced from its events here
  *   rather than inside `AgentChat`, so it survives the chat unmounting
  *   (tab switches) and is rebuilt from the backfilled event log.
@@ -24,6 +26,7 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import type {
   AgentBlockPayload,
+  AgentModelChangedPayload,
   AgentPermissionRequestPayload,
   AgentSessionStartedPayload,
   AgentToolCallPayload,
@@ -99,6 +102,14 @@ export interface AgentTranscript {
    */
   readonly pendingTurns: number;
   /**
+   * Permission requests still open in the chat (`pending` or `answering`).
+   * No event reports one that ended without the user's answer (Claude Code's
+   * ask timed out, Codex withdrew it), so such a request counts until it is
+   * answered here, its turn settles or the session exits. Kept as a count, so
+   * the shell's Needs Approval marks never scan the rows.
+   */
+  readonly waitingApprovals: number;
+  /**
    * The turn currently producing events — what Cancel targets.
    * `agent_send_turn` returns no turn id, but a session runs its turns
    * strictly in order, so the latest event's `turnId` is the running one. A
@@ -127,6 +138,7 @@ const EMPTY_TRANSCRIPT: AgentTranscript = {
   items: [],
   streaming: new Map(),
   pendingTurns: 0,
+  waitingApprovals: 0,
   currentTurnId: null,
   cancelRequestedFor: null,
   unmappedBubbles: [],
@@ -164,6 +176,7 @@ export type AgentTranscriptEvent =
 
 interface AgentSessionStoreState {
   readonly sessions: Map<string, AgentSessionStartedPayload>;
+  readonly turnModels: Map<string, { readonly turnId: string; readonly model: string }>;
   readonly transcripts: Map<string, AgentTranscript>;
 }
 
@@ -171,6 +184,11 @@ interface AgentSessionStoreActions {
   readonly setSession: (workerId: string, info: AgentSessionStartedPayload) => void;
   /** Drops a worker's session and its transcript (the chat falls back to the webview `AIChat`). */
   readonly removeSession: (workerId: string) => void;
+  /**
+   * Shows the model that really answers: for the rest of the session (scope
+   * `session`) or until the named turn settles (scope `turn`).
+   */
+  readonly changeModel: (change: AgentModelChangedPayload) => void;
   /** Reduces one `agent_*` event into its worker's transcript. */
   readonly applyEvent: (event: AgentTranscriptEvent) => void;
   /** Appends the caller's own message as an optimistic bubble and counts its turn as pending. */
@@ -230,6 +248,14 @@ function isSubAgentRequest(
     "threadId" in input &&
     input.threadId !== session.sessionKey
   );
+}
+
+/** Recounts `waitingApprovals`; for the only changes that can move it: a request, its answer, a settle. */
+function recountWaiting(t: TranscriptDraft): void {
+  t.waitingApprovals = t.items.filter(
+    (item) =>
+      item.kind === "permission" && (item.state === "pending" || item.state === "answering"),
+  ).length;
 }
 
 function reduce(
@@ -302,6 +328,7 @@ function reduce(
           ? "pending"
           : "report";
       t.items.push({ id, kind: "permission", payload: request, state });
+      recountWaiting(t);
       return;
     }
     case "agent_turn_settled": {
@@ -322,6 +349,7 @@ function reduce(
       for (const item of unanswered) {
         if (item.kind === "permission") item.state = "expired";
       }
+      recountWaiting(t);
       t.pendingTurns = Math.max(0, t.pendingTurns - 1);
       t.currentTurnId = null;
       const bubbleId = t.turnBubbles.get(turnId);
@@ -351,24 +379,39 @@ function transcriptOf(
 export const useAgentSessionStore = create<AgentSessionStoreState & AgentSessionStoreActions>()(
   immer((set, get) => ({
     sessions: new Map(),
+    turnModels: new Map(),
     transcripts: new Map(),
 
     setSession(workerId, info) {
       set((s) => {
         s.sessions.set(workerId, info);
+        s.turnModels.delete(workerId);
       });
     },
 
     removeSession(workerId) {
       set((s) => {
         s.sessions.delete(workerId);
+        s.turnModels.delete(workerId);
         s.transcripts.delete(workerId);
+      });
+    },
+
+    changeModel({ workerId, turnId, to, scope }) {
+      set((s) => {
+        const session = s.sessions.get(workerId);
+        if (!session) return;
+        if (scope === "session") session.model = to;
+        else if (turnId != null) s.turnModels.set(workerId, { turnId, model: to });
       });
     },
 
     applyEvent(event) {
       set((s) => {
-        const { workerId } = event.payload;
+        const { workerId, turnId } = event.payload;
+        if (event.type === "agent_turn_settled" && s.turnModels.get(workerId)?.turnId === turnId) {
+          s.turnModels.delete(workerId);
+        }
         reduce(transcriptOf(s.transcripts, workerId), event, s.sessions.get(workerId));
       });
     },
@@ -424,6 +467,7 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         );
         if (item?.kind !== "permission" || (from !== undefined && item.state !== from)) return;
         item.state = state;
+        recountWaiting(t);
         moved = true;
       });
       return moved;
@@ -434,4 +478,11 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
 /** Subscribes a component to one worker's agent transcript. */
 export function useAgentTranscript(workerId: string): AgentTranscript {
   return useAgentSessionStore((s) => s.transcripts.get(workerId)) ?? EMPTY_TRANSCRIPT;
+}
+
+/** The model that answers a worker's agent session now; `""` when the provider runs its own default. */
+export function useSessionModel(workerId: string): string {
+  return useAgentSessionStore(
+    (s) => s.turnModels.get(workerId)?.model ?? s.sessions.get(workerId)?.model ?? "",
+  );
 }
