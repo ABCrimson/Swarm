@@ -49,7 +49,10 @@ async function askFromPalette(): Promise<void> {
     ),
   );
   getDefaultStore().set(commandPaletteOpenAtom, true);
-  await userEvent.click(page.getByRole("option", { name: "Kill Lint Fixer" }));
+  await userEvent.fill(page.getByPlaceholder("Type A Command Or Search…"), "Kill Lint Fixer");
+  const command = page.getByRole("option", { name: "Kill Lint Fixer" });
+  await expect.element(command).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{Enter}");
   await expect.element(page.getByRole("alertdialog", { name: "Kill Lint Fixer?" })).toBeVisible();
 }
 

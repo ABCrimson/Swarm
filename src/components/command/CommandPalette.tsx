@@ -18,8 +18,10 @@ import { useSessionStore } from "#store/sessions";
 import {
   commandPaletteOpenAtom,
   currentPageAtom,
+  detailPanelOpenAtom,
   graphViewAtom,
   keybindingsAtom,
+  selectedWorkerIdAtom,
   sidebarCollapsedAtom,
 } from "#store/ui";
 import { useWorkerAgentStore } from "#store/worker-agents";
@@ -51,7 +53,7 @@ function toRecord(entry: FrecencyEntry): { frequency: number; lastUsed: number }
 /**
  * Global command palette (the remappable Command Palette binding,
  * Ctrl+K by default) built on `modern-cmdk`: navigation, worker spawn
- * (a real backend spawn under the first free `Worker N` name) and kill
+ * (a real backend spawn under the first free `Worker N` name), open and kill
  * (a real backend kill, asked first through `useRequestKill`), the graph/list
  * view toggle and session snapshots.
  *
@@ -81,6 +83,17 @@ export function CommandPalette(): React.ReactElement {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  // Radix returns focus only to its own trigger, and this dialog has none: the
+  // palette opens from an atom. So it goes back to whatever held it, the top
+  // bar's button or a field, before a dialog the command opened takes it.
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const opener = document.activeElement;
+    return () => {
+      if (opener instanceof HTMLElement && opener !== document.body) opener.focus();
+    };
+  }, [open]);
 
   const frecencyStorage: FrecencyStorage = {
     load: () => ({
@@ -148,6 +161,8 @@ function PaletteBody({
 }): React.ReactElement {
   const setPage = useSetAtom(currentPageAtom);
   const setSidebarCollapsed = useSetAtom(sidebarCollapsedAtom);
+  const setSelectedWorkerId = useSetAtom(selectedWorkerIdAtom);
+  const setDetailPanelOpen = useSetAtom(detailPanelOpenAtom);
   const requestKill = useRequestKill();
   const [graphView, setGraphView] = useAtom(graphViewAtom);
   // Only what the list renders: ids and names are plain values, so `useShallow`
@@ -234,15 +249,28 @@ function PaletteBody({
           } satisfies CommandDef,
         ]
       : []),
-    ...workerIds.map((id, index): CommandDef => {
+    ...workerIds.flatMap((id, index): CommandDef[] => {
       const name = escapeForDisplay(workerNames[index] ?? id.slice(0, 8));
-      return {
-        id: `worker:kill:${id}`,
-        label: `Kill ${name}`,
-        group: "Workers",
-        keywords: ["remove", "stop", "terminate"],
-        action: () => requestKill(id, () => void kill(id)),
-      };
+      return [
+        {
+          id: `worker:open:${id}`,
+          label: `Open ${name}`,
+          group: "Workers",
+          keywords: ["show", "inspect", "select"],
+          action: () => {
+            setPage("workers");
+            setSelectedWorkerId(id);
+            setDetailPanelOpen(true);
+          },
+        },
+        {
+          id: `worker:kill:${id}`,
+          label: `Kill ${name}`,
+          group: "Workers",
+          keywords: ["remove", "stop", "terminate"],
+          action: () => requestKill(id, () => void kill(id)),
+        },
+      ];
     }),
     {
       id: "graph:toggle-view",

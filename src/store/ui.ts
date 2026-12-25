@@ -13,9 +13,6 @@ export const commandPaletteOpenAtom = atom(false);
 /** Currently selected worker UUID, or `null` if none selected. */
 export const selectedWorkerIdAtom = atom<string | null>(null);
 
-/** Whether the sidebar is in its collapsed (icon-only) state. */
-export const sidebarCollapsedAtom = atom(false);
-
 /** Active page identifier for client-side routing. */
 export const currentPageAtom = atom<
   "dashboard" | "workers" | "sessions" | "metrics" | "settings" | "logs" | "tools" | "workspace"
@@ -93,6 +90,12 @@ export const paneSizesAtom = atomWithSettings(
   { main: 60, detail: 40 },
   { label: "Pane Sizes", schema: z.object({ main: Percent, detail: Percent }) },
 );
+
+/** Whether the sidebar is in its collapsed (icon-only) state. */
+export const sidebarCollapsedAtom = atomWithSettings("swarm:ui:sidebarCollapsed", false, {
+  label: "Sidebar",
+  schema: z.boolean(),
+});
 
 interface ThemePrefs {
   readonly particlesEnabled: boolean;

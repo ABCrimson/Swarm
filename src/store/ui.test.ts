@@ -17,6 +17,7 @@ import {
   keybindingsAtom,
   paneSizesAtom,
   selectedModelAtom,
+  sidebarCollapsedAtom,
   themeAtom,
 } from "#store/ui";
 
@@ -113,6 +114,11 @@ describe("persisted UI settings", () => {
       graphToggle: "ctrl+g",
       perfOverlay: "ctrl+shift+p",
     });
+  });
+
+  it("keeps the sidebar collapsed across a restart", () => {
+    resetPersistedSettingsCache([["swarm:ui:sidebarCollapsed", true]]);
+    expect(createStore().get(sidebarCollapsedAtom)).toBe(true);
   });
 
   it("rejects pane sizes outside 0–100%", () => {

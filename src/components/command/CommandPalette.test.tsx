@@ -16,7 +16,13 @@ import { KillWorkerDialog } from "#components/worker/KillWorkerDialog";
 import { killWorker } from "#lib/tauri";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
 import { frecencyAtom } from "#store/frecency";
-import { commandPaletteOpenAtom, currentPageAtom, graphViewAtom } from "#store/ui";
+import {
+  commandPaletteOpenAtom,
+  currentPageAtom,
+  detailPanelOpenAtom,
+  graphViewAtom,
+  selectedWorkerIdAtom,
+} from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 
 vi.mock(import("#lib/worker-spawn"), () => ({ spawnWorkerFromSpec: vi.fn() }));
@@ -35,6 +41,8 @@ beforeEach(() => {
   store.set(commandPaletteOpenAtom, false);
   store.set(currentPageAtom, "dashboard");
   store.set(graphViewAtom, "graph");
+  store.set(selectedWorkerIdAtom, null);
+  store.set(detailPanelOpenAtom, false);
   store.set(frecencyAtom, new Map());
   useWorkerStore.setState(useWorkerStore.getInitialState(), true);
   vi.mocked(spawnWorkerFromSpec).mockReset().mockResolvedValue("new-id");
@@ -155,6 +163,20 @@ describe("CommandPalette", () => {
     await vi.waitFor(() =>
       expect(spawnWorkerFromSpec).toHaveBeenCalledExactlyOnceWith({ name: "Worker 2" }),
     );
+  });
+
+  it("Open <worker> shows the worker's detail panel on the Workers page", async () => {
+    addWorker("w-1", "Builder");
+    const user = userEvent.setup();
+    render(<CommandPalette />);
+    act(() => store.set(commandPaletteOpenAtom, true));
+
+    await user.click(await screen.findByRole("option", { name: "Open Builder" }));
+
+    expect(store.get(currentPageAtom)).toBe("workers");
+    expect(store.get(selectedWorkerIdAtom)).toBe("w-1");
+    expect(store.get(detailPanelOpenAtom)).toBe(true);
+    expect(store.get(commandPaletteOpenAtom)).toBe(false);
   });
 
   it("Kill <worker> asks first, then kills the backend process before dropping the worker", async () => {

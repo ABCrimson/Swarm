@@ -1,4 +1,4 @@
-import { useAtomValue } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { type PageId, useNavigate } from "#hooks/useNavigate";
 import { currentPageAtom, sidebarCollapsedAtom } from "#store/ui";
 
@@ -136,17 +136,19 @@ function nextNavIndex(key: string, index: number): number | null {
 }
 
 /**
- * Sidebar navigation: the logo, one button per page, and the version.
+ * Sidebar navigation: the logo, one button per page, and a footer with the
+ * version and the button that collapses the sidebar to icons.
  *
  * Keyboard: the nav is one Tab stop (roving tabindex on the current
  * page's button, or the first button if the current page has none);
- * Arrow Up/Down, Home and End move between buttons. Navigation runs in
+ * Arrow Up/Down, Home and End move between buttons, and the collapse button
+ * is a Tab stop of its own after it. Navigation runs in
  * a transition (`useNavigate`), so the current page stays on screen
  * until the next one is ready.
  */
 export function Sidebar(): React.ReactElement {
   const currentPage = useAtomValue(currentPageAtom);
-  const collapsed = useAtomValue(sidebarCollapsedAtom);
+  const [collapsed, setCollapsed] = useAtom(sidebarCollapsedAtom);
   const navigate = useNavigate();
   const tabStop = Math.max(
     0,
@@ -197,8 +199,26 @@ export function Sidebar(): React.ReactElement {
         })}
       </nav>
 
-      <div className="border-border border-t px-4 py-3 font-mono text-2xs text-fg-dim tracking-[0.04em]">
-        {collapsed ? "v" : `v${__APP_VERSION__}`}
+      <div
+        className={`flex items-center border-border border-t py-2 ${collapsed ? "justify-center" : "justify-between pr-2.5 pl-4"}`}
+      >
+        {!collapsed && (
+          <span className="font-mono text-2xs text-fg-dim tracking-[0.04em]">
+            v{__APP_VERSION__}
+          </span>
+        )}
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+          title={collapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+          onClick={() => setCollapsed((prev) => !prev)}
+          className="flex size-7 cursor-pointer items-center justify-center rounded-md text-fg-muted transition-colors duration-150 hover:bg-surface-2 hover:text-fg"
+        >
+          <NavIcon>
+            <path d={collapsed ? "m6 17 5-5-5-5m7 10 5-5-5-5" : "m18 17-5-5 5-5m-7 10-5-5 5-5"} />
+          </NavIcon>
+        </button>
       </div>
     </div>
   );
