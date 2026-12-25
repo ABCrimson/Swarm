@@ -188,7 +188,7 @@ describe("CommandPalette", () => {
 
     await user.click(await screen.findByRole("option", { name: "Open Builder" }));
 
-    expect(store.get(currentPageAtom)).toBe("workers");
+    await vi.waitFor(() => expect(store.get(currentPageAtom)).toBe("workers"));
     expect(store.get(selectedWorkerIdAtom)).toBe("w-1");
     expect(store.get(detailPanelOpenAtom)).toBe(true);
     expect(store.get(commandPaletteOpenAtom)).toBe(false);

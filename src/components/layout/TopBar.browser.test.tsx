@@ -3,6 +3,7 @@
 // when it closes.
 
 import "#test/browser-styles";
+import { getDefaultStore } from "jotai";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, onTestFinished } from "vitest";
@@ -10,10 +11,12 @@ import { page, userEvent } from "vitest/browser";
 import { CommandPalette } from "#components/command/CommandPalette";
 import { TopBar } from "#components/layout/TopBar";
 import { ensureTemporal } from "#lib/polyfills";
+import { commandPaletteOpenAtom, sidebarCollapsedAtom } from "#store/ui";
 
 beforeEach(ensureTemporal);
 
-it("returns focus to the button when Escape closes the palette it opened", async () => {
+/** Opens the palette from the focused top bar button and returns that button. */
+async function openFromButton() {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -35,8 +38,30 @@ it("returns focus to the button when Escape closes the palette it opened", async
   await userEvent.keyboard("{Enter}");
   await expect.element(page.getByPlaceholder("Type A Command Or Search…")).toHaveFocus();
 
+  return button;
+}
+
+it("returns focus to the button when Escape closes the palette it opened", async () => {
+  const button = await openFromButton();
+
   await userEvent.keyboard("{Escape}");
 
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await expect.element(button).toHaveFocus();
+});
+
+it("stays closed when Enter runs a command, though focus is back on the button by the key's release", async () => {
+  const button = await openFromButton();
+  const store = getDefaultStore();
+  onTestFinished(() => store.set(sidebarCollapsedAtom, false));
+  await userEvent.fill(page.getByPlaceholder("Type A Command Or Search…"), "Toggle Sidebar");
+  await expect
+    .element(page.getByRole("option", { name: "Toggle Sidebar" }))
+    .toHaveAttribute("aria-selected", "true");
+
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(button).toHaveFocus();
+  expect(store.get(sidebarCollapsedAtom)).toBe(true);
+  expect(store.get(commandPaletteOpenAtom)).toBe(false);
 });
