@@ -293,8 +293,9 @@ fn still_staged(paths: &[&str]) -> ShipError {
 ///    committed.
 /// 4. "all" mode stages the survivors that still differ from the index
 ///    (`git add`), and the source of each one that is a working-tree
-///    rename; a change that is only staged is already in the index, and
-///    `git add` refuses the path of a staged deletion.
+///    rename, unless step 3 took that source out of the index; a change
+///    that is only staged is already in the index, and `git add` refuses
+///    the path of a staged deletion.
 /// 5. A second snapshot: an empty index is
 ///    [`ShipErrorKind::NothingToCommit`], and a denied path still in the
 ///    index aborts the commit.
