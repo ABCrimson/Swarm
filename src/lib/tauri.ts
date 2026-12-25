@@ -3,7 +3,11 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import * as z from "zod";
 import type { PermissionDecision, ProbeReport, ProviderId, TrustTier } from "#lib/agent-events";
 import { ProbeReportSchema } from "#lib/agent-events";
-import type { WorkerInputSource } from "#lib/event-payloads";
+import {
+  EVENT_PAYLOAD_SCHEMAS,
+  type EventPayload,
+  type WorkerInputSource,
+} from "#lib/event-payloads";
 import { isError } from "#lib/is-error";
 import { type TransportCapabilities, transport } from "#lib/transport";
 import type {
@@ -111,6 +115,25 @@ function parseResponse<S extends z.ZodType>(schema: S, raw: unknown, message: st
 /** Wraps a rejection value that is not already an `Error`, keeping it as the `cause`. */
 function asError(err: unknown): Error {
   return isError(err) ? err : new Error(String(err), { cause: err });
+}
+
+// ── Startup notices ──────────────────────────────────
+
+/**
+ * What the backend found wrong while it started (Rust's
+ * `startup_notices`), oldest first, the same list on every call; `[]`
+ * without a backend transport. Each entry has a `system_log` payload's
+ * shape: those events are never replayed, so a page that attached after
+ * the backend started learns of a startup problem only here.
+ */
+export async function startupNotices(): Promise<EventPayload<"system_log">[]> {
+  if (!hasTransport()) return [];
+  const raw = await invoke("startup_notices");
+  return parseResponse(
+    z.array(EVENT_PAYLOAD_SCHEMAS.system_log),
+    raw,
+    "Startup Notices Returned An Unexpected Shape.",
+  );
 }
 
 // ── Worker commands ──────────────────────────────────

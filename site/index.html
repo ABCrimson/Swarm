@@ -51,7 +51,7 @@
     <figure class="arch">
       <svg class="dg arch-wide" viewBox="0 0 960 504" role="img" aria-labelledby="wide-title wide-desc">
         <title id="wide-title">SWARM Orchestrator Architecture</title>
-        <desc id="wide-desc">The React 19 frontend reaches two shells: swarm-desktop, the Tauri 3 alpha shell, over Tauri IPC, and swarmd, the headless daemon, over a WebSocket at /ws. Both shells run swarm-core, the Tauri-free Rust core, through one command registry of 36 commands: the desktop calls Registry::dispatch and swarmd calls dispatch_remote. Inside the core, the agent adapters drive the Claude Code CLI over stream-json and the Codex CLI over app-server JSON-RPC; workers each run a shell on a pseudo-terminal, optionally in their own git worktree on their own branch; the ship chain commits, pushes the exact commit sha to origin and prefills a compare page; and the ordered event core, the one writer that issues every seq, appends each persisted event to swarm-events.db, a SQLite log in WAL mode flushed on every commit.</desc>
+        <desc id="wide-desc">The React 19 frontend reaches two shells: swarm-desktop, the Tauri 3 alpha shell, over Tauri IPC, and swarmd, the headless daemon, over a WebSocket at /ws. Both shells run swarm-core, the Tauri-free Rust core, through one command registry of 37 commands: the desktop calls Registry::dispatch and swarmd calls dispatch_remote. Inside the core, the agent adapters drive the Claude Code CLI over stream-json and the Codex CLI over app-server JSON-RPC; workers each run a shell on a pseudo-terminal, optionally in their own git worktree on their own branch; the ship chain commits, pushes the exact commit sha to origin and prefills a compare page; and the ordered event core, the one writer that issues every seq, appends each persisted event to swarm-events.db, a SQLite log in WAL mode flushed on every commit.</desc>
 
         <rect class="box" x="16" y="12" width="928" height="52" rx="8"/>
         <text class="t" x="32" y="34">React 19 Frontend</text>
@@ -83,7 +83,7 @@
 
         <rect class="box" x="32" y="240" width="896" height="40" rx="6"/>
         <text class="t" x="48" y="265">Command Registry</text>
-        <text class="s" x="204" y="265">36 commands, each with a remote policy</text>
+        <text class="s" x="204" y="265">37 commands, each with a remote policy</text>
 
         <rect class="box" x="32" y="296" width="218" height="64" rx="8"/>
         <text class="t" x="48" y="323">Agent Adapters</text>
@@ -125,7 +125,7 @@
 
       <svg class="dg dg-tall arch-tall" viewBox="0 0 320 636" role="img" aria-labelledby="tall-title tall-desc">
         <title id="tall-title">SWARM Orchestrator Architecture</title>
-        <desc id="tall-desc">The React 19 frontend reaches two shells: swarm-desktop, the Tauri 3 alpha shell, over Tauri IPC, and swarmd, the headless daemon, over a WebSocket at /ws. Both shells run swarm-core, the Tauri-free Rust core, through one command registry of 36 commands. Inside the core, the agent adapters drive the Claude Code and Codex CLIs; workers each run a shell on a pseudo-terminal, optionally in their own git worktree on their own branch; the ship chain commits, pushes the exact commit sha to origin and prefills a compare page; and the event core, the one writer that issues every seq, appends each persisted event to swarm-events.db, a SQLite log flushed on every commit.</desc>
+        <desc id="tall-desc">The React 19 frontend reaches two shells: swarm-desktop, the Tauri 3 alpha shell, over Tauri IPC, and swarmd, the headless daemon, over a WebSocket at /ws. Both shells run swarm-core, the Tauri-free Rust core, through one command registry of 37 commands. Inside the core, the agent adapters drive the Claude Code and Codex CLIs; workers each run a shell on a pseudo-terminal, optionally in their own git worktree on their own branch; the ship chain commits, pushes the exact commit sha to origin and prefills a compare page; and the event core, the one writer that issues every seq, appends each persisted event to swarm-events.db, a SQLite log flushed on every commit.</desc>
 
         <rect class="box" x="8" y="8" width="304" height="56" rx="8"/>
         <text class="t" x="20" y="31">React 19 Frontend</text>
@@ -155,7 +155,7 @@
 
         <rect class="box" x="20" y="250" width="136" height="64" rx="6"/>
         <text class="t" x="30" y="272">Registry</text>
-        <text class="s" x="30" y="290">36 commands, each</text>
+        <text class="s" x="30" y="290">37 commands, each</text>
         <text class="s" x="30" y="305">with a remote policy</text>
 
         <rect class="box" x="20" y="326" width="136" height="64" rx="8"/>
@@ -269,7 +269,7 @@
     <h2 id="docs">Documentation</h2>
     <ul>
       <li><a href="./architecture.html"><strong>Architecture</strong><span>How the system is put together at this commit: the core, the ordered event log, workers, the ship chain, the adapters, both shells and the frontend.</span></a></li>
-      <li><a href="./api.html"><strong>API Reference</strong><span>The command, event and wire-protocol contract: 44 commands, one ordered event stream, two transports.</span></a></li>
+      <li><a href="./api.html"><strong>API Reference</strong><span>The command, event and wire-protocol contract: 45 commands, one ordered event stream, two transports.</span></a></li>
       <li><a href="./daemon.html"><strong>The <code>swarmd</code> Daemon</strong><span>Running SWARM headless as a per-user program reachable over an authenticated WebSocket: install, connect URL and security model.</span></a></li>
       <li><a href="./performance.html"><strong>Performance Architecture</strong><span>Targets, budgets and implementation details for the frontend, the backend and the GPU, including the measured cost of the event log.</span></a></li>
       <li><a href="./e2e.html"><strong>End-to-End Testing</strong><span>The Playwright suite for the frontend shell, its hard boundary (no Tauri backend), and the documented path past it, not yet built.</span></a></li>

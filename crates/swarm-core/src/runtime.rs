@@ -30,6 +30,7 @@ use crate::lock::{LockError, SingleInstanceLock};
 use crate::metrics::SharedSystem;
 use crate::orchestration::{DomainEvent, EventLog, OrchestrationEngine};
 use crate::session::SessionManager;
+use crate::session::persist::LoadReport;
 use crate::worker::registry::WorkerRegistry;
 
 /// Filename of the SQLite event log under [`Paths::data_dir`] — the one
@@ -41,6 +42,12 @@ pub const EVENT_LOG_FILE: &str = "swarm-events.db";
 /// `swarmd` writes and reads it; `swarm-core` owns the name so the file
 /// commands' deny lists name the same file.
 pub const DAEMON_TOKEN_FILE: &str = "daemon-token";
+
+/// What the runtime found wrong while it started, oldest first. No client is
+/// connected that early and `system_log` events are never replayed, so
+/// each notice is also kept here, where the `startup_notices` command
+/// serves it to every client that attaches later.
+pub type StartupNotices = Arc<parking_lot::Mutex<Vec<SystemLogPayload>>>;
 
 /// Inputs to [`Runtime::start`].
 pub struct RuntimeConfig {
@@ -107,6 +114,8 @@ pub struct Runtime {
     pub agent_session_registry: AgentSessionRegistry,
     /// The agent-turn scheduler (`Arc`-wrapped, as above).
     pub scheduler: Arc<AgentScheduler>,
+    /// Problems found during start (see [`StartupNotices`]).
+    pub startup_notices: StartupNotices,
     /// Stops the background metrics loop; [`Self::shutdown`] cancels it.
     pub metrics_cancel: CancellationToken,
 }
@@ -169,16 +178,25 @@ impl Runtime {
         let shared_system = SharedSystem::new().map_err(RuntimeStartError::Metrics)?;
         let router = Router::new(message_bus.clone(), sink.clone());
 
-        if let Err(e) = crate::session::persist::load(&paths, &session_manager) {
+        let startup_notices = StartupNotices::default();
+        let sessions = crate::session::persist::load(&paths, &session_manager);
+        if let Err(e) = &sessions {
             tracing::warn!(error = %e, "failed to load persisted sessions");
         }
+        // Kept only, never emitted: no client is listening yet.
+        startup_notices.lock().extend(sessions_notice(&sessions));
         if let Some(max) = read_u64(&paths, "max_workers")
             && let Err(e) = registry.set_max_workers(usize::try_from(max).unwrap_or(usize::MAX))
         {
             tracing::warn!(error = %e, "ignoring persisted max_workers");
         }
 
-        spawn_git_startup(&paths, sink.clone());
+        spawn_git_startup(
+            &paths,
+            sink.clone(),
+            Arc::clone(&startup_notices),
+            git::probe_capability,
+        );
         spawn_secret_migration(&paths);
 
         let metrics_cancel = CancellationToken::new();
@@ -223,6 +241,7 @@ impl Runtime {
             codex_adapter,
             agent_session_registry,
             scheduler,
+            startup_notices,
             metrics_cancel,
         })
     }
@@ -332,20 +351,63 @@ fn read_u64(paths: &Paths, key: &str) -> Option<u64> {
     crate::config::read_value(paths, key).and_then(|v| v.as_u64())
 }
 
+/// The startup notice for sessions that `load` could not restore, or `None`
+/// when it restored all of them. A kept file is given by name only, since it
+/// sits beside `sessions.json` in the data directory; a load error is quoted
+/// as it is, with the path it failed on.
+fn sessions_notice(loaded: &Result<LoadReport, AppError>) -> Option<SystemLogPayload> {
+    let message = match loaded {
+        Err(e) => format!("Saved Sessions Could Not Be Loaded: {e}"),
+        Ok(LoadReport { kept_as, skipped }) => {
+            let kept_as = kept_as
+                .as_deref()
+                .and_then(std::path::Path::file_name)
+                .map(std::ffi::OsStr::display);
+            let lost = if *skipped == 1 {
+                "1 Saved Session Could Not Be Read And Was Skipped".to_owned()
+            } else {
+                format!("{skipped} Saved Sessions Could Not Be Read And Were Skipped")
+            };
+            match (skipped, kept_as) {
+                (0, None) => return None,
+                (0, Some(name)) => {
+                    format!("Saved Sessions Could Not Be Read — The Old File Was Kept As {name}")
+                }
+                (_, Some(name)) => format!("{lost} — A Copy Was Kept As {name}"),
+                (_, None) => format!("{lost} — No Copy Could Be Kept"),
+            }
+        }
+    };
+    Some(SystemLogPayload {
+        level: "error".to_owned(),
+        message,
+        target: "swarm_core::session".to_owned(),
+        timestamp: crate::clock::unix_millis(),
+    })
+}
+
 /// Probes `git` and prunes stale worktree entries of the configured
 /// default repository, off the startup path (both shell out to `git`).
-/// A missing or too-old `git` is reported on the event stream too, since
-/// isolated spawns will fail until it is fixed. A concurrent spawn is
+/// A missing or too-old `git` is kept in `notices` and reported on the
+/// event stream too, since isolated spawns will fail until it is fixed; the
+/// notice is stored before its event is emitted, so a client that
+/// subscribes and then pulls `startup_notices` gets it from at least one of
+/// the two. A concurrent spawn is
 /// safe: `git worktree add` locks a new worktree against `prune` while
 /// it initializes it. An add killed before git can clean up (`taskkill /F`
 /// on Windows, or the `SIGKILL` after the grace on Unix) leaves that lock
 /// behind, which no `prune` clears; `git::worktree::add` unlocks and
 /// prunes its own timed-out entry.
-fn spawn_git_startup(paths: &Paths, sink: EventSink) {
+fn spawn_git_startup(
+    paths: &Paths,
+    sink: EventSink,
+    notices: StartupNotices,
+    probe: impl FnOnce() -> GitCapability + Send + 'static,
+) {
     let default_repo_root = crate::config::read_value(paths, "default_repo_root")
         .and_then(|v| v.as_str().map(str::to_owned));
     tokio::task::spawn_blocking(move || {
-        match git::probe_capability() {
+        match probe() {
             GitCapability::Available {
                 version: (major, minor, patch),
             } => {
@@ -353,14 +415,16 @@ fn spawn_git_startup(paths: &Paths, sink: EventSink) {
             }
             GitCapability::Unavailable { reason } => {
                 tracing::warn!(%reason, "git worktree isolation unavailable");
-                sink.emit(SwarmEvent::SystemLog(SystemLogPayload {
+                let notice = SystemLogPayload {
                     level: "warn".to_owned(),
                     message: format!(
                         "Git Unavailable — Isolated Spawns Will Fail Until Git Is Installed Or Upgraded: {reason}"
                     ),
                     target: "swarm_core::git".to_owned(),
                     timestamp: crate::clock::unix_millis(),
-                }));
+                };
+                notices.lock().push(notice.clone());
+                sink.emit(SwarmEvent::SystemLog(notice));
             }
         }
 
@@ -627,6 +691,112 @@ mod tests {
         .unwrap();
         assert_eq!(key, Some(serde_json::json!("sk-ant-legacy")));
         drop(runtime);
+    }
+
+    /// A truncated `sessions.json` leaves a startup notice that names the
+    /// file it was set aside as.
+    #[tokio::test]
+    async fn test_a_damaged_sessions_file_is_kept_as_a_startup_notice() {
+        let (dir, _cleanup) = temp_dir("runtime-sessions-notice");
+        std::fs::write(dir.join("sessions.json"), r#"{"sessions": [{"id": "#).unwrap();
+        let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+
+        let kept = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .find(|name| name.starts_with("sessions.json.corrupt-"))
+            .unwrap();
+        let notices = runtime.startup_notices.lock();
+        // The host's own git probe can add a notice where git is missing.
+        let [notice] = notices
+            .iter()
+            .filter(|notice| notice.target == "swarm_core::session")
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("expected one sessions notice: {notices:?}");
+        };
+        assert_eq!(notice.level, "error");
+        assert_eq!(
+            notice.message,
+            format!("Saved Sessions Could Not Be Read — The Old File Was Kept As {kept}")
+        );
+    }
+
+    /// Each way a load falls short has its own message; a clean one has none.
+    #[test]
+    fn test_sessions_notice_says_what_was_lost_and_where_it_is_kept() {
+        let message = |loaded| sessions_notice(&loaded).map(|notice| notice.message);
+        assert_eq!(message(Ok(LoadReport::default())), None);
+        assert_eq!(
+            message(Ok(LoadReport {
+                kept_as: Some("/data/sessions.json.corrupt-7".into()),
+                skipped: 2,
+            }))
+            .unwrap(),
+            "2 Saved Sessions Could Not Be Read And Were Skipped — A Copy Was Kept As sessions.json.corrupt-7"
+        );
+        assert_eq!(
+            message(Ok(LoadReport {
+                kept_as: None,
+                skipped: 2,
+            }))
+            .unwrap(),
+            "2 Saved Sessions Could Not Be Read And Were Skipped — No Copy Could Be Kept"
+        );
+        assert_eq!(
+            message(Ok(LoadReport {
+                kept_as: None,
+                skipped: 1,
+            }))
+            .unwrap(),
+            "1 Saved Session Could Not Be Read And Was Skipped — No Copy Could Be Kept"
+        );
+        assert_eq!(
+            message(Err(AppError::Io(std::io::Error::other("held")))).unwrap(),
+            format!(
+                "Saved Sessions Could Not Be Loaded: {}",
+                AppError::Io(std::io::Error::other("held"))
+            )
+        );
+    }
+
+    /// A failed git probe stays readable through `startup_notices` after its
+    /// ephemeral event is gone, and is already there when the event goes out.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_an_unavailable_git_is_kept_as_a_startup_notice() {
+        let (dir, _cleanup) = temp_dir("runtime-git-notice");
+        let (events_tx, events) = std::sync::mpsc::channel();
+        let runtime = Runtime::start(config(&dir, "swarmd"), move |event| {
+            let _ = events_tx.send(event.event.clone());
+        })
+        .unwrap();
+        spawn_git_startup(
+            &runtime.paths,
+            runtime.sink.clone(),
+            Arc::clone(&runtime.startup_notices),
+            || GitCapability::Unavailable {
+                reason: "stub git".to_owned(),
+            },
+        );
+
+        let live = loop {
+            match events.recv_timeout(Duration::from_secs(10)).unwrap() {
+                SwarmEvent::SystemLog(log) if log.message.ends_with("stub git") => break log,
+                _ => {}
+            }
+        };
+        assert_eq!(live.level, "warn");
+        let kept = crate::commands::Registry::new()
+            .dispatch_remote(
+                "startup_notices",
+                crate::commands::Ctx::from_runtime(&runtime),
+                serde_json::Value::Null,
+            )
+            .await
+            .unwrap();
+        let live = serde_json::to_value(live).unwrap();
+        // The host's own probe can add a notice where git is missing.
+        assert!(kept.as_array().unwrap().contains(&live), "{kept}");
     }
 
     /// A persisted `max_workers` is restored at start, and one outside the

@@ -62,7 +62,10 @@
 //! with `1011 Internal Error`, so the client reconnects and retries instead
 //! of believing it is caught up. Seqs never repeat across daemon restarts
 //! (the engine reserves them in the log), so a client's `lastSeq` stays
-//! valid when it reconnects to a restarted daemon.
+//! valid when it reconnects to a restarted daemon that kept the same log
+//! file. A `lastSeq` past the head belongs to another log (this one was
+//! deleted, or restored from a backup) and is attached cold; the client sees
+//! `ready.serverSeq` below the `lastSeq` it sent and reloads.
 //!
 //! # Lanes and ordering
 //!

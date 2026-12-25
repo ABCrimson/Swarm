@@ -97,7 +97,7 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
 });
 
-vi.mock(import("#lib/event-bus"), () => ({
+vi.mock(import("#lib/event-cursor"), () => ({
   getLastSeq: () => mockLastSeq,
 }));
 let mockLastSeq = 0;
@@ -302,6 +302,19 @@ describe("wsTransport", () => {
 
       socket.simulateServerFrame({ frame: "ready", serverSeq: 41, version: 1, caps: {} });
       await connectPromise;
+    });
+
+    // The daemon's log was deleted or restored. jsdom implements no
+    // navigation, so its reload leaves this document as it was; the reload
+    // itself is proven by the replaced-log spec in e2e/serve-ui.spec.ts.
+    it("starts no replay when the daemon's head is behind the cursor its hello carried", async () => {
+      mockLastSeq = 41;
+      const markers: unknown[] = [];
+      await transport.listen(REPLAY_CHANNEL, (m) => markers.push(m));
+      transport.connect().catch(() => {}); // stays pending until dispose()
+      openAndReady(3);
+
+      expect(markers).toStrictEqual([]);
     });
 
     it("shares one socket between concurrent connect() callers", async () => {

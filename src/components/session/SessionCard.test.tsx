@@ -85,9 +85,8 @@ describe("SessionCard", () => {
 
   // ── live worker count ──
   // `session.workerIds` can name workers that are gone: pruning via
-  // `session_remove_worker` is asynchronous and best-effort, and sessions
-  // restored at startup list the previous run's workers. The card counts
-  // only workers still in the live worker store.
+  // `session_remove_worker` is asynchronous and best-effort. The card
+  // counts only workers still in the live worker store.
 
   it("counts only the workerIds that still exist in the live worker store", () => {
     const liveId = "11111111-2222-4333-8444-555555555555";

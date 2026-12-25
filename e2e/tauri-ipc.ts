@@ -34,7 +34,8 @@ export interface DomainEventFrame {
 }
 
 /**
- * A fresh backend: no workers, no sessions, an empty event log, and empty
+ * A fresh backend: no workers, no sessions, an empty event log, no startup
+ * notices, and empty
  * store files (`store_entries`; `store_get` falls through to `null`, a
  * missing key).
  */
@@ -43,6 +44,7 @@ const FRESH_BACKEND: Readonly<Record<string, unknown>> = {
   list_workers: [],
   list_sessions: [],
   events_since: [],
+  startup_notices: [],
 };
 
 /** What the init script leaves on `window` for the spec side. */

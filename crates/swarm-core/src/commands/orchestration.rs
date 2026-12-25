@@ -2,6 +2,8 @@
 //! shape. `swarmd` replays history to a reconnecting client through the
 //! same [`EventLog::events_since`] read directly (replay belongs to the
 //! connection, not to one `rpc`); this handler serves one-off backfills.
+//! `startup_notices`: what the runtime found wrong before any client was
+//! connected.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -49,6 +51,13 @@ pub async fn events_since(ctx: Ctx, args: Value) -> Result<Value, Value> {
     .map_err(|e| Value::String(e.to_string()))?;
 
     super::ok_value(&events)
+}
+
+/// Every [`crate::events::SystemLogPayload`] the runtime kept while it
+/// started (see [`crate::runtime::StartupNotices`]), oldest first; the same
+/// list on every call.
+pub async fn startup_notices(ctx: Ctx, _args: Value) -> Result<Value, Value> {
+    super::ok_value(&*ctx.startup_notices.lock())
 }
 
 #[cfg(test)]
