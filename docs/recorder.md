@@ -32,18 +32,25 @@ one of them without breaking a type.
   waits until the worker's own thread reports the sub-agent as over (`collabAgentToolCall`,
   `subAgentActivity`) or is gone itself. When a turn of the worker ends first, nothing tells whether the
   sub-agent still waits: the request stops counting as waiting and stays among the needs as "No Answer Is
-  Recorded" until the worker's next turn.
+  Recorded" until the worker's next turn. Until the sub-agent is reported as over or the worker is gone, the
+  brief says no more than "Nothing Is Known To Be Waiting On You", and the counts "None Known"
+  (`SwarmAt.unanswered`).
 - **A crash records nothing.** A worker unheard for 15 minutes in the middle of a turn is drawn as silent,
   not as working or failed. A worker runs one turn at a time, so a turn still open when its next one begins
   has lost its end (`lost`): it is neither silent nor running.
 - **The log cannot say which workers exist now.** The page passes the ids of the worker store as `live`,
   and `null` until the backend's list has arrived. With `null` every request without a recorded end
   counts as waiting, so one left behind by a crash can be announced until the list is in; with the list, a
-  request of a worker that is gone stops waiting once that worker counts as silent.
-- **The shell's Needs Approval marks count something else.** `useWaitingWorkers` counts what the chats of this
-  window can answer, the Recorder what the log leaves open. They differ after a reload, which empties an agent's
-  chat but not the log, and for a Claude Code request the adapter has already denied by its ten minutes, which
-  the chat counts until its turn settles. Open Worker goes to the chat only when the chat holds the request.
+  request of a worker that is gone stops waiting once that worker counts as silent. The fold, which does not
+  know `live`, makes no silent mark for a turn that such a request held, so `needs` names it.
+- **The log does not hold everything a chat asks.** A webview chat's approvals are never recorded, and a Codex
+  sub-agent's request no longer counts as waiting after the end of its worker's turn. The page passes the workers
+  behind the shell's Needs Approval marks (`useWaitingWorkers`) as `asking`. One that does not wait in the log is
+  named as asking in its chat, and at the present, never at a playhead in the past, it counts as waiting
+  (`swarmAt`).
+- **The shell's marks and the Recorder still differ in two cases.** A reload empties an agent's chat but not the
+  log. And a Claude Code request that its adapter has denied after ten minutes counts in the chat until its turn
+  settles, but not here (`ranOut`). Open Worker goes to the chat only when the chat holds the request.
 - **A shell that exits does not end the worker's agent session.** `worker_state: error` says only that the
   worker's terminal is gone. An agent's turns and requests go on after it, until `agent_session_exited` or
   `worker_killed`. The exit can also come first: a shell can die while its agent is still starting, and the
@@ -80,9 +87,11 @@ one of them without breaking a type.
 - **No sentence speaks for what is not loaded.** `Recording.earlier` says that the log goes further back, and
   `Recording.tears` where a read failed; a gap that no later event closes yet ends in a tear with an infinite
   `toSeq`. A count, a total or an empty state goes through them before it says "nothing", "nobody" or "all"
-  (`SwarmAt.unread`, `calmWords`, `countWords`, `partlyLoaded`), and a price is named only where a turn gave
-  one. `claims.test.ts` and `Brief.test.tsx` hold the sentences against a log loaded in part, one with a gap,
-  an absence outside the loaded part, and agents that died in each order. A new sentence needs its rows there.
+  (`SwarmAt.unread`, `calmWords`, `countWords`, `partlyLoaded`). A worker heard of after a gap has not thereby
+  answered what its sub-agents or parallel calls asked in it (`mayAskInGap`). A price is named only where a turn
+  gave one. `claims.test.ts` and `Brief.test.tsx` hold the sentences against a log loaded in part, one with a
+  gap, an absence outside the loaded part, and agents that died in each order. A new sentence needs its rows
+  there.
 - A stretch of more than five minutes in which no worker recorded anything folds, with its length on the
   crease. Pixels are therefore not proportional to time across a fold. Go through `Scale`, never through a
   factor.
@@ -112,7 +121,9 @@ more is an absence. Do not reduce this to `visibilitychange`.
 - **The veil is cut off by its box, not by `clip-path`.** A `clip-path` inside a group that has `opacity`
   leaves the whole group blank in WebKit.
 - Canvas text is drawn in a fallback font until the fonts are in, and canvas colours do not follow a theme.
-  `useInk` reads both again; a colour read once at mount goes stale.
+  `useInk` reads both again; a colour read once at mount goes stale. Under reduced motion every element has a
+  transition of 0.01 ms (`animations.css`), so a probe that reads several colours has to turn its own off, or each
+  read returns the colour before it.
 - **Shape carries the meaning, colour repeats it.** With protanopia the failed and the interrupted colour
   look alike, so a new mark needs its own glyph in `marks.ts`, not only a new token.
 
