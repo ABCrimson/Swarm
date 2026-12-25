@@ -298,6 +298,7 @@ impl Registry {
                 agent::set_agent_concurrency,
                 Allowed,
             ),
+            entry("list_agent_sessions", agent::list_agent_sessions, Allowed),
             // Config — secret-shaped keys filtered in both directions.
             entry("read_config", config::read_config, SecretFiltered),
             entry("write_config", config::write_config, SecretFiltered),
@@ -447,10 +448,10 @@ mod tests {
         assert!(keys.is_sorted());
     }
 
-    /// 45 desktop commands minus the 8 [`NATIVE_ONLY`] ones.
+    /// 46 desktop commands minus the 8 [`NATIVE_ONLY`] ones.
     #[test]
-    fn test_registry_has_37_entries() {
-        assert_eq!(Registry::new().keys().len(), 37);
+    fn test_registry_has_38_entries() {
+        assert_eq!(Registry::new().keys().len(), 38);
     }
 
     #[tokio::test]

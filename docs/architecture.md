@@ -137,7 +137,7 @@ Every handler's logic exists once, in `swarm_core::commands::*`, keyed by name i
 declared `RemotePolicy` ([ADR-0021](adr/0021-command-registry-remote-policy.md)). The desktop shell
 calls `Registry::dispatch`; `swarmd` calls `Registry::dispatch_remote`, which enforces the policy.
 Arguments are one JSON object (omitted or `null` becomes `{}`; anything else is refused). There are
-**37** registry commands, plus **8** native ones that exist only in the desktop shell
+**38** registry commands, plus **8** native ones that exist only in the desktop shell
 (`check_for_updates`, `open_worker_directory`, `send_notification` and the five `store_*` commands
 over the webview's store files; `NATIVE_ONLY`).
 
@@ -146,7 +146,7 @@ over the webview's store files; `NATIVE_ONLY`).
 | Workers | `spawn_worker`, `pause_worker`, `resume_worker`, `kill_worker`, `list_workers`, `worker_input`, `resize_worker`, `set_max_workers` | Allowed |
 | Git and ship | `validate_repo_root`, `git_ship_preflight`, `git_stage_commit`, `git_push`, `ship_compare_url`, `ship_context` | Allowed |
 | Sessions | `create_session`, `delete_session`, `list_sessions`, `get_session`, `session_add_worker`, `session_remove_worker` | Allowed |
-| Provider agents | `agent_turn_started`, `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond`, `set_agent_concurrency` | Allowed |
+| Provider agents | `agent_turn_started`, `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond`, `set_agent_concurrency`, `list_agent_sessions` | Allowed |
 | Config | `read_config`, `write_config` | SecretFiltered |
 | Files | `read_file`, `write_file` | Denied |
 | Metrics, log, bus | `get_metrics`, `events_since`, `startup_notices`, `bus_send`, `bus_list_channels` | Allowed |
@@ -423,7 +423,7 @@ path); `ShipPreview.tsx` renders the table straight from `ShipContext`.
 
 Two provider adapters implement one trait pair ([ADR-0013](adr/0013-provider-adapter-trait-pair.md)):
 `AgentAdapter` (`provider`, `capabilities`, `probe`, `spawn`) and `AgentSession` (`session_key`,
-`send_turn`, `await_turn_completion`, `cancel`, `respond_permission`, `shutdown`). `ProviderId` also
+`snapshot`, `send_turn`, `await_turn_completion`, `cancel`, `respond_permission`, `shutdown`). `ProviderId` also
 reserves `OpenCode`, `Gemini` and `WebviewAnthropic` (the TypeScript chat path) with no adapter.
 `agent_spawn` and `agent_probe` pick the adapter by provider; the commands that act on a live
 session reach its `Arc<dyn AgentSession>` through the

@@ -1,6 +1,7 @@
 //! Provider-agent commands: `agent_turn_started`, `agent_spawn`,
 //! `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`,
-//! `agent_permission_respond` and `set_agent_concurrency`.
+//! `agent_permission_respond`, `set_agent_concurrency` and
+//! `list_agent_sessions`.
 //!
 //! Only `with_adapter!` knows which Rust adapter serves which
 //! [`ProviderId`]; `agent_spawn` and `agent_probe` use it. The commands
@@ -8,18 +9,20 @@
 //! `agent_permission_respond`, `agent_shutdown`) reach it through
 //! `ctx.agent_session_registry`, keyed by worker id, never by provider;
 //! `agent_send_turn` only queues the turn, and the scheduler looks the
-//! session up when it dispatches it.
+//! session up when it dispatches it. `list_agent_sessions` asks every
+//! session of that registry where it stands and acts on none.
 
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::agent::registry::AttachPermit;
 use crate::agent::{
-    AgentAdapter, AgentSession, AgentSpawnSpec, AgentTurnRequest, MAX_AGENT_CONCURRENCY,
-    MIN_AGENT_CONCURRENCY, PermissionDecision, ProviderId, TurnInput, TurnPriority,
+    AgentAdapter, AgentSession, AgentSessionSnapshot, AgentSpawnSpec, AgentTurnRequest,
+    MAX_AGENT_CONCURRENCY, MIN_AGENT_CONCURRENCY, PermissionDecision, ProviderId, TurnInput,
+    TurnPriority, TurnSlots,
 };
 use crate::error::AppError;
 use crate::events::{AgentTurnStartedPayload, Provenance, SwarmEvent};
@@ -434,6 +437,34 @@ async fn apply_agent_concurrency(
     ok_value(&ctx.scheduler.concurrency())
 }
 
+/// Result of [`list_agent_sessions`].
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSessionList {
+    /// The log head read before any session was asked: every session here is
+    /// at least as new as the event with this seq.
+    pub as_of_seq: u64,
+    /// The scheduler's turn slots.
+    pub turns: TurnSlots,
+    /// Every live session, oldest first.
+    pub sessions: Vec<AgentSessionSnapshot>,
+}
+
+/// Every live agent session with its running turn and open questions, and the
+/// turn slots, from memory: nothing is read from the log and no provider is
+/// asked. For a client that attaches after the events it would need.
+pub async fn list_agent_sessions(ctx: Ctx, _args: Value) -> Result<Value, Value> {
+    // First, and on its own line: a head read after the sessions could be
+    // newer than they are, and a client would skip events they do not hold.
+    let as_of_seq = ctx.engine.head_seq();
+    let turns = ctx.scheduler.slots();
+    ok_value(&AgentSessionList {
+        as_of_seq,
+        turns,
+        sessions: ctx.agent_session_registry.snapshot_all(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
@@ -684,6 +715,74 @@ mod tests {
         );
         assert_eq!(second, json!(5));
         assert_eq!(first, json!(2), "the first reply names its own cap");
+    }
+
+    /// Through the dispatcher a remote client uses: nothing runs, a question
+    /// is open, it is answered, the worker is killed.
+    #[tokio::test]
+    async fn test_list_agent_sessions_follows_a_session_from_question_to_kill() {
+        let (ctx, dir, _events) =
+            test_ctx_with_claude(|sink| fake_claude(sink, "interactive_permission.mjs"));
+        let registry = crate::commands::Registry::new();
+        let list = async || {
+            registry
+                .dispatch_remote("list_agent_sessions", ctx.clone(), Value::Null)
+                .await
+                .expect("the list")
+        };
+        let empty = list().await;
+        assert_eq!(empty["sessions"], json!([]));
+        assert_eq!(
+            (&empty["turns"]["running"], &empty["turns"]["queued"]),
+            (&json!(0), &json!(0))
+        );
+
+        let cwd = dir.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let worker = agent_spawn(
+            ctx.clone(),
+            json!({ "config": { "name": "Asker", "cwd": cwd }, "provider": "claude_code" }),
+        )
+        .await
+        .expect("spawned");
+        agent_send_turn(
+            ctx.clone(),
+            json!({ "workerId": worker, "prompt": "Write probe1.txt" }),
+        )
+        .await
+        .expect("queued");
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let asking = loop {
+            let now = list().await;
+            if now["sessions"][0]["openPermissions"][0]["seq"].is_u64() {
+                break now;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no question was listed: {now}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let session = &asking["sessions"][0];
+        let question = &session["openPermissions"][0];
+        assert_eq!(session["workerId"], worker);
+        assert_eq!(asking["turns"]["running"], 1);
+        assert_eq!(question["turnId"], session["turn"]["turnId"]);
+        assert!(question["seq"].as_u64() <= Some(ctx.engine.head_seq()));
+
+        agent_permission_respond(
+            ctx.clone(),
+            json!({ "workerId": worker, "requestId": question["requestId"], "decision": "deny" }),
+        )
+        .await
+        .expect("answered");
+        assert_eq!(list().await["sessions"][0]["openPermissions"], json!([]));
+
+        kill_worker(ctx.clone(), json!({ "id": worker }))
+            .await
+            .expect("killed");
+        assert_eq!(list().await["sessions"], json!([]));
     }
 
     #[test]

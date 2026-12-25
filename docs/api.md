@@ -57,6 +57,7 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
   - [agent_probe](#agent_probe)
   - [agent_permission_respond](#agent_permission_respond)
   - [set_agent_concurrency](#set_agent_concurrency)
+  - [list_agent_sessions](#list_agent_sessions)
 - [File System Commands](#file-system-commands)
   - [read_file](#read_file)
   - [write_file](#write_file)
@@ -138,6 +139,7 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
 | [`agent_probe`](#agent_probe) | `provider?` | `ProbeReport` | Allowed |
 | [`agent_permission_respond`](#agent_permission_respond) | `workerId`, `requestId`, `decision` | `void` | Allowed |
 | [`set_agent_concurrency`](#set_agent_concurrency) | `limit` | `number` | Allowed |
+| [`list_agent_sessions`](#list_agent_sessions) | none | `AgentSessionList` | Allowed |
 | [`read_config`](#read_config) | `key` | value or `null` | SecretFiltered |
 | [`write_config`](#write_config) | `key`, `value` | `void` | SecretFiltered |
 | [`read_file`](#read_file) | `path` | text | **Denied** |
@@ -1021,7 +1023,7 @@ Removes a worker from a session's `workerIds`. The app calls it when a member wo
 
 Two kinds of AI conversation exist side by side:
 
-- **Provider agents** (Claude Code and Codex): the backend spawns the provider's CLI (`claude -p --input-format stream-json`, `codex app-server`) next to a PTY worker, drives it over piped stdio and normalizes its protocol into the `agent_*` events. `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond` and `set_agent_concurrency` serve these. Adapters are chosen by provider id in one place (`with_adapter!` in `commands/agent.rs`); the commands that act on a live session (`agent_send_turn`, `agent_cancel`, `agent_permission_respond`, `agent_shutdown`) reach it through the `AgentSessionRegistry`, keyed by worker id.
+- **Provider agents** (Claude Code and Codex): the backend spawns the provider's CLI (`claude -p --input-format stream-json`, `codex app-server`) next to a PTY worker, drives it over piped stdio and normalizes its protocol into the `agent_*` events. `agent_spawn`, `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`, `agent_permission_respond`, `set_agent_concurrency` and `list_agent_sessions` serve these. Adapters are chosen by provider id in one place (`with_adapter!` in `commands/agent.rs`); the commands that act on a live session (`agent_send_turn`, `agent_cancel`, `agent_permission_respond`, `agent_shutdown`) reach it through the `AgentSessionRegistry`, keyed by worker id.
 - **The webview chat** (`src/lib/anthropic.ts`): `@anthropic-ai/sdk` streams directly from the webview to the Anthropic API, and its machine-acting tools call the commands in this document. The backend only learns of a turn through `agent_turn_started`.
 
 Provider ids on the wire are `snake_case`: `claude_code` and `codex` have adapters; `open_code`, `gemini` and `webview_anthropic` are reserved names that parse but have none (`Provider Not Supported By The Backend: <name>.`); any other string fails argument parsing.
@@ -1254,6 +1256,31 @@ Sets how many agent turns may execute at the same time. Validated, persisted to 
 **Returns:** `number` -- the cap in force once this call has applied (read back from the scheduler under the lock).
 
 **Errors:** ``Agent Concurrency Must Be Between 1 And 16, Got <n>.`` (nothing is persisted), or `Config Error: ...`.
+
+---
+
+### `list_agent_sessions`
+
+Every live agent session, what each one is doing and what it is asking, and the turn slots. It answers from memory, so it is what a client reads after a cold attach, when no event is replayed to it (`src/lib/agent-attach.ts`).
+
+**Returns:**
+
+| Field | Type | Description |
+|-------|------|--------------|
+| `asOfSeq` | `number` | The log head read **before** the sessions were asked: each session is at least as new as the event with this seq. Apply events above it; an event at or below it may still arrive after this reply, because `swarmd` sends an `rpcResult` ahead of queued events |
+| `turns` | `{ limit, running, queued }` | The concurrency cap, the turns holding a slot and the turns waiting. A reading, not a subscription |
+| `sessions` | `AgentSessionSnapshot[]` | Oldest first. The fields of [`agent_session_started`](#type-tags), then `trustTier` (`"restricted"`, `"standard"`, `"write_enabled"`), `startedAtMs`, `turn` (`{ turnId, startedAtMs, cancelling }` or `null`) and `openPermissions` |
+
+`model` follows a session-wide `agent_model_changed` and not one for a single turn. A session whose process has ended, or whose worker is being killed, is not listed.
+
+Each entry of `openPermissions` is a question [`agent_permission_respond`](#agent_permission_respond) can answer: `{ requestId, seq, turnId, tool, input, inputTruncated, message, askedAtMs, expiresAtMs }`. `expiresAtMs` is when Claude Code's session denies it unanswered; Codex waits for good (`null`). Two fields say that the entry is not the whole request:
+
+- **`inputTruncated: true`**: `input` was cut to 64 KiB of JSON (small fields first, then as much of a string as fits). Allow runs the input the session holds, not this one, so read the event before offering it: `events_since { afterSeq: seq - 1, limit: 1 }`.
+- **`seq: null`**: the event is not in the log yet, or never will be (its write failed). Read the list again.
+
+A Codex `fileChange` request names only `input.itemId`; its paths and diff are on the earlier `agent_tool_call` with that `toolUseId`.
+
+**Errors:** none of its own.
 
 ---
 
@@ -1771,7 +1798,7 @@ Typed handlers receive the payload parsed by the schema for its event type (`EVE
 
 ## Wire Protocol (swarmd)
 
-Everything above describes the Tauri IPC transport (`invoke` / `listen` over `@tauri-apps/api`). `swarmd`, the headless daemon, exposes the SAME registry commands (every command in this document except the [Native Commands](#native-commands-desktop-only) -- `swarm_core::commands::NATIVE_ONLY` -- so 37) and the SAME envelope shape, over one authenticated WebSocket at `/ws`. Frame types are defined once, serde-only, in `swarm_core::protocol` (`crates/swarm-core/src/protocol.rs`, `PROTOCOL_VERSION` 1); the browser-side client is `src/lib/transport.ts`'s `wsTransport`. The server side is `crates/swarmd/src/ws.rs`; running and installing the daemon is covered in [The swarmd Daemon](daemon.md).
+Everything above describes the Tauri IPC transport (`invoke` / `listen` over `@tauri-apps/api`). `swarmd`, the headless daemon, exposes the SAME registry commands (every command in this document except the [Native Commands](#native-commands-desktop-only) -- `swarm_core::commands::NATIVE_ONLY` -- so 38) and the SAME envelope shape, over one authenticated WebSocket at `/ws`. Frame types are defined once, serde-only, in `swarm_core::protocol` (`crates/swarm-core/src/protocol.rs`, `PROTOCOL_VERSION` 1); the browser-side client is `src/lib/transport.ts`'s `wsTransport`. The server side is `crates/swarmd/src/ws.rs`; running and installing the daemon is covered in [The swarmd Daemon](daemon.md).
 
 ### Connecting
 
@@ -1842,7 +1869,7 @@ Past authentication, every `rpc` goes through `Registry::dispatch_remote`, which
 
 ### Replay and backpressure
 
-`lastSeq` in `hello` resumes exactly where a disconnected client left off: the server pages `events_since(lastSeq, 5000)` from the log until a short page arrives, sending each row as an `event` frame, then sends `replayEnd`. The connection subscribes to the engine's fanout BEFORE reading the head seq, so nothing published in between is missed, and a seq filter drops whatever a replay already delivered. `lastSeq: null` is a cold attach -- no replay at all; the client hydrates via the snapshot commands (`list_workers`, `list_sessions`, ...), exactly like a fresh desktop launch. A `lastSeq` past the log head (the log was deleted or restored) is treated the same way: no replay, and `replayEnd.seq` is the head.
+`lastSeq` in `hello` resumes exactly where a disconnected client left off: the server pages `events_since(lastSeq, 5000)` from the log until a short page arrives, sending each row as an `event` frame, then sends `replayEnd`. The connection subscribes to the engine's fanout BEFORE reading the head seq, so nothing published in between is missed, and a seq filter drops whatever a replay already delivered. `lastSeq: null` is a cold attach -- no replay at all; the client hydrates via the snapshot commands (`list_workers`, `list_sessions`, `list_agent_sessions`, ...), exactly like a fresh desktop launch. A `lastSeq` past the log head (the log was deleted or restored) is treated the same way: no replay, and `replayEnd.seq` is the head.
 
 `ready`, `replayEnd`, and every `event` frame (replayed or live) share ONE bounded (4096) FIFO lane per connection -- this is what guarantees wire order matches seq order; splitting them across lanes would let a live event race a replay page and deliver frames out of seq order. Persistent events always enqueue, blocking the CONNECTION (never the engine) if the lane is momentarily full. Ephemeral events (`worker_output`, `system_metrics`, `system_log`, `agent_turn_delta`, terminal-source `worker_input`) are dropped once 512 frames are queued, so an ephemeral flood can never starve a persistent frame's send -- but anything that DOES get enqueued keeps its FIFO position. A slow link degrades to a choppy terminal and sparse metrics, never a stale or wrong application state.
 
