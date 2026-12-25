@@ -91,10 +91,6 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   private readonly handleRetry = (): void => {
     const { retryCount, retrying } = this.state;
     if (retrying) return;
-    if (retryCount >= MAX_RETRIES) {
-      toast.error("Maximum Retries Exceeded. Please Reload The Application.");
-      return;
-    }
 
     const delay = BASE_DELAY_MS * 2 ** retryCount;
     this.setState({ retrying: true });
