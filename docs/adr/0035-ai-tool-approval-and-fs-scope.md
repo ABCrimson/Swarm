@@ -61,10 +61,11 @@ the parent and, when it exists, the target) and the scope and deny checks run on
 deny list is `swarm-config.json`, `swarm-secrets.json` and `daemon-token` (and names prefixed with them,
 such as `.daemon-token.<rand>` and `.corrupt-<ms>` backups) in the data directory, compared
 case-insensitively, every path under the data directory's `codex-home/` (the Codex workers' private
-homes; canonical prefix match), and `~/.ssh`, `~/.gnupg`, `~/.aws`. On Windows a write is also
-refused for a file name with `:` (alternate data streams), a trailing `.` or space, or a reserved
-device name. The lexical form only
-chooses the error once canonicalization fails.
+homes; canonical prefix match), and the home credential stores in `DENIED_HOME_ENTRIES`
+([File System Commands](../api.md#file-system-commands) lists them). A write to the app's own state
+files (`DENIED_WRITE_DATA_FILE_PREFIXES`) is refused too. On Windows a write is also refused for a
+file name with `:` (alternate data streams), a trailing `.` or space, or a reserved device name. The
+lexical form only chooses the error once canonicalization fails.
 
 ## Consequences
 
@@ -72,8 +73,9 @@ chooses the error once canonicalization fails.
   the session. That is the price of an agent that can type into a shell.
 - Approval is not a sandbox: an approved `run_command` runs with the user's rights, and a grant keyed
   by the path as given does not follow later changes to what that path resolves to.
-- The Rust deny list is narrower than the webview `fs` plugin's static deny scope
-  ([ADR-0030](0030-tauri-3-alpha-capability-scoped-fs.md)); the plugin only reaches dialog-picked paths.
+- The Rust deny list covers every home entry of the webview `fs` plugin's static deny scope
+  ([ADR-0030](0030-tauri-3-alpha-capability-scoped-fs.md)) and more; the plugin only reaches
+  dialog-picked paths.
 - A hard link to a secret is not detected. The Windows 8.3 and stream cases have `#[cfg(windows)]`
   tests that run only on the Windows CI runner.
 - `read_file` and `write_file` stay `Denied` over `swarmd`
