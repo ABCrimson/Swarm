@@ -34,9 +34,14 @@
 //!   stream: on Unix once every holder of the slave side is gone, on
 //!   Windows once the pseudoconsole closes. `portable-pty`'s readers
 //!   report both (the kernel's `EIO`, a broken pipe) as an ordinary
-//!   zero-length read, so any read error is a real failure. On Windows the stream does not end when the shell exits (the
-//!   pseudoconsole outlives it), which is why exits are detected by
-//!   polling the process rather than by the end of its output.
+//!   zero-length read, so any read error is a real failure. On Windows
+//!   the stream does not end when the shell exits (the pseudoconsole
+//!   outlives it), which is why exits are detected by polling the
+//!   process rather than by the end of its output. The reader is a dup
+//!   of the master, so on Linux it alone would keep the terminal open
+//!   for a background job that outlives a killed shell: there the pump
+//!   also ends at the first output after the kill, which hangs the
+//!   terminal up.
 //! - **Writer**: the shell's stdin; see [`write_to_pty`].
 //!
 //! # Windows: the cursor-position query
@@ -238,12 +243,25 @@ fn spawn_parked(name: String, body: impl FnOnce() + Send + 'static) -> io::Resul
 /// genuinely invalid bytes become U+FFFD. At end of stream it calls
 /// `on_end`, which the lifecycle uses to wake the exit watcher.
 ///
+/// `process` is the worker's shell; the kill path drops the last strong
+/// reference once it has reaped it. On Unix the pump then stops at the
+/// next output, discarding it and without calling `on_end` (the watcher
+/// ends by itself). Linux hangs up only the terminal's foreground job when
+/// the shell dies, and `reader` is a dup of the master: closing it hangs
+/// the terminal up under a background job that is still writing. A silent
+/// job keeps the terminal until it writes or exits. macOS revokes the
+/// terminal when the shell exits, so the pump sees end of stream there.
+/// On Windows the pump reads on to end of stream: `ClosePseudoConsole`,
+/// which runs after the process is dropped, can block until the console's
+/// output is read.
+///
 /// # Errors
 ///
 /// Fails only if the OS refuses to create the thread.
 pub fn spawn_output_pump(
     sink: EventSink,
     worker_id: Uuid,
+    process: Weak<Mutex<Box<dyn Child + Send + Sync>>>,
     mut reader: Box<dyn Read + Send>,
     on_end: impl FnOnce() + Send + 'static,
 ) -> io::Result<Parked> {
@@ -259,6 +277,10 @@ pub fn spawn_output_pump(
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
+                Ok(_) if cfg!(unix) && process.strong_count() == 0 => {
+                    tracing::debug!(%worker_id, "PTY output pump stopped: worker killed");
+                    return;
+                }
                 Ok(n) => {
                     let text = decoder.decode(&buf[..n]);
                     if !text.is_empty() {
