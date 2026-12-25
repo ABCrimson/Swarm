@@ -38,17 +38,17 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuf {
 /// capture registers, tracing-core's dispatcher list never again holds
 /// just one live entry.
 ///
-/// With one live dispatcher, tracing-core 0.1.36 takes its "just one"
-/// path (`callsite.rs:544-566`): the thread that first reaches a
-/// callsite computes and caches its interest from that thread's own
-/// default subscriber, without a lock. A test thread with no subscriber
-/// caches `never`, and a capture on another thread then loses every
-/// line from that callsite. With two or more, interest comes from every
-/// live dispatcher under the registry lock (`callsite.rs:548`,
-/// `490-507`): this one answers `never`, a capture `always`, combined
-/// `sometimes`, so each event asks its own thread's default. Its missing
-/// level hint also keeps the global max level at `TRACE`
-/// (`callsite.rs:407-421`).
+/// With one live dispatcher, tracing-core takes its "just one" path
+/// (`Dispatchers::rebuilder` returns `Rebuilder::JustOne`, in its
+/// `callsite.rs`): the thread that first reaches a callsite computes and
+/// caches its interest from that thread's own default subscriber, without
+/// a lock. A test thread with no subscriber caches `never`, and a capture
+/// on another thread then loses every line from that callsite. With two
+/// or more, interest comes from every live dispatcher under the registry
+/// lock (`rebuild_callsite_interest`): this one answers `never`, a capture
+/// `always`, combined `sometimes`, so each event asks its own thread's
+/// default. Its missing level hint also keeps the global max level at
+/// `TRACE` (`Callsites::rebuild_interest`).
 static MULTI_DISPATCH_KEEPALIVE: LazyLock<Dispatch> =
     LazyLock::new(|| Dispatch::new(NoSubscriber::new()));
 
@@ -71,9 +71,9 @@ impl LogCapture {
 /// of its own, reached that callsite first.
 ///
 /// One window stays open, once per process: a thread that loaded
-/// `has_just_one` as true (tracing-core 0.1.36 `callsite.rs:545`) just
+/// `has_just_one` as true (tracing-core's `Dispatchers::rebuilder`) just
 /// before the first capture registers still caches its own interest
-/// without a lock (`callsite.rs:562-566`), and can store `never` after
+/// without a lock (`Rebuilder::for_each`), and can store `never` after
 /// that capture's rebuild; nothing outside tracing-core can close it.
 pub(crate) fn capture_logs(max_level: Level, span_events: FmtSpan) -> LogCapture {
     LazyLock::force(&MULTI_DISPATCH_KEEPALIVE);
