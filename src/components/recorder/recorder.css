@@ -1465,7 +1465,7 @@
   /* What a worker did is a sentence, and the name of a file can give way before it does. */
   @container recorder (880px <= width < 1000px) {
     .rec-desk {
-      grid-template-columns: var(--gutter) minmax(0, 1fr) 216px;
+      grid-template-columns: var(--gutter) minmax(0, 1fr) 200px;
     }
 
     .rec-just {
