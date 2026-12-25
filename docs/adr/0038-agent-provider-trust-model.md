@@ -66,7 +66,10 @@ in a later turn) and `enableArtifact` to `false` (the CLI's built-in artifacts s
 spellings are unbounded (`rm -r -f`, `git push origin +main`) and PowerShell is not covered. The gate is
 the permission mode plus the human: in `manual` every call the CLI does not auto-approve becomes a
 `can_use_tool` ask, and `acceptEdits` additionally auto-approves file edits and
-`mkdir`/`touch`/`rm`/`rmdir`/`mv`/`cp`/`sed` in the working directories (2.1.296 source). No more
+`mkdir`/`touch`/`rm`/`rmdir`/`cp`/`sed` in the working directories (2.1.296 source). `mv` is asked from
+Claude Code 2.1.340 on (its CHANGELOG); an older accepted CLI (2.1.318 to 2.1.339) can still run it
+unasked. Where the CLI's PowerShell tool is on, `Set-Content`, `Add-Content`, `Clear-Content` and
+`Remove-Item` on in-scope paths run unasked too (permission-modes docs, read 2026-12-25). No more
 patterns are added.
 
 **A private probe directory.** Each probe runs in a fresh `swarm-claude-probe-<uuid>` directory under

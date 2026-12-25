@@ -1090,7 +1090,7 @@ Spawns a worker through the same path as [`spawn_worker`](#spawn_worker) (`do_sp
 |---|---|---|
 | `restricted` | `--restricted`, `--permission-mode dontAsk`, the writing tools (`Write`, `Edit`, `NotebookEdit`, the worktree tools including `Agent(isolation:*)`, `DesignSync`), the outbound ones (`WebSearch`, `PushNotification`), the ones that reach other sessions (`SendMessage`, `ListAgents`) and `ScheduleWakeup` on the deny list: read-only exploration | `untrusted` approvals + `read-only` sandbox |
 | `standard` | `--permission-mode manual`: reads run, anything needing approval is asked of the human, the worktree tools (including `Agent(isolation:*)`), the ones that reach other sessions (`SendMessage`, `ListAgents`) or start later turns (`ScheduleWakeup`, `Monitor`) and a few destructive Bash patterns denied (the patterns are a convenience fence; the human is the gate) | `untrusted` approvals + `workspace-write` sandbox |
-| `write_enabled` | `--permission-mode acceptEdits`: edits and the commands `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp` and `sed` in the working directory run unasked, other commands are asked, the same denials apply | `on-request` approvals + `workspace-write` sandbox |
+| `write_enabled` | `--permission-mode acceptEdits`: edits and the commands `mkdir`, `touch`, `rm`, `rmdir`, `cp` and `sed` in the working directory run unasked (so do PowerShell's `Set-Content`, `Add-Content`, `Clear-Content` and `Remove-Item` where that tool is on); other commands, `mv` included from Claude Code 2.1.340, are asked; the same denials apply | `on-request` approvals + `workspace-write` sandbox |
 
 Permission gating never rests on `allowedTools` (it widens what runs unasked rather than narrowing it).
 

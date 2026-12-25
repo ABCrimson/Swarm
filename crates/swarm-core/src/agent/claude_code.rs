@@ -275,9 +275,11 @@ pub enum ClaudeCodeTrustTier {
     /// denied as a convenience fence (other spellings reach the human).
     Standard,
     /// `--permission-mode acceptEdits`: file edits and the filesystem
-    /// commands `mkdir`/`touch`/`rm`/`rmdir`/`mv`/`cp`/`sed` in the
-    /// working directory run without asking; other commands are asked of
-    /// the human, and the same deny list as Standard applies.
+    /// commands `mkdir`/`touch`/`rm`/`rmdir`/`cp`/`sed` in the working
+    /// directory run without asking; other commands are asked of the
+    /// human, and the same deny list as Standard applies. `mv` is asked
+    /// from Claude Code 2.1.340 on (its CHANGELOG); an older accepted CLI
+    /// (2.1.318 to 2.1.339) can still run it unasked.
     WriteEnabled,
 }
 
