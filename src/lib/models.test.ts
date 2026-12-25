@@ -17,8 +17,8 @@ describe("model catalog", () => {
     expect(MODEL_KEYS.map((key) => CLAUDE_MODELS[key].id)).toEqual([
       "claude-fable-5-2",
       "claude-mythos-5-2",
-      "claude-opus-5-5",
-      "claude-sonnet-5-5",
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
       "claude-haiku-5-5",
     ]);
   });
@@ -46,14 +46,14 @@ describe("model catalog", () => {
   });
 
   it("looks models up by API id", () => {
-    expect(getModelById("claude-opus-5-5")).toBe(CLAUDE_MODELS.opus);
+    expect(getModelById("claude-opus-5-6")).toBe(CLAUDE_MODELS.opus);
     expect(getModelById("claude-opus-4-8")).toBeUndefined();
   });
 });
 
 describe("estimateCostUsd", () => {
   it("prices uncached input, cache writes, cache reads and output at the model's rates", () => {
-    const cost = estimateCostUsd("claude-opus-5-5", {
+    const cost = estimateCostUsd("claude-opus-5-6", {
       input_tokens: 1_000_000,
       cache_creation_input_tokens: 1_000_000,
       cache_read_input_tokens: 1_000_000,
@@ -65,7 +65,7 @@ describe("estimateCostUsd", () => {
 
   it("treats absent cache fields as zero and unknown models as free rather than guessing", () => {
     expect(
-      estimateCostUsd("claude-sonnet-5-5", {
+      estimateCostUsd("claude-sonnet-5-6", {
         input_tokens: 500_000,
         output_tokens: 100_000,
         cache_creation_input_tokens: null,
@@ -77,7 +77,7 @@ describe("estimateCostUsd", () => {
 });
 
 describe("fallback-target pricing", () => {
-  it("prices claude-sonnet-5, Sonnet 5.5's fallback target, without listing it in the catalog", () => {
+  it("prices claude-sonnet-5, a Sonnet 5.6 fallback target, without listing it in the catalog", () => {
     expect(hasPricing("claude-sonnet-5")).toBe(true);
     expect(getModelById("claude-sonnet-5")).toBeUndefined();
     expect(
@@ -87,6 +87,23 @@ describe("fallback-target pricing", () => {
         cache_read_input_tokens: 1_000_000,
       }),
     ).toBeCloseTo(0.2, 10);
+  });
+});
+
+describe("superseded Opus and Sonnet 5.5 pricing", () => {
+  it.each([
+    ["claude-opus-5-5", 24.2],
+    ["claude-sonnet-5-5", 12.1],
+  ])("still prices %s usage records outside the catalog", (id, cost) => {
+    expect(getModelById(id)).toBeUndefined();
+    // One MTok each of input, cache reads and output.
+    expect(
+      estimateCostUsd(id, {
+        input_tokens: 1_000_000,
+        cache_read_input_tokens: 1_000_000,
+        output_tokens: 1_000_000,
+      }),
+    ).toBeCloseTo(cost, 10);
   });
 });
 
@@ -104,7 +121,7 @@ describe("superseded Fable and Mythos 5.1 pricing", () => {
 
 describe("Opus fallback-target pricing", () => {
   it.each(["claude-opus-5", "claude-opus-4-8"])(
-    "prices %s, a Fable 5.2 and Opus 5.5 fallback target, at 5 / 0.5 / 25 USD per MTok outside the catalog",
+    "prices %s, a Fable 5.2 and Opus 5.6 fallback target, at 5 / 0.5 / 25 USD per MTok outside the catalog",
     (id) => {
       expect(hasPricing(id)).toBe(true);
       expect(getModelById(id)).toBeUndefined();
@@ -157,7 +174,7 @@ describe("Haiku 5.5 long-prompt tier", () => {
   });
 
   it("leaves models without a tier flat at any prompt length", () => {
-    const cost = estimateCostUsd("claude-sonnet-5-5", {
+    const cost = estimateCostUsd("claude-sonnet-5-6", {
       input_tokens: 900_000,
       cache_read_input_tokens: 90_000,
       output_tokens: 0,

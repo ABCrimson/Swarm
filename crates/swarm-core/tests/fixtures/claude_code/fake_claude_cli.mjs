@@ -445,7 +445,7 @@ const answerInitialize = (requestId, mode) => {
     output_style: "default",
     available_output_styles: ["default"],
     models: [
-      { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default" },
+      { value: "default", resolvedModel: "claude-opus-5-6", displayName: "Default" },
       { value: "sonnet", resolvedModel: "claude-sonnet-5", displayName: "Sonnet" },
       { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001", displayName: "Haiku" },
     ],

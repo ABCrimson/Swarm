@@ -35,7 +35,7 @@ function reply(text: string): ChatResponse {
     id: "msg_1",
     type: "message",
     role: "assistant",
-    model: "claude-opus-5-5",
+    model: "claude-opus-5-6",
     content: [{ type: "text", text, citations: null }],
     stop_reason: "end_turn",
     stop_sequence: null,

@@ -38,9 +38,9 @@ beforeEach(() => {
 describe("ModelSelector", () => {
   it("names the current model on the trigger and opens a popover listbox", async () => {
     render(<ModelSelector />);
-    expect(trigger()).toHaveAccessibleName("AI Model: Claude Sonnet 5.5");
+    expect(trigger()).toHaveAccessibleName("AI Model: Claude Sonnet 5.6");
     // A narrow toolbar ellipsizes the label; the title keeps the whole name.
-    expect(trigger()).toHaveAttribute("title", "Claude Sonnet 5.5");
+    expect(trigger()).toHaveAttribute("title", "Claude Sonnet 5.6");
     expect(trigger()).toHaveAttribute("aria-expanded", "false");
     expect(listbox()).toHaveAttribute("popover", "auto");
 
@@ -55,7 +55,7 @@ describe("ModelSelector", () => {
     render(<ModelSelector />);
     const user = await openWithKeyboard();
 
-    const sonnet = screen.getByRole("option", { name: /Claude Sonnet 5\.5/ });
+    const sonnet = screen.getByRole("option", { name: /Claude Sonnet 5\.6/ });
     expect(sonnet).toHaveFocus();
     expect(sonnet).toHaveAttribute("tabindex", "0");
 
@@ -78,7 +78,7 @@ describe("ModelSelector", () => {
     expect(store.get(selectedModelAtom)).toBe("opus");
     expect(isOpen()).toBe(false);
     expect(trigger()).toHaveFocus();
-    expect(trigger()).toHaveAccessibleName("AI Model: Claude Opus 5.5");
+    expect(trigger()).toHaveAccessibleName("AI Model: Claude Opus 5.6");
   });
 
   it("closes on Escape without changing the model", async () => {
@@ -142,7 +142,7 @@ describe("ModelSelector", () => {
     it("shows the worker's pinned model, not the global selection", () => {
       pin();
       render(<ModelSelector workerId={WORKER_ID} />);
-      expect(trigger()).toHaveAccessibleName("AI Model: Claude Opus 5.5");
+      expect(trigger()).toHaveAccessibleName("AI Model: Claude Opus 5.6");
     });
 
     it("writes a pick into that worker's metadata only, keeping its other fields", async () => {
@@ -164,7 +164,7 @@ describe("ModelSelector", () => {
       render(<ModelSelector workerId={WORKER_ID} />);
       const user = await openWithKeyboard();
 
-      await user.click(screen.getByRole("option", { name: /Claude Opus 5\.5/ }));
+      await user.click(screen.getByRole("option", { name: /Claude Opus 5\.6/ }));
 
       expect(store.get(selectedModelAtom)).toBe("opus");
       expect(useWorkerAgentStore.getState().metadata.has(WORKER_ID)).toBe(false);

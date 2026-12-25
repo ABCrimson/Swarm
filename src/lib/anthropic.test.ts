@@ -201,7 +201,7 @@ describe("streamMessage", () => {
 
       const body = sentBody();
       expect(body).toMatchObject({
-        model: "claude-sonnet-5-5",
+        model: "claude-sonnet-5-6",
         max_tokens: 64_000,
         stream: true,
         system: "Be terse.",
@@ -214,7 +214,7 @@ describe("streamMessage", () => {
       }
       // The API version that removed the sampling parameters.
       expect(sentHeaders().get("anthropic-version")).toBe("2026-10-21");
-      // Sonnet 5.5 has classifiers: it opts into server-side refusal fallbacks.
+      // Sonnet 5.6 has classifiers: it opts into server-side refusal fallbacks.
       expect(body).toMatchObject({ fallbacks: "default" });
       expect(sentHeaders().get("anthropic-beta")).toBe("server-side-fallback-2026-07-01");
     });
@@ -258,7 +258,7 @@ describe("streamMessage", () => {
       expect(body).not.toHaveProperty("fallbacks");
     });
 
-    it("opts Opus 5.5 into server-side refusal fallbacks", async () => {
+    it("opts Opus 5.6 into server-side refusal fallbacks", async () => {
       useFreshKey();
       fetchMock.mockResolvedValue(textResponse(CLAUDE_MODELS.opus.id, "Hi"));
 
@@ -441,7 +441,7 @@ describe("streamMessage", () => {
       const usage = useAiStore.getState().cumulativeUsage;
       expect(usage.totalInputTokens).toBe(10);
       expect(usage.totalOutputTokens).toBe(5);
-      // Sonnet 5.5 at $2/$10 per MTok.
+      // Sonnet 5.6 at $2/$10 per MTok.
       expect(usage.totalCostUsd).toBeCloseTo((10 * 2 + 5 * 10) / 1_000_000, 12);
     });
   });
@@ -479,7 +479,7 @@ describe("streamMessage", () => {
 
       await run(SONNET);
 
-      // $0.10 per MTok of Sonnet 5.5 cache reads + $0.20 on the Sonnet 5 fallback.
+      // $0.10 per MTok of Sonnet 5.6 cache reads + $0.20 on the Sonnet 5 fallback.
       expect(useAiStore.getState().cumulativeUsage.totalCostUsd).toBeCloseTo(0.3, 10);
     });
   });

@@ -6,18 +6,14 @@
  * its own model list: widen this catalog and everything else derives
  * from it.
  *
- * Figures verified 2026-11-10 against platform.claude.com: the models
+ * Figures verified 2026-12-25 against platform.claude.com: the models
  * overview (https://platform.claude.com/docs/en/models/overview), the
- * Sonnet 5.5 and Haiku 5.5 model pages
- * (https://platform.claude.com/docs/en/models/sonnet-5-5/overview,
- * https://platform.claude.com/docs/en/models/haiku-5-5/overview), the
- * pricing page (https://platform.claude.com/docs/en/about-claude/pricing),
- * the prompt-caching page (mid-conversation system messages) and the
- * refusals-and-fallback page
- * (https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback).
- * Current lineup: Fable 5.2, Mythos 5.2 (limited availability: verified organizations only, via Anthropic's verification programs such as the Cyber Verification Program),
- * Opus 5.5, Sonnet 5.5 (released 2026-09-28) and Haiku 5.5 (released
- * 2026-10-07). Every model has a 1M context window and 128K max output;
+ * pricing page (https://platform.claude.com/docs/en/about-claude/pricing)
+ * and the fallback-models page
+ * (https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models).
+ * Current lineup: Fable 5.2, Mythos 5.2 (limited availability: verified
+ * organizations only, via Anthropic's verification programs such as the
+ * Cyber Verification Program), Opus 5.6, Sonnet 5.6 and Haiku 5.5. Every model has a 1M context window and 128K max output;
  * all take adaptive thinking and `effort`. Claude 4.6 and later models
  * except Haiku 5.5 bill the whole 1M window at the standard rate; Haiku
  * 5.5 alone is priced by prompt length ({@link LongPromptPricing}).
@@ -72,7 +68,7 @@ export interface ModelInfo {
   readonly maxOutputTokens: number;
   /** USD per million uncached input tokens (5-minute cache writes bill at 1.25x this). */
   readonly inputPerMTok: number;
-  /** USD per million cache-read input tokens — not a fixed ratio: 0.025x on Fable 5.2 and Mythos 5.2, 0.05x on Opus 5.5 and Sonnet 5.5, 0.1x on Haiku 5.5's short-prompt tier. */
+  /** USD per million cache-read input tokens — not a fixed ratio: 0.025x on Fable 5.2 and Mythos 5.2, 0.05x on Opus 5.6 and Sonnet 5.6, 0.1x on Haiku 5.5's short-prompt tier. */
   readonly cacheReadPerMTok: number;
   /** USD per million output tokens (thinking tokens bill as output). */
   readonly outputPerMTok: number;
@@ -83,7 +79,7 @@ export interface ModelInfo {
   readonly longPrompt?: LongPromptPricing;
   /**
    * Takes `thinking: { type: "adaptive" }`. Every current model does
-   * (Fable/Mythos 5.2 and Opus 5.5 cannot turn thinking off at all).
+   * (only Haiku 5.5 can turn thinking off at all).
    */
   readonly adaptiveThinking: boolean;
   /** Accepts `output_config.effort` (every current model does). */
@@ -135,8 +131,8 @@ export const CLAUDE_MODELS: Readonly<Record<ModelKey, ModelInfo>> = {
     gated: "glasswing",
   },
   opus: {
-    id: "claude-opus-5-5",
-    label: "Claude Opus 5.5",
+    id: "claude-opus-5-6",
+    label: "Claude Opus 5.6",
     description: "Highly Capable — Long-Running Agentic Coding And Deep Analysis",
     contextWindow: 1_000_000,
     maxOutputTokens: 128_000,
@@ -149,8 +145,8 @@ export const CLAUDE_MODELS: Readonly<Record<ModelKey, ModelInfo>> = {
     systemMessages: true,
   },
   sonnet: {
-    id: "claude-sonnet-5-5",
-    label: "Claude Sonnet 5.5",
+    id: "claude-sonnet-5-6",
+    label: "Claude Sonnet 5.6",
     description: "Balanced — Fast Reasoning For Everyday Orchestration",
     contextWindow: 1_000_000,
     maxOutputTokens: 128_000,
@@ -198,29 +194,31 @@ type PricingOnly = Pick<ModelInfo, "inputPerMTok" | "cacheReadPerMTok" | "output
  * (`usage.iterations`) is priced by the model that actually served each
  * attempt instead of the requested model's rates. Kept out of the picker
  * catalog. Permitted targets per catalog model with `refusalFallback`
- * (fallback-credit page,
- * https://platform.claude.com/docs/en/build-with-claude/fallback-credit,
- * 2026-11-10):
- * - Fable 5.2 and Opus 5.5: `claude-opus-4-8` and `claude-opus-5`.
- * - Sonnet 5.5: `claude-sonnet-5`.
+ * (fallback-models page,
+ * https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models,
+ * 2026-12-25):
+ * - Fable 5.2: `claude-fable-5-1`, `claude-opus-5` and `claude-opus-4-8`.
+ * - Opus 5.6: `claude-opus-5-5`, `claude-opus-5` and `claude-opus-4-8`.
+ * - Sonnet 5.6: `claude-sonnet-5-5` and `claude-sonnet-5`.
  * - Mythos 5.2: its targets are not listed on that page; the Models API
  *   reports them as `allowed_fallback_models` under the
  *   `server-side-fallback-2026-07-01` beta header (needs Mythos access,
  *   not checked here). An attempt served by a model with no row here is
  *   priced at the requested model's rates, which for Mythos equal Fable 5.2's.
  * - Haiku 5.5 has no server-side fallback.
- * Also priced: the superseded Fable 5.1 and Mythos 5.1 ($10 / $0.25 / $50),
- * so usage records stored under those ids keep their cost.
+ * The superseded catalog models have rows here too (Mythos 5.1 is the one
+ * that is no fallback target), so usage records stored under their ids
+ * keep their cost.
  * Rates from the pricing page
- * (https://platform.claude.com/docs/en/about-claude/pricing, 2026-11-10):
- * Opus 5 and Opus 4.8 are $5 input / $0.50 cache read / $25 output;
- * Sonnet 5 is $2 / $0.20 / $10.
+ * (https://platform.claude.com/docs/en/about-claude/pricing, 2026-12-25).
  */
 const FALLBACK_PRICING: ReadonlyMap<string, PricingOnly> = new Map([
   ["claude-fable-5-1", { inputPerMTok: 10, cacheReadPerMTok: 0.25, outputPerMTok: 50 }],
   ["claude-mythos-5-1", { inputPerMTok: 10, cacheReadPerMTok: 0.25, outputPerMTok: 50 }],
+  ["claude-opus-5-5", { inputPerMTok: 4, cacheReadPerMTok: 0.2, outputPerMTok: 20 }],
   ["claude-opus-4-8", { inputPerMTok: 5, cacheReadPerMTok: 0.5, outputPerMTok: 25 }],
   ["claude-opus-5", { inputPerMTok: 5, cacheReadPerMTok: 0.5, outputPerMTok: 25 }],
+  ["claude-sonnet-5-5", { inputPerMTok: 2, cacheReadPerMTok: 0.1, outputPerMTok: 10 }],
   ["claude-sonnet-5", { inputPerMTok: 2, cacheReadPerMTok: 0.2, outputPerMTok: 10 }],
 ]);
 
