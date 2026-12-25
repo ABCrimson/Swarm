@@ -263,9 +263,23 @@ describe("a narrow box", () => {
     expect(surface.scrollWidth).toBeLessThanOrEqual(364);
     const scroller = host?.querySelector(".rec-page");
     expect(scroller?.scrollWidth).toBe(scroller?.clientWidth);
+    // The dark side of the playhead ends at the strip's edge, and does not widen the page.
+    await focusGrip();
+    await userEvent.keyboard("{ArrowLeft}{Escape}");
+    await expect.poll(() => host?.querySelector(".rec-veil")).toBeVisible();
+    expect(scroller?.scrollWidth).toBe(scroller?.clientWidth);
     await page.getByRole("button", { name: "Workers" }).click();
     const sheet = host?.querySelector(".rec-sheet:not([hidden])");
     await expect.poll(() => sheet?.textContent).toMatch(/Night Desk.*Search Index/s);
+  });
+});
+
+describe("the list of a narrow box", () => {
+  it("has the height to be read in", async () => {
+    await mount(364, 780);
+    await page.getByRole("button", { name: "List" }).click();
+    await expect.element(page.getByRole("table")).toBeVisible();
+    expect(host?.querySelector(".rec-list")?.clientHeight).toBeGreaterThan(400);
   });
 });
 

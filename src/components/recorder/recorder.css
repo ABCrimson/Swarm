@@ -1411,6 +1411,8 @@
     .rec-stage {
       position: relative;
       touch-action: pan-y;
+      /* Its edges are the page's: what shows past them would make the page scroll sideways. */
+      overflow-clip-margin: 0;
     }
 
     .rec-gutter {
@@ -1464,6 +1466,10 @@
 
     .rec-hint {
       display: none;
+    }
+
+    .rec-page > .rec-list {
+      height: auto;
     }
 
     .rec-list {
