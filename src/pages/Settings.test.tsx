@@ -264,7 +264,7 @@ describe("Settings — AI model", () => {
     await user.click(screen.getByRole("radio", { name: gated.label }));
 
     expect(toast.warning).toHaveBeenCalledTimes(1);
-    expect(toast.warning).toHaveBeenCalledWith(`${gated.label} Requires Project Glasswing Access`);
+    expect(toast.warning).toHaveBeenCalledWith(`${gated.label} Requires Anthropic Verification`);
     expect(toast.success).not.toHaveBeenCalled();
   });
 });

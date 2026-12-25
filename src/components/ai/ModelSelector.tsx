@@ -122,7 +122,7 @@ interface ModelSelectorProps {
 /**
  * Claude model picker: a trigger button that opens a listbox of every
  * catalog model (context window, cost tier, capability badges; Mythos is
- * marked "Requires Project Glasswing" and warns when picked).
+ * marked "Requires Verification" and warns when picked).
  *
  * Built on the platform: the listbox is a `popover="auto"` opened by the
  * trigger's `popovertarget` (top layer, light dismiss on outside click
@@ -260,10 +260,10 @@ export function ModelSelector({ workerId }: ModelSelectorProps): React.ReactElem
                   {costIndicator(model)}
                 </span>
               </div>
-              {model.gated === "glasswing" && (
+              {model.gated === "verification" && (
                 <div>
                   <Pill tone="warning" size="sm">
-                    Requires Project Glasswing
+                    Requires Verification
                   </Pill>
                 </div>
               )}

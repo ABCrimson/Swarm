@@ -402,7 +402,7 @@ function ModelPicker({ labelledBy }: { readonly labelledBy: string }): React.Rea
                 </span>
                 {model.gated !== undefined && (
                   <Pill tone="warning" size="sm">
-                    Requires Project Glasswing
+                    Requires Verification
                   </Pill>
                 )}
               </span>
