@@ -793,7 +793,7 @@ describe("AgentChat", () => {
       turnId: "t1",
       requestId: "req-first",
       tool: "commandExecution",
-      input: { command: "ls" },
+      input: { threadId: WORKER_ID, command: "ls" },
     });
     await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
 
