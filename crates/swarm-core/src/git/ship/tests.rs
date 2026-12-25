@@ -766,6 +766,54 @@ fn test_untracked_claude_settings_json_is_skipped() {
     assert_eq!(committed_paths(&worktree, &outcome.sha), ["safe.txt"]);
 }
 
+/// `git init`s a repository with one file in `worktree`'s `sub`
+/// directory; returns its path.
+fn nested_repo(worktree: &Path) -> std::path::PathBuf {
+    let sub = worktree.join("sub");
+    write_file(&sub, "inner.txt", "inner\n");
+    git_in(&sub, &["init", "-b", "main"]);
+    git_in(&sub, &["config", "user.name", "Swarm Test"]);
+    git_in(&sub, &["config", "user.email", "swarm-test@example.com"]);
+    git_in(&sub, &["config", "commit.gpgsign", "false"]);
+    sub
+}
+
+/// The one skipped entry a [`nested_repo`] leaves.
+fn nested_repo_skipped() -> [SkippedFile; 1] {
+    [SkippedFile {
+        path: "sub/".to_owned(),
+        reason: "Skipped — Nested Git Repository".to_owned(),
+    }]
+}
+
+/// `git add` of a nested repository exits 0 and records a commit id
+/// nobody else can fetch, so it is skipped and reported instead.
+#[test]
+fn test_all_mode_skips_a_nested_repository() {
+    let (_repo, worktree, registry, id) = fixture("nested-repo", "swarm/nested-abcd1234");
+    let sub = nested_repo(&worktree);
+    git_in(&sub, &["add", "inner.txt"]);
+    git_in(&sub, &["commit", "-m", "inner"]);
+    write_file(&worktree, "safe.txt", "fine\n");
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(outcome.skipped, nested_repo_skipped());
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["safe.txt"]);
+}
+
+/// A nested repository with no commit makes `git add` fail; the rest of
+/// the change still ships.
+#[test]
+fn test_all_mode_ships_beside_a_nested_repository_without_a_commit() {
+    let (_repo, worktree, registry, id) = fixture("nested-empty", "swarm/nested-empty-abcd1234");
+    nested_repo(&worktree);
+    write_file(&worktree, "safe.txt", "fine\n");
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(outcome.skipped, nested_repo_skipped());
+    assert_eq!(committed_paths(&worktree, &outcome.sha), ["safe.txt"]);
+}
+
 /// DIRECTIVE: the flip side — a tracked `.claude/settings.json` is the
 /// user's own file and ships like any other.
 #[test]

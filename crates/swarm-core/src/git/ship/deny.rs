@@ -70,7 +70,11 @@ fn is_claude_settings_json(rel_path: &str) -> bool {
 ///   holding a token from one holding only registry settings, so those
 ///   are not on it;
 /// - an **untracked** `.claude/settings.json` (`is_untracked`, from a
-///   `?` status entry).
+///   `?` status entry);
+/// - a nested git repository: with `--untracked-files=all`, git lists an
+///   untracked path with a trailing slash only for one. `git add` would
+///   record it as a gitlink with no `.gitmodules` (a commit id nobody
+///   else can fetch), or fail when it has no commit.
 ///
 /// The size rule is not here: it needs the bytes the commit would
 /// contain, which [`partition`] measures per [`SizeBasis`].
@@ -87,6 +91,9 @@ fn is_claude_settings_json(rel_path: &str) -> bool {
 /// this basis. The rule therefore reflects the status snapshot a ship
 /// takes, not a standing guarantee about the file.
 fn name_deny_reason(rel_path: &str, is_untracked: bool) -> Option<String> {
+    if is_untracked && rel_path.ends_with('/') {
+        return Some("Skipped — Nested Git Repository".to_owned());
+    }
     if is_untracked && is_claude_settings_json(rel_path) {
         return Some("Skipped — SWARM Configuration File".to_owned());
     }
@@ -456,6 +463,15 @@ mod tests {
         }
         // The same path tracked or staged is the user's own file.
         assert!(name_deny_reason(".claude/settings.json", false).is_none());
+    }
+
+    #[test]
+    fn test_name_deny_reason_skips_an_untracked_nested_repository() {
+        assert_eq!(
+            name_deny_reason("sub/", true).as_deref(),
+            Some("Skipped — Nested Git Repository")
+        );
+        assert_eq!(name_deny_reason("sub", false), None);
     }
 
     #[test]
