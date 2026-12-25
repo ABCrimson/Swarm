@@ -41,7 +41,7 @@ pub type WorkerId = Uuid;
 /// Lowest accepted `max_workers` value.
 pub const MIN_MAX_WORKERS: usize = 1;
 /// Highest accepted `max_workers` value. Every worker is a shell on its
-/// own PTY plus two threads; anything beyond this is almost certainly a
+/// own PTY plus three threads; anything beyond this is almost certainly a
 /// misconfiguration.
 pub const MAX_MAX_WORKERS: usize = 256;
 

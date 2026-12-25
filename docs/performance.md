@@ -60,7 +60,7 @@ The virtualized lists track container size with `@crimson_dev/use-resize-observe
 
 The desktop process builds one multi-threaded Tokio runtime (`install_async_runtime`, threads named `swarm-tokio`, default worker count) and hands it to Tauri, so IPC commands, plugin work and swarm-core's background loops share a single pool. `swarmd` runs the same core on its own runtime.
 
-- PTY workers use dedicated OS threads (`pty-<id>` for output, `pty-exit-<id>` for exit detection), not Tokio threads
+- PTY workers use dedicated OS threads (`pty-<id>` to read output, `pty-emit-<id>` to emit it, `pty-exit-<id>` for exit detection), not Tokio threads
 - `spawn_blocking` carries the remaining blocking work: child `wait`/kill-and-wait, the sysinfo refresh in `metrics.rs`, and similar
 - `CancellationToken::run_until_cancelled` races the 500ms metrics tick against shutdown
 - `JoinSet` tracks the agent scheduler's running turns and drains them on shutdown
@@ -119,7 +119,7 @@ TMPDIR=/path/on/the/disk/under/test \
 - **Log store:** Capped at `maxEntries` (`src/store/logs.ts`), which follows the Log Retention setting (`logMaxEntries` in `src/store/ui.ts`: 10,000 by default, clamped to 100-100,000); the oldest entries are dropped on overflow
 - **Metrics loop:** 500ms interval, missed ticks delayed rather than caught up, one shared `sysinfo::System` reused across ticks for accurate CPU deltas
 - **Agent turn queue:** At most 256 turns wait for dispatch (`AGENT_TURN_QUEUE_CAPACITY`); `enqueue` beyond that fails with `QueueFull` instead of growing. Dispatch order is priority, then FIFO, and a follow-up for a busy worker waits without counting against the concurrency cap
-- **Worker output:** PTY output is read in 8 KiB chunks and emitted straight onto the ordered event stream; piped workers read 4 KiB chunks, frame them into lines on the reader thread and send the lines through a 4096-slot channel that applies backpressure
+- **Worker output:** PTY output is read into an 8 KiB buffer (a ConPTY read averages about 70 bytes) and joined before it reaches the ordered event stream: output after a pause is emitted at once, and what follows is gathered for 8 ms or up to about 64 KiB per event. At most 64 reads wait between the reader and the emitter, then the reader stops reading; piped workers read 4 KiB chunks, frame them into lines on the reader thread and send the lines through a 4096-slot channel that applies backpressure
 
 ---
 

@@ -28,7 +28,7 @@ pub(crate) mod tree_kill;
 
 /// First 8 hex digits of `id`: the `<id8>` in a worker's branch name
 /// (`swarm/<slug>-<id8>`), worktree directory (`w-<id8>`) and thread
-/// names (`pty-<id8>`, `pty-exit-<id8>`).
+/// names (`pty-<id8>`, `pty-emit-<id8>`, `pty-exit-<id8>`).
 pub(crate) fn short_id8(id: Uuid) -> String {
     let mut buf = Uuid::encode_buffer();
     id.simple().encode_lower(&mut buf)[..8].to_owned()

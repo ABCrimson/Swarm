@@ -258,9 +258,10 @@ until it is killed).
 
 The shell runs on a `portable-pty` pair (ConPTY on Windows). `spawn_pty` keeps the master for the
 worker's life (it resizes the terminal and, on Windows, owns the pseudoconsole) and hands the slave to
-the shell, then drops it. Two named threads per worker start parked and run only after `worker_spawned`
-is emitted: `pty-<id8>` (blocking 8 KiB reads, UTF-8 decoded across chunk boundaries, emitted as
-`worker_output`) and `pty-exit-<id8>` (polls the shell; a shell that exits by itself moves the worker
+the shell, then drops it. Three named threads per worker act only after `worker_spawned` is emitted:
+`pty-<id8>` (blocking reads of up to 8 KiB, UTF-8 decoded across chunk boundaries), `pty-emit-<id8>`
+(emits that text as `worker_output`, the first piece after a pause at once and the rest gathered for
+8 ms per event) and `pty-exit-<id8>` (polls the shell; a shell that exits by itself moves the worker
 to `error`). On Windows the first output is a cursor-position query (`ESC [ 6 n`) that the terminal
 must answer before the shell renders, which xterm.js does once attached.
 
