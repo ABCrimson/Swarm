@@ -172,7 +172,14 @@ const SETTLED = "self-center font-sans text-(length:--text-xs) text-fg-dim";
 const SETTLED_ERROR = "self-center font-sans text-(length:--text-xs) text-[oklch(0.72_0.20_25)]";
 const SETTLED_NUMBER = "font-mono tabular-nums";
 
-const CAPABILITY_NOTE = "shrink-0 px-3 py-1 font-mono text-(length:--text-xs) text-fg-dim";
+/**
+ * `leading-4` keeps the note whole pixels tall. It takes its height from the
+ * scroller, and WebKit unpins a `column-reverse` scroller from its newest row
+ * as rows arrive when the scroller's fractional height is half a pixel or
+ * more: the 16.5 px line this size inherits did that whenever a turn ran.
+ */
+const CAPABILITY_NOTE =
+  "shrink-0 px-3 py-1 font-mono text-(length:--text-xs) leading-4 text-fg-dim";
 
 const FORM = "flex shrink-0 items-end gap-2 border-t border-[oklch(0.20_0.03_220)] p-2.5";
 
