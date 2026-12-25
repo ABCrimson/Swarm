@@ -41,7 +41,7 @@
     "@crimson_dev/use-resize-observer": "1.0.1",
     "@fontsource-variable/dm-sans": "6.0.0",
     "@fontsource-variable/jetbrains-mono": "6.0.0",
-    "@fontsource-variable/syne": "5.3.1",
+    "@fontsource-variable/syne": "6.0.0",
     "@tauri-apps/api": "3.0.0-alpha.4",
     "@tauri-apps/plugin-dialog": "3.0.0-alpha.4",
     "@tauri-apps/plugin-fs": "3.0.0-alpha.3",

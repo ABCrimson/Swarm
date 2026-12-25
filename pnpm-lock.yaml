@@ -199,7 +199,7 @@ snapshots:
 				"@crimson_dev/use-resize-observer": "1.0.1",
 				"@fontsource-variable/dm-sans": "6.0.0",
 				"@fontsource-variable/jetbrains-mono": "6.0.0",
-				"@fontsource-variable/syne": "5.3.1",
+				"@fontsource-variable/syne": "6.0.0",
 				"@tauri-apps/api": "3.0.0-alpha.4",
 				"@tauri-apps/plugin-dialog": "3.0.0-alpha.4",
 				"@tauri-apps/plugin-fs": "3.0.0-alpha.3",
@@ -565,8 +565,8 @@ snapshots:
 			"integrity": "sha512-AT+eaG6UbSPcSRfaavnNI7qQMYWUW8lZEOM88VXM5LnTjCyIcLEkQvq8SK2/tvMpSUnBB3m40Ac6WoqhVR4eXg==",
 		},
 
-		"@fontsource-variable/syne@5.3.1": {
-			"integrity": "sha512-vsLN6OSEUqKJ9xHf5SRUeD7Q+3GQGjxoQUFwX2s9ARtQe6yiCayfhITJVFJ+KAINdxcwM1SbFyMhyFTIPuGjmQ==",
+		"@fontsource-variable/syne@6.0.0": {
+			"integrity": "sha512-W3dfskHWD+DWM8sNOgtzvLQTGbtO0ItKK4aVgUy6vXhQ5rfrSW5Ch1olXaJw35pbOjXjMOh3w1TmHBYtFDbLdQ==",
 		},
 
 		"@jridgewell/gen-mapping@0.3.13": {
