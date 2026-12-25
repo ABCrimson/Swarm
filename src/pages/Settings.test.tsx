@@ -218,6 +218,22 @@ describe("Settings — API key", () => {
     }
   });
 
+  it("says the key was removed when an emptied field is saved", async () => {
+    const user = userEvent.setup();
+    vi.mocked(readConfig).mockResolvedValue("sk-ant-old");
+    await renderPage(<Settings />);
+    const input = screen.getByLabelText("API Key");
+    expect(input).toHaveValue("sk-ant-old");
+    expect(input).toHaveAccessibleDescription(/Save An Empty Field To Remove It\./);
+
+    await user.clear(input);
+    await user.click(screen.getByRole("button", { name: "Save API Key" }));
+
+    await waitFor(() => expect(writeConfig).toHaveBeenCalledWith("anthropic_api_key", ""));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("API Key Removed"));
+    expect(toast.success).not.toHaveBeenCalledWith("API Key Saved");
+  });
+
   it("keeps Save enabled and reports a failed write", async () => {
     const user = userEvent.setup();
     vi.mocked(writeConfig).mockRejectedValue(new Error("disk\u202E full"));

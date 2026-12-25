@@ -668,7 +668,7 @@ function ApiKeyForm({
       try {
         await writeConfig(ANTHROPIC_API_KEY_CONFIG_KEY, key);
         setApiKeySaved(key);
-        toast.success("API Key Saved");
+        toast.success(key === "" ? "API Key Removed" : "API Key Saved");
       } catch (err) {
         toast.error("Failed To Save API Key", { description: escapeForDisplay(errorMessage(err)) });
       }
@@ -701,7 +701,7 @@ function ApiKeyForm({
         <p id="anthropic-api-key-description" className="mt-1 text-xs text-fg-dim">
           Your Anthropic API Key. Required To Use Webview AI Chat. Stored In Your OS Keychain, Or In
           An Owner-Only File In App Data Where There Is None — Never Logged Or Displayed In Clear
-          Text.
+          Text. Save An Empty Field To Remove It.
         </p>
         {!canUseWebviewChat && (
           <p id={apiKeyReasonId} className="mt-1 text-xs text-fg-dim">
