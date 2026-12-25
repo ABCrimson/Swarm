@@ -110,10 +110,16 @@ test.describe("Recorder", () => {
     ]);
     await expect(brief).toContainText("Nothing Is Waiting On You");
 
-    // A worker that asks now is opened where it can be answered.
+    // A worker whose session this window follows is opened on the chat that can answer it.
+    const session = log.findLast(
+      ({ type, payload: { workerId: started } }) =>
+        type === "agent_session_started" && started === workerId,
+    );
+    if (session === undefined) throw new Error("the night has its session");
     await emitEvents(page, [
+      { ...session, seq: (log.at(-1)?.seq ?? 0) + 2, ts: Date.now() },
       {
-        seq: (log.at(-1)?.seq ?? 0) + 2,
+        seq: (log.at(-1)?.seq ?? 0) + 3,
         ts: Date.now(),
         type: "agent_permission_request",
         payload: {
