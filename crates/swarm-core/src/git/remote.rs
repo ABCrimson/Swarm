@@ -209,6 +209,9 @@ fn largest_fitting_prefix(text: &str, fits: impl Fn(&str) -> bool) -> &str {
 /// truncated, since a corrupted ref there would silently build a URL
 /// pointing at the wrong compare, a worse failure than a clipped
 /// title.
+///
+/// The link's host is the remote's, except that GitHub's SSH-only host
+/// `ssh.github.com` becomes `github.com`.
 #[must_use = "building the URL has no side effects"]
 pub fn compare_url(
     remote: &ParsedRemote,
@@ -217,9 +220,15 @@ pub fn compare_url(
     title: &str,
     body: &str,
 ) -> String {
+    // GitHub's SSH-over-port-443 endpoint serves no web pages.
+    let host = if remote.host.eq_ignore_ascii_case("ssh.github.com") {
+        "github.com"
+    } else {
+        &remote.host
+    };
     let base = format!(
         "https://{}/{}/{}/compare/{}...{}",
-        remote.host,
+        host,
         percent_encode_path_segment(&remote.owner),
         percent_encode_path_segment(&remote.repo),
         percent_encode_path_segment(base_branch),
@@ -448,6 +457,22 @@ mod tests {
         ));
         assert!(url.contains("title=Fix+Thing"));
         assert!(url.contains("body=Body+text."));
+    }
+
+    #[test]
+    fn test_compare_url_maps_the_ssh_over_443_host_to_the_web_host() {
+        for raw in [
+            "ssh://git@ssh.github.com:443/o/r.git",
+            "git@ssh.github.com:o/r.git",
+        ] {
+            let remote = parse(raw).unwrap();
+            assert_eq!(remote.host, "ssh.github.com");
+            let url = compare_url(&remote, "main", "b", "t", "x");
+            assert!(
+                url.starts_with("https://github.com/o/r/compare/main...b?"),
+                "{url}"
+            );
+        }
     }
 
     #[test]
