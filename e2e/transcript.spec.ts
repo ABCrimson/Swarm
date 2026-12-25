@@ -110,7 +110,8 @@ test.describe("Transcript fixture", () => {
         const seen: string[] = [];
         for (const type of ["transitionrun", "transitionend"] as const) {
           element.addEventListener(type, (event) => {
-            if (event.target === element && event.propertyName === "opacity") seen.push(type);
+            if (!(event instanceof TransitionEvent) || event.target !== element) return;
+            if (event.propertyName === "opacity") seen.push(type);
           });
         }
         return seen;
