@@ -590,7 +590,7 @@ export class WsTransport implements Transport {
 
     const handshakeTimer = setTimeout(() => {
       settle(() => reject(new Error("The SWARM Daemon Did Not Complete The Handshake In Time.")));
-      ws.close();
+      this.abandon(conn);
     }, DEFAULT_RPC_DEADLINE_MS);
 
     ws.addEventListener("open", () => {
