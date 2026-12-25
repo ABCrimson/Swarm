@@ -17,9 +17,11 @@
 //! `applicationShouldTerminate:`), so they are not guarded. Windows and
 //! Linux get no app menu.
 //!
-//! `Ctx.registry.count()` counts every registered worker, idle terminal
-//! shells included, so the dialog says how many workers will be stopped,
-//! never that agents are running. "Quit" closes the main window, whose
+//! Every registered worker holds the quit, one whose shell has exited
+//! included: it can still have a webview chat turn in flight. The dialog
+//! counts the workers whose shell has not exited, idle terminal shells
+//! included, so it says how many will be stopped, never that agents are
+//! running; it names exited workers only when no other is left. "Quit" closes the main window, whose
 //! requests now pass the guard, so the window is gone before the exit
 //! teardown (`crate::lifecycle`) blocks the main thread; with no window it
 //! falls back to `AppHandle::exit(0)`. An exit that carries a code (that
@@ -63,7 +65,7 @@ pub(crate) enum QuitRequest {
 pub(crate) enum Decision {
     /// Let it happen.
     Proceed,
-    /// Prevent it and ask, naming how many workers would be stopped.
+    /// Prevent it and ask: `workers` are registered.
     Prompt { workers: usize },
     /// Prevent it: the question is already on screen.
     Hold,
@@ -110,11 +112,15 @@ impl QuitGuard {
     }
 }
 
-/// The dialog's message for `workers` registered workers.
-pub(crate) fn body(workers: usize) -> String {
-    match workers {
-        1 => "1 Worker Will Be Stopped".to_owned(),
-        n => format!("{n} Workers Will Be Stopped"),
+/// The dialog's message for `live` workers whose shell has not exited and
+/// `exited` ones whose shell has. Exited workers are named only when no
+/// other is left.
+pub(crate) fn body(live: usize, exited: usize) -> String {
+    match (live, exited) {
+        (0, 1) => "1 Exited Worker Will Be Closed".to_owned(),
+        (0, n) => format!("{n} Exited Workers Will Be Closed"),
+        (1, _) => "1 Worker Will Be Stopped".to_owned(),
+        (n, _) => format!("{n} Workers Will Be Stopped"),
     }
 }
 
@@ -228,7 +234,10 @@ fn guard<R: tauri::Runtime>(
         return true;
     };
     // No `Ctx` when swarm-core did not start: there are no workers then.
-    let workers = app.try_state::<Ctx>().map_or(0, |ctx| ctx.registry.count());
+    let (workers, exited) = app.try_state::<Ctx>().map_or((0, 0), |ctx| {
+        let metrics = ctx.registry.aggregate_metrics();
+        (metrics.total_workers, metrics.errored)
+    });
     match state.decide(request, workers) {
         Decision::Proceed => true,
         Decision::Hold => {
@@ -237,7 +246,7 @@ fn guard<R: tauri::Runtime>(
         }
         Decision::Prompt { workers } => {
             prevent();
-            confirm(app, workers);
+            confirm(app, workers - exited, exited);
             false
         }
     }
@@ -245,10 +254,10 @@ fn guard<R: tauri::Runtime>(
 
 /// Asks whether to quit, over the main window. The dialog does not block
 /// the event loop; the answer arrives in its callback.
-fn confirm<R: tauri::Runtime>(app: &AppHandle<R>, workers: usize) {
+fn confirm<R: tauri::Runtime>(app: &AppHandle<R>, live: usize, exited: usize) {
     let question = MessageBox {
         title: TITLE,
-        text: body(workers),
+        text: body(live, exited),
         buttons: Buttons::Choice {
             accept: "Quit",
             decline: "Keep Running",
@@ -292,12 +301,21 @@ mod tests {
             guard.decide(QuitRequest::CloseMain, 3),
             Decision::Prompt { workers: 3 }
         );
-        assert_eq!(body(3), "3 Workers Will Be Stopped");
-        assert_eq!(body(1), "1 Worker Will Be Stopped");
         assert_eq!(
             QuitGuard::default().decide(USER_EXIT, 2),
             Decision::Prompt { workers: 2 }
         );
+    }
+
+    /// The message counts the workers whose shell still runs, and names
+    /// exited ones only when they are all that is left.
+    #[test]
+    fn the_message_never_counts_an_exited_worker_as_stopped() {
+        assert_eq!(body(3, 0), "3 Workers Will Be Stopped");
+        assert_eq!(body(1, 0), "1 Worker Will Be Stopped");
+        assert_eq!(body(1, 2), "1 Worker Will Be Stopped");
+        assert_eq!(body(0, 1), "1 Exited Worker Will Be Closed");
+        assert_eq!(body(0, 2), "2 Exited Workers Will Be Closed");
     }
 
     /// A confirmed quit closes the main window and exits because the last

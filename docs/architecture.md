@@ -552,8 +552,9 @@ with a `StoreError` object.
 - `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
   (`RunEvent::ExitRequested` with no code) and, on macOS, Cmd+Q / the app menu's Quit are held and a native
-  dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"; `registry.count()` counts idle
-  shells too, so it never says agents are running). "Quit" closes `main`, so no window freezes on screen while
+  dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"). Every registered worker holds the
+  quit; the message counts those whose shell has not exited (idle shells included, so it never says agents
+  are running) and names exited workers only when no other is left. "Quit" closes `main`, so no window freezes on screen while
   the cleanup hook blocks the main thread; `exit(0)` is the fallback with no window. "Keep Running"
   changes nothing. Exits that carry a code (`exit`, `restart`, the startup failure) pass. A window still open
   at `RunEvent::Exit` is hidden before the hook (best effort on Linux, where hiding goes through the event loop). On macOS the menu
