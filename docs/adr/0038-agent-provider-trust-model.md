@@ -39,8 +39,8 @@ inline `--settings` JSON is the session's only settings. SWARM itself reads
 after the tier's deny list: a repo can narrow a session and nothing else. The appended entries are kept
 in file order up to 8 KiB of JSON in total and the rest are dropped with a warning, because the
 settings travel on the command line and Windows caps the whole command line at 32,767 characters; 8 KiB
-still fits (about 13 KiB in the worst case). SWARM uses at most
-1 MiB of the file: the read stops one byte past the cap to tell a file of exactly 1 MiB from a longer
+still fits (the settings argument reaches about 16.4 KiB in the worst case, an entry made of quotes or
+backslashes, which Windows argument quoting doubles). SWARM uses at most 1 MiB of the file: the read stops one byte past the cap to tell a file of exactly 1 MiB from a longer
 one, because the reported length cannot be trusted (a symlink to `/proc/self/pagemap` reports a
 regular file of length 0 and then yields zeros without end). A longer, unreadable, non-UTF-8 or
 non-object file contributes no entries and is logged. A leading BOM is dropped.

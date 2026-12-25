@@ -228,7 +228,9 @@ pub(super) fn repo_deny_entries(settings: &str) -> Option<Vec<String>> {
 /// take together. The settings travel on the command line
 /// (`--settings`), and Windows caps the whole command line at 32,767
 /// characters, so a repo's own list must not be able to push the spawn
-/// over it; 8 KiB still fits (about 13 KiB in the worst case).
+/// over it; 8 KiB still fits (the settings argument reaches about
+/// 16.4 KiB in the worst case, an entry made of quotes or backslashes,
+/// which Windows argument quoting doubles).
 pub(super) const REPO_DENY_MAX_JSON_BYTES: usize = 8 * 1024;
 
 /// The longest prefix of `entries`, in file order, whose JSON array form
