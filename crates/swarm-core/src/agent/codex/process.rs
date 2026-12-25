@@ -18,10 +18,10 @@ use super::protocol::{
     VERIFIED_CODEX_VERSION, method,
 };
 use super::state::{RequestFailure, Shared};
-use super::tier::{CodexTrustTier, NO_CWD_EXE_LOOKUP_ENV, child_env, verify_effective_policy};
+use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
 use super::{CLIENT_NAME, CLIENT_TITLE};
 
-use crate::agent::adapter::AgentSpawnSpec;
+use crate::agent::adapter::{AgentSpawnSpec, TrustTier};
 use crate::agent::child_leases::ChildLease;
 use crate::agent::is_executable_file;
 use crate::error::AppError;
@@ -456,7 +456,7 @@ async fn handshake_failure(shared: &Shared, failure: RequestFailure, what: &str)
 pub(super) async fn open_thread(
     shared: &Shared,
     spec: &AgentSpawnSpec,
-    tier: CodexTrustTier,
+    tier: TrustTier,
     model: Option<&str>,
 ) -> Result<ThreadOpened, AppError> {
     let initialized = match shared
@@ -496,7 +496,7 @@ pub(super) async fn open_thread(
     }
     shared.notify(method::INITIALIZED);
 
-    let (approval_policy, sandbox) = tier.policy();
+    let (approval_policy, sandbox) = policy(tier);
     let opened = match spec.resume.as_deref() {
         Some(thread_id) => match shared
             .request(

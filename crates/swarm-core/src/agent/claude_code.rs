@@ -74,9 +74,10 @@
 //! and the probe receive neither. A spawn refuses a working directory that is not an
 //! absolute, existing directory, and starts the `claude` executable
 //! found in an absolute `PATH` entry, cached from the last probe.
-//! A [`ClaudeCodeTrustTier`] fixes the permission mode, the settings deny
-//! list, and (Restricted only) `--restricted` at spawn. Every tier's deny
-//! list refuses the CLI's worktree tools (`EnterWorktree`, `ExitWorktree`)
+//! A [`TrustTier`](crate::agent::adapter::TrustTier) fixes the permission
+//! mode, the settings deny list, and (Restricted only) `--restricted` at
+//! spawn. Every tier's deny list refuses the CLI's
+//! worktree tools (`EnterWorktree`, `ExitWorktree`)
 //! and any Agent call that sets `isolation` (`Agent(isolation:*)`), so a
 //! worker's only checkout is the worktree SWARM gave it, and the tools
 //! that reach other sessions (`SendMessage`, `ListAgents`). Everything the
@@ -129,7 +130,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, oneshot, watch};
 use uuid::Uuid;
 
@@ -246,42 +246,6 @@ const UNSUPPORTED_REQUEST: &str = "Not Supported By The SWARM Host";
 
 /// Error text for `send_turn` on a session that is shutting down.
 const SESSION_CLOSED: &str = "Claude Code Session Is Shut Down";
-
-/// SWARM's closed vocabulary for Claude Code's spawn-time trust dial.
-///
-/// Deliberately NOT the provider's raw `--permission-mode` strings.
-/// [`AgentSpawnSpec::permission_mode`] is parsed through
-/// `parse_trust_tier`, which recognizes ONLY the three wire tokens
-/// below and fails closed on anything else — including a raw provider
-/// mode (`"acceptEdits"`, `"dontAsk"`) and, above all,
-/// `"bypassPermissions"`. No variant maps to `bypassPermissions`, so the
-/// flag value is unconstructible by this adapter (see
-/// `tests::bypass_permissions_is_unconstructible`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ClaudeCodeTrustTier {
-    /// Read-only exploration: `--restricted` (no command-running tools,
-    /// no `WebFetch`, file tools confined to the working directory),
-    /// `--permission-mode dontAsk` (anything not pre-approved is denied
-    /// without asking), and a deny list for the tools that write
-    /// (`Write`, `Edit`, `NotebookEdit`, the worktree tools,
-    /// `DesignSync`) or send data out (`WebSearch`, `PushNotification`,
-    /// `SendMessage`).
-    Restricted,
-    /// `--permission-mode manual`, the CLI's default mode, pinned by the
-    /// flag: reads run, anything that needs approval (commands with side
-    /// effects, file edits) is asked of the human, the worktree tools are
-    /// denied, and the destructive Bash patterns in `deny_list` are
-    /// denied as a convenience fence (other spellings reach the human).
-    Standard,
-    /// `--permission-mode acceptEdits`: file edits and the filesystem
-    /// commands `mkdir`/`touch`/`rm`/`rmdir`/`cp`/`sed` in the working
-    /// directory run without asking; other commands are asked of the
-    /// human, and the same deny list as Standard applies. `mv` is asked
-    /// from Claude Code 2.1.340 on (its CHANGELOG); an older accepted CLI
-    /// (2.1.318 to 2.1.339) can still run it unasked.
-    WriteEnabled,
-}
 
 /// Display name of a third-party `apiProvider` value (the Agent SDK's
 /// `AccountInfo.apiProvider` union).

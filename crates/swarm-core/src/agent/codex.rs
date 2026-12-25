@@ -112,8 +112,6 @@ mod teardown;
 mod tests;
 mod tier;
 
-pub use self::tier::CodexTrustTier;
-
 use std::collections::HashMap;
 use std::mem::DropGuard;
 use std::path::Path;

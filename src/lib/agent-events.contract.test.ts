@@ -52,8 +52,7 @@ const ENUMS: readonly [string, string, z.ZodEnum][] = [
   [adapter, "PermissionDecision", PermissionDecisionSchema],
   [adapter, "AgentTurnStatus", AgentTurnStatusSchema],
   [emitter, "ModelChangeScope", ModelChangeScopeSchema],
-  [source("agent/claude_code.rs"), "ClaudeCodeTrustTier", TrustTierSchema],
-  [source("agent/codex/tier.rs"), "CodexTrustTier", TrustTierSchema],
+  [adapter, "TrustTier", TrustTierSchema],
 ];
 
 describe("agent event contract (Rust source ↔ Zod)", () => {

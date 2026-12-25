@@ -63,7 +63,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::ClaudeCodeTrustTier;
+use crate::agent::adapter::TrustTier;
 
 /// The SHA-256 of `bytes` as 64 lowercase hex digits, for the spawn's log
 /// line: an operator can match it against a `sha256sum` of the text.
@@ -225,14 +225,14 @@ fn original_text(original: Original) -> String {
 pub(super) type Opener = Box<dyn FnMut(&Path) -> io::Result<File> + Send>;
 
 /// The append for a session at `tier` in `cwd` (see the module doc).
-pub(super) async fn load(tier: ClaudeCodeTrustTier, cwd: &Path) -> Loaded {
+pub(super) async fn load(tier: TrustTier, cwd: &Path) -> Loaded {
     load_with(tier, cwd.to_path_buf(), Box::new(|path| File::open(path))).await
 }
 
 /// [`load`] through `open`. Restricted returns at once, before any file
 /// system call.
-pub(super) async fn load_with(tier: ClaudeCodeTrustTier, cwd: PathBuf, mut open: Opener) -> Loaded {
-    if tier == ClaudeCodeTrustTier::Restricted {
+pub(super) async fn load_with(tier: TrustTier, cwd: PathBuf, mut open: Opener) -> Loaded {
+    if tier == TrustTier::Restricted {
         return Loaded::default();
     }
     let root = cwd.clone();

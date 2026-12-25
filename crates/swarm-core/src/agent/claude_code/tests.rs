@@ -21,6 +21,7 @@ use super::wire::{
 use super::*;
 use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::CancelGranularity;
+use crate::agent::adapter::TrustTier;
 use crate::agent::strip_ansi;
 use crate::orchestration::{EventLog, OrchestrationEngine};
 
@@ -1675,10 +1676,10 @@ async fn probe_reports_a_non_executable_binary_as_not_startable() {
 
 // ── Argv (Conditions A and C) ────────────────────────────────────────
 
-const TIERS: [ClaudeCodeTrustTier; 3] = [
-    ClaudeCodeTrustTier::Restricted,
-    ClaudeCodeTrustTier::Standard,
-    ClaudeCodeTrustTier::WriteEnabled,
+const TIERS: [TrustTier; 3] = [
+    TrustTier::Restricted,
+    TrustTier::Standard,
+    TrustTier::WriteEnabled,
 ];
 
 fn value_of<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
@@ -1832,7 +1833,7 @@ fn bypass_permissions_is_unconstructible() {
     }
     assert_eq!(
         parse_trust_tier(None).expect("default"),
-        ClaudeCodeTrustTier::Standard
+        TrustTier::Standard
     );
 }
 
@@ -1858,7 +1859,7 @@ fn argv_routes_prompts_to_the_host_and_restricts_only_the_restricted_tier() {
         assert!(argv.iter().any(|arg| arg == "--strict-mcp-config"));
         assert_eq!(
             argv.iter().any(|arg| arg == "--restricted"),
-            tier == ClaudeCodeTrustTier::Restricted
+            tier == TrustTier::Restricted
         );
         assert_eq!(
             value_of(&argv, "--permission-mode"),
@@ -1871,13 +1872,7 @@ fn argv_routes_prompts_to_the_host_and_restricts_only_the_restricted_tier() {
         );
         assert_eq!(value_of(&argv, "--resume"), None);
     }
-    let resumed = build_claude_flags(
-        worker,
-        "sonnet",
-        ClaudeCodeTrustTier::Standard,
-        Some("k"),
-        &[],
-    );
+    let resumed = build_claude_flags(worker, "sonnet", TrustTier::Standard, Some("k"), &[]);
     assert_eq!(value_of(&resumed, "--resume"), Some("k"));
     assert_eq!(value_of(&resumed, "--session-id"), None);
 }
@@ -1885,7 +1880,7 @@ fn argv_routes_prompts_to_the_host_and_restricts_only_the_restricted_tier() {
 #[test]
 fn the_restricted_tier_never_accepts_a_mode_that_asks() {
     assert_eq!(
-        accepted_permission_modes(ClaudeCodeTrustTier::Restricted),
+        accepted_permission_modes(TrustTier::Restricted),
         ["dontAsk"]
     );
     for tier in TIERS {
@@ -1897,7 +1892,7 @@ fn the_restricted_tier_never_accepts_a_mode_that_asks() {
 /// `permission_mode_flag` and `deny_list` with their own output.
 #[test]
 fn every_trust_tier_pins_its_literal_mode_and_deny_list() {
-    use ClaudeCodeTrustTier::{Restricted, Standard, WriteEnabled};
+    use TrustTier::{Restricted, Standard, WriteEnabled};
     assert_eq!(permission_mode_flag(Restricted), "dontAsk");
     assert_eq!(permission_mode_flag(Standard), "manual");
     assert_eq!(permission_mode_flag(WriteEnabled), "acceptEdits");
@@ -2037,7 +2032,7 @@ async fn a_repo_settings_file_adds_only_its_deny_entries() {
     )
     .expect("write the repo settings");
     let settings = spawned_settings(&harness).await;
-    let mut expected: Vec<&str> = deny_list(ClaudeCodeTrustTier::Standard).to_vec();
+    let mut expected: Vec<&str> = deny_list(TrustTier::Standard).to_vec();
     expected.push("Bash(curl*)");
     assert_eq!(settings["permissions"]["deny"], json!(expected));
     let text = settings.to_string();
@@ -2061,7 +2056,7 @@ async fn an_unreadable_repo_settings_file_adds_nothing() {
     let settings = spawned_settings(&harness).await;
     assert_eq!(
         settings["permissions"]["deny"],
-        json!(deny_list(ClaudeCodeTrustTier::Standard))
+        json!(deny_list(TrustTier::Standard))
     );
 }
 
@@ -2289,15 +2284,12 @@ async fn an_oversized_repo_deny_list_is_capped_before_the_inline_settings() {
     // The fake reports only a stderr tail, too short for this list, so read the
     // deny list the way a spawn does and build the settings from it.
     let repo_deny = read_repo_deny(&harness.cwd).await;
-    let settings: Value = serde_json::from_str(&inline_settings_json(
-        ClaudeCodeTrustTier::Standard,
-        &repo_deny,
-    ))
-    .expect("JSON");
+    let settings: Value =
+        serde_json::from_str(&inline_settings_json(TrustTier::Standard, &repo_deny)).expect("JSON");
     let deny = settings["permissions"]["deny"]
         .as_array()
         .expect("deny list");
-    let tier_len = deny_list(ClaudeCodeTrustTier::Standard).len();
+    let tier_len = deny_list(TrustTier::Standard).len();
     let appended = &deny[tier_len..];
     assert!(!appended.is_empty() && appended.len() < entries.len());
     assert_eq!(json!(appended), json!(entries[..appended.len()]));

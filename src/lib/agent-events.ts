@@ -53,11 +53,10 @@ export type PermissionDecision = z.infer<typeof PermissionDecisionSchema>;
 export const AgentTurnStatusSchema = z.enum(["ok", "error"]);
 
 /**
- * The spawn-time trust dial, mirroring both Rust's `ClaudeCodeTrustTier`
- * (`agent/claude_code.rs`) and `CodexTrustTier` (`agent/codex/tier.rs`) —
- * the same three wire tokens, each mapped by its adapter onto that
- * provider's own permission vocabulary. Neither mapping can express a
- * bypass-everything mode.
+ * The spawn-time trust dial, mirroring Rust's `TrustTier`
+ * (`agent/adapter.rs`). Each adapter maps the three tokens onto its
+ * provider's own permission vocabulary, and neither mapping can express
+ * a bypass-everything mode.
  */
 export const TrustTierSchema = z.enum(["restricted", "standard", "write_enabled"]);
 export type TrustTier = z.infer<typeof TrustTierSchema>;

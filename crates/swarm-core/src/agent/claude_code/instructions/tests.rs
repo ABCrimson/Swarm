@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::*;
-use crate::agent::adapter::{AgentAdapter, AgentSpawnSpec};
-use crate::agent::claude_code::{ClaudeCodeAdapter, ClaudeCodeTrustTier, wire};
+use crate::agent::adapter::{AgentAdapter, AgentSpawnSpec, TrustTier};
+use crate::agent::claude_code::{ClaudeCodeAdapter, wire};
 use crate::events::EventSink;
 use crate::orchestration::{EventLog, OrchestrationEngine};
 use crate::test_support::{capture_logs, temp_dir};
@@ -436,22 +436,14 @@ async fn only_standard_and_write_enabled_read_the_files() {
     write(&dir, "AGENTS.md", "agents");
     write(&dir, "CLAUDE.md", "claude");
     let opened = Opened::default();
-    let loaded = load_with(
-        ClaudeCodeTrustTier::Restricted,
-        dir.clone(),
-        opened.opener(),
-    )
-    .await;
+    let loaded = load_with(TrustTier::Restricted, dir.clone(), opened.opener()).await;
     assert_eq!(loaded.append, None);
     assert_eq!(
         opened.paths(),
         [] as [PathBuf; 0],
         "Restricted opens no file"
     );
-    for tier in [
-        ClaudeCodeTrustTier::Standard,
-        ClaudeCodeTrustTier::WriteEnabled,
-    ] {
+    for tier in [TrustTier::Standard, TrustTier::WriteEnabled] {
         let opened = Opened::default();
         let loaded = load_with(tier, dir.clone(), opened.opener()).await;
         assert_eq!(loaded.files.len(), 2, "{tier:?}");

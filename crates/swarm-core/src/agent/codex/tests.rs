@@ -22,7 +22,7 @@ use super::protocol::{
 };
 use super::reader::permission_id;
 use super::state::{ApprovalKind, PendingApproval};
-use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, verify_effective_policy};
+use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
 use super::*;
 use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::{AgentTurnStatus, CancelGranularity};
@@ -358,7 +358,7 @@ fn trust_tiers_map_to_approval_policy_and_sandbox() {
     ];
     for (token, approval, sandbox) in cases {
         let tier = parse_trust_tier(token).expect("a SWARM tier token");
-        assert_eq!(tier.policy(), (approval, sandbox), "{token:?}");
+        assert_eq!(policy(tier), (approval, sandbox), "{token:?}");
     }
 }
 

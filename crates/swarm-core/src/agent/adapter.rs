@@ -166,6 +166,23 @@ pub enum CancelGranularity {
     Graceful,
 }
 
+/// SWARM's spawn-time trust dial: a closed vocabulary of three wire tokens,
+/// the same for every provider. Deliberately NOT a provider's raw mode
+/// strings: each adapter's `parse_trust_tier` accepts only these three from
+/// [`AgentSpawnSpec::permission_mode`] and fails closed on anything else, and
+/// maps them onto its provider's own settings (`claude_code/tier.rs`,
+/// `codex/tier.rs`). No variant maps to a bypass-everything mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrustTier {
+    /// Read-only exploration; what is not pre-approved is refused or asked.
+    Restricted,
+    /// The default: reads run, anything with side effects is asked.
+    Standard,
+    /// File edits in the working directory run unasked.
+    WriteEnabled,
+}
+
 /// What a provider adapter can honestly promise. See the module doc's
 /// "Capabilities honesty doctrine".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

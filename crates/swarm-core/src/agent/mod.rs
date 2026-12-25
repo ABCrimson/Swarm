@@ -53,10 +53,10 @@ pub mod scheduler;
 pub use adapter::{
     AgentAdapter, AgentSession, AgentSpawnSpec, AgentTurnStatus, BoxFuture, CancelGranularity,
     Capabilities, ExitSummary, PermissionDecision, PermissionId, ProbeReport, ProviderId,
-    SessionKey, TurnId, TurnInput,
+    SessionKey, TrustTier, TurnId, TurnInput,
 };
-pub use claude_code::{ClaudeCodeAdapter, ClaudeCodeSession, ClaudeCodeTrustTier};
-pub use codex::{CodexAdapter, CodexSession, CodexTrustTier};
+pub use claude_code::{ClaudeCodeAdapter, ClaudeCodeSession};
+pub use codex::{CodexAdapter, CodexSession};
 pub use registry::AgentSessionRegistry;
 pub use scheduler::{
     AgentScheduler, AgentSchedulerConfig, AgentTurnRequest, MAX_AGENT_CONCURRENCY,
