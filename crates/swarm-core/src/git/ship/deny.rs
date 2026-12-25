@@ -237,11 +237,12 @@ fn index_blob_sizes(
 
 /// Splits `candidates` into the paths that may be committed and the
 /// ones the deny list keeps out. A candidate counts as untracked when
-/// it is in `untracked`. Names are screened first (see
+/// it is in `untracked`. A candidate in `deletions` always survives: a
+/// deletion adds no bytes, and denying it would keep a tracked secret in
+/// the tree instead of out of it. The other names are screened first (see
 /// [`name_deny_reason`]); a surviving path is denied when the bytes the
 /// commit would contain, per `basis`, exceed [`MAX_STAGED_FILE_BYTES`].
-/// A path with nothing to measure (deleted in the working tree, or a
-/// staged deletion) has no size to deny.
+/// A path with nothing to measure has no size to deny.
 ///
 /// A non-UTF-8 name that is oversized and staged is matched here (names
 /// decode lossily, like the status snapshot's), but `stage_and_commit`
@@ -256,11 +257,17 @@ pub(super) fn partition(
     worktree: &Path,
     candidates: Vec<String>,
     untracked: &HashSet<&str>,
+    deletions: &HashSet<&str>,
     basis: SizeBasis,
 ) -> Result<(Vec<String>, Vec<SkippedFile>), AppError> {
+    let mut survivors = Vec::new();
     let mut skipped = Vec::new();
     let mut unmeasured = Vec::new();
     for path in candidates {
+        if deletions.contains(path.as_str()) {
+            survivors.push(path);
+            continue;
+        }
         match name_deny_reason(&path, untracked.contains(path.as_str())) {
             Some(reason) => skipped.push(SkippedFile { path, reason }),
             None => unmeasured.push(path),
@@ -274,7 +281,6 @@ pub(super) fn partition(
         }
         SizeBasis::WorkingCopy => HashMap::new(),
     };
-    let mut survivors = Vec::new();
     for path in unmeasured {
         let size = match basis {
             SizeBasis::Index => index_sizes.get(&path).copied(),
@@ -367,6 +373,7 @@ mod tests {
                 "gone.bin".to_owned(),
             ],
             &HashSet::new(),
+            &HashSet::new(),
             SizeBasis::WorkingCopy,
         )
         .unwrap();
@@ -402,6 +409,7 @@ mod tests {
                 "never-staged.bin".to_owned(),
             ],
             &HashSet::new(),
+            &HashSet::new(),
             SizeBasis::Index,
         )
         .unwrap();
@@ -433,6 +441,7 @@ mod tests {
         let (survivors, skipped) = partition(
             repo.root(),
             vec![lossy.clone()],
+            &HashSet::new(),
             &HashSet::new(),
             SizeBasis::Index,
         )
@@ -486,6 +495,7 @@ mod tests {
                 ".claude/settings.json".to_owned(),
             ],
             &untracked,
+            &HashSet::new(),
             SizeBasis::WorkingCopy,
         )
         .unwrap();

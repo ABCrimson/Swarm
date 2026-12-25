@@ -42,7 +42,8 @@
 //! Secret-shaped and oversized files (see [`SkippedFile`]) never reach
 //! a commit SWARM makes, in either [`StagingMode`]: a denied path
 //! already in the index is unstaged first, and the index is checked
-//! again right before `git commit` runs. Honest scope: the list governs
+//! again right before `git commit` runs. A deletion is never denied, so
+//! a ship can remove a tracked secret. Honest scope: the list governs
 //! what [`stage_and_commit`] commits — commits the agent made on its
 //! own are pushed as they are — and a process that stages a file in
 //! the worktree between that final check and `git commit` is not seen.

@@ -103,6 +103,15 @@ pub(super) fn staging_candidates(
     }
 }
 
+/// The paths of `snapshot` that `mode` would commit as deletions, which
+/// the deny list lets through.
+pub(super) fn deletions(snapshot: &StatusSnapshot, mode: StagingMode) -> HashSet<&str> {
+    match mode {
+        StagingMode::All => snapshot.all_deletions(),
+        StagingMode::Staged => snapshot.staged_deletions(),
+    }
+}
+
 /// What the deny list's size limit measures for `mode`'s candidates:
 /// staged-only commits the index as it stands, so the index blob is the
 /// committed content; "all" screens before `git add` has replaced the
@@ -278,9 +287,10 @@ fn still_staged(paths: &[&str]) -> ShipError {
 ///    the branch recorded at spawn, which the agent may have left).
 /// 2. One status snapshot; refuses unresolved merge conflicts ("all"
 ///    mode would otherwise stage conflict markers as resolved).
-/// 3. The deny list over the mode's candidates. A denied path that is
-///    already staged is unstaged (`git restore --staged`) in **either**
-///    mode; if that fails, nothing is committed.
+/// 3. The deny list over the mode's candidates. A deletion is never
+///    denied. A denied path that is already staged is unstaged (`git
+///    restore --staged`) in **either** mode; if that fails, nothing is
+///    committed.
 /// 4. "all" mode stages the survivors that still differ from the index
 ///    (`git add`), and the source of each one that is a working-tree
 ///    rename; a change that is only staged is already in the index, and
@@ -332,17 +342,25 @@ pub fn stage_and_commit(
     let classified = before.classify();
     let untracked: HashSet<&str> = classified.untracked.iter().map(String::as_str).collect();
     let candidates = staging_candidates(&classified, request.mode);
-    let (survivors, skipped) =
-        deny::partition(wt, candidates, &untracked, size_basis(request.mode))?;
+    let (survivors, skipped) = deny::partition(
+        wt,
+        candidates,
+        &untracked,
+        &deletions(&before, request.mode),
+        size_basis(request.mode),
+    )?;
 
     // DIRECTIVE (B3), in both modes: a denied path already in the index
     // (a human's or the agent's own `git add`) is unstaged — the
-    // "Skipped" label must never be a lie.
+    // "Skipped" label must never be a lie. A staged deletion stays: the
+    // copy still on disk is what was skipped, and unstaging the deletion
+    // would track the file again.
     let staged: HashSet<&str> = classified.staged.iter().map(String::as_str).collect();
+    let staged_deletions = before.staged_deletions();
     let denied_staged: Vec<&str> = skipped
         .iter()
         .map(|file| file.path.as_str())
-        .filter(|path| staged.contains(path))
+        .filter(|path| staged.contains(path) && !staged_deletions.contains(path))
         .collect();
     if !denied_staged.is_empty() {
         let output = mutate(
@@ -385,7 +403,8 @@ pub fn stage_and_commit(
         }
     }
 
-    let staged_now = StatusSnapshot::read(wt)?.classify().staged;
+    let after = StatusSnapshot::read(wt)?;
+    let staged_now = after.classify().staged;
     if staged_now.is_empty() {
         return Err(ShipError::new(
             ShipErrorKind::NothingToCommit,
@@ -394,7 +413,13 @@ pub fn stage_and_commit(
     }
     // The commit is the index, so this last check measures index blobs in
     // both modes (see `SizeBasis`).
-    let (_, still_denied) = deny::partition(wt, staged_now, &HashSet::new(), SizeBasis::Index)?;
+    let (_, still_denied) = deny::partition(
+        wt,
+        staged_now,
+        &HashSet::new(),
+        &after.staged_deletions(),
+        SizeBasis::Index,
+    )?;
     if !still_denied.is_empty() {
         let paths: Vec<&str> = still_denied.iter().map(|file| file.path.as_str()).collect();
         return Err(still_staged(&paths));

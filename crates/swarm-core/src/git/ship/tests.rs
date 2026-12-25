@@ -1132,6 +1132,12 @@ fn track(worktree: &Path, files: &[(&str, &str)]) {
     );
 }
 
+/// Every path in the worktree's index.
+fn tracked_paths(worktree: &Path) -> Vec<String> {
+    let listing = git_in(worktree, &["ls-files"]).stdout_trimmed();
+    listing.lines().map(str::to_owned).collect()
+}
+
 /// Previews and ships in `mode`, asserting that both skip the same files
 /// and count the same diff.
 #[track_caller]
@@ -1198,6 +1204,121 @@ fn test_all_mode_ships_an_untracked_and_ignored_file_as_a_deletion() {
         [".gitignore", "a.txt"]
     );
     assert!(worktree.join("a.txt").exists());
+}
+
+/// A tracked secret can be shipped out of the tree: neither mode denies
+/// its deletion.
+#[test]
+fn test_a_deleted_secret_ships_in_both_modes() {
+    for mode in [StagingMode::All, StagingMode::Staged] {
+        let (_repo, worktree, registry, id) = fixture("rm-secret", "swarm/rm-secret-abcd1234");
+        track(&worktree, &[(".env", "API_KEY=leak\n")]);
+        git_in(&worktree, &["rm", ".env"]);
+
+        let outcome = ship_as_previewed(&registry, id, mode);
+        assert_eq!(outcome.skipped, [], "{mode:?}");
+        assert_eq!(
+            committed_paths(&worktree, &outcome.sha),
+            [".env"],
+            "{mode:?}"
+        );
+        assert_eq!(tracked_paths(&worktree), ["README.md"], "{mode:?}");
+    }
+}
+
+/// `git rm --cached .env` stops tracking the secret and keeps the copy on
+/// disk. "all" mode reports that copy as skipped; neither mode puts the
+/// file back in the index.
+#[test]
+fn test_an_untracked_secret_stays_untracked_in_both_modes() {
+    for mode in [StagingMode::All, StagingMode::Staged] {
+        let (_repo, worktree, registry, id) = fixture("untrack", "swarm/untrack-abcd1234");
+        track(&worktree, &[(".env", "API_KEY=leak\n")]);
+        git_in(&worktree, &["rm", "--cached", ".env"]);
+
+        let outcome = ship_as_previewed(&registry, id, mode);
+        let skipped: &[&str] = match mode {
+            StagingMode::All => &[".env"],
+            StagingMode::Staged => &[],
+        };
+        assert_eq!(skipped_paths(&outcome.skipped), skipped, "{mode:?}");
+        assert_eq!(outcome.deletions, 1, "{mode:?}");
+        assert_eq!(tracked_paths(&worktree), ["README.md"], "{mode:?}");
+        assert!(worktree.join(".env").exists(), "{mode:?}");
+    }
+}
+
+/// The same with the secret named in `.gitignore`, which is the whole
+/// cleanup of a leaked file.
+#[test]
+fn test_an_untracked_and_ignored_secret_ships_as_a_deletion_in_both_modes() {
+    for mode in [StagingMode::All, StagingMode::Staged] {
+        let (_repo, worktree, registry, id) = fixture("ignore", "swarm/ignore-abcd1234");
+        track(&worktree, &[(".env", "API_KEY=leak\n")]);
+        git_in(&worktree, &["rm", "--cached", ".env"]);
+        write_file(&worktree, ".gitignore", ".env\n");
+        git_in(&worktree, &["add", ".gitignore"]);
+
+        let outcome = ship_as_previewed(&registry, id, mode);
+        assert_eq!(outcome.skipped, [], "{mode:?}");
+        assert_eq!(
+            committed_paths(&worktree, &outcome.sha),
+            [".env", ".gitignore"],
+            "{mode:?}"
+        );
+        assert_eq!(
+            tracked_paths(&worktree),
+            [".gitignore", "README.md"],
+            "{mode:?}"
+        );
+        assert!(worktree.join(".env").exists(), "{mode:?}");
+    }
+}
+
+/// The size rule does not hold back a deletion either, although the
+/// oversized copy is still on disk to be measured.
+#[test]
+fn test_all_mode_ships_the_untracking_of_an_oversized_file() {
+    let (_repo, worktree, registry, id) = fixture("untrack-big", "swarm/untrack-big-abcd1234");
+    std::fs::write(worktree.join("blob.bin"), vec![0_u8; AUDIT_BLOB_BYTES]).unwrap();
+    git_in(&worktree, &["add", "blob.bin"]);
+    git_in(&worktree, &["commit", "-m", "chore: track a large file"]);
+    git_in(&worktree, &["rm", "--cached", "blob.bin"]);
+    write_file(&worktree, ".gitignore", "blob.bin\n");
+
+    let outcome = ship_as_previewed(&registry, id, StagingMode::All);
+    assert_eq!(outcome.skipped, []);
+    assert_eq!(tracked_paths(&worktree), [".gitignore", "README.md"]);
+    assert!(worktree.join("blob.bin").exists());
+}
+
+/// A staged rename onto a denied name loses its destination, but the
+/// source's deletion stays in the index and is committed, so the preview
+/// counts it.
+#[test]
+fn test_preview_counts_the_source_of_a_rename_onto_a_denied_name() {
+    for mode in [StagingMode::All, StagingMode::Staged] {
+        let (_repo, worktree, registry, id) = fixture("mv-secret", "swarm/mv-secret-abcd1234");
+        git_in(&worktree, &["mv", "README.md", "secret.txt"]);
+
+        let preview = preflight(&registry, id, mode).unwrap();
+        assert_eq!(
+            preview.diff_stat,
+            DiffStat {
+                files_changed: 1,
+                insertions: 0,
+                deletions: 1
+            },
+            "{mode:?}"
+        );
+        let outcome = ship_as_previewed(&registry, id, mode);
+        assert_eq!(skipped_paths(&outcome.skipped), ["secret.txt"], "{mode:?}");
+        assert_eq!(
+            committed_paths(&worktree, &outcome.sha),
+            ["README.md"],
+            "{mode:?}"
+        );
+    }
 }
 
 /// A rename git sees only in the working tree (`mv`, then `git add -N` of

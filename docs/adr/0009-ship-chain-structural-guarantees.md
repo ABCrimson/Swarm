@@ -37,7 +37,8 @@ hold because the code cannot express the unsafe thing:
   the bytes the commit would contain: the index blob in `staged` mode, the working-tree file `all`
   mode is about to stage, and the index blob again in the final pre-commit check in both modes. In
   `staged` mode a denied path already in the index is unstaged with `git restore --staged`, and if that
-  fails nothing is committed. The index is checked again just before `git commit`.
+  fails nothing is committed. The index is checked again just before `git commit`. A deletion is never denied:
+  it adds no bytes, and refusing it would keep a tracked secret in the tree.
 - **Push resolves its own facts.** `git_push` takes no commit sha: it uses the branch checked out now
   (never the stored branch a rename would make stale), refuses a detached `HEAD`, resolves the sha
   from that branch's tip and pushes that exact commit, so a commit that lands on the branch meanwhile

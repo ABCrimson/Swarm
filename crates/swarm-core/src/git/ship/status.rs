@@ -190,6 +190,34 @@ impl StatusSnapshot {
             .filter_map(|entry| entry.orig_path.as_deref())
     }
 
+    /// Paths whose deletion is staged, whether or not a copy is still on
+    /// disk (`git rm --cached`).
+    pub(super) fn staged_deletions(&self) -> HashSet<&str> {
+        self.entries
+            .iter()
+            .filter(|entry| !entry.unmerged && entry.index == b'D')
+            .map(|entry| entry.path.as_str())
+            .collect()
+    }
+
+    /// Paths that staging everything would delete: gone from the index or
+    /// from the working tree. A path with an untracked copy on disk is
+    /// left out, because `git add` would bring it back.
+    pub(super) fn all_deletions(&self) -> HashSet<&str> {
+        let untracked: HashSet<&str> = self
+            .entries
+            .iter()
+            .filter(|entry| entry.is_untracked())
+            .map(|entry| entry.path.as_str())
+            .collect();
+        self.entries
+            .iter()
+            .filter(|entry| !entry.unmerged && (entry.index == b'D' || entry.worktree == b'D'))
+            .map(|entry| entry.path.as_str())
+            .filter(|path| !untracked.contains(path))
+            .collect()
+    }
+
     /// Paths with unresolved merge conflicts.
     pub(super) fn unmerged(&self) -> impl Iterator<Item = &str> {
         self.entries
