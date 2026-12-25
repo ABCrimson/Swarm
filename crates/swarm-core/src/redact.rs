@@ -101,10 +101,12 @@ static BEARER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}").expect("valid regex"));
 
 /// `Authorization: Basic <base64 user:password>` credentials, also in the
-/// quoted form of a JSON or dict header. The header name is required,
-/// because `Basic` is an ordinary word; it stays, with the scheme.
+/// quoted form of a JSON or dict header, whose quotes are
+/// backslash-escaped inside a double-quoted shell argument. The header
+/// name is required, because `Basic` is an ordinary word; it stays, with
+/// the scheme.
 static BASIC: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\b(Authorization["']?\s*:\s*["']?Basic\s+)[A-Za-z0-9+/=]{8,}"#)
+    Regex::new(r#"(?i)\b(Authorization\\?["']?\s*:\s*\\?["']?Basic\s+)[A-Za-z0-9+/=]{8,}"#)
         .expect("valid regex")
 });
 
@@ -326,6 +328,10 @@ mod tests {
             (
                 format!(r#"{{"Authorization": "Basic {b64}"}}"#),
                 r#"{"Authorization": "Basic [REDACTED]"}"#,
+            ),
+            (
+                format!(r#"{{\"Authorization\": \"Basic {b64}\"}}"#),
+                r#"{\"Authorization\": \"Basic [REDACTED]\"}"#,
             ),
         ] {
             assert_eq!(redact(&header), masked);
