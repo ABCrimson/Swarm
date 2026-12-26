@@ -357,8 +357,8 @@ pub struct AgentSpawnSpec {
 
 /// One turn's input: the provider-agnostic shape the scheduler and every
 /// adapter share. Tool configuration is fixed per session at spawn, not
-/// per turn.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// per turn. Its `Debug` leaves the prompt out.
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnInput {
     /// The user-authored (or tool-injected) prompt text for this turn.
@@ -369,6 +369,15 @@ pub struct TurnInput {
     /// The seq of its `agent_turn_requested`.
     #[serde(default)]
     pub cause_seq: Option<u64>,
+}
+
+impl std::fmt::Debug for TurnInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnInput")
+            .field("request_id", &self.request_id)
+            .field("cause_seq", &self.cause_seq)
+            .finish_non_exhaustive()
+    }
 }
 
 impl TurnInput {

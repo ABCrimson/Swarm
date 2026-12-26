@@ -110,7 +110,8 @@ function SettingRow({
   readonly feedback?: React.ReactNode | undefined;
   /** The labelled control's id; without it the name is plain text (the control names itself). */
   readonly controlId?: string;
-  readonly children: React.ReactNode;
+  /** The control; a row without one only tells something. */
+  readonly children?: React.ReactNode;
 }): React.ReactElement {
   const labelClass = "block text-md font-medium text-fg";
   return (
@@ -132,7 +133,9 @@ function SettingRow({
         )}
         {feedback !== undefined && <div id={`${id}-feedback`}>{feedback}</div>}
       </div>
-      <div className="mt-0.5 flex shrink-0 items-center gap-1.5">{children}</div>
+      {children !== undefined && (
+        <div className="mt-0.5 flex shrink-0 items-center gap-1.5">{children}</div>
+      )}
     </div>
   );
 }
@@ -862,6 +865,11 @@ export function Settings(): React.ReactElement {
 
         <SettingsSection title="Sessions & Logs">
           <div className="divide-y divide-border">
+            <SettingRow
+              id="log-keeps"
+              label="What The Log Keeps"
+              description="Each Message You Send Is Kept In The Event Log On This Computer, With Known Secrets Removed, Up To 256 KiB. Nothing Deletes It Yet."
+            />
             <NumberField
               label="Auto-Snapshot Interval"
               description="How Often The Active Session Is Snapshotted Automatically."

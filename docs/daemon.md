@@ -122,7 +122,7 @@ swarmd connect-url [--bind ADDR] [--data-dir PATH]
 | `-h`, `--help` / `-V`, `--version` | Usage / version. |
 | `connect-url` | Print the connect URL (it carries the token) and exit; fails if no token exists yet. |
 
-Flags other than `--allow-plaintext-lan` take their value as the next argument or inline (`--bind=ADDR`). `RUST_LOG` overrides the default log filter (`swarm_core=info,swarmd=info,warn`).
+Flags other than `--allow-plaintext-lan` take their value as the next argument or inline (`--bind=ADDR`). `RUST_LOG` overrides the default log filter (`swarm_core=info,swarmd=info,warn`), except that the WebSocket library never logs below `debug`: its `trace` lines hold whole frames, so the token and every message.
 
 **Exit status:** `0` clean stop, `2` bad command line, `75` (`EX_TEMPFAIL`) another SWARM instance holds the data directory, `1` any other startup failure.
 

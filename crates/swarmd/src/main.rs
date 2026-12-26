@@ -431,8 +431,29 @@ async fn serve(
     Ok(())
 }
 
+/// The log filter for `rust_log`, else [`DEFAULT_LOG_FILTER`]. Whatever it asks
+/// for, the WebSocket library stays at `debug`: at `trace` it prints every frame
+/// whole, with the daemon token and the messages people send in it.
+fn log_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
+    use tracing_subscriber::EnvFilter;
+    // A directive for one of its modules would win over the one added here.
+    let asked = rust_log.map(|rust_log| {
+        let others: Vec<_> = rust_log
+            .split(',')
+            .filter(|directive| !directive.trim_start().starts_with("tungstenite"))
+            .collect();
+        others.join(",")
+    });
+    asked
+        .filter(|directives| !directives.is_empty())
+        .and_then(|directives| EnvFilter::try_new(directives).ok())
+        .unwrap_or_else(|| EnvFilter::new(DEFAULT_LOG_FILTER))
+        .add_directive("tungstenite=debug".parse().expect("a valid directive"))
+}
+
 /// Logs to `log_file` (appended, never with color) or to stderr (colored
-/// only on a terminal). `RUST_LOG` overrides [`DEFAULT_LOG_FILTER`].
+/// only on a terminal). `RUST_LOG` overrides [`DEFAULT_LOG_FILTER`]
+/// ([`log_filter`]).
 ///
 /// Lines are written by a dedicated thread, so logging from a Tokio worker
 /// never waits on the disk. The returned guard owns that thread: dropping it
@@ -440,9 +461,7 @@ async fn serve(
 /// hook's stderr report, because under the Windows task stderr goes nowhere.
 fn init_tracing(log_file: Option<&Path>) -> io::Result<WorkerGuard> {
     use tracing_appender::non_blocking::NonBlockingBuilder;
-    use tracing_subscriber::EnvFilter;
-    let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER));
+    let filter = log_filter(std::env::var("RUST_LOG").ok().as_deref());
     let builder = || {
         NonBlockingBuilder::default()
             // Past 128,000 queued lines a logging thread waits for the
@@ -667,6 +686,39 @@ async fn stop_runtime(state: &AppState, runtime: Runtime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The WebSocket library prints whole frames at `trace`: the daemon token
+    /// in a `hello`, and every message a person sends.
+    #[test]
+    fn test_no_rust_log_puts_websocket_frames_in_the_log() {
+        #[derive(Clone, Default)]
+        struct Buf(std::sync::Arc<parking_lot::Mutex<Vec<u8>>>);
+        impl io::Write for Buf {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        for rust_log in ["trace", "tungstenite=trace", "tungstenite::protocol=trace"] {
+            let buf = Buf::default();
+            let writer = buf.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_env_filter(log_filter(Some(rust_log)))
+                .with_writer(move || writer.clone())
+                .finish();
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::trace!(target: "tungstenite::protocol", "Received message secret");
+                tracing::trace!(target: "tungstenite::protocol::frame", "writing frame secret");
+                tracing::warn!(target: "tungstenite::protocol", "a warning");
+            });
+            let text = String::from_utf8(buf.0.lock().clone()).unwrap();
+            assert!(!text.contains("secret"), "{rust_log}: {text}");
+            assert!(text.contains("a warning"), "{rust_log}: {text}");
+        }
+    }
 
     /// A log past the rotation size moves to `<path>.1` on open and a fresh
     /// file starts; a small one is appended to in place.

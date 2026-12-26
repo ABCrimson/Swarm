@@ -318,16 +318,23 @@ export class FakeSwarmd {
     return structuredClone(result ?? null);
   }
 
-  /** `agent_send_turn`: the message is in the log before the caller hears of it, without its text. */
+  /** `agent_send_turn`: the message is in the log before the caller hears of it, with its text. */
   private record(sent: Readonly<Record<string, unknown>>): unknown {
-    const { workerId, clientRequestId } = sent;
+    const { workerId, clientRequestId, prompt } = sent;
+    const text = String(prompt);
     const requestId = crypto.randomUUID();
     const [seq] = this.publish([
       {
         seq: 0,
         ts: Date.now(),
         type: "agent_turn_requested",
-        payload: { workerId, requestId, ...(clientRequestId != null && { clientRequestId }) },
+        payload: {
+          workerId,
+          requestId,
+          ...(clientRequestId != null && { clientRequestId }),
+          prompt: text,
+          promptBytes: new TextEncoder().encode(text).length,
+        },
       },
     ]);
     return { requestId, seq };

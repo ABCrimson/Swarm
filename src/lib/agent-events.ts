@@ -127,8 +127,8 @@ export type AgentSessionStartedPayload = z.infer<typeof AgentSessionStartedPaylo
 
 /**
  * `agent_turn_requested`: a person's message, on disk before it was queued.
- * `prompt` is absent where the text was not recorded; `truncated` says it is
- * only the start.
+ * `prompt` is its text, redacted, and absent on a row of a build that kept
+ * none; `truncated` says it is only the start.
  */
 export const AgentTurnRequestedPayloadSchema = z.object({
   workerId: z.uuid(),

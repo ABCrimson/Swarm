@@ -1,6 +1,7 @@
 //! Secret redaction and size capping for any text that can reach a log
 //! line, a persisted `SwarmEvent` or a UI toast: git stderr, provider CLI
-//! stderr and probe output, tool-call targets, terminal input previews.
+//! stderr and probe output, tool-call targets, terminal input previews, the
+//! messages a person sends to an agent.
 //! [`crate::git::cli`] applies [`sanitize`] to every git stderr
 //! ([`crate::git::cli::GitOutput::stderr`]); git stdout stays raw, so a
 //! caller that echoes it sanitizes it.
@@ -150,6 +151,14 @@ pub fn truncate(input: &str, max_bytes: usize) -> String {
     )
 }
 
+/// The longest start of `input` that fits in `max_bytes` and ends on a UTF-8
+/// character, and whether anything was cut off.
+#[must_use = "returns the part to keep; the input is unchanged"]
+pub fn head(input: &str, max_bytes: usize) -> (&str, bool) {
+    let end = input.floor_char_boundary(max_bytes);
+    (&input[..end], end < input.len())
+}
+
 /// The full choke-point transform: redact secrets against the complete
 /// text, then [`truncate`] to [`MAX_OUTPUT_BYTES`]. See the module doc
 /// for why that order.
@@ -161,6 +170,14 @@ pub fn sanitize(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_head_cuts_on_a_character() {
+        assert_eq!(head("abc", 3), ("abc", false));
+        assert_eq!(head("abcd", 3), ("abc", true));
+        assert_eq!(head("aé", 2), ("a", true));
+        assert_eq!(head("", 0), ("", false));
+    }
 
     #[test]
     fn test_redacts_url_credentials() {

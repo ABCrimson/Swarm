@@ -1464,11 +1464,7 @@ async fn test_a_late_client_replays_a_turn_from_its_message_to_its_ending() {
     }
     assert!(rows.is_sorted_by_key(|row| row["seq"].as_u64()));
     assert_eq!(rows[0]["payload"]["clientRequestId"], "mine");
-    assert_eq!(
-        rows[0]["payload"].get("prompt"),
-        None,
-        "the message's text is not kept"
-    );
+    assert_eq!(rows[0]["payload"]["prompt"], "Go");
     assert_eq!(rows[1]["payload"]["requestId"], sent["requestId"]);
     assert_eq!(rows[3]["payload"]["note"], "Not Now");
     assert_eq!(rows[4]["payload"]["requestId"], sent["requestId"]);
@@ -1480,6 +1476,60 @@ async fn test_a_late_client_replays_a_turn_from_its_message_to_its_ending() {
         let wanted = event_type(row).expect("a type");
         assert_eq!(&next_event(&mut late, wanted).await, row);
     }
+}
+
+/// The text of a message rests in the event log's own files and in no other
+/// file of the daemon, and a secret in it rests nowhere.
+#[tokio::test]
+async fn test_the_text_of_a_message_rests_in_the_event_log_only() {
+    let server = TestServer::start().await;
+    let mut ws = attach(&server).await;
+    let worker_id = uuid::Uuid::new_v4();
+    let session = TalkingSession::new(worker_id, server.runtime.sink.clone());
+    server
+        .runtime
+        .agent_session_registry
+        .begin_attach(worker_id)
+        .expect("attachable")
+        .insert(Arc::new(session))
+        .expect("registered");
+    let secret = format!("ghp_{}", "Q".repeat(36));
+    let prompt = format!("the violet heron flies at noon {secret}");
+    let send = json!({ "workerId": worker_id, "prompt": prompt });
+    let (ok, _, error) = rpc(&mut ws, "s", "agent_send_turn", send).await;
+    assert!(ok, "{error:?}");
+
+    let mut holding = Vec::new();
+    let mut dirs = vec![server.data_dir.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).expect("a readable folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            // The lock file cannot be read while the daemon holds it.
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let holds = |text: &str| {
+                bytes
+                    .windows(text.len())
+                    .any(|part| part == text.as_bytes())
+            };
+            assert!(!holds(&secret), "{} holds the secret", path.display());
+            if holds("violet heron") {
+                holding.push(path.file_name().expect("a name").display().to_string());
+            }
+        }
+    }
+    assert!(!holding.is_empty(), "the log holds the message");
+    assert!(
+        holding
+            .iter()
+            .all(|name| name.starts_with("swarm-events.db")),
+        "{holding:?}"
+    );
 }
 
 /// The remote policy is enforced at the network boundary: secret config

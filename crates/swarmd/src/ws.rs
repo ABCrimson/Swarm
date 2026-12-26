@@ -87,8 +87,8 @@
 //! Close frames use that lane too. Pings ride a third lane of their own,
 //! with room for one, which the writer serves before the other two, so a
 //! control lane full of RPC results can neither refuse a ping nor hold it
-//! behind them. The writer coalesces whatever is already queued into one
-//! flush.
+//! behind them. The writer coalesces what is already queued into one flush, up
+//! to 64 frames, and takes no more once they hold 256 KiB.
 //!
 //! # Liveness
 //!
@@ -121,8 +121,8 @@
 //! out once it passes `write_buffer_size`), so its pong can come back
 //! before the flush is reported; that pong still answers it, and counts as
 //! heard when the flush is reported (see `liveness::Liveness`). A client
-//! whose link cannot carry one batch of up to 64 frames within 40 s (for
-//! example a slow link in the middle of a long `lastSeq` replay) is dropped
+//! whose link cannot carry one batch (up to 64 frames, or up to the first that
+//! brings it past 256 KiB) within 40 s, a long `lastSeq` replay included, is dropped
 //! the same way and resumes from its `lastSeq` when it reconnects. Either way it gives its
 //! connection slot back, and RPC tasks waiting to queue a reply for it stop
 //! waiting. The write deadline is what catches a client whose TCP stack is

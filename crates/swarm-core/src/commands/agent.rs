@@ -32,6 +32,7 @@ use crate::error::AppError;
 use crate::events::{
     AgentTurnRequestedPayload, AgentTurnStartedPayload, EventSink, Provenance, SwarmEvent,
 };
+use crate::redact::{head, redact};
 use crate::worker::handle::WorkerConfig;
 use crate::worker::lifecycle;
 
@@ -55,6 +56,9 @@ const MAX_CLIENT_REQUEST_ID: usize = 128;
 /// The longest note that `agent_permission_respond` takes, in bytes: it goes
 /// to the provider and into the log.
 const MAX_NOTE_BYTES: usize = 4096;
+
+/// How much of a message the log keeps, in bytes of its redacted text.
+const PROMPT_LOG_MAX_BYTES: usize = 256 * 1024;
 
 /// Why a message was not sent when the log acknowledged it too late.
 const LOG_TOOK_TOO_LONG: &str = "The Log Took Too Long, So The Message Was Not Sent";
@@ -321,7 +325,8 @@ struct QueuedTurn {
 /// Sends a message to the worker's agent session: writes it down as
 /// `agent_turn_requested`, queues it on the scheduler once that row is on
 /// disk, and resolves to its `{ requestId, seq }`. Messages to one worker are
-/// written down and queued in the same order.
+/// written down and queued in the same order. The provider gets the message as
+/// it was typed; the row holds it redacted and cut (`request_payload`).
 ///
 /// A message is refused, with nothing written down, while a kill is closing
 /// the worker ([`AppError::WorkerClosing`]), when the worker has no agent
@@ -365,12 +370,20 @@ async fn record_then_queue(
     prompt: String,
     client_request_id: Option<String>,
 ) -> Result<QueuedTurn, AppError> {
+    let request_id = Uuid::new_v4();
+    // Redacting a long message is work, so it is off the async threads, and
+    // done before the permit is taken: neither the worker's other messages nor
+    // a kill wait for it.
+    let (prompt, payload) = tokio::task::spawn_blocking(move || {
+        let payload = request_payload(worker_id, request_id, client_request_id, &prompt);
+        (prompt, payload)
+    })
+    .await
+    .map_err(|e| AppError::EventLog(format!("The Message Could Not Be Prepared: {e}")))?;
+
     let sending = ctx.agent_session_registry.begin_send(worker_id).await?;
     // Before anything is written down: a full queue has no request to end.
     let place = ctx.scheduler.try_reserve()?;
-
-    let request_id = Uuid::new_v4();
-    let payload = request_payload(worker_id, request_id, client_request_id, &prompt);
     let seq = record(&ctx.sink, &sending, payload).await?;
 
     let turn = TurnInput {
@@ -399,20 +412,24 @@ async fn record_then_queue(
 }
 
 /// What the log keeps of a message: that it was sent, to whom and under which
-/// ids, and not a word of its text.
+/// ids, and its text, with known secrets removed and then cut to
+/// [`PROMPT_LOG_MAX_BYTES`]. In that order: a cut through a secret would leave
+/// a part that no pattern knows.
 fn request_payload(
     worker_id: Uuid,
     request_id: Uuid,
     client_request_id: Option<String>,
-    _prompt: &str,
+    prompt: &str,
 ) -> AgentTurnRequestedPayload {
+    let redacted = redact(prompt);
+    let (kept, cut) = head(&redacted, PROMPT_LOG_MAX_BYTES);
     AgentTurnRequestedPayload {
         worker_id,
         request_id,
         client_request_id,
-        prompt: None,
-        prompt_bytes: None,
-        truncated: None,
+        prompt: Some(kept.to_owned()),
+        prompt_bytes: Some(redacted.len() as u64),
+        truncated: cut.then_some(true),
     }
 }
 
@@ -1902,15 +1919,58 @@ mod tests {
         );
         assert_eq!(sent.prompt, "Hello");
         assert!(sent.head >= receipt["seq"].as_u64().unwrap());
+
+        let with_secret = format!("Use ghp_{}", "a".repeat(36));
+        agent_send_turn(
+            ctx.clone(),
+            json!({ "workerId": id, "prompt": with_secret }),
+        )
+        .await
+        .unwrap();
+        agent.let_all_finish(&ctx).await;
+        assert_eq!(agent.sent()[1].prompt, with_secret, "sent as it was typed");
+
         let rows = emitted(&ctx, &events).await;
-        let [SwarmEvent::AgentTurnRequested(row)] = &rows[..] else {
+        let asked: Vec<_> = rows
+            .iter()
+            .filter_map(|event| match event {
+                SwarmEvent::AgentTurnRequested(row) => Some(row),
+                _ => None,
+            })
+            .collect();
+        let [row, secret] = asked[..] else {
             panic!("{rows:?}")
         };
         assert_eq!(row.client_request_id.as_deref(), Some("bubble-1"));
         assert_eq!(
-            (&row.prompt, row.prompt_bytes, row.truncated),
-            (&None, None, None)
+            (row.prompt.as_deref(), row.prompt_bytes, row.truncated),
+            (Some("Hello"), Some(5), None)
         );
+        assert_eq!(secret.prompt.as_deref(), Some("Use [REDACTED]"));
+        assert_eq!(secret.prompt_bytes, Some(14));
+    }
+
+    /// The secret goes before the cut: a cut through it would leave a part
+    /// that no pattern knows.
+    #[test]
+    fn test_a_kept_message_is_redacted_then_cut_and_says_so() {
+        let row = |prompt: &str| request_payload(Uuid::nil(), Uuid::nil(), None, prompt);
+        let short = row("fix it");
+        assert_eq!(
+            (short.prompt.as_deref(), short.prompt_bytes, short.truncated),
+            (Some("fix it"), Some(6), None)
+        );
+
+        let secret = format!("ghp_{}", "a".repeat(36));
+        let long = row(&format!(
+            "{} {secret} {}",
+            "x".repeat(PROMPT_LOG_MAX_BYTES - 20),
+            "y".repeat(100)
+        ));
+        let kept = long.prompt.expect("kept");
+        assert!(kept.len() <= PROMPT_LOG_MAX_BYTES && !kept.contains("ghp_"));
+        assert_eq!(long.truncated, Some(true));
+        assert!(long.prompt_bytes > Some(PROMPT_LOG_MAX_BYTES as u64));
     }
 
     #[tokio::test]

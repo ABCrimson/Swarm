@@ -662,7 +662,9 @@ pub struct AgentSessionStartedPayload {
 /// Persisted, and on disk before the message enters the scheduler's queue:
 /// a message the log could not take is never sent. Each one is ended by
 /// exactly one [`AgentTurnSettledPayload`] with the same `request_id`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Its `Debug` leaves the text out.
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTurnRequestedPayload {
     /// UUID of the worker the message is for.
@@ -673,7 +675,8 @@ pub struct AgentTurnRequestedPayload {
     /// its own row again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_request_id: Option<String>,
-    /// The message, redacted and then cut. Absent when it was not recorded.
+    /// The message, redacted and then cut. Absent on a row of a build that
+    /// did not record it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
     /// UTF-8 bytes of the redacted message before the cut.
@@ -682,6 +685,18 @@ pub struct AgentTurnRequestedPayload {
     /// `prompt` is only the start of the message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
+}
+
+impl std::fmt::Debug for AgentTurnRequestedPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentTurnRequestedPayload")
+            .field("worker_id", &self.worker_id)
+            .field("request_id", &self.request_id)
+            .field("client_request_id", &self.client_request_id)
+            .field("prompt_bytes", &self.prompt_bytes)
+            .field("truncated", &self.truncated)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Payload for the `agent_turn_dispatched` event: the message is handed to
@@ -1316,6 +1331,27 @@ impl EventSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The text of a message is for the log and the wire. A `{:?}` can end in
+    /// the tracing log, a panic message or a test's output, so it says how long
+    /// the text is and not what it is.
+    #[test]
+    fn test_a_debug_print_of_a_message_holds_none_of_its_text() {
+        let event = SwarmEvent::AgentTurnRequested(AgentTurnRequestedPayload {
+            worker_id: Uuid::nil(),
+            request_id: Uuid::nil(),
+            client_request_id: Some("mine".to_owned()),
+            prompt: Some("the private plan".to_owned()),
+            prompt_bytes: Some(16),
+            truncated: None,
+        });
+        let printed = format!("{event:?}");
+        assert!(!printed.contains("private"), "{printed}");
+        assert!(
+            printed.contains("mine") && printed.contains("prompt_bytes: Some(16)"),
+            "{printed}"
+        );
+    }
 
     #[test]
     fn test_worker_spawned_roundtrip() {

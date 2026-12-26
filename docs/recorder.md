@@ -28,7 +28,8 @@ inferred one.
 - **A message is not a turn.** `agent_turn_requested` is on disk before the message is queued, and
   `agent_turn_settled` with its `requestId` ends it whether or not a turn began. Without a start, that
   settlement is the message's end (`unsent`), unless the start may lie in a part that is not loaded. The row
-  holds no text, so the details say "Not Recorded".
+  holds the message's text, redacted and cut at 256 KiB; a row written before the log kept it has none, and there
+  the details say "Not Recorded".
 - **A crash of Swarm leaves a message without an ending,** and nothing writes it later. The fold calls a message
   `waiting` only until its worker or its agent is gone, its agent begins a later one, or a part of the log that
   may hold its end could not be read; then it is `lost`. A crash that recorded no exit leaves it `waiting` in
