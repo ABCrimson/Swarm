@@ -6,11 +6,11 @@ import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import type { AgentSessionList, Capabilities } from "#lib/agent-events";
-import { listAgentSessions } from "#lib/tauri";
+import { agentCancel, listAgentSessions } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import type { LooseHandler } from "#test/mock-types";
 
-type Handler = LooseHandler<{ seq?: number; payload: unknown }>;
+type Handler = LooseHandler<{ seq?: number; causeSeq?: number | undefined; payload: unknown }>;
 
 const registered = new Map<string, Handler>();
 /** What the hook runs when the stream attaches. */
@@ -31,6 +31,7 @@ vi.mock(import("#lib/event-bus"), async (importOriginal) => ({
 vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   ...(await importOriginal()),
   listAgentSessions: vi.fn(),
+  agentCancel: vi.fn(async () => {}),
 }));
 
 function resetStore(): void {
@@ -201,6 +202,21 @@ describe("useAgentSessionEvents", () => {
     await vi.waitFor(() => expect(useAgentSessionStore.getState().listed).toBe(true));
 
     expect(useAgentSessionStore.getState().sessions.has(workerId)).toBe(false);
+  });
+
+  it("sends a Cancel that waited to the turn whose cause is its message, though its start is lost", () => {
+    const workerId = "77777777-3333-4333-8444-555555555555";
+    renderHook(() => useAgentSessionEvents());
+    const { addUserTurn, requestCancel } = useAgentSessionStore.getState();
+    addUserTurn(workerId, "mine", "Go");
+    registered.get("agent_turn_requested")?.({
+      seq: 1,
+      payload: { workerId, requestId: "r", clientRequestId: "mine" },
+    });
+    requestCancel(workerId);
+    const block = { turnId: "t", blockIndex: 0, kind: "text", content: { text: "x" } };
+    registered.get("agent_block")?.({ seq: 3, causeSeq: 1, payload: { workerId, ...block } });
+    expect(agentCancel).toHaveBeenCalledExactlyOnceWith(workerId, "t");
   });
 
   it("keeps an ended session's chat, and drops it with its worker", () => {

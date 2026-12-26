@@ -199,19 +199,23 @@ export interface AgentTranscript {
   readonly cancelRequestedFor: string | null;
   /**
    * Optimistic user bubbles still waiting for their turn's first event,
-   * oldest first. The log joins a turn to its bubble by id
-   * (`requestBubbles`). Where it gives no id, order does: turns run in
+   * oldest first. The log joins a turn to its bubble by the message it names
+   * (`requestBubbles`). Where it names none, order does: turns run in
    * submission order, so the first event with an unmapped `turnId` belongs to
    * the oldest bubble here that no request names, unless a list newer than that
    * event had been read when the bubble was sent.
    */
   readonly unmappedBubbles: readonly string[];
   /**
-   * The `requestId` of a recorded message → the user bubble that is it,
+   * The `requestId` of a recorded message → the seq of its row, which every
+   * event of its turn has as its `causeSeq`, and the user bubble that is it:
    * `NO_BUBBLE` when another window sent it, or `null` when its client gave no
    * id to tell. An entry goes when its message ends.
    */
-  readonly requestBubbles: ReadonlyMap<string, string | null>;
+  readonly requestBubbles: ReadonlyMap<
+    string,
+    { readonly seq: number; readonly bubbleId: string | null }
+  >;
   /**
    * `turnId` → the user bubble that started it (to mark it failed on an error
    * settle), or `NO_BUBBLE`, also for a turn that Codex runs by itself.
@@ -235,8 +239,11 @@ const EMPTY_TRANSCRIPT: AgentTranscript = {
   turnBubbles: new Map(),
 };
 
-/** An `agent_*` transcript event, as the bus delivers it (`seq` is its stable row id, `ts` its time in Unix ms). */
-export type AgentTranscriptEvent =
+/**
+ * An `agent_*` transcript event, as the bus delivers it (`seq` is its stable row
+ * id, `ts` its time in Unix ms, `causeSeq` the row of the message its turn answers).
+ */
+export type AgentTranscriptEvent = { readonly causeSeq?: number | undefined } & (
   | {
       readonly type: "agent_turn_requested";
       readonly seq: number;
@@ -290,7 +297,8 @@ export type AgentTranscriptEvent =
       readonly seq: number;
       readonly ts?: number;
       readonly payload: AgentTurnSettledPayload;
-    };
+    }
+);
 
 /** A live session: what its start announced, and what the server's list adds. */
 interface StoredSession extends AgentSessionStartedPayload {
@@ -393,11 +401,16 @@ interface AgentSessionStoreActions {
 type TranscriptDraft = Draft<AgentTranscript>;
 type SessionDraft = Draft<StoredSession>;
 
-/** What `turnBubbles` and `requestBubbles` hold for a message this window did not send and never counted as pending. */
+/** The bubble in `turnBubbles` and `requestBubbles` of a message this window did not send and never counted as pending. */
 const NO_BUBBLE = "";
 
 function streamKey(turnId: string, blockIndex: number): string {
   return `${turnId}:${blockIndex}`;
+}
+
+/** The bubbles of the messages in the log that have not ended there. */
+function namedBubbles(t: TranscriptDraft): Set<string | null> {
+  return new Set([...t.requestBubbles.values()].map(({ bubbleId }) => bubbleId));
 }
 
 /**
@@ -407,7 +420,7 @@ function streamKey(turnId: string, blockIndex: number): string {
  */
 function mapTurn(t: TranscriptDraft, turnId: string, seq: number, late: boolean): void {
   if (t.turnBubbles.has(turnId)) return;
-  const named = new Set(t.requestBubbles.values());
+  const named = namedBubbles(t);
   const oldest = t.unmappedBubbles.find((id) => !named.has(id));
   if (late) {
     const bubble = t.items.find((item) => item.id === oldest);
@@ -463,20 +476,42 @@ function recorded(t: TranscriptDraft, bubbleId: string | undefined, gone: boolea
 }
 
 /**
- * Maps `turnId` to the bubble of the message it answers. A message without an
- * id of its client's is found by order; one this window never saw recorded is
- * not its own, because its own would have been.
+ * Maps `turnId` to the bubble of the message it answers, which `event` names by
+ * its id or by its row: the log can lack a turn's start, and then the first
+ * event that names the message says whose the turn is, whatever order had said.
+ * A message without an id of its client's is found by order; one this window
+ * never saw recorded is not its own, because its own would have been.
  */
 function mapMessage(
   t: TranscriptDraft,
-  { turnId, requestId }: Pick<AgentTurnSettledPayload, "turnId" | "requestId">,
-  seq: number,
+  turnId: string,
+  event: Pick<AgentTranscriptEvent, "seq" | "causeSeq">,
   late: boolean,
+  requestId?: string | null,
 ): void {
-  if (t.turnBubbles.has(turnId)) return;
-  const bubbleId = requestId == null ? null : t.requestBubbles.get(requestId);
-  if (bubbleId === null) mapTurn(t, turnId, seq, late);
-  else give(t, turnId, bubbleId ?? NO_BUBBLE);
+  const message =
+    requestId == null
+      ? [...t.requestBubbles.values()].find(({ seq }) => seq === event.causeSeq)
+      : t.requestBubbles.get(requestId);
+  const isNamed = requestId != null || event.causeSeq !== undefined;
+  const bubbleId = message === undefined && isNamed ? NO_BUBBLE : (message?.bubbleId ?? null);
+  if (bubbleId !== null && bubbleId !== NO_BUBBLE) give(t, turnId, bubbleId);
+  else if (t.turnBubbles.has(turnId)) return;
+  else if (bubbleId === null) mapTurn(t, turnId, event.seq, late);
+  else give(t, turnId, NO_BUBBLE);
+}
+
+/**
+ * The turn `turnId` of a message starts, and a session answers its messages one
+ * at a time: one whose turn still waits for its settle has an ending that the
+ * log does not hold.
+ */
+function endOvertaken(t: TranscriptDraft, turnId: string): void {
+  for (const [before, bubbleId] of t.turnBubbles) {
+    if (before === turnId || !t.openBubbles.includes(bubbleId)) continue;
+    recorded(t, bubbleId, true);
+    dropStream(t, before);
+  }
 }
 
 /**
@@ -641,16 +676,17 @@ function reduce(
   const runs = (turnId: string): void => {
     if (isOver(t, turnId)) return;
     if (!late) t.currentTurnId = turnId;
-    mapTurn(t, turnId, event.seq, late);
+    // One that has its bubble keeps it, so a delta costs no search.
+    if (!t.turnBubbles.get(turnId)) mapMessage(t, turnId, event, late);
   };
   switch (event.type) {
     case "agent_turn_requested": {
       const { requestId, clientRequestId } = event.payload;
       const mine = bubbleOf(t, clientRequestId);
-      t.requestBubbles.set(
-        requestId,
-        clientRequestId == null ? null : mine ? clientRequestId : NO_BUBBLE,
-      );
+      t.requestBubbles.set(requestId, {
+        seq: event.seq,
+        bubbleId: clientRequestId == null ? null : mine ? clientRequestId : NO_BUBBLE,
+      });
       if (mine && clientRequestId != null) {
         mine.requestId = requestId;
         recorded(t, clientRequestId, gone);
@@ -668,7 +704,8 @@ function reduce(
       if (requestId == null) t.turnBubbles.set(turnId, NO_BUBBLE);
       else {
         if (t.turnBubbles.get(turnId) === NO_BUBBLE) t.turnBubbles.delete(turnId);
-        mapMessage(t, event.payload, event.seq, late);
+        mapMessage(t, turnId, event, late, requestId);
+        endOvertaken(t, turnId);
         recorded(t, t.turnBubbles.get(turnId), gone);
       }
       return;
@@ -775,7 +812,7 @@ function reduce(
     case "agent_turn_settled": {
       const { turnId, requestId, status } = event.payload;
       const ran = t.turnBubbles.has(turnId);
-      mapMessage(t, event.payload, event.seq, late);
+      mapMessage(t, turnId, event, late, requestId);
       place(t, { id, kind: "settled", payload: event.payload }, late);
       // A settled (or cancelled) turn's unfinalized blocks are dead.
       dropStream(t, turnId);
@@ -905,7 +942,7 @@ function hydrateTranscript(
  * reply of its own send.
  */
 function abandon(t: TranscriptDraft): void {
-  const held = new Set([...t.requestBubbles.values(), ...t.turnBubbles.values()]);
+  const held = new Set([...namedBubbles(t), ...t.turnBubbles.values()]);
   for (const id of t.openBubbles) if (held.has(id)) recorded(t, id, true);
   t.unmappedBubbles = t.unmappedBubbles.filter((id) => t.openBubbles.includes(id));
   t.streaming.clear();
@@ -1091,8 +1128,7 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
     failUserTurn(workerId, bubbleId, failure = "unsent") {
       set((s) => {
         const t = s.transcripts.get(workerId);
-        const told = new Set(t?.requestBubbles.values());
-        if (!t?.openBubbles.includes(bubbleId) || told.has(bubbleId)) return;
+        if (!t?.openBubbles.includes(bubbleId) || namedBubbles(t).has(bubbleId)) return;
         // Removed by id, never by position, so an earlier turn still
         // waiting for its first event keeps its own bubble.
         t.unmappedBubbles = t.unmappedBubbles.filter((id) => id !== bubbleId);

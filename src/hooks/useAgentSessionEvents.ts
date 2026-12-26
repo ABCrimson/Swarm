@@ -77,7 +77,8 @@ export function useAgentSessionEvents(): void {
       onEvent("agent_model_changed", ({ seq, payload }) => changeModel(payload, seq)),
       ...TRANSCRIPT_TYPES.map((type) =>
         onEvent(type, (e) => {
-          applyEvent({ type, seq: e.seq, ts: e.ts, payload: e.payload } as AgentTranscriptEvent);
+          const { seq, ts, causeSeq, payload } = e;
+          applyEvent({ type, seq, ts, causeSeq, payload } as AgentTranscriptEvent);
           sendRequestedCancel(e.payload.workerId);
           seek(e.payload.workerId, e.seq);
         }),

@@ -42,9 +42,10 @@ const finished = (seq: number, turnId: string, requestId: string): AgentTranscri
   seq,
   payload: { workerId: W, turnId, requestId, status: "ok", durationMs: 1 },
 });
-const wrote = (seq: number, turnId: string): AgentTranscriptEvent => ({
+const wrote = (seq: number, turnId: string, causeSeq?: number): AgentTranscriptEvent => ({
   type: "agent_turn_delta",
   seq,
+  causeSeq,
   payload: { workerId: W, turnId, blockIndex: 0, kind: "text", text: "x" },
 });
 const asked = (seq: number, command = "ls", turnId = "t1"): AgentTranscriptEvent => ({
@@ -198,6 +199,88 @@ describe("a message and its turn", () => {
     play(requested(2, R1, "mine"), started(3, "g", R1), settled(4, "g", R1));
     expect(failures()).toEqual([["mine", "turn"]]);
     expect(chat().pendingTurns).toBe(0);
+  });
+
+  // The event writer drops the one row that it cannot append, and goes on.
+  it.each([
+    ["ended well", finished, null],
+    ["failed", settled, "turn"],
+  ] as const)(
+    "a message whose start the log lost and whose turn %s is ended",
+    (_, end, failure) => {
+      // Its events name no cause, as those of a message recorded before this client attached.
+      store().addUserTurn(W, "mine", "a");
+      play(requested(1, R1, "mine"), wrote(3, "t1"), end(4, "t1", R1));
+      expect(failures()).toEqual([["mine", failure]]);
+      expect(chat()).toMatchObject({ pendingTurns: 0, unmappedBubbles: [], currentTurnId: null });
+    },
+  );
+
+  it("a turn whose start the log lost is found by its cause, and a Cancel that waited finds it", () => {
+    store().addUserTurn(W, "first", "a");
+    play(requested(1, R1, "first"));
+    store().requestCancel(W);
+    // On its way: by order the turn would be this one's.
+    store().addUserTurn(W, "second", "b");
+    play(wrote(3, "t1", 1));
+    expect(chat().unmappedBubbles).toEqual(["second"]);
+    expect(store().takeCancelRequest(W)).toBe("t1");
+    play(settled(4, "t1", R1));
+    expect(failures()).toEqual([
+      ["first", "turn"],
+      ["second", null],
+    ]);
+    expect(chat().pendingTurns).toBe(1);
+  });
+
+  it("a turn of Codex's own is the message's that its events name, though the log lost the start that said so", () => {
+    play(started(1, "g"));
+    store().addUserTurn(W, "mine", "a");
+    play(requested(2, R1, "mine"));
+    store().requestCancel(W);
+    play(wrote(4, "g", 2));
+    expect(chat().turnBubbles.get("g")).toBe("mine");
+  });
+
+  it("a settle ends the message it names, though order had given its turn to another", () => {
+    store().addUserTurn(W, "first", "a");
+    play(requested(1, R1, "first"));
+    store().addUserTurn(W, "second", "b");
+    play(wrote(3, "t1"), finished(4, "t1", R1), requested(5, R2, "second"));
+    expect(chat()).toMatchObject({ openBubbles: ["second"], unmappedBubbles: ["second"] });
+    play(started(6, "t2", R2), finished(7, "t2", R2));
+    expect(chat().pendingTurns).toBe(0);
+  });
+
+  it("another window's turn takes no message of this one, though the log lost its start", () => {
+    play(requested(1, R1, "elsewhere"));
+    store().addUserTurn(W, "mine", "a");
+    play(wrote(3, "t1", 1), finished(4, "t1", R1));
+    expect(chat()).toMatchObject({ openBubbles: ["mine"], unmappedBubbles: ["mine"] });
+  });
+
+  it("a message whose ending the log lost waits no more once the next one's turn starts", () => {
+    store().addUserTurn(W, "first", "a");
+    store().addUserTurn(W, "second", "b");
+    play(requested(1, R1, "first"), requested(2, R2, "second"));
+    play(started(3, "t1", R1), wrote(4, "t1"));
+    // A turn of Codex's own can run beside a message's, and says nothing of it.
+    play(started(5, "g"), settled(6, "g"));
+    expect(chat().pendingTurns).toBe(2);
+    play(started(8, "t2", R2));
+    expect(failures()).toEqual([
+      ["first", "unknown"],
+      ["second", null],
+    ]);
+    expect([chat().streaming.size, chat().currentTurnId]).toEqual([0, "t2"]);
+    play(finished(9, "t2", R2));
+    expect(chat().pendingTurns).toBe(0);
+    // What the log says of it later stands.
+    play(finished(10, "t1", R1));
+    expect(failures()).toEqual([
+      ["first", null],
+      ["second", null],
+    ]);
   });
 
   it("a message that ended without a start was never sent, also after its session ended", () => {
