@@ -29,7 +29,7 @@
 //! | `ship_settled`      | [`ShipSettledPayload`]     | Terminal receipt for a ship operation |
 //! | `commit_created`    | [`CommitCreatedPayload`]   | Ship chain created a commit    |
 //! | `worker_input`      | [`WorkerInputPayload`]     | Bytes written to a worker's PTY stdin (EPHEMERAL when typed at the terminal) |
-//! | `agent_turn_started`| [`AgentTurnStartedPayload`]| An AI/agent turn started (causal root) |
+//! | `agent_turn_started`| [`AgentTurnStartedPayload`]| A turn of the webview chat started (causal root) |
 //! | `file_written`      | [`FileWrittenPayload`]     | A file was written via `write_file` |
 //! | `agent_session_started` | [`AgentSessionStartedPayload`] | A provider-adapter session started |
 //! | `agent_turn_requested` | [`AgentTurnRequestedPayload`] | A person's message was recorded, before it is queued |

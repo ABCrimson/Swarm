@@ -592,13 +592,13 @@ pub struct WorkerInputPayload {
 /// Payload for the `agent_turn_started` event.
 ///
 /// A narrow webview intake: the frontend calls the
-/// `agent_turn_started` command once per AI/agent turn, before the
-/// first streaming round, to obtain a real persisted `seq` for that
+/// `agent_turn_started` command once per turn of the webview chat, before
+/// the first streaming round, to obtain a real persisted `seq` for that
 /// turn (via [`EventSink::emit_awaiting_seq`]) — every tool-driven side
 /// effect that turn then cites this event's `seq` as its own
 /// `causeSeq`. The engine records provenance; it never infers it — see
 /// [`EventSink::emit_with`]'s invariant doc. This is the mechanism that
-/// makes that invariant possible for AI turns: the frontend cannot cite
+/// makes that invariant possible for those turns: the frontend cannot cite
 /// a cause that does not exist in the log, so this command's job is to
 /// make one exist.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -20,9 +20,14 @@ import type { DomainEventFrame } from "./tauri-ipc.ts";
  * (`Limits::default()` in `crates/swarmd/src/lib.rs`), and commands answer
  * from {@link SwarmdScript} over a fresh backend, with `events_since`
  * paging its own log (`limit` capped at `PAGE_LIMIT`, as the daemon caps
- * it), `list_agent_sessions` naming no session at its head, a command in
+ * it), `list_agent_sessions` naming no session at its head,
+ * `agent_send_turn` logging and publishing the message's
+ * `agent_turn_requested` before it resolves to its `{ requestId, seq }`,
+ * `agent_permission_respond` resolving to `{ applied: true }`, a command in
  * `unknown` refused as an older daemon refuses it, and any other command
- * resolving `null`.
+ * resolving `null`. A script's own reply replaces any of these but
+ * `events_since`. What a session writes (a turn's start, its rows, the end of
+ * a question, the settle) is the spec's to publish.
  * The `system_metrics` heartbeat runs every 500 ms from the first
  * accepted socket on, whether or not a socket is open, and takes the next
  * seq without being logged, as the daemon's ephemeral events do
@@ -304,11 +309,28 @@ export class FakeSwarmd {
     const replies: Readonly<Record<string, unknown>> = {
       ...FRESH_BACKEND,
       list_agent_sessions: agentSessions(this.headSeq, []),
+      agent_send_turn: (sent: Readonly<Record<string, unknown>>) => this.record(sent),
+      agent_permission_respond: { applied: true },
       ...this.script.replies,
     };
     const reply = replies[cmd];
     const result: unknown = typeof reply === "function" ? reply(args) : reply;
     return structuredClone(result ?? null);
+  }
+
+  /** `agent_send_turn`: the message is in the log before the caller hears of it, without its text. */
+  private record(sent: Readonly<Record<string, unknown>>): unknown {
+    const { workerId, clientRequestId } = sent;
+    const requestId = crypto.randomUUID();
+    const [seq] = this.publish([
+      {
+        seq: 0,
+        ts: Date.now(),
+        type: "agent_turn_requested",
+        payload: { workerId, requestId, ...(clientRequestId != null && { clientRequestId }) },
+      },
+    ]);
+    return { requestId, seq };
   }
 
   private send(conn: Connection, frame: ServerFrame | DomainEventFrame): void {

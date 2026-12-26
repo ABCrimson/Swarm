@@ -308,7 +308,7 @@ export async function agentSendTurn(
 
 /**
  * Cancels `workerId`'s in-flight turn (Rust's `agent_cancel`). `turnId`
- * comes from that turn's own `agent_block`/`agent_tool_call` events. A
+ * comes from that turn's own events, first of all its `agent_turn_dispatched`. A
  * stale or already-settled `turnId` is a benign no-op.
  */
 export async function agentCancel(workerId: string, turnId: string): Promise<void> {

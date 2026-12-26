@@ -165,8 +165,9 @@ const DEADLINE_READS = 20;
 
 /**
  * Reads the list again once the server should have denied a question
- * unanswered. The log then holds only the tool's failed result, which does not
- * name the request. The server decides, not this page's clock: its own may be
+ * unanswered. A server that records how a question ended closes the row by
+ * itself; the log of an older one holds only the tool's failed result, which
+ * does not name the request. The server decides, not this page's clock: its own may be
  * behind, and its timer stands still while the machine sleeps. So it is asked
  * again while it still lists the question, over the ten minutes a question
  * has. Ends when `signal` aborts: the row closed.

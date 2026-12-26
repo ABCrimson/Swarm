@@ -14,17 +14,20 @@ in that window was accepted.
 
 ## Decision
 
-- **The session goes before the worker.** `kill_worker` runs, in order: mark the worker closing and
-  wait for attaches in flight; remove and shut down the session (the provider and its process tree are
-  stopped and the provider is reaped; a failed shutdown is logged and never changes the kill's result); wait for any other
-  shutdown of that session still running; `do_kill_worker` (shell, then worktree, unchanged); clear
-  the mark, which travels into the blocking kill task so a cancelled kill cannot clear it early;
-  once the worker is gone, delete its private Codex home (best-effort, a failure is logged).
+- **The session goes before the worker.** `kill_worker` runs, in order: mark the worker closing and wait for
+  attaches and sends in flight; end the worker's messages that wait in the scheduler's queue; remove and shut
+  down the session (the provider and its process tree are stopped and the provider is reaped; a failed
+  shutdown is logged and never changes the kill's result); wait for any other shutdown of that session still
+  running; `do_kill_worker` (shell, then worktree, unchanged); clear the mark, which travels into the blocking
+  kill task so a cancelled kill cannot clear it early; once the worker is gone, delete its private Codex home
+  (best-effort, a failure is logged).
 - **A per-worker fence in `AgentSessionRegistry`.** An attach holds an `AttachPermit`
   (`begin_attach`) from before its handshake until it has registered its session through
   `AttachPermit::insert`, the only registration path. `begin_close` marks the worker closing, then
   waits on a `tokio::sync::watch` count until every permit has dropped, and returns a `ClosingGuard`
-  that clears the mark on drop, also when the kill is cancelled. A closing count, not a flag, lets
+  that clears the mark on drop, also when the kill is cancelled. An `agent_send_turn` holds a `SendPermit`
+  (`begin_send`) from before its message is written down until it is queued, and `begin_close` waits for those
+  the same way, so no message is written down behind the kill's back. A closing count, not a flag, lets
   overlapping kills of one worker each clear only their own mark.
 - **Every session stop is counted.** A session leaves the registry only through `take_session`,
   which removes it and counts a `SessionStop` under the worker's fence, or by being replaced in
@@ -38,8 +41,8 @@ in that window was accepted.
   `agent_send_turn` admission, turn dispatch, `agent_cancel` and `agent_permission_respond` are
   refused. An attach whose registration is refused shuts its own session down while still holding
   its permit, so its `agent_session_exited` precedes `worker_killed`.
-- **`Runtime::shutdown`** stops each worker's session the same way (close, drain, remove, shut down)
-  inside its existing timeout, without killing the worker.
+- **`Runtime::shutdown`** stops each worker's session the same way (close, drain, end what waits, remove, shut
+  down) inside its existing timeout, without killing the worker.
 
 [ADR-0008](0008-worktree-removal-never-forces.md) stays in force: the worktree step is unchanged, and
 stopping the provider first also means no provider process holds the checkout as its cwd during
@@ -62,19 +65,19 @@ Pinned by `test_kill_worker_stops_the_provider_session_before_removing_the_workt
 ## Consequences
 
 - When `kill_worker` returns, no session of the worker is registered, still handshaking or still
-  shutting down.
-- A kill waits for session teardowns and never for a handshake (the amendment of 2026-12-01): a Claude
-  Code session gets a 3 s stdin-EOF grace before its CLI is killed, a Codex session the same 3 s plus its
-  process-tree kill, and a kill of a Codex worker then waits up to 10 s for the worker's home to be
-  released. `swarmd`'s `STOP_WORKERS_TIMEOUT` (40 s) covers that; a daemon stop that outlasts it gives up
-  on the kill and leaves that worker and its worktree unreconciled.
+  shutting down, and no message waits for it.
+- A kill waits for session teardowns and for a message being written down (at most 5 s), and never for a
+  handshake (the amendment of 2026-12-01): a Claude Code session gets a 3 s stdin-EOF grace before its CLI is
+  killed, a Codex session the same 3 s plus its process-tree kill, and a kill of a Codex worker then waits up
+  to 10 s for the worker's home to be released. `swarmd`'s `STOP_WORKERS_TIMEOUT` (40 s) covers that; a daemon
+  stop that outlasts it gives up on the kill and leaves that worker and its worktree unreconciled.
 - A kill dropped mid-shutdown (its future cancelled, as a `swarmd` stop that times out does) releases
   its `SessionStop` at once, while the Claude Code teardown may still be reaping the process, so a
   second kill's `wait_stopped` can return before that process is gone. The amendment of 2026-12-01
   says what stays open.
 - During a kill, cancelling a turn or answering a permission request for that worker fails with
-  `WorkerClosing`; the kill's session shutdown settles any turn in flight. A turn still queued settles
-  as an error receipt when dispatched.
+  `WorkerClosing`; the kill's session shutdown settles any turn in flight. A message still queued is
+  ended by the kill, before the session is stopped, as "The Worker Was Killed Before This Message Was Sent".
 - The fence covers kills that go through `kill_worker`. `do_kill_worker` itself knows nothing of
   sessions, so a future caller of it must close the worker first.
 

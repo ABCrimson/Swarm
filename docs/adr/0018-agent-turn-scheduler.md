@@ -1,7 +1,8 @@
 # ADR-0018: One agent-turn scheduler with per-worker admission
 
 - **Status:** Accepted
-- **Date:** 2026-08-14 (per-worker admission 2026-09-23; running-count cap 2026-12-01)
+- **Date:** 2026-08-14 (per-worker admission 2026-09-23; running-count cap 2026-12-01; record before
+  queue 2026-12-25)
 
 ## Context
 
@@ -25,7 +26,8 @@ Admission rules:
   so they never starve other workers. (The first version let queued follow-ups take global slots.)
 - Among admissible requests the highest `TurnPriority` (`low`, `normal`, `high`, `critical`) wins, then
   the oldest. Priority is decided at dispatch time. There is no preemption.
-- Backpressure counts requests waiting for dispatch: `AppError::QueueFull` at 256.
+- Backpressure counts the places taken in the queue, by a request that waits or by one on its way in
+  (`try_reserve`): `AppError::QueueFull` at 256.
 - The limit defaults to 3 and is clamped to `1..=16`; `set_agent_concurrency` changes it live and the
   value is persisted (`agent_concurrency`) and restored at start.
 - The cap is one `tokio::sync::watch` value. The dispatch loop is the only task that starts or reaps
@@ -38,8 +40,16 @@ Admission rules:
   separate steps, so a decrease racing an increase could run more turns than any cap ever set.
 - A panicking executor still stops counting as running and frees its worker slot.
 
-`agent_send_turn` is fire-and-forget by design: it confirms admission, not completion, and the
-frontend renders from the live `agent_*` stream.
+`agent_send_turn` writes the message to the log (`agent_turn_requested`), then queues it, and resolves to
+`{ requestId, seq }`. It does not wait for the turn, and the frontend renders from the live `agent_*`
+stream. The order is the point: a message that is queued first can run without a trace if the process dies,
+while one that is recorded first is at worst recorded without an ending. The place in the queue is taken before
+the write, so a full queue records nothing.
+
+A message that never starts is ended by one `agent_turn_settled` with its `requestId`. A kill, a stop and a
+close withdraw a worker's waiting messages (`withdraw`) and end each before its place is free, so `wait_idle`
+resolves only once those endings are emitted; the executor ends a message that finds no session or that its
+session refuses.
 
 ## Consequences
 

@@ -17,9 +17,11 @@ use std::sync::{Arc, mpsc as std_mpsc};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::SetOnce;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::MaybeTlsStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -31,13 +33,15 @@ use tokio_util::sync::DropGuard;
 
 use swarm_core::Paths;
 use swarm_core::agent::{
-    AgentSession, AgentSessionSnapshot, BoxFuture, CancelGranularity, Capabilities, ExitSummary,
-    OpenPermission, OpenTurn, PermissionDecision, PermissionId, ProviderId, SessionKey, TrustTier,
-    TurnId, TurnInput,
+    AgentSession, AgentSessionSnapshot, AgentTurnStatus, BoxFuture, CancelGranularity,
+    Capabilities, ExitSummary, OpenPermission, OpenTurn, PermissionDecision, PermissionId,
+    ProviderId, SessionKey, TrustTier, TurnId, TurnInput,
 };
 use swarm_core::error::AppError;
 use swarm_core::events::{
-    AgentPermissionRequestPayload, Provenance, SwarmEvent, SystemLogPayload, WorkerKilledPayload,
+    AgentPermissionRequestPayload, AgentPermissionResolvedPayload, AgentTurnDispatchedPayload,
+    AgentTurnSettledPayload, EventSink, Provenance, ResolvedBy, SwarmEvent, SystemLogPayload,
+    WorkerKilledPayload,
 };
 use swarm_core::lock::LockError;
 use swarm_core::protocol::{ClientFrame, PROTOCOL_VERSION, ServerFrame};
@@ -303,6 +307,17 @@ async fn rpc_reply(ws: &mut WsStream, id: &str) -> (bool, Option<Value>, Option<
             && reply == id
         {
             return (ok, result, error);
+        }
+    }
+}
+
+/// The next event of type `wanted`, skipping every other frame.
+async fn next_event(ws: &mut WsStream, wanted: &str) -> Value {
+    loop {
+        if let Inbound::Event(event) = next_frame(ws).await
+            && event_type(&event) == Some(wanted)
+        {
+            return event;
         }
     }
 }
@@ -1265,6 +1280,206 @@ async fn test_a_client_that_attaches_late_lists_and_answers_an_open_question() {
         list.expect("a result")["sessions"][0]["openPermissions"],
         json!([])
     );
+}
+
+/// A provider session that writes what an adapter writes: it starts a turn
+/// with one question, and the first answer ends the question and the turn.
+struct TalkingSession {
+    worker_id: uuid::Uuid,
+    session_key: SessionKey,
+    sink: EventSink,
+    asked: Mutex<Option<TurnInput>>,
+    answered: AtomicBool,
+    settled: SetOnce<()>,
+}
+
+impl TalkingSession {
+    fn new(worker_id: uuid::Uuid, sink: EventSink) -> Self {
+        Self {
+            worker_id,
+            session_key: "talking".to_owned(),
+            sink,
+            asked: Mutex::new(None),
+            answered: AtomicBool::new(false),
+            settled: SetOnce::new(),
+        }
+    }
+
+    /// The message's id, and the attribution of every event of its turn.
+    fn origin(&self) -> (Option<uuid::Uuid>, Provenance) {
+        let asked = self.asked.lock();
+        let turn = asked.as_ref().expect("a turn was sent");
+        let provenance = Provenance {
+            origin_worker: None,
+            cause_seq: turn.cause_seq,
+        };
+        (turn.request_id, provenance)
+    }
+}
+
+impl AgentSession for TalkingSession {
+    fn session_key(&self) -> &SessionKey {
+        &self.session_key
+    }
+    fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+        None
+    }
+    fn send_turn(&self, turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
+        *self.asked.lock() = Some(turn);
+        let (request_id, provenance) = self.origin();
+        let turn_id = "t".to_owned();
+        self.sink.emit_with(
+            SwarmEvent::AgentTurnDispatched(AgentTurnDispatchedPayload {
+                worker_id: self.worker_id,
+                turn_id: turn_id.clone(),
+                request_id,
+            }),
+            provenance.clone(),
+        );
+        self.sink.emit_with(
+            SwarmEvent::AgentPermissionRequest(AgentPermissionRequestPayload {
+                worker_id: self.worker_id,
+                turn_id: turn_id.clone(),
+                request_id: "q".to_owned(),
+                tool: "Bash".to_owned(),
+                input: json!({ "command": "git push" }),
+                suggested_decision: None,
+                denial_subclass: None,
+                message: None,
+                expires_at_ms: None,
+            }),
+            provenance,
+        );
+        Box::pin(async { Ok(turn_id) })
+    }
+    fn await_turn_completion(&self, _turn: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
+        Box::pin(async {
+            self.settled.wait().await;
+            Ok(())
+        })
+    }
+    fn cancel(&self, _turn: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn respond_permission(
+        &self,
+        request: PermissionId,
+        decision: PermissionDecision,
+        note: Option<String>,
+    ) -> BoxFuture<'_, Result<bool, AppError>> {
+        if self.answered.swap(true, Ordering::SeqCst) {
+            return Box::pin(async { Ok(false) });
+        }
+        let (request_id, provenance) = self.origin();
+        self.sink.emit_with(
+            SwarmEvent::AgentPermissionResolved(AgentPermissionResolvedPayload {
+                worker_id: self.worker_id,
+                turn_id: "t".to_owned(),
+                request_id: request,
+                decision: Some(decision),
+                by: ResolvedBy::User,
+                note,
+            }),
+            provenance.clone(),
+        );
+        self.sink.emit_with(
+            SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
+                worker_id: self.worker_id,
+                turn_id: "t".to_owned(),
+                status: AgentTurnStatus::Ok,
+                error: None,
+                cost_usd: None,
+                usage: None,
+                duration_ms: 1,
+                num_turns: None,
+                cancelled: None,
+                request_id,
+            }),
+            provenance,
+        );
+        let _ = self.settled.set(());
+        Box::pin(async { Ok(true) })
+    }
+    fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+        Box::pin(async {
+            Ok(ExitSummary {
+                exit_code: Some(0),
+                signal: None,
+            })
+        })
+    }
+}
+
+/// What a client that was never there reads afterwards is the whole of it, in
+/// order, each row naming the message it came from.
+#[tokio::test]
+async fn test_a_late_client_replays_a_turn_from_its_message_to_its_ending() {
+    let server = TestServer::start().await;
+    // `rpc` skips the events that come before its reply, so one client asks
+    // and one listens.
+    let (mut first, mut listening) = (attach(&server).await, attach(&server).await);
+    let worker_id = uuid::Uuid::new_v4();
+    let session = TalkingSession::new(worker_id, server.runtime.sink.clone());
+    server
+        .runtime
+        .agent_session_registry
+        .begin_attach(worker_id)
+        .expect("attachable")
+        .insert(Arc::new(session))
+        .expect("registered");
+
+    let send = json!({ "workerId": worker_id, "prompt": "Go", "clientRequestId": "mine" });
+    let (ok, sent, error) = rpc(&mut first, "s", "agent_send_turn", send).await;
+    assert!(ok, "{error:?}");
+    let sent = sent.expect("a reply");
+    let asked = next_event(&mut listening, "agent_permission_request").await;
+    let answer = json!({
+        "workerId": worker_id, "requestId": "q", "decision": "deny", "note": "Not Now",
+    });
+    let respond = "agent_permission_respond";
+    let (_, reply, _) = rpc(&mut first, "a", respond, answer.clone()).await;
+    assert_eq!(reply, Some(json!({ "applied": true })));
+    let (_, again, _) = rpc(&mut first, "b", respond, answer).await;
+    assert_eq!(again, Some(json!({ "applied": false })));
+    next_event(&mut listening, "agent_turn_settled").await;
+
+    let from = sent["seq"].as_u64().expect("a seq");
+    let since = json!({ "afterSeq": from - 1, "limit": 10 });
+    let (_, page, _) = rpc(&mut first, "e", "events_since", since).await;
+    let page = page.expect("a page");
+    let rows = page.as_array().expect("rows");
+    let types: Vec<_> = rows.iter().filter_map(event_type).collect();
+    assert_eq!(
+        types,
+        [
+            "agent_turn_requested",
+            "agent_turn_dispatched",
+            "agent_permission_request",
+            "agent_permission_resolved",
+            "agent_turn_settled",
+        ]
+    );
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["causeSeq"].as_u64(), (i > 0).then_some(from), "{row}");
+    }
+    assert!(rows.is_sorted_by_key(|row| row["seq"].as_u64()));
+    assert_eq!(rows[0]["payload"]["clientRequestId"], "mine");
+    assert_eq!(
+        rows[0]["payload"].get("prompt"),
+        None,
+        "the message's text is not kept"
+    );
+    assert_eq!(rows[1]["payload"]["requestId"], sent["requestId"]);
+    assert_eq!(rows[3]["payload"]["note"], "Not Now");
+    assert_eq!(rows[4]["payload"]["requestId"], sent["requestId"]);
+    assert_eq!(asked["seq"], rows[2]["seq"]);
+
+    let mut late = connect(&server).await;
+    hello(&mut late, Some(from - 1), Some(&server.token)).await;
+    for row in rows {
+        let wanted = event_type(row).expect("a type");
+        assert_eq!(&next_event(&mut late, wanted).await, row);
+    }
 }
 
 /// The remote policy is enforced at the network boundary: secret config

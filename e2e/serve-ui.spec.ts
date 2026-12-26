@@ -1,7 +1,13 @@
 import { expect, SwarmApp, test } from "./fixtures.ts";
 import { agentSessions, type FakeSwarmd, installSwarmd } from "./swarmd-ws.ts";
 import type { DomainEventFrame } from "./tauri-ipc.ts";
-import { AGENT_WORKER, AGENT_WORKER_NAME, EventLog, openWorkerChat } from "./transcript.ts";
+import {
+  AGENT_WORKER,
+  AGENT_WORKER_NAME,
+  EventLog,
+  openWorkerChat,
+  sendChatMessage,
+} from "./transcript.ts";
 
 // The `pnpm build:web` bundle that `swarmd --serve-ui` serves: `wsTransport`
 // talks to a frame-level stand-in for the daemon's `/ws` (`swarmd-ws.ts`)
@@ -272,6 +278,17 @@ function listedQuestion(event: DomainEventFrame, cut?: unknown) {
   };
 }
 
+/** The log's row for a question of turn `t1` that a person allowed. */
+function allowed(events: EventLog, requestId: string): DomainEventFrame {
+  return events.event("agent_permission_resolved", {
+    workerId: AGENT_WORKER,
+    turnId: "t1",
+    requestId,
+    decision: "allow",
+    by: "user",
+  });
+}
+
 test.describe("swarmd --serve-ui: an agent that is asking when the page loads", () => {
   test("the question is back after a reload, and Allow sends one answer", async ({ page }) => {
     const events = new EventLog();
@@ -289,7 +306,8 @@ test.describe("swarmd --serve-ui: an agent that is asking when the page loads", 
           ]),
         agent_permission_respond: () => {
           open = false;
-          return null;
+          daemon.publish([allowed(events, "req_t1")]);
+          return { applied: true };
         },
       },
     });
@@ -419,5 +437,148 @@ test.describe("swarmd --serve-ui: an agent that is asking when the page loads", 
     await expect(request).toContainText("Denied");
     // The refusal is an answer: a list that failed to be read would have been asked for again by now.
     expect(daemon.commands.filter((cmd) => cmd === "list_agent_sessions")).toHaveLength(1);
+  });
+});
+
+test.describe("swarmd --serve-ui: a turn from its message to its ending", () => {
+  test("closes a question that another window answered, and says how it went", async ({
+    page,
+    pageErrors,
+  }) => {
+    const events = new EventLog();
+    const daemon = await installSwarmd(page, {
+      token: TOKEN,
+      replies: { list_workers: [LISTED_AGENT] },
+    });
+    const app = new SwarmApp(page);
+    await page.goto(`/#t=${TOKEN}`);
+    await app.waitUntilReady();
+
+    // A second window on the same daemon. The first one stays open to the end:
+    // its `close` stops the daemon's heartbeat.
+    const second = await page.context().newPage();
+    second.on("pageerror", (error) => pageErrors.push(error));
+    await second.routeWebSocket(/\/ws$/, (route) => daemon.accept(route));
+    const other = new SwarmApp(second);
+    await second.goto(`/#t=${TOKEN}`);
+    await other.waitUntilReady();
+    await expect
+      .poll(() => daemon.commands.filter((cmd) => cmd === "list_agent_sessions"))
+      .toHaveLength(2);
+
+    daemon.publish(events.agentWorker());
+    const chat = await openWorkerChat(app, AGENT_WORKER_NAME);
+    const otherChat = await openWorkerChat(other, AGENT_WORKER_NAME);
+
+    await page.bringToFront();
+    await sendChatMessage(app, "Push The Branch");
+    const recorded = (): DomainEventFrame | undefined =>
+      daemon.accepted[0]?.sent
+        .filter((frame) => "type" in frame)
+        .find((frame) => frame.type === "agent_turn_requested");
+    await expect.poll(recorded).toBeDefined();
+    const { requestId, clientRequestId } = recorded()?.payload ?? {};
+    expect(clientRequestId).toEqual(expect.any(String));
+    daemon.publish([
+      events.event("agent_turn_dispatched", { workerId: AGENT_WORKER, turnId: "t1", requestId }),
+      events.pendingApproval(AGENT_WORKER, "t1"),
+    ]);
+
+    const name = "Permission Request: Bash";
+    const request = chat.getByRole("group", { name });
+    const otherRequest = otherChat.getByRole("group", { name });
+    await expect(otherRequest.getByRole("button", { name: "Allow" })).toBeVisible();
+    await request.getByRole("button", { name: "Allow" }).click();
+    await expect(request).toContainText("Allowed");
+    // Nothing told the other window yet.
+    await expect(otherRequest).toContainText("Permission Requested");
+
+    daemon.publish([allowed(events, "req_t1")]);
+    await expect(otherRequest).toContainText("Allowed");
+    await expect(otherRequest.getByRole("button")).toHaveCount(0);
+
+    daemon.publish([
+      events.event("agent_turn_settled", {
+        workerId: AGENT_WORKER,
+        turnId: "t1",
+        requestId,
+        status: "ok",
+        durationMs: 1200,
+      }),
+    ]);
+    await expect(chat.getByText("Turn Complete")).toBeVisible();
+    await expect(otherChat.getByText("Turn Complete")).toBeVisible();
+    await expect(chat.getByText("Working…")).toHaveCount(0);
+    await expect(otherRequest).toContainText("Allowed");
+
+    // One message and one answer reached the daemon, both from the first window.
+    expect(daemon.rpcs.filter((rpc) => rpc.cmd.startsWith("agent_"))).toEqual([
+      {
+        cmd: "agent_send_turn",
+        args: {
+          workerId: AGENT_WORKER,
+          prompt: "Push The Branch",
+          clientRequestId,
+        },
+      },
+      {
+        cmd: "agent_permission_respond",
+        args: { workerId: AGENT_WORKER, requestId: "req_t1", decision: "allow" },
+      },
+    ]);
+  });
+
+  // A daemon of 0.14.1: both commands answer `null`, and no event says that a
+  // message was recorded, that its turn began or how a question ended.
+  test("still sends, answers and finishes with a daemon that says nothing more", async ({
+    page,
+  }) => {
+    const events = new EventLog();
+    const daemon = await installSwarmd(page, {
+      token: TOKEN,
+      replies: {
+        list_workers: [LISTED_AGENT],
+        agent_send_turn: null,
+        agent_permission_respond: null,
+      },
+    });
+    const app = new SwarmApp(page);
+    await page.goto(`/#t=${TOKEN}`);
+    await app.waitUntilReady();
+    await expect.poll(() => daemon.commands).toContain("list_agent_sessions");
+
+    daemon.publish(events.agentWorker());
+    const chat = await openWorkerChat(app, AGENT_WORKER_NAME);
+    await sendChatMessage(app, "Push The Branch");
+    await expect(chat.getByText("Push The Branch")).toBeVisible();
+    await expect.poll(() => daemon.commands).toContain("agent_send_turn");
+
+    daemon.publish([
+      events.text(AGENT_WORKER, "t1", 0, "Pushing It Now."),
+      events.pendingApproval(AGENT_WORKER, "t1"),
+    ]);
+    const request = chat.getByRole("group", { name: "Permission Request: Bash" });
+    await request.getByRole("button", { name: "Allow" }).click();
+    await expect(request).toContainText("Allowed");
+    await expect(request.getByRole("button")).toHaveCount(0);
+
+    daemon.publish([
+      events.event("agent_turn_settled", {
+        workerId: AGENT_WORKER,
+        turnId: "t1",
+        status: "ok",
+        error: null,
+        costUsd: null,
+        usage: null,
+        durationMs: 1200,
+        numTurns: null,
+      }),
+    ]);
+    await expect(chat.getByText("Turn Complete")).toBeVisible();
+    await expect(chat.getByText("Pushing It Now.")).toBeVisible();
+    await expect(request).toContainText("Allowed");
+    await expect(chat.getByText(/Not Sent|Turn Failed|Working…/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Cancel Turn" })).toHaveCount(0);
   });
 });
