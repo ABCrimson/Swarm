@@ -8,6 +8,7 @@ import {
   CHAT_WORKER_NAME,
   EventLog,
   openWorkerChat,
+  readRequest,
   sendChatMessages,
 } from "./transcript.ts";
 
@@ -167,13 +168,23 @@ test.describe("Long transcripts", () => {
     const allow = approval.getByRole("button", { name: "Allow" });
     await expect.poll(() => isRendered(allow)).toBe(false);
     // Tab from the transcript reaches the oldest row's first control, and
-    // focusing it renders the skipped row and scrolls it into view. A request
-    // arms 500 ms after it appears, and Tab skips a disabled button.
-    await expect(allow).toBeEnabled();
+    // focusing it renders the skipped row and scrolls it into view. Allow is
+    // off until the request was on screen, Deny for 500 ms after the rows moved
+    // it, and Tab skips a disabled button.
+    const deny = approval.getByRole("button", { name: "Deny" });
+    await expect(deny).toBeEnabled();
     await log.focus();
     await page.keyboard.press("Tab");
+    await expect(deny).toBeFocused();
+    await expect.poll(() => isRendered(deny)).toBe(true);
+    await expect(allow).toBeDisabled();
+    await readRequest(approval);
+    // It keeps the focus while the row moves under it.
+    await expect(deny).toBeFocused();
+    await expect(allow).toBeEnabled();
+    await page.keyboard.press("Shift+Tab");
     await expect(allow).toBeFocused();
-    await expect.poll(() => isRendered(allow)).toBe(true);
+    await expect(allow).toBeEnabled();
     await expect(approval).toBeInViewport();
     await expect(approval).toBeVisible();
     await page.keyboard.press("Enter");

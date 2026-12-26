@@ -4,9 +4,11 @@ import { emitEvents, installTauriIpc, ipcCalls } from "./tauri-ipc.ts";
 import {
   AGENT_WORKER,
   AGENT_WORKER_NAME,
+  answerRequest,
   CHAT_WORKER_NAME,
   EventLog,
   openWorkerChat,
+  readRequest,
   sendChatMessage,
   sendChatMessages,
 } from "./transcript.ts";
@@ -39,6 +41,7 @@ test.describe("Transcript fixture", () => {
     await expect(log.getByText("Turn Complete, 8.4s, 3 Turns, $0.0123")).toBeAttached();
     const approval = log.getByRole("group", { name: "Permission Request: Bash" });
     await expect(approval).toBeVisible();
+    await readRequest(approval);
     await expect(approval.getByRole("button", { name: "Allow" })).toBeEnabled();
   });
 
@@ -56,7 +59,7 @@ test.describe("Transcript fixture", () => {
     await emitEvents(page, [request]);
 
     const approval = log.getByRole("group", { name: "Permission Request: Bash" });
-    await approval.getByRole("button", { name: "Deny" }).click();
+    await answerRequest(approval, "Deny");
 
     await expect(approval.getByText("Denied", { exact: true })).toBeVisible();
     await expect(approval.getByText("Allowed", { exact: true })).toHaveCount(0);

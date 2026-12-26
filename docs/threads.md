@@ -65,8 +65,9 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **The classic chat has a gate of its own, weaker than this one.** Its Allow and Deny start their 500 ms again when
   their row moves (`useArmed` with the row), because a question that comes pushes another's Allow under the pointer. Its
   Allow also waits until the row's head and the end of its arguments have each been on screen for 500 ms once
-  (`useShownToEnd` in `AgentChat.tsx`), and says which of the two it waits for.
-- **A held button is `aria-disabled`, never `disabled`.** A disabled button loses the focus and hears no press, and
+  (`useShownToEnd` in `AgentChat.tsx`), and says which of the two it waits for. A button that has the focus stays
+  focusable while its half second runs again: Tab scrolls it into view, and that moves its row.
+- **A held button of the card is `aria-disabled`, never `disabled`.** A disabled button loses the focus and hears no press, and
   a press on a held Allow has work to do.
 - **An answer belongs to the `seq` of the question's event.** The provider's request id does not name a question:
   Codex counts its ids from 0 again in every process. An answer sent for a request that is over would reach the

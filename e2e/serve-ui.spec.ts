@@ -4,8 +4,10 @@ import type { DomainEventFrame } from "./tauri-ipc.ts";
 import {
   AGENT_WORKER,
   AGENT_WORKER_NAME,
+  answerRequest,
   EventLog,
   openWorkerChat,
+  readRequest,
   sendChatMessage,
 } from "./transcript.ts";
 
@@ -321,7 +323,7 @@ test.describe("swarmd --serve-ui: an agent that is asking when the page loads", 
     const chat = await openWorkerChat(app, AGENT_WORKER_NAME);
     const request = chat.getByRole("group", { name: "Permission Request: Bash" });
     await expect(request).toContainText("git push origin swarm/lint-fixer");
-    await request.getByRole("button", { name: "Allow" }).click();
+    await answerRequest(request, "Allow");
 
     await expect(request).toContainText("Allowed");
     expect(daemon.rpcs.filter((rpc) => rpc.cmd === "agent_permission_respond")).toEqual([
@@ -369,7 +371,7 @@ test.describe("swarmd --serve-ui: an agent that is asking when the page loads", 
     const chat = await openWorkerChat(app, AGENT_WORKER_NAME);
     const request = chat.getByRole("group", { name: "Permission Request: fileChange" });
     await expect(request).toContainText("/work/repo/src/lib/format.ts");
-    await request.getByRole("button", { name: "Allow" }).click();
+    await answerRequest(request, "Allow");
 
     await expect(request).toContainText("Allowed");
     const cmds = daemon.commands;
@@ -413,6 +415,7 @@ test.describe("swarmd --serve-ui: an agent that is asking when the page loads", 
 
     await request.getByRole("button", { name: "Show All" }).click();
     await expect(request).toContainText("THE END");
+    await readRequest(request);
     await expect(allow).toBeEnabled();
   });
 
@@ -434,7 +437,7 @@ test.describe("swarmd --serve-ui: an agent that is asking when the page loads", 
 
     const chat = await openWorkerChat(app, AGENT_WORKER_NAME);
     const request = chat.getByRole("group", { name: "Permission Request: Bash" });
-    await request.getByRole("button", { name: "Deny" }).click();
+    await answerRequest(request, "Deny");
     await expect(request).toContainText("Denied");
     // The refusal is an answer: a list that failed to be read would have been asked for again by now.
     expect(daemon.commands.filter((cmd) => cmd === "list_agent_sessions")).toHaveLength(1);
@@ -489,7 +492,7 @@ test.describe("swarmd --serve-ui: a turn from its message to its ending", () => 
     const request = chat.getByRole("group", { name });
     const otherRequest = otherChat.getByRole("group", { name });
     await expect(otherRequest.getByRole("button", { name: "Allow" })).toBeVisible();
-    await request.getByRole("button", { name: "Allow" }).click();
+    await answerRequest(request, "Allow");
     await expect(request).toContainText("Allowed");
     // Nothing told the other window yet.
     await expect(otherRequest).toContainText("Permission Requested");
@@ -559,7 +562,7 @@ test.describe("swarmd --serve-ui: a turn from its message to its ending", () => 
       events.pendingApproval(AGENT_WORKER, "t1"),
     ]);
     const request = chat.getByRole("group", { name: "Permission Request: Bash" });
-    await request.getByRole("button", { name: "Allow" }).click();
+    await answerRequest(request, "Allow");
     await expect(request).toContainText("Allowed");
     await expect(request.getByRole("button")).toHaveCount(0);
 

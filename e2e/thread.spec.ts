@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures.ts";
 import { ASKING, allow, command, glass, openShell, showEnd } from "./shell.ts";
 import { type DomainEventFrame, emitEvents, ipcCalls } from "./tauri-ipc.ts";
-import { openWorkerChat } from "./transcript.ts";
+import { answerRequest, openWorkerChat } from "./transcript.ts";
 
 // The thread shell in the built desktop app, over the IPC stand-in with the
 // design's log: what only the whole app can show. The card's own rules are in
@@ -111,7 +111,7 @@ test.describe("A question in Threads", () => {
     await open(ASKING);
     await leave();
     const chat = await openWorkerChat(app, ASKING);
-    await chat.getByRole("button", { name: "Deny" }).click();
+    await answerRequest(chat.getByRole("group", { name: /^Permission Request/ }), "Deny");
     await expect(chat.getByText("Denied", { exact: true })).toBeVisible();
     await enter();
     await expect(tile.getByRole("heading", { level: 1, name: ASKING })).toBeVisible();

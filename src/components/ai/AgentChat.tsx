@@ -279,6 +279,8 @@ function AnswerButton({
 }): React.ReactElement {
   const button = useFocusHandoff(inputRef);
   const { armed, armedNow, round } = useArmed(rowRef);
+  // Reached with Tab it scrolls into view, so its row moves: `disabled` would drop the focus that brought it there.
+  const [focused, setFocused] = useState(false);
   // How the button was armed when the press under way began. The click goes to
   // the button as it is when the press ends, so a slow press aimed at what was
   // there before the button was armed, or before it was armed again, would
@@ -304,7 +306,10 @@ function AnswerButton({
         size="sm"
         variant={variant}
         loading={answering}
-        disabled={!armed || held}
+        disabled={held || (!armed && !focused)}
+        aria-disabled={answering || !armed || undefined}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         aria-describedby={describedBy}
         onClick={() => {
           const press = began.current;

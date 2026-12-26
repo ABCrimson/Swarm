@@ -3,7 +3,13 @@ import { recordedNight } from "#test/recorded-night";
 import { routeAnthropic } from "./anthropic-stream.ts";
 import { expect, SwarmApp, test } from "./fixtures.ts";
 import { type DomainEventFrame, emitEvents, installTauriIpc } from "./tauri-ipc.ts";
-import { CHAT_WORKER_NAME, EventLog, openWorkerChat, sendChatMessage } from "./transcript.ts";
+import {
+  answerRequest,
+  CHAT_WORKER_NAME,
+  EventLog,
+  openWorkerChat,
+  sendChatMessage,
+} from "./transcript.ts";
 
 // The Recorder in the desktop bundle, over the IPC fixture with a log behind
 // `events_since`: what the page does with the app around it (the store's
@@ -149,7 +155,7 @@ test.describe("Recorder", () => {
     await brief.getByRole("button", { name: "Open Search Index" }).click();
     const panel = page.getByRole("complementary", { name: "Worker Details" });
     const request = panel.getByRole("group", { name: /^Permission Request/ }).last();
-    await request.getByRole("button", { name: "Allow" }).click();
+    await answerRequest(request, "Allow");
     await expect(request.getByText("Allowed", { exact: true })).toBeVisible();
 
     await new SwarmApp(page).goTo("Recorder");

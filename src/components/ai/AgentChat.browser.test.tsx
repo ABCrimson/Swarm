@@ -226,6 +226,30 @@ describe("an answer", () => {
     await expect.poll(() => allowOf(0).disabled).toBe(false);
   });
 
+  it("keeps the focus of a button that came into view with it, and answers its key half a second later", async () => {
+    const lines = Array.from({ length: 40 }, (_, line) => `echo step ${line}`);
+    draw(390, 420, lines.join("\n"));
+    await read();
+    // From its end to its head: all of it was read.
+    await expect
+      .poll(() => {
+        log().scrollTop = -log().scrollHeight;
+        return log().scrollTop;
+      })
+      .toBeLessThan(-100);
+    // The row moved: its half second runs again.
+    await read();
+    log().focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.poll(() => log().scrollTop).toBeGreaterThan(-100);
+    await userEvent.keyboard("{Enter}");
+    expect(answers()).toEqual([]);
+    await read();
+    expect(document.activeElement).toBe(allowOf(0));
+    await userEvent.keyboard("{Enter}");
+    expect(answers()).toEqual([["q1", "allow"]]);
+  });
+
   it("is free after half a second for a command that is all on screen", async () => {
     draw(390, 420, "make one");
     await expect.poll(() => allowOf(0).disabled).toBe(false);

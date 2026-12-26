@@ -34,6 +34,36 @@ export async function openWorkerChat(app: SwarmApp, workerName: string): Promise
   return log;
 }
 
+/** Longer than a request takes to count as read, and its buttons to arm (`ARMING_DELAY_MS`, 500 ms). */
+const READ_MS = 700;
+
+/**
+ * Answers a permission request of the agent chat as a person does: the pane is
+ * low, so what the request would run is scrolled into view first, from its head
+ * to the end of its arguments, and then the button.
+ */
+export async function answerRequest(request: Locator, answer: "Allow" | "Deny"): Promise<void> {
+  const page = request.page();
+  const button = request.getByRole("button", { name: answer });
+  if (answer === "Allow") {
+    await readRequest(request);
+  }
+  await button.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(READ_MS);
+  await button.click();
+}
+
+/** Scrolls the head of `request`, and then the end of its arguments, into view, and stays at each. */
+export async function readRequest(request: Locator): Promise<void> {
+  for (const [part, block] of [
+    [request, "start"],
+    [request.getByRole("definition").last(), "end"],
+  ] as const) {
+    await part.evaluate((element, to) => element.scrollIntoView({ block: to }), block);
+    await request.page().waitForTimeout(READ_MS);
+  }
+}
+
 /**
  * Sends each message through the webview chat's composer and waits for its
  * turn to commit (its user bubble is in the log and the composer offers
