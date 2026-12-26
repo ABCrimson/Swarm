@@ -373,6 +373,26 @@ describe("Allow beside a listed question", () => {
     }
   });
 
+  it.each([
+    ["finds no call", () => Promise.resolve([])],
+    ["fails", () => Promise.reject(new Error("Offline"))],
+  ])(
+    "never takes the changes of a call that began after the question where the log read %s",
+    async (_, read) => {
+      vi.mocked(invoke).mockImplementation(read);
+      hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
+      render(<AgentChat workerId={W} />);
+      act(() => useAgentSessionStore.getState().applyEvent(patchEvent(6001, W, "/repo/later.ts")));
+      await settle();
+      arm();
+      const row = screen.getByRole("group", { name: /fileChange/ });
+      expect(row).toHaveTextContent("(Not Received Yet)");
+      expect(row).not.toHaveTextContent("/repo/later.ts");
+      expect(allow()).toBeDisabled();
+      expect(deny()).toBeEnabled();
+    },
+  );
+
   it("does not say the log has no patch when nobody could read the log", async () => {
     vi.mocked(invoke).mockRejectedValue(new Error("closed"));
     hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));

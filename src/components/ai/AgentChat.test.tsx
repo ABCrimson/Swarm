@@ -519,6 +519,8 @@ describe("AgentChat", () => {
   it("holds Allow on a Codex fileChange request until its tool call, with the paths, has arrived", () => {
     render(<Harness />);
     startSession("codex", { interactivePermissions: true });
+    // Codex says what it will change before it asks, and the page hears of it late.
+    const began = ++seq;
     fire("agent_permission_request", {
       turnId: "t1",
       requestId: "req-patch",
@@ -531,12 +533,14 @@ describe("AgentChat", () => {
     arm();
     expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
 
-    fire("agent_tool_call", {
+    const payload = {
+      workerId: WORKER_ID,
       turnId: "t1",
       toolUseId: "patch-1",
       name: "fileChange",
       input: { changes: [{ path: "/work/.git/hooks/pre-commit", kind: "add" }] },
-    });
+    };
+    act(() => registered.get("agent_tool_call")?.({ seq: began, payload }));
 
     expect(request).toHaveTextContent("/work/.git/hooks/pre-commit");
     expect(request).not.toHaveTextContent("(Not Received Yet)");

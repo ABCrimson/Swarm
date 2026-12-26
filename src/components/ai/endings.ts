@@ -37,8 +37,8 @@ function itemIdOf({ payload: { input } }: PermissionItem): unknown {
 
 /**
  * The call that a Codex question names. A model service can give one id to
- * several calls: it is the newest of the question's turn when it was asked, or,
- * where that is not here, the first that came after.
+ * several calls: it is the newest of the question's turn when it was asked. One
+ * that began later is not it, and what it would do is not what Allow allows.
  */
 export function namedCall(
   items: readonly AgentTranscriptItem[],
@@ -52,7 +52,7 @@ export function namedCall(
       item.payload.toolUseId === itemId &&
       item.payload.turnId === ask.payload.turnId,
   );
-  return calls.findLast(({ id }) => Number(id) < asked) ?? calls[0];
+  return calls.findLast(({ id }) => Number(id) < asked);
 }
 
 /** Whether a Claude Code question is about `call`: it has the same tool and input. */
