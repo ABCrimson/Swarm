@@ -395,6 +395,9 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
         return;
     }
     heard_item(shared, &mut inner, &turn_id, &item);
+    if let Some(id) = notification.item.get("id").and_then(Value::as_str) {
+        inner.blocks.start(id);
+    }
     let Some((tool_use_id, name, input)) = call else {
         return;
     };
@@ -414,7 +417,8 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
 /// `item/completed`: text items become `agent_block` (closing their delta
 /// stream), tool-like items `agent_tool_result`, other kinds a verbatim
 /// `agent_block` named after the item type. The user's own message echo
-/// is dropped, and so is an item that has completed before, which is in the log
+/// is dropped, and so is an item that completes again without a new start
+/// ([`BlockIndex::start`](super::state::BlockIndex::start)), which is in the log
 /// once, and one of a turn that is over ([`is_over`]): what it had streamed by
 /// then is in the log. The end of a call that is in the log is
 /// written all the same: a turn can leave a command running, and what became of

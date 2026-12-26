@@ -57,8 +57,9 @@ pub(super) struct BlockIndex {
     assigned: HashMap<(String, BlockStream), u32>,
     /// Streams that have emitted at least one delta.
     pub(super) streamed: HashSet<(String, BlockStream)>,
-    /// The items Codex completed. A block is written once, so what still streams
-    /// for one of them is dropped, and so is a second completion.
+    /// The items Codex completed and has not started again. A block is written
+    /// once, so what still streams for one of them is dropped, and so is a second
+    /// completion.
     pub(super) completed: HashSet<String>,
     /// Last reasoning part index seen per stream (parts are joined with a
     /// blank line, as the completed item's parts are).
@@ -76,6 +77,16 @@ impl BlockIndex {
 
     pub(super) fn was_streamed(&self, item_id: &str, stream: BlockStream) -> bool {
         self.streamed.contains(&(item_id.to_string(), stream))
+    }
+
+    /// Codex starts `item_id`. The ids are the model service's, which can give one
+    /// to two items of a turn: the start of the second is how it is told from the
+    /// first one completing again. It streams as if nothing had come before it.
+    pub(super) fn start(&mut self, item_id: &str) {
+        if self.completed.remove(item_id) {
+            self.streamed.retain(|(id, _)| id != item_id);
+            self.part.retain(|(id, _), _| id != item_id);
+        }
     }
 }
 

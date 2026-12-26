@@ -4343,17 +4343,20 @@ async fn a_message_on_its_way() -> (
 
 /// Codex refuses a message, and a person stops the session: before that, or
 /// before the sender's task has seen the refusal. Only a stop that came first is
-/// why the message was not taken.
+/// why the message was not taken, and a session that closes because it failed was
+/// stopped by nobody.
 #[tokio::test(start_paused = true)]
 async fn a_message_codex_refused_before_the_stop_was_not_stopped() {
-    for stopped_first in [false, true] {
+    for closed_by in [None, Some("its own failure"), Some("a person")] {
         let (session, sent, message) = a_message_on_its_way().await;
         let done = message.done.expect("somebody waits for the write");
         done.send(Ok(())).expect("written");
         tokio::task::yield_now().await;
         let stop = || session.shared.state.lock().close_for_a_person();
-        if stopped_first {
-            stop();
+        match closed_by {
+            None => {}
+            Some("a person") => stop(),
+            Some(_) => session.shared.state.lock().closing = true,
         }
         let error = json!({ "code": -1, "message": "no such model" });
         line(&session.shared, json!({ "id": 1, "error": error }));
@@ -4361,7 +4364,7 @@ async fn a_message_codex_refused_before_the_stop_was_not_stopped() {
         let refused = sent.await.expect("join").expect_err("refused");
         assert!(refused.to_string().contains("no such model"), "{refused}");
         let stopped = matches!(refused, AppError::AgentSessionStopped(_));
-        assert_eq!(stopped, stopped_first, "{refused:?}");
+        assert_eq!(stopped, closed_by == Some("a person"), "{refused:?}");
     }
 }
 
@@ -4793,6 +4796,72 @@ fn a_turn_that_ends_leaves_the_words_of_the_one_that_runs() {
             json!(["settled", "t"]),
             json!(["g", 1, "text", { "text": "Another answer." }, null]),
             json!(["settled", "g"]),
+        ]
+    );
+}
+
+/// Codex passes on the ids of the model service, which can name two items of a
+/// turn alike. Both ran, so both are in the log, whole or as far as they got.
+#[test]
+fn two_items_of_a_turn_that_share_an_id_are_both_in_the_log() {
+    let start = |shared: &Shared, item: Value| {
+        let params = json!({ "threadId": THREAD, "turnId": "t", "item": item });
+        line(
+            shared,
+            json!({ "method": "item/started", "params": params }),
+        );
+    };
+    let (shared, rows) = waiting_session();
+    for text in ["First.", "Second.", "Cut"] {
+        start(
+            &shared,
+            json!({ "type": "agentMessage", "id": "m", "text": "" }),
+        );
+        stream(&shared, ANSWER, "t", "m", text);
+        if text != "Cut" {
+            complete(&shared, "t", "m", text);
+        }
+    }
+    tell(&shared, "turn/completed", "t");
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "t"]),
+            json!(["t", 0, "text", { "text": "First." }, null]),
+            json!(["t", 0, "text", { "text": "Second." }, null]),
+            json!(["t", 0, "text", { "text": "Cut" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+
+    let (shared, rows) = waiting_session();
+    for output in ["one", "two"] {
+        let item = json!({
+            "type": "commandExecution", "id": "c", "command": "ls", "cwd": "/w",
+            "status": "completed", "aggregatedOutput": output,
+        });
+        start(&shared, item.clone());
+        let params = json!({ "threadId": THREAD, "turnId": "t", "item": item });
+        line(
+            &shared,
+            json!({ "method": "item/completed", "params": params }),
+        );
+    }
+    let told: Vec<_> = wire_rows(&rows)
+        .iter()
+        .map(|row| {
+            let output = &row["payload"]["content"]["aggregatedOutput"];
+            json!([row["type"], output])
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            json!(["agent_turn_dispatched", null]),
+            json!(["agent_tool_call", null]),
+            json!(["agent_tool_result", "one"]),
+            json!(["agent_tool_call", null]),
+            json!(["agent_tool_result", "two"]),
         ]
     );
 }
