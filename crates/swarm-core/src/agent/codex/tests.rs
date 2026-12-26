@@ -1707,9 +1707,7 @@ async fn a_reroute_on_the_own_thread_reports_the_turns_model() {
     let h = Harness::new("model_rerouted.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "hello".to_string(),
-        })
+        .send_turn(TurnInput::from("hello"))
         .await
         .expect("turn/start acknowledged");
     let events = h
@@ -1745,9 +1743,7 @@ async fn a_turn_streams_deltas_emits_blocks_and_settles_ok_with_usage() {
     let h = Harness::new("happy_turn.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "hello".to_string(),
-        })
+        .send_turn(TurnInput::from("hello"))
         .await
         .expect("turn/start acknowledged");
     assert_eq!(turn, "019a7c00-0000-7000-8000-0000000000a1");
@@ -1832,9 +1828,7 @@ async fn tool_items_become_tool_calls_and_results_with_honest_error_flags() {
     let h = Harness::new("tool_turn.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "work".to_string(),
-        })
+        .send_turn(TurnInput::from("work"))
         .await
         .expect("turn");
     session.await_turn_completion(turn).await.expect("await");
@@ -1930,9 +1924,7 @@ async fn failed_turns_settle_error_with_the_server_message() {
     let session = h.spawn().await;
     for prompt in ["one", "two", "three"] {
         let turn = session
-            .send_turn(TurnInput {
-                prompt: prompt.to_string(),
-            })
+            .send_turn(TurnInput::from(prompt))
             .await
             .expect("turn");
         session.await_turn_completion(turn).await.expect("await");
@@ -1966,9 +1958,7 @@ async fn an_unreadable_turn_completion_settles_the_turn_as_an_error() {
     let h = Harness::new("unreadable_completion.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     tokio::time::timeout(Duration::from_secs(5), session.await_turn_completion(turn))
@@ -1995,9 +1985,7 @@ async fn raw_reasoning_and_unmapped_items_become_blocks() {
     let h = Harness::new("reasoning_raw.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "think".to_string(),
-        })
+        .send_turn(TurnInput::from("think"))
         .await
         .expect("turn");
     session.await_turn_completion(turn).await.expect("await");
@@ -2067,18 +2055,14 @@ async fn cancel_interrupts_the_turn_and_keeps_the_thread() {
     let h = Harness::new("interrupt.script");
     let session = h.spawn().await;
     let first = session
-        .send_turn(TurnInput {
-            prompt: "long".to_string(),
-        })
+        .send_turn(TurnInput::from("long"))
         .await
         .expect("turn");
     session.cancel(first.clone()).await.expect("cancel");
     // Settled already: a second cancel is a no-op, not a second interrupt.
     session.cancel(first.clone()).await.expect("repeat cancel");
     let second = session
-        .send_turn(TurnInput {
-            prompt: "next".to_string(),
-        })
+        .send_turn(TurnInput::from("next"))
         .await
         .expect("the thread lives on");
     session
@@ -2122,9 +2106,7 @@ async fn a_refused_interrupt_racing_a_finishing_turn_keeps_the_session() {
     let h = Harness::new("interrupt_refused.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "short".to_string(),
-        })
+        .send_turn(TurnInput::from("short"))
         .await
         .expect("turn");
     session.cancel(turn.clone()).await.expect("cancel");
@@ -2148,21 +2130,14 @@ async fn a_refused_interrupt_racing_a_finishing_turn_keeps_the_session() {
 async fn a_completion_that_overtakes_its_ack_settles_exactly_once() {
     let h = Harness::new("completion_before_ack.script");
     let session = h.spawn().await;
-    let first = session
-        .send_turn(TurnInput {
-            prompt: "a".to_string(),
-        })
-        .await
-        .expect("turn");
+    let first = session.send_turn(TurnInput::from("a")).await.expect("turn");
     assert_eq!(first, "019a7c00-0000-7000-8000-0000000000a9");
     tokio::time::timeout(WAIT, session.await_turn_completion(first.clone()))
         .await
         .expect("already settled")
         .expect("await");
     let second = session
-        .send_turn(TurnInput {
-            prompt: "b".to_string(),
-        })
+        .send_turn(TurnInput::from("b"))
         .await
         .expect("the slot is free");
     session
@@ -2183,21 +2158,14 @@ async fn a_completion_that_overtakes_its_ack_settles_exactly_once() {
 async fn a_completion_before_turn_started_and_the_ack_settles_from_starting() {
     let h = Harness::new("completion_before_started.script");
     let session = h.spawn().await;
-    let first = session
-        .send_turn(TurnInput {
-            prompt: "a".to_string(),
-        })
-        .await
-        .expect("turn");
+    let first = session.send_turn(TurnInput::from("a")).await.expect("turn");
     assert_eq!(first, "019a7c00-0000-7000-8000-0000000000d1");
     tokio::time::timeout(WAIT, session.await_turn_completion(first.clone()))
         .await
         .expect("already settled")
         .expect("await");
     let second = session
-        .send_turn(TurnInput {
-            prompt: "b".to_string(),
-        })
+        .send_turn(TurnInput::from("b"))
         .await
         .expect("the acknowledgement freed the slot");
     session
@@ -2237,13 +2205,7 @@ async fn a_second_turn_while_one_is_running_is_busy() {
     let session = Arc::new(h.spawn().await);
     let first = tokio::spawn({
         let session = Arc::clone(&session);
-        async move {
-            session
-                .send_turn(TurnInput {
-                    prompt: "a".to_string(),
-                })
-                .await
-        }
+        async move { session.send_turn(TurnInput::from("a")).await }
     });
     // Wait until the fake has read the first turn/start.
     let deadline = Instant::now() + WAIT;
@@ -2254,11 +2216,7 @@ async fn a_second_turn_while_one_is_running_is_busy() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let busy = session
-        .send_turn(TurnInput {
-            prompt: "b".to_string(),
-        })
-        .await;
+    let busy = session.send_turn(TurnInput::from("b")).await;
     assert_matches!(busy, Err(AppError::AgentSessionBusy));
     session.shutdown().await.expect("shutdown");
     let first = first.await.expect("join");
@@ -2275,9 +2233,7 @@ async fn approvals_round_trip_on_the_wire_with_type_exact_ids() {
     let h = Harness::new("approvals.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
 
@@ -2297,7 +2253,7 @@ async fn approvals_round_trip_on_the_wire_with_type_exact_ids() {
         );
         assert_eq!(request.turn_id, turn);
         session
-            .respond_permission(request.request_id.clone(), PermissionDecision::Allow)
+            .respond_permission(request.request_id.clone(), PermissionDecision::Allow, None)
             .await
             .expect("answer written");
     }
@@ -2305,16 +2261,16 @@ async fn approvals_round_trip_on_the_wire_with_type_exact_ids() {
 
     // Withdrawn by serverRequest/resolved, and never issued: both no-ops.
     session
-        .respond_permission("10".to_string(), PermissionDecision::Allow)
+        .respond_permission("10".to_string(), PermissionDecision::Allow, None)
         .await
         .expect("withdrawn");
     session
-        .respond_permission("999".to_string(), PermissionDecision::Deny)
+        .respond_permission("999".to_string(), PermissionDecision::Deny, None)
         .await
         .expect("unknown");
     session.shutdown().await.expect("shutdown");
     session
-        .respond_permission("7".to_string(), PermissionDecision::Allow)
+        .respond_permission("7".to_string(), PermissionDecision::Allow, None)
         .await
         .expect("after shutdown");
 
@@ -2339,9 +2295,7 @@ async fn approvals_round_trip_on_the_wire_with_type_exact_ids() {
 }
 
 fn go() -> TurnInput {
-    TurnInput {
-        prompt: "go".to_string(),
-    }
+    TurnInput::from("go")
 }
 
 /// Idle, with each question, after each answer, after the exit.
@@ -2386,7 +2340,7 @@ async fn a_snapshot_lists_each_question_with_its_events_seq() {
         );
         assert!(running.started_at_ms >= idle.started_at_ms);
         session
-            .respond_permission(request_id.to_string(), PermissionDecision::Allow)
+            .respond_permission(request_id.to_string(), PermissionDecision::Allow, None)
             .await
             .expect("answer written");
     }
@@ -2436,7 +2390,7 @@ async fn an_input_too_long_for_the_list_is_flagged_and_whole_in_its_event() {
     assert_eq!(asked.input["command"], command);
 
     session
-        .respond_permission(open.request_id, PermissionDecision::Deny)
+        .respond_permission(open.request_id, PermissionDecision::Deny, None)
         .await
         .expect("answered");
     session.await_turn_completion(turn).await.expect("await");
@@ -2470,7 +2424,7 @@ async fn a_sub_agents_question_ends_with_the_sub_agents_turn() {
     assert_eq!(now.turn.expect("the turn runs on").turn_id, turn);
 
     session
-        .respond_permission("11".to_string(), PermissionDecision::Deny)
+        .respond_permission("11".to_string(), PermissionDecision::Deny, None)
         .await
         .expect("answered");
     session.await_turn_completion(turn).await.expect("await");
@@ -2495,11 +2449,11 @@ async fn a_settle_ends_the_turns_own_questions_and_no_others() {
         .collect();
     assert_eq!(open, ["12"]);
     session
-        .respond_permission("11".to_string(), PermissionDecision::Allow)
+        .respond_permission("11".to_string(), PermissionDecision::Allow, None)
         .await
         .expect("a no-op");
     session
-        .respond_permission("12".to_string(), PermissionDecision::Deny)
+        .respond_permission("12".to_string(), PermissionDecision::Deny, None)
         .await
         .expect("answered");
     session.shutdown().await.expect("shutdown");
@@ -2570,9 +2524,7 @@ async fn every_unsupported_server_request_gets_method_not_found() {
     let h = Harness::new("unknown_server_requests.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     // The fake blocks on each answer: the turn completes only if all
@@ -2600,9 +2552,7 @@ async fn a_server_death_mid_turn_synthesizes_the_settlement_then_exits() {
     let h = Harness::new("death_mid_turn.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     tokio::time::timeout(WAIT, session.await_turn_completion(turn.clone()))
@@ -2628,11 +2578,7 @@ async fn a_server_death_mid_turn_synthesizes_the_settlement_then_exits() {
     };
     assert_eq!(exited.exit_code, Some(1));
 
-    let after = session
-        .send_turn(TurnInput {
-            prompt: "again".to_string(),
-        })
-        .await;
+    let after = session.send_turn(TurnInput::from("again")).await;
     assert_matches!(after, Err(AppError::Ipc(_)));
     let exit = session.shutdown().await.expect("shutdown is idempotent");
     assert_eq!(exit.exit_code, Some(1));
@@ -2650,9 +2596,7 @@ async fn an_unacknowledged_turn_shuts_the_session_down_and_kills_the_child() {
     );
     let session = h.spawn().await;
     let error = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect_err("no acknowledgement");
     assert_matches!(&error, AppError::Ai(m) if m.contains("did not acknowledge"));
@@ -2688,9 +2632,7 @@ async fn a_dropped_shutdown_future_still_finishes_teardown() {
     );
     let session = h.spawn().await;
     session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     assert!(
@@ -2726,11 +2668,7 @@ async fn an_oversized_line_tears_the_session_down() {
     let session = h.spawn().await;
     h.wait_until("agent_session_exited", |events| events.iter().any(is_exit))
         .await;
-    let after = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
-        .await;
+    let after = session.send_turn(TurnInput::from("go")).await;
     assert!(after.is_err());
 }
 
@@ -2745,9 +2683,7 @@ async fn a_framer_error_before_the_ack_names_its_cause() {
     );
     let session = h.spawn().await;
     let error = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect_err("the framer error closes the session before the ack");
     assert_matches!(
@@ -2768,9 +2704,7 @@ async fn a_framer_error_mid_turn_settles_with_its_cause() {
     );
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     tokio::time::timeout(WAIT, session.await_turn_completion(turn.clone()))
@@ -2809,9 +2743,7 @@ async fn a_framer_error_followed_by_the_server_exiting_settles_with_its_cause() 
     );
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     tokio::time::timeout(WAIT, session.await_turn_completion(turn.clone()))
@@ -2892,9 +2824,7 @@ async fn nothing_is_emitted_once_teardown_began() {
     );
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     h.wait_until("the streamed deltas", |events| {

@@ -186,9 +186,7 @@ impl Drop for Harness {
 
 async fn send(session: &dyn AgentSession, prompt: &str) -> TurnId {
     session
-        .send_turn(TurnInput {
-            prompt: prompt.to_owned(),
-        })
+        .send_turn(TurnInput::from(prompt))
         .await
         .expect("send_turn")
 }
@@ -682,7 +680,7 @@ async fn interactive_permission_allow_round_trips_to_the_cli() {
 
     let request_id = ask["requestId"].as_str().expect("request id").to_owned();
     session
-        .respond_permission(request_id.clone(), PermissionDecision::Allow)
+        .respond_permission(request_id.clone(), PermissionDecision::Allow, None)
         .await
         .expect("respond");
     harness.recorder.wait_for("agent_turn_settled", 1).await;
@@ -702,7 +700,7 @@ async fn interactive_permission_allow_round_trips_to_the_cli() {
 
     // A second answer to the same ask is a no-op, not an error.
     session
-        .respond_permission(request_id, PermissionDecision::Deny)
+        .respond_permission(request_id, PermissionDecision::Deny, None)
         .await
         .expect("a stale answer is a no-op");
     session.shutdown().await.expect("shutdown");
@@ -718,6 +716,7 @@ async fn interactive_permission_deny_round_trips_to_the_cli() {
         .respond_permission(
             ask["requestId"].as_str().expect("request id").to_owned(),
             PermissionDecision::Deny,
+            None,
         )
         .await
         .expect("respond");
@@ -835,7 +834,11 @@ async fn answering_an_unknown_request_is_a_no_op() {
     let harness = Harness::new();
     let session = harness.spawn("happy_turn.mjs").await;
     session
-        .respond_permission("toolu_not_pending".to_owned(), PermissionDecision::Allow)
+        .respond_permission(
+            "toolu_not_pending".to_owned(),
+            PermissionDecision::Allow,
+            None,
+        )
         .await
         .expect("no-op");
     session.shutdown().await.expect("shutdown");
@@ -966,7 +969,7 @@ async fn a_snapshot_follows_a_turn_and_its_question() {
     );
 
     session
-        .respond_permission(open.request_id.clone(), PermissionDecision::Allow)
+        .respond_permission(open.request_id.clone(), PermissionDecision::Allow, None)
         .await
         .expect("answered");
     assert_eq!(snapshot(session.as_ref()).open_permissions, Vec::new());
@@ -1027,7 +1030,7 @@ async fn a_question_too_long_for_the_list_is_flagged_and_whole_in_the_log() {
         );
 
         session
-            .respond_permission(open.request_id, PermissionDecision::Deny)
+            .respond_permission(open.request_id, PermissionDecision::Deny, None)
             .await
             .expect("answered");
         harness
@@ -1114,11 +1117,7 @@ async fn cancel_without_a_receipt_falls_back_to_a_kill() {
     );
     assert_eq!(harness.recorder.count("agent_session_exited"), 1);
     assert_matches!(
-        session
-            .send_turn(TurnInput {
-                prompt: "again".to_owned()
-            })
-            .await,
+        session.send_turn(TurnInput::from("again")).await,
         Err(AppError::Ipc(_))
     );
 }
@@ -1320,11 +1319,7 @@ async fn send_turn_while_busy_is_rejected() {
     let harness = Harness::new();
     let session = harness.spawn("hang_mid_turn.mjs").await;
     send(session.as_ref(), "first").await;
-    let second = session
-        .send_turn(TurnInput {
-            prompt: "second".to_owned(),
-        })
-        .await;
+    let second = session.send_turn(TurnInput::from("second")).await;
     assert_matches!(second, Err(AppError::AgentSessionBusy), "{second:?}");
     session.shutdown().await.expect("shutdown");
 }
@@ -1499,9 +1494,7 @@ async fn send_turn_racing_shutdown_never_loses_a_settlement() {
         let harness = Harness::new();
         let session = harness.spawn("hang_mid_turn.mjs").await;
         let (sent, _) = tokio::join!(
-            session.send_turn(TurnInput {
-                prompt: "racing".to_owned(),
-            }),
+            session.send_turn(TurnInput::from("racing")),
             session.shutdown()
         );
         match sent {
@@ -1511,13 +1504,7 @@ async fn send_turn_racing_shutdown_never_loses_a_settlement() {
                 assert_eq!(harness.recorder.count("agent_turn_settled"), 0);
             }
         }
-        assert_session_closed(
-            &session
-                .send_turn(TurnInput {
-                    prompt: "late".to_owned(),
-                })
-                .await,
-        );
+        assert_session_closed(&session.send_turn(TurnInput::from("late")).await);
     }
 }
 
@@ -1546,13 +1533,7 @@ async fn send_turn_is_refused_once_teardown_has_claimed_the_session() {
         .expect("spawn");
     // Teardown's claim, frozen before its `stdin.close()`.
     session.shared.state.lock().closing = true;
-    assert_session_closed(
-        &session
-            .send_turn(TurnInput {
-                prompt: "late".to_owned(),
-            })
-            .await,
-    );
+    assert_session_closed(&session.send_turn(TurnInput::from("late")).await);
     assert!(
         session.shared.state.lock().turn.is_none(),
         "nothing was claimed"
@@ -1580,11 +1561,7 @@ async fn send_turn_during_shutdown_is_refused_as_closed() {
             while !session.shared.state.lock().closing {
                 tokio::task::yield_now().await;
             }
-            session
-                .send_turn(TurnInput {
-                    prompt: "mid-teardown".to_owned(),
-                })
-                .await
+            session.send_turn(TurnInput::from("mid-teardown")).await
         })
     })
     .await

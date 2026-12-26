@@ -291,7 +291,10 @@ pub async fn agent_send_turn(ctx: Ctx, args: Value) -> Result<Value, Value> {
     ctx.scheduler
         .enqueue(AgentTurnRequest {
             worker_id: uuid,
-            turn: TurnInput { prompt },
+            turn: TurnInput {
+                prompt,
+                ..TurnInput::default()
+            },
             priority: TurnPriority::Normal,
         })
         .map_err(|e| err_value(&e))?;
@@ -378,7 +381,7 @@ pub async fn agent_permission_respond(ctx: Ctx, args: Value) -> Result<Value, Va
         .get(&uuid)
         .map_err(|e| err_value(&e))?;
     session
-        .respond_permission(request_id, decision)
+        .respond_permission(request_id, decision, None)
         .await
         .map_err(|e| err_value(&e))?;
     ok_value(&())
@@ -838,7 +841,8 @@ mod tests {
             &self,
             _: String,
             _: PermissionDecision,
-        ) -> BoxFuture<'_, Result<(), AppError>> {
+            _: Option<String>,
+        ) -> BoxFuture<'_, Result<bool, AppError>> {
             unreachable!("only listed")
         }
         fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
@@ -1331,8 +1335,9 @@ mod tests {
             &self,
             _req: crate::agent::PermissionId,
             _decision: PermissionDecision,
-        ) -> crate::agent::BoxFuture<'_, Result<(), AppError>> {
-            Box::pin(async { Ok(()) })
+            _note: Option<String>,
+        ) -> crate::agent::BoxFuture<'_, Result<bool, AppError>> {
+            Box::pin(async { Ok(true) })
         }
         fn shutdown(
             &self,

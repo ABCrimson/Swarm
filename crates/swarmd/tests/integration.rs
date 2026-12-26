@@ -1134,10 +1134,11 @@ impl AgentSession for AskingSession {
         &self,
         request: PermissionId,
         decision: PermissionDecision,
-    ) -> BoxFuture<'_, Result<(), AppError>> {
+        _note: Option<String>,
+    ) -> BoxFuture<'_, Result<bool, AppError>> {
         self.answered.store(true, Ordering::SeqCst);
         let _ = self.answers.send((request, decision));
-        Box::pin(async { Ok(()) })
+        Box::pin(async { Ok(true) })
     }
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
         Box::pin(async {

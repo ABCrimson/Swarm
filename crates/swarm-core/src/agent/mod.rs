@@ -19,6 +19,8 @@
 //!   substrate
 //! - `child_leases` — per-worker counts of provider children not yet
 //!   reaped, which a kill waits on before it removes the worktree
+//! - `delivery` — how far one line to a provider's stdin got, so an answer
+//!   counts as sent for every reader of it or for none
 //! - [`scheduler`] — priority + concurrency gating for agent turns
 //! - [`registry`] — live `Arc<dyn AgentSession>` handles keyed by
 //!   worker id, the counterpart to
@@ -50,6 +52,7 @@ pub mod adapter;
 pub(crate) mod child_leases;
 pub mod claude_code;
 pub mod codex;
+mod delivery;
 pub mod registry;
 pub mod scheduler;
 mod snapshot;

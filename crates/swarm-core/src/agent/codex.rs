@@ -140,6 +140,7 @@ use crate::agent::adapter::{
     ExitSummary, OpenTurn, PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey,
     TurnId, TurnInput,
 };
+use crate::agent::delivery::Delivery;
 use crate::agent::snapshot::SessionFacts;
 use crate::clock;
 use crate::error::AppError;
@@ -789,32 +790,35 @@ impl AgentSession for CodexSession {
     /// for a session-long `grantRoot`); a permissions request is granted
     /// exactly what it asked for, or nothing, for this turn. An unknown,
     /// already-answered or withdrawn request, one whose own turn settled,
-    /// or a closed session is a no-op.
+    /// or a closed session answers `false`.
     fn respond_permission(
         &self,
         req: PermissionId,
         decision: PermissionDecision,
-    ) -> BoxFuture<'_, Result<(), AppError>> {
+        note: Option<String>,
+    ) -> BoxFuture<'_, Result<bool, AppError>> {
+        let _ = note;
         let shared = Arc::clone(&self.shared);
         Box::pin(async move {
             let (done, written) = oneshot::channel();
             {
                 let mut inner = shared.state.lock();
                 if inner.closing {
-                    return Ok(());
+                    return Ok(false);
                 }
                 let Some(approval) = inner.approvals.remove(&req) else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 let line = approval_answer(approval.id, approval.kind, decision).map_err(|e| {
                     AppError::Ipc(format!("encoding the approval answer failed: {e}"))
                 })?;
-                if !inner.enqueue(line, Some(done)) {
+                let delivery = Arc::new(Delivery::default());
+                if !inner.enqueue_answer(line, done, &delivery) {
                     return Err(AppError::Ipc("codex stdin is closed".to_string()));
                 }
             }
             match tokio::time::timeout(shared.timeouts.request, written).await {
-                Ok(Ok(Ok(()))) => Ok(()),
+                Ok(Ok(Ok(()))) => Ok(true),
                 Ok(Ok(Err(error))) => Err(AppError::Ipc(format!(
                     "failed to write the approval answer to codex stdin: {error}"
                 ))),

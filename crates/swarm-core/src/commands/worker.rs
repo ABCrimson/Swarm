@@ -414,8 +414,9 @@ mod tests {
             &self,
             _req: crate::agent::PermissionId,
             _decision: crate::agent::PermissionDecision,
-        ) -> crate::agent::BoxFuture<'_, Result<(), crate::error::AppError>> {
-            Box::pin(async { Ok(()) })
+            _note: Option<String>,
+        ) -> crate::agent::BoxFuture<'_, Result<bool, crate::error::AppError>> {
+            Box::pin(async { Ok(true) })
         }
         fn shutdown(
             &self,

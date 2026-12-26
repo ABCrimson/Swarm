@@ -148,6 +148,7 @@ use crate::agent::adapter::{
     TurnId, TurnInput,
 };
 use crate::agent::child_leases::ChildLeases;
+use crate::agent::delivery::Delivery;
 use crate::agent::snapshot::SessionFacts;
 use crate::clock;
 use crate::error::AppError;
@@ -922,7 +923,10 @@ impl AgentSession for ClaudeCodeSession {
             }
             match shared
                 .stdin
-                .write(wire::user_turn(&turn.prompt, &turn_id))
+                .write(
+                    wire::user_turn(&turn.prompt, &turn_id),
+                    &Arc::new(Delivery::default()),
+                )
                 .await
             {
                 Ok(()) => Ok(turn_id),
@@ -965,16 +969,18 @@ impl AgentSession for ClaudeCodeSession {
 
     /// Answers a pending `can_use_tool` ask. An id with no open ask — a
     /// report-only denial, an ask already answered, withdrawn by the CLI,
-    /// or timed out — is a no-op, so a double click cannot fail.
+    /// or timed out — answers `false`, so a double click cannot fail.
     fn respond_permission(
         &self,
         req: PermissionId,
         decision: PermissionDecision,
-    ) -> BoxFuture<'_, Result<(), AppError>> {
+        note: Option<String>,
+    ) -> BoxFuture<'_, Result<bool, AppError>> {
+        let _ = note;
         Box::pin(async move {
             let ask = self.shared.state.lock().asks.remove(&req);
             let Some(ask) = ask else {
-                return Ok(());
+                return Ok(false);
             };
             let answer = match decision {
                 PermissionDecision::Allow => {
@@ -984,11 +990,17 @@ impl AgentSession for ClaudeCodeSession {
                     wire::permission_deny(&req, &ask.tool_use_id, DENIED_BY_USER, false)
                 }
             };
-            self.shared.stdin.write(answer).await.map_err(|error| {
-                AppError::Ipc(format!(
-                    "Failed To Send The Permission Decision To Claude Code: {error}"
-                ))
-            })
+            let delivery = Arc::new(Delivery::default());
+            self.shared
+                .stdin
+                .write(answer, &delivery)
+                .await
+                .map_err(|error| {
+                    AppError::Ipc(format!(
+                        "Failed To Send The Permission Decision To Claude Code: {error}"
+                    ))
+                })?;
+            Ok(true)
         })
     }
 

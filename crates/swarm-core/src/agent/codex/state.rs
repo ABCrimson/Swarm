@@ -14,6 +14,7 @@ use super::protocol::{Notification, Request, RequestId, RpcError, encode_line};
 
 use crate::agent::adapter::{ExitSummary, PermissionId, TurnId};
 use crate::agent::child_leases::ChildLease;
+use crate::agent::delivery::Delivery;
 use crate::agent::drained_stderr_snippet;
 use crate::agent::snapshot::{OpenAsk, SessionFacts};
 use crate::error::AppError;
@@ -170,9 +171,32 @@ impl Inner {
         line: String,
         done: Option<oneshot::Sender<Result<(), String>>>,
     ) -> bool {
+        self.queue(WriteJob {
+            line,
+            delivery: None,
+            done,
+        })
+    }
+
+    /// Queues the answer to an approval request, which `delivery` can void
+    /// until its write begins; `false` once the writer is gone.
+    pub(super) fn enqueue_answer(
+        &self,
+        line: String,
+        done: oneshot::Sender<Result<(), String>>,
+        delivery: &Arc<Delivery>,
+    ) -> bool {
+        self.queue(WriteJob {
+            line,
+            delivery: Some(Arc::clone(delivery)),
+            done: Some(done),
+        })
+    }
+
+    fn queue(&self, job: WriteJob) -> bool {
         self.writer
             .as_ref()
-            .is_some_and(|writer| writer.send(WriteJob { line, done }).is_ok())
+            .is_some_and(|writer| writer.send(job).is_ok())
     }
 }
 

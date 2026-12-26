@@ -5,6 +5,7 @@
 use std::io::Write;
 use std::mem::DropGuard;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
@@ -23,6 +24,7 @@ use super::{CLIENT_NAME, CLIENT_TITLE};
 
 use crate::agent::adapter::{AgentSpawnSpec, TrustTier};
 use crate::agent::child_leases::ChildLease;
+use crate::agent::delivery::{self, Delivery};
 use crate::agent::is_executable_file;
 use crate::error::AppError;
 use crate::worker::proc::{ExitSequence, PipedHandle, spawn_piped, stop_tree, write_to_piped};
@@ -119,9 +121,11 @@ pub(super) async fn resolve_program(binary: String) -> Option<String> {
 }
 
 /// One line for the child's stdin. `done`, when present, receives the
-/// write's outcome.
+/// write's outcome. `delivery` is there for a line that may be voided
+/// before it is written.
 pub(super) struct WriteJob {
     pub(super) line: String,
+    pub(super) delivery: Option<Arc<Delivery>>,
     pub(super) done: Option<oneshot::Sender<Result<(), String>>>,
 }
 
@@ -139,10 +143,26 @@ pub(super) fn start_stdin_writer(
     std::thread::Builder::new()
         .name("codex-stdin".to_string())
         .spawn(move || {
-            while let Some(WriteJob { line, done }) = queue.blocking_recv() {
+            while let Some(WriteJob {
+                line,
+                delivery,
+                done,
+            }) = queue.blocking_recv()
+            {
+                if delivery.as_ref().is_some_and(|delivery| !delivery.begin()) {
+                    if let Some(done) = done {
+                        let _ = done.send(Err(delivery::WITHDRAWN.to_owned()));
+                    }
+                    continue;
+                }
                 let outcome =
                     write_to_piped(stdin.as_mut(), line.as_bytes()).map_err(|e| format!("{e:#}"));
                 let failed = outcome.is_err();
+                // Before the acknowledgement, so whoever it wakes finds the
+                // outcome here.
+                if let Some(delivery) = delivery {
+                    delivery.finish(!failed);
+                }
                 match done {
                     Some(done) => {
                         // The requester may have given up waiting.

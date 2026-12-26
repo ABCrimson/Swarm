@@ -494,9 +494,7 @@ mod tests {
     fn make_labeled(worker_id: Uuid, priority: TurnPriority, label: &str) -> AgentTurnRequest {
         AgentTurnRequest {
             worker_id,
-            turn: TurnInput {
-                prompt: label.to_string(),
-            },
+            turn: TurnInput::from(label),
             priority,
         }
     }
@@ -1183,8 +1181,9 @@ mod execute_turn_tests {
             &self,
             _req: PermissionId,
             _decision: PermissionDecision,
-        ) -> BoxFuture<'_, Result<(), AppError>> {
-            Box::pin(async { Ok(()) })
+            _note: Option<String>,
+        ) -> BoxFuture<'_, Result<bool, AppError>> {
+            Box::pin(async { Ok(true) })
         }
         fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
             Box::pin(async {
@@ -1199,9 +1198,7 @@ mod execute_turn_tests {
     fn request(worker_id: Uuid) -> AgentTurnRequest {
         AgentTurnRequest {
             worker_id,
-            turn: TurnInput {
-                prompt: "p".to_owned(),
-            },
+            turn: TurnInput::from("p"),
             priority: TurnPriority::Normal,
         }
     }

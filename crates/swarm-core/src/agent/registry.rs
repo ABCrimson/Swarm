@@ -565,8 +565,9 @@ mod tests {
             &self,
             _req: PermissionId,
             _decision: PermissionDecision,
-        ) -> BoxFuture<'_, Result<(), AppError>> {
-            Box::pin(async { Ok(()) })
+            _note: Option<String>,
+        ) -> BoxFuture<'_, Result<bool, AppError>> {
+            Box::pin(async { Ok(true) })
         }
         fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
             self.shutdowns.fetch_add(1, Ordering::SeqCst);
@@ -1189,8 +1190,9 @@ mod tests {
             &self,
             _req: PermissionId,
             _decision: PermissionDecision,
-        ) -> BoxFuture<'_, Result<(), AppError>> {
-            Box::pin(async { Ok(()) })
+            _note: Option<String>,
+        ) -> BoxFuture<'_, Result<bool, AppError>> {
+            Box::pin(async { Ok(true) })
         }
         fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
             Box::pin(async {
@@ -1285,9 +1287,7 @@ mod tests {
             scheduler
                 .enqueue(AgentTurnRequest {
                     worker_id,
-                    turn: TurnInput {
-                        prompt: prompt.to_string(),
-                    },
+                    turn: TurnInput::from(prompt),
                     priority: TurnPriority::Normal,
                 })
                 .unwrap();
@@ -1345,9 +1345,7 @@ mod tests {
                 scheduler
                     .enqueue(AgentTurnRequest {
                         worker_id,
-                        turn: TurnInput {
-                            prompt: format!("t{t}"),
-                        },
+                        turn: TurnInput::from(format!("t{t}").as_str()),
                         priority: TurnPriority::Normal,
                     })
                     .unwrap();

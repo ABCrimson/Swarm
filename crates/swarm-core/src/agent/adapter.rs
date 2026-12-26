@@ -357,11 +357,27 @@ pub struct AgentSpawnSpec {
 /// One turn's input: the provider-agnostic shape the scheduler and every
 /// adapter share. Tool configuration is fixed per session at spawn, not
 /// per turn.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnInput {
     /// The user-authored (or tool-injected) prompt text for this turn.
     pub prompt: String,
+    /// The recorded request this turn answers.
+    #[serde(default)]
+    pub request_id: Option<Uuid>,
+    /// The seq of its `agent_turn_requested`.
+    #[serde(default)]
+    pub cause_seq: Option<u64>,
+}
+
+impl From<&str> for TurnInput {
+    /// A prompt that answers no recorded request.
+    fn from(prompt: &str) -> Self {
+        Self {
+            prompt: prompt.to_owned(),
+            ..Self::default()
+        }
+    }
 }
 
 /// A human's (or a policy's) answer to one [`crate::events::emitter::AgentPermissionRequestPayload`].
@@ -525,6 +541,12 @@ pub trait AgentSession: Send + Sync {
     /// Returns [`AppError::AgentSessionBusy`] if a turn is already in
     /// flight on this session — see the trait's concurrency contract
     /// above. Never queues internally.
+    ///
+    /// **Who ends the request.** `Err` means the session has written no
+    /// start (`agent_turn_dispatched`) and no `agent_turn_settled` for the
+    /// request, and never will: the caller ends it. `Ok(id)` means the
+    /// session has written, or will write, exactly one
+    /// `agent_turn_settled` under that id.
     fn send_turn(&self, turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>>;
 
     /// Resolves once `turn` reaches a terminal settlement — the SAME
@@ -560,11 +582,17 @@ pub trait AgentSession: Send + Sync {
     /// Answers a pending `agent_permission_request` by `req`'s id. See
     /// [`PermissionDecision`]'s Condition C doc — the gate this
     /// resolves must be a real one, not an `allowedTools` list.
+    ///
+    /// `true` when this call's answer is the one the log records, `false`
+    /// when the question is not open: it was answered, withdrawn or never
+    /// asked. A `note` reaches the provider only with a denial, and only
+    /// where the provider takes one.
     fn respond_permission(
         &self,
         req: PermissionId,
         decision: PermissionDecision,
-    ) -> BoxFuture<'_, Result<(), AppError>>;
+        note: Option<String>,
+    ) -> BoxFuture<'_, Result<bool, AppError>>;
 
     /// Tears the session down (graceful stop if the provider supports
     /// one, kill otherwise) and returns how the process ended.
@@ -781,8 +809,9 @@ mod tests {
             &self,
             _req: PermissionId,
             _decision: PermissionDecision,
-        ) -> BoxFuture<'_, Result<(), AppError>> {
-            Box::pin(async { Ok(()) })
+            _note: Option<String>,
+        ) -> BoxFuture<'_, Result<bool, AppError>> {
+            Box::pin(async { Ok(true) })
         }
 
         fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
@@ -855,9 +884,7 @@ mod tests {
         assert_ne!(session.session_key(), "");
 
         let turn_id = session
-            .send_turn(TurnInput {
-                prompt: "hello".to_string(),
-            })
+            .send_turn(TurnInput::from("hello"))
             .await
             .expect("send_turn should succeed");
         assert_ne!(turn_id, "");
