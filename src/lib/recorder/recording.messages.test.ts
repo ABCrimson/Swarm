@@ -236,6 +236,9 @@ describe("a stop", () => {
     const died = { status: "error", error: "Process Exited Without A Receipt (x)" };
     expect(outcome(died)?.outcome).toBe("cut");
     expect(outcome({ ...died, cancelled: true })?.outcome).toBe("cut");
+    const closed = { status: "error", error: "The App Closed Before This Turn Ended" };
+    expect(outcome(closed)?.outcome).toBe("cut");
+    expect(outcome({ ...closed, cancelled: true })?.outcome).toBe("cut");
   });
 
   it("needs nobody, though its process had to be ended", () => {

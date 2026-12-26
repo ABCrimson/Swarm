@@ -80,8 +80,11 @@ const KILL_TEARDOWN_MS = 10_000;
 
 /** The adapters' own words for a stopped turn (`TURN_CANCELLED`, `TURN_INTERRUPTED`), for a row without `cancelled`. */
 const INTERRUPTED = new Set(["Turn Cancelled", "Turn Interrupted"]);
-/** `PROCESS_EXITED_WITHOUT_RECEIPT`: a settlement the adapter wrote for a process that died. */
-const CUT_OFF = "Process Exited Without A Receipt";
+/**
+ * `PROCESS_EXITED_WITHOUT_RECEIPT` and `APP_CLOSED_BEFORE_THE_TURN_ENDED`: a settlement that the
+ * adapter wrote, for a process that died or for one still running when the app closed its log.
+ */
+const CUT_OFF = ["Process Exited Without A Receipt", "The App Closed Before This Turn Ended"];
 /** `PERMISSION_TIMED_OUT` and `DENIED_BY_USER` (`agent/claude_code.rs`), as the tool result quotes them. */
 const TIMED_OUT = "No Decision Arrived In Time";
 const DENIED_BY_USER = "Denied By The User";
@@ -774,7 +777,7 @@ function turnOutcome(
   error: string | null,
   cancelled: boolean,
 ): "finished" | "interrupted" | "cut" | "failed" {
-  if (error?.startsWith(CUT_OFF)) return "cut";
+  if (CUT_OFF.some((words) => error?.startsWith(words))) return "cut";
   if (cancelled) return "interrupted";
   if (status === "ok") return "finished";
   // Rows of a build that did not record a stop say it in words.

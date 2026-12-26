@@ -8,11 +8,13 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use super::process::reap;
-use super::state::{Shared, TurnSlot};
+use super::state::{Inner, Shared, TurnSlot};
 
 use crate::agent::adapter::{AgentTurnStatus, ExitSummary, TurnId, TurnOrigin};
 use crate::agent::snapshot::End;
-use crate::agent::{PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, signal_name};
+use crate::agent::{
+    APP_CLOSED_BEFORE_THE_TURN_ENDED, PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, signal_name,
+};
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
 use crate::worker::proc::stop_tree_and_leftovers;
 
@@ -213,13 +215,8 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
     exit
 }
 
-/// Ends what the dead Codex left open, in one critical section, and returns
-/// the turns it ended: the questions ([`End::Closed`]; each has a row, so each
-/// gets its ending), then, for an announced session, a synthesized settlement
-/// of the message's turn and of the one Codex ran by itself (Condition B).
-/// Then the requests nobody can answer any more are dropped, so a message
-/// Codex said nothing about fails as closed. Nothing the reader still handles
-/// is logged after this.
+/// [`end_open`] for a Codex that is dead: a turn it left has the stderr it left
+/// as its reason.
 async fn end_what_is_left(shared: &Shared, announced: bool) -> Vec<TurnId> {
     let runs = {
         let inner = shared.state.lock();
@@ -231,19 +228,46 @@ async fn end_what_is_left(shared: &Shared, announced: bool) -> Vec<TurnId> {
     } else {
         String::new()
     };
-    let mut guard = shared.state.lock();
-    let inner = &mut *guard;
+    end_open(
+        shared,
+        &mut shared.state.lock(),
+        &format!("{PROCESS_EXITED_WITHOUT_RECEIPT} ({detail})"),
+    )
+}
+
+/// Ends for the log what is open while Codex may still run, because the log
+/// closes before a teardown is done with it: the turns say that the app closed.
+/// The teardown goes on, and finds nothing left to end.
+pub(super) fn end_in_log(shared: &Shared) {
+    let ended = {
+        let mut inner = shared.state.lock();
+        inner.close_for_a_person();
+        end_open(shared, &mut inner, APP_CLOSED_BEFORE_THE_TURN_ENDED)
+    };
+    for turn_id in ended {
+        shared.mark_settled(turn_id);
+    }
+}
+
+/// Ends what is open, in the critical section that `inner` is, and returns the
+/// turns it ended: the questions ([`End::Closed`]; each has a row, so each gets
+/// its ending), then, for an announced session, a synthesized settlement of the
+/// message's turn and of the one Codex ran by itself (Condition B), with
+/// `error` as its reason. Then the requests nobody waits for an answer to any
+/// more are dropped, so a message Codex said nothing about fails as closed.
+/// Nothing the reader still handles is logged after this.
+fn end_open(shared: &Shared, inner: &mut Inner, error: &str) -> Vec<TurnId> {
     inner.over = true;
 
-    // The child is gone, so no write can still succeed: an answer that is not
-    // written by now counts as never sent. The command that gave it replies
-    // what this row says.
+    // Nothing is written after this: an answer that is not written by now
+    // counts as never sent. The command that gave it replies what this row says.
     for approval in mem::take(&mut inner.approvals).into_values() {
         if let Some((event, from)) = approval.open.end(End::Closed) {
             shared.sink.emit_with(event, from);
         }
     }
 
+    let stopped = inner.stopped;
     let the_messages = match mem::replace(&mut inner.turn, TurnSlot::Idle) {
         TurnSlot::Running(turn_id) => Some((turn_id, inner.cancelling, inner.origin)),
         TurnSlot::Idle | TurnSlot::Starting => None,
@@ -256,17 +280,17 @@ async fn end_what_is_left(shared: &Shared, announced: bool) -> Vec<TurnId> {
         .into_iter()
         .chain(its_own)
         .map(|(turn_id, cancelling, origin)| {
-            if announced {
+            if inner.announced {
                 let settled = AgentTurnSettledPayload {
                     worker_id: shared.worker_id,
                     turn_id: turn_id.clone(),
                     status: AgentTurnStatus::Error,
-                    error: Some(format!("{PROCESS_EXITED_WITHOUT_RECEIPT} ({detail})")),
+                    error: Some(error.to_owned()),
                     cost_usd: None,
                     usage: None,
                     duration_ms: 0,
                     num_turns: None,
-                    cancelled: cancelling.then_some(true),
+                    cancelled: (cancelling || stopped).then_some(true),
                     request_id: origin.request_id,
                 };
                 shared

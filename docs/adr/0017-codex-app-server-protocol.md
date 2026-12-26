@@ -48,7 +48,9 @@ against a live 0.156.1 server (no model turns):
 - Shutdown closes stdin, which app-server treats as a request to exit; the child is killed only after a
   grace period. Bounds: handshake 30 s, turn acknowledgement 30 s, other requests 10 s, interrupt
   settle 10 s, graceful exit 1 s, probe 5 s per subprocess. Both shells give an app close 2.5 s, and
-  the grace leaves room in that for the kill, the last output and the settle of a Codex that hangs;
+  the grace leaves room in that for the kill, the last output and the settle of a Codex that hangs (where
+  the kill takes longer, on a busy host, the close itself settles the turn, see
+  [ADR-0040](0040-kill-stops-the-session-first.md));
   0.181.0-alpha.18 exits within 0.62 s of its stdin closing (2026-12-25).
 - On Windows the `codex.cmd` npm shim is resolved through `PATHEXT`.
 

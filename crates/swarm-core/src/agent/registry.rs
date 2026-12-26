@@ -64,9 +64,10 @@ struct Fence {
     /// Held by the one [`SendPermit`] of the worker. It lives as long as the
     /// fence, which `sends` keeps while anyone holds the lock or waits.
     sending: Arc<tokio::sync::Mutex<()>>,
-    /// Live [`SessionStop`]s. [`AgentSessionRegistry::wait_stopped`]
-    /// subscribes and waits for zero.
-    stops: watch::Sender<usize>,
+    /// The sessions that live [`SessionStop`]s hold.
+    /// [`AgentSessionRegistry::wait_stopped`] subscribes and waits until there
+    /// is none.
+    stopping: watch::Sender<Vec<Arc<dyn AgentSession>>>,
 }
 
 impl Fence {
@@ -78,7 +79,7 @@ impl Fence {
         !self.is_closing()
             && *self.attaches.borrow() == 0
             && *self.sends.borrow() == 0
-            && *self.stops.borrow() == 0
+            && self.stopping.borrow().is_empty()
     }
 }
 
@@ -124,7 +125,10 @@ impl Deref for SessionStop {
 impl Drop for SessionStop {
     fn drop(&mut self) {
         if let Some(fence) = self.registry.fences.get(&self.worker_id) {
-            fence.stops.send_modify(|stops| *stops -= 1);
+            fence.stopping.send_modify(|stopping| {
+                // Each session leaves the registry once, so it is here once.
+                stopping.retain(|session| !Arc::ptr_eq(session, &self.session));
+            });
         }
         self.registry.remove_fence_if_idle(self.worker_id);
     }
@@ -222,7 +226,9 @@ impl AttachPermit {
         // the read guard suffices), released once its shutdown is done.
         let stop = replaced.map(|stale| {
             if let Some(fence) = &fence {
-                fence.stops.send_modify(|stops| *stops += 1);
+                fence
+                    .stopping
+                    .send_modify(|stopping| stopping.push(Arc::clone(&stale)));
             }
             SessionStop {
                 session: stale,
@@ -600,7 +606,9 @@ impl AgentSessionRegistry {
             self.remove_fence_if_idle(*worker_id);
             return None;
         };
-        fence.stops.send_modify(|stops| *stops += 1);
+        fence
+            .stopping
+            .send_modify(|stopping| stopping.push(Arc::clone(&entry.session)));
         drop(fence);
         Some(SessionStop {
             session: entry.session,
@@ -617,12 +625,27 @@ impl AgentSessionRegistry {
         let Some(mut stops) = self
             .fences
             .get(&worker_id)
-            .map(|fence| fence.stops.subscribe())
+            .map(|fence| fence.stopping.subscribe())
         else {
             return;
         };
         // A closed channel means the fence went idle: no stop remains.
-        let _stopped = stops.wait_for(|running| *running == 0).await.is_ok();
+        let _stopped = stops.wait_for(Vec::is_empty).await.is_ok();
+    }
+
+    /// Ends in the log what every session leaves open whose shutdown is not
+    /// done, or has not begun ([`AgentSession::end_in_log`]): for an app that
+    /// closes its log now, whoever is stopping them.
+    pub(crate) fn end_all_in_log(&self) {
+        let registered = self.entries.iter().map(|entry| entry.session.clone());
+        let stopping = self
+            .fences
+            .iter()
+            .flat_map(|fence| fence.stopping.borrow().clone());
+        // Collected first: no map is locked while a session's own lock is taken.
+        for session in registered.chain(stopping).collect::<Vec<_>>() {
+            session.end_in_log();
+        }
     }
 
     /// Drops `worker_id`'s fence once no kill, attach, send or stop holds it.

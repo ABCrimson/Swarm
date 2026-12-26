@@ -122,17 +122,19 @@ load `sessions.json`; apply the persisted `max_workers`; start a background task
 prunes worktrees of `default_repo_root`; start the metrics loop; build both adapters, the agent session
 registry and the scheduler; apply the persisted `agent_concurrency`.
 **Shutdown** (`Runtime::shutdown`, once, on exit): stop the metrics loop, mark every worker closing until the
-end, so that nothing more is dispatched, end every message that waits for an
-agent, shut every live agent session down (in-flight turns get their settlement) and wait until the
-scheduler is idle, all within the caller's session budget (2.5 s in both shells; a session that outlasts it can
-leave a question or a turn without its ending; a slow log takes nothing from it, since an ending needs only to be
-queued by then), then drain the event writer and record the exact head seq. Closing the event sinks and queuing the writer's shutdown
-barrier are one step under the sinks' lock, which every emit holds across its closed check and its send,
-so an emit racing shutdown is either queued ahead of the barrier or refused at the sink; a record found
-behind the barrier is logged at error level with its type tag, never emitted. The drain has no budget: it returns once the writer has
-committed the last event accepted before it, however slow the disk's flushes are, and only a 120 s
-`DRAIN_CEILING` ends it early, logged at error level with the number of accepted events left
-unpersisted. `Runtime::shutdown` kills no PTY worker; `swarmd` stops them itself first (see [Runtime Modes](#runtime-modes)).
+end, so that nothing more is dispatched, end every message that waits for an agent, shut every live agent
+session down (in-flight turns get their settlement) and wait until the scheduler is idle, all within the
+caller's session budget (2.5 s in both shells; a slow log takes nothing from it, since an ending needs only to
+be queued by then). A session that outlasts the budget, as a hung provider on a busy host can, ends its
+questions and its turn in the log at once (`AgentSession::end_in_log`), and nothing its provider still does is
+logged. Then drain the event writer and record the exact head seq. Closing the event sinks and queuing the
+writer's shutdown barrier are one step under the sinks' lock, which every emit holds across its closed check and
+its send, so an emit racing shutdown is either queued ahead of the barrier or refused at the sink; a record
+found behind the barrier is logged at error level with its type tag, never emitted. The drain has no budget: it
+returns once the writer has committed the last event accepted before it, however slow the disk's flushes are,
+and only a 120 s `DRAIN_CEILING` ends it early, logged at error level with the number of accepted events left
+unpersisted. `Runtime::shutdown` kills no PTY worker; `swarmd` stops them itself first (see [Runtime
+Modes](#runtime-modes)).
 
 ### The command registry
 
@@ -458,7 +460,8 @@ session reach its `Arc<dyn AgentSession>` through the
   file in the worktree; the Codex adapter refuses a session whose applied policy is looser than requested.
 - **Exactly one `agent_turn_settled` for each message**, with its `requestId`. `send_turn` decides who writes
   it. `Ok` means that the session has written it or will, synthesised ("Process Exited Without A Receipt
-  (<cause>)", the cause being the known teardown reason or the stderr tail) if the process ends first. `Err`
+  (<cause>)", the cause being the known teardown reason or the stderr tail) if the process ends first, or
+  "The App Closed Before This Turn Ended" if the app closes its log before the process is dead. `Err`
   means that the session has written neither a start nor a settle and never will, so the caller ends the
   message (`settle_unsent`). `send_turn` on a busy session is `AgentSessionBusy`.
 - **A turn that Codex runs by itself is a turn.** For a thread goal Codex begins turns that no message asked

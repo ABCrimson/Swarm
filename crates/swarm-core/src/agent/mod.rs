@@ -81,6 +81,11 @@ pub(crate) use snapshot::listed_session;
 /// (`Stderr: …` or `No Stderr Output`). Both adapters settle with it.
 pub(crate) const PROCESS_EXITED_WITHOUT_RECEIPT: &str = "Process Exited Without A Receipt";
 
+/// The settlement error of a turn whose provider child was not yet seen dead
+/// when the app closed its log
+/// ([`adapter::AgentSession::end_in_log`]).
+pub(crate) const APP_CLOSED_BEFORE_THE_TURN_ENDED: &str = "The App Closed Before This Turn Ended";
+
 cfg_select! {
     unix => {
         /// The terminating signal's name for a Unix exit status (`SIGKILL` for

@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use crate::Paths;
 use crate::agent::scheduler::execute_turn;
@@ -43,6 +44,15 @@ pub const EVENT_LOG_FILE: &str = "swarm-events.db";
 /// `swarmd` writes and reads it; `swarm-core` owns the name so the file
 /// commands' deny lists name the same file.
 pub const DAEMON_TOKEN_FILE: &str = "daemon-token";
+
+/// How long [`Runtime::shutdown`] waits, once its sessions had their time, for
+/// the scheduler to give back the messages that still wait, and again for it to
+/// go quiet once the turns are ended. It needs no process and no disk for
+/// either; the longest wait in it is 200 ms for the rest of a provider's stderr.
+const LATE_ENDINGS: Duration = Duration::from_millis(500);
+
+/// The ending of a message that still waited when the app closed.
+const CLOSED_BEFORE_SENT: &str = "The App Closed Before This Message Was Sent";
 
 /// What the runtime found wrong while it started, oldest first. No client is
 /// connected that early and `system_log` events are never replayed, so
@@ -270,10 +280,15 @@ impl Runtime {
     /// dispatched, is recorded as well.
     ///
     /// Agent sessions, attaches, sends, stops and that wait included, get up
-    /// to `session_timeout` in total; a session that outlives it may leave
-    /// its running turn without an ending. A slow log takes nothing from that
-    /// budget: an ending needs only to be queued in it. A message that was on
-    /// its way to the log is ended by the writer when its row lands (see
+    /// to `session_timeout` in total. When that is over (the kill of a hung
+    /// provider can take seconds on a busy host), the messages that still wait
+    /// are ended, and each session that is not down yet ends its questions and
+    /// its turn in the log at once
+    /// ([`crate::agent::adapter::AgentSession::end_in_log`]). What its provider
+    /// does after that is in no log. This takes milliseconds, and at most 1 s
+    /// more if the scheduler hangs. A slow log takes nothing from the budget: an
+    /// ending needs only to be queued in it. A message that was on its way to
+    /// the log is ended by the writer when its row lands (see
     /// `commands::agent::record`). The engine drain has no budget: it
     /// waits until the writer has committed the last event accepted before
     /// it, however slow the disk's flushes are, and gives up only at
@@ -292,36 +307,35 @@ impl Runtime {
     pub async fn shutdown(&self, session_timeout: Duration) -> Result<u64, AppError> {
         self.metrics_cancel.cancel();
 
-        let workers = self.registry.list_workers();
+        let workers: Vec<Uuid> = self
+            .registry
+            .list_workers()
+            .iter()
+            .map(|worker| worker.id)
+            .collect();
         // Dropped at the end of this function: see the doc.
         let _closing: Vec<_> = workers
             .iter()
-            .map(|worker| self.agent_session_registry.mark_closing(worker.id))
+            .map(|worker_id| self.agent_session_registry.mark_closing(*worker_id))
             .collect();
         let mut sessions = JoinSet::new();
-        for worker in workers {
+        for &worker_id in &workers {
             let registry = self.agent_session_registry.clone();
             let (scheduler, sink) = (Arc::clone(&self.scheduler), self.sink.clone());
             sessions.spawn(async move {
-                registry.wait_in_flight(worker.id).await;
-                end_waiting(
-                    &scheduler,
-                    &sink,
-                    worker.id,
-                    "The App Closed Before This Message Was Sent",
-                )
-                .await;
-                if let Some(session) = registry.take_session(&worker.id)
+                registry.wait_in_flight(worker_id).await;
+                end_waiting(&scheduler, &sink, worker_id, CLOSED_BEFORE_SENT).await;
+                if let Some(session) = registry.take_session(&worker_id)
                     && let Err(e) = session.shutdown().await
                 {
-                    tracing::warn!(worker_id = %worker.id, error = %e, "agent session shutdown failed");
+                    tracing::warn!(%worker_id, error = %e, "agent session shutdown failed");
                 }
-                registry.wait_stopped(worker.id).await;
+                registry.wait_stopped(worker_id).await;
             });
         }
         // `join_next`, not `join_all`: `join_all` re-raises a panicked
         // session task, which would skip the engine drain below.
-        let drain = async move {
+        let drain = async {
             while let Some(joined) = sessions.join_next().await {
                 if let Err(e) = joined {
                     tracing::warn!(error = %e, "an agent session shutdown task failed");
@@ -329,8 +343,28 @@ impl Runtime {
             }
             self.scheduler.wait_idle().await;
         };
-        if tokio::time::timeout(session_timeout, drain).await.is_err() {
-            tracing::warn!("agent sessions did not all shut down in time");
+        // Pinned here: dropped, it would abort the tasks, and with them the
+        // registry's hold on the sessions they are stopping.
+        let mut drain = std::pin::pin!(drain);
+        if tokio::time::timeout(session_timeout, &mut drain)
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                "agent sessions did not all shut down in time; ending in the log what they left open"
+            );
+            // First what waits: the end of a running turn would dispatch it.
+            let withdrawn = tokio::time::timeout(LATE_ENDINGS, async {
+                for &worker_id in &workers {
+                    end_waiting(&self.scheduler, &self.sink, worker_id, CLOSED_BEFORE_SENT).await;
+                }
+            })
+            .await;
+            self.agent_session_registry.end_all_in_log();
+            let quiet = tokio::time::timeout(LATE_ENDINGS, self.scheduler.wait_idle()).await;
+            if withdrawn.and(quiet).is_err() {
+                tracing::error!("the agent scheduler hangs; a message may have no ending");
+            }
         }
 
         let engine = self.engine.clone();
@@ -490,7 +524,6 @@ mod tests {
     use std::path::Path;
 
     use serde_json::{Value, json};
-    use uuid::Uuid;
 
     use super::*;
     use crate::agent::adapter::{AgentAdapter, AgentSpawnSpec};
@@ -944,13 +977,11 @@ mod tests {
         runtime.shutdown(Duration::from_secs(1)).await.unwrap();
     }
 
-    /// A Codex that does not go when its stdin closes is killed within the
-    /// 2.5 s both shells give a close, so its message still gets an ending.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn test_a_close_ends_the_message_of_a_codex_that_hangs() {
-        let (dir, _cleanup) = temp_dir("runtime-close-codex");
-        let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
-        let ctx = Ctx::from_runtime(&runtime);
+    /// A worker in `dir` whose Codex takes one message, which this sends, then
+    /// says nothing more and does not go when its stdin closes. The adapter is
+    /// for [`CodexAdapter::wait_worker_children`].
+    async fn hung_codex(runtime: &Runtime, dir: &Path) -> (Ctx, Uuid, CodexAdapter, Value) {
+        let ctx = Ctx::from_runtime(runtime);
         let config = json!({ "config": { "name": "Hangs", "cwd": dir } });
         let worker = spawn_worker(ctx.clone(), config).await.unwrap();
         let id: Uuid = worker.as_str().unwrap().parse().unwrap();
@@ -979,13 +1010,70 @@ mod tests {
             session.snapshot()?.turn
         })
         .await;
+        (ctx, id, adapter, running)
+    }
+
+    /// Within the 2.5 s both shells give a close, such a Codex is killed and its
+    /// message ended. On a host too busy for that the close ends the message
+    /// itself.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_a_close_ends_the_message_of_a_codex_that_hangs() {
+        let (dir, _cleanup) = temp_dir("runtime-close-codex");
+        let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+        let (_ctx, id, adapter, running) = hung_codex(&runtime, &dir).await;
 
         runtime.shutdown(Duration::from_millis(2500)).await.unwrap();
 
         let ended = endings(&dir, &running);
+        adapter.wait_worker_children(id).await;
         end_shell(&runtime, id);
-        let died = json!("Process Exited Without A Receipt (No Stderr Output)");
-        assert_eq!(ended, [(died, json!(true))]);
+        let [(why, cancelled)] = &ended[..] else {
+            panic!("one ending: {ended:?}");
+        };
+        assert_eq!(*cancelled, json!(true));
+        assert!(
+            [
+                "Process Exited Without A Receipt (No Stderr Output)",
+                "The App Closed Before This Turn Ended",
+            ]
+            .contains(&why.as_str().unwrap()),
+            "{why}"
+        );
+    }
+
+    /// The budget runs out before the Codex is dead, or before anybody could
+    /// stop it, because an attach is still under way. The message it has and the
+    /// one that waits are ended before the log closes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_a_close_out_of_time_ends_every_message_itself() {
+        for attaching in [false, true] {
+            let (dir, _cleanup) = temp_dir("runtime-close-late-codex");
+            let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+            let (ctx, id, adapter, running) = hung_codex(&runtime, &dir).await;
+            let waiting = send(&ctx, id, "b").await;
+            let registry = &runtime.agent_session_registry;
+            let attach = attaching.then(|| registry.begin_attach(id).unwrap());
+
+            // Less than the 1 s a Codex has to go before it is killed.
+            runtime.shutdown(Duration::from_millis(100)).await.unwrap();
+
+            let ended = [&running, &waiting].map(|request| endings(&dir, request));
+            drop(attach);
+            if let Some(session) = registry.take_session(&id) {
+                session.shutdown().await.unwrap();
+            }
+            adapter.wait_worker_children(id).await;
+            end_shell(&runtime, id);
+            let closed = |why: &str| vec![(json!(why), json!(true))];
+            assert_eq!(
+                ended,
+                [
+                    closed("The App Closed Before This Turn Ended"),
+                    closed("The App Closed Before This Message Was Sent"),
+                ],
+                "{attaching}"
+            );
+        }
     }
 
     /// A message that left the queue, but not yet for its session, is ended by

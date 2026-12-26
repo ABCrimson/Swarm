@@ -539,8 +539,10 @@ fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: Block
 /// acknowledgement to clear.
 ///
 /// The settle says `cancelled` when the turn did not end well and a person
-/// stopped it, or Codex calls it `interrupted`; the questions end as
-/// cancelled exactly then. Who interrupted a sub-agent's turn is not known.
+/// stopped it or its session, or Codex calls it `interrupted` while the session
+/// is open; the questions end as cancelled exactly then. Codex can call a turn
+/// interrupted because its stdin closed, and when the session failed that was
+/// nobody's stop. Who interrupted a sub-agent's turn is not known.
 fn on_turn_completed(shared: &Shared, own_thread: bool, turn: Turn) {
     let mut inner = shared.state.lock();
     if inner.over {
@@ -558,11 +560,12 @@ fn on_turn_completed(shared: &Shared, own_thread: bool, turn: Turn) {
         inner.turn = TurnSlot::Idle;
     }
 
-    let cancelling = unasked
-        .as_ref()
-        .map_or(the_messages && inner.cancelling, |own| own.cancelling);
+    let cancelling = inner.stopped
+        || unasked
+            .as_ref()
+            .map_or(the_messages && inner.cancelling, |own| own.cancelling);
     let settles = the_messages || unasked.is_some();
-    let interrupted = turn.status == TurnStatus::Interrupted;
+    let interrupted = turn.status == TurnStatus::Interrupted && !inner.closing;
     let stopped = settles && turn.status != TurnStatus::Completed && (cancelling || interrupted);
     let by = if stopped {
         ResolvedBy::TurnCancelled

@@ -667,6 +667,17 @@ pub trait AgentSession: Send + Sync {
     /// not a fabricated estimate. See the trait's concurrency contract
     /// above for the "never zero, never two" half of this invariant.
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>>;
+
+    /// Ends now, in the log, each question and turn that is still open, because
+    /// the app closes its log before [`Self::shutdown`] is done or could begin.
+    /// The app's close is a person's, so the turns settle as cancelled, unless
+    /// the session had failed before. Nothing that the provider still does is
+    /// logged after this, and a shutdown under way goes on. Never waits. A
+    /// second call, or one after the shutdown, changes nothing.
+    ///
+    /// The default does nothing, which is right only for a session whose
+    /// `shutdown` waits for no process.
+    fn end_in_log(&self) {}
 }
 
 #[cfg(test)]

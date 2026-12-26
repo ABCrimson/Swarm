@@ -138,7 +138,7 @@ pub(super) struct Settled {
 pub(super) struct Unasked {
     pub(super) id: TurnId,
     pub(super) started_at_ms: i64,
-    /// A person stopped it, as [`Inner::cancelling`] says of a message's turn.
+    /// A person cancelled it, as [`Inner::cancelling`] says of a message's turn.
     pub(super) cancelling: bool,
 }
 
@@ -162,8 +162,8 @@ pub(super) struct Inner {
     pub(super) unasked: Option<Unasked>,
     /// When `send_turn` took the slot, Unix ms.
     pub(super) turn_started_at_ms: i64,
-    /// A person stopped the turn in the slot: with
-    /// [`super::CodexSession::cancel`], or with a shutdown that found it.
+    /// A person stopped the turn in the slot, with
+    /// [`super::CodexSession::cancel`].
     pub(super) cancelling: bool,
     pub(super) blocks: BlockIndex,
     /// Latest `thread/tokenUsage/updated` payload and its turn.
@@ -194,6 +194,11 @@ pub(super) struct Inner {
     /// nothing is asked. What Codex still writes is logged until
     /// [`Self::over`].
     pub(super) closing: bool,
+    /// It was a person who closed the session, so every turn that ends with it
+    /// was stopped by a person, one that Codex starts meanwhile included. Set
+    /// only in the critical section that sets [`Self::closing`]: a session that
+    /// failed first is nobody's stop.
+    pub(super) stopped: bool,
     /// Teardown ended what Codex left open: nothing else is logged but the
     /// session's exit.
     pub(super) over: bool,
@@ -220,6 +225,7 @@ impl Inner {
             home_lease,
             announced: false,
             closing: false,
+            stopped: false,
             over: false,
         }
     }
@@ -262,6 +268,13 @@ impl Inner {
             started_at_ms: clock::unix_millis(),
             cancelling: false,
         });
+    }
+
+    /// Marks the session closing because a person said so, unless it closes
+    /// already.
+    pub(super) fn close_for_a_person(&mut self) {
+        self.stopped |= !self.closing;
+        self.closing = true;
     }
 
     /// Whether Codex runs `turn_id` by itself.
@@ -388,7 +401,7 @@ impl Shared {
         method: &'static str,
         params: P,
     ) -> Result<Value, RequestFailure> {
-        let (reply, response) = oneshot::channel();
+        let (reply, mut response) = oneshot::channel();
         let (done, written) = oneshot::channel();
         let id = {
             let mut inner = self.state.lock();
@@ -406,20 +419,27 @@ impl Shared {
             }
             id
         };
-        let write_failure = match written.await {
-            Ok(Ok(())) => None,
-            Ok(Err(error)) => Some(RequestFailure::Write(error)),
-            Err(_) => Some(RequestFailure::Closed),
+        let answered = |response| match response {
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(error)) => Err(RequestFailure::Rejected(error)),
+            Err(_) => Err(RequestFailure::Closed),
+        };
+        let write_failure = tokio::select! {
+            biased;
+            written = written => match written {
+                Ok(Ok(())) => None,
+                Ok(Err(error)) => Some(RequestFailure::Write(error)),
+                Err(_) => Some(RequestFailure::Closed),
+            },
+            // The write can hang on a Codex that reads nothing, and the session
+            // end meanwhile.
+            response = &mut response => return answered(response),
         };
         if let Some(failure) = write_failure {
             self.state.lock().pending.remove(&id);
             return Err(failure);
         }
-        match response.await {
-            Ok(Ok(result)) => Ok(result),
-            Ok(Err(error)) => Err(RequestFailure::Rejected(error)),
-            Err(_) => Err(RequestFailure::Closed),
-        }
+        answered(response.await)
     }
 
     /// Queues a notification without waiting for the write.

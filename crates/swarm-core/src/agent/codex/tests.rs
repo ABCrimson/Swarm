@@ -4053,6 +4053,209 @@ async fn a_message_acknowledged_during_the_stop_has_its_turn() {
     assert_eq!(position(&events, is_exit), events.len() - 1);
 }
 
+/// A session that a teardown finds with the message's turn `t` running, and
+/// every event it writes until it is dropped. Its child is gone and its reader
+/// says nothing of the last line, so a teardown waits `OUTPUT_DRAIN_LIMIT` and
+/// the test speaks for Codex meanwhile.
+fn closing_session() -> (Arc<CodexSession>, std::thread::JoinHandle<Vec<SwarmEvent>>) {
+    let (shared, rows) = waiting_session();
+    shared.state.lock().announced = true;
+    // A thread of its own: the exit waits for the log to acknowledge it.
+    let told = std::thread::spawn(move || rows.into_iter().map(|row| row.event).collect());
+    tell(&shared, "turn/started", "t");
+    let session = CodexSession {
+        shared,
+        thread_id: THREAD.to_owned(),
+    };
+    (Arc::new(session), told)
+}
+
+/// Resolves once a teardown of `session` has begun.
+async fn closing(session: &CodexSession) {
+    wait_for("the teardown", || {
+        session.shared.state.lock().closing.then_some(())
+    })
+    .await;
+}
+
+/// (turn, status, cancelled) of each settle in `events`.
+fn settled_as(events: &[SwarmEvent]) -> Vec<(&str, AgentTurnStatus, Option<bool>)> {
+    settlements(events)
+        .into_iter()
+        .map(|end| (end.turn_id.as_str(), end.status, end.cancelled))
+        .collect()
+}
+
+/// Codex ends its turn while a person stops the session, and goes on with one
+/// of its own, as it does for a thread goal. The stop ends that one too.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_starts_while_a_person_stops_the_session_is_stopped() {
+    let (session, told) = closing_session();
+    let stop = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.shutdown().await }
+    });
+    closing(&session).await;
+    tell(&session.shared, "turn/completed", "t");
+    tell(&session.shared, "turn/started", "g");
+    stop.await.expect("join").expect("shutdown");
+    drop(session);
+    let events = told.join().expect("the log");
+    assert_eq!(
+        settled_as(&events),
+        [
+            ("t", AgentTurnStatus::Ok, None),
+            ("g", AgentTurnStatus::Error, Some(true))
+        ]
+    );
+}
+
+/// A teardown that nobody asked for closes stdin, and Codex may call the turn
+/// interrupted for it. No person stopped it.
+#[tokio::test(start_paused = true)]
+async fn a_turn_codex_interrupts_when_its_session_fails_is_not_stopped() {
+    let (session, told) = closing_session();
+    let end = tokio::spawn({
+        let shared = Arc::clone(&session.shared);
+        async move { teardown(&shared).await }
+    });
+    closing(&session).await;
+    let interrupted = json!({ "id": "t", "status": "interrupted" });
+    line(&session.shared, turn_line("turn/completed", interrupted));
+    end.await.expect("join");
+    drop(session);
+    let events = told.join().expect("the log");
+    assert_eq!(settled_as(&events), [("t", AgentTurnStatus::Error, None)]);
+}
+
+/// A Cancel that comes while a failed session ends stops nothing, and returns
+/// once the turn has its ending.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_during_a_teardown_waits_for_the_turns_end_and_claims_nothing() {
+    let (session, told) = closing_session();
+    let end = tokio::spawn({
+        let shared = Arc::clone(&session.shared);
+        async move { teardown(&shared).await }
+    });
+    closing(&session).await;
+    session.cancel("t".to_owned()).await.expect("cancel");
+    assert_eq!(session.shared.state.lock().turn, TurnSlot::Idle);
+    end.await.expect("join");
+    drop(session);
+    let events = told.join().expect("the log");
+    assert_eq!(settled_as(&events), [("t", AgentTurnStatus::Error, None)]);
+}
+
+/// Something holds a dead Codex's stdout open, so its lines come after the
+/// session's exit. The log takes none of them.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_logged_after_the_exit() {
+    let (session, told) = closing_session();
+    session.shutdown().await.expect("shutdown");
+    let item = json!({
+        "type": "commandExecution", "id": "c", "command": "make", "cwd": "/w",
+        "status": "completed",
+    });
+    for method in ["item/started", "item/completed"] {
+        let params = json!({ "threadId": THREAD, "turnId": "t", "item": item });
+        line(
+            &session.shared,
+            json!({ "method": method, "params": params }),
+        );
+    }
+    tell(&session.shared, "turn/started", "g");
+    tell(&session.shared, "turn/completed", "g");
+    drop(session);
+    let events = told.join().expect("the log");
+    assert_eq!(position(&events, is_exit), events.len() - 1, "{events:#?}");
+}
+
+/// The app closes its log while a session is still being stopped. What is open
+/// ends there and then, once, and as cancelled unless the session had failed;
+/// what Codex still says is not logged.
+#[tokio::test(start_paused = true)]
+async fn what_is_open_when_the_log_closes_ends_at_once() {
+    for failed in [false, true] {
+        let (session, told) = closing_session();
+        line(&session.shared, ask_line(3, "t"));
+        let end = tokio::spawn({
+            let session = Arc::clone(&session);
+            async move {
+                if failed {
+                    teardown(&session.shared).await;
+                } else {
+                    session.shutdown().await.expect("shutdown");
+                }
+            }
+        });
+        closing(&session).await;
+        session.end_in_log();
+        session.end_in_log();
+        tokio::time::timeout(
+            Duration::from_millis(1),
+            session.await_turn_completion("t".to_owned()),
+        )
+        .await
+        .expect("the turn is over at once")
+        .expect("await");
+        tell(&session.shared, "turn/completed", "t");
+        end.await.expect("join");
+        drop(session);
+
+        let events = told.join().expect("the log");
+        let ends: Vec<_> = events[2..]
+            .iter()
+            .map(|event| match event {
+                SwarmEvent::AgentPermissionResolved(end) => json!(end.by),
+                SwarmEvent::AgentTurnSettled(end) => json!([end.error, end.cancelled]),
+                SwarmEvent::AgentSessionExited(_) => json!("exit"),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let cancelled = (!failed).then_some(true);
+        assert_eq!(
+            ends,
+            [
+                json!("session_closed"),
+                json!(["The App Closed Before This Turn Ended", cancelled]),
+                json!("exit"),
+            ]
+        );
+    }
+}
+
+/// The log closes while a message is being written to a Codex that reads
+/// nothing. No turn began, so the message goes back to its caller, who ends it.
+#[tokio::test(start_paused = true)]
+async fn a_message_on_its_way_when_the_log_closes_is_given_back() {
+    let (tx, rows) = std::sync::mpsc::channel();
+    let shared = shared_for_test(EventSink::new(tx));
+    let (writer, mut lines) = tokio::sync::mpsc::unbounded_channel();
+    {
+        let mut inner = shared.state.lock();
+        inner.announced = true;
+        inner.writer = Some(writer);
+    }
+    let session = Arc::new(CodexSession {
+        shared,
+        thread_id: THREAD.to_owned(),
+    });
+    let sent = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.send_turn(go()).await }
+    });
+    // Held, so its write never ends.
+    let _message = lines.recv().await.expect("the message");
+    session.end_in_log();
+    let error = tokio::time::timeout(Duration::from_secs(1), sent)
+        .await
+        .expect("given back")
+        .expect("join")
+        .expect_err("no turn");
+    assert_matches!(&error, AppError::Ipc(m) if m.contains("closed before acknowledging"));
+    assert_eq!(rows.try_iter().count(), 0);
+}
+
 // ── Probe ────────────────────────────────────────────────────────────
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

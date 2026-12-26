@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::mem;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
@@ -254,6 +254,16 @@ pub(super) struct Shared {
 }
 
 impl Shared {
+    /// A person ends the session, so the turn in flight settles as cancelled,
+    /// unless a teardown that nobody asked for began first (the CLI crashed).
+    pub(super) fn stop_for_a_person(&self, inner: &mut Inner) {
+        if !self.teardown_started.load(Ordering::Acquire)
+            && let Some(turn) = &mut inner.turn
+        {
+            turn.cancelling = true;
+        }
+    }
+
     /// Publishes the in-flight turn. Called with `state` locked, so the
     /// watched value never disagrees with `Inner::turn`.
     pub(super) fn publish_in_flight(&self, turn: Option<&TurnState>) {

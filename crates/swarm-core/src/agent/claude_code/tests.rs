@@ -1826,6 +1826,32 @@ async fn cancel_without_a_receipt_falls_back_to_a_kill() {
     );
 }
 
+/// The app closes its log while a hung CLI still runs. Its turn and its question
+/// end there and then, once, and the shutdown that follows writes the exit only.
+#[tokio::test]
+async fn what_is_open_when_the_log_closes_ends_at_once() {
+    for (script, asked) in [("hang_mid_turn.mjs", 0), ("interactive_permission.mjs", 1)] {
+        let harness = Harness::new();
+        let session = harness.spawn(script).await;
+        let turn = send(session.as_ref(), "go").await;
+        harness
+            .recorder
+            .wait_for("agent_permission_request", asked)
+            .await;
+        session.end_in_log();
+        session.end_in_log();
+        harness.recorder.wait_for("agent_turn_settled", 1).await;
+        let settled = settled_for(&harness.recorder, &turn);
+        assert_eq!(settled.len(), 1, "{script}");
+        assert_eq!(settled[0]["error"], "The App Closed Before This Turn Ended");
+        assert_eq!(settled[0]["cancelled"], true);
+        assert_eq!(harness.recorder.count("agent_permission_resolved"), asked);
+        session.shutdown().await.expect("shutdown");
+        assert_eq!(settled_for(&harness.recorder, &turn).len(), 1, "{script}");
+        assert_eq!(harness.recorder.count("agent_session_exited"), 1);
+    }
+}
+
 #[tokio::test]
 async fn cancelling_a_settled_turn_is_a_no_op() {
     let harness = Harness::new();

@@ -96,7 +96,7 @@ pub(super) enum End {
     Withdrawn,
     /// The provider closed it or its turn, perhaps because of the answer.
     Settled(ResolvedBy),
-    /// The process is gone.
+    /// The process is gone, or the app closes its log before that.
     Closed,
 }
 

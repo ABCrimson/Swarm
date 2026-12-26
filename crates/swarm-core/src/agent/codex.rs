@@ -117,7 +117,9 @@
 //! log, and its own `turn/completed` counts. Only then does `teardown` end what
 //! is left and emit `agent_session_exited`, and no event of the session follows
 //! that. A request that comes meanwhile is dropped without a row, because
-//! nobody can answer it.
+//! nobody can answer it. An app close that cannot wait so long ends what is
+//! open itself ([`AgentSession::end_in_log`]); then only the exit is still
+//! emitted.
 //!
 //! ## `never` and `danger-full-access` are unconstructible
 //!
@@ -156,7 +158,7 @@ use self::process::{
 use self::protocol::{TurnInterruptParams, TurnStartParams, TurnStartResponse, UserInput, method};
 use self::reader::{approval_answer, run_reader};
 use self::state::{BlockIndex, Inner, RequestFailure, Settled, Shared, TurnSlot, wait_settled};
-use self::teardown::{abandon_on_drop, teardown};
+use self::teardown::{abandon_on_drop, end_in_log, teardown};
 use self::tier::{codex_capabilities, parse_trust_tier, requested_model};
 
 use crate::agent::adapter::{
@@ -209,9 +211,10 @@ struct Timeouts {
     /// before the session is shut down instead.
     interrupt_settle: Duration,
     /// How long the child gets to exit after its stdin closes before it
-    /// is killed. An app close gives a session 2.5 s in all, and a Codex that
-    /// hangs must be dead, its output read (`OUTPUT_DRAIN_LIMIT` in
-    /// `teardown`) and its turn settled within that.
+    /// is killed. An app close gives a session 2.5 s in all, in which a Codex
+    /// that hangs is dead, its output read (`OUTPUT_DRAIN_LIMIT` in
+    /// `teardown`) and its turn settled, unless the host is so busy that the
+    /// kill takes longer: then [`AgentSession::end_in_log`] ends the turn.
     graceful_exit: Duration,
     /// Each [`CodexAdapter::probe`] subprocess.
     probe: Duration,
@@ -975,24 +978,18 @@ impl AgentSession for CodexSession {
         })
     }
 
-    /// Whoever asks for this stops the turns that run, so they settle as
-    /// cancelled. A teardown that began first (the server died) is nobody's
-    /// stop, and a later call changes nothing of it.
+    /// Whoever asks for this stops the turns that run and any that Codex still
+    /// starts, so they settle as cancelled. A teardown that began first (the
+    /// server died) is nobody's stop, and a later call changes nothing of it.
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
         let shared = Arc::clone(&self.shared);
         Box::pin(async move {
-            {
-                let mut inner = shared.state.lock();
-                if !inner.closing {
-                    if inner.turn != TurnSlot::Idle {
-                        inner.cancelling = true;
-                    }
-                    if let Some(own) = &mut inner.unasked {
-                        own.cancelling = true;
-                    }
-                }
-            }
+            shared.state.lock().close_for_a_person();
             Ok(teardown(&shared).await)
         })
+    }
+
+    fn end_in_log(&self) {
+        end_in_log(&self.shared);
     }
 }

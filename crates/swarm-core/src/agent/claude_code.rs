@@ -122,7 +122,9 @@
 //! then gets a synthesized settlement (Condition B,
 //! [`AgentSession::shutdown`]). A turn that a person stopped, by cancel or
 //! shutdown, settles with `cancelled`; one whose CLI died does not, and
-//! neither does one that ended well before the stop took hold.
+//! neither does one that ended well before the stop took hold. An app close
+//! that cannot wait for the teardown ends what is open itself
+//! ([`AgentSession::end_in_log`]).
 
 mod instructions;
 mod process;
@@ -151,7 +153,7 @@ use uuid::Uuid;
 use self::process::{HandshakeError, Process, handshake, resolve_program};
 use self::reader::{run_reader, watch_framer_errors};
 use self::state::{Inner, Shared, Status, Stop, TurnState};
-use self::teardown::teardown;
+use self::teardown::{end_in_log, teardown};
 use self::tier::{
     accepted_permission_modes, build_claude_flags, cap_repo_deny, claude_code_capabilities,
     parse_trust_tier, probe_flags, repo_deny_entries,
@@ -1078,16 +1080,13 @@ impl AgentSession for ClaudeCodeSession {
     /// nobody's stop, and a later call changes nothing of it.
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
         Box::pin(async move {
-            {
-                let mut inner = self.shared.state.lock();
-                if !self.shared.teardown_started.load(Ordering::Acquire)
-                    && let Some(turn) = &mut inner.turn
-                {
-                    turn.cancelling = true;
-                }
-            }
+            self.shared.stop_for_a_person(&mut self.shared.state.lock());
             Ok(teardown(&self.shared, Stop::Graceful).await)
         })
+    }
+
+    fn end_in_log(&self) {
+        end_in_log(&self.shared);
     }
 }
 

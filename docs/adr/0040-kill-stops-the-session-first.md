@@ -131,8 +131,8 @@ is dropped, so from there the attach can take no new lease, and a child it was s
 blocking task still in `homes.prepare` or process creation) already holds one. After `wait_stopped`,
 `kill_worker` waits up to 10 s for the worker's leases in both adapters to reach zero, and only then runs
 `do_kill_worker`, which removes the worktree. A reap that outlives the bound is logged and the kill
-goes on. Deleting a Codex worker's private home waits on the same leases (again up to 10 s, then keeping
-the home and logging).
+goes on. Deleting a Codex worker's private home waits on the same leases (again up to 10 s, then the home
+stays until the next start deletes it).
 
 What stays open from the Consequences: a kill dropped mid-shutdown still releases its `SessionStop`
 while the Claude Code teardown may be reaping.
@@ -176,9 +176,17 @@ that wait too (`SendPermit::unless_closing`), after 250 ms in which a healthy lo
 sent, and the event writer puts its ending right behind its row when the row lands
 (`EventSink::emit_awaiting_seq_or`).
 
+An app close can still run out of its 2.5 s, because the kill of a hung provider takes seconds on a busy host.
+The log must not wait for that and must not lose the endings either, so the close then ends what is open itself:
+first the messages that wait, because the end of a running turn would dispatch the next, then every question and
+turn of each session that is not down (`AgentSession::end_in_log`), as "The App Closed Before This Turn Ended".
+From there nothing the provider still does is in the log. The registry's fence therefore keeps the sessions that
+are being stopped, not only their number.
+
 Pinned by `test_a_kill_ends_each_waiting_request_once_before_the_worker_is_gone`,
 `test_a_request_acknowledged_too_late_is_ended`,
 `test_sends_that_race_a_stop_and_a_kill_are_ended_once_or_never_recorded` (`commands/agent.rs`),
 `test_a_kill_waits_for_a_send_and_refuses_the_next` (`agent/registry.rs`),
+`test_a_close_out_of_time_ends_every_message_itself`,
 `test_a_close_that_meets_a_send_on_a_hanging_log_ends_every_message` and
 `test_a_message_the_close_overtook_is_ended_and_never_sent` (`runtime.rs`).

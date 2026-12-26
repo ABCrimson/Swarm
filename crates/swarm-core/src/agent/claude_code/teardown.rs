@@ -7,11 +7,12 @@ use std::time::Duration;
 
 use super::SHUTDOWN_GRACE;
 use super::process::{kill_tree_and_reap, reap_after_stop};
-use super::state::{Shared, Stop};
+use super::state::{Inner, Shared, Stop};
 use crate::agent::adapter::{AgentTurnStatus, ExitSummary};
 use crate::agent::snapshot::End;
 use crate::agent::{
-    PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, drained_stderr_snippet, signal_name,
+    APP_CLOSED_BEFORE_THE_TURN_ENDED, PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic,
+    drained_stderr_snippet, signal_name,
 };
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
 use crate::worker::proc::{ExitSequence, stop_tree};
@@ -168,10 +169,8 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
         .send_modify(|status| status.exit = Some(summary));
 }
 
-/// Ends what the dead CLI left open, in one critical section: writes the start
-/// of a turn whose message was written and that has none yet, ends the asks
-/// ([`End::Closed`]) and synthesizes Condition B's settlement for a turn that
-/// never got its receipt. Nothing the reader still handles is logged after it.
+/// [`end_open`] for a CLI that is dead: a turn it left has the cause SWARM
+/// knows, or the stderr it left, as its reason.
 async fn end_what_is_left(shared: &Shared) {
     // Read before the lock, for the turn that needs it.
     let detail = match shared.teardown_cause.get() {
@@ -181,13 +180,38 @@ async fn end_what_is_left(shared: &Shared) {
         }
         None => String::new(),
     };
-    let mut guard = shared.state.lock();
-    let inner = &mut *guard;
+    end_open(
+        shared,
+        &mut shared.state.lock(),
+        format!("{PROCESS_EXITED_WITHOUT_RECEIPT} ({detail})"),
+    );
+}
+
+/// Ends for the log what is open while the CLI may still run, because the log
+/// closes before a teardown is done with it: the turn says that the app closed.
+/// The teardown goes on, and finds nothing left to end.
+pub(super) fn end_in_log(shared: &Shared) {
+    let mut inner = shared.state.lock();
+    shared.stop_for_a_person(&mut inner);
+    inner.closing = true;
+    end_open(
+        shared,
+        &mut inner,
+        APP_CLOSED_BEFORE_THE_TURN_ENDED.to_owned(),
+    );
+}
+
+/// Ends what is open, in the critical section that `inner` is: writes the start
+/// of a turn whose message was written and that has none yet, ends the asks
+/// ([`End::Closed`]) and synthesizes Condition B's settlement, with `error` as
+/// its reason, for a turn that never got its receipt. Nothing the reader still
+/// handles is logged after it.
+fn end_open(shared: &Shared, inner: &mut Inner, error: String) {
     inner.over = true;
     let in_flight = inner.turn.take();
 
-    // The child is gone, so no write can still succeed: a message or an
-    // answer that is not written by now counts as never sent.
+    // Nothing is written after this: a message or an answer that is not
+    // written by now counts as never sent.
     let in_flight = in_flight.map(|mut turn| {
         if !turn.delivery.void_unfinished() {
             // The CLI has the message, though nothing it did said so.
@@ -208,7 +232,7 @@ async fn end_what_is_left(shared: &Shared) {
             worker_id: shared.worker_id,
             turn_id: turn.id,
             status: AgentTurnStatus::Error,
-            error: Some(format!("{PROCESS_EXITED_WITHOUT_RECEIPT} ({detail})")),
+            error: Some(error),
             cost_usd: None,
             usage: None,
             duration_ms: 0,
