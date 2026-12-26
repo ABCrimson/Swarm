@@ -425,10 +425,10 @@ describe("agentSendTurn and agentPermissionRespond", () => {
       clientRequestId: "mine",
     });
     await expect(agentSendTurn("w", "Go")).resolves.toBeNull();
-    expect(Object.keys(vi.mocked(tauriInvoke).mock.lastCall?.[1] ?? {})).toEqual([
-      "workerId",
-      "prompt",
-    ]);
+    // Both transports send JSON, which leaves out a key without a value.
+    expect(JSON.stringify(vi.mocked(tauriInvoke).mock.lastCall?.[1])).toBe(
+      '{"workerId":"w","prompt":"Go"}',
+    );
     vi.mocked(tauriInvoke)
       .mockResolvedValueOnce({ applied: false })
       .mockResolvedValueOnce(null)

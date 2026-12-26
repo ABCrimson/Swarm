@@ -300,7 +300,7 @@ export async function agentSendTurn(
   const raw = await invoke("agent_send_turn", {
     workerId,
     prompt,
-    ...(clientRequestId !== undefined && { clientRequestId }),
+    clientRequestId,
   });
   if (raw == null) return null;
   return parseResponse(SentTurnSchema, raw, "Agent Send Turn Returned An Unexpected Shape.");
@@ -382,7 +382,7 @@ export async function agentPermissionRespond(
     workerId,
     requestId,
     decision,
-    ...(note !== undefined && { note }),
+    note,
   });
   if (raw == null) return null;
   return parseResponse(
