@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tokio::sync::{Notify, mpsc};
+use uuid::Uuid;
 
 #[cfg(doc)]
 use crate::agent::adapter::AgentSession;
 
-use super::state::{PendingAsk, Shared, Stop};
+use super::state::{PendingAsk, Shared, Stop, TurnState};
 use super::teardown::teardown;
 use super::wire::{
     self, Block, CanUseTool, CommandLifecycleLine, ControlRequest, ControlRequestLine, Inbound,
@@ -17,19 +18,20 @@ use super::wire::{
     StreamEventLine, System,
 };
 use super::{
-    NO_SWARM_TURN, PERMISSION_DECISION_TIMEOUT, PERMISSION_TIMED_OUT, TURN_CANCELLED,
-    TURN_ENDED_WITHOUT_RESULT, UNSUPPORTED_REQUEST,
+    NO_SWARM_TURN, PERMISSION_DECISION_TIMEOUT, PERMISSION_TIMED_OUT, SESSION_CLOSED,
+    TURN_CANCELLED, TURN_ENDED_WITHOUT_RESULT, UNSUPPORTED_REQUEST,
 };
 use crate::agent::adapter::{
-    AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnId,
+    AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnOrigin,
 };
-use crate::agent::snapshot::{OpenAsk, bounded_input, bounded_message};
+use crate::agent::snapshot::{End, OpenAsk, bounded_input, bounded_message};
+use crate::agent::unfinished::{UNFINISHED_MAX_BYTES, Unfinished};
 use crate::clock;
 use crate::error::AppError;
 use crate::events::{
     AgentBlockPayload, AgentModelChangedPayload, AgentPermissionRequestPayload,
     AgentToolCallPayload, AgentToolResultPayload, AgentTurnDeltaPayload, AgentTurnSettledPayload,
-    ModelChangeScope, Provenance, SwarmEvent,
+    ModelChangeScope, ResolvedBy, SwarmEvent,
 };
 
 /// Best-effort classification of a CLI-decided denial into the three
@@ -65,11 +67,7 @@ pub(super) fn settlement_error(result: &ResultLine, cancelled: bool) -> Option<S
     if !result.failed() {
         return None;
     }
-    let aborted = matches!(
-        result.terminal_reason.as_deref(),
-        Some("aborted_streaming" | "aborted_tools")
-    );
-    if cancelled || aborted {
+    if cancelled || result.aborted() {
         return Some(TURN_CANCELLED.to_owned());
     }
     let headline = result
@@ -136,7 +134,7 @@ pub(super) fn advance_cost(baseline: &mut Option<f64>, total: Option<f64>) -> Op
 
 // ── Frame handling (reader task) ─────────────────────────────────────
 
-fn handle_line(shared: &Arc<Shared>, line: &str) {
+pub(super) fn handle_line(shared: &Arc<Shared>, line: &str) {
     match serde_json::from_str::<Inbound>(line) {
         Ok(frame) => dispatch(shared, frame),
         Err(error) => recover_unreadable(shared, line, &error),
@@ -168,7 +166,12 @@ fn dispatch(shared: &Arc<Shared>, frame: Inbound) {
             }
         }
         Inbound::ControlCancelRequest(cancel) => {
-            shared.state.lock().asks.remove(&cancel.request_id);
+            shared
+                .state
+                .lock()
+                .end_asks(&shared.sink, End::Withdrawn, |id, _| {
+                    id == cancel.request_id
+                });
         }
         Inbound::CommandLifecycle(lifecycle) => handle_lifecycle(shared, &lifecycle),
         Inbound::System(System::Other) | Inbound::Other => {}
@@ -229,9 +232,12 @@ fn handle_init(shared: &Arc<Shared>, init: &InitLine) {
         inner.lifecycle = Some(true);
     } else {
         // No lifecycle frames will come: this init opens the turn SWARM
-        // queued.
+        // queued, unless its message has not left yet. It names no message,
+        // so it does not write the turn's start.
         inner.lifecycle = Some(false);
-        if let Some(turn) = &mut inner.turn {
+        if let Some(turn) = &mut inner.turn
+            && turn.delivery.credit()
+        {
             turn.running = true;
         }
     }
@@ -248,6 +254,8 @@ fn handle_lifecycle(shared: &Arc<Shared>, lifecycle: &CommandLifecycleLine) {
         else {
             return;
         };
+        // Even `queued` names the message: the CLI has it.
+        turn.begin(shared);
         match lifecycle.state.as_str() {
             "started" => {
                 turn.running = true;
@@ -279,95 +287,139 @@ fn handle_stream_event(shared: &Arc<Shared>, line: StreamEventLine) {
     if line.parent_tool_use_id.is_some() {
         return;
     }
-    let delta = {
-        let mut inner = shared.state.lock();
-        let Some(turn) = inner.turn.as_mut() else {
-            return;
-        };
-        turn.claim(line.answers(&turn.id));
-        if !turn.running {
-            return;
-        }
-        match line.event {
-            StreamEvent::ContentBlockStart {
-                index,
-                content_block,
-            } => {
-                turn.block_kinds.insert(index, content_block.kind);
-                turn.open_block = Some(index);
-                return;
-            }
-            StreamEvent::ContentBlockStop { index } => {
-                if turn.open_block == Some(index) {
-                    turn.open_block = None;
-                }
-                return;
-            }
-            StreamEvent::ContentBlockDelta { index, delta } => {
-                let Some(text) = delta.into_text() else {
-                    return;
-                };
-                AgentTurnDeltaPayload {
+    let mut inner = shared.state.lock();
+    let Some(turn) = inner.turn_of(shared, |id| line.answers(id)) else {
+        return;
+    };
+    match line.event {
+        StreamEvent::ContentBlockStart {
+            index,
+            content_block,
+        } => {
+            // Words that are left are of a request the CLI makes again: they
+            // are no part of the answer, and whoever shows them must know.
+            if turn.unfinished.take().is_some() {
+                let restart = AgentTurnDeltaPayload {
                     worker_id: shared.worker_id,
                     turn_id: turn.id.clone(),
                     block_index: index,
-                    kind: turn
-                        .block_kinds
-                        .get(&index)
-                        .cloned()
-                        .unwrap_or_else(|| "text".to_owned()),
-                    text,
-                }
+                    kind: content_block.kind.clone(),
+                    text: String::new(),
+                    restart: Some(true),
+                };
+                shared.sink.emit_with(
+                    SwarmEvent::AgentTurnDelta(restart),
+                    turn.origin.provenance(),
+                );
             }
-            StreamEvent::Other => return,
+            turn.block_kinds.insert(index, content_block.kind);
+            turn.open_block = Some(index);
         }
-    };
-    shared.sink.emit(SwarmEvent::AgentTurnDelta(delta));
+        StreamEvent::ContentBlockStop { index } => {
+            if turn.open_block == Some(index) {
+                turn.open_block = None;
+            }
+        }
+        StreamEvent::ContentBlockDelta { index, delta } => {
+            let Some(text) = delta.into_text() else {
+                return;
+            };
+            let kind = turn
+                .block_kinds
+                .get(&index)
+                .cloned()
+                .unwrap_or_else(|| "text".to_owned());
+            // The start of every block takes the words of the one before.
+            if turn.unfinished.is_none() {
+                turn.unfinished = Unfinished::new(index, &kind);
+            }
+            if let Some(open) = &mut turn.unfinished {
+                open.push(
+                    &text,
+                    UNFINISHED_MAX_BYTES.saturating_sub(open.text().len()),
+                );
+            }
+            let delta = AgentTurnDeltaPayload {
+                worker_id: shared.worker_id,
+                turn_id: turn.id.clone(),
+                block_index: index,
+                kind,
+                text,
+                restart: None,
+            };
+            shared
+                .sink
+                .emit_with(SwarmEvent::AgentTurnDelta(delta), turn.origin.provenance());
+        }
+        StreamEvent::Other => {}
+    }
+}
+
+/// Whether `message` holds the block that `open` streamed. The model's next
+/// message of that kind does. One the CLI wrote itself does only if it repeats
+/// the words: it can also tell of the error that cut them off.
+fn completes(message: &MessageLine, open: &Unfinished) -> bool {
+    message.blocks().iter().any(|block| {
+        let text = |key: &str| block.get(key).and_then(Value::as_str);
+        text("type") == Some(open.kind())
+            && (!message.is_synthetic()
+                || text(open.kind()).is_some_and(|whole| whole.starts_with(open.text())))
+    })
 }
 
 fn handle_assistant(shared: &Arc<Shared>, message: &MessageLine) {
-    let (turn_id, block_index) = {
-        let mut inner = shared.state.lock();
-        let Some(turn) = inner.turn.as_mut() else {
-            return;
-        };
-        for block in message.blocks() {
-            if let Block::ToolUse { id, input, .. } = Block::of(block) {
-                turn.tool_inputs.insert(id, input);
-            }
-        }
-        if message.parent_tool_use_id.is_some() {
-            return;
-        }
-        turn.claim(message.answers(&turn.id));
-        if !turn.running {
-            return;
-        }
-        (turn.id.clone(), turn.open_block.unwrap_or(0))
+    let mut inner = shared.state.lock();
+    let Some(turn) = inner.turn.as_mut() else {
+        return;
     };
+    for block in message.blocks() {
+        if let Block::ToolUse { id, input, .. } = Block::of(block) {
+            turn.tool_inputs.insert(id, input);
+        }
+    }
+    if message.parent_tool_use_id.is_some() {
+        return;
+    }
+    let Some(turn) = inner.turn_of(shared, |id| message.answers(id)) else {
+        return;
+    };
+    if turn
+        .unfinished
+        .take_if(|open| completes(message, open))
+        .is_none()
+        && message.is_synthetic()
+    {
+        turn.write_unfinished(shared);
+    }
+    let block_index = turn.open_block.unwrap_or(0);
     for item in message.blocks() {
         let kind = item
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or("unknown")
             .to_owned();
-        shared.sink.emit(SwarmEvent::AgentBlock(AgentBlockPayload {
+        let block = AgentBlockPayload {
             worker_id: shared.worker_id,
-            turn_id: turn_id.clone(),
+            turn_id: turn.id.clone(),
             block_index,
             kind,
             content: item.clone(),
-        }));
+            partial: None,
+        };
+        shared
+            .sink
+            .emit_with(SwarmEvent::AgentBlock(block), turn.origin.provenance());
         if let Block::ToolUse { id, name, input } = Block::of(item) {
+            let call = AgentToolCallPayload {
+                worker_id: shared.worker_id,
+                turn_id: turn.id.clone(),
+                tool_use_id: id,
+                name,
+                input,
+            };
             shared
                 .sink
-                .emit(SwarmEvent::AgentToolCall(AgentToolCallPayload {
-                    worker_id: shared.worker_id,
-                    turn_id: turn_id.clone(),
-                    tool_use_id: id,
-                    name,
-                    input,
-                }));
+                .emit_with(SwarmEvent::AgentToolCall(call), turn.origin.provenance());
         }
     }
 }
@@ -376,54 +428,50 @@ fn handle_user(shared: &Arc<Shared>, message: &MessageLine) {
     if message.parent_tool_use_id.is_some() {
         return;
     }
-    let mut results = Vec::new();
-    let turn_id = {
-        let mut inner = shared.state.lock();
-        let Some(turn) = inner.turn.as_mut().filter(|turn| turn.running) else {
-            return;
-        };
-        for block in message.blocks() {
-            if let Block::ToolResult {
-                tool_use_id,
-                is_error,
-                content,
-            } = Block::of(block)
-            {
-                let is_error = is_error.unwrap_or(false);
-                if is_error && let Some(text) = wire::tool_result_text(&content) {
-                    turn.tool_errors.insert(tool_use_id.clone(), text);
-                }
-                results.push((tool_use_id, is_error, content));
-            }
-        }
-        turn.id.clone()
+    let mut inner = shared.state.lock();
+    let Some(turn) = inner.turn_of(shared, |_| None) else {
+        return;
     };
-    for (tool_use_id, is_error, content) in results {
-        shared
-            .sink
-            .emit(SwarmEvent::AgentToolResult(AgentToolResultPayload {
-                worker_id: shared.worker_id,
-                turn_id: turn_id.clone(),
-                tool_use_id,
-                is_error,
-                content,
-            }));
+    for block in message.blocks() {
+        let Block::ToolResult {
+            tool_use_id,
+            is_error,
+            content,
+        } = Block::of(block)
+        else {
+            continue;
+        };
+        let is_error = is_error.unwrap_or(false);
+        if is_error && let Some(text) = wire::tool_result_text(&content) {
+            turn.tool_errors.insert(tool_use_id.clone(), text);
+        }
+        let result = AgentToolResultPayload {
+            worker_id: shared.worker_id,
+            turn_id: turn.id.clone(),
+            tool_use_id,
+            is_error,
+            content,
+        };
+        shared.sink.emit_with(
+            SwarmEvent::AgentToolResult(result),
+            turn.origin.provenance(),
+        );
     }
 }
 
-/// A report of a denial the CLI decided on its own.
-fn denial_report(
+/// Reports a denial the CLI decided on its own in `turn`.
+fn report_denial(
     shared: &Shared,
-    turn_id: &TurnId,
+    turn: &TurnState,
     tool_use_id: String,
     tool: String,
     input: Value,
     message: Option<String>,
     decision_reason_type: Option<&str>,
-) -> SwarmEvent {
-    SwarmEvent::AgentPermissionRequest(AgentPermissionRequestPayload {
+) {
+    let report = AgentPermissionRequestPayload {
         worker_id: shared.worker_id,
-        turn_id: turn_id.clone(),
+        turn_id: turn.id.clone(),
         request_id: tool_use_id,
         tool,
         input,
@@ -432,35 +480,37 @@ fn denial_report(
             .as_deref()
             .and_then(|message| classify_denial(decision_reason_type, message)),
         message,
-    })
+        expires_at_ms: None,
+    };
+    shared.sink.emit_with(
+        SwarmEvent::AgentPermissionRequest(report),
+        turn.origin.provenance(),
+    );
 }
 
 fn handle_permission_denied(shared: &Arc<Shared>, denied: PermissionDeniedLine) {
-    let report = {
-        let mut inner = shared.state.lock();
-        let Some(turn) = inner.turn.as_mut().filter(|turn| turn.running) else {
-            tracing::debug!(worker_id = %shared.worker_id, tool = %denied.tool_name, "claude code: permission_denied outside a SWARM turn");
-            return;
-        };
-        if denied.tool_use_id.is_empty() || !turn.surfaced.insert(denied.tool_use_id.clone()) {
-            return;
-        }
-        let input = turn
-            .tool_inputs
-            .get(&denied.tool_use_id)
-            .cloned()
-            .unwrap_or(Value::Null);
-        denial_report(
-            shared,
-            &turn.id,
-            denied.tool_use_id,
-            denied.tool_name,
-            input,
-            denied.message,
-            denied.decision_reason_type.as_deref(),
-        )
+    let mut inner = shared.state.lock();
+    let Some(turn) = inner.turn_of(shared, |_| None) else {
+        tracing::debug!(worker_id = %shared.worker_id, tool = %denied.tool_name, "claude code: permission_denied outside a SWARM turn");
+        return;
     };
-    shared.sink.emit(report);
+    if denied.tool_use_id.is_empty() || !turn.surfaced.insert(denied.tool_use_id.clone()) {
+        return;
+    }
+    let input = turn
+        .tool_inputs
+        .get(&denied.tool_use_id)
+        .cloned()
+        .unwrap_or(Value::Null);
+    report_denial(
+        shared,
+        turn,
+        denied.tool_use_id,
+        denied.tool_name,
+        input,
+        denied.message,
+        denied.decision_reason_type.as_deref(),
+    );
 }
 
 /// A `"local"` fallback answered one subagent or side question and leaves
@@ -469,18 +519,17 @@ fn handle_model_fallback(shared: &Arc<Shared>, fallback: ModelRefusalFallbackLin
     if fallback.scope.as_deref() == Some("local") {
         return;
     }
-    let turn_id = {
-        let mut inner = shared.state.lock();
-        inner.model_now = Some(fallback.fallback_model.clone());
-        inner
-            .turn
-            .as_ref()
-            .filter(|turn| turn.running)
-            .map(|turn| turn.id.clone())
-    };
-    shared
-        .sink
-        .emit(SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
+    let mut inner = shared.state.lock();
+    if inner.over {
+        return;
+    }
+    inner.model_now = Some(fallback.fallback_model.clone());
+    let (turn_id, origin) = inner
+        .turn_of(shared, |_| None)
+        .map(|turn| (turn.id.clone(), turn.origin))
+        .unzip();
+    shared.sink.emit_with(
+        SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
             worker_id: shared.worker_id,
             turn_id,
             from: fallback.original_model,
@@ -489,7 +538,9 @@ fn handle_model_fallback(shared: &Arc<Shared>, fallback: ModelRefusalFallbackLin
             reason: fallback
                 .api_refusal_category
                 .unwrap_or_else(|| "refusal".to_owned()),
-        }));
+        }),
+        origin.map(TurnOrigin::provenance).unwrap_or_default(),
+    );
 }
 
 fn handle_control_request(shared: &Arc<Shared>, request: ControlRequestLine) {
@@ -505,63 +556,46 @@ fn handle_control_request(shared: &Arc<Shared>, request: ControlRequestLine) {
 }
 
 /// Surfaces a `can_use_tool` ask as a pending `agent_permission_request`
-/// for [`AgentSession::respond_permission`] to answer. Two kinds are
-/// denied at once instead: an ask raised outside a running SWARM turn,
+/// for [`AgentSession::respond_permission`] to answer. Three kinds are
+/// denied at once instead: an ask raised outside a running SWARM turn, one
+/// that comes while the session closes, which nobody can answer any more,
 /// and a `requires_user_interaction` ask (the tool's approval card is
 /// where the user answers it, so a one-tap Allow would pass its input
-/// through unanswered); the latter is still reported, as a denial.
+/// through unanswered); the last is still reported, as a denial.
 fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanUseTool) {
     let asked_at_ms = clock::unix_millis();
-    // Before the lock: a large input takes a while to serialize.
+    let expires_at_ms = i64::try_from(PERMISSION_DECISION_TIMEOUT.as_millis())
+        .ok()
+        .map(|allowed| asked_at_ms.saturating_add(allowed));
+    // Before the lock: a large input takes a while to serialize and copy.
     let (listed_input, input_cut) = bounded_input(&ask.input);
     let message = ask.message();
     let (listed_message, message_cut) = bounded_message(message.as_deref());
-    let turn_id = {
-        let mut guard = shared.state.lock();
-        let inner = &mut *guard;
-        match inner.turn.as_mut().filter(|turn| turn.running) {
-            Some(turn) => {
-                turn.surfaced.insert(ask.tool_use_id.clone());
-                if !ask.requires_user_interaction {
-                    inner.asks.insert(
-                        request_id.clone(),
-                        PendingAsk {
-                            turn_id: turn.id.clone(),
-                            tool_use_id: ask.tool_use_id.clone(),
-                            input: ask.input.clone(),
-                            open: OpenAsk::new(OpenPermission {
-                                request_id: request_id.clone(),
-                                seq: None,
-                                turn_id: turn.id.clone(),
-                                tool: ask.tool_name.clone(),
-                                input: listed_input,
-                                input_truncated: input_cut || message_cut,
-                                message: listed_message,
-                                asked_at_ms,
-                                expires_at_ms: i64::try_from(
-                                    PERMISSION_DECISION_TIMEOUT.as_millis(),
-                                )
-                                .ok()
-                                .map(|allowed| asked_at_ms.saturating_add(allowed)),
-                            }),
-                        },
-                    );
-                }
-                Some(turn.id.clone())
-            }
-            None => None,
-        }
+    let input = Arc::new(ask.input.clone());
+
+    let mut guard = shared.state.lock();
+    let inner = &mut *guard;
+    let refusal = if inner.closing {
+        SESSION_CLOSED
+    } else {
+        NO_SWARM_TURN
     };
-    let Some(turn_id) = turn_id else {
-        tracing::info!(worker_id = %shared.worker_id, tool = %ask.tool_name, "claude code: denying a permission ask raised outside a SWARM turn");
+    let open = !inner.closing;
+    let Some(turn) = inner.turn_of(shared, |_| None).filter(|_| open) else {
+        drop(guard);
+        tracing::info!(worker_id = %shared.worker_id, tool = %ask.tool_name, refusal, "claude code: denying a permission ask nobody can answer");
         shared.stdin.send(wire::permission_deny(
             &request_id,
             &ask.tool_use_id,
-            NO_SWARM_TURN,
+            refusal,
             false,
         ));
         return;
     };
+    turn.surfaced.insert(ask.tool_use_id.clone());
+    let (turn_id, origin) = (turn.id.clone(), turn.origin);
+    // The CLI uses the id for this ask now, so it waits on no older one.
+    inner.end_asks(&shared.sink, End::Withdrawn, |id, _| id == request_id);
     if let Some(agent_id) = &ask.agent_id {
         tracing::debug!(worker_id = %shared.worker_id, %agent_id, tool = %ask.tool_name, "claude code: subagent permission ask");
     }
@@ -575,20 +609,37 @@ fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanU
         ));
         // A report, keyed like every report by its tool-use id: nothing
         // is left for `respond_permission` to answer.
-        shared.sink.emit(SwarmEvent::AgentPermissionRequest(
-            AgentPermissionRequestPayload {
-                worker_id: shared.worker_id,
-                turn_id,
-                request_id: ask.tool_use_id,
-                tool: ask.tool_name,
-                input: ask.input,
-                suggested_decision: Some(PermissionDecision::Deny),
-                denial_subclass: None,
-                message: Some(UNSUPPORTED_REQUEST.to_owned()),
-            },
-        ));
+        let report = AgentPermissionRequestPayload {
+            worker_id: shared.worker_id,
+            turn_id,
+            request_id: ask.tool_use_id,
+            tool: ask.tool_name,
+            input: ask.input,
+            suggested_decision: Some(PermissionDecision::Deny),
+            denial_subclass: None,
+            message: Some(UNSUPPORTED_REQUEST.to_owned()),
+            expires_at_ms: None,
+        };
+        shared.sink.emit_with(
+            SwarmEvent::AgentPermissionRequest(report),
+            origin.provenance(),
+        );
         return;
     }
+    let listed = OpenPermission {
+        request_id: request_id.clone(),
+        seq: None,
+        turn_id: turn_id.clone(),
+        tool: ask.tool_name.clone(),
+        input: listed_input,
+        input_truncated: input_cut || message_cut,
+        message: listed_message,
+        asked_at_ms,
+        expires_at_ms,
+    };
+    let mut open = OpenAsk::new(shared.worker_id, origin, listed);
+    // Still under the lock: nothing can end the question before its event,
+    // and no list is read between the two.
     let written = shared.sink.emit_awaiting_seq(
         SwarmEvent::AgentPermissionRequest(AgentPermissionRequestPayload {
             worker_id: shared.worker_id,
@@ -600,27 +651,41 @@ fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanU
             // Pending: the human decides.
             suggested_decision: None,
             denial_subclass: None,
+            expires_at_ms,
         }),
-        Provenance::default(),
+        origin.provenance(),
     );
-    // The answer can come before this line runs; then nobody needs the seq.
-    if let Some(ask) = shared.state.lock().asks.get_mut(&request_id) {
-        ask.open.written_as(written);
-    }
-    expire_ask(shared, request_id);
+    open.written_as(written);
+    let id = open.id();
+    let pending = PendingAsk {
+        tool_use_id: ask.tool_use_id,
+        input,
+        open,
+    };
+    inner.asks.insert(request_id.clone(), pending);
+    drop(guard);
+    expire_ask(shared, request_id, id);
 }
 
-/// Denies the ask `request_id` if it is still open after
-/// [`PERMISSION_DECISION_TIMEOUT`].
-fn expire_ask(shared: &Arc<Shared>, request_id: PermissionId) {
+/// Denies the ask `request_id` if it is still open and unanswered after
+/// [`PERMISSION_DECISION_TIMEOUT`]. `id` is its [`OpenAsk::id`]: a later ask
+/// under the same request id has a deadline of its own.
+fn expire_ask(shared: &Arc<Shared>, request_id: PermissionId, id: Uuid) {
     let session = Arc::downgrade(shared);
     tokio::spawn(async move {
         tokio::time::sleep(PERMISSION_DECISION_TIMEOUT).await;
         let Some(shared) = session.upgrade() else {
             return;
         };
-        let expired = shared.state.lock().asks.remove(&request_id);
-        if let Some(ask) = expired {
+        let expired = {
+            let mut inner = shared.state.lock();
+            if inner.closing {
+                // The teardown ends it: the CLI gets no denial any more.
+                return;
+            }
+            inner.end_asks(&shared.sink, End::Timeout, |_, ask| ask.open.id() == id)
+        };
+        for (_, ask) in expired {
             tracing::info!(worker_id = %shared.worker_id, %request_id, "claude code: permission ask timed out; denying");
             shared.stdin.send(wire::permission_deny(
                 &request_id,
@@ -632,28 +697,39 @@ fn expire_ask(shared: &Arc<Shared>, request_id: PermissionId) {
     });
 }
 
+/// Ends the turn a `result` belongs to: the words of a block that never
+/// completed, its open asks, the denials nobody has reported yet, and its
+/// settle, all with the state locked. The slot is free only after the settle,
+/// so the next turn's start stands behind it.
 fn handle_result(shared: &Arc<Shared>, result: ResultLine) {
-    let (turn, cost_usd) = {
-        let mut inner = shared.state.lock();
-        // Every result moves the running total, including results of
-        // turns SWARM did not start: the next turn's cost must not
-        // include theirs.
-        let cost_usd = advance_cost(&mut inner.cost_baseline, result.total_cost_usd);
-        let owned = inner
-            .turn
-            .as_ref()
-            .is_some_and(|turn| result.answers(&turn.id).unwrap_or(turn.running));
-        if !owned {
-            tracing::debug!(worker_id = %shared.worker_id, subtype = %result.subtype, "claude code: result of a turn SWARM did not start");
-            return;
-        }
-        let Some(turn) = inner.turn.take() else {
-            return;
-        };
-        inner.asks.retain(|_, ask| ask.turn_id != turn.id);
-        shared.publish_in_flight(None);
-        (turn, cost_usd)
+    let mut guard = shared.state.lock();
+    let inner = &mut *guard;
+    // Every result moves the running total, including results of
+    // turns SWARM did not start: the next turn's cost must not
+    // include theirs.
+    let cost_usd = advance_cost(&mut inner.cost_baseline, result.total_cost_usd);
+    let owned = inner
+        .turn
+        .as_mut()
+        .is_some_and(|turn| turn.takes(result.answers(&turn.id)));
+    let Some(mut turn) = inner.turn.take_if(|_| owned) else {
+        tracing::debug!(worker_id = %shared.worker_id, subtype = %result.subtype, "claude code: result of a turn SWARM did not start");
+        return;
     };
+    turn.begin(shared);
+    turn.write_unfinished(shared);
+    // Told once, so the question's row and the settle cannot disagree: a turn
+    // that ended well was not stopped, though somebody was about to.
+    let error = settlement_error(&result, turn.cancelling);
+    let stopped = error.is_some() && (turn.cancelling || result.aborted());
+    let ended = if stopped {
+        ResolvedBy::TurnCancelled
+    } else {
+        ResolvedBy::TurnEnded
+    };
+    inner.end_asks(&shared.sink, End::Settled(ended), |_, ask| {
+        ask.open.turn_id() == turn.id
+    });
 
     // Denials the CLI decided without a `permission_denied` frame (a
     // path-scoped deny rule, for one) are only in the authoritative list.
@@ -662,36 +738,40 @@ fn handle_result(shared: &Arc<Shared>, result: ResultLine) {
             continue;
         }
         let message = turn.tool_errors.get(&denial.tool_use_id).cloned();
-        shared.sink.emit(denial_report(
+        report_denial(
             shared,
-            &turn.id,
+            &turn,
             denial.tool_use_id.clone(),
             denial.tool_name.clone(),
             denial.tool_input.clone(),
             message,
             None,
-        ));
+        );
     }
 
-    let error = settlement_error(&result, turn.cancelling);
-    shared
-        .sink
-        .emit(SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
-            worker_id: shared.worker_id,
-            turn_id: turn.id,
-            status: if error.is_some() {
-                AgentTurnStatus::Error
-            } else {
-                AgentTurnStatus::Ok
-            },
-            error,
-            cost_usd,
-            usage: result.usage,
-            // Saturating float-to-int cast: an absent or odd duration
-            // reads as 0 rather than failing the receipt.
-            duration_ms: result.duration_ms as u64,
-            num_turns: result.num_turns.and_then(|n| u32::try_from(n).ok()),
-        }));
+    let settled = AgentTurnSettledPayload {
+        worker_id: shared.worker_id,
+        turn_id: turn.id,
+        status: if error.is_some() {
+            AgentTurnStatus::Error
+        } else {
+            AgentTurnStatus::Ok
+        },
+        error,
+        cost_usd,
+        usage: result.usage,
+        // Saturating float-to-int cast: an absent or odd duration
+        // reads as 0 rather than failing the receipt.
+        duration_ms: result.duration_ms as u64,
+        num_turns: result.num_turns.and_then(|n| u32::try_from(n).ok()),
+        cancelled: stopped.then_some(true),
+        request_id: turn.origin.request_id,
+    };
+    shared.sink.emit_with(
+        SwarmEvent::AgentTurnSettled(settled),
+        turn.origin.provenance(),
+    );
+    shared.publish_in_flight(None);
 }
 
 /// Maps framed NDJSON lines through [`handle_line`] until stdout reaches
@@ -736,6 +816,7 @@ pub(super) async fn run_reader(
             () = drain_signal.notified() => draining = true,
         }
     }
+    shared.output_ended.cancel();
     teardown(&shared, if draining { Stop::Kill } else { Stop::Graceful }).await;
 }
 

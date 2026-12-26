@@ -10,6 +10,7 @@ use crate::events::InputSource;
 use crate::worker::handle::WorkerConfig;
 use crate::worker::lifecycle;
 
+use super::agent::end_waiting;
 use super::{Ctx, err_value, ok_value, parse_args, parse_provenance, parse_uuid};
 
 /// How long [`kill_worker`] waits for an abandoned attach's provider child
@@ -30,7 +31,7 @@ struct SpawnArgs {
 
 /// Spawns a PTY worker and resolves to its id.
 ///
-/// Logs only the worker's name and how many environment variables it
+/// Logs only the worker's name, redacted, and how many environment variables it
 /// gets, never `config` itself: its `env` carries secrets such as API
 /// keys.
 pub async fn spawn_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
@@ -39,7 +40,7 @@ pub async fn spawn_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
         origin_worker,
         cause_seq,
     } = parse_args(args)?;
-    tracing::info!(name = %config.name, env_key_count = config.env.len(), "spawn_worker called");
+    tracing::info!(name = %crate::redact::redact(&config.name), env_key_count = config.env.len(), "spawn_worker called");
     let provenance = parse_provenance(origin_worker, cause_seq)?;
     let sink = ctx.sink.clone();
     let registry = ctx.registry.clone();
@@ -109,40 +110,45 @@ pub async fn resume_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 ///
 /// 1. Marks the worker closing — from here a new attach or turn for it
 ///    fails with [`crate::error::AppError::WorkerClosing`] — and waits for
-///    attaches already in flight to end. The mark abandons an attach still
-///    in its handshake at once: its `spawn` future is dropped, which kills
-///    the CLI it started, so the kill never waits the handshake out (see
-///    [`crate::agent::AgentSessionRegistry::begin_close`] for what it does
-///    wait for).
-/// 2. Removes and shuts down its agent session, if it has one (one an
+///    attaches and sends already in flight to end. The mark abandons an
+///    attach still in its handshake at once: its `spawn` future is dropped,
+///    which kills the CLI it started, so the kill never waits the handshake
+///    out (see [`crate::agent::AgentSessionRegistry::begin_close`] for what
+///    it does wait for).
+/// 2. Takes the worker's waiting messages out of the scheduler's queue and
+///    ends each. Step 1 waited for the sends, so every message written down
+///    for the worker is in that queue or already dispatched; a dispatched one
+///    is ended by its session, or by the scheduler if it never got there.
+/// 3. Removes and shuts down its agent session, if it has one (one an
 ///    in-flight attach registered included), so the provider process is
 ///    stopped and reaped. Best-effort: a failed shutdown is logged and
 ///    never changes the kill's own result. It then waits for any other
 ///    shutdown of the worker's session still running (an overlapping
 ///    kill's, or `agent_shutdown`'s; see
 ///    [`crate::agent::AgentSessionRegistry::wait_stopped`]).
-/// 3. Waits, up to `CHILD_REAP_WAIT`, until every provider child started
+/// 4. Waits, up to `CHILD_REAP_WAIT`, until every provider child started
 ///    for the worker has been reaped: an abandoned attach's CLI is killed
 ///    at once but reaped in the background, and it runs in the worktree
 ///    the next step removes. Each adapter counts a child from before it is
 ///    started until after it is reaped, so a child the abandoned attach
 ///    was still starting is waited for too.
-/// 4. Kills the worker and reconciles its worktree per its isolation
+/// 5. Kills the worker and reconciles its worktree per its isolation
 ///    policy ([`lifecycle::do_kill_worker`]).
-/// 5. Clears the closing mark once that work has finished, even if this
+/// 6. Clears the closing mark once that work has finished, even if this
 ///    future was dropped meanwhile; the worker is gone, so later calls
 ///    get [`crate::error::AppError::WorkerNotFound`].
-/// 6. Once the worker is gone, deletes its private Codex home (its copy
+/// 7. Once the worker is gone, deletes its private Codex home (its copy
 ///    of the operator's `auth.json` and its Codex threads; see
 ///    `CodexAdapter::remove_worker_home`), after every Codex child started
-///    in it, an abandoned attach's included, has been reaped. Best-effort:
-///    a failure is logged. A kill that failed with the worker still
+///    in it, an abandoned attach's included, has been reaped. A home that
+///    something still holds is tried again for a few seconds; giving up is
+///    logged, and the next start deletes the home. A kill that failed with the worker still
 ///    registered keeps the home, so its threads stay resumable.
 ///
 /// Once this returns, no session of the worker is registered, still
-/// handshaking or still shutting down, and every CLI started for it has
-/// been reaped (unless a reap outlived `CHILD_REAP_WAIT`, which is
-/// logged).
+/// handshaking or still shutting down, no message waits for it, and every
+/// CLI started for it has been reaped (unless a reap outlived
+/// `CHILD_REAP_WAIT`, which is logged).
 pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let WorkerIdArgs {
         id,
@@ -153,6 +159,13 @@ pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let provenance = parse_provenance(origin_worker, cause_seq)?;
 
     let closing = ctx.agent_session_registry.begin_close(uuid).await;
+    end_waiting(
+        &ctx.scheduler,
+        &ctx.sink,
+        uuid,
+        "The Worker Was Killed Before This Message Was Sent",
+    )
+    .await;
     if let Some(session) = ctx.agent_session_registry.take_session(&uuid)
         && let Err(e) = session.shutdown().await
     {
@@ -192,7 +205,7 @@ pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
     if ctx.registry.get_worker(&uuid).is_err()
         && let Err(e) = ctx.codex_adapter.remove_worker_home(uuid).await
     {
-        tracing::warn!(worker_id = %uuid, error = %e, "could not delete the killed worker's Codex home");
+        tracing::warn!(worker_id = %uuid, error = %e, "could not delete the killed worker's Codex home; the next start does");
     }
 
     kill_result.map_err(|e| err_value(&e))?;
@@ -325,12 +338,12 @@ mod tests {
     use crate::commands::test_support::test_ctx;
     use crate::test_support::capture_logs;
 
-    /// `spawn_worker` is the first place a worker's `config` (and its
-    /// secret-bearing `env`) is logged on the command path. Drives the
-    /// real handler; an invalid `originWorker` makes it fail right after
-    /// its log line, so no process is spawned.
+    /// `spawn_worker` is the first place a worker's `config` (with a name
+    /// that may hold a token, and its secret-bearing `env`) is logged on the
+    /// command path. Drives the real handler; an invalid `originWorker` makes
+    /// it fail right after its log line, so no process is spawned.
     #[tokio::test]
-    async fn test_spawn_worker_never_logs_an_env_secret() {
+    async fn test_spawn_worker_never_logs_a_secret_of_its_config() {
         const SECRET: &str = "sk-ant-registry-handler-secret-should-never-be-logged";
         let capture = capture_logs(tracing::Level::TRACE, FmtSpan::NONE);
         let (ctx, _dir, _events) = test_ctx();
@@ -339,7 +352,7 @@ mod tests {
             ctx.clone(),
             json!({
                 "config": {
-                    "name": "Registry Handler Secret Bearer",
+                    "name": format!("Registry Handler {SECRET} Bearer"),
                     "env": {"ANTHROPIC_API_KEY": SECRET},
                 },
                 "originWorker": "not-a-uuid",
@@ -355,7 +368,7 @@ mod tests {
         let captured = capture.text();
         assert!(!captured.contains(SECRET), "leaked: {captured}");
         assert!(
-            captured.contains("Registry Handler Secret Bearer")
+            captured.contains("Registry Handler [REDACTED] Bearer")
                 && captured.contains("env_key_count=1"),
             "the handler's own log line must have been captured: {captured}"
         );
@@ -414,8 +427,9 @@ mod tests {
             &self,
             _req: crate::agent::PermissionId,
             _decision: crate::agent::PermissionDecision,
-        ) -> crate::agent::BoxFuture<'_, Result<(), crate::error::AppError>> {
-            Box::pin(async { Ok(()) })
+            _note: Option<String>,
+        ) -> crate::agent::BoxFuture<'_, Result<bool, crate::error::AppError>> {
+            Box::pin(async { Ok(true) })
         }
         fn shutdown(
             &self,

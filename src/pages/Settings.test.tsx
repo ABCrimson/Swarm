@@ -101,6 +101,25 @@ describe("Settings — header subtitle", () => {
   });
 });
 
+describe("Settings — what the log keeps", () => {
+  it.each([
+    [true, "On This Computer"],
+    [false, "On The Computer That Runs The Daemon"],
+  ])("says so, and where, first under Sessions & Logs: desktop %s", async (desktop, where) => {
+    vi.mocked(isTauri).mockReturnValue(desktop);
+    await renderPage(<Settings />);
+    const section = screen.getByRole("region", { name: "Sessions & Logs" });
+    const label = within(section).getByText("What The Log Keeps");
+    expect(
+      within(section).getByText(
+        `Each Message You Send To An Agent Session Is Kept In The Event Log ${where}, With Known Secrets Removed, Up To 256 KiB. Nothing Deletes It Yet.`,
+      ),
+    ).toBeInTheDocument();
+    const next = within(section).getByText("Auto-Snapshot Interval");
+    expect(label.compareDocumentPosition(next)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+});
+
 describe("Settings — API key", () => {
   it("reads the anthropic_api_key config key on mount and shows the stored key", async () => {
     vi.mocked(readConfig).mockImplementation(async (key) =>

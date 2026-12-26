@@ -40,7 +40,8 @@
 //! directory refuses to spawn rather than fall back to the operator's
 //! home. `kill_worker` deletes a worker's home
 //! (`CodexAdapter::remove_worker_home`) once the worker is gone and every
-//! child started in that home has been reaped.
+//! child started in that home has been reaped, and the next start of SWARM
+//! deletes what is left (`CodexAdapter::sweep_homes`).
 //!
 //! ## Session lifecycle
 //!
@@ -62,6 +63,30 @@
 //!    `item/started` / deltas / `item/completed`; `turn/completed` carries
 //!    the terminal `status` (`completed` settles `ok`; `failed` and
 //!    `interrupted` settle `error` with the turn's error message).
+//!    A turn that is stopped, or whose server dies, leaves the item it was in
+//!    without its `item/completed`, the only line that holds the item's text
+//!    whole. The session therefore keeps what an open item streamed, up to a
+//!    bound, and writes it as a `partial` block before the settle.
+//!    `exec_command` leaves a command running in the background, so its
+//!    `item/completed` can come after the `turn/completed` of its turn, under
+//!    that turn's id (measured on 0.181.0-alpha.18, 2026-12-26). It is logged as
+//!    the result of its call; nothing else of a settled turn is.
+//!    A message begins, once, with the acknowledgement or with whichever
+//!    line about its turn overtakes it, and that writes its
+//!    `agent_turn_dispatched`. Three kinds of line that can come while a
+//!    message waits are not about its turn: a late one of a turn that has
+//!    settled, a sub-agent's (another thread), and one of a turn Codex runs
+//!    by itself on this thread, as it does for a thread goal
+//!    (`turn/started` names an earlier turn as its `rootTurnId`; measured on
+//!    0.181.0-alpha.18, 2026-12-25). On a resumed thread the first turn of a
+//!    goal is its own root, as a message's is, so there only the
+//!    acknowledgement and the message's echo start the message: `turn/start`
+//!    carries the request id as `clientUserMessageId`, and the server gives it
+//!    back as the echo's `clientId` (measured, same version and day).
+//!    A turn that Codex runs by itself has a start and a settle too, which
+//!    name no message, and can be interrupted. A message sent while it runs
+//!    is steered into it: the acknowledgement names that turn, a second start
+//!    names the message, and the one settle ends both.
 //! 4. **Approvals.** The server asks through its own requests
 //!    (`item/commandExecution/requestApproval`,
 //!    `item/fileChange/requestApproval`,
@@ -69,10 +94,13 @@
 //!    `agent_permission_request` and answered by
 //!    [`CodexSession::respond_permission`]. Every other server request is
 //!    answered with JSON-RPC `-32601` — a request is never left unanswered,
-//!    because the server blocks the turn until it gets a reply. A turn
-//!    that completes takes its own unanswered questions along, on whichever
-//!    thread it ran: a sub-agent's question names the sub-agent's turn, so
-//!    it outlives this session's turn and not its own.
+//!    because the server blocks the turn until it gets a reply. Every
+//!    question leaves one `agent_permission_resolved` that says what ended
+//!    it. A turn that completes ends its own unanswered questions, on
+//!    whichever thread it ran: a sub-agent's question names the sub-agent's
+//!    turn, so it outlives this session's turn and not its own. A question
+//!    about a turn of this thread that has ended is refused (`-32602`) without
+//!    a row, because nothing would end it.
 //! 5. **Cancel** sends `turn/interrupt`; the turn settles `interrupted`
 //!    and the thread stays open for the next turn. A refusal
 //!    (`no active turn to interrupt`) races a turn finishing on its own,
@@ -87,14 +115,19 @@
 //!
 //! ## Condition B
 //!
-//! Exactly one `agent_turn_settled` per turn that was ever acknowledged
-//! with a [`TurnId`]: from `turn/completed`, or synthesized by
-//! `teardown` when the process ends first. A turn whose `turn/start`
-//! was never acknowledged has no id to settle — its
-//! [`CodexSession::send_turn`] fails instead, so the caller is never left
-//! waiting. Once teardown began, nothing but teardown's own settlement and
-//! `agent_session_exited` is emitted for the session — lines the child
-//! still writes are dropped — so no event ever follows the exit.
+//! Exactly one `agent_turn_settled` per turn that has a start: from
+//! `turn/completed`, or synthesized by `teardown` when the process ends
+//! first, also when the acknowledgement never came. A message that began none
+//! has no turn to settle — its [`CodexSession::send_turn`] fails instead, and
+//! the caller ends the request. Codex works on while it is being stopped, so
+//! `teardown` leaves the turn open until the child is reaped and the reader has
+//! handled its last lines (at most 0.5 s more): what Codex still did is in the
+//! log, and its own `turn/completed` counts. Only then does `teardown` end what
+//! is left and emit `agent_session_exited`, and no event of the session follows
+//! that. A request that comes meanwhile is dropped without a row, because
+//! nobody can answer it. An app close that cannot wait so long ends what is
+//! open itself ([`AgentSession::end_in_log`]) and gives a message that began no
+//! turn back to its caller at once; then only the exit is still emitted.
 //!
 //! ## `never` and `danger-full-access` are unconstructible
 //!
@@ -115,13 +148,14 @@ mod teardown;
 mod tests;
 mod tier;
 
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::mem::DropGuard;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tokio::sync::{oneshot, watch};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use self::home::PrivateHomes;
@@ -132,7 +166,7 @@ use self::process::{
 use self::protocol::{TurnInterruptParams, TurnStartParams, TurnStartResponse, UserInput, method};
 use self::reader::{approval_answer, run_reader};
 use self::state::{BlockIndex, Inner, RequestFailure, Settled, Shared, TurnSlot, wait_settled};
-use self::teardown::{abandon_on_drop, teardown};
+use self::teardown::{abandon_on_drop, end_in_log, teardown};
 use self::tier::{codex_capabilities, parse_trust_tier, requested_model};
 
 use crate::agent::adapter::{
@@ -153,12 +187,11 @@ const CLIENT_TITLE: &str = "Swarm Orchestrator";
 
 /// Settlement error for an interrupted turn that carries no message.
 const TURN_INTERRUPTED: &str = "Turn Interrupted";
+/// Settlement error for a turn of Codex's own that never completed, because
+/// Codex began another.
+const TURN_REPLACED: &str = "Codex Began Another Turn Before This One Ended";
 /// Settlement error for a failed turn that carries no message.
 const TURN_FAILED: &str = "Codex Reported A Failed Turn";
-
-/// How many settled turn ids [`CodexSession::await_turn_completion`] can
-/// still recognize after later turns settled.
-const RECENTLY_SETTLED: usize = 16;
 
 /// Model names that belong to Claude, not Codex. A Codex thread accepts
 /// any model string at `thread/start` and only fails at the first turn,
@@ -167,7 +200,7 @@ const CLAUDE_MODEL_ALIASES: [&str; 5] = ["sonnet", "opus", "haiku", "fable", "my
 
 /// How long [`CodexAdapter::remove_worker_home`] waits for the worker's
 /// Codex children to be reaped. A child still being stopped needs at most
-/// [`Timeouts::graceful_exit`] (3 s) plus its process-tree kill.
+/// [`Timeouts::graceful_exit`] (1 s) plus its process-tree kill.
 const HOME_RELEASE_WAIT: Duration = Duration::from_secs(10);
 
 /// The bounds this adapter puts on waiting for the child's handshake,
@@ -185,7 +218,10 @@ struct Timeouts {
     /// before the session is shut down instead.
     interrupt_settle: Duration,
     /// How long the child gets to exit after its stdin closes before it
-    /// is killed.
+    /// is killed. An app close gives a session 2.5 s in all, in which a Codex
+    /// that hangs is dead, its output read (`OUTPUT_DRAIN_LIMIT` in
+    /// `teardown`) and its turn settled, unless the host is so busy that the
+    /// kill takes longer: then [`AgentSession::end_in_log`] ends the turn.
     graceful_exit: Duration,
     /// Each [`CodexAdapter::probe`] subprocess.
     probe: Duration,
@@ -197,7 +233,10 @@ impl Timeouts {
         turn_ack: Duration::from_secs(30),
         request: Duration::from_secs(10),
         interrupt_settle: Duration::from_secs(10),
-        graceful_exit: Duration::from_secs(3),
+        // 0.181.0-alpha.18 is gone 0.06 to 0.62 s after its stdin closes
+        // (2026-12-25), and `taskkill` takes 0.7 to 1.3 s on a busy Windows
+        // host (2026-12-26).
+        graceful_exit: Duration::from_secs(1),
         probe: Duration::from_secs(5),
     };
 }
@@ -275,12 +314,14 @@ impl CodexAdapter {
     /// every Codex child started in the home has been reaped: a spawn a kill
     /// abandoned mid-handshake is stopped in the background. A missing
     /// home, or an adapter without a data directory, has nothing to remove.
-    /// The file I/O runs on the blocking pool.
+    /// The file I/O runs on the blocking pool, and is tried again for a few
+    /// seconds while something holds the home (`PrivateHomes::remove`).
     ///
     /// # Errors
     ///
     /// [`AppError::Ai`] when a child still runs after the wait (the home is
-    /// kept) or the removal fails.
+    /// kept), [`AppError::Io`] when the removal fails to the end. Either way
+    /// [`Self::sweep_homes`] deletes the home at the next start.
     pub(crate) async fn remove_worker_home(&self, worker_id: Uuid) -> Result<(), AppError> {
         let Some(homes) = self.homes.clone() else {
             return Ok(());
@@ -300,6 +341,39 @@ impl CodexAdapter {
         Ok(())
     }
 
+    /// Deletes the homes of an earlier run: those whose removal failed, and
+    /// those of workers that ended with SWARM itself. No worker outlives the
+    /// run it belongs to, so before the first one is spawned every home there
+    /// is has no owner, and that is when to call this. It lists them at once
+    /// and deletes them on a thread of its own, so a home made later is safe
+    /// and nobody waits. One that cannot be deleted is logged and left to the
+    /// start after.
+    pub(crate) fn sweep_homes(&self) {
+        let Some(homes) = self.homes.clone() else {
+            return;
+        };
+        let gone = homes.owners();
+        if gone.is_empty() {
+            return;
+        }
+        let sweep = move || {
+            for worker_id in gone {
+                match homes.remove(worker_id) {
+                    Ok(()) => {
+                        tracing::info!(%worker_id, "deleted the Codex home of a worker that is gone")
+                    }
+                    Err(error) => {
+                        tracing::warn!(%worker_id, %error, "could not delete the Codex home of a worker that is gone; the next start tries again")
+                    }
+                }
+            }
+        };
+        let thread = std::thread::Builder::new().name("codex-home-sweep".to_owned());
+        if let Err(error) = thread.spawn(sweep) {
+            tracing::warn!(%error, "could not start the sweep of old Codex homes");
+        }
+    }
+
     /// This adapter's sink, timeouts and private homes, driving
     /// `node prefix_args...` (a fake app-server) instead of `codex`. The
     /// homes copy no `auth.json`, so a test never copies the operator's
@@ -313,6 +387,13 @@ impl CodexAdapter {
             timeouts: self.timeouts,
             homes: self.homes.clone().map(PrivateHomes::without_login),
         }
+    }
+
+    /// Gives a message `limit` to be acknowledged.
+    #[cfg(test)]
+    pub(crate) fn with_turn_ack_for_test(mut self, limit: Duration) -> Self {
+        self.timeouts.turn_ack = limit;
+        self
     }
 
     /// Drives `binary prefix_args...` instead of `codex`, with `timeouts`.
@@ -520,26 +601,13 @@ impl AgentAdapter for CodexAdapter {
             timeouts,
             thread_id: OnceLock::new(),
             facts: OnceLock::new(),
-            state: parking_lot::Mutex::new(Inner {
-                turn: TurnSlot::Idle,
-                turn_started_at_ms: 0,
-                cancelling: false,
-                blocks: BlockIndex::default(),
-                usage: None,
-                turn_error: None,
-                approvals: HashMap::new(),
-                pending: HashMap::new(),
-                next_request_id: 1,
-                writer: None,
-                child: Some(child),
-                home_lease: Some(home_lease),
-                announced: false,
-                closing: false,
-            }),
+            state: parking_lot::Mutex::new(Inner::new(Some(child), Some(home_lease))),
             settled: watch::Sender::new(Settled::default()),
             exit: tokio::sync::OnceCell::new(),
             stderr_tail,
             teardown_cause: OnceLock::new(),
+            output_ended: CancellationToken::new(),
+            log_closes: CancellationToken::new(),
         });
 
         // From here on the child must never outlive a failed spawn —
@@ -553,6 +621,8 @@ impl AgentAdapter for CodexAdapter {
             Ok(writer) => shared.state.lock().writer = Some(writer),
             Err(error) => {
                 let shared = DropGuard::dismiss(reap_on_drop);
+                // No reader was started, so none will say so.
+                shared.output_ended.cancel();
                 teardown(&shared).await;
                 return Err(AppError::Ai(format!(
                     "failed to start the codex stdin writer: {error}"
@@ -602,8 +672,11 @@ impl AgentAdapter for CodexAdapter {
                     cwd: spec.cwd,
                     capabilities: codex_capabilities(),
                     started_at_ms: clock::unix_millis(),
+                    resumed: spec.resume.is_some(),
                 });
-                shared.emit(SwarmEvent::AgentSessionStarted(facts.started()));
+                shared
+                    .sink
+                    .emit(SwarmEvent::AgentSessionStarted(facts.started()));
             }
             open
         };
@@ -625,6 +698,67 @@ pub struct CodexSession {
     thread_id: SessionKey,
 }
 
+/// Writes one answer to the approval `req` and emits the row that tells of
+/// it. `true` exactly when that row names this answer.
+async fn answer(
+    shared: Arc<Shared>,
+    req: PermissionId,
+    decision: PermissionDecision,
+) -> Result<bool, AppError> {
+    let (done, written) = oneshot::channel();
+    let (id, delivery) = {
+        let mut inner = shared.state.lock();
+        if inner.closing {
+            return Ok(false);
+        }
+        let Some(approval) = inner.approvals.get_mut(&req) else {
+            return Ok(false);
+        };
+        let line = approval_answer(approval.id.clone(), &approval.kind, decision)
+            .map_err(|e| AppError::Ipc(format!("encoding the approval answer failed: {e}")))?;
+        let Some(delivery) = approval.open.answer(decision, None) else {
+            return Ok(false);
+        };
+        let id = approval.open.id();
+        if !inner.enqueue_answer(line, done, &delivery) {
+            if let Some(approval) = inner.approvals.get_mut(&req) {
+                approval.open.reopen();
+            }
+            return Err(AppError::Ipc("codex stdin is closed".to_string()));
+        }
+        (id, delivery)
+    };
+    let written = written.await;
+    let mut inner = shared.state.lock();
+    let closing = inner.closing;
+    match inner.approvals.entry(req) {
+        Entry::Occupied(mut approval) if approval.get().open.id() == id => match written {
+            Ok(Ok(())) => {
+                let (event, from) = approval.remove().open.answered();
+                shared.sink.emit_with(event, from);
+                Ok(true)
+            }
+            // Teardown ends the question, and nobody can answer it again.
+            Ok(Err(_)) | Err(_) if closing => Ok(false),
+            Ok(Err(error)) => {
+                approval.get_mut().open.reopen();
+                Err(AppError::Ipc(format!(
+                    "failed to write the approval answer to codex stdin: {error}"
+                )))
+            }
+            Err(_) => {
+                approval.get_mut().open.reopen();
+                Err(AppError::Ipc(
+                    "codex stdin closed before the approval answer was written".to_string(),
+                ))
+            }
+        },
+        // Something else ended the question meanwhile, and asked the same
+        // delivery whether this answer counts.
+        _ => Ok(delivery.is_written()),
+    }
+}
+
 impl AgentSession for CodexSession {
     /// The Codex thread id — what `thread/resume` takes back.
     fn session_key(&self) -> &SessionKey {
@@ -638,7 +772,11 @@ impl AgentSession for CodexSession {
         }
         let turn = match &inner.turn {
             // `Starting` has no id yet, so there is nothing a client could name.
-            TurnSlot::Idle | TurnSlot::Starting => None,
+            TurnSlot::Idle | TurnSlot::Starting => inner.unasked.as_ref().map(|own| OpenTurn {
+                turn_id: own.id.clone(),
+                started_at_ms: own.started_at_ms,
+                cancelling: own.cancelling,
+            }),
             TurnSlot::Running(id) => Some(OpenTurn {
                 turn_id: id.clone(),
                 started_at_ms: inner.turn_started_at_ms,
@@ -648,7 +786,7 @@ impl AgentSession for CodexSession {
         let open = inner
             .approvals
             .values_mut()
-            .map(|approval| approval.open.listed())
+            .filter_map(|approval| approval.open.listed())
             .collect();
         self.shared
             .facts
@@ -656,28 +794,40 @@ impl AgentSession for CodexSession {
             .map(|facts| facts.snapshot(None, turn, open))
     }
 
-    /// Sends `turn/start` and returns the acknowledged turn's id. The slot
-    /// is held as `Starting` until then, so a second turn is rejected as
-    /// busy. If the acknowledgement does not arrive in time (30 s in
+    /// Sends `turn/start` and returns the id of the turn the message became.
+    /// The slot is held as `Starting` until the acknowledgement, or a line
+    /// that overtakes it, says which turn that is, so a second message is
+    /// rejected as busy. If no acknowledgement arrives in time (30 s in
     /// production) the turn may be running untracked, so the
     /// session is shut down rather than left in an unknown state.
+    ///
+    /// Whatever fails after the request was sent, a message whose turn had
+    /// begun by then is `Ok`: the session has settled that turn, or will.
     fn send_turn(&self, turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
         let shared = Arc::clone(&self.shared);
         Box::pin(async move {
+            let begun = Arc::new(OnceLock::new());
             {
                 let mut inner = shared.state.lock();
                 if inner.closing {
-                    return Err(AppError::Ipc("codex session already shut down".to_string()));
+                    let refused = AppError::Ipc("codex session already shut down".to_string());
+                    return Err(refused.of_a_session_stopped(inner.stopped));
                 }
                 if inner.turn != TurnSlot::Idle {
                     return Err(AppError::AgentSessionBusy);
                 }
                 inner.turn = TurnSlot::Starting;
+                inner.origin = turn.origin();
+                inner.begun = Arc::clone(&begun);
                 inner.turn_started_at_ms = clock::unix_millis();
                 inner.cancelling = false;
-                inner.blocks = BlockIndex::default();
-                inner.usage = None;
-                inner.turn_error = None;
+                // A turn that Codex runs by itself goes on, and may take the
+                // message in.
+                if inner.unasked.is_none() {
+                    inner.blocks = BlockIndex::default();
+                    inner.usage = None;
+                    inner.turn_error = None;
+                }
             }
 
             let params = TurnStartParams {
@@ -686,40 +836,71 @@ impl AgentSession for CodexSession {
                     text: &turn.prompt,
                     text_elements: [],
                 }],
+                client_user_message_id: turn.request_id,
             };
-            let failure = match tokio::time::timeout(
+            let acknowledged = tokio::time::timeout(
                 shared.timeouts.turn_ack,
                 shared.request(method::TURN_START, params),
             )
-            .await
-            {
+            .await;
+            // `Err` when nobody can say what the server does with the message.
+            let refused = match acknowledged {
                 Ok(Ok(result)) => match serde_json::from_value::<TurnStartResponse>(result) {
-                    Ok(response) => return Ok(response.turn.id),
-                    Err(error) => format!("codex acknowledged turn/start without a turn: {error}"),
+                    // The reader began the turn with this very answer, unless a
+                    // line before it had.
+                    Ok(response) => match begun.get() {
+                        Some(turn_id) => return Ok(turn_id.clone()),
+                        None => Err(format!(
+                            "codex acknowledged turn/start with a turn that had ended ({})",
+                            response.turn.id
+                        )),
+                    },
+                    Err(error) => Err(format!(
+                        "codex acknowledged turn/start without a turn: {error}"
+                    )),
                 },
-                Ok(Err(RequestFailure::Closed)) => {
-                    // An unacknowledged turn gets no `agent_turn_settled`, so
-                    // this error is the only place the cause can surface; the
-                    // write-once `teardown_cause` is never consumed, so it is
-                    // still there when teardown has already run.
-                    let detail = shared.close_detail().await;
-                    return Err(AppError::Ipc(format!(
-                        "codex session closed before acknowledging the turn ({detail})"
-                    )));
-                }
-                Ok(Err(failure)) => {
-                    shared.release_start();
-                    return Err(failure.into_app_error(method::TURN_START));
-                }
-                Err(_) => format!(
+                Ok(Err(failure)) => Ok(failure),
+                Err(_) => Err(format!(
                     "codex did not acknowledge turn/start within {:?}",
                     shared.timeouts.turn_ack
-                ),
+                )),
             };
-            teardown(&shared).await;
-            Err(AppError::Ai(format!(
-                "{failure}; the session was shut down"
-            )))
+            if refused.is_err() {
+                // The teardown goes on by itself when the app closes meanwhile:
+                // the message must have its ending while the log is open.
+                tokio::select! {
+                    biased;
+                    _ = teardown(&shared) => {}
+                    () = shared.log_closes.cancelled() => {}
+                }
+            }
+            if let Some(turn_id) = shared.release_start(&begun) {
+                return Ok(turn_id);
+            }
+            // An error that Codex answered knows whether the stop came first. Any
+            // other failure can be the stop's own doing, a write that broke off
+            // included, and has no date: one just before the stop counts as
+            // stopped. Read before the wait below, in which a person can still come.
+            let stopped = match &refused {
+                Ok(RequestFailure::Rejected(rejection)) => rejection.stopped,
+                _ => shared.state.lock().stopped,
+            };
+            let refused = match refused {
+                Ok(RequestFailure::Closed) => {
+                    // A message that never began gets no `agent_turn_settled`
+                    // from the session, so this error is the only place the
+                    // cause can surface; the write-once `teardown_cause` is
+                    // never consumed, so it is still there when teardown has
+                    // already run.
+                    let detail = shared.close_detail().await;
+                    AppError::Ipc(format!(
+                        "codex session closed before acknowledging the turn ({detail})"
+                    ))
+                }
+                Ok(failure) => failure.into_app_error(method::TURN_START),
+                Err(failure) => AppError::Ai(format!("{failure}; the session was shut down")),
+            };
+            Err(refused.of_a_session_stopped(stopped))
         })
     }
 
@@ -731,8 +912,8 @@ impl AgentSession for CodexSession {
         })
     }
 
-    /// Interrupts `turn` with `turn/interrupt`; it then settles
-    /// `interrupted`. A cancel for a turn that is not running is a no-op.
+    /// Interrupts `turn`, a message's or one that Codex runs by itself, with
+    /// `turn/interrupt`; it then settles `interrupted`. A cancel for a turn that is not running is a no-op.
     /// The turn gets a bounded wait (10 s in production) to settle whether the
     /// interrupt was accepted or refused — a refusal (`no active turn to
     /// interrupt`) races a turn that is finishing on its own. If it does
@@ -743,10 +924,16 @@ impl AgentSession for CodexSession {
         Box::pin(async move {
             {
                 let mut inner = shared.state.lock();
-                if !matches!(&inner.turn, TurnSlot::Running(id) if *id == turn) {
+                // A turn that ends with its session already is not stopped by
+                // this ([`Self::shutdown`]).
+                let stops = !inner.closing;
+                if matches!(&inner.turn, TurnSlot::Running(id) if *id == turn) {
+                    inner.cancelling |= stops;
+                } else if let Some(own) = inner.unasked.as_mut().filter(|own| own.id == turn) {
+                    own.cancelling |= stops;
+                } else {
                     return Ok(());
                 }
-                inner.cancelling = true;
             }
             let interrupt = tokio::time::timeout(
                 shared.timeouts.request,
@@ -760,7 +947,8 @@ impl AgentSession for CodexSession {
             )
             .await;
             match interrupt {
-                Ok(Err(RequestFailure::Closed)) => return Ok(()),
+                // The teardown that closed it settles the turn.
+                Ok(Err(RequestFailure::Closed)) => {}
                 Ok(outcome) => {
                     if let Err(failure) = outcome {
                         tracing::debug!(worker_id = %shared.worker_id, turn_id = %turn, ?failure, "codex adapter: turn/interrupt refused, waiting for the turn to settle");
@@ -783,52 +971,56 @@ impl AgentSession for CodexSession {
         })
     }
 
-    /// Answers a pending approval on the wire. Commands and patches get
+    /// Answers a pending approval on the wire; its question stays open until
+    /// the answer is written. Commands and patches get
     /// `accept` / `decline` (one request only, even when a patch asked
     /// for a session-long `grantRoot`); a permissions request is granted
-    /// exactly what it asked for, or nothing, for this turn. An unknown,
-    /// already-answered or withdrawn request, one whose own turn settled,
-    /// or a closed session is a no-op.
+    /// exactly what it asked for, or nothing, for this turn.
+    ///
+    /// `true` exactly when the log says that this answer ended the question.
+    /// An unknown, already-answered or withdrawn request, one whose own turn
+    /// settled, or a closed session answers `false`. A `note` is refused before
+    /// anything is sent: the protocol has no field for one. A write that Codex
+    /// does not take in time (10 s in production) is an error to the caller;
+    /// the answer goes on, and the question's row says how it ended.
     fn respond_permission(
         &self,
         req: PermissionId,
         decision: PermissionDecision,
-    ) -> BoxFuture<'_, Result<(), AppError>> {
+        note: Option<String>,
+    ) -> BoxFuture<'_, Result<bool, AppError>> {
         let shared = Arc::clone(&self.shared);
         Box::pin(async move {
-            let (done, written) = oneshot::channel();
-            {
-                let mut inner = shared.state.lock();
-                if inner.closing {
-                    return Ok(());
-                }
-                let Some(approval) = inner.approvals.remove(&req) else {
-                    return Ok(());
-                };
-                let line = approval_answer(approval.id, approval.kind, decision).map_err(|e| {
-                    AppError::Ipc(format!("encoding the approval answer failed: {e}"))
-                })?;
-                if !inner.enqueue(line, Some(done)) {
-                    return Err(AppError::Ipc("codex stdin is closed".to_string()));
-                }
+            if note.is_some() {
+                return Err(AppError::Ai(
+                    "Codex Takes No Note With An Answer".to_owned(),
+                ));
             }
-            match tokio::time::timeout(shared.timeouts.request, written).await {
-                Ok(Ok(Ok(()))) => Ok(()),
-                Ok(Ok(Err(error))) => Err(AppError::Ipc(format!(
-                    "failed to write the approval answer to codex stdin: {error}"
-                ))),
-                Ok(Err(_)) => Err(AppError::Ipc(
-                    "codex stdin closed before the approval answer was written".to_string(),
-                )),
+            let limit = shared.timeouts.request;
+            // A task of its own: a caller that leaves cannot stop it between
+            // the write and the row that tells of it.
+            let answered = tokio::spawn(answer(shared, req, decision));
+            match tokio::time::timeout(limit, answered).await {
+                Ok(joined) => joined.map_err(|error| AppError::Ipc(error.to_string()))?,
                 Err(_) => Err(AppError::Ipc(
-                    "writing the approval answer to codex stdin timed out".to_string(),
+                    "The Answer Is Still On Its Way To Codex".to_owned(),
                 )),
             }
         })
     }
 
+    /// Whoever asks for this stops the turns that run and any that Codex still
+    /// starts, so they settle as cancelled. A teardown that began first (the
+    /// server died) is nobody's stop, and a later call changes nothing of it.
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
         let shared = Arc::clone(&self.shared);
-        Box::pin(async move { Ok(teardown(&shared).await) })
+        Box::pin(async move {
+            shared.state.lock().close_for_a_person();
+            Ok(teardown(&shared).await)
+        })
+    }
+
+    fn end_in_log(&self) {
+        end_in_log(&self.shared);
     }
 }

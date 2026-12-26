@@ -110,7 +110,7 @@ at the repository root; run cargo from there. The frontend uses Node subpath imp
 | `commands` | The command `Registry`, `RemotePolicy`, and one handler module per area. |
 | `events`, `orchestration` | The `SwarmEvent` enum and `EventSink`; the single-writer `OrchestrationEngine` and its SQLite `EventLog`. |
 | `worker` | `handle` (config, state), `lifecycle` (spawn, pause, resume, resize, input, kill), `pty`, `proc` (piped children and the NDJSON framer), `tree_kill` (process-tree termination), `registry`. |
-| `agent` | `adapter` (trait pair, capabilities), `claude_code`, `codex`, `child_leases` (unreaped provider children a kill waits on), `scheduler`, `registry`. |
+| `agent` | `adapter` (trait pair, capabilities), `claude_code`, `codex`, `snapshot` (a session as a list shows it, an open question and how it ends), `delivery` (how far a line to a provider got), `child_leases` (unreaped provider children a kill waits on), `scheduler`, `registry`. |
 | `git` | `cli` (runner, probe), `repo`, `worktree`, `remote`, `ship/*`, `causal`. |
 | `session` | `manager` (in memory), `persist` (`sessions.json`). |
 | `bus` | `channel` (topic registry), `router` (a send becomes an event). |
@@ -121,15 +121,20 @@ open the event log and start the writer; build the worker registry, session mana
 load `sessions.json`; apply the persisted `max_workers`; start a background task that probes git and
 prunes worktrees of `default_repo_root`; start the metrics loop; build both adapters, the agent session
 registry and the scheduler; apply the persisted `agent_concurrency`.
-**Shutdown** (`Runtime::shutdown`, once, on exit): stop the metrics loop, shut every live agent
-session down (in-flight turns get their settlement, within the caller's session budget), then drain the
-event writer and record the exact head seq. Closing the event sinks and queuing the writer's shutdown
-barrier are one step under the sinks' lock, which every emit holds across its closed check and its send,
-so an emit racing shutdown is either queued ahead of the barrier or refused at the sink; a record found
-behind the barrier is logged at error level with its type tag, never emitted. The drain has no budget: it returns once the writer has
-committed the last event accepted before it, however slow the disk's flushes are, and only a 120 s
-`DRAIN_CEILING` ends it early, logged at error level with the number of accepted events left
-unpersisted. `Runtime::shutdown` kills no PTY worker; `swarmd` stops them itself first (see [Runtime Modes](#runtime-modes)).
+**Shutdown** (`Runtime::shutdown`, once, on exit): stop the metrics loop, mark every worker closing until the
+end, so that nothing more is dispatched, end every message that waits for an agent, shut every live agent
+session down (in-flight turns get their settlement) and wait until the scheduler is idle, all within the
+caller's session budget (2.5 s in both shells; a slow log takes nothing from it, since an ending needs only to
+be queued by then). A session that outlasts the budget, as a hung provider on a busy host can, ends its
+questions and its turn in the log at once (`AgentSession::end_in_log`), and nothing its provider still does is
+logged; that takes milliseconds, and at most 1 s if the scheduler hangs. Then drain the event writer and record the exact head seq. Closing the event sinks and queuing the
+writer's shutdown barrier are one step under the sinks' lock, which every emit holds across its closed check and
+its send, so an emit racing shutdown is either queued ahead of the barrier or refused at the sink; a record
+found behind the barrier is logged at error level with its type tag, never emitted. The drain has no budget: it
+returns once the writer has committed the last event accepted before it, however slow the disk's flushes are,
+and only a 120 s `DRAIN_CEILING` ends it early, logged at error level with the number of accepted events left
+unpersisted. `Runtime::shutdown` kills no PTY worker; `swarmd` stops them itself first (see [Runtime
+Modes](#runtime-modes)).
 
 ### The command registry
 
@@ -201,23 +206,23 @@ any thread/task ──EventSink::emit / emit_with / emit_awaiting_seq──▶ o
   skip it. So an event a client saw live is always readable from the log
   (`test_failed_persist_emits_nothing_and_holds_the_head`).
 - **Durability** ([ADR-0039](adr/0039-event-log-flushes-every-commit.md)): the writer connection runs
-  `synchronous=EXTRA` (FULL's WAL sync after every commit, and the level SQLite documents as durable if
-  WAL is ever refused) and `fullfsync=1` (macOS otherwise calls a plain fsync that leaves data in the
-  drive cache), and `EventLog::open` fails if SQLite reports anything weaker. A committed event append
-  and a committed seq reservation therefore survive a process crash, an OS crash and a power loss, on
-  storage that honours fsync/flush. Not guaranteed: a drive or filesystem that acknowledges a flush it
-  has not performed; an event whose append had not committed when the process died (it was never
-  emitted either); ephemeral events, which are never stored. Persist-before-emit orders the log write
-  before the emit; it is not one atomic transaction with the effect the event describes. A PTY write, a
-  git push or a provider turn can happen with no event recorded if the process dies between the effect
-  and the append, and an event can be recorded for an effect that then fails. Consumers must treat the
-  log as the record of what was announced, not proof the effect completed. The cost is one flush per
-  persistent event on the writer thread, and ephemeral events queued behind it wait too
-  ([Event Log Persistence](performance.md#event-log-persistence)).
+  `synchronous=EXTRA` (FULL's WAL sync after every commit, and the level SQLite documents as durable if WAL is
+  ever refused) and `fullfsync=1` (macOS otherwise calls a plain fsync that leaves data in the drive cache), and
+  `EventLog::open` fails if SQLite reports anything weaker. A committed event append and a committed seq
+  reservation therefore survive a process crash, an OS crash and a power loss, on storage that honours
+  fsync/flush. Not guaranteed: a drive or filesystem that acknowledges a flush it has not performed; an event
+  whose append had not committed when the process died (it was never emitted either); ephemeral events, which
+  are never stored. Persist-before-emit orders the log write before the emit; it is not one atomic transaction
+  with the effect the event describes. A PTY write or a git push can happen with no event recorded if the
+  process dies between the effect and the append. A message to an agent cannot: its `agent_turn_requested` is on
+  disk before the message is queued, and only the turn's start and its ending can be missing. And an event can
+  be recorded for an effect that then fails. Consumers must treat the log as the record of what was announced,
+  not proof the effect completed. The cost is one flush per persistent event on the writer thread, and ephemeral
+  events queued behind it wait too ([Event Log Persistence](performance.md#event-log-persistence)).
 - **Replay:** `events_since(afterSeq, limit?)` returns persisted rows after a seq, ascending, capped at
   (and defaulting to) 5000 per call. Clients use it for gap backfill; `swarmd` for connection replay.
-- **Receipts:** a terminal outcome is its own event (`ship_settled`, `agent_turn_settled`), never a flag
-  on a stream event; the frontend awaits it with `waitFor`.
+- **Receipts:** a terminal outcome is its own event (`ship_settled`, `agent_turn_settled`,
+  `agent_permission_resolved`), never a flag on a stream event; the frontend awaits it with `waitFor`.
 
 #### Provenance: who populates it
 
@@ -227,6 +232,8 @@ any thread/task ──EventSink::emit / emit_with / emit_awaiting_seq──▶ o
 | Path | `originWorker` | `causeSeq` |
 | --- | --- | --- |
 | Webview AI tool calls (`spawn_worker`, `kill_worker`, `run_command`, `write_file`) | the calling panel's worker | the turn's `agent_turn_started` seq |
+| Every event of a provider agent's turn, from `agent_turn_dispatched` to `agent_turn_settled`, a tool result that comes later, and the settle of a message that never became a turn | none (a human) | the seq of the message's `agent_turn_requested` |
+| A turn that Codex runs by itself (a thread goal), a Codex sub-agent's questions | none | none: they answer no message |
 | `bus_message` | the sender | whatever the caller cites (`bus_send` takes an optional `causeSeq`) |
 | Terminal keystrokes (`worker_input`, `source: terminal`) | none (a human) | none |
 | `worker_input` with `source: automation` | none | none; no shipped caller |
@@ -235,7 +242,7 @@ any thread/task ──EventSink::emit / emit_with / emit_awaiting_seq──▶ o
 
 ### Event catalogue
 
-28 event types, one `snake_case` tag each (`SwarmEvent` in `events/emitter.rs`; `swarm_event_tags!`
+31 event types, one `snake_case` tag each (`SwarmEvent` in `events/emitter.rs`; `swarm_event_tags!`
 keeps the tag list exhaustive). Payload fields are `camelCase`; each type's payload and whether it
 persists are in [api.md](api.md#type-tags), and the rule itself is Persistence by exclusion under
 [Ordered Event Core](#ordered-event-core).
@@ -273,40 +280,41 @@ daemon's host decides, not the system the browser runs on.
 `kill_worker` stops the worker's provider session before it touches the worker, so no provider runs
 against a checkout being removed:
 
-1. It marks the worker closing in the `AgentSessionRegistry`. From then on a new session attach
-   (`agent_spawn`), a new turn (`agent_send_turn`) and every session lookup for the worker (turn
-   dispatch, `agent_cancel`, `agent_permission_respond`) fail with ``Worker `<id>` Is Closing``
-   (`AppError::WorkerClosing`). An attach still in its handshake is abandoned at once: its spawn future is dropped, which kills the
-   CLI it started, and it emits no `agent_session_started`. The kill then waits for the attach
-   permits that remain (each attach holds one from before its handshake until it registers its
-   session), which is only an attach whose handshake finished as the mark rose: it cannot register
-   its session, shuts the session down itself and reports no surviving worker, so the wait is that
-   session's teardown.
-2. It removes the worker's session, one a drained attach registered included, and shuts it down, so
-   the provider and its process tree are stopped and reaped (stdin closed; then, if the provider still
-   runs after its grace, a forced tree kill: `SIGKILL` to its
-   process group on Unix, `taskkill /T /F` on Windows, which also ends the `node` beneath npm's
-   `codex.cmd`; a Claude CLI mid-turn gets no grace, so its tree is killed first and its stdin
-   closed after, and it cannot exit 0 on that EOF instead). A failed shutdown is logged and never
-   fails the kill.
-   It then waits for any other shutdown of that session still running (an overlapping kill's, or
-   `agent_shutdown`'s): a session leaves the registry only through `take_session`, which removes it
-   and counts a `SessionStop`, or by being replaced in `AttachPermit::insert`, which counts a
-   `SessionStop` for the replaced session and drops it when that session's background shutdown ends.
-   Then it waits, up to 10 s, until every provider child started for the worker has been reaped: an
-   abandoned attach's CLI is killed when its spawn future drops but reaped in the background, and it
-   runs in the worktree step 3 removes. Each adapter holds a lease per child (`agent::child_leases`)
-   from before the start is queued until after the reap.
-3. It removes the worker from the registry, kills and reaps the shell, **then** releases the writer
+1. It marks the worker closing in the `AgentSessionRegistry`. From then on a new session attach (`agent_spawn`),
+   a new turn (`agent_send_turn`) and every session lookup for the worker (turn dispatch, `agent_cancel`,
+   `agent_permission_respond`) fail with ``Worker `<id>` Is Closing`` (`AppError::WorkerClosing`). An attach
+   still in its handshake is abandoned at once: its spawn future is dropped, which kills the CLI it started, and
+   it emits no `agent_session_started`. The kill then waits for the attach permits that remain (each attach
+   holds one from before its handshake until it registers its session), which is only an attach whose handshake
+   finished as the mark rose: it cannot register its session, shuts the session down itself and reports no
+   surviving worker, so the wait is that session's teardown. It waits for the send permits too: an
+   `agent_send_turn` holds one from before its message is written down until it is queued. A message that a slow log
+   still has not taken 250 ms after the mark is given up, and its ending follows its row.
+2. It takes the worker's waiting messages out of the scheduler's queue and ends each with a cancelled
+   `agent_turn_settled`, before the session is stopped: the end of the running turn would let the next one
+   start. After step 1 every message written down for the worker is in that queue, was
+   dispatched (its session or the scheduler ends it) or was refused.
+3. It removes the worker's session, one a drained attach registered included, and shuts it down, so the provider
+   and its process tree are stopped and reaped (stdin closed; then, if the provider still runs after its grace,
+   a forced tree kill: `SIGKILL` to its process group on Unix, `taskkill /T /F` on Windows, which also ends the
+   `node` beneath npm's `codex.cmd`; a Claude CLI mid-turn gets no grace, so its tree is killed first and its
+   stdin closed after, and it cannot exit 0 on that EOF instead). A failed shutdown is logged and never fails
+   the kill. It then waits for any other shutdown of that session still running (an overlapping kill's, or
+   `agent_shutdown`'s): a session leaves the registry only through `take_session`, which removes it and counts a
+   `SessionStop`, or by being replaced in `AttachPermit::insert`, which counts a `SessionStop` for the replaced
+   session and drops it when that session's background shutdown ends. Then it waits, up to 10 s, until every
+   provider child started for the worker has been reaped: an abandoned attach's CLI is killed when its spawn
+   future drops but reaped in the background, and it runs in the worktree step 4 removes. Each adapter holds a
+   lease per child (`agent::child_leases`) from before the start is queued until after the reap.
+4. It removes the worker from the registry, kills and reaps the shell, **then** releases the writer
    and master (on Windows dropping the master closes the pseudoconsole under the shell), then removes
    the worktree and emits `worktree_removed` and `worker_killed`. Only the shell is signalled.
-4. It clears the closing mark; later calls for the worker get ``Worker `<id>` Not Found``.
+5. It clears the closing mark; later calls for the worker get ``Worker `<id>` Not Found``.
 
 When `kill_worker` returns, no provider session of the worker is registered, still handshaking or
-still shutting down. A
-turn still queued for the worker settles as an error when dispatched (no live session), and a turn in
-flight is settled by the session's shutdown. `Runtime::shutdown` stops each worker's session the same
-way (steps 1 and 2) without killing the worker.
+still shutting down, and no message waits for it; a turn in flight is settled by the session's shutdown.
+`Runtime::shutdown` stops each worker's session the same way (steps 1 to 3, without the wait for reaped
+children) and does not kill the worker.
 
 ### Worktree Isolation
 
@@ -408,10 +416,13 @@ page's title comes from it.
 `ship_context(workerId)` ([ADR-0011](adr/0011-pr-body-evidence-before-prose.md)) is read-only and
 `Allowed` remotely. It resolves the commit's `(seqFrom, seqTo]` range, reads the log with
 `EventLog::events_for_worker_between` (worker and type filtered in SQL, newest first, up to 50,000 rows,
-reporting truncation), and `git::causal::build_ship_context` groups `agent_block`, `agent_tool_call`,
-`agent_tool_result` and `agent_turn_settled` rows by `turnId` into turns with their tool calls, plus the
-range's `commit_created` rows. At most 200 turns are kept (`omittedTurnCount` counts the rest). A tool
-call's target comes from an allowlist of input keys (`path`, `file_path`, `filePath`, `command`, `cmd`,
+reporting truncation), and `git::causal::build_ship_context` groups `agent_turn_dispatched`, `agent_block`,
+`agent_tool_call`, `agent_tool_result` and `agent_turn_settled` rows by `turnId` into turns with their tool
+calls, plus the range's `commit_created` rows. A turn that a person stopped has the settle's `cancelled`, and
+the record calls it "Stopped", not "Failed". A message that was never sent is ended by a settle too, and is
+no turn: a settle that can be one (an error with a `requestId` and no cost, number of turns or duration) counts
+only beside another row of its turn. At most 200 turns are kept
+(`omittedTurnCount` counts the rest). A tool call's target comes from an allowlist of input keys (`path`, `file_path`, `filePath`, `command`, `cmd`,
 `pattern`, `url`, `query`, `name`), cut at 200 characters, never file contents.
 
 `src/lib/ship-causal.ts` composes the PR body: the deterministic Causal Record section first, an
@@ -435,10 +446,10 @@ session reach its `Arc<dyn AgentSession>` through the
 | Verified against | `claude` 2.1.280 and 2.1.281 (the protocol, turn frames); 2.1.296 (the settings sources, deny lists and `disable*Mode` settings keys of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 2.1.318 (the settings sources and the `initialize`, `get_settings` and `get_binary_version` control requests); oldest accepted CLI 2.1.318 | codex-cli 0.181.0-alpha.18 (protocol, `VERIFIED_CODEX_VERSION`; schema snapshots of 0.180.0 and 0.181.0-alpha.18 under `crates/swarm-core/tests/fixtures/codex/schema/`, method names tested against both); 0.168.0-alpha.1, 0.172.0, 0.174.0-alpha.15, 0.180.0 and 0.181.0-alpha.18 (the private `CODEX_HOME` of [ADR-0038](adr/0038-agent-provider-trust-model.md)); 0.163.0-alpha.5 (repo-config trust measured) |
 | Handshake | `initialize` control request (30 s) opens every session | `initialize`, `initialized`, then `thread/start` or `thread/resume` (30 s) |
 | A turn | user line stamped with the turn id as `uuid`; the `result` line settles it | `turn/start` (acknowledged within 30 s); `turn/completed` settles it |
-| Permissions | `can_use_tool` over `--permission-prompt-tool stdio`; an unanswered ask is denied after 10 min | server requests `…/requestApproval`, answered by `respond_permission`; any other server request is answered `-32601` |
+| Permissions | `can_use_tool` over `--permission-prompt-tool stdio`; an unanswered ask is denied after 10 min | server requests `…/requestApproval`, answered by `respond_permission`; one about a turn that has ended is answered `-32602` without a row, and any other server request `-32601` |
 | Cancel (**Graceful**) | `interrupt` control request; kill fallback after 5 s without an ack or a further 10 s without a result | `turn/interrupt`; the thread survives |
 | Capabilities | partial deltas, resume, native cost, worktree aware, interactive permissions; no mid-turn steering | the same, except no native cost (token counts only) |
-| Teardown | idle: close stdin, 3 s grace, then a process-tree kill if it still runs; busy: a process-tree kill at once, then stdin closed | close stdin, 3 s grace, then a process-tree kill |
+| Teardown | idle: close stdin, 3 s grace, then a process-tree kill if it still runs; busy: a process-tree kill at once, then stdin closed. The turn stays open until the reader has handled what the CLI wrote before it died (at most 1 s more), so that work is logged and a `result` in it settles the turn | close stdin, 1 s grace, then a process-tree kill, which also ends what a Codex that exited by itself left running (the `git clone` of its plugin catalog); the turn stays open until the reader has handled what Codex wrote before it died (at most 0.5 s more), as for Claude Code |
 
 - **Trust tiers** `restricted`, `standard` (default) and `write_enabled` are the only accepted
   `permissionMode` values ([ADR-0015](adr/0015-trust-tiers-closed-vocabulary.md)); `bypassPermissions`,
@@ -448,9 +459,40 @@ session reach its `Arc<dyn AgentSession>` through the
   working directory's `AGENTS.md` and `CLAUDE.md` as a counted system-prompt append,
   [ADR-0038](adr/0038-agent-provider-trust-model.md)), never as a
   file in the worktree; the Codex adapter refuses a session whose applied policy is looser than requested.
-- **Exactly one `agent_turn_settled` per acknowledged turn**, synthesised ("Process Exited Without A
-  Receipt (<cause>)", the cause being the known teardown reason or the stderr tail) if the process
-  ends first. `send_turn` on a busy session is `AgentSessionBusy`.
+- **Exactly one `agent_turn_settled` for each message**, with its `requestId`. `send_turn` decides who writes
+  it. `Ok` means that the session has written it or will, synthesised ("Process Exited Without A Receipt
+  (<cause>)", the cause being the known teardown reason or the stderr tail) if the process ends first, or
+  "The App Closed Before This Turn Ended" if the app closes its log before the process is dead. `Err`
+  means that the session has written neither a start nor a settle and never will, so the caller ends the
+  message (`settle_unsent`). `send_turn` on a busy session is `AgentSessionBusy`.
+- **What an agent had said stays when its turn ends early.** A provider's completed item is the only line that
+  holds a block whole, and an interrupted Codex, a crash, a kill and an app close leave the open item without
+  one. Each session keeps what its open blocks streamed (`agent/unfinished.rs`, at most 1 MiB in all, redacted
+  as it is written) and whoever writes the settle first writes them as `agent_block` rows marked `partial`. A
+  completion that still comes in the teardown is written instead of the kept words. Claude Code, interrupted,
+  sends the text itself as an ordinary message.
+- **Only the result of a running call follows a turn's settle.** Codex runs a command in the background
+  (`exec_command`), so its turn can complete first and the command end any number of turns later, under the id of
+  the turn that began it. A call that is in the log without a result gets its `agent_tool_result` whenever it
+  comes, up to the session's exit, with the cause its call has. Any other line about a turn that is over (a block,
+  a delta, a new call, a rerouted model) is dropped, and a completed item is named in Swarm's own log. Each session
+  remembers every turn that ended, so a late line begins none again. The chat's store and the Recorder put a late
+  row in its place and do not take the turn for a running one.
+- **A turn that Codex runs by itself is a turn.** For a thread goal Codex begins turns that no message asked
+  for. Their start and settle carry no `requestId`, a person can stop them, and a message sent meanwhile is
+  steered into the running one, which a second start says. When Codex begins another such turn before it
+  completed the last, the last settles as failed ("Codex Began Another Turn Before This One Ended"), so each has
+  its ending. `turn/start` carries the request id, and Codex gives
+  it back with the message, so a goal's turn on a resumed thread is not taken for the message's.
+- **A turn starts once in the log.** The adapter writes `agent_turn_dispatched` when it first has proof that the
+  message is with the provider (the write to Claude Code finished, Codex acknowledged `turn/start`, or the
+  provider's own output shows it), before any other event of the turn. A settle without a start is a
+  message that never verifiably reached the provider. For Claude Code, which acknowledges nothing, a finished
+  write means that the message is in the CLI's stdin, not that the CLI read it.
+- **Exactly one `agent_permission_resolved` for each question**, before the settle of the turn it names. An
+  answer in flight does not close its question: `Delivery` (`agent/delivery.rs`) says how far the line to the
+  provider got, and both the row and the reply of `agent_permission_respond` follow it, so they agree when an
+  answer races the end of its turn.
 - **Session state has three owners:** the provider CLI owns the conversation (SWARM keeps an opaque
   `SessionKey` and the cwd), the event log owns normalised history, the registry owns the live process.
 - **Piped substrate** (`worker/proc.rs`, [ADR-0014](adr/0014-piped-stdio-for-json-providers.md)):
@@ -459,8 +501,17 @@ session reach its `Arc<dyn AgentSession>` through the
 - **Scheduler** ([ADR-0018](adr/0018-agent-turn-scheduler.md)): one app-wide `AgentScheduler`. A turn starts
   while fewer turns run than the cap (default 3, range 1 to 16, live via `set_agent_concurrency`; a
   decrease cancels no running turn) and its worker has no turn running; order is priority (`low`,
-  `normal`, `high`, `critical`) then FIFO; at most 256 wait (`QueueFull`). `agent_send_turn` confirms
-  admission only.
+  `normal`, `high`, `critical`) then FIFO; at most 256 wait (`QueueFull`).
+- **Record, then queue.** `agent_send_turn` takes a place in the queue (`try_reserve`), so a full queue refuses
+  before anything is written; writes `agent_turn_requested` and waits until it is on disk, at most 5 s; then
+  queues the message in its place. A message the log cannot take is never sent. One that was given up on
+  carries its ending with it: if its row lands after all, the event writer itself puts the settle right behind
+  it (`EventSink::emit_awaiting_seq_or`), also in the last drain of an app close, when no sink takes an event
+  any more. A lock per worker
+  (`AgentSessionRegistry::begin_send`) keeps two sends to it in the same order in the log and in the queue.
+  Whoever takes a message out of the queue ends it: `kill_worker`, `agent_shutdown` and `Runtime::shutdown`
+  withdraw a worker's messages before they stop its session, a send that a stop overtook withdraws its own, and
+  the executor ends one that finds no session, that the session refuses or on which an adapter panics. The texts are in [api.md](api.md#receipts).
 - Fixtures in `crates/swarm-core/tests/fixtures/` play real orderings from ESM fake CLIs.
 
 ### Message Bus
@@ -483,7 +534,7 @@ The data directory is Tauri's app data directory for the bundle identifier
 | `sessions.json` | Rust | `{"sessions": [...]}`; saved after every create, delete and membership change. |
 | `swarm-config.json` | Rust | `max_workers`, `agent_concurrency`, `default_repo_root`, `shipCoAuthoredBy`, namespaced `<store>:<key>` entries (a key an older build left here is moved to the secret store at startup and on access). Owner-only on Unix. |
 | `swarm-secrets.json` | Rust | `anthropic_api_key`, written only by a process that found no OS keychain at its start; the next start that has one reads it back into the keychain's `swarm`/`anthropic_api_key` entry (one per OS user, [ADR-0026](adr/0026-rust-owns-config-and-sessions.md)) and deletes it from the file. Owner-only on Unix. |
-| `codex-home/<worker id>/` | Rust | Each Codex worker's private `CODEX_HOME` (Swarm `config.toml` with Codex's built-in apps, remote-plugin, computer-use, browser (four features) and skill MCP-install features off, a copy of `auth.json`, Codex state); kept for `thread/resume` while the worker exists; `kill_worker` deletes it once the worker is gone (`CodexAdapter::remove_worker_home`; a kill that fails with the worker still registered keeps it) ([ADR-0038](adr/0038-agent-provider-trust-model.md)). |
+| `codex-home/<worker id>/` | Rust | Each Codex worker's private `CODEX_HOME` (Swarm `config.toml` with Codex's built-in apps, remote-plugin, computer-use, browser (four features) and skill MCP-install features off, a copy of `auth.json`, Codex state); kept for `thread/resume` while the worker exists; `kill_worker` deletes it once the worker is gone (`CodexAdapter::remove_worker_home`; a kill that fails with the worker still registered keeps it); the next start deletes the homes of workers that are gone (`CodexAdapter::sweep_homes`) ([ADR-0038](adr/0038-agent-provider-trust-model.md)). |
 | `daemon.lock`, `daemon.lock.json` | Rust | The single-instance lock and who holds it. |
 | `daemon-token` | `swarmd` | The bearer token (`0600`, or a current-user DACL on Windows). |
 | `swarm-settings.json`, `swarm-snapshots.json`, `swarm-templates.json` | webview, through the shell's `store_*` commands (swarm-core `stores`) | Preferences, session snapshots, templates. |
@@ -520,10 +571,11 @@ over its whole process tree.
 
 ### Errors
 
-`AppError` (`thiserror`, serialised as its display string) has 18 variants: `WorkerNotFound`, `WorkerClosing`,
-`PtySpawn`, `Ipc`, `Ai`, `Io`, `PermissionDenied`, `RegistryFull`, `Serialization`, `SessionNotFound`,
+`AppError` (`thiserror`, serialised as its display string) has these variants: `WorkerNotFound`,
+`WorkerClosing`, `PtySpawn`, `Ipc`, `Ai`, `Io`, `PermissionDenied`, `RegistryFull`, `Serialization`, `SessionNotFound`,
 `ChannelClosed`, `EventLog`, `QueueFull`, `Config`, `Git`, `GitTimeout`, `AgentSessionBusy`,
-`LineTooLong`. Registry handlers return `Result<Value, Value>`; the error value is usually a string.
+`AgentSessionStopped`, `LineTooLong`. Registry handlers return `Result<Value, Value>`; the error value is
+usually a string.
 The ship commands reject with a `ShipError` object, `{ kind, message, remedy, output }`
 ([ADR-0010](adr/0010-typed-ship-errors.md)), which the frontend wraps in `ShipCommandError`, and `agent_spawn` with `{ workerId, message }` once
 its arguments parse. Both shells return the registry's value untouched, so desktop and daemon
@@ -559,7 +611,7 @@ with a `StoreError` object.
   user declining, so a quit could never be confirmed. The webview has no message-box permission
   (`dialog:allow-open` and `dialog:allow-save` only) and asks with `ConfirmDialog` for the same reason.
 - `commands/command_list.rs` is the one list of app command names (registry, then native). `commands/mod.rs` expands it through `commands!` into one forwarder per registry command (arguments in, registry JSON out, untouched); `build.rs` hands the same names to `tauri_build::AppManifest::commands`, which generates `allow-<command>`/`deny-<command>` for each. `commands/native.rs` holds `check_for_updates`, `open_worker_directory` and `send_notification`, and `commands/native/store.rs` the five `store_*` commands with their per-file debounced save.
-- `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
+- `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions and at most 1 s to end in the log what they left open, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
   (`RunEvent::ExitRequested` with no code) and, on macOS, Cmd+Q / the app menu's Quit are held and a native
   dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"). Every registered worker holds the
@@ -573,13 +625,14 @@ with a `StoreError` object.
   startup. The Dock's Quit, logout and shutdown send `terminate:` straight to `NSApp` (tao implements no
   `applicationShouldTerminate:`), so they are not asked, but they still end in `cleanup_before_exit`. Windows
   and Linux have no app menu.
-- `attention.rs`: the open permission questions, keyed by worker and request id. One opens on an
-  `agent_permission_request` with no suggested decision (from the `startup.rs` event callback), closes
-  when `agent_permission_respond` for it succeeds (from the forwarder), and every question of a worker
-  closes on its `agent_turn_settled` or `agent_session_exited`; the stream has no answered-question event.
-  The number of distinct waiting workers is the dock badge on macOS and the launcher badge on Linux (not
-  on Windows, where `set_badge_count` is unsupported), set only when it changes; when it rises while `main`
-  is unfocused, the window requests the user's attention on every OS. No IPC, no permission, no event.
+- `attention.rs`: the open permission questions, keyed by worker and request id. It follows the event stream
+  alone (the `startup.rs` event callback) and no command, so an answer given in a browser counts like one given
+  here. A question opens on an `agent_permission_request` with no suggested decision and closes on its
+  `agent_permission_resolved`. `agent_session_exited` closes every question of its worker, in case the log could
+  not take one's own ending; `agent_turn_settled` closes none, because a Codex sub-agent can still wait when the
+  main turn is done. The number of distinct waiting workers is the dock badge on macOS and the launcher badge on
+  Linux (not on Windows, where `set_badge_count` is unsupported), set only when it changes; when it rises while
+  `main` is unfocused, the window requests the user's attention on every OS. No IPC, no permission, no event.
 - `dialog_grants.rs`: mirrors dialog folder grants into the global fs scope so dot-entries are readable
   on macOS and Linux.
 
@@ -700,9 +753,42 @@ row and neither starts a turn nor opens a question. A list can miss a session th
 the first event past the list from a session the store does not know reads the list again. A listed question can
 lack its seq, a part of its input or a file change's patch. `src/hooks/useWholeRequest.ts` takes the seq from
 the next lists and the other two from `events_since`, and Allow is held until all of it is there, because Allow
-runs the input the session holds and not the one on screen. No event says that a question was answered in another
-window, or was denied because nobody answered: until its turn settles, only a list that no longer names it closes
-its row. So a row that has its deadline from a list reads the list again once that has passed.
+runs the input the session holds and not the one on screen. `agent_permission_resolved` closes a question's row
+in every window and says who or what ended it. A daemon of 0.14.1 or older sends none: until the turn settles,
+only a list that no longer names the question closes its row there, so a row that has its deadline from a list
+reads the list again once that has passed.
+
+The chat gives each message an id (`clientRequestId`), and the log joins the rest: `agent_turn_requested`
+repeats it beside the server's `requestId`, which the turn's start and its settle carry, and every other event of
+the turn has the message's row as its `causeSeq`. The event writer drops a row that it cannot append and goes on,
+so any of them can be missing: whichever comes first joins the turn to its message. The reply to the send names the
+message too, for a row of its own that this page never gets. A session runs one turn at a time, one that Codex
+runs by itself included, and answers its messages in the order the log recorded them. So once a turn is known to
+have begun, whatever ran before it is over: a turn without an ending waits for no answer to its questions, and its
+message, like every one recorded before the message that the new turn answers, shows Outcome Unknown and waits no
+more. The ending of a message that never became a turn proves nothing of an earlier one, because it can be
+cancelled while that one runs. Nor does a question that names its Codex thread and no message, while the page
+does not know the session: a sub-agent may ask it. A session that ends leaves Outcome Unknown to every recorded
+message without an ending, and a row that still comes for one corrects it. After a crash that row can take a
+while: a message that waits in the scheduler's queue stays there until a slot is free, and only then ends as Not
+Sent. The Recorder follows the same rules. What nobody can know stays open: while a session lives and no later
+turn begins, a message whose ending the log lost still shows as working. Order decides only where the client or
+a daemon gives no ids: the oldest message that waits here and that no recorded one names takes the next unknown
+`turnId`, and a turn that finds none waiting is another client's. The rows of a turn that Codex runs by itself name
+no message either, so order can give it one that is still on its way to the log: that message's own row, which
+comes after them, takes it back. What the log says of a message stands above
+what became of its send: one marked Not Sent, or Outcome Unknown after a lost reply, runs again on screen as
+soon as the log has it, and a refusal that comes later changes nothing. When the list has no session for a
+worker, nothing there takes a message or an answer any more, so a recorded message without an ending shows
+Outcome Unknown until the log ends it. The list also leaves out a session that is closing, whose turn still
+writes rows and its settle until its process is dead. So where the message's own row is not here either, nor the
+reply to its send, only a list that names the session tells that a settle with no other row of its turn here
+ended a message that was never sent. A question is known by its request id, its turn and its seq, because a
+provider can ask again under the same id in the same turn. A tool call is not known by its `toolUseId` either: a
+model service can give one id to several calls, also in one turn. A result belongs to the newest call of its own
+turn that has the id, has no result yet and names no other command (a Codex result names its own), else to a call
+that is not here; and a Codex question belongs to the newest one when it was asked, never to a later one. The
+Recorder joins them in the same way.
 
 `useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
 `store.sub` (a settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,

@@ -29,14 +29,19 @@
 //! [`kill`] and, on Unix, [`terminate`] first ask `try_wait` whether the child
 //! runs. An unreaped child keeps its pid (and, on Unix, its group id)
 //! reserved; once `try_wait` has reaped it, the number can belong to an
-//! unrelated process, so nothing is signalled after that. A grandchild
-//! that outlives a provider which exited on its own is therefore not
-//! reached.
+//! unrelated process, so nothing is signalled after that. They therefore do
+//! not reach a grandchild that outlives a provider which exited on its own.
+//! [`Tree`] does: it learns what runs beneath the child while the child still
+//! runs, and ends what is left once it has gone.
 //!
 //! The Unix signals are non-blocking syscalls; on Windows [`kill`] runs
 //! `taskkill` and waits for it, so call it off the async runtime's worker
 //! threads.
 
+#[cfg(windows)]
+use std::collections::HashMap;
+#[cfg(windows)]
+use std::ffi::OsString;
 #[cfg(windows)]
 use std::process::Stdio;
 use std::process::{Child, Command};
@@ -44,8 +49,10 @@ use std::process::{Child, Command};
 #[cfg(unix)]
 use rustix::{
     io::Errno,
-    process::{Pid, Signal, kill_process_group},
+    process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid},
 };
+#[cfg(windows)]
+use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System};
 
 /// Windows `CREATE_NO_WINDOW`: `taskkill` itself must not open a console
 /// window from the windowless desktop app.
@@ -190,16 +197,237 @@ fn signal_group(pgid: u32, signal: Signal) {
 /// `taskkill /T /F`.
 #[cfg(windows)]
 fn kill_tree(pid: u32) {
-    use std::os::windows::process::CommandExt;
-    let status = Command::new("taskkill")
+    let status = quiet_taskkill()
         .args(["/T", "/F", "/PID", &pid.to_string()])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
         .status();
     if let Err(error) = status {
         tracing::warn!(pid, %error, "could not run taskkill for a process tree");
+    }
+}
+
+/// `taskkill` without a window, input or output.
+#[cfg(windows)]
+fn quiet_taskkill() -> Command {
+    let mut taskkill = Command::new("taskkill");
+    std::os::windows::process::CommandExt::creation_flags(&mut taskkill, CREATE_NO_WINDOW);
+    taskkill
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    taskkill
+}
+
+/// What runs beneath a child, so that whatever outlives it can be ended.
+///
+/// Unix: the group the child leads. Its number stays the child's own until
+/// the child is reaped, so [`Self::has_exited`] looks without reaping, and
+/// [`Self::end`] signals the group before anyone reaps the child.
+#[cfg(unix)]
+pub(crate) struct Tree {
+    /// `None` once the child is known to be reaped: the number may belong to
+    /// another process.
+    group: Option<Pid>,
+}
+
+#[cfg(unix)]
+impl Tree {
+    /// The tree of `child`, which [`lead_own_group`] made a group leader.
+    pub(crate) fn of(child: &Child) -> Self {
+        Self {
+            group: group_target(child.id()),
+        }
+    }
+
+    /// Whether the child has exited. It is left for the caller to reap.
+    pub(crate) fn has_exited(&mut self, _child: &mut Child) -> bool {
+        let Some(leader) = self.group else {
+            return true;
+        };
+        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        match waitid(WaitId::Pid(leader), look) {
+            Ok(status) => status.is_some(),
+            Err(Errno::CHILD) => {
+                self.group = None;
+                true
+            }
+            Err(error) => {
+                tracing::warn!(pid = leader.as_raw_nonzero(), %error, "polling a stopping child failed");
+                false
+            }
+        }
+    }
+
+    /// Kills the child, if it still runs, and everything else in its group.
+    pub(crate) fn end(mut self, child: &mut Child) {
+        // Finds out whether the group is still the child's.
+        self.has_exited(child);
+        if self.group.is_some() {
+            signal_group(child.id(), Signal::KILL);
+        }
+    }
+}
+
+/// What runs beneath a child, so that whatever outlives it can be ended.
+///
+/// Windows: every process whose chain of parents led to the child in one of
+/// the looks. A process keeps its parent's pid after the parent has exited,
+/// but only a look from before that says whose pid it was. A pid can be used
+/// again, so a process is known by its pid and its start time.
+#[cfg(windows)]
+pub(crate) struct Tree {
+    /// `None` when Windows does not say what runs: then nothing is seen.
+    system: Option<System>,
+    child: Pid,
+    /// Each process seen beneath the child, the child included, and when it
+    /// started (Unix seconds).
+    seen: HashMap<Pid, u64>,
+}
+
+/// How often [`Tree::end`] looks again for what a killed process still
+/// started.
+#[cfg(windows)]
+const END_ROUNDS: usize = 3;
+
+#[cfg(windows)]
+impl Tree {
+    /// The tree of `child` as it is now. Take it while `child` runs.
+    pub(crate) fn of(child: &Child) -> Self {
+        let system = System::new()
+            .inspect_err(|error| tracing::warn!(pid = child.id(), %error, "cannot look for what a stopping child leaves running"));
+        let mut tree = Self {
+            system: system.ok(),
+            child: Pid::from_u32(child.id()),
+            seen: HashMap::new(),
+        };
+        tree.refresh();
+        // Its pid is its own for as long as `child` holds its handle.
+        if let Some(start) = tree.process(tree.child).map(Process::start_time) {
+            tree.seen.insert(tree.child, start);
+        }
+        tree.grow();
+        tree
+    }
+
+    fn refresh(&mut self) {
+        if let Some(system) = &mut self.system {
+            system.refresh_processes_specifics(
+                ProcessesToUpdate::All,
+                true,
+                ProcessRefreshKind::nothing(),
+            );
+        }
+    }
+
+    fn process(&self, pid: Pid) -> Option<&Process> {
+        self.system.as_ref()?.process(pid)
+    }
+
+    /// Adds every running process that a process seen before has started.
+    fn grow(&mut self) {
+        loop {
+            let started: Vec<(Pid, u64)> = self
+                .system
+                .iter()
+                .flat_map(System::processes)
+                .filter(|(pid, process)| self.seen.get(pid) != Some(&process.start_time()))
+                .filter(|(_, process)| {
+                    process
+                        .parent()
+                        .is_some_and(|parent| self.is_seen(parent, process.start_time()))
+                })
+                .map(|(pid, process)| (*pid, process.start_time()))
+                .collect();
+            if started.is_empty() {
+                return;
+            }
+            self.seen.extend(started);
+        }
+    }
+
+    /// Whether the parent `pid` of a process that started at `at` is one of
+    /// the tree, and not another process that has the number now or had it
+    /// before.
+    fn is_seen(&self, pid: Pid, at: u64) -> bool {
+        self.seen.get(&pid).is_some_and(|&start| {
+            let now = self.process(pid).map(Process::start_time);
+            start <= at && now.is_none_or(|now| now == start || at < now)
+        })
+    }
+
+    /// Looks again at what runs beneath the child, and says whether the child
+    /// has exited.
+    pub(crate) fn has_exited(&mut self, child: &mut Child) -> bool {
+        let exited = !running(child);
+        self.refresh();
+        self.grow();
+        exited
+    }
+
+    /// Kills the child's tree if the child still runs, and then every process
+    /// of the tree that is left.
+    pub(crate) fn end(mut self, child: &mut Child) {
+        kill(child);
+        for _ in 0..END_ROUNDS {
+            self.refresh();
+            self.grow();
+            let left = self.left();
+            if left.is_empty() {
+                return;
+            }
+            end_processes(left);
+        }
+        self.refresh();
+        let left = self.left();
+        if !left.is_empty() {
+            tracing::warn!(
+                pid = child.id(),
+                ?left,
+                "processes of a stopped tree still run"
+            );
+        }
+    }
+
+    /// The pids of what still runs beneath the child, by image name.
+    fn left(&self) -> HashMap<OsString, Vec<Pid>> {
+        let mut left = HashMap::<OsString, Vec<Pid>>::new();
+        for (pid, start) in &self.seen {
+            if let Some(process) = self.process(*pid)
+                && process.start_time() == *start
+                && *pid != self.child
+                // A console's host goes with the last program in it.
+                && process.name() != "conhost.exe"
+            {
+                left.entry(process.name().to_owned())
+                    .or_default()
+                    .push(*pid);
+            }
+        }
+        left
+    }
+}
+
+/// Force-terminates processes with one `taskkill /F` for each image name, all
+/// at once. The name goes along because a process may end, and its pid be used
+/// again, before `taskkill` gets to it.
+#[cfg(windows)]
+fn end_processes(by_image: HashMap<OsString, Vec<Pid>>) {
+    let started: Vec<_> = by_image
+        .into_iter()
+        .map(|(image, pids)| {
+            let mut filter = OsString::from("IMAGENAME eq ");
+            filter.push(image);
+            let mut taskkill = quiet_taskkill();
+            taskkill.arg("/F").arg("/FI").arg(filter);
+            for pid in pids {
+                taskkill.arg("/PID").arg(pid.to_string());
+            }
+            taskkill.spawn()
+        })
+        .collect();
+    for taskkill in started {
+        if let Err(error) = taskkill.and_then(|mut taskkill| taskkill.wait()) {
+            tracing::warn!(%error, "could not run taskkill for what a provider left running");
+        }
     }
 }
 

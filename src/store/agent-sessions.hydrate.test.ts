@@ -248,6 +248,59 @@ describe("hydrate", () => {
     expect(store().sessions.get(W)?.turn?.turnId).toBe("t2");
   });
 
+  it.each([
+    ["", false],
+    [", with a message sent here on its way", true],
+  ])(
+    "closes the question of the turn the list named when the next one begins%s",
+    (_name, sends) => {
+      if (sends) store().addUserTurn(W, crypto.randomUUID(), "next");
+      const turn = { turnId: "t1", startedAtMs: 20, cancelling: false };
+      store().hydrate(list(50, { turn, openPermissions: [question()] }));
+
+      store().applyEvent({
+        type: "agent_turn_dispatched",
+        seq: 51,
+        payload: { workerId: W, turnId: "t2" },
+      });
+
+      expect(asks().map((ask) => ask.state)).toEqual(["gone"]);
+      expect(chat().currentTurnId).toBe("t2");
+    },
+  );
+
+  it.each([
+    ["", false],
+    [", with a message sent here on its way", true],
+  ])("keeps the question of the turn the list named when that turn goes on%s", (_name, sends) => {
+    if (sends) store().addUserTurn(W, crypto.randomUUID(), "next");
+    const turn = { turnId: "t1", startedAtMs: 20, cancelling: false };
+    store().hydrate(list(50, { turn, openPermissions: [question()] }));
+
+    store().applyEvent({
+      type: "agent_turn_delta",
+      seq: 51,
+      payload: { workerId: W, turnId: "t1", blockIndex: 0, kind: "text", text: "On " },
+    });
+
+    expect(asks().map((ask) => ask.state)).toEqual(["pending"]);
+  });
+
+  it("keeps the question the list named when the turn before it says its last after", () => {
+    const turn = { turnId: "t2", startedAtMs: 20, cancelling: false };
+    store().hydrate(list(50, { turn, openPermissions: [question({ turnId: "t2", seq: 55 })] }));
+    // A message that waits is recorded between, so the list is not all that is known.
+    const requestId = "aaaaaaaa-0000-4000-8000-000000000002";
+    store().applyEvent({
+      type: "agent_turn_requested",
+      seq: 51,
+      payload: { workerId: W, requestId },
+    });
+    store().applyEvent(settled(52, "t1"));
+
+    expect(asks().map((ask) => ask.state)).toEqual(["pending"]);
+  });
+
   it("keeps the turn and the model that newer events named", () => {
     store().setSession(W, STARTED, 1);
     store().changeModel(

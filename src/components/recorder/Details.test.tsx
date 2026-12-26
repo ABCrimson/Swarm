@@ -9,7 +9,7 @@ import type { DomainEvent } from "#lib/event-bus";
 import { turnStart } from "#lib/recorder/as-of";
 import { Deck } from "#lib/recorder/deck";
 import type { LogSource } from "#lib/recorder/feed";
-import { foldLog, type Moment, type Recording } from "#lib/recorder/recording";
+import { foldLog, LogFold, type Moment, type Recording } from "#lib/recorder/recording";
 import { momentAt } from "#lib/recorder/thread";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
@@ -157,6 +157,29 @@ describe("the card of a moment", () => {
     expect(card(named("failed")).field("Error")).toMatch(/\S/);
   });
 
+  it("lists both calls of a turn that share an id", () => {
+    const complaint = vi.spyOn(console, "error").mockImplementation(() => {});
+    const twice = foldLog(
+      ["first", "second"].map((command, i) => ({
+        seq: i + 1,
+        ts: START + i * 1000,
+        type: "agent_tool_call",
+        payload: { workerId: DESK, turnId: "t", toolUseId: "c", name: "Bash", input: { command } },
+      })),
+    );
+    const moment = momentAt(twice, 2);
+    if (moment === null) throw new Error("not loaded");
+    card(moment, { of: twice });
+    const inside = screen.getByRole("region", { name: /^Inside This Turn/ });
+    const rows = within(inside).getAllByRole("listitem");
+    expect(rows.map((item) => item.querySelector("code")?.textContent)).toEqual([
+      "first",
+      "second",
+    ]);
+    // React names two rows of one key here.
+    expect(complaint).not.toHaveBeenCalled();
+  });
+
   it("says which model answered at that moment, and what a change of it was", () => {
     const worker = { workerId: DESK };
     const rows = [
@@ -203,6 +226,40 @@ describe("the card of a moment", () => {
     expect(card(named("handoff")).field("Message")).toMatch(/\S/);
   });
 
+  it("holds what a person sent as far as it is recorded, and why it was not sent", () => {
+    const own = { workerId: DESK };
+    const sent = foldLog(
+      [
+        { requestId: "a", prompt: "Fix It\u202E", promptBytes: 9 },
+        { requestId: "b" },
+        { requestId: "c", prompt: "Fix", promptBytes: 300_000, truncated: true },
+        { requestId: "c", turnId: "f", status: "error", error: "It Is Gone\u202E", durationMs: 0 },
+      ].map((payload, i) => ({
+        seq: i + 1,
+        ts: START + i * 1000,
+        type: i < 3 ? "agent_turn_requested" : "agent_turn_settled",
+        payload: { ...own, ...payload },
+      })),
+    );
+    const said = [1, 2, 3, 4].map((seq) => {
+      const moment = momentAt(sent, seq);
+      if (moment === null) throw new Error("not loaded");
+      const { unmount } = card(moment, { of: sent });
+      // The chain below names the message too.
+      const fields = ["Message", "Recorded", "Reason"].map(
+        (term) => screen.queryByText(term, { selector: "dt" })?.nextElementSibling?.textContent,
+      );
+      unmount();
+      return fields;
+    });
+    expect(said).toEqual([
+      ["Fix It\\u202E", undefined, undefined],
+      ["Not Recorded", undefined, undefined],
+      ["Fix", "The First 3 Bytes Of 293 KiB", undefined],
+      [undefined, undefined, "It Is Gone\\u202E"],
+    ]);
+  });
+
   it("says that a chat's prompt is not in the log", () => {
     expect(card(named("chatStarted")).field("Prompt")).toBe("Prompts Are Not In The Log");
   });
@@ -228,6 +285,64 @@ describe("the card of a moment", () => {
     expect(screen.getByRole("heading", { name: "Last Thing It Said" })).toBeInTheDocument();
     const inside = screen.getByRole("region", { name: "Inside This Turn" });
     expect(within(inside).getAllByRole("listitem")).toHaveLength(turn.calls.length);
+  });
+
+  it("says that the last words were cut off", () => {
+    const turnId = "t";
+    const cut = foldLog(
+      [
+        { type: "agent_turn_dispatched" },
+        {
+          type: "agent_block",
+          blockIndex: 0,
+          kind: "text",
+          content: { text: "Half a sen" },
+          partial: true,
+        },
+        { type: "agent_turn_settled", status: "error", durationMs: 0, cancelled: true },
+      ].map(({ type, ...payload }, i) => ({
+        seq: i + 1,
+        ts: i * 1000,
+        type,
+        payload: { workerId: "00000000-0000-4000-8000-00000000000a", turnId, ...payload },
+      })),
+    );
+    const moment = cut.moments.at(-1);
+    if (moment === undefined) throw new Error("the stop is a moment");
+    card(moment, { of: cut });
+    expect(screen.getByRole("heading", { name: "Last Thing It Said, Cut Off" })).toBeVisible();
+    expect(screen.getByText("Half a sen")).toBeVisible();
+  });
+
+  it("says that the last words that are loaded were cut off", () => {
+    const event = (seq: number, type: string, payload: object = {}): DomainEvent => ({
+      seq,
+      ts: seq * 1000,
+      type,
+      payload: { workerId: "00000000-0000-4000-8000-00000000000a", turnId: "t", ...payload },
+    });
+    const fold = new LogFold();
+    fold.append([event(1, "agent_turn_dispatched")]);
+    // What came between, in the middle of the turn, could not be read.
+    fold.append(
+      [
+        event(7, "agent_block", {
+          blockIndex: 0,
+          kind: "text",
+          content: { text: "Half a sen" },
+          partial: true,
+        }),
+        event(8, "agent_turn_settled", { status: "error", durationMs: 0, cancelled: true }),
+      ],
+      true,
+    );
+    const cut = fold.snapshot();
+    const moment = cut.moments.at(-1);
+    if (moment === undefined) throw new Error("the stop is a moment");
+    card(moment, { of: cut });
+    expect(
+      screen.getByRole("heading", { name: "Last Thing It Said That Is Loaded, Cut Off" }),
+    ).toBeVisible();
   });
 
   it("tells only what was known of a turn that still ran at the playhead", () => {

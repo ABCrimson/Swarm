@@ -52,10 +52,15 @@
 //! it (`command_lifecycle` `started`, or an echoing frame; on a CLI
 //! without `msg_lifecycle_v1`, its `system/init`), and only a started
 //! turn receives deltas, blocks, tool calls and permission requests. A
-//! `result` settles the in-flight turn when it echoes that turn's id, or
+//! frame that names another message never belongs to it. A `result` settles the in-flight turn when it echoes that turn's id, or
 //! when it echoes nothing while the turn is running (a zeroed crash
 //! result); anything else belongs to work SWARM did not start and is
-//! dropped. What would start a later turn is switched off for the child:
+//! dropped. The log says that a turn started (`agent_turn_dispatched`) once
+//! the CLI is shown to have its message: the write of the message ended, a
+//! frame named it or belongs to the running turn, or teardown finds it
+//! written. The write proves only that the pipe took a short message, so for
+//! a CLI that hangs the start says "written to the CLI", not "read by it".
+//! Every event of the turn carries the seq of the message as its cause. What would start a later turn is switched off for the child:
 //! background tasks (`DISABLE_BACKGROUND_TASKS_ENV`) and scheduled
 //! prompts (`DISABLE_CRON_ENV`) by environment, `Monitor` and
 //! `ScheduleWakeup` by the deny list, and workflows and messages from
@@ -87,6 +92,9 @@
 //! each one as a pending `agent_permission_request` (no suggested
 //! decision) and answers it from [`AgentSession::respond_permission`];
 //! an ask nobody answers is denied after `PERMISSION_DECISION_TIMEOUT`.
+//! Every ask leaves one `agent_permission_resolved` that names who or what
+//! ended it, before its turn settles. An answer counts once it is written,
+//! and the reply to whoever gave it says what that row says.
 //! An ask flagged `requires_user_interaction` (the tool's approval card
 //! is where the user answers, e.g. `AskUserQuestion`) is denied at once
 //! and reported as a denial: a one-tap Allow would pass it through
@@ -108,8 +116,19 @@
 //! `INTERRUPT_GRACE` after accepting it, is the process killed. Teardown
 //! runs exactly once, in its own task: an idle session closes stdin and
 //! lets the CLI exit (it saves the session's totals on the way out), a
-//! busy one is killed, and a turn still in flight gets a synthesized
-//! settlement (Condition B, [`AgentSession::shutdown`]).
+//! busy one is killed. The CLI works on until it is dead, so teardown then
+//! reads its output to the end: what it still did is in the log, and a
+//! `result` it still wrote settles the turn. Only a turn that has none by
+//! then gets a synthesized settlement (Condition B,
+//! [`AgentSession::shutdown`]). A turn that a person stopped, by cancel or
+//! shutdown, settles with `cancelled`; one whose CLI died does not, and
+//! neither does one that ended well before the stop took hold.
+//! An interrupted CLI writes the text it was in the middle of as an `assistant`
+//! message, before its `result`. One that dies, is killed or gives up does not,
+//! so the session keeps what the open block streamed, up to a bound, and writes
+//! it as a `partial` block before the settle. An app close
+//! that cannot wait for the teardown ends what is open itself
+//! ([`AgentSession::end_in_log`]).
 
 mod instructions;
 mod process;
@@ -123,6 +142,7 @@ mod wire;
 mod tests;
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::ffi::OsString;
 use std::mem::DropGuard;
 use std::path::{Path, PathBuf};
@@ -131,12 +151,13 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tokio::sync::{Notify, oneshot, watch};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use self::process::{HandshakeError, Process, handshake, resolve_program};
 use self::reader::{run_reader, watch_framer_errors};
 use self::state::{Inner, Shared, Status, Stop, TurnState};
-use self::teardown::teardown;
+use self::teardown::{end_in_log, teardown};
 use self::tier::{
     accepted_permission_modes, build_claude_flags, cap_repo_deny, claude_code_capabilities,
     parse_trust_tier, probe_flags, repo_deny_entries,
@@ -148,7 +169,7 @@ use crate::agent::adapter::{
     TurnId, TurnInput,
 };
 use crate::agent::child_leases::ChildLeases;
-use crate::agent::snapshot::SessionFacts;
+use crate::agent::snapshot::{End, SessionFacts};
 use crate::clock;
 use crate::error::AppError;
 use crate::events::{EventSink, SwarmEvent};
@@ -745,7 +766,7 @@ impl ClaudeCodeAdapter {
         // dismissing the guard here leaves no window in which a dropped
         // future could leak it.
         let child = DropGuard::dismiss(child);
-        let fresh = spec.resume.is_none();
+        let resumed = spec.resume.is_some();
         let facts = SessionFacts {
             worker_id: spec.worker_id,
             provider: ProviderId::ClaudeCode,
@@ -758,6 +779,7 @@ impl ClaudeCodeAdapter {
             cwd: spec.cwd,
             capabilities: claude_code_capabilities(),
             started_at_ms: clock::unix_millis(),
+            resumed,
         };
         let announced = facts.started();
         let shared = Arc::new(Shared {
@@ -767,16 +789,19 @@ impl ClaudeCodeAdapter {
             state: parking_lot::Mutex::new(Inner {
                 turn: None,
                 lifecycle: None,
-                cost_baseline: fresh.then_some(0.0),
+                cost_baseline: (!resumed).then_some(0.0),
                 model_now: None,
                 asks: HashMap::new(),
                 control_waiters: HashMap::new(),
                 child: Some(child),
                 closing: false,
+                stopped: false,
+                over: false,
             }),
             stdin,
             status: watch::Sender::new(Status::default()),
             teardown_started: AtomicBool::new(false),
+            output_ended: CancellationToken::new(),
             stderr_tail,
             teardown_cause: OnceLock::new(),
         });
@@ -835,15 +860,17 @@ impl ClaudeCodeSession {
                 .turn
                 .as_mut()
                 .filter(|current| current.id == turn && !current.cancelling)
+                .filter(|_| !shared.teardown_started.load(Ordering::Acquire))
             else {
-                // Stale, already settled, or already being cancelled.
+                // Stale, already settled, already being cancelled, or ending
+                // with its CLI, which nobody stopped.
                 return;
             };
             current.cancelling = true;
-            let asks = inner
-                .asks
-                .extract_if(|_, ask| ask.turn_id == turn)
-                .collect::<Vec<_>>();
+            // One whose answer is already being written is not denied too.
+            let asks = inner.end_asks(&shared.sink, End::Cancelled, |_, ask| {
+                ask.open.turn_id() == turn
+            });
             let request_id = format!("swarm-interrupt-{}", Uuid::new_v4());
             let (waiter, acknowledged) = oneshot::channel();
             inner.control_waiters.insert(request_id.clone(), waiter);
@@ -875,6 +902,68 @@ impl ClaudeCodeSession {
     }
 }
 
+/// Writes one answer to the ask `req` and emits the row that tells of it.
+/// `true` exactly when that row names this answer.
+async fn answer(
+    shared: Arc<Shared>,
+    req: PermissionId,
+    decision: PermissionDecision,
+    note: Option<String>,
+) -> Result<bool, AppError> {
+    // One text for the CLI and for the row: the CLI repeats it in its tool
+    // result, which is logged too. An allow has no field for it.
+    let note = note
+        .filter(|_| decision == PermissionDecision::Deny)
+        .map(|note| crate::redact::redact(&note));
+    let (id, tool_use_id, input, delivery) = {
+        let mut inner = shared.state.lock();
+        if inner.closing {
+            return Ok(false);
+        }
+        let Some(ask) = inner.asks.get_mut(&req) else {
+            return Ok(false);
+        };
+        let Some(delivery) = ask.open.answer(decision, note.clone()) else {
+            return Ok(false);
+        };
+        let input = Arc::clone(&ask.input);
+        (ask.open.id(), ask.tool_use_id.clone(), input, delivery)
+    };
+    let line = match (decision, note) {
+        (PermissionDecision::Allow, _) => wire::permission_allow(&req, &tool_use_id, &input),
+        (PermissionDecision::Deny, None) => {
+            wire::permission_deny(&req, &tool_use_id, DENIED_BY_USER, false)
+        }
+        (PermissionDecision::Deny, Some(note)) => {
+            let message = format!("{DENIED_BY_USER}: {note}");
+            wire::permission_deny(&req, &tool_use_id, &message, false)
+        }
+    };
+    let written = shared.stdin.write(line, &delivery).await;
+    let mut inner = shared.state.lock();
+    let closing = inner.closing;
+    match inner.asks.entry(req) {
+        Entry::Occupied(mut ask) if ask.get().open.id() == id => match written {
+            Ok(()) => {
+                let (event, from) = ask.remove().open.answered();
+                shared.sink.emit_with(event, from);
+                Ok(true)
+            }
+            // Teardown ends the question, and nobody can answer it again.
+            Err(_) if closing => Ok(false),
+            Err(error) => {
+                ask.get_mut().open.reopen();
+                Err(AppError::Ipc(format!(
+                    "Failed To Send The Permission Decision To Claude Code: {error}"
+                )))
+            }
+        },
+        // Something else ended the ask meanwhile, and asked the same
+        // delivery whether this answer counts.
+        _ => Ok(delivery.is_written()),
+    }
+}
+
 impl AgentSession for ClaudeCodeSession {
     fn session_key(&self) -> &SessionKey {
         &self.shared.facts.session_key
@@ -885,7 +974,10 @@ impl AgentSession for ClaudeCodeSession {
         if inner.closing {
             return None;
         }
-        let turn = inner.turn.as_ref().map(|turn| OpenTurn {
+        // One without a start is not listed: its write can still fail, and then
+        // no event ever names it.
+        let begun = inner.turn.as_ref().filter(|turn| turn.has_begun());
+        let turn = begun.map(|turn| OpenTurn {
             turn_id: turn.id.clone(),
             started_at_ms: turn.started_at_ms,
             cancelling: turn.cancelling,
@@ -893,7 +985,7 @@ impl AgentSession for ClaudeCodeSession {
         let open = inner
             .asks
             .values_mut()
-            .map(|ask| ask.open.listed())
+            .filter_map(|ask| ask.open.listed())
             .collect();
         Some(
             self.shared
@@ -906,41 +998,47 @@ impl AgentSession for ClaudeCodeSession {
         Box::pin(async move {
             let shared = &self.shared;
             let turn_id: TurnId = Uuid::new_v4().to_string();
-            {
+            let delivery = {
                 let mut inner = shared.state.lock();
                 if inner.closing {
-                    return Err(AppError::Ipc(SESSION_CLOSED.to_owned()));
+                    let refused = AppError::Ipc(SESSION_CLOSED.to_owned());
+                    return Err(refused.of_a_session_stopped(inner.stopped));
                 }
                 if inner.turn.is_some() {
                     return Err(AppError::AgentSessionBusy);
                 }
                 let running = inner.lifecycle == Some(false);
-                let state = TurnState::new(turn_id.clone(), running);
+                let state = TurnState::new(turn_id.clone(), running, turn.origin());
                 shared.publish_in_flight(Some(&state));
+                let delivery = Arc::clone(&state.delivery);
                 inner.turn = Some(state);
-            }
-            match shared
+                delivery
+            };
+            let written = shared
                 .stdin
-                .write(wire::user_turn(&turn.prompt, &turn_id))
-                .await
-            {
-                Ok(()) => Ok(turn_id),
-                Err(error) => {
-                    let mut inner = shared.state.lock();
-                    if inner.turn.as_ref().is_some_and(|turn| turn.id == turn_id) {
+                .write(wire::user_turn(&turn.prompt, &turn_id), &delivery)
+                .await;
+            let mut inner = shared.state.lock();
+            // A turn that is gone settled while this task slept: the settle
+            // carries this id.
+            if let Some(current) = inner.turn.as_mut().filter(|turn| turn.id == turn_id) {
+                match written {
+                    Ok(()) => current.begin(shared),
+                    // The CLI works on what it read of the message, and the
+                    // log says so: the session ends this turn itself.
+                    Err(_) if current.has_begun() => {}
+                    // So does the teardown that broke the write.
+                    Err(_) if inner.closing => {}
+                    Err(error) => {
                         inner.turn = None;
                         shared.publish_in_flight(None);
-                        Err(AppError::Ipc(format!(
+                        return Err(AppError::Ipc(format!(
                             "Failed To Send The Turn To Claude Code: {error}"
-                        )))
-                    } else {
-                        // Teardown claimed the turn first and already
-                        // synthesized its one settlement: hand back the id
-                        // that settlement carries.
-                        Ok(turn_id)
+                        )));
                     }
                 }
             }
+            Ok(turn_id)
         })
     }
 
@@ -962,37 +1060,40 @@ impl AgentSession for ClaudeCodeSession {
         })
     }
 
-    /// Answers a pending `can_use_tool` ask. An id with no open ask — a
-    /// report-only denial, an ask already answered, withdrawn by the CLI,
-    /// or timed out — is a no-op, so a double click cannot fail.
+    /// Answers a pending `can_use_tool` ask, whose question stays open until
+    /// the answer is written. `true` exactly when the log says that this
+    /// answer ended it; an id with no open ask (a report-only denial, an ask
+    /// answered, withdrawn or timed out) is `false`, so a double click cannot
+    /// fail.
     fn respond_permission(
         &self,
         req: PermissionId,
         decision: PermissionDecision,
-    ) -> BoxFuture<'_, Result<(), AppError>> {
+        note: Option<String>,
+    ) -> BoxFuture<'_, Result<bool, AppError>> {
+        let shared = Arc::clone(&self.shared);
         Box::pin(async move {
-            let ask = self.shared.state.lock().asks.remove(&req);
-            let Some(ask) = ask else {
-                return Ok(());
-            };
-            let answer = match decision {
-                PermissionDecision::Allow => {
-                    wire::permission_allow(&req, &ask.tool_use_id, &ask.input)
-                }
-                PermissionDecision::Deny => {
-                    wire::permission_deny(&req, &ask.tool_use_id, DENIED_BY_USER, false)
-                }
-            };
-            self.shared.stdin.write(answer).await.map_err(|error| {
-                AppError::Ipc(format!(
-                    "Failed To Send The Permission Decision To Claude Code: {error}"
-                ))
-            })
+            // A task of its own: a caller that leaves cannot stop it between
+            // the write and the row that tells of it.
+            tokio::spawn(answer(shared, req, decision, note))
+                .await
+                .map_err(|error| AppError::Ipc(error.to_string()))?
         })
     }
 
+    /// Whoever asks for this stops the turn in flight, so it settles as
+    /// cancelled. A teardown the reader began first (the CLI crashed) is
+    /// nobody's stop, and a later call changes nothing of it.
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
-        Box::pin(async move { Ok(teardown(&self.shared, Stop::Graceful).await) })
+        Box::pin(async move {
+            self.shared
+                .close_for_a_person(&mut self.shared.state.lock());
+            Ok(teardown(&self.shared, Stop::Graceful).await)
+        })
+    }
+
+    fn end_in_log(&self) {
+        end_in_log(&self.shared);
     }
 }
 

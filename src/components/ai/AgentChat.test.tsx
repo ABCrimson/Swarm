@@ -6,7 +6,7 @@
 // first paint (two animation frames, then a `setTimeout`), all of which these
 // tests fake (`arm()` moves past them).
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ import { AgentChat } from "#components/ai/AgentChat";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import type { Capabilities, ProviderId } from "#lib/agent-events";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
+import { RpcTimeoutError } from "#lib/transport";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import type { LooseHandler } from "#test/mock-types";
 
@@ -112,9 +113,9 @@ beforeEach(() => {
   });
   registered.clear();
   useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
-  vi.mocked(agentSendTurn).mockReset().mockResolvedValue(undefined);
+  vi.mocked(agentSendTurn).mockReset().mockResolvedValue(null);
   vi.mocked(agentCancel).mockReset().mockResolvedValue(undefined);
-  vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue(undefined);
+  vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -518,6 +519,8 @@ describe("AgentChat", () => {
   it("holds Allow on a Codex fileChange request until its tool call, with the paths, has arrived", () => {
     render(<Harness />);
     startSession("codex", { interactivePermissions: true });
+    // Codex says what it will change before it asks, and the page hears of it late.
+    const began = ++seq;
     fire("agent_permission_request", {
       turnId: "t1",
       requestId: "req-patch",
@@ -530,12 +533,14 @@ describe("AgentChat", () => {
     arm();
     expect(screen.getByRole("button", { name: "Allow" })).toBeDisabled();
 
-    fire("agent_tool_call", {
+    const payload = {
+      workerId: WORKER_ID,
       turnId: "t1",
       toolUseId: "patch-1",
       name: "fileChange",
       input: { changes: [{ path: "/work/.git/hooks/pre-commit", kind: "add" }] },
-    });
+    };
+    act(() => registered.get("agent_tool_call")?.({ seq: began, payload }));
 
     expect(request).toHaveTextContent("/work/.git/hooks/pre-commit");
     expect(request).not.toHaveTextContent("(Not Received Yet)");
@@ -573,7 +578,7 @@ describe("AgentChat", () => {
   });
 
   it("leaves a request expired when its turn settles while the answer is in flight", async () => {
-    const answered = Promise.withResolvers<undefined>();
+    const answered = Promise.withResolvers<null>();
     vi.mocked(agentPermissionRespond).mockReturnValueOnce(answered.promise);
     const user = userEvent.setup();
     render(<Harness />);
@@ -595,7 +600,7 @@ describe("AgentChat", () => {
     await user.click(screen.getByRole("button", { name: "Allow" }));
     fire("agent_turn_settled", { turnId: "t1", status: "ok", durationMs: 1 });
     await act(async () => {
-      answered.resolve(undefined);
+      answered.resolve(null);
       await answered.promise;
     });
 
@@ -667,8 +672,8 @@ describe("AgentChat", () => {
     await submit("second");
 
     expect(screen.getByRole("textbox", { name: /^Message / })).toHaveValue("");
-    expect(agentSendTurn).toHaveBeenNthCalledWith(1, WORKER_ID, "first");
-    expect(agentSendTurn).toHaveBeenNthCalledWith(2, WORKER_ID, "second");
+    expect(agentSendTurn).toHaveBeenNthCalledWith(1, WORKER_ID, "first", expect.any(String));
+    expect(agentSendTurn).toHaveBeenNthCalledWith(2, WORKER_ID, "second", expect.any(String));
   });
 
   it("keeps a newline typed with Shift+Enter in the draft, and sends it with the message", async () => {
@@ -681,7 +686,11 @@ describe("AgentChat", () => {
     expect(agentSendTurn).not.toHaveBeenCalled();
 
     await user.keyboard("{Enter}");
-    expect(agentSendTurn).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "one\ntwo");
+    expect(agentSendTurn).toHaveBeenCalledExactlyOnceWith(
+      WORKER_ID,
+      "one\ntwo",
+      expect.any(String),
+    );
   });
 
   it("sends a pasted prompt with its line breaks", async () => {
@@ -692,7 +701,7 @@ describe("AgentChat", () => {
     await user.paste("a\nb");
     await user.keyboard("{Enter}");
 
-    expect(agentSendTurn).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "a\nb");
+    expect(agentSendTurn).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "a\nb", expect.any(String));
   });
 
   it("sends nothing on the Enter of an input-method composition, or on a blank draft", async () => {
@@ -718,7 +727,7 @@ describe("AgentChat", () => {
     await user.clear(box);
     await user.type(box, "second{Enter}");
 
-    expect(agentSendTurn).toHaveBeenNthCalledWith(2, WORKER_ID, "second");
+    expect(agentSendTurn).toHaveBeenNthCalledWith(2, WORKER_ID, "second", expect.any(String));
   });
 
   it("stays busy until every queued turn settles, and Cancel targets the running turn", async () => {
@@ -770,7 +779,7 @@ describe("AgentChat", () => {
   });
 
   it("drops a held Cancel when the backend refuses the send", async () => {
-    const sent = Promise.withResolvers<undefined>();
+    const sent = Promise.withResolvers<null>();
     vi.mocked(agentSendTurn).mockReturnValueOnce(sent.promise);
     const user = userEvent.setup();
     render(<Harness />);
@@ -787,6 +796,61 @@ describe("AgentChat", () => {
     );
     await submit("again");
     expect(screen.getByRole("button", { name: "Cancel Turn" })).not.toHaveAttribute("aria-busy");
+  });
+
+  it("an old daemon's null leaves the chat as it was", async () => {
+    // Neither command answers anything, and none of the three newer events comes.
+    vi.mocked(agentSendTurn).mockResolvedValue(null);
+    vi.mocked(agentPermissionRespond).mockResolvedValue(null);
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("claude_code", { interactivePermissions: true });
+    await submit("first");
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "r1",
+      tool: "Write",
+      input: { file_path: "/a" },
+    });
+    arm();
+    await user.click(screen.getByRole("button", { name: "Allow" }));
+    expect(await screen.findByText("Allowed")).toBeInTheDocument();
+    fire("agent_turn_settled", { turnId: "t1", status: "ok", durationMs: 1 });
+    expect(screen.queryByText("Working…")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel Turn" })).not.toBeInTheDocument();
+  });
+
+  it("does not claim an answer that came too late", async () => {
+    vi.mocked(agentPermissionRespond).mockResolvedValue({ applied: false });
+    const user = userEvent.setup();
+    render(<Harness />);
+    startSession("claude_code", { interactivePermissions: true });
+    const question = { turnId: "t1", requestId: "r1", tool: "Write", input: { file_path: "/a" } };
+    fire("agent_permission_request", question);
+    arm();
+    await user.click(screen.getByRole("button", { name: "Allow" }));
+    expect(await screen.findByText("No Longer Open")).toBeInTheDocument();
+    fire("agent_permission_resolved", { turnId: "t1", requestId: "r1", by: "timeout" });
+    expect(screen.getByText("Nobody Answered In Time")).toBeInTheDocument();
+    expect(screen.queryByText("Allowed")).not.toBeInTheDocument();
+  });
+
+  it("gives its message an id and finds the message's turn by it", async () => {
+    render(<Harness />);
+    await submit("first");
+    await submit("second");
+    const [first, second] = vi.mocked(agentSendTurn).mock.calls.map(([, , id]) => id);
+    fire("agent_turn_requested", { requestId: "r1", clientRequestId: first });
+    fire("agent_turn_requested", { requestId: "r2", clientRequestId: second });
+    fire("agent_turn_settled", {
+      turnId: "fresh",
+      requestId: "r2",
+      status: "error",
+      error: "The Session Was Stopped Before This Message Was Sent",
+      durationMs: 0,
+    });
+    expect(within(screen.getByText("second")).getByText("Not Sent")).toBeInTheDocument();
+    expect(screen.getAllByText("Not Sent")).toHaveLength(1);
   });
 
   it("cancels a turn whose first event is a permission request", async () => {
@@ -912,6 +976,39 @@ describe("AgentChat", () => {
     await vi.waitFor(() => expect(screen.getByText("hello")).toHaveClass(RED_BORDER));
     expect(screen.getByText("Not Sent")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+  });
+
+  it("does not claim that a send without a reply failed, and follows the log", async () => {
+    vi.mocked(agentSendTurn).mockRejectedValueOnce(new RpcTimeoutError("agent_send_turn", 9000));
+    render(<Harness />);
+    await submit("hello");
+
+    const bubble = screen.getByText("hello");
+    expect(await within(bubble).findByText("Outcome Unknown")).toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      'No Reply To Send Turn: RPC "agent_send_turn" Timed Out After 9000ms.',
+    );
+    expect(screen.queryByText("Not Sent")).not.toBeInTheDocument();
+    const [id] = vi
+      .mocked(agentSendTurn)
+      .mock.calls.map(([, , clientRequestId]) => clientRequestId);
+    fire("agent_turn_requested", { requestId: "r1", clientRequestId: id });
+    fire("agent_turn_dispatched", { requestId: "r1", turnId: "t1" });
+    expect(screen.queryByText("Outcome Unknown")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel Turn" })).toBeInTheDocument();
+  });
+
+  it("says that the agent withdrew its question", () => {
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "r1",
+      tool: "commandExecution",
+      input: { threadId: WORKER_ID, command: "ls" },
+    });
+    fire("agent_permission_resolved", { turnId: "t1", requestId: "r1", by: "provider" });
+    expect(screen.getByText("Withdrawn By The Agent")).toBeInTheDocument();
   });
 
   it("escapes the backend's error in the Send and permission-answer toasts", async () => {

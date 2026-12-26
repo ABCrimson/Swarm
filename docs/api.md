@@ -133,11 +133,11 @@ Application code never calls `invoke` or `listen` from `@tauri-apps/api` directl
 | [`session_remove_worker`](#session_remove_worker) | `sessionId`, `workerId`, provenance | `void` | Allowed |
 | [`agent_turn_started`](#agent_turn_started) | `workerId`, `model`, `requestId` | `seq` | Allowed |
 | [`agent_spawn`](#agent_spawn) | `config`, `provider`, `model?`, `trustTier?`, provenance | worker id | Allowed |
-| [`agent_send_turn`](#agent_send_turn) | `workerId`, `prompt` | `void` | Allowed |
+| [`agent_send_turn`](#agent_send_turn) | `workerId`, `prompt`, `clientRequestId?` | `{ requestId, seq }` | Allowed |
 | [`agent_cancel`](#agent_cancel) | `workerId`, `turnId` | `void` | Allowed |
 | [`agent_shutdown`](#agent_shutdown) | `workerId` | `void` | Allowed |
 | [`agent_probe`](#agent_probe) | `provider?` | `ProbeReport` | Allowed |
-| [`agent_permission_respond`](#agent_permission_respond) | `workerId`, `requestId`, `decision` | `void` | Allowed |
+| [`agent_permission_respond`](#agent_permission_respond) | `workerId`, `requestId`, `decision`, `note?` | `{ applied }` | Allowed |
 | [`set_agent_concurrency`](#set_agent_concurrency) | `limit` | `number` | Allowed |
 | [`list_agent_sessions`](#list_agent_sessions) | none | `AgentSessionList` | Allowed |
 | [`read_config`](#read_config) | `key` | value or `null` | SecretFiltered |
@@ -326,7 +326,7 @@ Before killing, `try_wait` checks whether the shell already exited, so a reaped 
 
 If the worker was isolated into a git worktree, also unlocks and `git worktree remove`s it -- **never** with `--force`. git's own refusal on a dirty/untracked worktree is treated as a successful preserve, not an error: SWARM never deletes uncommitted work.
 
-**Agent sessions come first:** before the worker is touched, it is marked closing in the `AgentSessionRegistry` -- from then on a new attach ([`agent_spawn`](#agent_spawn)), [`agent_send_turn`](#agent_send_turn), [`agent_cancel`](#agent_cancel) and [`agent_permission_respond`](#agent_permission_respond) for it fail with ``Worker `<id>` Is Closing`` -- and an attach still in its handshake is abandoned at once: the adapter's `spawn` future is dropped, which kills the CLI it started (Codex: its process tree; Claude Code: the CLI), no `agent_session_started` is emitted for it, and that `agent_spawn` rejects with ``Worker `<id>` Is Closing``. The kill never waits out the adapter's 30 s handshake; it waits only for an attach whose handshake finished as the closing began, which shuts its own session down (bounded by the adapter's teardown). Then any attached session, including one an attach registered just before the closing, is removed and shut down, so the provider and its process tree are stopped and the provider is reaped. That shutdown is best-effort: a failure is logged, not propagated, so an agent-session teardown hiccup never blocks the PTY worker's own kill. The kill then waits for any other shutdown of the worker's session still in progress (an overlapping `kill_worker`'s, or [`agent_shutdown`](#agent_shutdown)'s), and then, up to 10 s, until every Claude Code or Codex child started for the worker has been reaped, an abandoned attach's included, since that CLI runs in the worktree (a reap that outlives the bound is logged and the kill goes on). Only then are the shell and worktree torn down as above, and the closing mark is cleared (later calls get ``Worker `<id>` Not Found``). Once the worker is gone, its private Codex home (`<data dir>/codex-home/<id>`, with its `auth.json` copy and Codex threads) is deleted once every Codex child started in it has been reaped (waiting up to 10 s, then keeping the home), best-effort (a failure is logged); a kill that fails with the worker still registered keeps it. When the command resolves, no agent session of the worker is registered, still handshaking or still shutting down, and no CLI started for it is left unreaped (unless a reap outlived the 10 s bound) ([ADR-0040](adr/0040-kill-stops-the-session-first.md)).
+**Agent sessions come first:** before the worker is touched, it is marked closing in the `AgentSessionRegistry` -- from then on a new attach ([`agent_spawn`](#agent_spawn)), [`agent_send_turn`](#agent_send_turn), [`agent_cancel`](#agent_cancel) and [`agent_permission_respond`](#agent_permission_respond) for it fail with ``Worker `<id>` Is Closing`` -- and an attach still in its handshake is abandoned at once: the adapter's `spawn` future is dropped, which kills the CLI it started (Codex: its process tree; Claude Code: the CLI), no `agent_session_started` is emitted for it, and that `agent_spawn` rejects with ``Worker `<id>` Is Closing``. The kill never waits out the adapter's 30 s handshake; it waits only for an attach whose handshake finished as the closing began, which shuts its own session down (bounded by the adapter's teardown), and for an `agent_send_turn` that is writing its message down (at most 5 s). The messages that wait for the worker are then taken out of the scheduler's queue and ended, each with an `agent_turn_settled` (`cancelled: true`, `The Worker Was Killed Before This Message Was Sent`). Then any attached session, including one an attach registered just before the closing, is removed and shut down, so the provider and its process tree are stopped and the provider is reaped. That shutdown is best-effort: a failure is logged, not propagated, so an agent-session teardown hiccup never blocks the PTY worker's own kill. The kill then waits for any other shutdown of the worker's session still in progress (an overlapping `kill_worker`'s, or [`agent_shutdown`](#agent_shutdown)'s), and then, up to 10 s, until every Claude Code or Codex child started for the worker has been reaped, an abandoned attach's included, since that CLI runs in the worktree (a reap that outlives the bound is logged and the kill goes on). Only then are the shell and worktree torn down as above, and the closing mark is cleared (later calls get ``Worker `<id>` Not Found``). Once the worker is gone, its private Codex home (`<data dir>/codex-home/<id>`, with its `auth.json` copy and Codex threads) is deleted once every Codex child started in it has been reaped (waiting up to 10 s, then keeping the home), best-effort: a removal that something still blocks is tried again for up to 5 s, which the command waits for, a failure is logged, and the next start of SWARM deletes a home that is left; a kill that fails with the worker still registered keeps it. When the command resolves, no agent session of the worker is registered, still handshaking or still shutting down, no message waits for it, and no CLI started for it is left unreaped (unless a reap outlived the 10 s bound) ([ADR-0040](adr/0040-kill-stops-the-session-first.md)).
 
 **Parameters:**
 
@@ -781,7 +781,7 @@ await openUrl(url); // import { openUrl } from "@tauri-apps/plugin-opener"
 
 ### `ship_context`
 
-Read-only: the causal record for a worker's current ship range — the evidence half of the PR body `src/lib/ship-causal.ts` composes (see [architecture.md](architecture.md) for the design). Resolves `(seqFrom, seqTo]` via the exact same algorithm `git_stage_commit` uses (`lastShippedSeq ?? worktree_created seq .. current max`), then fetches that worker's `agent_block`/`agent_tool_call`/`agent_tool_result`/`agent_turn_settled`/`commit_created`/`agent_turn_started` rows in range via `EventLog::events_for_worker_between` — filtered by `workerId` AND type IN the SQL itself (not a range-wide fetch filtered afterward — see `eventsTruncated` below for why that distinction is load-bearing), newest-first with the oldest rows dropped on overflow. Emits no events (a query, not a mutation).
+Read-only: the causal record for a worker's current ship range — the evidence half of the PR body `src/lib/ship-causal.ts` composes (see [architecture.md](architecture.md) for the design). Resolves `(seqFrom, seqTo]` via the exact same algorithm `git_stage_commit` uses (`lastShippedSeq ?? worktree_created seq .. current max`), then fetches that worker's `agent_turn_dispatched`/`agent_block`/`agent_tool_call`/`agent_tool_result`/`agent_turn_settled`/`commit_created`/`agent_turn_started` rows in range via `EventLog::events_for_worker_between` — filtered by `workerId` AND type IN the SQL itself (not a range-wide fetch filtered afterward — see `eventsTruncated` below for why that distinction is load-bearing), newest-first with the oldest rows dropped on overflow. Emits no events (a query, not a mutation).
 
 **Parameters:**
 
@@ -804,7 +804,7 @@ Read-only: the causal record for a worker's current ship range — the evidence 
 | `eventsTruncated`              | `boolean`         | `true` when the underlying SQL row fetch itself hit its cap — turns older than what's visible may exist beyond what `omittedTurnCount` alone can count. Folded into the same disclosure `omittedTurnCount` renders (`src/lib/ship-causal.ts`'s `renderTruncationNote`) — never a second, easy-to-miss signal |
 | `hasUncapturedWebviewActivity` | `boolean`         | `true` when this worker had `agent_turn_started` (webview chat) activity in range that produced no `CausalTurn` — distinguishes "genuinely no activity" from "activity this query structurally cannot see" (see `emptyRecordMessage`) |
 
-**`CausalTurn` object:** `{ turnId: string, status: "ok" | "error" | null, toolCalls: CausalToolCall[] }` — `status` is `null` when no `agent_turn_settled` was observed in range (the turn was still open at `seqTo`, or settled outside the window).
+**`CausalTurn` object:** `{ turnId: string, status: "ok" | "error" | null, cancelled?: boolean, toolCalls: CausalToolCall[] }` — `status` is `null` when no `agent_turn_settled` was observed in range (the turn was still open at `seqTo`, or settled outside the window). `cancelled` is `true` when that settle says that a person stopped the turn, which is no failure although its `status` is `"error"`, and absent otherwise. A message that never became a turn is none here, although it too is ended by an `agent_turn_settled`: a settle that can be one (an error with a `requestId` and no cost, number of turns or duration) counts only when another row of its turn is in range.
 
 **`CausalToolCall` object:** `{ seq: number, name: string, target: string | null, ok: boolean | null }` — `target` is a best-effort extraction from the call's `input`, via an allowlist of path/command-shaped fields (`path`, `file_path`, `filePath`, `command`, `cmd`, `pattern`, `url`, `query`, `name`) capped at 200 characters — **never** a raw `input`/`content` field, which can legitimately carry file contents. `ok` is `null` until a matching `agent_tool_result` is seen in range — never defaulted to `true`.
 
@@ -1121,34 +1121,40 @@ Standard and Write-Enabled Claude Code sessions receive the working directory's 
 
 ### `agent_send_turn`
 
-Enqueues one turn for `workerId`'s attached session through the `AgentScheduler`, which gates concurrent turns across every session ([`set_agent_concurrency`](#set_agent_concurrency)). **Fire-and-forget by design:** it resolves once the turn is admitted to the scheduler, not once it completes or even starts. The transcript renders from the live `agent_*` stream (`agent_block`, `agent_tool_call`, `agent_tool_result`, `agent_turn_settled`, all carrying `workerId`), so no `turnId` is handed back.
+Sends one message to `workerId`'s attached session. The message is written down first, as an `agent_turn_requested` event, and queued on the `AgentScheduler` only once that row is on disk; the scheduler gates concurrent turns across every session ([`set_agent_concurrency`](#set_agent_concurrency)). It resolves once the message is in the log and in the queue, not once its turn starts or completes. The transcript renders from the live `agent_*` stream: `agent_turn_dispatched` says that the message is handed to the provider and names its turn, and one `agent_turn_settled` with the message's `requestId` ends it. Every event of that turn carries the message's `seq` as `causeSeq`.
 
 **Parameters:**
 
 | Name       | Type     | Required | Description |
 |------------|----------|----------|--------------|
-| `workerId` | `string` | Yes      | UUID of the worker whose attached session should receive this turn |
-| `prompt`   | `string` | Yes      | The turn's prompt text |
+| `workerId` | `string` | Yes      | UUID of the worker whose attached session should receive this message |
+| `prompt`   | `string` | Yes      | The message. It goes to the provider as it was typed; the log keeps it redacted and cut (see [Persistence Policy](#persistence-policy)) |
+| `clientRequestId` | `string` | No | The caller's own id for the message, at most 128 bytes. The `agent_turn_requested` event repeats it, so a client finds its own message among those of other clients |
 
-**Returns:** `void`
+**Returns:** `{ requestId: string, seq: number }` -- the message's id, made by the server, and the seq of its `agent_turn_requested`.
 
-**Errors:**
+**Errors:** nothing is sent to the provider for any of them. The last three can leave the message in the log, each time with its ending; the others record nothing.
 
 | Error (string)                  | Condition |
 |---------------------------------|-----------|
 | ``Invalid UUID "<id>": ...``    | `workerId` is not a valid UUID string |
-| `AI Queue Full (256 Capacity)`  | The scheduler's bounded admission queue (`AGENT_TURN_QUEUE_CAPACITY`) is full |
-| ``Worker `<id>` Is Closing``    | A [`kill_worker`](#kill_worker) for this worker is in progress; nothing is queued |
+| `The Client Request Id Is Too Long.` | `clientRequestId` is longer than 128 bytes |
+| ``Worker `<id>` Not Found``     | `workerId` has no attached agent session (the PTY worker may still exist) |
+| `AI Queue Full (256 Capacity)`  | The scheduler's bounded queue (`AGENT_TURN_QUEUE_CAPACITY`) is full. The place is taken before the message is written down |
+| `Event Log: The Message Could Not Be Recorded, So It Was Not Sent` | The log cannot take the row |
+| ``Worker `<id>` Is Closing``    | A [`kill_worker`](#kill_worker) for this worker is in progress, or the app is closing. One that begins while the message is on its way to a slow log gives it 250 ms more; a row that lands later is followed by its ending |
+| `Event Log: The Log Took Too Long, So The Message Was Not Sent` | The row was not on disk within 5 s. Should it land after all, its ending follows it |
+| `Channel Closed: ...`           | The scheduler has stopped (the server is going away) after the row was written. The message's ending is written too |
 
-A worker with no attached session is **not** an error here: the turn is admitted, and when it runs it settles at once with a synthesized `agent_turn_settled` (`status: "error"`, `error: "No Live Session For This Worker: ..."`) -- which is also how a turn queued before a kill settles, since by dispatch its worker is closing or its session is gone; a session that rejects the turn settles the same way with `Turn Rejected: ...`. The scheduler runs at most one turn per worker at a time, so a second turn for a busy worker waits in the queue instead of reaching the session.
+Messages to one worker are written down and queued in the same order, whichever clients send them. A caller that disconnects before the reply stops nothing: the message is still queued, or ended. The scheduler runs at most one turn per worker at a time, so a second message for a busy worker waits in the queue instead of reaching the session. A message that never becomes a turn is ended too; [Receipts](#receipts) lists how.
 
 ---
 
 ### `agent_cancel`
 
-Cancels `workerId`'s in-flight turn. `turnId` comes from that turn's own `agent_block` / `agent_tool_call` events. Both adapters report `cancelGranularity: "graceful"`: the provider's own in-band cancel stops the turn and **keeps the session**.
+Cancels `workerId`'s in-flight turn. `turnId` comes from the turn's `agent_turn_dispatched`, the first of its events, or from [`list_agent_sessions`](#list_agent_sessions). A message that still waits in the queue has no turn yet, so nothing can cancel it alone; [`agent_shutdown`](#agent_shutdown) and [`kill_worker`](#kill_worker) end those that wait. Both adapters report `cancelGranularity: "graceful"`: the provider's own in-band cancel stops the turn and **keeps the session**.
 
-- **Claude Code** sends an `interrupt` control request and withdraws the turn's pending permission asks. The CLI aborts the turn and writes its result, which settles as `agent_turn_settled { status: "error", error: "Turn Cancelled" }`. Only if the CLI does not acknowledge within 5 s, or the turn does not settle within 10 s after that, is the process killed (a synthesized settlement and `agent_session_exited` follow).
+- **Claude Code** sends an `interrupt` control request and withdraws the turn's pending permission asks. The CLI aborts the turn and writes its result, which settles as `agent_turn_settled { status: "error", error: "Turn Cancelled", cancelled: true }`. Only if the CLI does not acknowledge within 5 s, or the turn does not settle within 10 s after that, is the process killed (a synthesized settlement and `agent_session_exited` follow).
 - **Codex** sends `turn/interrupt`; the turn settles with the `interrupted` status as an `error` settlement and the thread stays open. A refused interrupt races a turn finishing on its own, so the turn still gets 10 s to settle; only a turn that never settles, or an unanswered interrupt, shuts the session down.
 
 A stale, already-settled or already-cancelling `turnId` is a benign no-op.
@@ -1164,13 +1170,13 @@ A stale, already-settled or already-cancelling `turnId` is a benign no-op.
 
 **Errors:** an invalid UUID, ``Worker `<id>` Not Found`` when `workerId` has no attached agent session (the PTY worker may still exist), or ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress (the kill's session shutdown settles the turn).
 
-**Emits:** nothing for a stale, settled or already-cancelling `turnId`. For an in-flight turn, that turn's one `agent_turn_settled` follows: `status: "error"` when the cancel stopped it, or the turn's own status (`"ok"`) when it finished before the interrupt landed. `agent_session_exited` follows only if the session itself had to be torn down.
+**Emits:** nothing for a stale, settled or already-cancelling `turnId`. For an in-flight turn, each of its open questions ends with an `agent_permission_resolved`, and that turn's one `agent_turn_settled` follows. Claude Code's questions are withdrawn at once (`by: "turn_cancelled"`, unless an answer was already being written); Codex's end with the turn, as `"turn_cancelled"` when the cancel stopped it and as `"turn_ended"` when it finished first. The settle says `status: "error"` and `cancelled: true` when the cancel stopped it, or the turn's own status (`"ok"`) when it finished before the interrupt landed. `agent_session_exited` follows only if the session itself had to be torn down.
 
 ---
 
 ### `agent_shutdown`
 
-Shuts down `workerId`'s attached agent session (idempotent) and removes it from the registry. A [`kill_worker`](#kill_worker) racing it waits for this shutdown to finish before it touches the worker. An idle Claude Code session closes stdin and lets the CLI exit (its process tree is killed after a 3 s grace); a busy one has its tree killed at once. Does **not** kill the PTY worker; [`kill_worker`](#kill_worker) does the reverse and also tears down any attached session. A worker with no attached session is a benign no-op.
+Shuts down `workerId`'s attached agent session (idempotent), removes it from the registry and ends the messages that wait for it. A [`kill_worker`](#kill_worker) racing it waits for this shutdown to finish before it touches the worker. An idle Claude Code session closes stdin and lets the CLI exit (its process tree is killed after a 3 s grace); a busy one has its tree killed at once. Does **not** kill the PTY worker; [`kill_worker`](#kill_worker) does the reverse and also tears down any attached session. A worker with no attached session is a benign no-op.
 
 **Parameters:**
 
@@ -1182,7 +1188,7 @@ Shuts down `workerId`'s attached agent session (idempotent) and removes it from 
 
 **Errors:** an invalid UUID only.
 
-**Emits:** `agent_session_exited`, preceded by a synthesized `agent_turn_settled` (`status: "error"`, `costUsd` and `usage` `null`) if a turn was in flight.
+**Emits:** `agent_session_exited`, preceded by an `agent_permission_resolved` (`by: "session_closed"`) for each open question and by the `agent_turn_settled` of a turn in flight: synthesized (`status: "error"`, `costUsd` and `usage` `null`, `cancelled: true`), or as the provider reported it if it finished the turn before it was dead. Each message that waited gets an `agent_turn_settled` (`cancelled: true`, `The Session Was Stopped Before This Message Was Sent`).
 
 **Wiring:** no frontend caller, and the desktop webview is not granted it; `kill_worker` shuts a session's agent down. A `swarmd` client can call it (see [Built, Not Wired](#built-not-wired)).
 
@@ -1217,7 +1223,7 @@ Answers a pending [`agent_permission_request`](#type-tags) by `requestId`. **Bot
 - **Claude Code**: the session starts the CLI with `--permission-prompt-tool stdio`, so anything the trust tier neither allows nor denies arrives as a `can_use_tool` control request that blocks the CLI until this command answers it. An ask nobody answers within 10 minutes is denied, as is one flagged as needing the user's own interaction (such as `AskUserQuestion`), which is reported as a denial at once.
 - **Codex**: the `item/commandExecution/requestApproval`, `item/fileChange/requestApproval` and `item/permissions/requestApproval` server requests are answered with a JSON-RPC response; every other server request gets `-32601`.
 
-Not every `agent_permission_request` is a question. One with `suggestedDecision: "deny"` **reports a decision already made** (a deny-list hit, `dontAsk`, the redirection guard, or SWARM refusing an ask that needs the CLI's own dialog) and needs no answer; answering it is a no-op. Branch on `suggestedDecision`, and on `capabilities.interactivePermissions`, before offering Allow/Deny buttons.
+Not every `agent_permission_request` is a question. One with `suggestedDecision: "deny"` **reports a decision already made** (a deny-list hit, `dontAsk`, the redirection guard, or SWARM refusing an ask that needs the CLI's own dialog) and needs no answer; answering it applies nothing. Branch on `suggestedDecision`, and on `capabilities.interactivePermissions`, before offering Allow/Deny buttons.
 
 **Parameters:**
 
@@ -1226,18 +1232,33 @@ Not every `agent_permission_request` is a question. One with `suggestedDecision:
 | `workerId`  | `string`                 | Yes      | UUID of the worker whose session should answer |
 | `requestId` | `string`                 | Yes      | The pending request's id, from `agent_permission_request.requestId` |
 | `decision`  | `"allow" \| "deny"`      | Yes      | The human's (or a policy's) answer |
+| `note`      | `string`                 | No       | What to tell the agent with a denial, at most 4,096 bytes once trimmed; a blank one counts as none. It is redacted before it is sent and before it is saved, because Claude Code repeats it in a tool result, which the log keeps. Codex takes none |
 
-**Returns:** `void`
+**Returns:** `{ applied: boolean }` -- `true` when this answer is the one the log records in the question's `agent_permission_resolved` (`by: "user"`), which happens once for each question. `false`, and no error, when the question was not open: it was answered (here or by another client), timed out, withdrawn, cut off with its turn or session, only ever a report, or never asked. A double click or a late answer therefore cannot fail.
 
-**Errors:** an invalid UUID; ``Worker `<id>` Not Found`` when `workerId` has no attached agent session (the PTY worker may still exist); ``Worker `<id>` Is Closing`` while a [`kill_worker`](#kill_worker) for it is in progress; or `IPC Error: ...` when the answer cannot be written to the provider's stdin (the write fails or times out, or stdin is already closed). The ask is consumed either way, so a retry of the same `requestId` is a no-op, as is an unknown, already-answered, expired or report-only `requestId`: a double click or a late answer cannot fail.
+**Errors:**
+
+| Error (string) | Condition |
+|---|---|
+| ``Invalid UUID "<id>": ...`` | `workerId` is not a valid UUID string |
+| `A Note Goes With A Denial Only.` | A `note` came with `"allow"` |
+| `The Note Is Longer Than 4,096 Bytes.` | The trimmed `note` is too long |
+| `AI Error: Codex Takes No Note With An Answer` | A `note` for a Codex session, whose protocol has no field for one. Nothing was sent |
+| ``Worker `<id>` Not Found`` | `workerId` has no attached agent session (the PTY worker may still exist) |
+| ``Worker `<id>` Is Closing`` | A [`kill_worker`](#kill_worker) for this worker is in progress |
+| `IPC Error: ...` | The answer could not be written to the provider's stdin. The question is still open, and can be answered again, unless its turn or its session has ended |
+| `IPC Error: The Answer Is Still On Its Way To Codex` | Codex did not take the answer within 10 s. It is not withdrawn: the question's `agent_permission_resolved` says how it ended |
+
+**Emits:** `agent_permission_resolved` once the answer is written.
 
 **Example:**
 
 ```typescript
-await invoke("agent_permission_respond", {
+const { applied } = await invoke<{ applied: boolean }>("agent_permission_respond", {
   workerId,
   requestId: "100", // from the agent_permission_request event
   decision: "deny",
+  note: "Use The Staging Database Instead",
 });
 ```
 
@@ -1624,7 +1645,7 @@ const theme = await invoke("store_get", { store: "settings", key: "swarm:ui:them
 
 ## Events
 
-Every backend event -- worker lifecycle, session lifecycle, agent streaming, metrics, logs, bus messages, ship receipts -- travels on a **single** channel as a seq-ordered envelope: `swarm://events` on Tauri (`swarm_core::orchestration::EVENT_CHANNEL`), and bare `event` frames on the `swarmd` WebSocket. There are no per-domain channels; the one other Tauri event, the desktop shell's [`swarm://store-problem`](#store-commands), is not a domain event. `src/lib/event-bus.ts` also listens on `swarm://replay`, which no shell emits: `wsTransport` makes it from each socket's `ready` (`{ phase: "start" }`) and `replayEnd` (`{ phase: "end", seq }`) frames, and over Tauri IPC it delivers nothing. No other channel is part of the contract. The event set is the `SwarmEvent` enum in `crates/swarm-core/src/events/emitter.rs`: **27** types.
+Every backend event -- worker lifecycle, session lifecycle, agent streaming, metrics, logs, bus messages, ship receipts -- travels on a **single** channel as a seq-ordered envelope: `swarm://events` on Tauri (`swarm_core::orchestration::EVENT_CHANNEL`), and bare `event` frames on the `swarmd` WebSocket. There are no per-domain channels; the one other Tauri event, the desktop shell's [`swarm://store-problem`](#store-commands), is not a domain event. `src/lib/event-bus.ts` also listens on `swarm://replay`, which no shell emits: `wsTransport` makes it from each socket's `ready` (`{ phase: "start" }`) and `replayEnd` (`{ phase: "end", seq }`) frames, and over Tauri IPC it delivers nothing. No other channel is part of the contract. The event set is the `SwarmEvent` enum in `crates/swarm-core/src/events/emitter.rs`: **31** types.
 
 ### The Envelope
 
@@ -1643,7 +1664,7 @@ A stamped envelope additionally carries `originWorker`/`causeSeq`:
 | `seq`          | `number`            | Monotonic sequence number assigned by the single-writer engine. Wire order == seq order; never reused (not even across restarts, crashes or power loss, on storage that honours flushes: the engine reserves blocks of seqs in the log and flushes each reservation before issuing from it), never reordered. |
 | `ts`           | `number`            | Unix timestamp in milliseconds, assigned by the writer thread.        |
 | `originWorker` | `string` (optional) | UUID of the worker whose action **caused** this event, when known. Absent (not `null`) when unattributed -- present only when the engine was given an explicit causer to record. |
-| `causeSeq`     | `number` (optional) | `seq` of the event this one is causally reacting to, when known. Typically an `agent_turn_started` seq. |
+| `causeSeq`     | `number` (optional) | `seq` of the event this one is causally reacting to, when known. On the events of a provider agent's turn it is the seq of the `agent_turn_requested` that the turn answers; on what a webview chat's tools do, the seq of that turn's `agent_turn_started`. |
 | `type`         | `string`            | Event type tag, `snake_case` (e.g. `"worker_spawned"`).               |
 | `payload`      | `object`            | The event's data, `camelCase` fields -- shape depends on `type`.       |
 
@@ -1675,14 +1696,17 @@ A field marked `?` is left out when it has no value. These fields are always sen
 | `ship_settled`        | `{ shipId, workerId, commitSha, pushedRef, prUrl, status, error }` -- terminal receipt, at most once per `shipId`; `error` is a `ShipError` object (`{ kind, message, remedy, output }`, see [Ship Commands](#ship-commands)) when `status == "error"`, and a row persisted before `output` existed replays without the key, which `ShipError` and `ShipErrorSchema` read as `null` | Yes |
 | `commit_created`      | `{ workerId, sha, branch, seqFrom, seqTo }` -- mirrors the commit's own `Swarm-Seq-Range` trailer | Yes |
 | `file_written`        | `{ path, bytes }` -- emitted by [`write_file`](#write_file) only; a read emits nothing | Yes |
-| `agent_turn_started`  | `{ workerId, model, requestId }` -- the causal root a turn's tool-driven side effects cite as `causeSeq` (see [`agent_turn_started`](#agent_turn_started)) | Yes |
-| `agent_session_started` | `{ workerId, provider, sessionKey, model, cwd, capabilities }` -- `capabilities` is `{ partialDeltas, resume, nativeCost, permissionModes, cancelGranularity, interruptMidturn, worktreeAware, interactivePermissions }` | Yes |
-| `agent_turn_delta`    | `{ workerId, turnId, blockIndex, kind, text }` -- one streamed sub-message chunk within a turn | **No (ephemeral)** |
-| `agent_block`         | `{ workerId, turnId, blockIndex, kind, content }` -- durable counterpart to `agent_turn_delta`; replay reconstructs full turns from these rows, only the typing animation is lost | Yes |
+| `agent_turn_started`  | `{ workerId, model, requestId }` -- a turn of the webview chat began: the causal root its tool-driven side effects cite as `causeSeq` (see [`agent_turn_started`](#agent_turn_started)) | Yes |
+| `agent_session_started` | `{ workerId, provider, sessionKey, model, cwd, capabilities, trustTier?, resumed? }` -- `trustTier` is the tier the session runs under (`"restricted"`, `"standard"` or `"write_enabled"`; missing on rows of 0.14.1 and older), `resumed` is `true` when the session continues an earlier conversation; `capabilities` is `{ partialDeltas, resume, nativeCost, permissionModes, cancelGranularity, interruptMidturn, worktreeAware, interactivePermissions }` | Yes |
+| `agent_turn_requested` | `{ workerId, requestId, clientRequestId?, prompt?, promptBytes?, truncated? }` -- a person's message to a provider agent, written by [`agent_send_turn`](#agent_send_turn) before the message is queued. `requestId` is the server's id for it, `clientRequestId` the sender's own. `prompt` is the text of the message, redacted and then cut at 256 KiB; `promptBytes` is the length of the redacted text before the cut, in UTF-8 bytes; `truncated` is `true` when something was cut and absent otherwise. A row of a build that kept no text has none of the three | Yes |
+| `agent_turn_dispatched` | `{ workerId, turnId, requestId? }` -- the message is handed to the provider and the turn has an id. Written by the adapter once the message is written to Claude Code, or once Codex has acknowledged it; earlier, if the provider's own output proves it first. Claude Code acknowledges nothing, so there it does not say that the CLI read the message: a CLI that hangs can leave a short one in its pipe. Before every other event of the turn, and once for each turn, with one exception: a turn that Codex runs by itself (a thread goal) has one without `requestId`, and a message that Codex steers into that turn adds a second one, which names the message. The settle of such a turn has a `requestId` only when a message joined it. A Codex sub-agent's turn has neither | Yes |
+| `agent_turn_delta`    | `{ workerId, turnId, blockIndex, kind, text, restart? }` -- one streamed sub-message chunk within a turn. `restart` is `true`, with an empty `text`, when Claude Code makes its request again after a part of the answer had streamed: what the turn has streamed and no `agent_block` holds is void, and the answer streams from its start. Absent otherwise | **No (ephemeral)** |
+| `agent_block`         | `{ workerId, turnId, blockIndex, kind, content, partial? }` -- durable counterpart to `agent_turn_delta`; replay reconstructs full turns from these rows, only the typing animation is lost. `partial` is `true` when the provider never completed the block, because its turn ended first (a stop, a kill, a crash, an app close, or a completion without the item) or Codex went on to another item under the same id, and absent otherwise: `content` is then `{ text }` or `{ thinking }` with the words that had streamed by then, redacted, at most 1 MiB for all such blocks of a session, and the row stands before the turn's settle. An item is written once, whole or `partial`, never both; two of Codex's that share an id share a `blockIndex` too. Claude Code writes the text of an answer it is interrupted in by itself, as a block without `partial`: there the settle's `cancelled` is the only sign that it may be cut | Yes |
 | `agent_tool_call`     | `{ workerId, turnId, toolUseId, name, input }`                   | Yes |
-| `agent_tool_result`   | `{ workerId, turnId, toolUseId, isError, content }` -- `toolUseId` correlates with the originating `agent_tool_call` | Yes |
-| `agent_permission_request` | `{ workerId, turnId, requestId, tool, input, suggestedDecision?, denialSubclass?, message? }` -- two shapes. **Pending** (no `suggestedDecision`): the provider is blocked until [`agent_permission_respond`](#agent_permission_respond) answers `requestId`; `message` is the provider's dialog text when it has one (Claude Code) and absent otherwise (Codex); `denialSubclass` is absent. **Report** (`suggestedDecision: "deny"`, Claude Code only): a denial already made, with `denialSubclass` one of `"mode"` / `"ungranted_write"` / `"redirection_guard"` (absent when unclassified) and `message` the provider's text, or `Not Supported By The SWARM Host` when SWARM refused an ask that needs the CLI's own dialog; nothing is left to answer | Yes |
-| `agent_turn_settled`  | `{ workerId, turnId, status, error, costUsd, usage, durationMs, numTurns }` -- terminal receipt, exactly once per turn, synthesized on ungraceful child exit too; `status` is `"ok"` or `"error"` | Yes |
+| `agent_tool_result`   | `{ workerId, turnId, toolUseId, isError, content }` -- `toolUseId` correlates with the originating `agent_tool_call`. The one event of a turn that can follow its `agent_turn_settled`: Codex can leave a command running when its turn ends | Yes |
+| `agent_permission_request` | `{ workerId, turnId, requestId, tool, input, suggestedDecision?, denialSubclass?, message?, expiresAtMs? }` -- two shapes. **Pending** (no `suggestedDecision`): the provider is blocked until [`agent_permission_respond`](#agent_permission_respond) answers `requestId`; `message` is the provider's dialog text when it has one (Claude Code) and absent otherwise (Codex); `denialSubclass` is absent; `expiresAtMs` is when SWARM denies it unanswered (Unix ms, Claude Code), and absent when nothing does (Codex). **Report** (`suggestedDecision: "deny"`, Claude Code only): a denial already made, with `denialSubclass` one of `"mode"` / `"ungranted_write"` / `"redirection_guard"` (absent when unclassified) and `message` the provider's text, or `Not Supported By The SWARM Host` when SWARM refused an ask that needs the CLI's own dialog; nothing is left to answer | Yes |
+| `agent_permission_resolved` | `{ workerId, turnId, requestId, decision?, by, note? }` -- a question ended, written by the adapter exactly once for each question, before the settle of the turn it names and before `agent_session_exited`. `by` is `"user"` (a person's answer was written to the provider), `"timeout"` (nobody answered, and SWARM denied it), `"turn_cancelled"` (a person stopped the turn; for Codex the settle then says `cancelled` too, for Claude Code the question ends when Stop is pressed, whatever the turn still comes to), `"provider"` (the provider withdrew it), `"turn_ended"` or `"session_closed"`. `decision` (`"allow"` or `"deny"`) is present exactly when `by` is `"user"`; `note` is what the person wrote with a denial, redacted | Yes |
+| `agent_turn_settled`  | `{ workerId, turnId, status, error, costUsd, usage, durationMs, numTurns, cancelled?, requestId? }` -- terminal receipt, exactly once per message, and for a turn that Codex runs by itself, and synthesized on ungraceful child exit too; `status` is `"ok"` or `"error"`. `cancelled` is `true` when a person stopped it (Stop, a kill, closing the app) and absent otherwise, a crash included; `requestId` is the message it ends. A message that never became a turn is ended by one under a `turnId` that no other row names (see [Receipts](#receipts)) | Yes |
 | `agent_model_changed` | `{ workerId, turnId, from, to, scope, reason }` -- the provider answers with another model than `agent_session_started.model`. `scope` is `"session"` (a Claude Code refusal fallback: every later turn too) or `"turn"` (a Codex `model/rerouted`: `turnId` alone, the session's model is unchanged); `reason` is the provider's own text | Yes |
 | `agent_session_exited` | `{ workerId, exitCode, signal }`                                | Yes |
 
@@ -1692,18 +1716,18 @@ A field marked `?` is left out when it has no value. These fields are always sen
 
 ### Persistence Policy
 
-`worker_output`, `system_metrics`, `system_log` and `agent_turn_delta` are high-frequency telemetry: they still flow through the ordered stream and each consumes a `seq`, but they are **never written to the log**. They cannot be backfilled after a gap and will not appear in [`events_since`](#events_since) -- treat them as best-effort, live-only.
+`worker_output`, `system_metrics`, `system_log` and `agent_turn_delta` are high-frequency telemetry: they still flow through the ordered stream and each consumes a `seq`, but they are **never written to the log**. They cannot be backfilled after a gap and will not appear in [`events_since`](#events_since) -- treat them as best-effort, live-only. What a provider agent had streamed when its turn ended is saved all the same, as an `agent_block` that says `partial`. These words are lost: those of a block that still streams when SWARM itself crashes; those of a try that Claude Code gives up to make its request again (an `agent_turn_delta` with `restart` says so); and what goes past the bounds of one session, 1 MiB for all its open blocks together and, for Codex, 64 open items.
 
 **`worker_input` has a field-level carve-out on top of the variant-level rule above:** `source == "terminal"` rows (raw human keystrokes) are also excluded from persistence, even though the `worker_input` type itself persists for `source ∈ {tool, automation}`. A per-keystroke durable row would both flood the log and archive whatever the user typed into a shell -- including secrets -- so terminal input is deliberately ephemeral: it reaches the wire (and consumes a `seq`) but is never written to `swarm-events.db`.
 
-Every other type persists to the SQLite event log (`<data-dir>/swarm-events.db`, WAL mode) before it is emitted ([Failing Closed](#failing-closed)), so it survives a gap or a restart and can be replayed via `events_since`. Persisted rows carry nullable `origin_worker` / `cause_seq` columns added by a `PRAGMA user_version` migration ladder; rows written before that migration have both `NULL`, the truthful historical value.
+Every other type persists to the SQLite event log (`<data-dir>/swarm-events.db`, WAL mode) before it is emitted ([Failing Closed](#failing-closed)), so it survives a gap or a restart and can be replayed via `events_since`. That includes the three rows that frame a provider agent's turn. `agent_turn_requested` holds the text of the message: passed through the redactor, which knows common token shapes and nothing else (not recognised are a token that a line break splits in two and a URL password that holds a raw `/`, `?`, `#` or space), then cut at 256 KiB (`truncated`, with the whole size in `promptBytes`). The provider gets the message as it was typed. No event is ever deleted. `agent_turn_dispatched` holds the ids of the turn and of its message. `agent_permission_resolved` holds who or what ended a question, the answer, and a denial's note, trimmed and redacted. Persisted rows carry nullable `origin_worker` / `cause_seq` columns added by a `PRAGMA user_version` migration ladder; rows written before that migration have both `NULL`, the truthful historical value.
 
 ### Failing Closed
 
 A persistent event is appended to the log before anything is delivered, and a seq nobody can prove durable is never shown. The writer (`crates/swarm-core/src/orchestration/engine.rs`) fails closed on both write failures:
 
 - **Seq reservation fails** (the writer reserves seqs in blocks; it retries once). The event is dropped whole: no delivery, no head move, and the seq counter is rolled back so the next event retries the reservation. One error line is logged per outage.
-- **The append fails.** Nothing is emitted on either delivery path (not the shell's `emit` closure, not the swarmd fanout), `head_seq` does not move, and the event's `emit_awaiting_seq` receiver (what [`agent_turn_started`](#agent_turn_started) waits on for its seq) resolves to an error, the same signal as a shut-down engine. The failed seq stays a gap, and one ephemeral `system_log` error event (`Event <seq> (<type>) Could Not Be Saved And Was Dropped: ...`) takes the next seq so a client sees the gap explained. A client treats a gap as ephemeral and backfills an empty page from [`events_since`](#events_since).
+- **The append fails.** Nothing is emitted on either delivery path (not the shell's `emit` closure, not the swarmd fanout), `head_seq` does not move, and the event's `emit_awaiting_seq` receiver (what [`agent_turn_started`](#agent_turn_started) and [`agent_send_turn`](#agent_send_turn) wait on for their seq) resolves to an error, the same signal as a shut-down engine. The failed seq stays a gap, and one ephemeral `system_log` error event (`Event <seq> (<type>) Could Not Be Saved And Was Dropped: ...`) takes the next seq so a client sees the gap explained. A client treats a gap as ephemeral and backfills an empty page from [`events_since`](#events_since).
 
 So every persistent event a client has seen live is readable from the log. Ephemeral events are not appended, so they cannot fail this way. If even the explanatory `system_log` cannot get a seq, only the tracing line remains and the head is unchanged.
 
@@ -1711,7 +1735,22 @@ So every persistent event a client has seen live is readable from the log. Ephem
 
 Some request/response flows use a dedicated terminal event (a "receipt") instead of a boolean flag buried in a stream event, so callers have one unambiguous signal to await:
 
-- **`agent_turn_settled`** -- exactly once per provider-agent turn, on success AND on ungraceful child exit (a caller mid-turn when the provider process is killed still gets a terminal event, with `costUsd` and `usage` honestly `null` rather than fabricated). A turn that cannot start (no live session, rejected) gets a synthesized one too.
+- **`agent_turn_settled`** -- exactly once per message to a provider agent, on success AND on ungraceful child exit (a caller mid-turn when the provider process is killed still gets a terminal event, with `costUsd` and `usage` honestly `null` rather than fabricated). Its `requestId` names the message. The session writes it for a message that became a turn. A message that never did is ended by whoever took it out of the queue or found that it cannot run, with `status: "error"`, `durationMs: 0` and a `turnId` that no other row names:
+
+  | `error` | `cancelled` | When |
+  |---|---|---|
+  | `The Worker Was Killed Before This Message Was Sent` | `true` | [`kill_worker`](#kill_worker) found it waiting |
+  | `The Session Was Stopped Before This Message Was Sent` | `true` | [`agent_shutdown`](#agent_shutdown) found it waiting |
+  | `The App Closed Before This Message Was Sent` | `true` | The desktop app was closing. `swarmd` kills its workers when it stops, so there the first row applies |
+  | `No Live Session For This Worker: ...` | `true` | Its turn came, and a stop had taken the session meanwhile |
+  | `Turn Rejected: ...` | `true` only when a person had closed the session before it refused | The session refused it, for example because the message could not be written to the provider, or because Codex never acknowledged it |
+  | `The Provider Adapter Failed: This Message Was Not Taken` | absent | A bug in SWARM: the adapter panicked while it took the message. The app goes on |
+  | `The Log Took Too Long, So The Message Was Not Sent` | absent | Its `agent_turn_requested` landed after `agent_send_turn` had given up on it. The event writer itself puts this ending right behind the row |
+  | `The Worker Was Closed Before This Message Was Sent` | `true` | The same, for a message that a kill or a closing app overtook on its way to a slow log |
+  | `Channel Closed: ...` | absent | The scheduler had stopped when it was to be queued |
+
+  A crash of SWARM itself, or a log that stalls past the 120 s that the last drain of a close may take, can leave a message without its ending, and so can a log that refuses the row. Nothing writes it later.
+- **`agent_permission_resolved`** -- exactly once per question, whether a person answered it or not, before the settle of the turn it names. The crash and the stalled log named above can leave a question without one, and so can a log that refuses the row.
 - **`ship_settled`** -- emitted at most once per `shipId`, after the last `ship_progress` row: on success of the chosen action's final step and on any failure, except a `nothingToCommit` failure of `git_stage_commit` (see [`git_stage_commit`](#git_stage_commit)), a call whose arguments do not deserialize or whose `shipId` is not a UUID (a malformed `workerId` with a valid `shipId` still settles, under the nil worker id), and a panicked backend task. `src/hooks/useShip.ts` awaits it from whichever of `git_stage_commit`, `git_push` or `ship_compare_url` is the chosen action's final step (`finalStep: true`, or the compare call). Its recorder subscribes (`onEvent`) *before* the first call that might emit it and starts the `SHIP_SETTLED_TIMEOUT_MS` wait only after that call resolves: event delivery and the IPC response are two independent transport paths with no ordering guarantee between them, so the subscription must already be in place when the event fires. Like `ship_progress`, the receipt is persistent, so a client whose rpc reply was lost (`isOutcomeUnknown`) learns the outcome from the replay after it reconnects. The flow stays `running` while it waits: a receipt settles or fails it; if no receipt arrives within `rpcDeadlineMs` of the final step's command (plus `SHIP_SETTLED_TIMEOUT_MS` after a lost call's terminal `ship_progress` row, or the 30 s of silence after an ok reply), the flow returns to `idle` and the panel reloads the preview.
 
 The frontend's `waitFor` (in `src/lib/event-bus.ts`) is the general primitive for receipts: `waitFor(type, predicate?, timeoutMs?)` resolves the first event of that `type` whose payload passed its schema (typed), and `waitFor(predicate, timeoutMs?)` resolves the first envelope matching `predicate` (raw, unvalidated payload); both reject on timeout (default 5000 ms).
@@ -1730,6 +1769,8 @@ Returns **persisted** envelopes with `seq > afterSeq`, ascending, in the same sh
 |------------|----------|----------|--------------|
 | `afterSeq` | `number` | Yes      | Return events with a greater `seq` |
 | `limit`    | `number` | No       | Page size, default and maximum 5000 (`PAGE_LIMIT`); a larger value is silently clamped, not rejected |
+
+The limit counts rows, not bytes: the text of a message (`agent_turn_requested`) is at most 256 KiB of a row, and what a tool was given or returned is not cut at all. `swarmd` sends a page as one frame, however large: 100 messages of 256 KiB make one of about 26 MB, and of more where JSON escapes the text (about 35 MB when it is full of quotes and line breaks). Its write deadline is 40 s, so over a link slower than about 5 Mbit/s such a page of 26 MB is never delivered: the daemon drops the connection, and asking again for the same page ends the same way. A client may also refuse the frame by a cap of its own (16 MiB is a common default). SWARM's own browser build has this limit too, and an earlier one: its backfill always asks for full pages, and it gives up on a reply after 30 s, which takes about 7 Mbit/s for 26 MB. Another client on a slow link asks with a smaller `limit` and pages with `afterSeq`.
 
 `limit` exists for single-row backward hops (`events_since({ afterSeq: causeSeq - 1, limit: 1 })`) as well as bulk backfill, which always wants the largest page.
 
@@ -1841,7 +1882,7 @@ There is no unauthenticated mode and no flag that enables one. Four checks run, 
 
 Close codes: `1008 Policy Violation` (no `hello` within 5 s, a first message that is not a valid `hello`, or more than 4 pings or pongs before it), `4401` (a missing or wrong token), `1013` (daemon full), `1011 Internal Error` (the replay could not read the log: the client reconnects and retries rather than believing it is caught up), `1001 Going Away` (the daemon is shutting down). A close before the connection is established gets 1 s to be written; a client that is not reading then loses the socket without it. Messages, and single frames, are capped at 2 MiB from the first byte, authenticated or not.
 
-An authenticated connection is sent a WebSocket ping every 20 s, never a second one while the first is unanswered, and is dropped without a close frame (the client sees `1006`) once 60 s pass with no frame from it, its pong included (the 60 s is the ping interval plus the 40 s liveness timeout; an unanswered ping always gets 40 s for its pong from when it is written, which a slow batch can push past the 60 s mark, and a pong that arrives while the rest of its ping's batch is still being written counts from when that batch is written), or once one batch of frames to it takes longer than 40 s to write; reconnect with `lastSeq` as after any drop. Each ping's application data is an eight-byte big-endian counter, and only a pong that echoes it answers that ping, as RFC 6455 requires and as browsers and tungstenite do by themselves; any other pong counts only as a frame heard.
+An authenticated connection is sent a WebSocket ping every 20 s, never a second one while the first is unanswered, and is dropped without a close frame (the client sees `1006`) once 60 s pass with no frame from it, its pong included (the 60 s is the ping interval plus the 40 s liveness timeout; an unanswered ping always gets 40 s for its pong from when it is written, which a slow batch can push past the 60 s mark, and a pong that arrives while the rest of its ping's batch is still being written counts from when that batch is written), or once one batch of frames to it (up to 64, and none is added once they hold 256 KiB) takes longer than 40 s to write; reconnect with `lastSeq` as after any drop. Each ping's application data is an eight-byte big-endian counter, and only a pong that echoes it answers that ping, as RFC 6455 requires and as browsers and tungstenite do by themselves; any other pong counts only as a frame heard.
 
 The daemon prints its connect URL with the token ONLY in the fragment, and only to a terminal; under a service manager it logs the address and the command that prints the URL (`swarmd connect-url`):
 

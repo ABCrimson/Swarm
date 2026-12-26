@@ -5,6 +5,7 @@
 use std::io::Write;
 use std::mem::DropGuard;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
@@ -23,9 +24,10 @@ use super::{CLIENT_NAME, CLIENT_TITLE};
 
 use crate::agent::adapter::{AgentSpawnSpec, TrustTier};
 use crate::agent::child_leases::ChildLease;
+use crate::agent::delivery::{self, Delivery};
 use crate::agent::is_executable_file;
 use crate::error::AppError;
-use crate::worker::proc::{ExitSequence, PipedHandle, spawn_piped, stop_tree, write_to_piped};
+use crate::worker::proc::{PipedHandle, spawn_piped, stop_tree_and_leftovers, write_to_piped};
 
 /// `CREATE_NO_WINDOW`: keeps the probe's console subprocesses from
 /// flashing a window from the GUI app.
@@ -119,9 +121,11 @@ pub(super) async fn resolve_program(binary: String) -> Option<String> {
 }
 
 /// One line for the child's stdin. `done`, when present, receives the
-/// write's outcome.
+/// write's outcome. `delivery` is there for a line that may be voided
+/// before it is written.
 pub(super) struct WriteJob {
     pub(super) line: String,
+    pub(super) delivery: Option<Arc<Delivery>>,
     pub(super) done: Option<oneshot::Sender<Result<(), String>>>,
 }
 
@@ -139,10 +143,26 @@ pub(super) fn start_stdin_writer(
     std::thread::Builder::new()
         .name("codex-stdin".to_string())
         .spawn(move || {
-            while let Some(WriteJob { line, done }) = queue.blocking_recv() {
+            while let Some(WriteJob {
+                line,
+                delivery,
+                done,
+            }) = queue.blocking_recv()
+            {
+                if delivery.as_ref().is_some_and(|delivery| !delivery.begin()) {
+                    if let Some(done) = done {
+                        let _ = done.send(Err(delivery::WITHDRAWN.to_owned()));
+                    }
+                    continue;
+                }
                 let outcome =
                     write_to_piped(stdin.as_mut(), line.as_bytes()).map_err(|e| format!("{e:#}"));
                 let failed = outcome.is_err();
+                // Before the acknowledgement, so whoever it wakes finds the
+                // outcome here.
+                if let Some(delivery) = delivery {
+                    delivery.finish(!failed);
+                }
                 match done {
                     Some(done) => {
                         // The requester may have given up waiting.
@@ -223,12 +243,7 @@ fn stop_unclaimed(started: (PipedHandle, ChildLease)) {
         let PipedHandle {
             stdin, mut child, ..
         } = piped;
-        stop_tree(
-            &mut child,
-            || drop(stdin),
-            ExitSequence::CloseStdinThenWait,
-            Duration::ZERO,
-        );
+        stop_tree_and_leftovers(&mut child, || drop(stdin), Duration::ZERO);
         reap(child, false);
         drop(lease);
     };
@@ -252,7 +267,7 @@ fn kill_unrun((mut piped, lease): (PipedHandle, ChildLease)) {
 }
 
 /// Collects `child`'s exit status, first killing it if it still runs.
-/// With `kill_tree` (after a [`crate::worker::proc::stop_tree`] that
+/// With `kill_tree` (after a [`stop_tree_and_leftovers`] that
 /// panicked) the kill takes the child's process tree
 /// ([`crate::worker::tree_kill::kill`]), or an app-server behind npm's
 /// `codex.cmd` shim would outlive the shim; the tree kill polls the child

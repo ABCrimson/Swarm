@@ -18,16 +18,18 @@
 //! an attach holds an [`AttachPermit`] from before its handshake until it
 //! has registered (or abandoned) its session, and runs the handshake
 //! through [`AttachPermit::unless_closing`], which abandons it the moment
-//! a kill begins; a stop holds a [`SessionStop`]
+//! a kill begins; a send holds a [`SendPermit`]
+//! ([`AgentSessionRegistry::begin_send`]) from before its message is
+//! written down until the scheduler has it, one send of a worker at a
+//! time, and soon stops waiting for the log once a kill begins; a stop holds a [`SessionStop`]
 //! ([`AgentSessionRegistry::take_session`]) until the session's shutdown
 //! has finished; and a kill ([`AgentSessionRegistry::begin_close`]) marks
-//! the worker closing, waits for every permit to drop, stops the session,
-//! then waits for every stop to finish
+//! the worker closing, waits for every attach and send permit to drop,
+//! stops the session, then waits for every stop to finish
 //! ([`AgentSessionRegistry::wait_stopped`]). While a worker is closing, a
-//! new attach, a registration and a session lookup (so turn dispatch,
-//! cancel and permission answers) fail with [`AppError::WorkerClosing`];
-//! `agent_send_turn` refuses a turn through
-//! [`AgentSessionRegistry::ensure_open`] before it queues it.
+//! new attach, a new send, a registration and a session lookup (so turn
+//! dispatch, cancel and permission answers) fail with
+//! [`AppError::WorkerClosing`].
 
 use std::future::Future;
 use std::ops::Deref;
@@ -35,28 +37,37 @@ use std::sync::Arc;
 
 use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
-use tokio::sync::watch;
+use tokio::sync::{OwnedMutexGuard, watch};
 use uuid::Uuid;
 
-use super::adapter::{AgentSession, AgentSessionSnapshot};
+use super::adapter::{AgentSession, AgentSessionSnapshot, ExitSummary};
 use crate::error::AppError;
+#[cfg(doc)]
+use crate::events::EventSink;
 
 /// One worker's lifecycle fence. Exists only while a kill is closing the
-/// worker, an attach is in flight or a session stop is running; idle
-/// fences are removed.
+/// worker, an attach or a send is in flight or a session stop is running;
+/// idle fences are removed.
 #[derive(Default)]
 struct Fence {
     /// Kills in progress. A count, so of two overlapping kills of one
     /// worker, the first to finish does not reopen it under the other.
-    /// Every [`AttachPermit`] holds a receiver, and
-    /// [`AttachPermit::unless_closing`] abandons its handshake once the
-    /// count leaves zero.
+    /// Every [`AttachPermit`] and [`SendPermit`] holds a receiver, and what
+    /// it runs under its `unless_closing` is abandoned once the count leaves
+    /// zero.
     closing: watch::Sender<usize>,
     /// Live [`AttachPermit`]s. A closer subscribes and waits for zero.
     attaches: watch::Sender<usize>,
-    /// Live [`SessionStop`]s. [`AgentSessionRegistry::wait_stopped`]
-    /// subscribes and waits for zero.
-    stops: watch::Sender<usize>,
+    /// Sends that hold a [`SendPermit`] or wait for one. A closer waits for
+    /// zero, as for `attaches`.
+    sends: watch::Sender<usize>,
+    /// Held by the one [`SendPermit`] of the worker. It lives as long as the
+    /// fence, which `sends` keeps while anyone holds the lock or waits.
+    sending: Arc<tokio::sync::Mutex<()>>,
+    /// The sessions that live [`SessionStop`]s hold.
+    /// [`AgentSessionRegistry::wait_stopped`] subscribes and waits until there
+    /// is none.
+    stopping: watch::Sender<Vec<Arc<dyn AgentSession>>>,
 }
 
 impl Fence {
@@ -65,7 +76,10 @@ impl Fence {
     }
 
     fn is_idle(&self) -> bool {
-        !self.is_closing() && *self.attaches.borrow() == 0 && *self.stops.borrow() == 0
+        !self.is_closing()
+            && *self.attaches.borrow() == 0
+            && *self.sends.borrow() == 0
+            && self.stopping.borrow().is_empty()
     }
 }
 
@@ -90,14 +104,29 @@ fn shut_down_replaced(stop: SessionStop) {
 }
 
 /// A session taken out of the registry to be shut down, from
-/// [`AgentSessionRegistry::take_session`]. It derefs to the session; until
-/// it drops, [`AgentSessionRegistry::wait_stopped`] waits, so drop it
-/// once `shutdown()` has finished.
+/// [`AgentSessionRegistry::take_session`], with [`Self::shutdown`]. It derefs to
+/// the session; until it drops, [`AgentSessionRegistry::wait_stopped`] waits.
 #[must_use = "a session stop fences the worker only while it is held"]
 pub struct SessionStop {
     session: Arc<dyn AgentSession>,
     registry: AgentSessionRegistry,
     worker_id: Uuid,
+}
+
+impl SessionStop {
+    /// Shuts the session down ([`AgentSession::shutdown`]), then releases the stop.
+    /// In a task of its own: a caller that leaves cannot drop the stop before the
+    /// session is down, so whoever closes the log meanwhile still finds the session
+    /// (`end_all_in_log`).
+    ///
+    /// # Errors
+    ///
+    /// Those of the session's shutdown, or [`AppError::Ipc`] when it panicked.
+    pub async fn shutdown(self) -> Result<ExitSummary, AppError> {
+        tokio::spawn(async move { self.session.shutdown().await })
+            .await
+            .map_err(|error| AppError::Ipc(error.to_string()))?
+    }
 }
 
 impl Deref for SessionStop {
@@ -111,7 +140,10 @@ impl Deref for SessionStop {
 impl Drop for SessionStop {
     fn drop(&mut self) {
         if let Some(fence) = self.registry.fences.get(&self.worker_id) {
-            fence.stops.send_modify(|stops| *stops -= 1);
+            fence.stopping.send_modify(|stopping| {
+                // Each session leaves the registry once, so it is here once.
+                stopping.retain(|session| !Arc::ptr_eq(session, &self.session));
+            });
         }
         self.registry.remove_fence_if_idle(self.worker_id);
     }
@@ -121,6 +153,32 @@ impl Drop for SessionStop {
 fn worker_closing(worker_id: Uuid) -> AppError {
     AppError::WorkerClosing {
         id: worker_id.to_string(),
+    }
+}
+
+/// Runs `work` until it finishes or `closing`, a fence's kill count, leaves
+/// zero, whichever comes first; on the closing `work` is dropped unfinished.
+/// When both happen in one poll, the work wins.
+///
+/// # Errors
+///
+/// [`AppError::WorkerClosing`] — a kill is closing the worker, from before
+/// this call (`work` is then never polled) or since. Or the count's channel is
+/// closed: the permit that holds `closing` keeps the fence, and so the sender,
+/// in the map, so that is a broken invariant, and it refuses the same way.
+async fn unless_closing<F: Future>(
+    closing: &watch::Receiver<usize>,
+    worker_id: Uuid,
+    work: F,
+) -> Result<F::Output, AppError> {
+    let mut closing = closing.clone();
+    if closing.is_closed() || *closing.borrow_and_update() > 0 {
+        return Err(worker_closing(worker_id));
+    }
+    tokio::select! {
+        biased;
+        finished = work => Ok(finished),
+        _ = closing.wait_for(|kills| *kills > 0) => Err(worker_closing(worker_id)),
     }
 }
 
@@ -155,19 +213,7 @@ impl AttachPermit {
     /// (a broken invariant), which refuses the same way: the closed
     /// channel counts as a closing.
     pub async fn unless_closing<F: Future>(&self, handshake: F) -> Result<F::Output, AppError> {
-        // The permit's attach count keeps the fence, and so the sender, in
-        // the map until the permit drops. Should the channel close anyway,
-        // that refuses as a closing does: before the handshake is polled
-        // when it closed first, and otherwise once `wait_for` fails.
-        let mut closing = self.closing.clone();
-        if closing.is_closed() || *closing.borrow_and_update() > 0 {
-            return Err(worker_closing(self.worker_id));
-        }
-        tokio::select! {
-            biased;
-            finished = handshake => Ok(finished),
-            _ = closing.wait_for(|kills| *kills > 0) => Err(worker_closing(self.worker_id)),
-        }
+        unless_closing(&self.closing, self.worker_id, handshake).await
     }
 
     /// Registers the attached `session` for the permit's worker. A live
@@ -195,7 +241,9 @@ impl AttachPermit {
         // the read guard suffices), released once its shutdown is done.
         let stop = replaced.map(|stale| {
             if let Some(fence) = &fence {
-                fence.stops.send_modify(|stops| *stops += 1);
+                fence
+                    .stopping
+                    .send_modify(|stopping| stopping.push(Arc::clone(&stale)));
             }
             SessionStop {
                 session: stale,
@@ -218,6 +266,52 @@ impl Drop for AttachPermit {
             fence.attaches.send_modify(|attaches| *attaches -= 1);
         }
         self.registry.remove_fence_if_idle(self.worker_id);
+    }
+}
+
+/// One send counted in its worker's fence, from before it waits for the
+/// send lock until it ends or gives up.
+struct SendCount {
+    registry: AgentSessionRegistry,
+    worker_id: Uuid,
+}
+
+impl Drop for SendCount {
+    fn drop(&mut self) {
+        if let Some(fence) = self.registry.fences.get(&self.worker_id) {
+            fence.sends.send_modify(|sends| *sends -= 1);
+        }
+        self.registry.remove_fence_if_idle(self.worker_id);
+    }
+}
+
+/// A send in progress for one worker, from
+/// [`AgentSessionRegistry::begin_send`]. Held from before the message is
+/// written down until the scheduler has it, it keeps the worker's messages
+/// in one order in the log and in the queue, and it makes
+/// [`AgentSessionRegistry::begin_close`] wait, so a kill finds every
+/// message that was written down.
+#[must_use = "a kill waits for the send only while the permit is held"]
+pub struct SendPermit {
+    /// The worker's send lock. Declared first, so it is free again before
+    /// the count below lets the fence go.
+    _order: OwnedMutexGuard<()>,
+    counted: SendCount,
+    /// The fence's kill count, subscribed when the send was counted.
+    closing: watch::Receiver<usize>,
+}
+
+impl SendPermit {
+    /// Runs `wait` until it finishes or a kill begins closing the permit's
+    /// worker, whichever comes first, so that a kill or an app close does not
+    /// wait out a slow log. When both happen in one poll, the wait wins.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::WorkerClosing`] — a kill is closing the worker, from
+    /// before this call or since; `wait` was dropped unfinished.
+    pub async fn unless_closing<F: Future>(&self, wait: F) -> Result<F::Output, AppError> {
+        unless_closing(&self.closing, self.counted.worker_id, wait).await
     }
 }
 
@@ -289,37 +383,107 @@ impl AgentSessionRegistry {
         })
     }
 
-    /// Marks `worker_id` closing, then waits until every in-flight
-    /// [`AttachPermit`] for it has dropped. From the mark on,
-    /// [`Self::begin_attach`], [`AttachPermit::insert`] and [`Self::get`]
-    /// refuse the worker with [`AppError::WorkerClosing`], and every
-    /// handshake running under [`AttachPermit::unless_closing`] is
-    /// abandoned at once; the mark lasts until the returned guard drops
-    /// (also when this future is dropped mid-wait).
+    /// Starts a send to `worker_id`'s session, after every send to it that
+    /// began earlier: the returned permit is held while the message is
+    /// written down and queued, and [`Self::begin_close`] waits for it to
+    /// drop. A send that a kill overtakes while it waits here is refused.
     ///
-    /// The wait is therefore bounded by what an attach does once its
+    /// # Errors
+    ///
+    /// * [`AppError::WorkerClosing`] — a kill is closing the worker.
+    /// * [`AppError::WorkerNotFound`] — no session is registered for this
+    ///   worker, so nothing could take the message.
+    pub async fn begin_send(&self, worker_id: Uuid) -> Result<SendPermit, AppError> {
+        let (counted, closing, sending) = {
+            let fence = self.fences.entry(worker_id).or_default();
+            // Under the fence's shard guard, as in `begin_attach`: once a
+            // closer has raised its mark, no send joins the count it waits on.
+            if fence.is_closing() {
+                return Err(worker_closing(worker_id));
+            }
+            fence.sends.send_modify(|sends| *sends += 1);
+            let counted = SendCount {
+                registry: self.clone(),
+                worker_id,
+            };
+            (
+                counted,
+                fence.closing.subscribe(),
+                Arc::clone(&fence.sending),
+            )
+        };
+        self.get(&worker_id)?;
+        let order = sending.lock_owned().await;
+        // The wait may have been long: a kill or a stop can have come since.
+        self.get(&worker_id)?;
+        Ok(SendPermit {
+            _order: order,
+            counted,
+            closing,
+        })
+    }
+
+    /// Marks `worker_id` closing ([`Self::mark_closing`]), then waits until
+    /// every in-flight [`AttachPermit`] and [`SendPermit`] for it has dropped
+    /// ([`Self::wait_in_flight`]). From the mark
+    /// on, [`Self::begin_attach`], [`Self::begin_send`],
+    /// [`AttachPermit::insert`] and [`Self::get`] refuse the worker with
+    /// [`AppError::WorkerClosing`], and every handshake running under
+    /// [`AttachPermit::unless_closing`] is abandoned at once; the mark lasts
+    /// until the returned guard drops (also when this future is dropped
+    /// mid-wait).
+    ///
+    /// The wait for an attach is therefore bounded by what it does once its
     /// handshake is abandoned or done, never by the handshake itself: drop
     /// its unfinished `spawn` future, or register its session, or shut down
     /// a session that finished its handshake as the closing began and can
-    /// no longer register (that shutdown is bounded by the adapter). Once
-    /// this returns, every session attached to the worker is either in the
-    /// registry, where [`Self::take_session`] finds it, or already held by
-    /// a [`SessionStop`], which [`Self::wait_stopped`] waits for.
+    /// no longer register (that shutdown is bounded by the adapter). The
+    /// wait for a send does not hang on the log either: `agent_send_turn` gives
+    /// a message up whose row is not on disk 250 ms later, and one still waiting
+    /// for its turn to send is refused.
+    ///
+    /// Once this returns, every session attached to the worker is either in
+    /// the registry, where [`Self::take_session`] finds it, or already held
+    /// by a [`SessionStop`], which [`Self::wait_stopped`] waits for. Every
+    /// message that was written down for the worker has reached the
+    /// scheduler, or was given up, is not sent and gets its ending with its row
+    /// (`EventSink::emit_awaiting_seq_or`).
     pub async fn begin_close(&self, worker_id: Uuid) -> ClosingGuard {
-        let mut attaches = {
-            let fence = self.fences.entry(worker_id).or_default();
-            fence.closing.send_modify(|kills| *kills += 1);
-            fence.attaches.subscribe()
-        };
-        let guard = ClosingGuard {
+        let guard = self.mark_closing(worker_id);
+        self.wait_in_flight(worker_id).await;
+        guard
+    }
+
+    /// The first half of [`Self::begin_close`]: the mark alone, without the
+    /// wait, for a closer that has several workers to mark before it waits for
+    /// any.
+    pub fn mark_closing(&self, worker_id: Uuid) -> ClosingGuard {
+        let fence = self.fences.entry(worker_id).or_default();
+        fence.closing.send_modify(|kills| *kills += 1);
+        drop(fence);
+        ClosingGuard {
             registry: self.clone(),
             worker_id,
+        }
+    }
+
+    /// The second half of [`Self::begin_close`]: waits for the attaches and
+    /// sends that were under way when `worker_id` was marked. Call it while a
+    /// [`ClosingGuard`] for the worker is held.
+    pub async fn wait_in_flight(&self, worker_id: Uuid) {
+        let Some((mut attaches, mut sends)) = self
+            .fences
+            .get(&worker_id)
+            .map(|fence| (fence.attaches.subscribe(), fence.sends.subscribe()))
+        else {
+            return;
         };
-        // The sender lives in the fence, which `guard`'s closing count
-        // keeps in the map, so the channel cannot close under this wait.
-        let drained = attaches.wait_for(|in_flight| *in_flight == 0).await.is_ok();
+        // The senders live in the fence, which the closing count keeps in the
+        // map, so no channel closes under these waits. The mark lets neither
+        // count rise again, so one after the other will do.
+        let drained = attaches.wait_for(|in_flight| *in_flight == 0).await.is_ok()
+            && sends.wait_for(|in_flight| *in_flight == 0).await.is_ok();
         debug_assert!(drained, "a closing worker's fence outlives its closers");
-        guard
     }
 
     /// Whether a kill is closing `worker_id`.
@@ -329,8 +493,8 @@ impl AgentSessionRegistry {
             .is_some_and(|fence| fence.is_closing())
     }
 
-    /// Whether `worker_id` has a lifecycle fence: a kill, attach or stop
-    /// still holds it (idle fences are removed).
+    /// Whether `worker_id` has a lifecycle fence: a kill, attach, send or
+    /// stop still holds it (idle fences are removed).
     #[cfg(test)]
     pub(crate) fn is_fenced(&self, worker_id: &Uuid) -> bool {
         self.fences.contains_key(worker_id)
@@ -442,7 +606,7 @@ impl AgentSessionRegistry {
 
     /// Removes `worker_id`'s session, if any, closing or not, and returns
     /// it as a [`SessionStop`]. The caller is responsible for calling
-    /// `shutdown()` on it and then dropping the stop (this registry never
+    /// [`SessionStop::shutdown`] on it (this registry never
     /// tears a removed session down on its own, matching
     /// [`crate::worker::registry::WorkerRegistry::remove_worker`]'s
     /// "caller cleans up" contract). The worker's turn lock goes with it.
@@ -457,7 +621,9 @@ impl AgentSessionRegistry {
             self.remove_fence_if_idle(*worker_id);
             return None;
         };
-        fence.stops.send_modify(|stops| *stops += 1);
+        fence
+            .stopping
+            .send_modify(|stopping| stopping.push(Arc::clone(&entry.session)));
         drop(fence);
         Some(SessionStop {
             session: entry.session,
@@ -474,15 +640,30 @@ impl AgentSessionRegistry {
         let Some(mut stops) = self
             .fences
             .get(&worker_id)
-            .map(|fence| fence.stops.subscribe())
+            .map(|fence| fence.stopping.subscribe())
         else {
             return;
         };
         // A closed channel means the fence went idle: no stop remains.
-        let _stopped = stops.wait_for(|running| *running == 0).await.is_ok();
+        let _stopped = stops.wait_for(Vec::is_empty).await.is_ok();
     }
 
-    /// Drops `worker_id`'s fence once no kill, attach or stop holds it.
+    /// Ends in the log what every session leaves open whose shutdown is not
+    /// done, or has not begun ([`AgentSession::end_in_log`]): for an app that
+    /// closes its log now, whoever is stopping them.
+    pub(crate) fn end_all_in_log(&self) {
+        let registered = self.entries.iter().map(|entry| entry.session.clone());
+        let stopping = self
+            .fences
+            .iter()
+            .flat_map(|fence| fence.stopping.borrow().clone());
+        // Collected first: no map is locked while a session's own lock is taken.
+        for session in registered.chain(stopping).collect::<Vec<_>>() {
+            session.end_in_log();
+        }
+    }
+
+    /// Drops `worker_id`'s fence once no kill, attach, send or stop holds it.
     fn remove_fence_if_idle(&self, worker_id: Uuid) {
         self.fences
             .remove_if(&worker_id, |_, fence| fence.is_idle());
@@ -497,7 +678,7 @@ mod tests {
 
     use super::*;
     use crate::agent::adapter::{
-        BoxFuture, ExitSummary, PermissionDecision, PermissionId, SessionKey, TurnId, TurnInput,
+        BoxFuture, PermissionDecision, PermissionId, SessionKey, TurnId, TurnInput,
     };
     use crate::agent::scheduler::{
         AgentScheduler, AgentSchedulerConfig, AgentTurnRequest, TurnPriority,
@@ -565,8 +746,9 @@ mod tests {
             &self,
             _req: PermissionId,
             _decision: PermissionDecision,
-        ) -> BoxFuture<'_, Result<(), AppError>> {
-            Box::pin(async { Ok(()) })
+            _note: Option<String>,
+        ) -> BoxFuture<'_, Result<bool, AppError>> {
+            Box::pin(async { Ok(true) })
         }
         fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
             self.shutdowns.fetch_add(1, Ordering::SeqCst);
@@ -1012,6 +1194,43 @@ mod tests {
         assert!(registry.fences.is_empty());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn test_a_kill_waits_for_a_send_and_refuses_the_next() {
+        let registry = AgentSessionRegistry::new();
+        let id = Uuid::new_v4();
+        attach(&registry, id, Arc::new(StubSession::new("s")));
+        let sending = registry.begin_send(id).await.expect("open");
+        // The second sender is counted and waits for its turn.
+        let second = tokio::spawn({
+            let r = registry.clone();
+            async move { r.begin_send(id).await.err() }
+        });
+        tokio::task::yield_now().await;
+        let kill = tokio::spawn({
+            let r = registry.clone();
+            async move { r.begin_close(id).await }
+        });
+        while !registry.is_closing(&id) {
+            tokio::task::yield_now().await;
+        }
+        assert!(!kill.is_finished(), "the kill waits for the send");
+        drop(sending);
+        assert_matches!(second.await.unwrap(), Some(AppError::WorkerClosing { .. }));
+        drop(kill.await.unwrap());
+        assert!(!registry.is_fenced(&id));
+    }
+
+    #[tokio::test]
+    async fn test_a_send_to_a_worker_without_a_session_is_refused_and_leaves_no_fence() {
+        let registry = AgentSessionRegistry::new();
+        let id = Uuid::new_v4();
+        assert_matches!(
+            registry.begin_send(id).await.err(),
+            Some(AppError::WorkerNotFound { .. })
+        );
+        assert!(!registry.is_fenced(&id));
+    }
+
     #[test]
     fn test_get_missing_worker_returns_worker_not_found() {
         let registry = AgentSessionRegistry::new();
@@ -1189,8 +1408,9 @@ mod tests {
             &self,
             _req: PermissionId,
             _decision: PermissionDecision,
-        ) -> BoxFuture<'_, Result<(), AppError>> {
-            Box::pin(async { Ok(()) })
+            _note: Option<String>,
+        ) -> BoxFuture<'_, Result<bool, AppError>> {
+            Box::pin(async { Ok(true) })
         }
         fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
             Box::pin(async {
@@ -1285,9 +1505,7 @@ mod tests {
             scheduler
                 .enqueue(AgentTurnRequest {
                     worker_id,
-                    turn: TurnInput {
-                        prompt: prompt.to_string(),
-                    },
+                    turn: TurnInput::from(prompt),
                     priority: TurnPriority::Normal,
                 })
                 .unwrap();
@@ -1345,9 +1563,7 @@ mod tests {
                 scheduler
                     .enqueue(AgentTurnRequest {
                         worker_id,
-                        turn: TurnInput {
-                            prompt: format!("t{t}"),
-                        },
+                        turn: TurnInput::from(format!("t{t}").as_str()),
                         priority: TurnPriority::Normal,
                     })
                     .unwrap();

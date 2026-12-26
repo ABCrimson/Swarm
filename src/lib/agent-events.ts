@@ -52,6 +52,17 @@ export type PermissionDecision = z.infer<typeof PermissionDecisionSchema>;
 /** Mirrors Rust's `AgentTurnStatus`. */
 export const AgentTurnStatusSchema = z.enum(["ok", "error"]);
 
+/** Mirrors Rust's `ResolvedBy`: what ended a question. */
+export const ResolvedBySchema = z.enum([
+  "user",
+  "timeout",
+  "turn_cancelled",
+  "provider",
+  "turn_ended",
+  "session_closed",
+]);
+export type ResolvedBy = z.infer<typeof ResolvedBySchema>;
+
 /**
  * The spawn-time trust dial, mirroring Rust's `TrustTier`
  * (`agent/adapter.rs`). Each adapter maps the three tokens onto its
@@ -107,13 +118,46 @@ export const AgentSessionStartedPayloadSchema = z.object({
   model: z.string(),
   cwd: z.string(),
   capabilities: CapabilitiesSchema,
+  /** Absent on rows of older builds. */
+  trustTier: TrustTierSchema.nullish(),
+  /** `true` when the session continues an earlier conversation. */
+  resumed: z.boolean().nullish(),
 });
 export type AgentSessionStartedPayload = z.infer<typeof AgentSessionStartedPayloadSchema>;
 
 /**
+ * `agent_turn_requested`: a person's message, on disk before it was queued.
+ * `prompt` is its text, redacted, and absent on a row of a build that kept
+ * none; `truncated` says it is only the start.
+ */
+export const AgentTurnRequestedPayloadSchema = z.object({
+  workerId: z.uuid(),
+  requestId: z.uuid(),
+  clientRequestId: z.string().nullish(),
+  prompt: z.string().nullish(),
+  promptBytes: z.int().nonnegative().nullish(),
+  truncated: z.boolean().nullish(),
+});
+export type AgentTurnRequestedPayload = z.infer<typeof AgentTurnRequestedPayloadSchema>;
+
+/**
+ * `agent_turn_dispatched`: the message is handed to the provider; the turn's
+ * first event. One without a `requestId` starts a turn that Codex runs by
+ * itself, and a message that joins it adds a second one.
+ */
+export const AgentTurnDispatchedPayloadSchema = z.object({
+  workerId: z.uuid(),
+  turnId: z.string(),
+  requestId: z.uuid().nullish(),
+});
+export type AgentTurnDispatchedPayload = z.infer<typeof AgentTurnDispatchedPayloadSchema>;
+
+/**
  * `agent_turn_delta` — ephemeral: never persisted or replayed, so a
  * consumer that misses one cannot recover it; the finalized
- * `agent_block` supersedes it.
+ * `agent_block` supersedes it. With `restart` the provider makes its request
+ * again: what the turn has streamed and no `agent_block` holds is void, and
+ * `text` is empty.
  */
 export const AgentTurnDeltaPayloadSchema = z.object({
   workerId: z.uuid(),
@@ -121,16 +165,23 @@ export const AgentTurnDeltaPayloadSchema = z.object({
   blockIndex: z.int().nonnegative(),
   kind: z.string(),
   text: z.string(),
+  restart: z.boolean().nullish(),
 });
 export type AgentTurnDeltaPayload = z.infer<typeof AgentTurnDeltaPayloadSchema>;
 
-/** `agent_block` — a finalized content block (the persisted counterpart of `agent_turn_delta`). */
+/**
+ * `agent_block` — a finalized content block (the persisted counterpart of
+ * `agent_turn_delta`). A `partial` one was never completed: its turn ended
+ * first, or Codex went on to another item under the same id, and `content`
+ * holds the words that had streamed by then.
+ */
 export const AgentBlockPayloadSchema = z.object({
   workerId: z.uuid(),
   turnId: z.string(),
   blockIndex: z.int().nonnegative(),
   kind: z.string(),
   content: z.unknown(),
+  partial: z.boolean().nullish(),
 });
 export type AgentBlockPayload = z.infer<typeof AgentBlockPayloadSchema>;
 
@@ -187,8 +238,21 @@ export const AgentPermissionRequestPayloadSchema = z.object({
    * dialog text of a pending request.
    */
   message: z.string().nullish(),
+  /** When SWARM denies an unanswered question, Unix ms; absent when nothing does (Codex), and on a report. */
+  expiresAtMs: z.int().nullish(),
 });
 export type AgentPermissionRequestPayload = z.infer<typeof AgentPermissionRequestPayloadSchema>;
+
+/** `agent_permission_resolved`: a question's one ending. `decision` comes with `by: "user"` alone. */
+export const AgentPermissionResolvedPayloadSchema = z.object({
+  workerId: z.uuid(),
+  turnId: z.string(),
+  requestId: z.string(),
+  decision: PermissionDecisionSchema.nullish(),
+  by: ResolvedBySchema,
+  note: z.string().nullish(),
+});
+export type AgentPermissionResolvedPayload = z.infer<typeof AgentPermissionResolvedPayloadSchema>;
 
 /**
  * `agent_turn_settled` — exactly once per turn, on success and on an
@@ -204,8 +268,32 @@ export const AgentTurnSettledPayloadSchema = z.object({
   usage: z.unknown().nullish(),
   durationMs: z.int().nonnegative(),
   numTurns: z.int().nonnegative().nullish(),
+  /** `true` when a person stopped the turn: Stop, a kill, the app closing. A crash is not one. */
+  cancelled: z.boolean().nullish(),
+  /** The `requestId` of the `agent_turn_requested` this ends. */
+  requestId: z.uuid().nullish(),
 });
 export type AgentTurnSettledPayload = z.infer<typeof AgentTurnSettledPayloadSchema>;
+
+/**
+ * Whether a settle has the shape of one that ends a message which never became
+ * a turn: an error that names its message and tells of no work. It is one unless
+ * its turn has another event. `may_be_unsent` in `git/causal.rs` is its twin.
+ */
+export function mayBeUnsent(
+  settle: {
+    readonly [field in keyof AgentTurnSettledPayload]?: unknown;
+  },
+): boolean {
+  const { requestId, status, costUsd, numTurns, durationMs } = settle;
+  return (
+    requestId != null &&
+    status === "error" &&
+    costUsd == null &&
+    numTurns == null &&
+    (durationMs ?? 0) === 0
+  );
+}
 
 /** Mirrors Rust's `ModelChangeScope`. */
 export const ModelChangeScopeSchema = z.enum(["session", "turn"]);
@@ -274,7 +362,9 @@ export const OpenPermissionSchema = z.object({
 export type OpenPermission = z.infer<typeof OpenPermissionSchema>;
 
 /** Mirrors Rust's `AgentSessionSnapshot`: one live session, as the server holds it. */
-export const AgentSessionSnapshotSchema = AgentSessionStartedPayloadSchema.extend({
+export const AgentSessionSnapshotSchema = AgentSessionStartedPayloadSchema.omit({
+  resumed: true,
+}).extend({
   trustTier: TrustTierSchema,
   startedAtMs: z.int(),
   turn: OpenTurnSchema.nullish(),
@@ -293,3 +383,16 @@ export const AgentSessionListSchema = z.object({
   sessions: z.array(AgentSessionSnapshotSchema),
 });
 export type AgentSessionList = z.infer<typeof AgentSessionListSchema>;
+
+/** The command that a call, or the result of one, names. Only Codex's results name it. */
+function commandOf(value: unknown): unknown {
+  return typeof value === "object" && value !== null && "command" in value
+    ? value.command
+    : undefined;
+}
+
+/** Whether the result `content` can be that of a call with `input`: false when both name a command and not the same. */
+export function mayBeResultOf(input: unknown, content: unknown): boolean {
+  const [asked, ran] = [commandOf(input), commandOf(content)];
+  return asked === undefined || ran === undefined || asked === ran;
+}

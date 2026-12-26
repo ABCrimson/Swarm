@@ -65,6 +65,12 @@
  *   ON_STDIN_EOF <line>           keep running after stdin closes and write
  *                                 <line> then (repeatable: lines queue up)
  *   STDERR <text>                 write <text> and a newline to stderr
+ *   LEAVE_A_CLONE                 start a process that writes files under
+ *                                 `$CODEX_HOME/.tmp/clone` for a minute, holds
+ *                                 this server's stdout and outlives it, as the
+ *                                 `git clone` of Codex's plugin catalog does;
+ *                                 its pid is in `$CODEX_HOME/clone.pid`
+ *   STALL <ms>                    do nothing for <ms>, not even read stdin
  *   HANG                          never continue
  *   EXIT <code>                   exit now
  *
@@ -72,6 +78,7 @@
  * real server.
  */
 
+import { spawn } from "node:child_process";
 import { appendFileSync, readdirSync, readFileSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
@@ -80,6 +87,25 @@ const VERSION = "0.156.1";
 
 /** What `@LONG` stands for: 40,000 characters of three bytes each. */
 const LONG_TEXT = "語".repeat(40_000);
+
+/** The program `LEAVE_A_CLONE` runs. */
+const CLONE = `
+  const { mkdirSync, writeFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const home = process.env.CODEX_HOME;
+  const dir = join(home, ".tmp", "clone");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(home, "clone.pid"), String(process.pid));
+  const end = Date.now() + 60_000;
+  let n = 0;
+  const write = () => {
+    if (Date.now() > end) process.exit(0);
+    mkdirSync(join(dir, String(n % 50)), { recursive: true });
+    writeFileSync(join(dir, String(n % 50), "pack-" + n++), "x".repeat(1000));
+    setImmediate(write);
+  };
+  write();
+`;
 
 /** Sandbox policies as the server reports them, keyed by the mode sent. */
 const SANDBOX_POLICIES = {
@@ -358,6 +384,19 @@ const directives = {
   },
   STDERR(text) {
     writeSync(2, `${text}\n`);
+  },
+  LEAVE_A_CLONE() {
+    // On Windows only a detached child outlives node; elsewhere every child
+    // does, and a detached one would leave the server's process group, which
+    // git does not.
+    spawn(process.execPath, ["-e", CLONE], {
+      detached: process.platform === "win32",
+      stdio: ["ignore", "inherit", "ignore"],
+      windowsHide: true,
+    }).unref();
+  },
+  STALL(ms) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(ms));
   },
   async HANG() {
     await hang();

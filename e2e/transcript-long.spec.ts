@@ -154,10 +154,11 @@ test.describe("Long transcripts", () => {
     const { requestId } = request.payload;
     await emitEvents(page, [...worker, request]);
     const log = await openWorkerChat(app, AGENT_WORKER_NAME);
+    // Rows of the turn that asks: one of another turn would end it, and its question.
     await emitEvents(
       page,
       Array.from({ length: ROWS }, (_, i) =>
-        events.text(AGENT_WORKER, "turn-long", i, `Row ${i + 1} of ${ROWS}.`),
+        events.text(AGENT_WORKER, "turn-ask", i, `Row ${i + 1} of ${ROWS}.`),
       ),
     );
     await expectPinnedToEnd(log);

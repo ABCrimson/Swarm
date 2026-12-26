@@ -1,7 +1,10 @@
 //! What a provider session keeps so that it can say where it stands
 //! ([`super::adapter::AgentSession::snapshot`]): the facts it announced, and
-//! for each open question what a client that attached late may see of it. The
-//! types a client receives are in [`super::adapter`].
+//! each open question: what a client that attached late may see of it, the
+//! answer on its way to the provider, and how it ends. The types a client
+//! receives are in [`super::adapter`].
+
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -10,9 +13,13 @@ use tokio::sync::oneshot::error::TryRecvError;
 use uuid::Uuid;
 
 use super::adapter::{
-    AgentSessionSnapshot, Capabilities, OpenPermission, OpenTurn, ProviderId, SessionKey, TrustTier,
+    AgentSessionSnapshot, Capabilities, OpenPermission, OpenTurn, PermissionDecision, ProviderId,
+    SessionKey, TrustTier, TurnOrigin,
 };
-use crate::events::AgentSessionStartedPayload;
+use super::delivery::Delivery;
+use crate::events::{
+    AgentPermissionResolvedPayload, AgentSessionStartedPayload, Provenance, ResolvedBy, SwarmEvent,
+};
 
 /// The most a listed input may hold, in bytes of JSON. A `Write` can carry a
 /// whole file, and one list names every open question of every session.
@@ -33,6 +40,8 @@ pub(super) struct SessionFacts {
     pub(super) cwd: String,
     pub(super) capabilities: Capabilities,
     pub(super) started_at_ms: i64,
+    /// The session continues an earlier conversation.
+    pub(super) resumed: bool,
 }
 
 impl SessionFacts {
@@ -45,6 +54,8 @@ impl SessionFacts {
             model: self.model.clone(),
             cwd: self.cwd.clone(),
             capabilities: self.capabilities.clone(),
+            trust_tier: Some(self.trust_tier),
+            resumed: self.resumed.then_some(true),
         }
     }
 
@@ -74,20 +85,66 @@ impl SessionFacts {
     }
 }
 
-/// An open question as a list shows it, and the way its event's seq arrives.
+/// What ends a question other than an answer that was written.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum End {
+    /// Nobody answered in time: SWARM denies it now.
+    Timeout,
+    /// A person stops the turn.
+    Cancelled,
+    /// The provider took it back: no answer counts any more.
+    Withdrawn,
+    /// The provider closed it or its turn, perhaps because of the answer.
+    Settled(ResolvedBy),
+    /// The process is gone, or the app closes its log before that.
+    Closed,
+}
+
+/// An answer that was given and has not ended its question yet.
+#[derive(Debug)]
+struct Answer {
+    decision: PermissionDecision,
+    /// Redacted.
+    note: Option<String>,
+    delivery: Arc<Delivery>,
+}
+
+/// An open question: what a list shows of it, the way its event's seq
+/// arrives, and the answer on its way.
+///
+/// It lives in its adapter's map, behind the session's lock. Whoever takes it
+/// out emits the `agent_permission_resolved` that [`Self::answered`] or
+/// [`Self::end`] returns: in the same critical section, or, for a teardown
+/// that took the whole map, before the settle. An answer on its way leaves
+/// the question where it is, and its [`Delivery`] decides whether the answer
+/// or something else ended it.
 #[derive(Debug)]
 pub(super) struct OpenAsk {
+    id: Uuid,
+    worker_id: Uuid,
+    origin: TurnOrigin,
     listed: OpenPermission,
     /// The writer's acknowledgement of the event, until it came or cannot.
     written: Option<oneshot::Receiver<u64>>,
+    answer: Option<Answer>,
 }
 
 impl OpenAsk {
-    pub(super) fn new(listed: OpenPermission) -> Self {
+    /// A question of `worker_id`, asked in a turn that came from `origin`.
+    pub(super) fn new(worker_id: Uuid, origin: TurnOrigin, listed: OpenPermission) -> Self {
         Self {
+            id: Uuid::new_v4(),
+            worker_id,
+            origin,
             listed,
             written: None,
+            answer: None,
         }
+    }
+
+    /// Tells this question from a later one under the same request id.
+    pub(super) fn id(&self) -> Uuid {
+        self.id
     }
 
     /// Takes the receiver [`crate::events::EventSink::emit_awaiting_seq`]
@@ -101,10 +158,11 @@ impl OpenAsk {
         &self.listed.turn_id
     }
 
-    /// The question now. Never waits: a seq that has not come is `None`, and
+    /// The question now, or `None` while an answer is on its way: nobody can
+    /// answer it then. Never waits: a seq that has not come is `None`, and
     /// stays `None` when the writer could not persist the event and dropped
     /// its end.
-    pub(super) fn listed(&mut self) -> OpenPermission {
+    pub(super) fn listed(&mut self) -> Option<OpenPermission> {
         match self.written.as_mut().map(oneshot::Receiver::try_recv) {
             Some(Ok(seq)) => {
                 self.listed.seq = Some(seq);
@@ -113,7 +171,79 @@ impl OpenAsk {
             Some(Err(TryRecvError::Closed)) => self.written = None,
             Some(Err(TryRecvError::Empty)) | None => {}
         }
-        self.listed.clone()
+        self.answer.is_none().then(|| self.listed.clone())
+    }
+
+    /// Takes an answer, whose `note` is redacted already, and returns the
+    /// [`Delivery`] to write it under. `None`: an answer is on its way.
+    pub(super) fn answer(
+        &mut self,
+        decision: PermissionDecision,
+        note: Option<String>,
+    ) -> Option<Arc<Delivery>> {
+        if self.answer.is_some() {
+            return None;
+        }
+        let delivery = Arc::new(Delivery::default());
+        self.answer = Some(Answer {
+            decision,
+            note,
+            delivery: Arc::clone(&delivery),
+        });
+        Some(delivery)
+    }
+
+    /// The answer could not be written: the question is open again.
+    pub(super) fn reopen(&mut self) {
+        self.answer = None;
+    }
+
+    /// The answer was written: the event that says so.
+    pub(super) fn answered(self) -> (SwarmEvent, Provenance) {
+        self.resolved(ResolvedBy::User)
+    }
+
+    /// The event of a question that `end` ends, or `None` when the answer on
+    /// its way ends it instead. An answer still queued is never sent after
+    /// this, so what the event says stays true.
+    pub(super) fn end(&self, end: End) -> Option<(SwarmEvent, Provenance)> {
+        let delivery = self.answer.as_ref().map(|answer| &*answer.delivery);
+        let unsent = || delivery.is_none_or(Delivery::void_unsent);
+        let by = match end {
+            End::Timeout if unsent() => ResolvedBy::Timeout,
+            End::Cancelled if unsent() => ResolvedBy::TurnCancelled,
+            End::Timeout | End::Cancelled => return None,
+            End::Withdrawn => {
+                if let Some(delivery) = delivery {
+                    delivery.void();
+                }
+                ResolvedBy::Provider
+            }
+            // Voided first: an answer still queued must not go out after a
+            // row that does not name it. The provider can have acted on one
+            // that is being written, so that one counts.
+            End::Settled(by) if unsent() || !delivery.is_some_and(Delivery::credit) => by,
+            End::Settled(_) => ResolvedBy::User,
+            End::Closed if delivery.is_none_or(Delivery::void_unfinished) => {
+                ResolvedBy::SessionClosed
+            }
+            End::Closed => ResolvedBy::User,
+        };
+        Some(self.resolved(by))
+    }
+
+    /// The event that names `by`, with the answer when a person ended it.
+    fn resolved(&self, by: ResolvedBy) -> (SwarmEvent, Provenance) {
+        let answer = self.answer.as_ref().filter(|_| by == ResolvedBy::User);
+        let event = SwarmEvent::AgentPermissionResolved(AgentPermissionResolvedPayload {
+            worker_id: self.worker_id,
+            turn_id: self.listed.turn_id.clone(),
+            request_id: self.listed.request_id.clone(),
+            decision: answer.map(|answer| answer.decision),
+            by,
+            note: answer.and_then(|answer| answer.note.clone()),
+        });
+        (event, self.origin.provenance())
     }
 }
 
@@ -209,6 +339,7 @@ pub(crate) fn listed_session(worker_id: Uuid, started_at_ms: i64) -> AgentSessio
             interactive_permissions: true,
         },
         started_at_ms,
+        resumed: false,
     }
     .snapshot(None, None, Vec::new())
 }
@@ -233,26 +364,150 @@ mod tests {
         }
     }
 
+    fn open_ask() -> OpenAsk {
+        OpenAsk::new(Uuid::nil(), TurnOrigin::default(), question("r1", 1))
+    }
+
+    fn listed_seq(ask: &mut OpenAsk) -> Option<u64> {
+        ask.listed().expect("no answer is on its way").seq
+    }
+
     #[test]
     fn a_question_has_its_seq_from_the_moment_the_writer_acknowledged_it() {
-        let mut ask = OpenAsk::new(question("r1", 1));
-        assert_eq!(ask.listed().seq, None);
+        let mut ask = open_ask();
+        assert_eq!(listed_seq(&mut ask), None);
         let (ack, written) = oneshot::channel();
         ask.written_as(written);
-        assert_eq!(ask.listed().seq, None);
+        assert_eq!(listed_seq(&mut ask), None);
         ack.send(42).expect("the ask still listens");
-        assert_eq!(ask.listed().seq, Some(42));
-        assert_eq!(ask.listed().seq, Some(42), "the seq outlives its channel");
+        assert_eq!(listed_seq(&mut ask), Some(42));
+        assert_eq!(
+            listed_seq(&mut ask),
+            Some(42),
+            "the seq outlives its channel"
+        );
+    }
+
+    /// How far the answer to a question got.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Got {
+        None,
+        Queued,
+        Writing,
+        Written,
+        Failed,
+    }
+
+    /// `end` of an ask whose answer got as far as `got`: the row's `by`, and
+    /// the answer's delivery. A row names a decision and a note exactly when
+    /// it says `user`.
+    fn ended(end: End, got: Got) -> (Option<String>, Option<Arc<Delivery>>) {
+        let mut ask = open_ask();
+        let delivery = (got != Got::None).then(|| {
+            ask.answer(PermissionDecision::Deny, Some("why".to_owned()))
+                .expect("the first answer")
+        });
+        if let Some(delivery) = &delivery {
+            assert_eq!(ask.listed(), None, "an answer is on its way");
+            if got != Got::Queued {
+                assert!(delivery.begin());
+            }
+            match got {
+                Got::Written => delivery.finish(true),
+                Got::Failed => delivery.finish(false),
+                Got::None | Got::Queued | Got::Writing => {}
+            }
+        }
+        let by = ask.end(end).map(|(event, _)| {
+            let row = event.payload_json().expect("a row");
+            let row: Value = serde_json::from_str(&row).expect("JSON");
+            let by = row["by"].as_str().expect("what ended it").to_owned();
+            let said = (by == "user").then_some(("deny", "why"));
+            assert_eq!(row["decision"].as_str().zip(row["note"].as_str()), said);
+            by
+        });
+        (by, delivery)
+    }
+
+    #[test]
+    fn test_a_question_ends_as_the_table_says() {
+        use Got::{Failed, None as Unanswered, Queued, Writing, Written};
+        const STATES: [Got; 5] = [Unanswered, Queued, Writing, Written, Failed];
+        for (end, row) in [
+            (
+                End::Timeout,
+                ["timeout", "timeout", "", "", "timeout"].as_slice(),
+            ),
+            (
+                End::Cancelled,
+                &["turn_cancelled", "turn_cancelled", "", "", "turn_cancelled"],
+            ),
+            (End::Withdrawn, &["provider"; 5]),
+            (
+                End::Settled(ResolvedBy::TurnEnded),
+                &["turn_ended", "turn_ended", "user", "user", "turn_ended"],
+            ),
+            (
+                End::Closed,
+                &[
+                    "session_closed",
+                    "session_closed",
+                    "session_closed",
+                    "user",
+                    "session_closed",
+                ],
+            ),
+        ] {
+            assert_eq!(row.len(), STATES.len());
+            for (got, by) in STATES.into_iter().zip(row) {
+                let (named, delivery) = ended(end, got);
+                assert_eq!(named.as_deref().unwrap_or(""), *by, "{end:?}, {got:?}");
+                let Some(delivery) = delivery else { continue };
+                if got == Queued {
+                    assert!(!delivery.begin(), "{end:?}: the answer is never sent");
+                }
+                // The writer's word that comes after the row changes nothing.
+                if got == Writing && !by.is_empty() {
+                    delivery.finish(*by != "user");
+                }
+                if !by.is_empty() {
+                    assert_eq!(delivery.is_written(), *by == "user", "{end:?}, {got:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_question_takes_one_answer_at_a_time_and_its_row_names_the_cause() {
+        let origin = TurnOrigin {
+            request_id: None,
+            cause_seq: Some(41),
+        };
+        let mut ask = OpenAsk::new(Uuid::nil(), origin, question("r1", 1));
+        assert!(ask.answer(PermissionDecision::Allow, None).is_some());
+        assert!(ask.answer(PermissionDecision::Deny, None).is_none());
+        ask.reopen();
+        assert!(ask.listed().is_some(), "it can be answered again");
+        assert!(ask.answer(PermissionDecision::Deny, None).is_some());
+        let (event, from) = ask.answered();
+        let SwarmEvent::AgentPermissionResolved(row) = event else {
+            panic!("not a row: {event:?}");
+        };
+        assert_eq!(
+            (row.by, row.decision),
+            (ResolvedBy::User, Some(PermissionDecision::Deny))
+        );
+        assert_eq!(from.cause_seq, Some(41));
     }
 
     #[test]
     fn a_question_whose_event_was_never_written_keeps_no_seq() {
-        let mut ask = OpenAsk::new(question("r1", 1));
+        let mut ask = open_ask();
         let (ack, written) = oneshot::channel::<u64>();
         ask.written_as(written);
         drop(ack);
-        assert_eq!(ask.listed().seq, None);
-        assert_eq!(ask.listed().seq, None);
+        assert_eq!(listed_seq(&mut ask), None);
+        assert_eq!(listed_seq(&mut ask), None);
     }
 
     #[test]
@@ -317,6 +572,7 @@ mod tests {
             cwd: "/work".to_owned(),
             capabilities: listed_session(id, 5).capabilities,
             started_at_ms: 5,
+            resumed: false,
         };
         let listed = facts.snapshot(
             Some("model-b"),
@@ -332,6 +588,16 @@ mod tests {
             (ids, listed.model.as_str()),
             (vec!["c", "a", "b"], "model-b")
         );
-        assert_eq!(facts.started().model, "model-a");
+        let started = facts.started();
+        assert_eq!(started.model, "model-a");
+        assert_eq!(
+            (started.trust_tier, started.resumed),
+            (Some(TrustTier::Restricted), None)
+        );
+        let resumed = SessionFacts {
+            resumed: true,
+            ..facts
+        };
+        assert_eq!(resumed.started().resumed, Some(true));
     }
 }

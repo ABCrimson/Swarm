@@ -14,13 +14,25 @@ export interface PaintToken {
  * underline 3 px below, kept on one line. `font-mono` sets the family and the
  * mono feature settings on every surface, so in chat prose and thinking text
  * the spelling `\u202E` never reads as `\u2O2E` in DM Sans; where the text is
- * already mono it changes nothing. The size and line height are inherited, and
- * in Chromium and WebKit a prose or thinking line is as tall with a mark as
- * without one. It adds no padding, margin or border, so a run takes exactly
- * the cells of its spelling and the columns after it stay aligned.
+ * already mono it changes nothing. The size is inherited. It adds no padding,
+ * margin or border, so a run takes exactly the cells of its spelling and the
+ * columns after it stay aligned.
+ *
+ * `leading-0` keeps the mark from growing its line. JetBrains Mono's ascent
+ * and descent are 1.02 and 0.3 em, DM Sans's 0.992 and 0.31, so at an equal
+ * line height the run's inline box reaches 0.019 em above the prose's.
+ * Chromium 161 and Playwright's WebKit 2416 round each face's ascent and
+ * descent to whole pixels, which hides that at the chat's sizes; WebKit 2417
+ * keeps the fractions, and there an inherited line height makes a 12 px line
+ * at leading 1.5 measure 18.21875 px instead of 18. At zero the box has no
+ * height and lies inside the line's own strut, so the surrounding text alone
+ * sets the line's height and baseline in every engine, also when the run is
+ * alone on its line; the glyphs and the underline hang from that baseline as
+ * before. The strut is the parent's, so a run needs a block or inline parent:
+ * as a flex or grid item it would have no height.
  */
 const ESCAPE =
-  "whitespace-nowrap font-mono text-amber underline decoration-amber decoration-dotted decoration-1 underline-offset-3";
+  "whitespace-nowrap font-mono leading-0 text-amber underline decoration-amber decoration-dotted decoration-1 underline-offset-3";
 
 /**
  * The most runs one paint marks; a surface that paints one line in several

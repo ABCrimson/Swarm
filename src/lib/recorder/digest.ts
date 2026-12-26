@@ -14,6 +14,7 @@ import {
   subjectOf,
   tornAfter,
   tornIn,
+  wasStopped,
 } from "#lib/recorder/recording";
 
 /** The marks of an interval by what they say, each list in log order, so a count can be walked. */
@@ -21,8 +22,10 @@ export interface Digest {
   readonly from: number;
   readonly to: number;
   readonly finished: readonly Moment[];
-  /** Failed, interrupted, cut off, or silent mid-turn. */
+  /** Turns that failed, were stopped, interrupted or cut off, or fell silent. */
   readonly unfinished: readonly Moment[];
+  /** Messages that never reached a turn. */
+  readonly unsent: readonly Moment[];
   /** Requests that waited on a person, answered or not; a reported denial is none. */
   readonly asked: readonly Moment[];
   readonly commits: readonly Moment[];
@@ -59,6 +62,7 @@ export function digest(
         case "commit":
           return "commits";
         case "finished":
+        case "unsent":
         case "asked":
         case "shipped":
         case "shipFailed":
@@ -79,6 +83,7 @@ export function digest(
     to: Math.min(to, recording.now),
     finished: by.finished ?? [],
     unfinished: by.unfinished ?? [],
+    unsent: by.unsent ?? [],
     asked: by.asked ?? [],
     commits: by.commits ?? [],
     shipped: by.shipped ?? [],
@@ -148,12 +153,19 @@ function needOf(recording: Recording, moment: Moment, lane: Lane): NeedKind | nu
     case "silent":
       return "silent";
     case "exited":
-      return lane.ends.at(-1)?.seq === moment.seq ? "exited" : null;
+      // Whoever stopped its agent knows.
+      return lane.ends.at(-1)?.seq === moment.seq && !wasStopped(lane, moment.seq)
+        ? "exited"
+        : null;
     case "killed":
       return moment.kept ? "killedWithWork" : null;
     case "failed":
-    case "cut":
-      return lane.ends.length === 0 && lane.turns.at(-1)?.id === moment.turn ? "turnFailed" : null;
+    case "cut": {
+      const last = lane.turns.at(-1);
+      // Whoever stopped it knows, although its process had to be ended for that.
+      const open = last?.id === moment.turn && !last.cancelled && lane.ends.length === 0;
+      return open ? "turnFailed" : null;
+    }
     case "asked": {
       // The person's next prompt, a new turn, is the sign that they have been there.
       const request = recording.requests.get(moment.seq);
@@ -227,7 +239,9 @@ export function needs(
 /**
  * The recording with what the chats know of its requests: each one's seq, and
  * when it was answered, or null while it is open; the same object when that
- * changes nothing. The log holds no answer, only the result that can follow
+ * changes nothing. A request whose end the log records (`by`) is left as it is:
+ * no chat knows that better, and one that missed the row would hold it open.
+ * For any other the log holds no answer, only the result that can follow
  * long after it, or never does for a sub-agent's request, so the answer stays
  * the end of the wait once there is a result. The turn goes on from the
  * answer, so that is when it was last heard of. And by the clock an
@@ -248,7 +262,7 @@ export function answered(
   const freed = new Set<string>();
   for (const [seq, at] of chats.flatMap((asks) => [...asks])) {
     const request = requests.get(seq);
-    if (request === undefined) continue;
+    if (request === undefined || request.by !== null) continue;
     const open = request.outcome === "waiting" || request.outcome === "unanswered";
     if (at === null && (!open || request.expires === null || request.call === null)) continue;
     const until = at === null ? null : Math.max(request.at, at);

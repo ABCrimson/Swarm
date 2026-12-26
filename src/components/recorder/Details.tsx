@@ -25,6 +25,7 @@ import {
   answerWords,
   askLine,
   callLine,
+  cutWords,
   dollars,
   remedyWords,
   runsOn,
@@ -136,8 +137,11 @@ export function Details({
       <Chain deck={deck} source={source} />
       {said !== null && (
         <div className="rec-said">
-          <h3>Last Thing It Said{cutShort && " That Is Loaded"}</h3>
-          <blockquote title={said}>{said}</blockquote>
+          <h3>
+            Last Thing It Said{cutShort && " That Is Loaded"}
+            {said.partial && ", Cut Off"}
+          </h3>
+          <blockquote title={said.text}>{said.text}</blockquote>
         </div>
       )}
       {inside && turn !== null && turn.calls.length > 0 && <InsideTurn deck={deck} turn={turn} />}
@@ -157,10 +161,15 @@ function ranAt(recording: Recording, turn: Turn, at: number): boolean {
   );
 }
 
-function lastSaid(turn: Turn | null, by: number): string | null {
+function lastSaid(
+  turn: Turn | null,
+  by: number,
+): { readonly text: string; readonly partial: boolean } | null {
   if (turn === null) return null;
   const said = turn.end === null || by >= turn.end ? turn.said.at(-1) : undefined;
-  return said === undefined ? null : escapeForDisplay(said.text);
+  return said === undefined
+    ? null
+    : { text: escapeForDisplay(said.text), partial: said.partial === true };
 }
 
 type Field = readonly [string, React.ReactNode];
@@ -208,6 +217,14 @@ function fieldsOf(
     if (moment.reason !== null) fields.push(["Reason", escapeForDisplay(moment.reason)]);
   } else if (moment.kind === "message") {
     fields.push(["Message", messageWords(moment.body)]);
+  } else if (moment.kind === "sent") {
+    const prompt = recording.prompts.get(moment.seq);
+    const text = prompt?.text ?? null;
+    const cut = prompt === undefined ? null : cutWords(prompt);
+    fields.push(["Message", text === null ? "Not Recorded" : escapeForDisplay(text)]);
+    if (cut !== null) fields.push(["Recorded", cut]);
+  } else if (moment.kind === "unsent") {
+    if (line.quote !== null) fields.push(["Reason", line.quote]);
   } else if (moment.kind === "failed") {
     if (turn?.error != null) fields.push(["Error", escapeForDisplay(turn.error)]);
   } else if (line.quote !== null && line.code) {
@@ -398,7 +415,7 @@ export function InsideTurn({
           const { words, quote } = callLine(call.name, call.input, root);
           return (
             <li
-              key={call.id}
+              key={call.seq}
               data-failed={call.failed || undefined}
               title={spoken({ words, quote, code: true })}
             >

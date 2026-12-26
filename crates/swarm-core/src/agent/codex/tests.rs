@@ -8,6 +8,7 @@
 //! [`OrchestrationEngine`] and are captured in emission order.
 
 use std::assert_matches;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -15,20 +16,24 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::home::{CODEX_HOME_ENV, HOMES_DIR, PrivateHomes};
-use super::process::{find_program, first_line, resolve_program, resolve_with_pathext};
+use super::process::{WriteJob, find_program, first_line, resolve_program, resolve_with_pathext};
 use super::protocol::{
-    ApprovalsReviewer, AskForApproval, Incoming, METHOD_NOT_FOUND, OPTED_OUT_NOTIFICATIONS,
-    RequestId, SandboxMode, ThreadOpened, ThreadStartParams, VERIFIED_CODEX_VERSION,
+    ApprovalsReviewer, AskForApproval, INVALID_PARAMS, Incoming, METHOD_NOT_FOUND,
+    OPTED_OUT_NOTIFICATIONS, RequestId, SandboxMode, ThreadOpened, ThreadStartParams,
+    VERIFIED_CODEX_VERSION,
 };
-use super::reader::permission_id;
+use super::reader::{handle_line, permission_id};
 use super::state::ApprovalKind;
 use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
 use super::*;
+use crate::agent::AgentSessionRegistry;
 use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::{AgentTurnStatus, CancelGranularity, TrustTier};
+use crate::agent::honesty::{question_faults, turn_faults};
+use crate::agent::scheduler::{AgentTurnRequest, TurnPriority, execute_turn};
 use crate::events::{
     AgentBlockPayload, AgentPermissionRequestPayload, AgentSessionExitedPayload,
-    AgentTurnDeltaPayload, AgentTurnSettledPayload, Provenance,
+    AgentTurnDeltaPayload, AgentTurnSettledPayload, Provenance, WriterMsg,
 };
 use crate::orchestration::{EventLog, OrchestrationEngine};
 use crate::test_support::wait_for;
@@ -100,6 +105,9 @@ fn worker_of(event: &SwarmEvent) -> Option<Uuid> {
         SwarmEvent::AgentTurnSettled(p) => p.worker_id,
         SwarmEvent::AgentModelChanged(p) => p.worker_id,
         SwarmEvent::AgentSessionExited(p) => p.worker_id,
+        SwarmEvent::AgentTurnRequested(p) => p.worker_id,
+        SwarmEvent::AgentTurnDispatched(p) => p.worker_id,
+        SwarmEvent::AgentPermissionResolved(p) => p.worker_id,
         _ => return None,
     })
 }
@@ -108,6 +116,8 @@ struct Harness {
     engine: OrchestrationEngine,
     sink: EventSink,
     events: watch::Receiver<Vec<SwarmEvent>>,
+    /// The same events as they are on the wire.
+    log: Arc<parking_lot::Mutex<Vec<Value>>>,
     adapter: CodexAdapter,
     worker_id: Uuid,
     scratch: Scratch,
@@ -161,8 +171,12 @@ impl Harness {
 
     fn build(binary: &str, prefix_args: Vec<String>, timeouts: Timeouts, scratch: Scratch) -> Self {
         let (events_tx, events) = watch::channel(Vec::new());
-        let log = EventLog::open_in_memory().expect("open an in-memory event log");
-        let engine = OrchestrationEngine::start(log, None, move |envelope| {
+        let log = Arc::<parking_lot::Mutex<Vec<Value>>>::default();
+        let wire = Arc::clone(&log);
+        let store = EventLog::open_in_memory().expect("open an in-memory event log");
+        let engine = OrchestrationEngine::start(store, None, move |envelope| {
+            wire.lock()
+                .push(serde_json::to_value(envelope).expect("an envelope is JSON"));
             events_tx.send_modify(|events| events.push(envelope.event.clone()));
         });
         let sink = engine.sink();
@@ -173,6 +187,7 @@ impl Harness {
             engine,
             sink,
             events,
+            log,
             adapter,
             worker_id: Uuid::new_v4(),
             scratch,
@@ -252,6 +267,20 @@ impl Harness {
             .collect()
     }
 
+    /// Everything captured so far, as it is on the wire.
+    fn envelopes(&self) -> Vec<Value> {
+        self.log.lock().clone()
+    }
+
+    /// The payload of each `agent_permission_resolved` so far.
+    fn resolved(&self) -> Vec<Value> {
+        self.envelopes()
+            .into_iter()
+            .filter(|event| event["type"] == "agent_permission_resolved")
+            .map(|mut event| event["payload"].take())
+            .collect()
+    }
+
     /// Waits until this worker's events satisfy `done`, then returns them.
     async fn wait_until(
         &self,
@@ -281,6 +310,17 @@ impl Harness {
     }
 }
 
+impl Drop for Harness {
+    /// Whatever the test was about, its log must be honest.
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let events = self.envelopes();
+            assert_eq!(question_faults(&events), Vec::<String>::new());
+            assert_eq!(turn_faults(&events), Vec::<String>::new());
+        }
+    }
+}
+
 fn settlements(events: &[SwarmEvent]) -> Vec<&AgentTurnSettledPayload> {
     events
         .iter()
@@ -297,6 +337,19 @@ fn permission_requests(events: &[SwarmEvent]) -> Vec<&AgentPermissionRequestPayl
         .filter_map(|event| match event {
             SwarmEvent::AgentPermissionRequest(p) => Some(p),
             _ => None,
+        })
+        .collect()
+}
+
+/// (question, what ended it, the decision) of each payload in `rows`.
+fn endings(rows: &[Value]) -> Vec<(&str, &str, Option<&str>)> {
+    rows.iter()
+        .map(|row| {
+            (
+                row["requestId"].as_str().expect("an id"),
+                row["by"].as_str().expect("what ended it"),
+                row["decision"].as_str(),
+            )
         })
         .collect()
 }
@@ -406,6 +459,7 @@ fn turn_start_input_is_one_text_item_with_empty_text_elements() {
             text: "hi",
             text_elements: [],
         }],
+        client_user_message_id: Some(Uuid::nil()),
     })
     .expect("serialize");
     assert_eq!(
@@ -413,6 +467,7 @@ fn turn_start_input_is_one_text_item_with_empty_text_elements() {
         json!({
             "threadId": THREAD,
             "input": [{ "type": "text", "text": "hi", "text_elements": [] }],
+            "clientUserMessageId": Uuid::nil(),
         })
     );
 }
@@ -623,7 +678,7 @@ fn incoming_params_are_the_lines_own_bytes_and_null_when_absent() {
 #[test]
 fn approval_answers_follow_the_decision_and_request_kind() {
     let answer = |kind, decision| {
-        let line = approval_answer(RequestId::Integer(1), kind, decision).expect("encode");
+        let line = approval_answer(RequestId::Integer(1), &kind, decision).expect("encode");
         serde_json::from_str::<Value>(&line).expect("one JSON line")["result"].clone()
     };
     assert_eq!(
@@ -809,6 +864,8 @@ async fn handshake_is_initialize_then_initialized_then_thread_start_with_the_tie
         assert_eq!(started.provider, ProviderId::Codex);
         assert_eq!(started.model, "gpt-6-astra", "the model the server reports");
         assert_eq!(started.capabilities, codex_capabilities());
+        assert_eq!(json!(started.trust_tier), tier.unwrap_or("standard"));
+        assert_eq!(started.resumed, None, "a new conversation");
         assert!(is_exit(&events[1]));
     }
 }
@@ -851,6 +908,11 @@ async fn resume_opens_the_thread_with_thread_resume() {
     assert_eq!(params["approvalPolicy"], "untrusted");
     assert_eq!(params["approvalsReviewer"], "user");
     assert_eq!(params["excludeTurns"], true);
+    h.flush().await;
+    assert_matches!(
+        &h.events()[0],
+        SwarmEvent::AgentSessionStarted(started) if started.resumed == Some(true)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1620,6 +1682,33 @@ fn removing_a_private_home_deletes_its_auth_copy_and_a_missing_home_is_ok() {
     );
 }
 
+/// Something can still hold a file in the home when its worker is gone. A file
+/// where the home should be stands for it: no directory can be deleted there.
+#[test]
+fn a_home_that_is_held_is_removed_once_it_is_free() {
+    let scratch = Scratch::new();
+    let homes = PrivateHomes::new(&scratch.data_dir(), None);
+    let worker = Uuid::new_v4();
+    let held = scratch.data_dir().join(HOMES_DIR).join(worker.to_string());
+    std::fs::create_dir_all(scratch.data_dir().join(HOMES_DIR)).expect("create the homes");
+    std::fs::write(&held, "held").expect("hold the home");
+
+    let limit = Duration::from_millis(300);
+    let started = Instant::now();
+    homes
+        .remove_within(worker, limit)
+        .expect_err("it is held to the end");
+    assert!(started.elapsed() >= limit, "it gave up early");
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(limit);
+            std::fs::remove_file(&held).expect("free the home");
+        });
+        homes.remove_within(worker, WAIT).expect("it is free");
+    });
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_adapter_removes_an_ended_workers_home() {
     let h = Harness::new("handshake.script");
@@ -1642,6 +1731,35 @@ async fn the_adapter_removes_an_ended_workers_home() {
         .remove_worker_home(h.worker_id)
         .await
         .expect("an adapter without a data directory has no home to remove");
+}
+
+/// Codex leaves the clone of its plugin catalog running when it exits. The
+/// stop ends that too, so the home, and every message in it, is deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_codex_leaves_running_ends_with_it_and_frees_the_home() {
+    for h in [
+        Harness::new("leaves_a_clone.script"),
+        Harness::through_npm_shim("../codex/leaves_a_clone.script", test_timeouts()),
+    ] {
+        let session = h.spawn().await;
+        let home = h
+            .scratch
+            .data_dir()
+            .join(HOMES_DIR)
+            .join(h.worker_id.to_string());
+        let clone: u32 = wait_for("the clone", || {
+            let pid = std::fs::read_to_string(home.join("clone.pid")).ok()?;
+            pid.parse().ok()
+        })
+        .await;
+        let exit = session.shutdown().await.expect("shutdown");
+        assert_eq!(exit.exit_code, Some(0), "Codex exits by itself");
+
+        let removed = h.adapter.remove_worker_home(h.worker_id).await;
+        assert!(removed.is_ok(), "{removed:?}");
+        assert!(!home.exists());
+        crate::test_support::assert_gone(clone, "the clone").await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1700,9 +1818,7 @@ async fn a_reroute_on_the_own_thread_reports_the_turns_model() {
     let h = Harness::new("model_rerouted.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "hello".to_string(),
-        })
+        .send_turn(TurnInput::from("hello"))
         .await
         .expect("turn/start acknowledged");
     let events = h
@@ -1738,9 +1854,7 @@ async fn a_turn_streams_deltas_emits_blocks_and_settles_ok_with_usage() {
     let h = Harness::new("happy_turn.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "hello".to_string(),
-        })
+        .send_turn(TurnInput::from("hello"))
         .await
         .expect("turn/start acknowledged");
     assert_eq!(turn, "019a7c00-0000-7000-8000-0000000000a1");
@@ -1825,9 +1939,7 @@ async fn tool_items_become_tool_calls_and_results_with_honest_error_flags() {
     let h = Harness::new("tool_turn.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "work".to_string(),
-        })
+        .send_turn(TurnInput::from("work"))
         .await
         .expect("turn");
     session.await_turn_completion(turn).await.expect("await");
@@ -1923,9 +2035,7 @@ async fn failed_turns_settle_error_with_the_server_message() {
     let session = h.spawn().await;
     for prompt in ["one", "two", "three"] {
         let turn = session
-            .send_turn(TurnInput {
-                prompt: prompt.to_string(),
-            })
+            .send_turn(TurnInput::from(prompt))
             .await
             .expect("turn");
         session.await_turn_completion(turn).await.expect("await");
@@ -1959,9 +2069,7 @@ async fn an_unreadable_turn_completion_settles_the_turn_as_an_error() {
     let h = Harness::new("unreadable_completion.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     tokio::time::timeout(Duration::from_secs(5), session.await_turn_completion(turn))
@@ -1988,9 +2096,7 @@ async fn raw_reasoning_and_unmapped_items_become_blocks() {
     let h = Harness::new("reasoning_raw.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "think".to_string(),
-        })
+        .send_turn(TurnInput::from("think"))
         .await
         .expect("turn");
     session.await_turn_completion(turn).await.expect("await");
@@ -2060,18 +2166,14 @@ async fn cancel_interrupts_the_turn_and_keeps_the_thread() {
     let h = Harness::new("interrupt.script");
     let session = h.spawn().await;
     let first = session
-        .send_turn(TurnInput {
-            prompt: "long".to_string(),
-        })
+        .send_turn(TurnInput::from("long"))
         .await
         .expect("turn");
     session.cancel(first.clone()).await.expect("cancel");
     // Settled already: a second cancel is a no-op, not a second interrupt.
     session.cancel(first.clone()).await.expect("repeat cancel");
     let second = session
-        .send_turn(TurnInput {
-            prompt: "next".to_string(),
-        })
+        .send_turn(TurnInput::from("next"))
         .await
         .expect("the thread lives on");
     session
@@ -2115,9 +2217,7 @@ async fn a_refused_interrupt_racing_a_finishing_turn_keeps_the_session() {
     let h = Harness::new("interrupt_refused.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "short".to_string(),
-        })
+        .send_turn(TurnInput::from("short"))
         .await
         .expect("turn");
     session.cancel(turn.clone()).await.expect("cancel");
@@ -2141,21 +2241,14 @@ async fn a_refused_interrupt_racing_a_finishing_turn_keeps_the_session() {
 async fn a_completion_that_overtakes_its_ack_settles_exactly_once() {
     let h = Harness::new("completion_before_ack.script");
     let session = h.spawn().await;
-    let first = session
-        .send_turn(TurnInput {
-            prompt: "a".to_string(),
-        })
-        .await
-        .expect("turn");
+    let first = session.send_turn(TurnInput::from("a")).await.expect("turn");
     assert_eq!(first, "019a7c00-0000-7000-8000-0000000000a9");
     tokio::time::timeout(WAIT, session.await_turn_completion(first.clone()))
         .await
         .expect("already settled")
         .expect("await");
     let second = session
-        .send_turn(TurnInput {
-            prompt: "b".to_string(),
-        })
+        .send_turn(TurnInput::from("b"))
         .await
         .expect("the slot is free");
     session
@@ -2176,21 +2269,14 @@ async fn a_completion_that_overtakes_its_ack_settles_exactly_once() {
 async fn a_completion_before_turn_started_and_the_ack_settles_from_starting() {
     let h = Harness::new("completion_before_started.script");
     let session = h.spawn().await;
-    let first = session
-        .send_turn(TurnInput {
-            prompt: "a".to_string(),
-        })
-        .await
-        .expect("turn");
+    let first = session.send_turn(TurnInput::from("a")).await.expect("turn");
     assert_eq!(first, "019a7c00-0000-7000-8000-0000000000d1");
     tokio::time::timeout(WAIT, session.await_turn_completion(first.clone()))
         .await
         .expect("already settled")
         .expect("await");
     let second = session
-        .send_turn(TurnInput {
-            prompt: "b".to_string(),
-        })
+        .send_turn(TurnInput::from("b"))
         .await
         .expect("the acknowledgement freed the slot");
     session
@@ -2218,6 +2304,777 @@ async fn a_completion_before_turn_started_and_the_ack_settles_from_starting() {
     session.shutdown().await.expect("shutdown");
 }
 
+/// `prompt` as the answer to a request the log holds as row `seq`.
+fn asked(prompt: &str, seq: u64) -> TurnInput {
+    TurnInput {
+        prompt: prompt.to_owned(),
+        request_id: Some(Uuid::new_v4()),
+        cause_seq: Some(seq),
+    }
+}
+
+/// (starts, settles) that name each request.
+fn told(events: &[SwarmEvent], inputs: &[&TurnInput]) -> Vec<(usize, usize)> {
+    let count = |id, settles: bool| {
+        events
+            .iter()
+            .filter(|event| match event {
+                SwarmEvent::AgentTurnDispatched(p) => !settles && p.request_id == id,
+                SwarmEvent::AgentTurnSettled(p) => settles && p.request_id == id,
+                _ => false,
+            })
+            .count()
+    };
+    inputs
+        .iter()
+        .map(|input| {
+            (
+                count(input.request_id, false),
+                count(input.request_id, true),
+            )
+        })
+        .collect()
+}
+
+/// The turn of each start, in order.
+fn started(events: &[SwarmEvent]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            SwarmEvent::AgentTurnDispatched(p) => Some(p.turn_id.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Sends `turn` the way the scheduler does, which ends what the session
+/// refuses.
+async fn run_through_executor(h: &Harness, turn: TurnInput) {
+    let sessions = AgentSessionRegistry::default();
+    let session: Arc<dyn AgentSession> = Arc::from(h.spawn().await);
+    sessions
+        .begin_attach(h.worker_id)
+        .expect("attachable")
+        .insert(session)
+        .expect("registered");
+    let request = AgentTurnRequest {
+        worker_id: h.worker_id,
+        turn,
+        priority: TurnPriority::Normal,
+    };
+    execute_turn(sessions, h.sink.clone(), request).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_completion_that_overtakes_everything_still_has_a_start_before_it() {
+    for script in [
+        "completion_before_ack.script",
+        "completion_before_started.script",
+        "late_start_of_settled_turn.script",
+        "rejected_after_start.script",
+    ] {
+        let h = Harness::new(script);
+        let session = h.spawn().await;
+        let (a, b) = (asked("a", 5), asked("b", 9));
+        for input in [&a, &b] {
+            let turn = session.send_turn(input.clone()).await.expect("turn");
+            session.await_turn_completion(turn).await.expect("await");
+        }
+        session.shutdown().await.expect("shutdown");
+        h.flush().await;
+        assert_eq!(told(&h.events(), &[&a, &b]), [(1, 1), (1, 1)], "{script}");
+    }
+}
+
+/// A sub-agent of the turn before may ask while the message waits: that is
+/// not the message's start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sub_agents_question_does_not_start_the_message() {
+    let h = Harness::new("sub_agent_asks_before_ack.script");
+    let session = h.spawn().await;
+    let input = asked("a", 5);
+    let turn = session.send_turn(input.clone()).await.expect("turn");
+    assert_eq!(turn, "019a7c00-0000-7000-8000-0000000000e3");
+    session
+        .await_turn_completion(turn.clone())
+        .await
+        .expect("await");
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+    let events = h.events();
+    assert_eq!(told(&events, &[&input]), [(1, 1)]);
+    assert_eq!(started(&events), [turn]);
+}
+
+/// Codex runs turns of its own on the thread. Nothing of one starts or ends
+/// the message that waits meanwhile, unless the acknowledgement says that the
+/// message went into it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_codex_started_itself_is_not_the_messages_unless_the_ack_says_so() {
+    let h = Harness::new("own_turns_of_codex.script");
+    let session = h.spawn().await;
+    let inputs = [asked("a", 5), asked("b", 9), asked("c", 13)];
+    let mut turns = Vec::new();
+    for input in &inputs {
+        let turn = session.send_turn(input.clone()).await.expect("turn");
+        tokio::time::timeout(WAIT, session.await_turn_completion(turn.clone()))
+            .await
+            .unwrap_or_else(|_| panic!("{turn} never settled"))
+            .expect("await");
+        turns.push(turn);
+    }
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+
+    let events = h.events();
+    assert_eq!(
+        turns,
+        ["11", "13", "14"].map(|end| format!("019a7c00-0000-7000-8000-0000000000{end}"))
+    );
+    // Codex's own two have a start too, and the message that joined the second
+    // one has its own there.
+    let at = |end| format!("019a7c00-0000-7000-8000-0000000000{end}");
+    assert_eq!(started(&events), ["11", "12", "13", "14", "14"].map(at));
+    assert_eq!(told(&events, &inputs.each_ref()), [(1, 1); 3]);
+    let ends: Vec<_> = settlements(&events)
+        .iter()
+        .map(|s| (s.turn_id.clone(), s.status, s.request_id))
+        .collect();
+    let of = |end, input: Option<&TurnInput>| {
+        let request = input.and_then(|input| input.request_id);
+        (at(end), AgentTurnStatus::Ok, request)
+    };
+    let [a, b, c] = inputs.each_ref().map(Some);
+    assert_eq!(
+        ends,
+        [of("11", a), of("12", None), of("13", b), of("14", c)]
+    );
+    let question = h
+        .envelopes()
+        .into_iter()
+        .find(|event| event["type"] == "agent_permission_request")
+        .expect("Codex's own turn asked");
+    assert!(question.get("causeSeq").is_none(), "{question}");
+}
+
+/// Through the scheduler's executor, which ends what the session refuses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_started_and_was_never_acknowledged_is_ended_once() {
+    let h = Harness::with_timeouts(
+        "turn_started_never_acknowledged.script",
+        Timeouts {
+            turn_ack: Duration::from_millis(1500),
+            graceful_exit: Duration::from_millis(200),
+            ..test_timeouts()
+        },
+    );
+    let input = asked("a", 5);
+    run_through_executor(&h, input.clone()).await;
+    h.flush().await;
+    let events = h.events();
+    assert_eq!(told(&events, &[&input]), [(1, 1)]);
+    let settled = settlements(&events);
+    assert_eq!(
+        (settled.len(), settled[0].worker_id, settled[0].cancelled),
+        (1, h.worker_id, None),
+        "nobody stopped it"
+    );
+}
+
+/// A message is not told to be the turn of another one, which nothing would
+/// end a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_acknowledged_with_an_ended_turn_is_refused() {
+    let h = Harness::new("ack_of_ended_turn.script");
+    let session = h.spawn().await;
+    let (a, b) = (asked("a", 5), asked("b", 9));
+    let turn = session.send_turn(a.clone()).await.expect("turn");
+    session.await_turn_completion(turn).await.expect("await");
+    let error = session.send_turn(b.clone()).await.expect_err("no turn");
+    assert_matches!(&error, AppError::Ai(m) if m.contains("a turn that had ended"));
+    h.flush().await;
+    assert_eq!(told(&h.events(), &[&a, &b]), [(1, 1), (0, 0)]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_codex_never_acknowledged_or_started_is_ended_once_without_a_start() {
+    let h = Harness::with_timeouts(
+        "turn_ack_hang.script",
+        Timeouts {
+            turn_ack: Duration::from_millis(1500),
+            graceful_exit: Duration::from_millis(200),
+            ..test_timeouts()
+        },
+    );
+    let input = asked("a", 5);
+    run_through_executor(&h, input.clone()).await;
+    h.flush().await;
+    assert_eq!(told(&h.events(), &[&input]), [(0, 1)]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_codex_turn_is_cancelled_and_a_dead_one_is_not() {
+    enum Act {
+        Cancel,
+        Shutdown,
+        Wait,
+    }
+    for (script, act, cancelled) in [
+        ("interrupt.script", Act::Cancel, Some(true)),
+        ("turn_silent_after_ack.script", Act::Shutdown, Some(true)),
+        ("death_mid_turn.script", Act::Wait, None),
+        ("failed_turns.script", Act::Wait, None),
+    ] {
+        let h = Harness::with_timeouts(
+            script,
+            Timeouts {
+                graceful_exit: Duration::from_millis(200),
+                ..test_timeouts()
+            },
+        );
+        let session = h.spawn().await;
+        let turn = session.send_turn(asked("go", 5)).await.expect("turn");
+        match act {
+            Act::Cancel => session.cancel(turn).await.expect("cancel"),
+            Act::Shutdown => {
+                session.shutdown().await.expect("shutdown");
+            }
+            Act::Wait => session.await_turn_completion(turn).await.expect("await"),
+        }
+        let events = h
+            .wait_until("the settle", |events| !settlements(events).is_empty())
+            .await;
+        assert_eq!(settlements(&events)[0].cancelled, cancelled, "{script}");
+        session.shutdown().await.expect("shutdown");
+    }
+}
+
+/// A session that waits for the acknowledgement of a message, and the rows it
+/// writes.
+fn waiting_session() -> (Arc<Shared>, std::sync::mpsc::Receiver<WriterMsg>) {
+    let (tx, rows) = std::sync::mpsc::channel();
+    let shared = shared_for_test(EventSink::new(tx));
+    let mut inner = shared.state.lock();
+    inner.turn = TurnSlot::Starting;
+    inner.origin = asked("a", 5).origin();
+    drop(inner);
+    (shared, rows)
+}
+
+/// Has the reader handle the notification `method` about `turn` of the
+/// session's own thread.
+fn tell(shared: &Shared, method: &str, turn: &str) {
+    let params = json!({ "threadId": THREAD, "turn": { "id": turn, "status": "completed" } });
+    let line = json!({ "method": method, "params": params });
+    handle_line(shared, &line.to_string());
+}
+
+/// Every event of the message's own turn names the row the message is in, and
+/// each kind of line Codex can send first starts it.
+#[test]
+fn whatever_line_of_the_turn_comes_first_starts_it() {
+    let first_lines = [
+        (
+            "item/started",
+            json!({ "item": { "type": "userMessage", "id": "u" } }),
+        ),
+        (
+            "item/completed",
+            json!({ "item": { "type": "agentMessage", "id": "m", "text": "x" } }),
+        ),
+        (
+            "item/agentMessage/delta",
+            json!({ "itemId": "m", "delta": "x" }),
+        ),
+        (
+            "model/rerouted",
+            json!({ "fromModel": "a", "toModel": "b", "reason": "r" }),
+        ),
+        (
+            "item/commandExecution/requestApproval",
+            json!({ "command": "ls" }),
+        ),
+    ];
+    for (method, params) in first_lines {
+        let (shared, rows) = waiting_session();
+        let mut line = json!({ "method": method, "params": params });
+        line["params"]["threadId"] = json!(THREAD);
+        line["params"]["turnId"] = json!("t");
+        if method.ends_with("requestApproval") {
+            line["id"] = json!(3);
+        }
+        handle_line(&shared, &line.to_string());
+
+        let origin = shared.state.lock().origin;
+        let rows: Vec<_> = rows.try_iter().collect();
+        let SwarmEvent::AgentTurnDispatched(start) = &rows[0].event else {
+            panic!("{method}: no start first");
+        };
+        assert_eq!(
+            (start.turn_id.as_str(), start.request_id),
+            ("t", origin.request_id)
+        );
+        for row in &rows {
+            assert_eq!(row.provenance, origin.provenance(), "{method}");
+        }
+    }
+}
+
+/// Nothing ends a message twice, and no turn that is over starts one.
+#[test]
+fn a_waiting_message_has_one_turn_and_never_one_that_is_over() {
+    let (shared, rows) = waiting_session();
+    tell(&shared, "turn/completed", "t");
+    tell(&shared, "turn/completed", "another");
+    let rows: Vec<_> = rows.try_iter().map(|row| row.event).collect();
+    assert_eq!(started(&rows), ["t"]);
+    let ends: Vec<_> = settlements(&rows).iter().map(|s| &s.turn_id).collect();
+    assert_eq!(ends, ["t"]);
+
+    // A turn of which only its completion was heard starts no later message.
+    let (shared, rows) = waiting_session();
+    shared.state.lock().turn = TurnSlot::Idle;
+    tell(&shared, "turn/completed", "unknown");
+    shared.state.lock().turn = TurnSlot::Starting;
+    stream(&shared, ANSWER, "unknown", "m", "Late");
+    assert_eq!(shared.state.lock().turn, TurnSlot::Starting);
+    assert_eq!(rows.try_iter().count(), 0);
+
+    let (shared, rows) = waiting_session();
+    shared.state.lock().turn = TurnSlot::Idle;
+    // Two turns of Codex's own, the first of which is over.
+    tell(&shared, "turn/started", "own-1");
+    tell(&shared, "turn/completed", "own-1");
+    tell(&shared, "turn/started", "own-2");
+    shared.state.lock().turn = TurnSlot::Starting;
+    tell(&shared, "turn/started", "own-1");
+    tell(&shared, "turn/completed", "own-2");
+    assert_eq!(shared.state.lock().turn, TurnSlot::Starting);
+    let rows: Vec<_> = rows.try_iter().map(|row| row.event).collect();
+    assert_eq!(started(&rows), ["own-1", "own-2"]);
+    let named = |row: &SwarmEvent| match row {
+        SwarmEvent::AgentTurnDispatched(start) => start.request_id,
+        SwarmEvent::AgentTurnSettled(end) => end.request_id,
+        row => panic!("{row:?}"),
+    };
+    assert_eq!((rows.len(), rows.iter().find_map(named)), (4, None));
+}
+
+/// A turn of Codex's own that a message joins is the message's from then on: it
+/// ends once, and a stop pressed before still counts.
+#[test]
+fn a_message_takes_over_the_turn_it_joins() {
+    let (shared, rows) = waiting_session();
+    shared.state.lock().turn = TurnSlot::Idle;
+    tell(&shared, "turn/started", "g");
+    let message = {
+        let mut inner = shared.state.lock();
+        inner.unasked.as_mut().expect("runs").cancelling = true;
+        inner.turn = TurnSlot::Starting;
+        inner.origin.request_id
+    };
+    let item = json!({ "type": "userMessage", "id": "u", "clientId": message });
+    let params = json!({ "threadId": THREAD, "turnId": "g", "item": item });
+    line(
+        &shared,
+        json!({ "method": "item/started", "params": params }),
+    );
+    {
+        let inner = shared.state.lock();
+        assert_eq!(inner.turn, TurnSlot::Running("g".to_owned()));
+        assert!(inner.cancelling && inner.unasked.is_none());
+    }
+    let failed = json!({ "id": "g", "status": "failed" });
+    line(&shared, turn_line("turn/completed", failed));
+    let rows: Vec<_> = rows.try_iter().map(|row| row.event).collect();
+    assert_eq!(started(&rows), ["g", "g"]);
+    let settles = settlements(&rows);
+    let [settle] = settles.as_slice() else {
+        panic!("{settles:?}");
+    };
+    assert_eq!((settle.request_id, settle.cancelled), (message, Some(true)));
+}
+
+/// The blocks of one turn are counted through, also across the message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_joins_a_turn_leaves_its_blocks_counted() {
+    let h = Harness::new("message_joins_own_turn.script");
+    let session = h.spawn().await;
+    let turn = session.send_turn(asked("a", 5)).await.expect("turn");
+    session.await_turn_completion(turn).await.expect("await");
+    wait_for("the first block", || {
+        h.events()
+            .iter()
+            .any(|event| matches!(event, SwarmEvent::AgentBlock(_)))
+            .then_some(())
+    })
+    .await;
+    let turn = session.send_turn(asked("b", 5)).await.expect("turn");
+    session.await_turn_completion(turn).await.expect("await");
+    h.flush().await;
+    let blocks: Vec<_> = h
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            SwarmEvent::AgentBlock(block) => Some(block.block_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(blocks, [0, 1]);
+    session.shutdown().await.expect("shutdown");
+}
+
+/// Each of these would give the waiting message a turn that is not its own, or
+/// its place to a message that is not there.
+#[test]
+fn a_waiting_message_keeps_its_place() {
+    let (shared, rows) = waiting_session();
+    // A turn of Codex's own, whose completion cannot be read but for its ids.
+    let turn =
+        json!({ "id": "own", "rootTurnId": "earlier", "status": "completed", "durationMs": "?" });
+    line(&shared, turn_line("turn/completed", turn));
+    // The start of an earlier message failed only now.
+    assert_eq!(shared.release_start(&Arc::default()), None);
+    assert_eq!(shared.state.lock().turn, TurnSlot::Starting);
+    // Its session is over: `send_turn` refuses it, so no start may be written.
+    shared.state.lock().over = true;
+    tell(&shared, "turn/started", "t");
+    assert_eq!(
+        started(&rows.try_iter().map(|row| row.event).collect::<Vec<_>>()),
+        [""; 0]
+    );
+}
+
+/// Has the reader handle `line`.
+fn line(shared: &Shared, line: Value) {
+    handle_line(shared, &line.to_string());
+}
+
+/// `turn/started` or `turn/completed` of a turn on the session's own thread.
+fn turn_line(method: &str, turn: Value) -> Value {
+    json!({ "method": method, "params": { "threadId": THREAD, "turn": turn } })
+}
+
+/// Codex asks about a command in `turn`.
+fn ask_line(id: i64, turn: &str) -> Value {
+    json!({
+        "id": id, "method": "item/commandExecution/requestApproval",
+        "params": { "threadId": THREAD, "turnId": turn, "command": "ls" },
+    })
+}
+
+/// How the rows say that questions and turns ended.
+fn ends(rows: &std::sync::mpsc::Receiver<WriterMsg>) -> Vec<Value> {
+    rows.try_iter()
+        .filter_map(|row| match row.event {
+            SwarmEvent::AgentPermissionResolved(p) => Some(json!(p.by)),
+            SwarmEvent::AgentTurnSettled(p) => Some(json!([p.turn_id, p.status, p.cancelled])),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A turn that Codex runs by itself works like any other, so the log says that
+/// it began and how it ended, and names no message.
+#[test]
+fn a_turn_codex_runs_by_itself_begins_and_ends_in_the_log() {
+    let (shared, rows) = waiting_session();
+    tell(&shared, "turn/started", "a");
+    tell(&shared, "turn/completed", "a");
+    let own = |status: &str| {
+        json!({
+            "id": "g", "rootTurnId": "a", "status": status,
+            "error": { "message": "You've hit your usage limit" },
+        })
+    };
+    line(&shared, turn_line("turn/started", own("inProgress")));
+    line(
+        &shared,
+        json!({
+            "method": "item/started",
+            "params": { "threadId": THREAD, "turnId": "g", "item": {
+                "type": "commandExecution", "id": "c", "command": "make", "cwd": "/w",
+                "status": "inProgress",
+            } },
+        }),
+    );
+    line(&shared, ask_line(3, "g"));
+    line(&shared, turn_line("turn/completed", own("failed")));
+
+    let rows: Vec<_> = rows.try_iter().collect();
+    assert_eq!(rows[2..].len(), 5, "start, call, question, its end, settle");
+    assert!(
+        rows[2..]
+            .iter()
+            .all(|row| row.provenance == Provenance::default())
+    );
+    let rows: Vec<_> = rows.into_iter().map(|row| row.event).collect();
+    assert_eq!(started(&rows), ["a", "g"]);
+    let settle = settlements(&rows)[1];
+    assert_eq!(
+        (settle.turn_id.as_str(), settle.status, settle.request_id),
+        ("g", AgentTurnStatus::Error, None)
+    );
+    assert_eq!(settle.error.as_deref(), Some("You've hit your usage limit"));
+    assert_eq!(settle.cancelled, None);
+}
+
+/// A person sees such a turn run, can stop it, and a session that ends takes
+/// it along.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_codex_runs_by_itself_can_be_stopped() {
+    for cancel in [true, false] {
+        let h = Harness::new("own_turn_runs_on.script");
+        let session = h.spawn().await;
+        let turn = session.send_turn(asked("go", 5)).await.expect("turn");
+        session.await_turn_completion(turn).await.expect("await");
+        let own = wait_for("Codex's own turn", || session.snapshot()?.turn).await;
+        assert!(!own.cancelling && own.started_at_ms > 0);
+        if cancel {
+            session.cancel(own.turn_id.clone()).await.expect("cancel");
+            assert_eq!(session.snapshot().expect("alive").turn, None);
+        }
+        session.shutdown().await.expect("shutdown");
+        h.flush().await;
+        let events = h.events();
+        let ends: Vec<_> = settlements(&events)
+            .iter()
+            .map(|end| (end.turn_id.clone(), end.cancelled, end.request_id.is_some()))
+            .collect();
+        assert_eq!(ends[1..], [(own.turn_id, Some(true), false)], "{cancel}");
+    }
+}
+
+/// On a resumed thread the first turn of a goal is its own root, like a
+/// message's. Only the acknowledgement or the echo of the message says which
+/// turn is the message's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_goals_turn_on_a_resumed_thread_is_not_the_waiting_messages() {
+    let h = Harness::new("resumed_goal.script");
+    let session = h
+        .adapter
+        .spawn(h.spec(None, None, Some(THREAD)))
+        .await
+        .expect("resumed");
+    let input = asked("b", 5);
+    let turn = session.send_turn(input.clone()).await.expect("turn");
+    assert_eq!(turn, "019a7c00-0000-7000-8000-000000000013");
+    session.await_turn_completion(turn).await.expect("await");
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+    let events = h.events();
+    assert_eq!(told(&events, &[&input]), [(1, 1)]);
+    let ends: Vec<_> = settlements(&events)
+        .iter()
+        .map(|end| (end.status, end.request_id == input.request_id))
+        .collect();
+    assert_eq!(
+        ends,
+        [(AgentTurnStatus::Ok, false), (AgentTurnStatus::Error, true)]
+    );
+}
+
+/// The echo of a message carries the id it was sent with: that is its turn,
+/// also when Codex began the turn by itself. Another id is another message.
+#[test]
+fn the_echo_of_the_message_says_which_turn_is_its_own() {
+    let echo = |turn: &str, id: Value| {
+        json!({ "method": "item/started", "params": { "threadId": THREAD, "turnId": turn,
+            "item": { "type": "userMessage", "id": "u", "clientId": id } } })
+    };
+    let (shared, rows) = waiting_session();
+    let request = shared.state.lock().origin.request_id;
+    let own = json!({ "id": "g", "rootTurnId": "a", "status": "inProgress" });
+    line(&shared, turn_line("turn/started", own));
+    line(&shared, echo("g", json!(Uuid::new_v4())));
+    assert_eq!(shared.state.lock().turn, TurnSlot::Starting);
+    line(&shared, echo("g", json!(request)));
+    assert_eq!(shared.state.lock().turn, TurnSlot::Running("g".to_owned()));
+    tell(&shared, "turn/completed", "g");
+    let named: Vec<_> = rows
+        .try_iter()
+        .map(|row| match row.event {
+            SwarmEvent::AgentTurnDispatched(start) => start.request_id,
+            SwarmEvent::AgentTurnSettled(end) => end.request_id,
+            row => panic!("{row:?}"),
+        })
+        .collect();
+    assert_eq!(named, [None, request, request]);
+}
+
+/// A turn is cancelled when it did not end well and a person or Codex stopped
+/// it, and its open question ends the same way.
+#[test]
+fn a_question_and_its_turn_say_the_same_about_a_stop() {
+    for (status, cancelling, cancelled) in [
+        ("completed", false, false),
+        ("completed", true, false),
+        ("interrupted", false, true),
+        ("failed", false, false),
+        ("failed", true, true),
+    ] {
+        let (shared, rows) = waiting_session();
+        line(&shared, ask_line(3, "t"));
+        shared.state.lock().cancelling = cancelling;
+        line(
+            &shared,
+            turn_line("turn/completed", json!({ "id": "t", "status": status })),
+        );
+        let ends = ends(&rows);
+        let by = if cancelled {
+            "turn_cancelled"
+        } else {
+            "turn_ended"
+        };
+        assert_eq!(ends[0], by, "{status}, {cancelling}");
+        assert_eq!(ends[1][2] == true, cancelled, "{status}, {cancelling}");
+    }
+}
+
+/// A teardown takes the turn before its completion is read, or after both of
+/// its rows, and never between them.
+#[test]
+fn a_completion_is_told_whole_or_not_at_all() {
+    for turn in [
+        json!({ "id": "t", "status": "completed" }),
+        json!({ "id": "t", "status": 5 }),
+    ] {
+        for round in 0..2_000_u32 {
+            let (shared, rows) = waiting_session();
+            line(&shared, ask_line(3, "t"));
+            let reader = std::thread::spawn({
+                let (shared, end) = (
+                    Arc::clone(&shared),
+                    turn_line("turn/completed", turn.clone()),
+                );
+                move || line(&shared, end)
+            });
+            for _ in 0..(round % 1000) * 40 {
+                std::hint::spin_loop();
+            }
+            // The critical section in which the teardown ends what is left.
+            let claimed = {
+                let mut inner = shared.state.lock();
+                inner.over = true;
+                std::mem::replace(&mut inner.turn, TurnSlot::Idle)
+            };
+            reader.join().expect("read");
+            let told = ends(&rows).len();
+            let expected = if claimed == TurnSlot::Idle { 2 } else { 0 };
+            assert_eq!(told, expected, "round {round} of {turn}");
+        }
+    }
+}
+
+/// A message that Codex refuses gives its place back to the next one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_after_a_refused_one_has_a_turn() {
+    let h = Harness::new("turn_refused_then_taken.script");
+    let session = h.spawn().await;
+    let (a, b) = (asked("a", 5), asked("b", 9));
+    let error = session.send_turn(a.clone()).await.expect_err("refused");
+    assert_matches!(&error, AppError::Ai(m) if m.contains("codex rejected turn/start"));
+    let turn = session.send_turn(b.clone()).await.expect("turn");
+    session.await_turn_completion(turn).await.expect("await");
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+    assert_eq!(told(&h.events(), &[&a, &b]), [(0, 0), (1, 1)]);
+}
+
+/// A session with question 3 of turn `t` open, and the lines that wait for its
+/// stdin thread.
+fn asking_session() -> (
+    Arc<Shared>,
+    std::sync::mpsc::Receiver<WriterMsg>,
+    tokio::sync::mpsc::UnboundedReceiver<WriteJob>,
+) {
+    let (shared, rows) = waiting_session();
+    let (writer, lines) = tokio::sync::mpsc::unbounded_channel();
+    shared.state.lock().writer = Some(writer);
+    line(&shared, ask_line(3, "t"));
+    (shared, rows, lines)
+}
+
+/// A question that names a turn of this thread that is over would have no
+/// ending: it is refused, and the log says nothing of it. The question before
+/// it under the same id is closed all the same.
+#[test]
+fn a_question_of_an_ended_turn_is_refused() {
+    let (shared, rows, mut lines) = asking_session();
+    tell(&shared, "turn/completed", "t");
+    // A sub-agent's question, which its own turn ends.
+    let mut subs = ask_line(4, "sub");
+    subs["params"]["threadId"] = json!("another");
+    line(&shared, subs);
+    assert_eq!(ends(&rows).len(), 2, "the question and its turn");
+    for id in [3, 4] {
+        line(&shared, ask_line(id, "t"));
+        let answer = lines.try_recv().expect("a refusal").line;
+        let answer: Value = serde_json::from_str(&answer).expect("JSON");
+        assert_eq!(answer["id"], id);
+        assert_eq!(answer["error"]["code"], INVALID_PARAMS, "{answer}");
+    }
+    assert_eq!(shared.state.lock().approvals.len(), 0);
+    let rows: Vec<_> = rows.try_iter().map(|row| row.event).collect();
+    assert_matches!(
+        rows.as_slice(),
+        [SwarmEvent::AgentPermissionResolved(ended)] if ended.request_id == "4"
+    );
+}
+
+/// A question whose answer could not be written is open again.
+#[tokio::test]
+async fn an_answer_that_failed_leaves_the_question_to_a_second_one() {
+    let (shared, rows, mut lines) = asking_session();
+    let session = CodexSession {
+        shared,
+        thread_id: THREAD.to_owned(),
+    };
+    for (written, decision) in [
+        (Err("broken pipe".to_owned()), PermissionDecision::Allow),
+        (Ok(()), PermissionDecision::Deny),
+    ] {
+        let fails = written.is_err();
+        let (answered, ()) = tokio::join!(
+            session.respond_permission("3".to_owned(), decision, None),
+            async {
+                let job = lines.recv().await.expect("the answer");
+                job.done
+                    .expect("somebody waits")
+                    .send(written)
+                    .expect("it does");
+            }
+        );
+        assert_eq!(answered.is_err(), fails, "{answered:?}");
+    }
+    assert_eq!(ends(&rows), ["user"]);
+}
+
+/// Codex asks something else under the id while the first answer is written.
+/// That answer ends neither question.
+#[tokio::test]
+async fn an_answer_to_a_replaced_question_does_not_end_the_one_after_it() {
+    let (shared, rows, mut lines) = asking_session();
+    let session = CodexSession {
+        shared: Arc::clone(&shared),
+        thread_id: THREAD.to_owned(),
+    };
+    let (answered, ()) = tokio::join!(
+        session.respond_permission("3".to_owned(), PermissionDecision::Allow, None),
+        async {
+            let job = lines.recv().await.expect("the answer");
+            line(&shared, ask_line(3, "t"));
+            job.done
+                .expect("somebody waits")
+                .send(Ok(()))
+                .expect("it does");
+        }
+    );
+    assert!(!answered.expect("no error"));
+    assert_eq!(shared.state.lock().approvals.len(), 1);
+    assert_eq!(ends(&rows), ["provider"]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_turn_while_one_is_running_is_busy() {
     let h = Harness::with_timeouts(
@@ -2230,13 +3087,7 @@ async fn a_second_turn_while_one_is_running_is_busy() {
     let session = Arc::new(h.spawn().await);
     let first = tokio::spawn({
         let session = Arc::clone(&session);
-        async move {
-            session
-                .send_turn(TurnInput {
-                    prompt: "a".to_string(),
-                })
-                .await
-        }
+        async move { session.send_turn(TurnInput::from("a")).await }
     });
     // Wait until the fake has read the first turn/start.
     let deadline = Instant::now() + WAIT;
@@ -2247,11 +3098,7 @@ async fn a_second_turn_while_one_is_running_is_busy() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let busy = session
-        .send_turn(TurnInput {
-            prompt: "b".to_string(),
-        })
-        .await;
+    let busy = session.send_turn(TurnInput::from("b")).await;
     assert_matches!(busy, Err(AppError::AgentSessionBusy));
     session.shutdown().await.expect("shutdown");
     let first = first.await.expect("join");
@@ -2268,9 +3115,7 @@ async fn approvals_round_trip_on_the_wire_with_type_exact_ids() {
     let h = Harness::new("approvals.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
 
@@ -2289,27 +3134,23 @@ async fn approvals_round_trip_on_the_wire_with_type_exact_ids() {
             (request_id, tool)
         );
         assert_eq!(request.turn_id, turn);
-        session
-            .respond_permission(request.request_id.clone(), PermissionDecision::Allow)
-            .await
-            .expect("answer written");
+        assert!(
+            session
+                .respond_permission(request.request_id.clone(), PermissionDecision::Allow, None)
+                .await
+                .expect("answer written")
+        );
     }
     session.await_turn_completion(turn).await.expect("await");
 
     // Withdrawn by serverRequest/resolved, and never issued: both no-ops.
-    session
-        .respond_permission("10".to_string(), PermissionDecision::Allow)
-        .await
-        .expect("withdrawn");
-    session
-        .respond_permission("999".to_string(), PermissionDecision::Deny)
-        .await
-        .expect("unknown");
+    let answered = session.respond_permission("10".to_string(), PermissionDecision::Allow, None);
+    assert!(!answered.await.expect("withdrawn"));
+    let answered = session.respond_permission("999".to_string(), PermissionDecision::Deny, None);
+    assert!(!answered.await.expect("unknown"));
     session.shutdown().await.expect("shutdown");
-    session
-        .respond_permission("7".to_string(), PermissionDecision::Allow)
-        .await
-        .expect("after shutdown");
+    let answered = session.respond_permission("7".to_string(), PermissionDecision::Allow, None);
+    assert!(!answered.await.expect("after shutdown"));
 
     assert_eq!(
         h.answer_to(&json!(7)).unwrap()["result"],
@@ -2329,12 +3170,21 @@ async fn approvals_round_trip_on_the_wire_with_type_exact_ids() {
         None,
         "a withdrawn request is not answered"
     );
+
+    h.flush().await;
+    assert_eq!(
+        endings(&h.resolved()),
+        [
+            ("7", "user", Some("allow")),
+            ("\"7\"", "user", Some("allow")),
+            ("9", "user", Some("allow")),
+            ("10", "provider", None),
+        ]
+    );
 }
 
 fn go() -> TurnInput {
-    TurnInput {
-        prompt: "go".to_string(),
-    }
+    TurnInput::from("go")
 }
 
 /// Idle, with each question, after each answer, after the exit.
@@ -2379,7 +3229,7 @@ async fn a_snapshot_lists_each_question_with_its_events_seq() {
         );
         assert!(running.started_at_ms >= idle.started_at_ms);
         session
-            .respond_permission(request_id.to_string(), PermissionDecision::Allow)
+            .respond_permission(request_id.to_string(), PermissionDecision::Allow, None)
             .await
             .expect("answer written");
     }
@@ -2429,7 +3279,7 @@ async fn an_input_too_long_for_the_list_is_flagged_and_whole_in_its_event() {
     assert_eq!(asked.input["command"], command);
 
     session
-        .respond_permission(open.request_id, PermissionDecision::Deny)
+        .respond_permission(open.request_id, PermissionDecision::Deny, None)
         .await
         .expect("answered");
     session.await_turn_completion(turn).await.expect("await");
@@ -2442,7 +3292,7 @@ async fn an_input_too_long_for_the_list_is_flagged_and_whole_in_its_event() {
 async fn a_sub_agents_question_ends_with_the_sub_agents_turn() {
     let h = Harness::new("sub_agents_settle.script");
     let session = h.spawn().await;
-    let turn = session.send_turn(go()).await.expect("turn");
+    let turn = session.send_turn(asked("go", 5)).await.expect("turn");
     let events = h
         .wait_until("the message after both completions", |events| {
             events
@@ -2463,11 +3313,28 @@ async fn a_sub_agents_question_ends_with_the_sub_agents_turn() {
     assert_eq!(now.turn.expect("the turn runs on").turn_id, turn);
 
     session
-        .respond_permission("11".to_string(), PermissionDecision::Deny)
+        .respond_permission("11".to_string(), PermissionDecision::Deny, None)
         .await
         .expect("answered");
-    session.await_turn_completion(turn).await.expect("await");
+    session
+        .await_turn_completion(turn.clone())
+        .await
+        .expect("await");
     session.shutdown().await.expect("shutdown");
+
+    h.flush().await;
+    for row in h.envelopes() {
+        let of_the_turn = row["payload"]["turnId"] == turn;
+        assert_eq!(row["causeSeq"] == 5, of_the_turn, "{row}");
+    }
+    assert_eq!(
+        endings(&h.resolved()),
+        [
+            ("12", "turn_ended", None),
+            ("13", "turn_ended", None),
+            ("11", "user", Some("deny")),
+        ]
+    );
 }
 
 /// A settled turn takes its own open question along; a sub-agent's, whose
@@ -2488,11 +3355,11 @@ async fn a_settle_ends_the_turns_own_questions_and_no_others() {
         .collect();
     assert_eq!(open, ["12"]);
     session
-        .respond_permission("11".to_string(), PermissionDecision::Allow)
+        .respond_permission("11".to_string(), PermissionDecision::Allow, None)
         .await
         .expect("a no-op");
     session
-        .respond_permission("12".to_string(), PermissionDecision::Deny)
+        .respond_permission("12".to_string(), PermissionDecision::Deny, None)
         .await
         .expect("answered");
     session.shutdown().await.expect("shutdown");
@@ -2501,6 +3368,256 @@ async fn a_settle_ends_the_turns_own_questions_and_no_others() {
         h.answer_to(&json!(12)).unwrap()["result"],
         json!({ "decision": "decline" })
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_questions_say_who_or_what_ended_them() {
+    let h = Harness::new("approval_left_open.script");
+    let session = h.spawn().await;
+    let turn = session.send_turn(asked("go", 5)).await.expect("turn");
+    session
+        .await_turn_completion(turn.clone())
+        .await
+        .expect("await");
+    let answer = |id: &str, decision, note: Option<&str>| {
+        session.respond_permission(id.to_owned(), decision, note.map(str::to_owned))
+    };
+    let late = answer("11", PermissionDecision::Allow, None).await;
+    assert!(!late.expect("late"));
+    let noted = answer("12", PermissionDecision::Deny, Some("why")).await;
+    assert_matches!(noted, Err(AppError::Ai(m)) if m == "Codex Takes No Note With An Answer");
+    let denied = answer("12", PermissionDecision::Deny, None).await;
+    assert!(denied.expect("answered"));
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+    let rows: Vec<_> = h
+        .envelopes()
+        .into_iter()
+        .filter(|event| event["type"] == "agent_permission_resolved")
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        (
+            &rows[0]["payload"]["requestId"],
+            &rows[0]["payload"]["by"],
+            &rows[0]["causeSeq"]
+        ),
+        (&json!("11"), &json!("turn_ended"), &json!(5))
+    );
+    assert_eq!(
+        (&rows[1]["payload"]["by"], &rows[1]["payload"]["decision"]),
+        (&json!("user"), &json!("deny"))
+    );
+    assert!(
+        rows[1].get("causeSeq").is_none(),
+        "a sub-agent's turn is not the message's own"
+    );
+}
+
+/// Waits for `count` questions, then returns the id of the latest.
+async fn question(h: &Harness, count: usize) -> PermissionId {
+    let events = h
+        .wait_until("a question", |events| {
+            permission_requests(events).len() >= count
+        })
+        .await;
+    permission_requests(&events)[count - 1].request_id.clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_open_when_a_person_stops_ends_before_the_settle() {
+    for (script, shutdown, by) in [
+        ("interrupt_with_question.script", false, "turn_cancelled"),
+        ("approvals.script", true, "session_closed"),
+    ] {
+        let h = Harness::new(script);
+        let session = h.spawn().await;
+        let turn = session.send_turn(asked("go", 5)).await.expect("turn");
+        question(&h, 1).await;
+        if shutdown {
+            session.shutdown().await.expect("shutdown");
+        } else {
+            session.cancel(turn).await.expect("cancel");
+        }
+        // The drop check says that the row stands before the settle.
+        h.wait_until("the settle", |events| !settlements(events).is_empty())
+            .await;
+        assert_eq!(endings(&h.resolved()), [("7", by, None)], "{script}");
+        session.shutdown().await.expect("shutdown");
+    }
+}
+
+/// A request id used again while its question is open: the first is withdrawn,
+/// the second is answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_under_an_open_id_ends_the_one_before_it() {
+    let h = Harness::new("approval_asked_again.script");
+    let session = h.spawn().await;
+    let turn = session.send_turn(asked("go", 5)).await.expect("turn");
+    let id = question(&h, 2).await;
+    let answered = session.respond_permission(id, PermissionDecision::Allow, None);
+    assert!(answered.await.expect("answered"));
+    session.await_turn_completion(turn).await.expect("await");
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+    assert_eq!(
+        endings(&h.resolved()),
+        [("7", "provider", None), ("7", "user", Some("allow"))]
+    );
+}
+
+/// The caller stops waiting for an answer that Codex reads late. The answer
+/// goes on, and its row stands as soon as Codex has it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_outlives_the_caller_that_stopped_waiting_for_it() {
+    let h = Harness::with_timeouts(
+        "answer_read_late.script",
+        Timeouts {
+            request: Duration::from_millis(100),
+            ..test_timeouts()
+        },
+    );
+    let session = h.spawn().await;
+    session.send_turn(asked("go", 5)).await.expect("turn");
+    let id = question(&h, 1).await;
+    let answer = || session.respond_permission(id.clone(), PermissionDecision::Allow, None);
+    assert_matches!(
+        answer().await,
+        Err(AppError::Ipc(m)) if m == "The Answer Is Still On Its Way To Codex"
+    );
+    assert!(!answer().await.expect("one answer is on its way"));
+    assert_eq!(h.resolved(), Vec::<Value>::new());
+
+    let is_ending = |event: &SwarmEvent| matches!(event, SwarmEvent::AgentPermissionResolved(_));
+    let events = h
+        .wait_until("the question's row", |events| events.iter().any(is_ending))
+        .await;
+    assert!(settlements(&events).is_empty(), "the turn still runs");
+    assert_eq!(endings(&h.resolved()), [("9", "user", Some("allow"))]);
+    session.shutdown().await.expect("shutdown");
+}
+
+/// An answer that Codex had not read whole when the session ended did not
+/// count, and the reply says so too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_the_sessions_end_cut_off_does_not_count() {
+    let h = Harness::with_timeouts(
+        "answer_never_read.script",
+        Timeouts {
+            graceful_exit: Duration::from_millis(100),
+            ..test_timeouts()
+        },
+    );
+    let session = h.spawn().await;
+    session.send_turn(asked("go", 5)).await.expect("turn");
+    let id = question(&h, 1).await;
+    let reply = session.respond_permission(id, PermissionDecision::Allow, None);
+    let end = async {
+        wait_for("the answer on its way", || {
+            let open = session.snapshot()?.open_permissions;
+            open.is_empty().then_some(())
+        })
+        .await;
+        session.shutdown().await.expect("shutdown");
+    };
+    let (reply, ()) = tokio::join!(reply, end);
+    assert!(!reply.expect("no failure of the write is told: the row is"));
+    h.flush().await;
+    assert_eq!(endings(&h.resolved()), [("9", "session_closed", None)]);
+}
+
+/// Codex closes a question after an answer to it too, and may do so before
+/// the write is acknowledged here: the answer ended it. One that never left
+/// did not.
+#[test]
+fn what_codex_closes_after_reading_an_answer_was_ended_by_that_answer() {
+    for (line, otherwise) in [
+        ("serverRequest/resolved", "provider"),
+        ("turn/completed", "turn_ended"),
+    ] {
+        for sent in [true, false] {
+            let (shared, rows) = waiting_session();
+            let ask = json!({
+                "id": 3,
+                "method": "item/commandExecution/requestApproval",
+                "params": { "threadId": THREAD, "turnId": "t", "command": "ls" },
+            });
+            handle_line(&shared, &ask.to_string());
+            let delivery = shared
+                .state
+                .lock()
+                .approvals
+                .get_mut("3")
+                .and_then(|approval| approval.open.answer(PermissionDecision::Allow, None))
+                .expect("an open question");
+            assert!(!sent || delivery.begin());
+            if line == "turn/completed" {
+                tell(&shared, line, "t");
+            } else {
+                let params = json!({ "threadId": THREAD, "requestId": 3 });
+                let resolved = json!({ "method": line, "params": params });
+                handle_line(&shared, &resolved.to_string());
+            }
+            let row = rows
+                .try_iter()
+                .find_map(|row| match row.event {
+                    SwarmEvent::AgentPermissionResolved(p) => Some(json!(p)),
+                    _ => None,
+                })
+                .expect("the question ended");
+            let expected = if sent {
+                ("3", "user", Some("allow"))
+            } else {
+                ("3", otherwise, None)
+            };
+            assert_eq!(endings(&[row]), [expected], "{line}");
+            assert_eq!(delivery.is_written(), sent, "{line}");
+        }
+    }
+}
+
+/// The answer and the end of the session in the same instant, many times: the
+/// row says what the reply said.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_is_told_the_same_way_by_the_log_and_the_reply() {
+    /// Lets `micros` pass without giving up the thread.
+    fn spin(micros: u64) {
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_micros(micros) {
+            std::hint::spin_loop();
+        }
+    }
+    for round in 0..40_u64 {
+        let h = Harness::new("approvals.script");
+        let session: Arc<dyn AgentSession> = h.spawn().await.into();
+        session.send_turn(asked("go", 5)).await.expect("turn");
+        let id = question(&h, 1).await;
+        let ender = tokio::spawn({
+            let session = Arc::clone(&session);
+            async move {
+                spin(round * 2);
+                session.shutdown().await
+            }
+        });
+        // The end moves from before the answer, over it, to after it.
+        spin(80 - round * 2);
+        let applied = session
+            .respond_permission(id.clone(), PermissionDecision::Allow, None)
+            .await;
+        ender.await.expect("joined").expect("shutdown");
+        h.flush().await;
+        let rows = h.resolved();
+        let rows: Vec<_> = rows.iter().filter(|row| row["requestId"] == id).collect();
+        assert_eq!(rows.len(), 1, "round {round}");
+        // An answer whose write failed is an error to the person, and no row
+        // names it.
+        assert_eq!(
+            rows[0]["by"] == "user",
+            matches!(applied, Ok(true)),
+            "round {round}: {applied:?}, {}",
+            rows[0]
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2563,9 +3680,7 @@ async fn every_unsupported_server_request_gets_method_not_found() {
     let h = Harness::new("unknown_server_requests.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     // The fake blocks on each answer: the turn completes only if all
@@ -2593,9 +3708,7 @@ async fn a_server_death_mid_turn_synthesizes_the_settlement_then_exits() {
     let h = Harness::new("death_mid_turn.script");
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     tokio::time::timeout(WAIT, session.await_turn_completion(turn.clone()))
@@ -2621,11 +3734,7 @@ async fn a_server_death_mid_turn_synthesizes_the_settlement_then_exits() {
     };
     assert_eq!(exited.exit_code, Some(1));
 
-    let after = session
-        .send_turn(TurnInput {
-            prompt: "again".to_string(),
-        })
-        .await;
+    let after = session.send_turn(TurnInput::from("again")).await;
     assert_matches!(after, Err(AppError::Ipc(_)));
     let exit = session.shutdown().await.expect("shutdown is idempotent");
     assert_eq!(exit.exit_code, Some(1));
@@ -2643,9 +3752,7 @@ async fn an_unacknowledged_turn_shuts_the_session_down_and_kills_the_child() {
     );
     let session = h.spawn().await;
     let error = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect_err("no acknowledgement");
     assert_matches!(&error, AppError::Ai(m) if m.contains("did not acknowledge"));
@@ -2681,9 +3788,7 @@ async fn a_dropped_shutdown_future_still_finishes_teardown() {
     );
     let session = h.spawn().await;
     session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     assert!(
@@ -2719,11 +3824,7 @@ async fn an_oversized_line_tears_the_session_down() {
     let session = h.spawn().await;
     h.wait_until("agent_session_exited", |events| events.iter().any(is_exit))
         .await;
-    let after = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
-        .await;
+    let after = session.send_turn(TurnInput::from("go")).await;
     assert!(after.is_err());
 }
 
@@ -2738,9 +3839,7 @@ async fn a_framer_error_before_the_ack_names_its_cause() {
     );
     let session = h.spawn().await;
     let error = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect_err("the framer error closes the session before the ack");
     assert_matches!(
@@ -2761,9 +3860,7 @@ async fn a_framer_error_mid_turn_settles_with_its_cause() {
     );
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     tokio::time::timeout(WAIT, session.await_turn_completion(turn.clone()))
@@ -2802,9 +3899,7 @@ async fn a_framer_error_followed_by_the_server_exiting_settles_with_its_cause() 
     );
     let session = h.spawn().await;
     let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
+        .send_turn(TurnInput::from("go"))
         .await
         .expect("turn");
     tokio::time::timeout(WAIT, session.await_turn_completion(turn.clone()))
@@ -2825,39 +3920,31 @@ async fn a_framer_error_followed_by_the_server_exiting_settles_with_its_cause() 
     );
 }
 
+/// The state of an idle session whose thread is [`THREAD`], without a child.
+fn shared_for_test(sink: EventSink) -> Arc<Shared> {
+    Arc::new(Shared {
+        worker_id: Uuid::new_v4(),
+        sink,
+        timeouts: test_timeouts(),
+        thread_id: OnceLock::from(THREAD.to_owned()),
+        facts: OnceLock::new(),
+        state: parking_lot::Mutex::new(Inner::new(None, None)),
+        settled: watch::Sender::new(Settled::default()),
+        exit: tokio::sync::OnceCell::new(),
+        stderr_tail: Arc::default(),
+        teardown_cause: OnceLock::new(),
+        output_ended: CancellationToken::new(),
+        log_closes: CancellationToken::new(),
+    })
+}
+
 /// The framer thread sends its error and then, at end of stream, drops
 /// `lines`: a reader that finds both pending at its first poll still
 /// records the error as the teardown cause.
 #[tokio::test]
 async fn a_framer_error_raised_just_before_stdout_ends_is_still_the_cause() {
     let (tx, _events) = std::sync::mpsc::channel();
-    let shared = Arc::new(Shared {
-        worker_id: Uuid::new_v4(),
-        sink: EventSink::new(tx),
-        timeouts: test_timeouts(),
-        thread_id: OnceLock::new(),
-        facts: OnceLock::new(),
-        state: parking_lot::Mutex::new(Inner {
-            turn: TurnSlot::Idle,
-            turn_started_at_ms: 0,
-            cancelling: false,
-            blocks: BlockIndex::default(),
-            usage: None,
-            turn_error: None,
-            approvals: HashMap::new(),
-            pending: HashMap::new(),
-            next_request_id: 1,
-            writer: None,
-            child: None,
-            home_lease: None,
-            announced: false,
-            closing: false,
-        }),
-        settled: watch::Sender::new(Settled::default()),
-        exit: tokio::sync::OnceCell::new(),
-        stderr_tail: Arc::default(),
-        teardown_cause: OnceLock::new(),
-    });
+    let shared = shared_for_test(EventSink::new(tx));
     let (line_tx, lines) = tokio::sync::mpsc::channel(1);
     let (error_tx, framer_errors) = tokio::sync::mpsc::unbounded_channel();
     error_tx
@@ -2874,8 +3961,10 @@ async fn a_framer_error_raised_just_before_stdout_ends_is_still_the_cause() {
     );
 }
 
+/// Codex works on for as long as it runs, and what it says until its death is
+/// true: the log has it, and Codex's own completion settles the turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn nothing_is_emitted_once_teardown_began() {
+async fn what_codex_says_while_it_is_stopped_is_in_the_log() {
     let h = Harness::with_timeouts(
         "talks_after_eof.script",
         Timeouts {
@@ -2884,54 +3973,1295 @@ async fn nothing_is_emitted_once_teardown_began() {
         },
     );
     let session = h.spawn().await;
-    let turn = session
-        .send_turn(TurnInput {
-            prompt: "go".to_string(),
-        })
-        .await
-        .expect("turn");
-    h.wait_until("the streamed deltas", |events| {
-        events
-            .iter()
-            .filter(|e| matches!(e, SwarmEvent::AgentTurnDelta(_)))
-            .count()
-            == 50
-    })
-    .await;
-    // Teardown marks the session closing, then closes stdin; the fake
-    // answers the EOF with more traffic while it waits to be killed.
+    let turn = session.send_turn(go()).await.expect("turn");
+    // The fake answers the closing of its stdin with more traffic while it
+    // waits to be killed.
     session.shutdown().await.expect("shutdown");
     h.flush().await;
-    let record = h.record();
-    assert!(
-        record.contains(&json!({ "fake": "stdin-eof" })),
-        "the fake saw EOF"
-    );
 
     let events = h.events();
-    let leaked: Vec<&SwarmEvent> = events
+    let after_eof = |event: &&SwarmEvent| {
+        let text = serde_json::to_string(event).expect("serialize");
+        text.contains("after-eof")
+    };
+    let kinds: Vec<_> = h
+        .envelopes()
         .iter()
-        .filter(|e| {
-            let text = serde_json::to_string(e).expect("serialize");
-            text.contains("after-eof")
-        })
+        .filter(|row| row["payload"].to_string().contains("after-eof"))
+        .map(|row| row["type"].as_str().expect("a type").to_owned())
         .collect();
-    assert!(
-        leaked.is_empty(),
-        "emitted after teardown began: {leaked:#?}"
+    assert_eq!(
+        kinds,
+        ["agent_turn_delta", "agent_tool_call", "agent_block"],
+        "{:#?}",
+        events.iter().filter(after_eof).collect::<Vec<_>>()
     );
-    assert!(permission_requests(&events).is_empty());
+    // Its message streamed before the stop and completed during it.
+    assert_eq!(
+        told_words(&h.envelopes())[1..],
+        [
+            json!([turn, 0, "text", { "text": "after-eof" }, null]),
+            json!(["settled", turn]),
+        ]
+    );
+    // Nobody can answer a question of a session that closes.
     assert_eq!(h.answer_to(&json!(99)), None);
     let settled = settlements(&events);
-    assert_eq!(settled.len(), 1, "only the synthesized settlement");
-    assert_eq!(settled[0].turn_id, turn);
-    assert!(
-        settled[0]
-            .error
-            .as_deref()
-            .is_some_and(|e| e.starts_with(PROCESS_EXITED_WITHOUT_RECEIPT))
+    assert_eq!(settled.len(), 1, "{settled:#?}");
+    assert_eq!(
+        (settled[0].turn_id.as_str(), settled[0].status),
+        (turn.as_str(), AgentTurnStatus::Ok)
     );
     assert_eq!(position(&events, is_exit), events.len() - 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_waits_for_what_is_in_the_pipe() {
+    let h = Harness::new("stopped_while_it_writes.script");
+    let session = h.spawn().await;
+    session.send_turn(go()).await.expect("turn");
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+    let events = h.events();
+    let done = events
+        .iter()
+        .filter(|event| matches!(event, SwarmEvent::AgentToolResult(_)))
+        .count();
+    let settled = settlements(&events);
+    assert_eq!(
+        (done, settled.len(), settled[0].status),
+        (3000, 1, AgentTurnStatus::Ok)
+    );
+    assert_eq!(position(&events, is_exit), events.len() - 1);
+}
+
+/// Codex read the message and began to work, and the stop came first. The
+/// message has a start, the work and one ending that says a person ended it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_acknowledged_during_the_stop_has_its_turn() {
+    let h = Harness::new("stopped_before_its_ack.script");
+    let session: Arc<dyn AgentSession> = h.spawn().await.into();
+    let sent = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.send_turn(go()).await }
+    });
+    wait_for("the message at the server", || {
+        h.wire()
+            .iter()
+            .any(|line| line["method"] == "turn/start")
+            .then_some(())
+    })
+    .await;
+    session.shutdown().await.expect("shutdown");
+    let turn = sent.await.expect("join").expect("it became a turn");
+    h.flush().await;
+    let events = h.events();
+    assert_eq!(started(&events).len(), 1);
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, SwarmEvent::AgentToolResult(_)))
+    );
+    let settled = settlements(&events);
+    assert_eq!(settled.len(), 1, "{settled:#?}");
+    assert_eq!(
+        (settled[0].turn_id.as_str(), settled[0].cancelled),
+        (turn.as_str(), Some(true))
+    );
+    assert_eq!(position(&events, is_exit), events.len() - 1);
+}
+
+/// A session that a teardown finds with the message's turn `t` running, and
+/// every event it writes until it is dropped. Its child is gone and its reader
+/// says nothing of the last line, so a teardown waits `OUTPUT_DRAIN_LIMIT` and
+/// the test speaks for Codex meanwhile.
+fn closing_session() -> (Arc<CodexSession>, std::thread::JoinHandle<Vec<SwarmEvent>>) {
+    let (shared, rows) = waiting_session();
+    shared.state.lock().announced = true;
+    // A thread of its own: the exit waits for the log to acknowledge it.
+    let told = std::thread::spawn(move || rows.into_iter().map(|row| row.event).collect());
+    tell(&shared, "turn/started", "t");
+    let session = CodexSession {
+        shared,
+        thread_id: THREAD.to_owned(),
+    };
+    (Arc::new(session), told)
+}
+
+/// Resolves once a teardown of `session` has begun.
+async fn closing(session: &CodexSession) {
+    wait_for("the teardown", || {
+        session.shared.state.lock().closing.then_some(())
+    })
+    .await;
+}
+
+/// (turn, status, cancelled) of each settle in `events`.
+fn settled_as(events: &[SwarmEvent]) -> Vec<(&str, AgentTurnStatus, Option<bool>)> {
+    settlements(events)
+        .into_iter()
+        .map(|end| (end.turn_id.as_str(), end.status, end.cancelled))
+        .collect()
+}
+
+/// Codex ends its turn while a person stops the session, and goes on with one
+/// of its own, as it does for a thread goal. The stop ends that one too.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_starts_while_a_person_stops_the_session_is_stopped() {
+    let (session, told) = closing_session();
+    let stop = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.shutdown().await }
+    });
+    closing(&session).await;
+    tell(&session.shared, "turn/completed", "t");
+    tell(&session.shared, "turn/started", "g");
+    stop.await.expect("join").expect("shutdown");
+    drop(session);
+    let events = told.join().expect("the log");
+    assert_eq!(
+        settled_as(&events),
+        [
+            ("t", AgentTurnStatus::Ok, None),
+            ("g", AgentTurnStatus::Error, Some(true))
+        ]
+    );
+}
+
+/// Whatever ends a turn while a person stops the session, it did not end well
+/// because of that: Codex calls it failed, begins another one instead, or dies.
+#[tokio::test(start_paused = true)]
+async fn every_turn_that_ends_badly_while_a_person_stops_the_session_is_stopped() {
+    let (session, told) = closing_session();
+    let stop = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.shutdown().await }
+    });
+    closing(&session).await;
+    let failed = json!({ "id": "t", "status": "failed" });
+    line(&session.shared, turn_line("turn/completed", failed));
+    tell(&session.shared, "turn/started", "g");
+    tell(&session.shared, "turn/started", "h");
+    stop.await.expect("join").expect("shutdown");
+    drop(session);
+    let events = told.join().expect("the log");
+    let stopped = |turn| (turn, AgentTurnStatus::Error, Some(true));
+    assert_eq!(settled_as(&events), ["t", "g", "h"].map(stopped));
+}
+
+/// A teardown that nobody asked for closes stdin, and Codex may call the turn
+/// interrupted for it. No person stopped it.
+#[tokio::test(start_paused = true)]
+async fn a_turn_codex_interrupts_when_its_session_fails_is_not_stopped() {
+    let (session, told) = closing_session();
+    let end = tokio::spawn({
+        let shared = Arc::clone(&session.shared);
+        async move { teardown(&shared).await }
+    });
+    closing(&session).await;
+    let interrupted = json!({ "id": "t", "status": "interrupted" });
+    line(&session.shared, turn_line("turn/completed", interrupted));
+    end.await.expect("join");
+    drop(session);
+    let events = told.join().expect("the log");
+    assert_eq!(settled_as(&events), [("t", AgentTurnStatus::Error, None)]);
+}
+
+/// A Cancel that comes while a failed session ends stops nothing, and returns
+/// once the turn has its ending.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_during_a_teardown_waits_for_the_turns_end_and_claims_nothing() {
+    let (session, told) = closing_session();
+    let end = tokio::spawn({
+        let shared = Arc::clone(&session.shared);
+        async move { teardown(&shared).await }
+    });
+    closing(&session).await;
+    session.cancel("t".to_owned()).await.expect("cancel");
+    assert_eq!(session.shared.state.lock().turn, TurnSlot::Idle);
+    end.await.expect("join");
+    drop(session);
+    let events = told.join().expect("the log");
+    assert_eq!(settled_as(&events), [("t", AgentTurnStatus::Error, None)]);
+}
+
+/// Something holds a dead Codex's stdout open, so its lines come after the
+/// session's exit. The log takes none of them, nor the end of a command that ran
+/// until then.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_logged_after_the_exit() {
+    let (session, told) = closing_session();
+    let item = |method: &str, turn: &str, id: &str| {
+        let item = json!({
+            "type": "commandExecution", "id": id, "command": "make", "cwd": "/w",
+            "status": "completed",
+        });
+        let params = json!({ "threadId": THREAD, "turnId": turn, "item": item });
+        line(
+            &session.shared,
+            json!({ "method": method, "params": params }),
+        );
+    };
+    item("item/started", "t", "before");
+    session.shutdown().await.expect("shutdown");
+    item("item/completed", "t", "before");
+    // Of the turn that ended, and of one that nobody had heard of.
+    for turn in ["t", "g"] {
+        item("item/started", turn, "after");
+        item("item/completed", turn, "after");
+    }
+    stream(&session.shared, ANSWER, "g", "m", "Late");
+    tell(&session.shared, "turn/started", "g");
+    tell(&session.shared, "turn/completed", "g");
+    drop(session);
+    let events = told.join().expect("the log");
+    assert_eq!(position(&events, is_exit), events.len() - 1, "{events:#?}");
+}
+
+/// The app closes its log while a session is still being stopped. What is open
+/// ends there and then, once, and as cancelled unless the session had failed;
+/// what Codex still says is not logged.
+#[tokio::test(start_paused = true)]
+async fn what_is_open_when_the_log_closes_ends_at_once() {
+    for failed in [false, true] {
+        let (session, told) = closing_session();
+        line(&session.shared, ask_line(3, "t"));
+        let end = tokio::spawn({
+            let session = Arc::clone(&session);
+            async move {
+                if failed {
+                    teardown(&session.shared).await;
+                } else {
+                    session.shutdown().await.expect("shutdown");
+                }
+            }
+        });
+        closing(&session).await;
+        session.end_in_log();
+        session.end_in_log();
+        tokio::time::timeout(
+            Duration::from_millis(1),
+            session.await_turn_completion("t".to_owned()),
+        )
+        .await
+        .expect("the turn is over at once")
+        .expect("await");
+        tell(&session.shared, "turn/completed", "t");
+        end.await.expect("join");
+        // A later message is refused, and stopped by that person only if the
+        // session had not failed first.
+        let refused = session.send_turn(go()).await.expect_err("closed");
+        let stopped = matches!(refused, AppError::AgentSessionStopped(_));
+        assert_eq!(stopped, !failed, "{refused:?}");
+        drop(session);
+
+        let events = told.join().expect("the log");
+        let ends: Vec<_> = events[2..]
+            .iter()
+            .map(|event| match event {
+                SwarmEvent::AgentPermissionResolved(end) => json!(end.by),
+                SwarmEvent::AgentTurnSettled(end) => json!([end.error, end.cancelled]),
+                SwarmEvent::AgentSessionExited(_) => json!("exit"),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let cancelled = (!failed).then_some(true);
+        assert_eq!(
+            ends,
+            [
+                json!("session_closed"),
+                json!(["The App Closed Before This Turn Ended", cancelled]),
+                json!("exit"),
+            ]
+        );
+    }
+}
+
+/// The log closes while a message is being written to a Codex that reads
+/// nothing. No turn began, so the message goes back to its caller, who ends it.
+#[tokio::test(start_paused = true)]
+async fn a_message_on_its_way_when_the_log_closes_is_given_back() {
+    let (tx, rows) = std::sync::mpsc::channel();
+    let shared = shared_for_test(EventSink::new(tx));
+    let (writer, mut lines) = tokio::sync::mpsc::unbounded_channel();
+    {
+        let mut inner = shared.state.lock();
+        inner.announced = true;
+        inner.writer = Some(writer);
+    }
+    let session = Arc::new(CodexSession {
+        shared,
+        thread_id: THREAD.to_owned(),
+    });
+    let sent = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.send_turn(go()).await }
+    });
+    // Held, so its write never ends.
+    let _message = lines.recv().await.expect("the message");
+    session.end_in_log();
+    let error = tokio::time::timeout(Duration::from_secs(1), sent)
+        .await
+        .expect("given back")
+        .expect("join")
+        .expect_err("no turn");
+    // The app's close is a person's, and it came first.
+    assert_matches!(
+        &error,
+        AppError::AgentSessionStopped(why)
+            if matches!(&**why, AppError::Ipc(m) if m.contains("closed before acknowledging"))
+    );
+    assert_eq!(rows.try_iter().count(), 0);
+}
+
+/// A session with a message on its way: the send, and what stands for Codex's
+/// stdin.
+async fn a_message_on_its_way() -> (
+    Arc<CodexSession>,
+    tokio::task::JoinHandle<Result<TurnId, AppError>>,
+    WriteJob,
+) {
+    let (tx, _) = std::sync::mpsc::channel();
+    let shared = shared_for_test(EventSink::new(tx));
+    let (writer, mut lines) = tokio::sync::mpsc::unbounded_channel();
+    {
+        let mut inner = shared.state.lock();
+        inner.announced = true;
+        inner.writer = Some(writer);
+    }
+    let session = Arc::new(CodexSession {
+        shared,
+        thread_id: THREAD.to_owned(),
+    });
+    let sent = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.send_turn(go()).await }
+    });
+    let message = lines.recv().await.expect("the message");
+    (session, sent, message)
+}
+
+/// Codex refuses a message, and a person stops the session: before that, or
+/// before the sender's task has seen the refusal. Only a stop that came first is
+/// why the message was not taken, and a session that closes because it failed was
+/// stopped by nobody.
+#[tokio::test(start_paused = true)]
+async fn a_message_codex_refused_before_the_stop_was_not_stopped() {
+    for closed_by in [None, Some("its own failure"), Some("a person")] {
+        let (session, sent, message) = a_message_on_its_way().await;
+        let done = message.done.expect("somebody waits for the write");
+        done.send(Ok(())).expect("written");
+        tokio::task::yield_now().await;
+        let stop = || session.shared.state.lock().close_for_a_person();
+        match closed_by {
+            None => {}
+            Some("a person") => stop(),
+            Some(_) => session.shared.state.lock().closing = true,
+        }
+        let error = json!({ "code": -1, "message": "no such model" });
+        line(&session.shared, json!({ "id": 1, "error": error }));
+        stop();
+        let refused = sent.await.expect("join").expect_err("refused");
+        assert!(refused.to_string().contains("no such model"), "{refused}");
+        let stopped = matches!(refused, AppError::AgentSessionStopped(_));
+        assert_eq!(stopped, closed_by == Some("a person"), "{refused:?}");
+    }
+}
+
+/// Codex reads nothing, so the write of a message hangs until a person stops the
+/// session and Codex is killed: that stop is why it failed.
+#[tokio::test(start_paused = true)]
+async fn a_write_that_a_stop_cut_off_was_stopped() {
+    let (session, sent, message) = a_message_on_its_way().await;
+    session.shared.state.lock().close_for_a_person();
+    let done = message.done.expect("somebody waits for the write");
+    done.send(Err("broken pipe".to_owned())).expect("cut off");
+    let refused = sent.await.expect("join").expect_err("refused");
+    assert_matches!(&refused, AppError::AgentSessionStopped(_));
+    assert!(refused.to_string().contains("broken pipe"), "{refused}");
+}
+
+/// Codex's stdin has gone, so the message was refused before anybody came. A
+/// person who stops the session while its last words are awaited did not stop
+/// that message.
+#[tokio::test(start_paused = true)]
+async fn a_message_without_a_way_to_codex_is_not_stopped_by_who_comes_later() {
+    let (session, sent, message) = a_message_on_its_way().await;
+    drop(message);
+    tokio::task::yield_now().await;
+    assert!(!sent.is_finished(), "it waits for what Codex left to say");
+    session.shared.state.lock().close_for_a_person();
+    let refused = sent.await.expect("join").expect_err("refused");
+    assert_matches!(&refused, AppError::Ipc(m) if m.contains("closed before acknowledging"));
+}
+
+/// Nobody can say what Codex does with a message that it never acknowledged, or
+/// whose acknowledgement cannot be read, so the session is torn down for it. The
+/// app closes its log while that kill still runs: the message goes back to its
+/// caller at once, who ends it while the log is open.
+#[tokio::test(start_paused = true)]
+async fn a_message_whose_teardown_outlasts_the_log_is_given_back() {
+    for (acknowledged, why) in [
+        (false, "did not acknowledge"),
+        (true, "acknowledged turn/start without a turn"),
+    ] {
+        let (tx, rows) = std::sync::mpsc::channel();
+        let shared = shared_for_test(EventSink::new(tx));
+        let (writer, mut lines) = tokio::sync::mpsc::unbounded_channel();
+        {
+            let mut inner = shared.state.lock();
+            inner.announced = true;
+            inner.writer = Some(writer);
+        }
+        let session = Arc::new(CodexSession {
+            shared,
+            thread_id: THREAD.to_owned(),
+        });
+        let sent = tokio::spawn({
+            let session = Arc::clone(&session);
+            async move { session.send_turn(go()).await }
+        });
+        let message: WriteJob = lines.recv().await.expect("the message");
+        let done = message.done.expect("somebody waits for the write");
+        done.send(Ok(())).expect("written");
+        if acknowledged {
+            line(&session.shared, json!({ "id": 1, "result": {} }));
+        } else {
+            tokio::time::sleep(session.shared.timeouts.turn_ack).await;
+        }
+        closing(&session).await;
+        assert!(!sent.is_finished(), "{why}: the teardown still runs");
+        session.end_in_log();
+        let error = tokio::time::timeout(Duration::from_millis(1), sent)
+            .await
+            .expect("given back at once")
+            .expect("join")
+            .expect_err("no turn");
+        assert_matches!(&error, AppError::Ai(m) if m.contains(why));
+        assert_eq!(rows.try_iter().count(), 0);
+    }
+}
+
+/// (turn, index, kind, content, partial) of each block, the turn of each settle
+/// and each start, in the order of `rows` as they are on the wire.
+fn told_words(rows: &[Value]) -> Vec<Value> {
+    rows.iter()
+        .filter_map(|row| {
+            let p = &row["payload"];
+            match row["type"].as_str()? {
+                "agent_block" => Some(json!([
+                    p["turnId"],
+                    p["blockIndex"],
+                    p["kind"],
+                    p["content"],
+                    p["partial"]
+                ])),
+                "agent_turn_settled" => Some(json!(["settled", p["turnId"]])),
+                "agent_turn_dispatched" => Some(json!(["started", p["turnId"]])),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The rows a session without an engine has written so far, as on the wire.
+fn wire_rows(rows: &std::sync::mpsc::Receiver<WriterMsg>) -> Vec<Value> {
+    rows.try_iter()
+        .map(|row| serde_json::to_value(row.event).expect("an event is JSON"))
+        .collect()
+}
+
+/// Codex streams `delta` of `item` in `turn`, with the notification `method`.
+fn stream(shared: &Shared, method: &str, turn: &str, item: &str, delta: &str) {
+    let params = json!({ "threadId": THREAD, "turnId": turn, "itemId": item, "delta": delta });
+    line(shared, json!({ "method": method, "params": params }));
+}
+
+const ANSWER: &str = method::AGENT_MESSAGE_DELTA;
+
+/// Codex sends `item/started` or `item/completed` about `item` of `turn`.
+fn item_line(shared: &Shared, method: &str, turn: &str, item: &Value) {
+    let params = json!({ "threadId": THREAD, "turnId": turn, "item": item });
+    line(shared, json!({ "method": method, "params": params }));
+}
+
+/// Codex starts a message in `turn` under the id `item`.
+fn start_message(shared: &Shared, turn: &str, item: &str) {
+    let item = json!({ "type": "agentMessage", "id": item, "text": "" });
+    item_line(shared, "item/started", turn, &item);
+}
+
+/// Codex reports the message `item` of `turn` complete.
+fn complete(shared: &Shared, turn: &str, item: &str, text: &str) {
+    let item = json!({ "type": "agentMessage", "id": item, "text": text });
+    item_line(shared, "item/completed", turn, &item);
+}
+
+/// What Codex said before a person stopped it stays: each item that only
+/// streamed is one block, before the settle, in order, and its reasoning is no
+/// answer. The item that completed is there once, and the next turn is whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn words_a_stop_cut_off_are_kept_before_the_settle() {
+    let h = Harness::new("stopped_mid_words.script");
+    let session = h.spawn().await;
+    let turn = session.send_turn(asked("count", 5)).await.expect("turn");
+    h.wait_until("the words", |events| {
+        events.iter().any(
+            |event| matches!(event, SwarmEvent::AgentTurnDelta(delta) if delta.text == "forty-tw"),
+        )
+    })
+    .await;
+    session.cancel(turn.clone()).await.expect("cancel");
+    let next = session.send_turn(asked("hello", 6)).await.expect("turn");
+    session
+        .await_turn_completion(next.clone())
+        .await
+        .expect("await");
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+
+    assert_eq!(
+        told_words(&h.envelopes()),
+        [
+            json!(["started", turn]),
+            json!([turn, 0, "text", { "text": "I will count." }, null]),
+            json!([turn, 1, "thinking", { "thinking": "Words first.\n\nThen lin" }, true]),
+            json!([turn, 2, "text", { "text": "There are forty-tw" }, true]),
+            json!(["settled", turn]),
+            json!(["started", next]),
+            json!([next, 0, "text", { "text": "Hello." }, null]),
+            json!(["settled", next]),
+        ]
+    );
+    let caused: Vec<_> = h
+        .envelopes()
+        .iter()
+        .filter(|row| row["payload"]["partial"] == true)
+        .map(|row| row["causeSeq"].clone())
+        .collect();
+    assert_eq!(caused, [5, 5]);
+    assert_every_stream_is_closed(&h.events());
+}
+
+/// A server that dies, one that is killed and one that is shut down in the
+/// middle of a message leave the words it had said.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn words_the_end_of_the_server_cut_off_are_kept_before_the_settle() {
+    for (script, words, dies) in [
+        ("death_mid_turn.script", "partial", true),
+        ("stopped_mid_words.script", "There are forty-tw", false),
+    ] {
+        let h = Harness::new(script);
+        let session = h.spawn().await;
+        let turn = session.send_turn(asked("go", 5)).await.expect("turn");
+        h.wait_until("the words", |events| {
+            let said: String = events
+                .iter()
+                .filter_map(|event| match event {
+                    SwarmEvent::AgentTurnDelta(delta) if delta.kind == "text" => {
+                        Some(delta.text.as_str())
+                    }
+                    _ => None,
+                })
+                .collect();
+            said.ends_with(words)
+        })
+        .await;
+        if dies {
+            session
+                .await_turn_completion(turn.clone())
+                .await
+                .expect("await");
+        }
+        session.shutdown().await.expect("shutdown");
+        h.flush().await;
+        let told = told_words(&h.envelopes());
+        let [.., last, end] = told.as_slice() else {
+            panic!("{told:?}");
+        };
+        assert_eq!(
+            (&last[3], &last[4]),
+            (&json!({ "text": words }), &json!(true)),
+            "{script}"
+        );
+        assert_eq!(*end, json!(["settled", turn]));
+        assert_every_stream_is_closed(&h.events());
+    }
+}
+
+/// A turn can end, well or not, and leave an item without its completion. A
+/// completion that names no item, or cannot be read, is none.
+#[test]
+fn words_of_an_item_that_never_completed_are_kept_however_the_turn_ends() {
+    for status in ["completed", "failed", "interrupted"] {
+        let (shared, rows) = waiting_session();
+        stream(&shared, ANSWER, "t", "m", "Half a sen");
+        let item = json!({ "type": "agentMessage", "text": "Half a sentence." });
+        let params = json!({ "threadId": THREAD, "turnId": "t", "item": item });
+        line(
+            &shared,
+            json!({ "method": "item/completed", "params": params }),
+        );
+        line(
+            &shared,
+            turn_line("turn/completed", json!({ "id": "t", "status": status })),
+        );
+        assert_eq!(
+            told_words(&wire_rows(&rows)),
+            [
+                json!(["started", "t"]),
+                json!(["t", 0, "text", { "text": "Half a sen" }, true]),
+                json!(["settled", "t"]),
+            ],
+            "{status}"
+        );
+    }
+}
+
+/// Codex runs one turn at a time, so the start of its next one says that the one
+/// before is over, whatever became of its completion: its words, its question
+/// and its settle come before that start, and nothing of it comes after.
+#[test]
+fn a_new_turn_ends_the_one_it_takes_the_place_of() {
+    for cancelled in [false, true] {
+        let (shared, rows) = waiting_session();
+        shared.state.lock().turn = TurnSlot::Idle;
+        tell(&shared, "turn/started", "g");
+        stream(&shared, ANSWER, "g", "m", "Half");
+        line(&shared, ask_line(3, "g"));
+        let usage = json!({ "total": { "totalTokens": 7 } });
+        let params = json!({ "threadId": THREAD, "turnId": "g", "tokenUsage": usage });
+        line(
+            &shared,
+            json!({ "method": "thread/tokenUsage/updated", "params": params }),
+        );
+        if cancelled {
+            let mut inner = shared.state.lock();
+            inner.unasked.as_mut().expect("its own turn").cancelling = true;
+        }
+        tell(&shared, "turn/started", "h");
+        complete(&shared, "g", "m", "Half a sentence.");
+        tell(&shared, "turn/completed", "g");
+        tell(&shared, "turn/completed", "h");
+        let log = wire_rows(&rows);
+        assert_eq!(
+            told_words(&log),
+            [
+                json!(["started", "g"]),
+                json!(["g", 0, "text", { "text": "Half" }, true]),
+                json!(["settled", "g"]),
+                json!(["started", "h"]),
+                json!(["settled", "h"]),
+            ]
+        );
+        assert_eq!(question_faults(&log), [""; 0]);
+        assert_eq!(turn_faults(&log), [""; 0]);
+        let payload = |kind: &str| {
+            let row = log.iter().find(|row| row["type"] == kind);
+            row.expect(kind)["payload"].clone()
+        };
+        let settle = payload("agent_turn_settled");
+        assert_eq!(
+            settle["error"],
+            "Codex Began Another Turn Before This One Ended"
+        );
+        assert_eq!(settle["cancelled"] == true, cancelled);
+        assert_eq!(settle["usage"], usage);
+        let by = payload("agent_permission_resolved")["by"].take();
+        assert_eq!(by == "turn_cancelled", cancelled, "{by}");
+    }
+}
+
+/// A line about a turn that comes after its settle is not logged, whether or not
+/// the turn had words before, but for the end of a call that ran by then: this
+/// command began too late to have a call in the log.
+#[test]
+fn a_turn_says_nothing_new_after_its_settle() {
+    let command = json!({
+        "type": "commandExecution", "id": "c", "command": "make", "cwd": "/w",
+        "status": "completed",
+    });
+    for before in [None, Some("\n"), Some("Late")] {
+        let (shared, rows) = waiting_session();
+        tell(&shared, "turn/started", "t");
+        if let Some(words) = before {
+            stream(&shared, ANSWER, "t", "m", words);
+        }
+        tell(&shared, "turn/completed", "t");
+        let told = told_words(&wire_rows(&rows));
+        assert_eq!(told.last(), Some(&json!(["settled", "t"])));
+
+        stream(&shared, ANSWER, "t", "m", "Late");
+        complete(&shared, "t", "m", "Late words.");
+        for (method, late) in [
+            ("item/started", json!({ "item": command })),
+            ("item/completed", json!({ "item": command })),
+            (
+                "model/rerouted",
+                json!({ "fromModel": "a", "toModel": "b", "reason": "r" }),
+            ),
+        ] {
+            let mut params = late;
+            params["threadId"] = json!(THREAD);
+            params["turnId"] = json!("t");
+            line(&shared, json!({ "method": method, "params": params }));
+        }
+        assert_eq!(wire_rows(&rows), [json!(null); 0], "{before:?}");
+    }
+}
+
+/// `exec_command` leaves a command running, so the turn that began it can be
+/// over, for any number of turns, when it ends. Its result is in the log, once,
+/// with the cause of its call, and it neither begins the turn again nor stops the
+/// one that runs.
+#[test]
+fn a_command_that_outlives_its_turn_has_its_result_and_starts_nothing() {
+    for turns_between in [0, 1, 40] {
+        let (shared, rows) = waiting_session();
+        let from = shared.state.lock().origin.provenance();
+        let command = |status: &str, exit: Option<i64>| {
+            json!({
+                "type": "commandExecution", "id": "c", "command": "pnpm dev", "cwd": "/w",
+                "status": status, "exitCode": exit,
+            })
+        };
+        let of_t0 = |method: &str, item: Value| {
+            let params = json!({ "threadId": THREAD, "turnId": "t0", "item": item });
+            line(&shared, json!({ "method": method, "params": params }));
+        };
+        of_t0("item/started", command("inProgress", None));
+        tell(&shared, "turn/completed", "t0");
+        for turn in 1..=turns_between {
+            let turn = format!("t{turn}");
+            {
+                // What `send_turn` does for the next message.
+                let mut inner = shared.state.lock();
+                inner.turn = TurnSlot::Starting;
+                inner.origin = asked("next", 6).origin();
+                inner.begun = Arc::default();
+            }
+            tell(&shared, "turn/started", &turn);
+            tell(&shared, "turn/completed", &turn);
+        }
+        tell(&shared, "turn/started", "goal");
+        for _ in 0..2 {
+            of_t0("item/completed", command("failed", Some(1)));
+        }
+        assert!(shared.state.lock().is_unasked("goal"), "it still runs");
+        tell(&shared, "turn/completed", "goal");
+
+        let rows: Vec<_> = rows.try_iter().collect();
+        let log: Vec<_> = rows
+            .iter()
+            .map(|row| serde_json::to_value(&row.event).expect("an event is JSON"))
+            .collect();
+        assert_eq!(turn_faults(&log), [""; 0], "{turns_between} turns later");
+        let of_the_turn: Vec<_> = log
+            .iter()
+            .filter(|row| row["payload"]["turnId"] == "t0")
+            .map(|row| row["type"].as_str().expect("a type"))
+            .collect();
+        assert_eq!(
+            of_the_turn,
+            [
+                "agent_turn_dispatched",
+                "agent_tool_call",
+                "agent_turn_settled",
+                "agent_tool_result"
+            ]
+        );
+        let result = rows
+            .iter()
+            .find_map(|row| match &row.event {
+                SwarmEvent::AgentToolResult(result) => Some((result, row.provenance.clone())),
+                _ => None,
+            })
+            .expect("the result");
+        assert_eq!((result.0.is_error, result.1), (true, from));
+    }
+}
+
+/// Codex completes a turn before it begins the next, and the adapter need not
+/// lean on that for a message's turn. Should one of Codex's own begin first, the
+/// message is still ended by its own completion, and the end of either turn
+/// writes its own words and leaves the other's open.
+#[test]
+fn a_turn_that_ends_leaves_the_words_of_the_one_that_runs() {
+    let (shared, rows) = waiting_session();
+    tell(&shared, "turn/started", "t");
+    tell(&shared, "turn/started", "g");
+    stream(&shared, ANSWER, "t", "m", "Half");
+    stream(&shared, ANSWER, "g", "n", "Another");
+    tell(&shared, "turn/completed", "t");
+    complete(&shared, "g", "n", "Another answer.");
+    tell(&shared, "turn/completed", "g");
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "t"]),
+            json!(["started", "g"]),
+            json!(["t", 0, "text", { "text": "Half" }, true]),
+            json!(["settled", "t"]),
+            json!(["g", 1, "text", { "text": "Another answer." }, null]),
+            json!(["settled", "g"]),
+        ]
+    );
+}
+
+/// Codex passes on the ids of the model service, which can name two items of a
+/// turn alike. Both ran, so both are in the log, whole or as far as they got.
+#[test]
+fn two_items_of_a_turn_that_share_an_id_are_both_in_the_log() {
+    let (shared, rows) = waiting_session();
+    for text in ["First.", "Second.", "Cut"] {
+        start_message(&shared, "t", "m");
+        stream(&shared, ANSWER, "t", "m", text);
+        if text != "Cut" {
+            complete(&shared, "t", "m", text);
+        }
+    }
+    tell(&shared, "turn/completed", "t");
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "t"]),
+            json!(["t", 0, "text", { "text": "First." }, null]),
+            json!(["t", 0, "text", { "text": "Second." }, null]),
+            json!(["t", 0, "text", { "text": "Cut" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+
+    // The second begins to think afresh, whatever part the first one ended on.
+    let (shared, rows) = waiting_session();
+    let think = |part: i64, delta: &str| {
+        let params = json!({
+            "threadId": THREAD, "turnId": "t", "itemId": "r", "summaryIndex": part, "delta": delta,
+        });
+        let method = method::REASONING_SUMMARY_TEXT_DELTA;
+        line(&shared, json!({ "method": method, "params": params }));
+    };
+    let reasoning = json!({ "type": "reasoning", "id": "r", "summary": ["One", "Two"] });
+    item_line(&shared, "item/started", "t", &reasoning);
+    think(0, "One");
+    think(1, "Two");
+    item_line(&shared, "item/completed", "t", &reasoning);
+    item_line(&shared, "item/started", "t", &reasoning);
+    think(0, "Cut");
+    tell(&shared, "turn/completed", "t");
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "t"]),
+            json!(["t", 0, "thinking", { "thinking": "One\n\nTwo" }, null]),
+            json!(["t", 0, "thinking", { "thinking": "Cut" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+
+    // Codex runs two calls of one response at once, and starts only one of them
+    // (measured, 0.181.0-alpha.18, 2026-12-26). `true` starts a call.
+    let after_each_other = [(true, "one"), (false, "one"), (true, "two"), (false, "two")];
+    let the_same = [(true, "one"), (false, "one"), (true, "one"), (false, "one")];
+    let at_once = [(true, "two"), (false, "two"), (false, "one")];
+    let and_repeated = [
+        (true, "two"),
+        (false, "two"),
+        (false, "one"),
+        (false, "two"),
+    ];
+    for (wire, calls, results) in [
+        (&after_each_other[..], 2, ["one", "two"]),
+        (&the_same, 2, ["one", "one"]),
+        (&at_once, 1, ["two", "one"]),
+        (&and_repeated, 1, ["two", "one"]),
+    ] {
+        let (shared, rows) = waiting_session();
+        for &(starts, output) in wire {
+            let item = json!({
+                "type": "commandExecution", "id": "c", "command": "ls", "cwd": "/w",
+                "status": "completed", "aggregatedOutput": output,
+            });
+            let method = if starts {
+                "item/started"
+            } else {
+                "item/completed"
+            };
+            item_line(&shared, method, "t", &item);
+        }
+        let rows = wire_rows(&rows);
+        let of = |kind: &str| rows.iter().filter(|row| row["type"] == kind).count();
+        let told: Vec<_> = rows
+            .iter()
+            .filter(|row| row["type"] == "agent_tool_result")
+            .map(|row| &row["payload"]["content"]["aggregatedOutput"])
+            .collect();
+        assert_eq!(told, results, "{wire:?}");
+        assert_eq!(of("agent_tool_call"), calls, "{wire:?}");
+    }
+}
+
+/// An item whose id starts again before it completed keeps its words. They are a
+/// block of their own, cut off unless the item completes after all, and none of
+/// the words are in the log twice.
+#[test]
+fn an_item_left_open_when_its_id_starts_again_keeps_its_words() {
+    let whole = |text: &str| json!(["t", 0, "text", { "text": text }, null]);
+    let cut = |text: &str| json!(["t", 0, "text", { "text": text }, true]);
+    for (completed, blocks) in [
+        (&[][..], [cut("First."), cut("Second.")]),
+        (&["Second."], [cut("First."), whole("Second.")]),
+        // What Codex completes need not be word for word what it streamed.
+        (&["Second"], [cut("First."), whole("Second")]),
+        (&["First."], [whole("First."), cut("Second.")]),
+        (&["First.", "Second."], [whole("First."), whole("Second.")]),
+    ] {
+        let (shared, rows) = waiting_session();
+        for text in ["First.", "Second."] {
+            start_message(&shared, "t", "m");
+            stream(&shared, ANSWER, "t", "m", text);
+        }
+        for text in completed {
+            complete(&shared, "t", "m", text);
+        }
+        tell(&shared, "turn/completed", "t");
+        let told = told_words(&wire_rows(&rows));
+        assert_eq!(told[1..3], blocks, "{completed:?}");
+        assert_eq!(told.len(), 4, "{completed:?}: {told:?}");
+    }
+
+    // Codex streams an answer again from its start.
+    let (shared, rows) = waiting_session();
+    for _ in 0..2 {
+        start_message(&shared, "t", "m");
+        stream(&shared, ANSWER, "t", "m", "Whole.");
+    }
+    complete(&shared, "t", "m", "Whole.");
+    tell(&shared, "turn/completed", "t");
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "t"]),
+            whole("Whole."),
+            json!(["settled", "t"])
+        ]
+    );
+
+    // The message waits while a turn of Codex's own is cut off, and its turn has an
+    // item under the same id.
+    let (shared, rows) = waiting_session();
+    let own = json!({ "id": "g", "status": "inProgress", "rootTurnId": "root" });
+    line(&shared, turn_line("turn/started", own));
+    for turn in ["g", "t"] {
+        start_message(&shared, turn, "m");
+        stream(&shared, ANSWER, turn, "m", turn);
+        tell(&shared, "turn/completed", turn);
+    }
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "g"]),
+            json!(["g", 0, "text", { "text": "g" }, true]),
+            json!(["settled", "g"]),
+            json!(["started", "t"]),
+            json!(["t", 0, "text", { "text": "t" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+
+    // An item of another turn is not the one that starts, nor its completion a
+    // repeat.
+    let (shared, rows) = waiting_session();
+    tell(&shared, "turn/started", "t");
+    tell(&shared, "turn/started", "g");
+    start_message(&shared, "g", "m");
+    stream(&shared, ANSWER, "g", "m", "Same");
+    start_message(&shared, "t", "m");
+    for turn in ["g", "t"] {
+        complete(&shared, turn, "m", "Same.");
+        tell(&shared, "turn/completed", turn);
+    }
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "t"]),
+            json!(["started", "g"]),
+            json!(["g", 0, "text", { "text": "Same." }, null]),
+            json!(["settled", "g"]),
+            json!(["t", 0, "text", { "text": "Same." }, null]),
+            json!(["settled", "t"]),
+        ]
+    );
+}
+
+/// Reasoning that Codex streams again from its start under the same id is in the
+/// log once on each of its streams, as Codex completed it.
+#[test]
+fn reasoning_streamed_again_under_its_id_is_written_once() {
+    let (shared, rows) = waiting_session();
+    let think = |method: &str, index: (&str, usize), delta: &str| {
+        let mut params =
+            json!({ "threadId": THREAD, "turnId": "t", "itemId": "r", "delta": delta });
+        params[index.0] = index.1.into();
+        line(&shared, json!({ "method": method, "params": params }));
+    };
+    let open = json!({ "type": "reasoning", "id": "r", "summary": [], "content": [] });
+    for _ in 0..2 {
+        item_line(&shared, "item/started", "t", &open);
+        think(
+            method::REASONING_SUMMARY_TEXT_DELTA,
+            ("summaryIndex", 0),
+            "In short",
+        );
+        think(
+            method::REASONING_TEXT_DELTA,
+            ("contentIndex", 0),
+            "At length",
+        );
+    }
+    let done = json!({
+        "type": "reasoning", "id": "r", "summary": ["In short"], "content": ["At length"],
+    });
+    item_line(&shared, "item/completed", "t", &done);
+    tell(&shared, "turn/completed", "t");
+    let told = told_words(&wire_rows(&rows));
+    assert!(told.iter().all(|row| row[4] != json!(true)), "{told:?}");
+}
+
+/// A completion takes no words of an item of another turn that has its id.
+#[test]
+fn a_completion_leaves_the_open_words_of_another_turn() {
+    let (shared, rows) = waiting_session();
+    tell(&shared, "turn/started", "t");
+    tell(&shared, "turn/started", "g");
+    for turn in ["t", "g"] {
+        start_message(&shared, turn, "m");
+        stream(&shared, ANSWER, turn, "m", turn);
+    }
+    complete(&shared, "g", "m", "g");
+    for turn in ["g", "t"] {
+        tell(&shared, "turn/completed", turn);
+    }
+    assert_eq!(
+        told_words(&wire_rows(&rows))[2..],
+        [
+            json!(["g", 0, "text", { "text": "g" }, null]),
+            json!(["settled", "g"]),
+            json!(["t", 0, "text", { "text": "t" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+}
+
+/// An item is in the log once. One that completes while the session is torn
+/// down is written as Codex completed it; one that completes after its words
+/// were written is not written again, and nothing streams into a turn that is
+/// over.
+#[tokio::test(start_paused = true)]
+async fn an_item_that_completes_late_is_written_once() {
+    let (session, told) = closing_session();
+    stream(&session.shared, ANSWER, "t", "late", "Half");
+    stream(&session.shared, ANSWER, "t", "never", "Some");
+    let end = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.shutdown().await }
+    });
+    closing(&session).await;
+    complete(&session.shared, "t", "late", "Half a sentence.");
+    end.await.expect("join").expect("shutdown");
+    complete(&session.shared, "t", "never", "Some words.");
+    drop(session);
+    let rows: Vec<_> = told
+        .join()
+        .expect("the log")
+        .into_iter()
+        .map(|event| serde_json::to_value(event).expect("an event is JSON"))
+        .collect();
+    assert_eq!(
+        told_words(&rows),
+        [
+            json!(["started", "t"]),
+            json!(["t", 0, "text", { "text": "Half a sentence." }, null]),
+            json!(["t", 1, "text", { "text": "Some" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+
+    let (shared, rows) = waiting_session();
+    stream(&shared, ANSWER, "t", "m", "Half");
+    tell(&shared, "turn/completed", "t");
+    stream(&shared, ANSWER, "t", "m", " a sentence.");
+    complete(&shared, "t", "m", "Half a sentence.");
+    let rows = wire_rows(&rows);
+    assert_eq!(rows.len(), 4, "start, delta, block, settle: {rows:?}");
+
+    // Nor is a second completion one, of words or of a call.
+    let (shared, rows) = waiting_session();
+    for _ in 0..2 {
+        complete(&shared, "t", "m", "Whole");
+        let item = json!({
+            "type": "commandExecution", "id": "c", "command": "ls", "cwd": "/w",
+            "status": "completed",
+        });
+        let params = json!({ "threadId": THREAD, "turnId": "t", "item": item });
+        line(
+            &shared,
+            json!({ "method": "item/completed", "params": params }),
+        );
+    }
+    let rows = wire_rows(&rows);
+    let kinds: Vec<_> = rows.iter().map(|row| &row["type"]).collect();
+    assert_eq!(
+        kinds,
+        ["agent_turn_dispatched", "agent_block", "agent_tool_result"]
+    );
+
+    // What still streams for an item that has completed is no second block.
+    let (shared, rows) = waiting_session();
+    stream(&shared, ANSWER, "t", "m", "Whole");
+    complete(&shared, "t", "m", "Whole");
+    stream(&shared, ANSWER, "t", "m", " late");
+    complete(&shared, "t", "whole", "Never streamed");
+    stream(&shared, ANSWER, "t", "whole", " late");
+    tell(&shared, "turn/completed", "t");
+    let rows = wire_rows(&rows);
+    assert_eq!(
+        told_words(&rows),
+        [
+            json!(["started", "t"]),
+            json!(["t", 0, "text", { "text": "Whole" }, null]),
+            json!(["t", 1, "text", { "text": "Never streamed" }, null]),
+            json!(["settled", "t"]),
+        ]
+    );
+    assert_eq!(rows.len(), 5, "and one delta: {rows:?}");
+}
+
+/// The app closes its log while Codex speaks.
+#[tokio::test(start_paused = true)]
+async fn words_are_kept_when_the_log_closes() {
+    let (session, told) = closing_session();
+    stream(
+        &session.shared,
+        method::REASONING_SUMMARY_TEXT_DELTA,
+        "t",
+        "r",
+        "Think",
+    );
+    stream(&session.shared, ANSWER, "t", "m", "Half");
+    stream(&session.shared, ANSWER, "t", "blank", "\n");
+    session.end_in_log();
+    drop(session);
+    let rows: Vec<_> = told
+        .join()
+        .expect("the log")
+        .into_iter()
+        .map(|event| serde_json::to_value(event).expect("an event is JSON"))
+        .collect();
+    assert_eq!(
+        told_words(&rows),
+        [
+            json!(["started", "t"]),
+            json!(["t", 0, "thinking", { "thinking": "Think" }, true]),
+            json!(["t", 1, "text", { "text": "Half" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+}
+
+/// A token that came in two deltas is one token, and what a session holds for
+/// items that never complete has a bound.
+#[test]
+fn words_that_are_kept_are_redacted_and_bounded() {
+    let (shared, rows) = waiting_session();
+    stream(&shared, ANSWER, "t", "m", "The key is ghp_aaaaaaaaaa");
+    stream(&shared, ANSWER, "t", "m", "bbbbbbbbbbbbbbbbbbbbbbbbbb, so");
+    tell(&shared, "turn/completed", "t");
+    let told = told_words(&wire_rows(&rows));
+    assert_eq!(told[1][3], json!({ "text": "The key is [REDACTED], so" }));
+
+    let (shared, rows) = waiting_session();
+    let long = "語 ".repeat(100_000);
+    for item in ["a", "b"] {
+        for _ in 0..4 {
+            stream(&shared, ANSWER, "t", item, &long);
+        }
+    }
+    tell(&shared, "turn/completed", "t");
+    let kept: Vec<_> = told_words(&wire_rows(&rows))
+        .iter()
+        .filter_map(|row| row[3]["text"].as_str().map(str::to_owned))
+        .collect();
+    assert!(long.repeat(4).starts_with(&kept[0]), "from the start");
+    let held: usize = kept.iter().map(String::len).sum();
+    assert!((1 << 20) - 4 < held && held <= 1 << 20, "{held}");
+
+    let (shared, rows) = waiting_session();
+    for item in 0..70 {
+        stream(&shared, ANSWER, "t", &item.to_string(), "word");
+    }
+    tell(&shared, "turn/completed", "t");
+    let kept = told_words(&wire_rows(&rows));
+    assert_eq!(kept.len(), 1 + 64 + 1, "start, words, settle");
+}
+
+/// Words that did not fit are gone. An item that completes later makes room, and
+/// what then still streams is not put behind the gap.
+#[test]
+fn words_that_are_kept_have_no_gap() {
+    let (shared, rows) = waiting_session();
+    let streamed = "a word ".repeat(1000);
+    stream(&shared, ANSWER, "t", "long", &" ".repeat((1 << 20) - 3000));
+    stream(&shared, ANSWER, "t", "cut", &streamed);
+    complete(&shared, "t", "long", "whole");
+    stream(&shared, ANSWER, "t", "cut", "the end");
+    tell(&shared, "turn/completed", "t");
+    let told = told_words(&wire_rows(&rows));
+    let kept = told[2][3]["text"].as_str().expect("the words that fit");
+    assert!(streamed.starts_with(kept), "{kept}");
+    assert!((2990..=3000).contains(&kept.len()), "{}", kept.len());
+
+    // Nor are the words of an item whose first ones found no place.
+    let (shared, rows) = waiting_session();
+    for item in 0..64 {
+        stream(&shared, ANSWER, "t", &item.to_string(), "word");
+    }
+    stream(&shared, ANSWER, "t", "late", "Do not ");
+    complete(&shared, "t", "0", "word");
+    stream(&shared, ANSWER, "t", "late", "delete it");
+    stream(&shared, ANSWER, "t", "new", "From the start");
+    tell(&shared, "turn/completed", "t");
+    let told = told_words(&wire_rows(&rows));
+    assert!(told.iter().all(|row| row[3]["text"] != "delete it"));
+    assert_eq!(told[told.len() - 2][3], json!({ "text": "From the start" }));
+}
+
+/// The bound falls into a token. What is left of a token is not known as one, so
+/// it goes with the rest; a long text without a space is no token and stays.
+#[test]
+fn no_part_of_a_token_is_kept_at_the_bound() {
+    const BOUND: usize = 1 << 20;
+    for (token, fits) in [
+        (format!("npm_{}", "a1B2".repeat(9)), 39),
+        (concat!("AKIA", "IOSFODNN7EXAMPLE").to_owned(), 19),
+        (format!("ghp_{}", "aB".repeat(18)), 23),
+        ("https://user:hunter2hunter2@h.com".to_owned(), 25),
+    ] {
+        let (shared, rows) = waiting_session();
+        let before = "a b ".repeat(BOUND / 4)[..BOUND - fits - 1].to_owned() + " ";
+        stream(&shared, ANSWER, "t", "m", &format!("{before}{token} end"));
+        tell(&shared, "turn/completed", "t");
+        let told = told_words(&wire_rows(&rows));
+        assert!(
+            told[1][3]["text"] == before,
+            "{token}: more than the text before it"
+        );
+    }
+    let (shared, rows) = waiting_session();
+    stream(&shared, ANSWER, "t", "m", &"a".repeat(BOUND + 1));
+    tell(&shared, "turn/completed", "t");
+    let told = told_words(&wire_rows(&rows));
+    assert_eq!(told[1][3]["text"].as_str().map(str::len), Some(BOUND));
 }
 
 // ── Probe ────────────────────────────────────────────────────────────

@@ -11,12 +11,16 @@ import type { Need, Needs } from "#lib/recorder/digest";
 import { titled } from "#lib/recorder/marks";
 import { type Action, describeCall } from "#lib/recorder/payload";
 import {
+  callAt,
+  type EndedBy,
   type Lane,
   type Moment,
   type PermissionRequest,
+  type Prompt,
   type Recording,
   tornAfter,
   tornIn,
+  wasStopped,
 } from "#lib/recorder/recording";
 
 /** A sentence, and what it quotes from the log. */
@@ -47,6 +51,21 @@ export function dollars(amount: number): string {
 
 export function tokens(amount: number, plus = ""): string {
   return `${COMPACT.format(amount)}${plus} Tokens`;
+}
+
+const SIZE = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+
+function sizeOf(bytes: number): string {
+  if (bytes < 1024) return pluralize("Byte", bytes);
+  const kib = bytes / 1024;
+  return kib < 1024 ? `${SIZE.format(kib)} KiB` : `${SIZE.format(kib / 1024)} MiB`;
+}
+
+/** How much of a message the log holds, "The First 256 KiB Of 1.2 MiB"; null when that is all of it, or nothing. */
+export function cutWords({ text, truncated, bytes }: Prompt): string | null {
+  if (text === null || !truncated) return null;
+  const kept = `The First ${sizeOf(new TextEncoder().encode(text).length)}`;
+  return bytes === null ? `${kept} Only` : `${kept} Of ${sizeOf(bytes)}`;
 }
 
 const PROVIDERS: Readonly<Record<string, string>> = { claude_code: "Claude Code", codex: "Codex" };
@@ -145,11 +164,22 @@ export function tell(recording: Recording, moment: Moment): Line {
       return line("Turn Failed", error === null ? null : escapeForDisplay(error));
     }
     case "interrupted":
-      return line("Turn Interrupted");
     case "cut":
-      return line("Turn Cut Off With Its Process");
+      if (recording.turns.get(moment.turn)?.cancelled) return line("Turn Stopped");
+      return line(moment.kind === "cut" ? "Turn Cut Off With Its Process" : "Turn Interrupted");
     case "silent":
       return line("Went Silent Mid-Turn");
+    case "sent": {
+      const prompt = recording.prompts.get(moment.seq);
+      const said = prompt?.text ?? null;
+      const lost = prompt?.state === "lost" ? ", What Became Of It Is Not Known" : "";
+      return line(`Was Sent A Message${lost}`, said && escapeForDisplay(said));
+    }
+    case "unsent": {
+      const { error = null, cancelled = false } = recording.prompts.get(moment.prompt) ?? {};
+      if (cancelled) return line("Was Stopped Before It Got A Message");
+      return line("Did Not Get A Message", error && escapeForDisplay(error));
+    }
     case "asked": {
       const request = recording.requests.get(moment.seq);
       if (request === undefined) return line("Asked You");
@@ -182,6 +212,7 @@ export function tell(recording: Recording, moment: Moment): Line {
     case "killed":
       return line(`Killed${byWhom(recording, moment.by, moment.worker)}`);
     case "exited":
+      if (lane !== undefined && wasStopped(lane, moment.seq)) return line("Its Agent Was Stopped");
       return line(isShellOnly(lane, moment.seq) ? "Its Shell Exited" : "Stopped By Itself");
     case "state":
       return line("Changed State To", titled(moment.state));
@@ -197,8 +228,7 @@ export function tell(recording: Recording, moment: Moment): Line {
       return line("Wrote", escapePathForDisplay(moment.path), true);
     case "called":
     case "result": {
-      const calls = recording.turns.get(moment.turn)?.calls;
-      const call = calls?.find(({ id }) => id === moment.call);
+      const call = callAt(recording, moment);
       if (call === undefined) return line("Used A Tool");
       const said = callLine(call.name, call.input, lane?.root ?? null);
       return moment.kind === "called" ? said : { ...said, words: `Done ${said.words}` };
@@ -258,8 +288,11 @@ export function stateLine(
       if (at - lane.since >= 60_000) return line(`Idle ${elapsed(at - lane.since)}`);
       if (lane.turn === null) return line("Just Started");
       return line(lane.turn.outcome === "finished" ? "Just Finished" : "Just Stopped");
-    case "agentGone":
-      return line(`Agent Exited ${short ? "" : "At "}${when(lane.since)}`);
+    case "agentGone": {
+      const exit = lane.lane.agentExits.findLast((seq) => recording.log.timeOf(seq) <= lane.since);
+      const how = exit !== undefined && wasStopped(lane.lane, exit) ? "Stopped" : "Exited";
+      return line(`Agent ${how} ${short ? "" : "At "}${when(lane.since)}`);
+    }
     case "lastHeard":
       return line(`${short ? "Heard" : "Last Heard"} ${when(lane.since)}`);
     case "terminal":
@@ -348,7 +381,22 @@ export function remedyWords(remedy: string): string {
   return REMEDIES[remedy] ?? titled(remedy.replaceAll(/([a-z])([A-Z])/g, "$1 $2"));
 }
 
-/** How a request ended, and what the log leaves out. No event of it is an answer, so none can be said to be missing. */
+/** How a request ended, by its own row; `took` is how long it waited. */
+const ENDED: Readonly<Record<EndedBy, (request: PermissionRequest, took: string) => string>> = {
+  user: ({ outcome }, took) =>
+    `You ${outcome === "denied" ? "Denied" : "Allowed"} It After ${took}`,
+  timeout: (_, took) => `Nobody Answered, So It Was Denied After ${took}`,
+  turn_cancelled: () => "The Turn Was Stopped Before Anybody Answered",
+  provider: (_, took) => `The Agent Withdrew It After ${took}`,
+  turn_ended: () => "The Turn Ended Before Anybody Answered",
+  session_closed: () => "The Agent's Process Ended Before Anybody Answered",
+};
+
+/**
+ * How a request ended, and what the log leaves out. One without a row of its
+ * own end (`by`) is told by what followed: an older build recorded no answer,
+ * so none can be said to be missing.
+ */
 export function answerWords(
   recording: Recording,
   request: PermissionRequest,
@@ -360,6 +408,14 @@ export function answerWords(
       : "No Answer Is Recorded Yet";
   }
   const took = request.end === null ? null : elapsed(request.end - request.at);
+  if (request.by !== null && took !== null) {
+    const stopped =
+      request.by === "session_closed" && recording.turns.get(request.turn ?? "")?.cancelled;
+    const words = stopped
+      ? "The Session Was Stopped Before Anybody Answered"
+      : ENDED[request.by](request, took);
+    return request.note === null ? words : `${words}: ${escapeForDisplay(request.note)}`;
+  }
   switch (request.outcome) {
     case "allowed":
       return `Allowed. The Answer Itself Is Not Recorded; Its Result Arrived ${took} Later`;

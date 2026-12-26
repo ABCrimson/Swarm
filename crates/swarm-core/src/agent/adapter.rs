@@ -79,6 +79,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::AppError;
+use crate::events::Provenance;
 
 /// A future boxed for storage behind a trait object — the hand-written
 /// equivalent of what `#[async_trait]` generates. The crate's one boxed
@@ -356,12 +357,67 @@ pub struct AgentSpawnSpec {
 
 /// One turn's input: the provider-agnostic shape the scheduler and every
 /// adapter share. Tool configuration is fixed per session at spawn, not
-/// per turn.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// per turn. Its `Debug` leaves the prompt out.
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnInput {
     /// The user-authored (or tool-injected) prompt text for this turn.
     pub prompt: String,
+    /// The recorded request this turn answers.
+    #[serde(default)]
+    pub request_id: Option<Uuid>,
+    /// The seq of its `agent_turn_requested`.
+    #[serde(default)]
+    pub cause_seq: Option<u64>,
+}
+
+impl std::fmt::Debug for TurnInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnInput")
+            .field("request_id", &self.request_id)
+            .field("cause_seq", &self.cause_seq)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TurnInput {
+    /// Where this turn came from, which outlives the prompt a provider takes.
+    pub(crate) fn origin(&self) -> TurnOrigin {
+        TurnOrigin {
+            request_id: self.request_id,
+            cause_seq: self.cause_seq,
+        }
+    }
+}
+
+/// What a turn's events say of where it came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct TurnOrigin {
+    /// The recorded request the turn answers.
+    pub(crate) request_id: Option<Uuid>,
+    /// The seq of its `agent_turn_requested`.
+    pub(crate) cause_seq: Option<u64>,
+}
+
+impl TurnOrigin {
+    /// The attribution of an event of this turn: caused by its request, and
+    /// by no other worker.
+    pub(crate) fn provenance(self) -> Provenance {
+        Provenance {
+            origin_worker: None,
+            cause_seq: self.cause_seq,
+        }
+    }
+}
+
+impl From<&str> for TurnInput {
+    /// A prompt that answers no recorded request.
+    fn from(prompt: &str) -> Self {
+        Self {
+            prompt: prompt.to_owned(),
+            ..Self::default()
+        }
+    }
 }
 
 /// A human's (or a policy's) answer to one [`crate::events::emitter::AgentPermissionRequestPayload`].
@@ -525,6 +581,13 @@ pub trait AgentSession: Send + Sync {
     /// Returns [`AppError::AgentSessionBusy`] if a turn is already in
     /// flight on this session — see the trait's concurrency contract
     /// above. Never queues internally.
+    ///
+    /// **Who ends the request.** `Err` means the session has written no
+    /// start (`agent_turn_dispatched`) and no `agent_turn_settled` for the
+    /// request, and never will: the caller ends it, as stopped by a person
+    /// exactly when it is an [`AppError::AgentSessionStopped`]. `Ok(id)` means
+    /// the session has written, or will write, exactly one
+    /// `agent_turn_settled` under that id.
     fn send_turn(&self, turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>>;
 
     /// Resolves once `turn` reaches a terminal settlement — the SAME
@@ -560,11 +623,17 @@ pub trait AgentSession: Send + Sync {
     /// Answers a pending `agent_permission_request` by `req`'s id. See
     /// [`PermissionDecision`]'s Condition C doc — the gate this
     /// resolves must be a real one, not an `allowedTools` list.
+    ///
+    /// `true` when this call's answer is the one the log records, `false`
+    /// when the question is not open: it was answered, withdrawn or never
+    /// asked. A `note` reaches the provider only with a denial, and only
+    /// where the provider takes one.
     fn respond_permission(
         &self,
         req: PermissionId,
         decision: PermissionDecision,
-    ) -> BoxFuture<'_, Result<(), AppError>>;
+        note: Option<String>,
+    ) -> BoxFuture<'_, Result<bool, AppError>>;
 
     /// Tears the session down (graceful stop if the provider supports
     /// one, kill otherwise) and returns how the process ended.
@@ -591,13 +660,25 @@ pub trait AgentSession: Send + Sync {
     /// would otherwise wait forever for an
     /// `agent_turn_settled` that never arrives. Every implementation of
     /// this method MUST itself emit a synthesized `agent_turn_settled`
-    /// (`status: `[`AgentTurnStatus::Error`]`) for any turn still in
-    /// flight at the moment `shutdown` runs. **Killed turns lose cost
+    /// (`status: `[`AgentTurnStatus::Error`]`) for a turn in flight that
+    /// the child has not ended with a receipt of its own by the time it is
+    /// dead. **Killed turns lose cost
     /// data** (no `result` line to read `total_cost_usd` from) — the
     /// synthesized settlement's `costUsd`/`usage` are `None`, honestly,
     /// not a fabricated estimate. See the trait's concurrency contract
     /// above for the "never zero, never two" half of this invariant.
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>>;
+
+    /// Ends now, in the log, each question and turn that is still open, because
+    /// the app closes its log before [`Self::shutdown`] is done or could begin.
+    /// The app's close is a person's, so the turns settle as cancelled, unless
+    /// the session had failed before. Nothing that the provider still does is
+    /// logged after this, and a shutdown under way goes on. Never waits. A
+    /// second call, or one after the shutdown, changes nothing.
+    ///
+    /// The default does nothing, which is right only for a session whose
+    /// `shutdown` waits for no process.
+    fn end_in_log(&self) {}
 }
 
 #[cfg(test)]
@@ -657,6 +738,8 @@ mod tests {
                         .unwrap_or_else(|| "mock-model".to_string()),
                     cwd: spec.cwd.clone(),
                     capabilities: self.capabilities(),
+                    trust_tier: None,
+                    resumed: None,
                 },
             ));
             Ok(Box::new(MockAgentSession::new(
@@ -733,6 +816,7 @@ mod tests {
                         block_index: 0,
                         kind: "text".to_string(),
                         text: turn.prompt.clone(),
+                        restart: None,
                     },
                 ));
                 self.sink.emit(SwarmEvent::AgentBlock(AgentBlockPayload {
@@ -741,6 +825,7 @@ mod tests {
                     block_index: 0,
                     kind: "text".to_string(),
                     content: serde_json::json!({ "text": turn.prompt }),
+                    partial: None,
                 }));
 
                 self.state.lock().in_flight_turn = None;
@@ -754,6 +839,8 @@ mod tests {
                         usage: None,
                         duration_ms: 12,
                         num_turns: Some(1),
+                        cancelled: None,
+                        request_id: None,
                     },
                 ));
 
@@ -777,8 +864,9 @@ mod tests {
             &self,
             _req: PermissionId,
             _decision: PermissionDecision,
-        ) -> BoxFuture<'_, Result<(), AppError>> {
-            Box::pin(async { Ok(()) })
+            _note: Option<String>,
+        ) -> BoxFuture<'_, Result<bool, AppError>> {
+            Box::pin(async { Ok(true) })
         }
 
         fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
@@ -851,9 +939,7 @@ mod tests {
         assert_ne!(session.session_key(), "");
 
         let turn_id = session
-            .send_turn(TurnInput {
-                prompt: "hello".to_string(),
-            })
+            .send_turn(TurnInput::from("hello"))
             .await
             .expect("send_turn should succeed");
         assert_ne!(turn_id, "");

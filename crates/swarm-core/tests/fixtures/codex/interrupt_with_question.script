@@ -1,0 +1,14 @@
+# turn/interrupt while an approval (id 7) is open. As the live server does,
+# the turn completes as interrupted first and the withdrawal comes after it.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-0000000000e1
+{"id":7,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"@THREAD","turnId":"@TURN","itemId":"cmd-1","startedAtMs":1790201250000,"environmentId":null,"reason":"needs network","command":"curl example.com","cwd":"/work"}}
+#DIRECTIVE EXPECT_REQUEST turn/interrupt
+#DIRECTIVE RESPOND {}
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","items":[],"itemsView":"notLoaded","status":"interrupted","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":50}}}
+{"method":"serverRequest/resolved","params":{"threadId":"@THREAD","requestId":7}}

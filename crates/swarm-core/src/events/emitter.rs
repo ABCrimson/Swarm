@@ -24,7 +24,8 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::agent::adapter::{
-    AgentTurnStatus, Capabilities, PermissionDecision, PermissionId, ProviderId, SessionKey, TurnId,
+    AgentTurnStatus, Capabilities, PermissionDecision, PermissionId, ProviderId, SessionKey,
+    TrustTier, TurnId,
 };
 use crate::git::ShipError;
 use crate::worker::handle::WorkerState;
@@ -110,6 +111,10 @@ pub enum SwarmEvent {
     /// A provider-adapter session started for a worker (see
     /// [`crate::agent::adapter::AgentAdapter::spawn`]).
     AgentSessionStarted(AgentSessionStartedPayload),
+    /// A person's message, on disk before it enters the scheduler's queue.
+    AgentTurnRequested(AgentTurnRequestedPayload),
+    /// The message is handed to the provider; the first event of its turn.
+    AgentTurnDispatched(AgentTurnDispatchedPayload),
     /// One sub-message delta within a turn. EPHEMERAL — see
     /// [`crate::orchestration::is_persistent`]'s `AgentTurnDelta`
     /// exclusion; persisting per-token/per-clause rows would be
@@ -127,6 +132,9 @@ pub enum SwarmEvent {
     /// reported one it already denied — see
     /// [`AgentPermissionRequestPayload`]'s doc for the two shapes.
     AgentPermissionRequest(AgentPermissionRequestPayload),
+    /// A question ended: who or what ended it, and the answer if a person
+    /// gave one.
+    AgentPermissionResolved(AgentPermissionResolvedPayload),
     /// Terminal receipt for one turn: exactly one per turn, on success
     /// AND on ungraceful child exit — see
     /// [`crate::agent::adapter::AgentSession::shutdown`] for the
@@ -193,11 +201,14 @@ swarm_event_tags! {
     AgentTurnStarted => "agent_turn_started",
     FileWritten => "file_written",
     AgentSessionStarted => "agent_session_started",
+    AgentTurnRequested => "agent_turn_requested",
+    AgentTurnDispatched => "agent_turn_dispatched",
     AgentTurnDelta => "agent_turn_delta",
     AgentBlock => "agent_block",
     AgentToolCall => "agent_tool_call",
     AgentToolResult => "agent_tool_result",
     AgentPermissionRequest => "agent_permission_request",
+    AgentPermissionResolved => "agent_permission_resolved",
     AgentTurnSettled => "agent_turn_settled",
     AgentModelChanged => "agent_model_changed",
     AgentSessionExited => "agent_session_exited",
@@ -581,13 +592,13 @@ pub struct WorkerInputPayload {
 /// Payload for the `agent_turn_started` event.
 ///
 /// A narrow webview intake: the frontend calls the
-/// `agent_turn_started` command once per AI/agent turn, before the
-/// first streaming round, to obtain a real persisted `seq` for that
+/// `agent_turn_started` command once per turn of the webview chat, before
+/// the first streaming round, to obtain a real persisted `seq` for that
 /// turn (via [`EventSink::emit_awaiting_seq`]) — every tool-driven side
 /// effect that turn then cites this event's `seq` as its own
 /// `causeSeq`. The engine records provenance; it never infers it — see
 /// [`EventSink::emit_with`]'s invariant doc. This is the mechanism that
-/// makes that invariant possible for AI turns: the frontend cannot cite
+/// makes that invariant possible for those turns: the frontend cannot cite
 /// a cause that does not exist in the log, so this command's job is to
 /// make one exist.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -638,6 +649,77 @@ pub struct AgentSessionStartedPayload {
     pub cwd: String,
     /// What this adapter can honestly promise for this session.
     pub capabilities: Capabilities,
+    /// The tier the session runs under. Absent on rows of older builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_tier: Option<TrustTier>,
+    /// `true` when the session continues an earlier conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed: Option<bool>,
+}
+
+/// Payload for the `agent_turn_requested` event.
+///
+/// Persisted, and on disk before the message enters the scheduler's queue:
+/// a message the log could not take is never sent. Each one is ended by
+/// exactly one [`AgentTurnSettledPayload`] with the same `request_id`.
+///
+/// Its `Debug` leaves the text out.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTurnRequestedPayload {
+    /// UUID of the worker the message is for.
+    pub worker_id: Uuid,
+    /// The message's own id, made by the server.
+    pub request_id: Uuid,
+    /// The id the client gave the message, returned so that the client finds
+    /// its own row again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_request_id: Option<String>,
+    /// The message, redacted and then cut. Absent on a row of a build that
+    /// did not record it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    /// UTF-8 bytes of the redacted message before the cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_bytes: Option<u64>,
+    /// `prompt` is only the start of the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+}
+
+impl std::fmt::Debug for AgentTurnRequestedPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentTurnRequestedPayload")
+            .field("worker_id", &self.worker_id)
+            .field("request_id", &self.request_id)
+            .field("client_request_id", &self.client_request_id)
+            .field("prompt_bytes", &self.prompt_bytes)
+            .field("truncated", &self.truncated)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Payload for the `agent_turn_dispatched` event: the message is handed to
+/// the provider, and the turn has an id.
+///
+/// Codex acknowledged it. Claude Code acknowledges nothing, so there the
+/// message is written to the CLI, or the CLI's own output shows it: a CLI that
+/// hangs can have a short message in its pipe and never read it.
+///
+/// Persisted, before every other event of the turn. One per turn, and a second
+/// one where a message joins a turn that Codex runs by itself. A message
+/// without one never verifiably reached the provider.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTurnDispatchedPayload {
+    /// UUID of the worker whose turn started.
+    pub worker_id: Uuid,
+    /// Correlation id every later event of the turn carries.
+    pub turn_id: TurnId,
+    /// The [`AgentTurnRequestedPayload::request_id`] the turn answers; absent
+    /// for a turn that Codex runs by itself, as it does for a thread goal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<Uuid>,
 }
 
 /// Payload for the `agent_turn_delta` event.
@@ -661,14 +743,20 @@ pub struct AgentTurnDeltaPayload {
     pub kind: String,
     /// The delta text chunk itself.
     pub text: String,
+    /// `true` when the provider starts the answer over, as Claude Code does when
+    /// it makes a request again: what the turn has streamed and no
+    /// [`AgentBlockPayload`] holds is no part of the answer. `text` is empty
+    /// then. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart: Option<bool>,
 }
 
 /// Payload for the `agent_block` event.
 ///
-/// Persisted. Emitted once a content block within a turn is complete —
-/// the durable counterpart to the (ephemeral)
-/// [`AgentTurnDeltaPayload`] stream that preceded it. `content` is
-/// arbitrary structured JSON because block shapes vary by `kind` and by
+/// Persisted. Emitted once a content block within a turn is complete, or once
+/// nothing will complete it any more ([`Self::partial`]) — the durable
+/// counterpart to the (ephemeral) [`AgentTurnDeltaPayload`] stream that
+/// preceded it. `content` is arbitrary structured JSON because block shapes vary by `kind` and by
 /// provider (a `"text"` block is just a string; a `"thinking"` block
 /// may carry a signature; a future block kind may carry anything else
 /// the provider's protocol defines).
@@ -683,8 +771,16 @@ pub struct AgentBlockPayload {
     pub block_index: u32,
     /// Block kind — see [`AgentTurnDeltaPayload::kind`]'s doc.
     pub kind: String,
-    /// The complete block content.
+    /// The block content: whole, but for a [`Self::partial`] block.
     pub content: serde_json::Value,
+    /// `true` when the provider never completed the block: its turn ended
+    /// first, or Codex went on to another item under the same id. `content`
+    /// holds the words that had streamed by then, passed through
+    /// [`crate::redact::redact`] and bounded. Absent otherwise, and also on what
+    /// Claude Code itself writes of an answer it was stopped in: its CLI does
+    /// not say that it was cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial: Option<bool>,
 }
 
 /// Payload for the `agent_tool_call` event.
@@ -782,6 +878,52 @@ pub struct AgentPermissionRequestPayload {
     /// request. Omitted from the wire when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// When SWARM denies an unanswered question, Unix ms. Absent when
+    /// nothing does (Codex), and on a report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<i64>,
+}
+
+/// What ended a question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResolvedBy {
+    /// A person answered, and the answer was written to the provider.
+    User,
+    /// Nobody answered in time, and SWARM denied it.
+    Timeout,
+    /// A person stopped the turn.
+    TurnCancelled,
+    /// The provider withdrew the question.
+    Provider,
+    /// The turn ended with the question open.
+    TurnEnded,
+    /// The session ended with the question open.
+    SessionClosed,
+}
+
+/// Payload for the `agent_permission_resolved` event.
+///
+/// Persisted. Exactly one per question (an [`AgentPermissionRequestPayload`]
+/// without a `suggested_decision`), before the settle of the turn it names
+/// and before its session's `agent_session_exited`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentPermissionResolvedPayload {
+    /// UUID of the worker whose question ended.
+    pub worker_id: Uuid,
+    /// The turn that asked.
+    pub turn_id: TurnId,
+    /// The question's [`AgentPermissionRequestPayload::request_id`].
+    pub request_id: PermissionId,
+    /// The person's answer; present exactly when `by` is [`ResolvedBy::User`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<PermissionDecision>,
+    /// What ended the question.
+    pub by: ResolvedBy,
+    /// What the person wrote with a denial, redacted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// Payload for the `agent_turn_settled` receipt.
@@ -815,6 +957,13 @@ pub struct AgentTurnSettledPayload {
     /// the provider reports one (some providers can take several
     /// internal steps per SWARM-visible turn).
     pub num_turns: Option<u32>,
+    /// `true` when a person stopped the turn: Stop, a kill, the app closing.
+    /// A crash is not one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled: Option<bool>,
+    /// The [`AgentTurnRequestedPayload::request_id`] this ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<Uuid>,
 }
 
 /// How long a provider's model change lasts.
@@ -903,8 +1052,20 @@ pub(crate) struct WriterMsg {
     /// `Err` in that case, which the writer loop ignores) — a caller
     /// that drops its receiver (e.g. a cancelled IPC call) can never
     /// stall the single writer thread.
-    pub(crate) ack: Option<oneshot::Sender<u64>>,
+    pub(crate) ack: Option<Ack>,
 }
+
+/// Where the writer reports the seq of a row, and what it does when nobody
+/// takes it.
+pub(crate) struct Ack {
+    pub(crate) seq: oneshot::Sender<u64>,
+    /// [`EventSink::emit_awaiting_seq_or`]'s second event.
+    pub(crate) unclaimed: Option<Unclaimed>,
+}
+
+/// Makes the event that follows a row whose seq nobody took. It runs on the
+/// writer thread, so it must neither block nor panic.
+pub(crate) type Unclaimed = Box<dyn FnOnce() -> SwarmEvent + Send>;
 
 /// Everything the single writer thread can be asked to do. The channel
 /// is FIFO, so both barriers below observe every event queued before
@@ -939,6 +1100,12 @@ pub(crate) struct Backlog {
 }
 
 impl Backlog {
+    /// Called when a persistent event is about to be queued, or when the
+    /// writer thread records one of its own.
+    pub(crate) fn accept_one(&self) {
+        self.accepted.fetch_add(1, Ordering::AcqRel);
+    }
+
     /// Called by the writer thread once a persistent event is committed.
     pub(crate) fn commit_one(&self) {
         self.committed.fetch_add(1, Ordering::Release);
@@ -1062,7 +1229,7 @@ impl EventSink {
                 // commit an event the backlog has not counted yet.
                 let persistent = crate::orchestration::is_persistent(&msg.event);
                 if persistent {
-                    self.backlog.accepted.fetch_add(1, Ordering::AcqRel);
+                    self.backlog.accept_one();
                 }
                 let sent = tx.send(WriterCmd::Record(msg)).is_ok();
                 if persistent && !sent {
@@ -1137,19 +1304,68 @@ impl EventSink {
         event: SwarmEvent,
         provenance: Provenance,
     ) -> oneshot::Receiver<u64> {
-        let (ack_tx, ack_rx) = oneshot::channel();
+        self.record_acked(event, provenance, None)
+    }
+
+    /// [`Self::emit_awaiting_seq`] for an event that must not stand alone in
+    /// the log when its caller gave up on it: if the receiver is closed or
+    /// gone when the row is written, the writer records what `unclaimed`
+    /// returns right behind the row, with the row's seq as its cause. That
+    /// holds up to the last row of a shutdown's drain, when no sink takes an
+    /// event any more. Nothing follows a row that the log dropped.
+    ///
+    /// A caller that stops waiting must therefore close the receiver, and then
+    /// look with `try_recv` whether the seq had arrived before: that row
+    /// counts as claimed.
+    pub(crate) fn emit_awaiting_seq_or(
+        &self,
+        event: SwarmEvent,
+        provenance: Provenance,
+        unclaimed: impl FnOnce() -> SwarmEvent + Send + 'static,
+    ) -> oneshot::Receiver<u64> {
+        self.record_acked(event, provenance, Some(Box::new(unclaimed)))
+    }
+
+    fn record_acked(
+        &self,
+        event: SwarmEvent,
+        provenance: Provenance,
+        unclaimed: Option<Unclaimed>,
+    ) -> oneshot::Receiver<u64> {
+        let (seq, written) = oneshot::channel();
         self.record(WriterMsg {
             event,
             provenance,
-            ack: Some(ack_tx),
+            ack: Some(Ack { seq, unclaimed }),
         });
-        ack_rx
+        written
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The text of a message is for the log and the wire. A `{:?}` can end in
+    /// the tracing log, a panic message or a test's output, so it says how long
+    /// the text is and not what it is.
+    #[test]
+    fn test_a_debug_print_of_a_message_holds_none_of_its_text() {
+        let event = SwarmEvent::AgentTurnRequested(AgentTurnRequestedPayload {
+            worker_id: Uuid::nil(),
+            request_id: Uuid::nil(),
+            client_request_id: Some("mine".to_owned()),
+            prompt: Some("the private plan".to_owned()),
+            prompt_bytes: Some(16),
+            truncated: None,
+        });
+        let printed = format!("{event:?}");
+        assert!(!printed.contains("private"), "{printed}");
+        assert!(
+            printed.contains("mine") && printed.contains("prompt_bytes: Some(16)"),
+            "{printed}"
+        );
+    }
 
     #[test]
     fn test_worker_spawned_roundtrip() {
@@ -1710,6 +1926,8 @@ mod tests {
                 worktree_aware: true,
                 interactive_permissions: false,
             },
+            trust_tier: None,
+            resumed: None,
         });
         let json = serde_json::to_string(&event).expect("serialize");
         assert!(json.contains("\"type\":\"agent_session_started\""));
@@ -1726,6 +1944,16 @@ mod tests {
         }
     }
 
+    /// A row written before `trustTier` and `resumed` existed reads back, and
+    /// serializes to itself.
+    #[test]
+    fn test_agent_session_started_serializes_identically_without_tier_and_resumed() {
+        let started = r#"{"workerId":"00000000-0000-0000-0000-000000000000","provider":"codex","sessionKey":"k","model":"m","cwd":"/","capabilities":{"partialDeltas":true,"resume":true,"nativeCost":false,"permissionModes":[],"cancelGranularity":"graceful","interruptMidturn":false,"worktreeAware":true,"interactivePermissions":true}}"#;
+        let read: AgentSessionStartedPayload = serde_json::from_str(started).unwrap();
+        assert_eq!((read.trust_tier, read.resumed), (None, None));
+        assert_eq!(serde_json::to_string(&read).unwrap(), started);
+    }
+
     #[test]
     fn test_agent_turn_delta_roundtrip() {
         let worker_id = Uuid::new_v4();
@@ -1735,9 +1963,11 @@ mod tests {
             block_index: 0,
             kind: "text".to_string(),
             text: "Hello".to_string(),
+            restart: None,
         });
         let json = serde_json::to_string(&event).expect("serialize");
         assert!(json.contains("\"type\":\"agent_turn_delta\""));
+        assert!(!json.contains("restart"), "{json}");
         assert!(json.contains("\"turnId\":\"turn-1\""));
         assert!(json.contains("\"blockIndex\":0"));
         let deserialized: SwarmEvent = serde_json::from_str(&json).expect("deserialize");
@@ -1757,9 +1987,11 @@ mod tests {
             block_index: 0,
             kind: "text".to_string(),
             content: serde_json::json!({"text": "Hello"}),
+            partial: None,
         });
         let json = serde_json::to_string(&event).expect("serialize");
         assert!(json.contains("\"type\":\"agent_block\""));
+        assert!(!json.contains("partial"), "a whole block does not say so");
         let deserialized: SwarmEvent = serde_json::from_str(&json).expect("deserialize");
         if let SwarmEvent::AgentBlock(p) = deserialized {
             assert_eq!(p.content, serde_json::json!({"text": "Hello"}));
@@ -1820,6 +2052,7 @@ mod tests {
             suggested_decision: Some(PermissionDecision::Deny),
             denial_subclass: None,
             message: None,
+            expires_at_ms: None,
         });
         let json = serde_json::to_string(&event).expect("serialize");
         assert!(json.contains("\"type\":\"agent_permission_request\""));
@@ -1855,6 +2088,8 @@ mod tests {
             usage: Some(serde_json::json!({"inputTokens": 100})),
             duration_ms: 4200,
             num_turns: Some(1),
+            cancelled: None,
+            request_id: None,
         });
         let json = serde_json::to_string(&ok).expect("serialize");
         assert!(json.contains("\"type\":\"agent_turn_settled\""));
@@ -1872,6 +2107,8 @@ mod tests {
             usage: None,
             duration_ms: 900,
             num_turns: None,
+            cancelled: None,
+            request_id: None,
         });
         let json2 = serde_json::to_string(&synthesized).expect("serialize");
         assert!(json2.contains("\"status\":\"error\""));
@@ -1918,6 +2155,47 @@ mod tests {
             assert_eq!(p.exit_code, Some(1));
         } else {
             panic!("expected AgentSessionExited variant");
+        }
+    }
+
+    /// A row written before the fields existed reads back, and a payload
+    /// without values is the bytes that build wrote.
+    #[test]
+    fn test_widened_payloads_serialize_identically_when_none() {
+        let worker = Uuid::nil();
+        let settled = r#"{"workerId":"00000000-0000-0000-0000-000000000000","turnId":"t","status":"ok","error":null,"costUsd":null,"usage":null,"durationMs":5,"numTurns":null}"#;
+        let asked = r#"{"workerId":"00000000-0000-0000-0000-000000000000","turnId":"t","requestId":"r","tool":"Bash","input":{}}"#;
+        let read: AgentTurnSettledPayload = serde_json::from_str(settled).unwrap();
+        assert_eq!((read.cancelled, read.request_id), (None, None));
+        assert_eq!(serde_json::to_string(&read).unwrap(), settled);
+        let read: AgentPermissionRequestPayload = serde_json::from_str(asked).unwrap();
+        assert_eq!(read.expires_at_ms, None);
+        assert_eq!(serde_json::to_string(&read).unwrap(), asked);
+
+        let bare = serde_json::to_value(AgentTurnRequestedPayload {
+            worker_id: worker,
+            request_id: worker,
+            client_request_id: None,
+            prompt: None,
+            prompt_bytes: None,
+            truncated: None,
+        })
+        .unwrap();
+        assert_eq!(bare.as_object().unwrap().len(), 2, "{bare}");
+    }
+
+    #[test]
+    fn test_resolved_by_is_snake_case_on_the_wire() {
+        let all = [
+            (ResolvedBy::User, "user"),
+            (ResolvedBy::Timeout, "timeout"),
+            (ResolvedBy::TurnCancelled, "turn_cancelled"),
+            (ResolvedBy::Provider, "provider"),
+            (ResolvedBy::TurnEnded, "turn_ended"),
+            (ResolvedBy::SessionClosed, "session_closed"),
+        ];
+        for (by, wire) in all {
+            assert_eq!(serde_json::to_value(by).unwrap(), wire);
         }
     }
 
@@ -2050,6 +2328,21 @@ mod tests {
                     worktree_aware: false,
                     interactive_permissions: true,
                 },
+                trust_tier: None,
+                resumed: None,
+            }),
+            SwarmEvent::AgentTurnRequested(AgentTurnRequestedPayload {
+                worker_id: id,
+                request_id: id,
+                client_request_id: Some("c".to_string()),
+                prompt: Some("p".to_string()),
+                prompt_bytes: Some(1),
+                truncated: Some(false),
+            }),
+            SwarmEvent::AgentTurnDispatched(AgentTurnDispatchedPayload {
+                worker_id: id,
+                turn_id: "t".to_string(),
+                request_id: Some(id),
             }),
             SwarmEvent::AgentTurnDelta(AgentTurnDeltaPayload {
                 worker_id: id,
@@ -2057,6 +2350,7 @@ mod tests {
                 block_index: 0,
                 kind: "text".to_string(),
                 text: "d".to_string(),
+                restart: None,
             }),
             SwarmEvent::AgentBlock(AgentBlockPayload {
                 worker_id: id,
@@ -2064,6 +2358,7 @@ mod tests {
                 block_index: 0,
                 kind: "text".to_string(),
                 content: serde_json::json!("b"),
+                partial: Some(true),
             }),
             SwarmEvent::AgentToolCall(AgentToolCallPayload {
                 worker_id: id,
@@ -2088,6 +2383,15 @@ mod tests {
                 suggested_decision: Some(PermissionDecision::Deny),
                 denial_subclass: Some("mode".to_string()),
                 message: None,
+                expires_at_ms: None,
+            }),
+            SwarmEvent::AgentPermissionResolved(AgentPermissionResolvedPayload {
+                worker_id: id,
+                turn_id: "t".to_string(),
+                request_id: "p".to_string(),
+                decision: Some(PermissionDecision::Deny),
+                by: ResolvedBy::User,
+                note: Some("n".to_string()),
             }),
             SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
                 worker_id: id,
@@ -2098,6 +2402,8 @@ mod tests {
                 usage: None,
                 duration_ms: 1,
                 num_turns: None,
+                cancelled: None,
+                request_id: None,
             }),
             SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
                 worker_id: id,

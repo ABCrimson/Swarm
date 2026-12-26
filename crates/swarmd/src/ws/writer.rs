@@ -14,6 +14,11 @@ use super::liveness::PingPayload;
 /// Frames the writer coalesces into one flush.
 const WRITE_BATCH: usize = 64;
 
+/// A batch takes no further frame once it holds this many bytes. The deadline
+/// is one batch's, and a message a person sent is a frame of up to 256 KiB of
+/// text: 64 of those in a replay would be more than a slow link carries in time.
+const WRITE_BATCH_BYTES: usize = 256 * 1024;
+
 /// Why [`write_frames`] stopped before writing a close frame.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum WriteError<E> {
@@ -84,9 +89,19 @@ struct Written {
     ping: bool,
 }
 
+/// The bytes of a frame's text or data.
+fn weight(message: &Message) -> usize {
+    match message {
+        Message::Text(text) => text.len(),
+        Message::Binary(data) | Message::Ping(data) | Message::Pong(data) => data.len(),
+        Message::Close(_) => 0,
+    }
+}
+
 /// Writes `first` and up to `WRITE_BATCH - 1` frames already queued behind
-/// it (a ping first, then control, then events), then flushes. A ping queued
-/// while the batch is still being collected joins it.
+/// it (a ping first, then control, then events), then flushes. It stops
+/// sooner once the batch holds [`WRITE_BATCH_BYTES`]. A ping queued while the
+/// batch is still being collected joins it.
 async fn write_batch<S: Sink<Message> + Unpin>(
     sink: &mut S,
     first: Message,
@@ -96,9 +111,10 @@ async fn write_batch<S: Sink<Message> + Unpin>(
 ) -> Result<Written, S::Error> {
     let mut closing = matches!(first, Message::Close(_));
     let mut ping = matches!(first, Message::Ping(_));
+    let mut bytes = weight(&first);
     sink.feed(first).await?;
     let mut batched = 1;
-    while !closing && batched < WRITE_BATCH {
+    while !closing && batched < WRITE_BATCH && bytes < WRITE_BATCH_BYTES {
         let next = if let Ok(payload) = pings.try_recv() {
             ping = true;
             ping_message(payload)
@@ -110,6 +126,7 @@ async fn write_batch<S: Sink<Message> + Unpin>(
             break;
         };
         closing = matches!(next, Message::Close(_));
+        bytes += weight(&next);
         sink.feed(next).await?;
         batched += 1;
     }
@@ -246,6 +263,63 @@ mod tests {
         assert_eq!(written[0], "rpcResult", "the control lane goes first");
         let events: Vec<_> = (0..FLOOD).map(|seq| format!("event {seq}")).collect();
         assert_eq!(written[1..], events, "events keep their FIFO order");
+    }
+
+    /// Counts what is written between two flushes, in bytes of text.
+    #[derive(Default)]
+    struct Weighs {
+        batch: usize,
+        flushed: Vec<usize>,
+    }
+
+    impl Sink<Message> for Weighs {
+        type Error = Infallible;
+
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn start_send(self: Pin<&mut Self>, message: Message) -> Result<(), Infallible> {
+            self.get_mut().batch += message.into_data().len();
+            Ok(())
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+            let this = self.get_mut();
+            this.flushed.push(std::mem::take(&mut this.batch));
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// The deadline is one batch's, so a batch must be something a slow link
+    /// can carry within it: a replay of long messages is written a few at a
+    /// time, not 64 at once.
+    #[tokio::test]
+    async fn test_a_batch_of_long_frames_is_bounded_in_bytes() {
+        const FRAMES: usize = 20;
+        let long = "x".repeat(WRITE_BATCH_BYTES / 2 + 1);
+        let (events_tx, events_rx) = mpsc::channel(EVENT_LANE_CAPACITY);
+        let (_, control_rx) = mpsc::channel(CONTROL_LANE_CAPACITY);
+        for _ in 0..FRAMES {
+            events_tx.try_send(Utf8Bytes::from(long.as_str())).unwrap();
+        }
+        drop(events_tx);
+        let mut sink = Weighs::default();
+        write_frames(
+            &mut sink,
+            events_rx,
+            control_rx,
+            no_pings(),
+            DEADLINE,
+            &pinged(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(sink.flushed, [2 * long.len(); FRAMES / 2]);
     }
 
     /// A close frame on the control lane ends the writer at once, without

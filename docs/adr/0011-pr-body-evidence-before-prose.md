@@ -17,7 +17,10 @@ the webview chat calls `agent_turn_started` once per turn only to obtain a `caus
 `requestId` that is not a `TurnId`; the Claude Code adapter generates its own `TurnId` and never emits
 `agent_turn_started`. A record keyed off that event would show zero turns for every adapter-driven
 worker, which is fabricated emptiness. `git::causal::build_ship_context` instead groups
-`agent_block`, `agent_tool_call`, `agent_tool_result` and `agent_turn_settled` by their own `turnId`.
+`agent_turn_dispatched`, `agent_block`, `agent_tool_call`, `agent_tool_result` and `agent_turn_settled` by
+their own `turnId`. A message that was never sent is ended by an `agent_turn_settled` too and is no turn, so a
+settle that can be one (an error with a `requestId` and no cost, number of turns or duration) counts only beside
+another row of its turn.
 `agent_turn_started` rows are used only to set `has_uncaptured_webview_activity`, so an empty record
 says either "no recorded agent turns" or "this worker's activity is not captured (webview chat path)",
 never one sentence for both.

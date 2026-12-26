@@ -1,23 +1,31 @@
 //! Per-session state shared by the session's methods and its reader task.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::Timeouts;
 use super::process::WriteJob;
 use super::protocol::{Notification, Request, RequestId, RpcError, encode_line};
+use super::{TURN_REPLACED, Timeouts};
 
-use crate::agent::adapter::{ExitSummary, PermissionId, TurnId};
+use crate::agent::adapter::{AgentTurnStatus, ExitSummary, PermissionId, TurnId, TurnOrigin};
 use crate::agent::child_leases::ChildLease;
+use crate::agent::delivery::Delivery;
 use crate::agent::drained_stderr_snippet;
-use crate::agent::snapshot::{OpenAsk, SessionFacts};
+use crate::agent::snapshot::{End, OpenAsk, SessionFacts};
+use crate::agent::unfinished::{UNFINISHED_MAX_BYTES, Unfinished};
+use crate::clock;
 use crate::error::AppError;
-use crate::events::{EventSink, SwarmEvent};
+use crate::events::{
+    AgentTurnDispatchedPayload, AgentTurnSettledPayload, EventSink, Provenance, ResolvedBy,
+    SwarmEvent,
+};
 use crate::worker::proc::StderrTail;
 
 /// Where the session's single turn slot stands.
@@ -25,9 +33,10 @@ use crate::worker::proc::StderrTail;
 pub(super) enum TurnSlot {
     /// No turn.
     Idle,
-    /// `turn/start` sent, not yet acknowledged — no [`TurnId`] exists.
+    /// `turn/start` sent, not yet acknowledged. Its turn may have come and
+    /// gone already ([`Inner::begun`]).
     Starting,
-    /// Acknowledged and running.
+    /// The message has begun and its turn runs.
     Running(TurnId),
 }
 
@@ -49,6 +58,11 @@ pub(super) struct BlockIndex {
     assigned: HashMap<(String, BlockStream), u32>,
     /// Streams that have emitted at least one delta.
     pub(super) streamed: HashSet<(String, BlockStream)>,
+    /// The items Codex completed and has not started again, by id, each with the
+    /// [`completion_digest`] of every completion in the log. A block is written
+    /// once, so what still streams under such an id is dropped, and so is a
+    /// completion that repeats one of them.
+    pub(super) completed: HashMap<String, HashSet<u64>>,
     /// Last reasoning part index seen per stream (parts are joined with a
     /// blank line, as the completed item's parts are).
     pub(super) part: HashMap<(String, BlockStream), i64>,
@@ -66,6 +80,40 @@ impl BlockIndex {
     pub(super) fn was_streamed(&self, item_id: &str, stream: BlockStream) -> bool {
         self.streamed.contains(&(item_id.to_string(), stream))
     }
+
+    /// Codex starts `item_id`. The ids are the model service's, which can give one
+    /// to two items of a turn, so this one streams and completes as if nothing had
+    /// come before it. Codex can also run two such items at once and start only
+    /// one: their completions are told apart by what they say
+    /// ([`Self::completed`]).
+    fn start(&mut self, item_id: &str) {
+        self.completed.remove(item_id);
+        self.streamed.retain(|(id, _)| id != item_id);
+        self.part.retain(|(id, _), _| id != item_id);
+    }
+}
+
+/// What tells a completion of `turn_id` that comes again from another one under
+/// the same id: a digest, because an item can hold the whole output of a command.
+pub(super) fn completion_digest(turn_id: &TurnId, raw: &Value) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (turn_id, raw).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// How many items without a completion a session keeps the words of. Codex
+/// streams one or two at a time.
+const UNFINISHED_MAX_ITEMS: usize = 64;
+
+/// The words of one stream of an item that Codex has not completed.
+#[derive(Debug)]
+struct StreamingItem {
+    turn_id: TurnId,
+    item_id: String,
+    stream: BlockStream,
+    words: Unfinished,
+    /// Codex started another item under the id since.
+    left_open: bool,
 }
 
 /// What a pending approval answers, which decides its answer's shape.
@@ -87,21 +135,29 @@ pub(super) enum ApprovalKind {
 pub(super) struct PendingApproval {
     pub(super) id: RequestId,
     pub(super) kind: ApprovalKind,
-    /// The question as the session list shows it.
+    /// The question, its answer on the way, and how it ends.
     pub(super) open: OpenAsk,
 }
 
 /// One of this session's requests awaiting its response.
 pub(super) struct PendingRequest {
     pub(super) method: &'static str,
-    pub(super) reply: oneshot::Sender<Result<Value, RpcError>>,
+    pub(super) reply: oneshot::Sender<Result<Value, Rejection>>,
+}
+
+/// The error the server answered a request with.
+#[derive(Debug)]
+pub(super) struct Rejection {
+    pub(super) error: RpcError,
+    /// [`Inner::stopped`] when the answer came.
+    pub(super) stopped: bool,
 }
 
 /// Why a request produced no result.
 #[derive(Debug)]
 pub(super) enum RequestFailure {
     /// The server answered with an error.
-    Rejected(RpcError),
+    Rejected(Rejection),
     /// Writing the request failed.
     Write(String),
     /// The session closed before the response arrived.
@@ -111,7 +167,9 @@ pub(super) enum RequestFailure {
 impl RequestFailure {
     pub(super) fn into_app_error(self, what: &str) -> AppError {
         match self {
-            Self::Rejected(error) => AppError::Ai(format!("codex rejected {what}: {error}")),
+            Self::Rejected(Rejection { error, .. }) => {
+                AppError::Ai(format!("codex rejected {what}: {error}"))
+            }
             Self::Write(error) => {
                 AppError::Ipc(format!("failed to write {what} to codex stdin: {error}"))
             }
@@ -125,28 +183,62 @@ impl RequestFailure {
 pub(super) struct Settled {
     /// The session is torn down: nothing else will settle.
     pub(super) closed: bool,
-    /// The most recent settled turn ids, oldest first.
-    pub(super) recent: VecDeque<TurnId>,
+    /// Every turn that ended. None is forgotten: a command that a turn left
+    /// running can end any number of turns later, and must not begin it again.
+    pub(super) turns: HashSet<TurnId>,
+}
+
+/// A turn Codex runs by itself, as it does for a thread goal.
+#[derive(Debug)]
+pub(super) struct Unasked {
+    pub(super) id: TurnId,
+    pub(super) started_at_ms: i64,
+    /// A person cancelled it, as [`Inner::cancelling`] says of a message's turn.
+    pub(super) cancelling: bool,
 }
 
 /// Mutable session state. Guarded by a `parking_lot::Mutex` that is never
 /// held across an `.await`; events are emitted while holding it, so an
-/// event is either emitted before [`super::teardown::teardown`] marks the session closing
-/// or not at all.
+/// event is either emitted before [`super::teardown::teardown`] marks the session
+/// [`Self::over`] or not at all.
 pub(super) struct Inner {
     pub(super) turn: TurnSlot,
+    /// The message `send_turn` took last.
+    pub(super) origin: TurnOrigin,
+    /// The turn that message became, once anything proved that Codex works on
+    /// it ([`Self::begin`]): that turn is the message's own from then on, also
+    /// after it settled. Set at most once, and `send_turn` keeps its own
+    /// handle, which no later message changes.
+    pub(super) begun: Arc<OnceLock<TurnId>>,
+    /// The turn that runs on this thread for no message (a thread runs one at
+    /// a time). A message sent meanwhile belongs to it only if the
+    /// acknowledgement or the message's echo says so (Codex steers it in
+    /// then), and from then on the turn is the message's.
+    pub(super) unasked: Option<Unasked>,
     /// When `send_turn` took the slot, Unix ms.
     pub(super) turn_started_at_ms: i64,
-    /// [`super::CodexSession::cancel`] was called for the running turn.
+    /// A person stopped the turn in the slot, with
+    /// [`super::CodexSession::cancel`].
     pub(super) cancelling: bool,
     pub(super) blocks: BlockIndex,
+    /// The items that stream, in the order they began. An item leaves when it
+    /// completes, or when its turn ends first ([`Self::write_unfinished`]).
+    streaming: Vec<StreamingItem>,
+    /// The tool calls in the log that have no result there, by turn and item,
+    /// each with the cause its row names. Codex can end one long after its turn.
+    pub(super) running_calls: HashMap<(TurnId, String), Provenance>,
     /// Latest `thread/tokenUsage/updated` payload and its turn.
     pub(super) usage: Option<(TurnId, Value)>,
     /// A non-retrying `error` notification's message and its turn.
     pub(super) turn_error: Option<(TurnId, String)>,
-    /// Server approval requests awaiting an answer.
+    /// Open approval requests of the server. Each leaves the map in the
+    /// critical section that emits its one `agent_permission_resolved`
+    /// ([`Self::end_approvals`], or the answer that was written); teardown
+    /// ends those that Codex left open, before the settle. One whose answer
+    /// is on its way stays until that is written.
     pub(super) approvals: HashMap<PermissionId, PendingApproval>,
-    /// This session's requests awaiting a response.
+    /// This session's requests awaiting a response. Teardown drops them once
+    /// Codex can no longer answer, which its callers read as closed.
     pub(super) pending: HashMap<i64, PendingRequest>,
     pub(super) next_request_id: i64,
     /// The stdin writer thread's queue; `None` once closed.
@@ -159,20 +251,300 @@ pub(super) struct Inner {
     /// `agent_session_started` was emitted — only then does teardown emit
     /// the settlement and `agent_session_exited`.
     pub(super) announced: bool,
-    /// Teardown has begun: no further events, requests or answers.
+    /// Teardown has begun: no request goes out any more, no answer counts and
+    /// nothing is asked. What Codex still writes is logged until
+    /// [`Self::over`].
     pub(super) closing: bool,
+    /// It was a person who closed the session, so every turn that ends with it
+    /// was stopped by a person, one that Codex starts meanwhile included. Set
+    /// only in the critical section that sets [`Self::closing`]: a session that
+    /// failed first is nobody's stop.
+    pub(super) stopped: bool,
+    /// Teardown ended what Codex left open: nothing else is logged but the
+    /// session's exit.
+    pub(super) over: bool,
 }
 
 impl Inner {
+    /// An idle session that holds `child` and is not announced yet.
+    pub(super) fn new(child: Option<std::process::Child>, home_lease: Option<ChildLease>) -> Self {
+        Self {
+            turn: TurnSlot::Idle,
+            origin: TurnOrigin::default(),
+            begun: Arc::default(),
+            unasked: None,
+            turn_started_at_ms: 0,
+            cancelling: false,
+            blocks: BlockIndex::default(),
+            streaming: Vec::new(),
+            running_calls: HashMap::new(),
+            usage: None,
+            turn_error: None,
+            approvals: HashMap::new(),
+            pending: HashMap::new(),
+            next_request_id: 1,
+            writer: None,
+            child,
+            home_lease,
+            announced: false,
+            closing: false,
+            stopped: false,
+            over: false,
+        }
+    }
+
+    /// `turn_id` is the turn of the message `send_turn` took last. Writes its
+    /// start, once: whoever first has proof that Codex works on the message
+    /// calls it, unless the session is [`Self::over`], so the start stands before
+    /// everything else of the turn.
+    pub(super) fn begin(&self, shared: &Shared, turn_id: &TurnId) {
+        if self.begun.set(turn_id.clone()).is_err() {
+            return;
+        }
+        shared.sink.emit_with(
+            SwarmEvent::AgentTurnDispatched(AgentTurnDispatchedPayload {
+                worker_id: shared.worker_id,
+                turn_id: turn_id.clone(),
+                request_id: self.origin.request_id,
+            }),
+            self.origin.provenance(),
+        );
+    }
+
+    /// Codex runs `turn_id` for no message: writes the start of it that names
+    /// none. A turn of that sort that ran is over with it, so its ending comes
+    /// first.
+    pub(super) fn begin_unasked(&mut self, shared: &Shared, turn_id: &TurnId) {
+        if self.over {
+            return;
+        }
+        if let Some(before) = self.unasked.take() {
+            self.end_replaced(shared, before);
+        }
+        if self.turn == TurnSlot::Idle {
+            self.blocks = BlockIndex::default();
+        }
+        shared.sink.emit(SwarmEvent::AgentTurnDispatched(
+            AgentTurnDispatchedPayload {
+                worker_id: shared.worker_id,
+                turn_id: turn_id.clone(),
+                request_id: None,
+            },
+        ));
+        self.unasked = Some(Unasked {
+            id: turn_id.clone(),
+            started_at_ms: clock::unix_millis(),
+            cancelling: false,
+        });
+    }
+
+    /// Ends `before`, a turn of Codex's own that never completed, because Codex
+    /// began another: writes its words, ends its questions and settles it.
+    fn end_replaced(&mut self, shared: &Shared, before: Unasked) {
+        self.write_unfinished(shared, Some(&before.id));
+        let cancelled = before.cancelling || self.stopped;
+        let by = if cancelled {
+            ResolvedBy::TurnCancelled
+        } else {
+            ResolvedBy::TurnEnded
+        };
+        self.end_approvals(&shared.sink, End::Settled(by), |approval| {
+            approval.open.turn_id() == before.id
+        });
+        let usage = self.usage.take_if(|(id, _)| *id == before.id);
+        shared
+            .sink
+            .emit(SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
+                worker_id: shared.worker_id,
+                turn_id: before.id.clone(),
+                status: AgentTurnStatus::Error,
+                error: Some(TURN_REPLACED.to_owned()),
+                cost_usd: None,
+                usage: usage.map(|(_, usage)| usage),
+                duration_ms: 0,
+                num_turns: None,
+                cancelled: cancelled.then_some(true),
+                request_id: None,
+            }));
+        shared.mark_settled(before.id);
+    }
+
+    /// Marks the session closing because a person said so, unless it closes
+    /// already.
+    pub(super) fn close_for_a_person(&mut self) {
+        self.stopped |= !self.closing;
+        self.closing = true;
+    }
+
+    /// Whether Codex runs `turn_id` by itself.
+    pub(super) fn is_unasked(&self, turn_id: &str) -> bool {
+        self.unasked.as_ref().is_some_and(|own| own.id == turn_id)
+    }
+
+    /// The message `turn_id` answers. A turn that is not the message's own (a
+    /// sub-agent's, one Codex runs by itself, an earlier message's) answers
+    /// none that is known here.
+    pub(super) fn origin_of(&self, turn_id: &str) -> TurnOrigin {
+        if self.begun.get().is_some_and(|begun| begun == turn_id) {
+            self.origin
+        } else {
+            TurnOrigin::default()
+        }
+    }
+
+    /// Keeps `text`, which `stream` of an item of `turn_id` streamed as the
+    /// block `block_index`, until the item completes. The caller marks the
+    /// stream as [`BlockIndex::streamed`] after this.
+    pub(super) fn keep_streamed(
+        &mut self,
+        (turn_id, item_id, stream): (&str, &str, BlockStream),
+        block_index: u32,
+        kind: &str,
+        text: &str,
+    ) {
+        let held: usize = self
+            .streaming
+            .iter()
+            .map(|item| item.words.text().len())
+            .sum();
+        let room = UNFINISHED_MAX_BYTES.saturating_sub(held);
+        let open = self.streaming.iter_mut().find(|item| {
+            !item.left_open
+                && item.turn_id == turn_id
+                && item.item_id == item_id
+                && item.stream == stream
+        });
+        if let Some(item) = open {
+            item.words.push(text, room);
+        } else if self.streaming.len() < UNFINISHED_MAX_ITEMS
+            // One whose first words did not fit would begin in the middle.
+            && !self.blocks.was_streamed(item_id, stream)
+            && let Some(mut words) = Unfinished::new(block_index, kind)
+        {
+            words.push(text, room);
+            self.streaming.push(StreamingItem {
+                turn_id: turn_id.to_owned(),
+                item_id: item_id.to_owned(),
+                stream,
+                words,
+                left_open: false,
+            });
+        }
+    }
+
+    /// Codex starts an item of `turn_id` under `item_id`. The words of one that is
+    /// open under that id stay apart from the new one's.
+    pub(super) fn start_item(&mut self, turn_id: &str, item_id: &str) {
+        self.blocks.start(item_id);
+        for item in &mut self.streaming {
+            item.left_open |= item.turn_id == turn_id && item.item_id == item_id;
+        }
+    }
+
+    /// Codex completed an item of `turn_id` under `item_id`, which says `said` on
+    /// each stream: its words are in the completion. That is the item started last
+    /// under the id, unless the completion says word for word what one left open
+    /// before it had streamed. With the last one done, nothing completes those any
+    /// more, so their words are written, before the completion.
+    pub(super) fn complete_streamed(
+        &mut self,
+        shared: &Shared,
+        turn_id: &str,
+        item_id: &str,
+        said: impl Fn(BlockStream) -> String,
+    ) {
+        let of_id = |item: &StreamingItem| item.turn_id == turn_id && item.item_id == item_id;
+        let an_earlier_one = self
+            .streaming
+            .extract_if(.., |item| {
+                of_id(item) && said(item.stream) == item.words.text()
+            })
+            .fold(false, |earlier, item| earlier | item.left_open);
+        if an_earlier_one {
+            return;
+        }
+        let rest: Vec<_> = self
+            .streaming
+            .extract_if(.., |item| of_id(item))
+            .filter(|item| item.left_open)
+            .collect();
+        self.write_cut(shared, rest);
+    }
+
+    /// Writes a block for each item of `ended`, or of every turn, that streamed
+    /// and never completed. Whoever ends a turn calls it before the settle.
+    pub(super) fn write_unfinished(&mut self, shared: &Shared, ended: Option<&str>) {
+        let left: Vec<_> = self
+            .streaming
+            .extract_if(.., |item| ended.is_none_or(|turn| item.turn_id == turn))
+            .collect();
+        self.write_cut(shared, left);
+    }
+
+    /// Writes a partial block for each of `items`, which nothing will complete.
+    fn write_cut(&self, shared: &Shared, items: Vec<StreamingItem>) {
+        for item in items {
+            let Some(block) = item
+                .words
+                .into_block(shared.worker_id, item.turn_id.clone())
+            else {
+                continue;
+            };
+            shared.emit_of(self, &item.turn_id, block);
+        }
+    }
+
+    /// Ends the questions `which` picks, each with the row that says so.
+    pub(super) fn end_approvals(
+        &mut self,
+        sink: &EventSink,
+        end: End,
+        which: impl Fn(&PendingApproval) -> bool,
+    ) {
+        self.approvals.retain(|_, approval| {
+            if !which(approval) {
+                return true;
+            }
+            let Some((event, from)) = approval.open.end(end) else {
+                return true;
+            };
+            sink.emit_with(event, from);
+            false
+        });
+    }
+
     /// Queues `line` for stdin; `false` once the writer is gone.
     pub(super) fn enqueue(
         &self,
         line: String,
         done: Option<oneshot::Sender<Result<(), String>>>,
     ) -> bool {
+        self.queue(WriteJob {
+            line,
+            delivery: None,
+            done,
+        })
+    }
+
+    /// Queues the answer to an approval request, which `delivery` can void
+    /// until its write begins; `false` once the writer is gone.
+    pub(super) fn enqueue_answer(
+        &self,
+        line: String,
+        done: oneshot::Sender<Result<(), String>>,
+        delivery: &Arc<Delivery>,
+    ) -> bool {
+        self.queue(WriteJob {
+            line,
+            delivery: Some(Arc::clone(delivery)),
+            done: Some(done),
+        })
+    }
+
+    fn queue(&self, job: WriteJob) -> bool {
         self.writer
             .as_ref()
-            .is_some_and(|writer| writer.send(WriteJob { line, done }).is_ok())
+            .is_some_and(|writer| writer.send(job).is_ok())
     }
 }
 
@@ -195,6 +567,12 @@ pub(super) struct Shared {
     /// Why the session is torn down, when SWARM knows it (a framer error).
     /// Written once, by the reader, and never consumed.
     pub(super) teardown_cause: OnceLock<String>,
+    /// The reader has handled the last line it will: nothing Codex wrote is
+    /// left to log. Teardown waits for it before it ends what is open.
+    pub(super) output_ended: CancellationToken,
+    /// The app closes the log before the teardown is done, so whoever still
+    /// owes it a row stops waiting for a dead Codex.
+    pub(super) log_closes: CancellationToken,
 }
 
 impl Shared {
@@ -208,12 +586,13 @@ impl Shared {
         self.thread_id.get().is_some_and(|own| own == thread_id)
     }
 
+    /// Whether the session continues a thread of an earlier process.
+    pub(super) fn is_resumed(&self) -> bool {
+        self.facts.get().is_some_and(|facts| facts.resumed)
+    }
+
     pub(super) fn was_settled(&self, turn_id: &str) -> bool {
-        self.settled
-            .borrow()
-            .recent
-            .iter()
-            .any(|settled| settled == turn_id)
+        self.settled.borrow().turns.contains(turn_id)
     }
 
     /// Sends a request and waits for its response.
@@ -222,7 +601,7 @@ impl Shared {
         method: &'static str,
         params: P,
     ) -> Result<Value, RequestFailure> {
-        let (reply, response) = oneshot::channel();
+        let (reply, mut response) = oneshot::channel();
         let (done, written) = oneshot::channel();
         let id = {
             let mut inner = self.state.lock();
@@ -240,20 +619,27 @@ impl Shared {
             }
             id
         };
-        let write_failure = match written.await {
-            Ok(Ok(())) => None,
-            Ok(Err(error)) => Some(RequestFailure::Write(error)),
-            Err(_) => Some(RequestFailure::Closed),
+        let answered = |response| match response {
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(rejection)) => Err(RequestFailure::Rejected(rejection)),
+            Err(_) => Err(RequestFailure::Closed),
+        };
+        let write_failure = tokio::select! {
+            biased;
+            written = written => match written {
+                Ok(Ok(())) => None,
+                Ok(Err(error)) => Some(RequestFailure::Write(error)),
+                Err(_) => Some(RequestFailure::Closed),
+            },
+            // The write can hang on a Codex that reads nothing, and the session
+            // end meanwhile.
+            response = &mut response => return answered(response),
         };
         if let Some(failure) = write_failure {
             self.state.lock().pending.remove(&id);
             return Err(failure);
         }
-        match response.await {
-            Ok(Ok(result)) => Ok(result),
-            Ok(Err(error)) => Err(RequestFailure::Rejected(error)),
-            Err(_) => Err(RequestFailure::Closed),
-        }
+        answered(response.await)
     }
 
     /// Queues a notification without waiting for the write.
@@ -268,13 +654,22 @@ impl Shared {
         }
     }
 
-    /// Puts the turn slot back to idle after an unacknowledged
-    /// `turn/start` failed.
-    pub(super) fn release_start(&self) {
+    /// Gives back the turn slot after the `turn/start` of the message whose
+    /// turn `begun` holds failed: that message begins no turn after this.
+    /// Returns the turn it has become already, which this session ends.
+    pub(super) fn release_start(&self, begun: &Arc<OnceLock<TurnId>>) -> Option<TurnId> {
         let mut inner = self.state.lock();
-        if inner.turn == TurnSlot::Starting {
+        if inner.turn == TurnSlot::Starting && Arc::ptr_eq(&inner.begun, begun) {
             inner.turn = TurnSlot::Idle;
         }
+        begun.get().cloned()
+    }
+
+    /// Remembers that `turn_id` is over, which wakes whoever waits for it.
+    pub(super) fn mark_settled(&self, turn_id: TurnId) {
+        self.settled.send_modify(|settled| {
+            settled.turns.insert(turn_id);
+        });
     }
 
     /// Why the session closed, for an error message: the cause SWARM knows,
@@ -286,8 +681,11 @@ impl Shared {
         }
     }
 
-    pub(super) fn emit(&self, event: SwarmEvent) {
-        self.sink.emit(event);
+    /// Records an event of the turn `turn_id`, which names the row of the
+    /// message it answers.
+    pub(super) fn emit_of(&self, inner: &Inner, turn_id: &str, event: SwarmEvent) {
+        self.sink
+            .emit_with(event, inner.origin_of(turn_id).provenance());
     }
 }
 
@@ -296,6 +694,6 @@ pub(super) async fn wait_settled(shared: &Shared, turn_id: &str) {
     let mut settled = shared.settled.subscribe();
     // The sender lives in `shared`, so this cannot see a closed channel.
     let _ = settled
-        .wait_for(|state| state.closed || state.recent.iter().any(|id| id == turn_id))
+        .wait_for(|state| state.closed || state.turns.contains(turn_id))
         .await;
 }

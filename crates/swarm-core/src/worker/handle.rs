@@ -129,7 +129,8 @@ const fn default_cols() -> u16 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerConfig {
-    /// Display name for the worker.
+    /// Display name for the worker. A credential in it is redacted when the
+    /// worker is spawned.
     pub name: String,
     /// Shell program to run: a path or a name resolved on `PATH`, with
     /// no arguments (`"pwsh -NoLogo"` is not a program name). Empty

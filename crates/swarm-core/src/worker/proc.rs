@@ -308,6 +308,33 @@ pub fn stop_tree(
     super::tree_kill::kill(child);
 }
 
+/// [`stop_tree`] with [`ExitSequence::CloseStdinThenWait`], for a provider that
+/// can exit cleanly and leave a process of its own running: Codex does so with
+/// the `git clone` of its plugin catalog, which writes on in the provider's
+/// home and holds its stdout. That process is ended too. Two get away: on
+/// Windows one whose parent came and went between two looks, some 40 ms apart,
+/// and on Unix one that left the child's process group. The child is left for
+/// the caller to reap. Blocks as `stop_tree` does, and on Windows for one more
+/// `taskkill` when something was left.
+pub(crate) fn stop_tree_and_leftovers(
+    child: &mut Child,
+    close_stdin: impl FnOnce(),
+    grace: Duration,
+) {
+    let mut tree = super::tree_kill::Tree::of(child);
+    if grace.is_zero() {
+        tree.end(child);
+        close_stdin();
+        return;
+    }
+    close_stdin();
+    let deadline = Instant::now() + grace;
+    while !tree.has_exited(child) && Instant::now() < deadline {
+        std::thread::sleep(EXIT_POLL);
+    }
+    tree.end(child);
+}
+
 impl PipedHandle {
     /// Stops the child and its process tree with `sequence` and `grace`
     /// (see [`stop_tree`]; closing stdin here drops [`Self::stdin`]), then

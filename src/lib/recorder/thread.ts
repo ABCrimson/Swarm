@@ -1,11 +1,13 @@
 // Why a moment happened: the way back from it to its root, and what followed.
 // A link is either recorded (the log's own `causeSeq`) or joined on an id that
-// both events carry, and always says which: the adapters record no cause.
+// both events carry, and always says which. Everything in a CLI turn records
+// the message that the turn answers as its cause, so inside a turn the join
+// comes first, and the turn's start leads on to the message.
 
 import type { DomainEvent } from "#lib/event-bus";
 import { momentOf, turnStart } from "#lib/recorder/as-of";
 import { fields, text } from "#lib/recorder/payload";
-import { type Moment, type Recording, subjectOf } from "#lib/recorder/recording";
+import { callAt, type Moment, type Recording, subjectOf } from "#lib/recorder/recording";
 
 /** How one moment is known to belong to the next. */
 type Link = "recordedCause" | "sameCall" | "sameTurn" | "sameShip" | "sameWorker";
@@ -40,11 +42,11 @@ function momentFrom(recording: Recording, event: DomainEvent): Moment {
     cause: event.causeSeq ?? null,
     by: event.originWorker ?? null,
   };
-  const call = text(toolUseId);
+  if (recording.prompts.has(event.seq)) return { ...base, kind: "sent" };
   const turn = text(turnId);
   const ship = text(shipId);
-  if (call !== null && turn !== null) {
-    return { ...base, kind: event.type === "agent_tool_result" ? "result" : "called", call, turn };
+  if (text(toolUseId) !== null && turn !== null) {
+    return { ...base, kind: event.type === "agent_tool_result" ? "result" : "called", turn };
   }
   return ship === null
     ? { ...base, kind: "other", type: event.type }
@@ -55,6 +57,13 @@ function momentFrom(recording: Recording, event: DomainEvent): Moment {
 export function momentAt(recording: Recording, seq: number): Moment | null {
   const event = recording.log.find(seq);
   return event === undefined ? null : momentFrom(recording, event);
+}
+
+/** The message that the turn of `moment` answers. */
+function ownMessage(recording: Recording, moment: Moment): number | null {
+  const turn =
+    "turn" in moment && moment.turn !== null ? recording.turns.get(moment.turn) : undefined;
+  return turn?.prompt ?? null;
 }
 
 /** The step before `moment` that no `causeSeq` gives, joined on what both carry. */
@@ -77,14 +86,10 @@ function joined(recording: Recording, moment: Moment): Step | null {
     }
     case "asked": {
       const request = recording.requests.get(moment.seq);
-      const turn = moment.turn === null ? undefined : recording.turns.get(moment.turn);
-      const call = turn?.calls.find(({ id }) => id === request?.call);
-      return step(call?.seq, "sameCall") ?? began(moment.turn);
+      return step(request?.callSeq, "sameCall") ?? began(moment.turn);
     }
-    case "result": {
-      const calls = recording.turns.get(moment.turn)?.calls;
-      return step(calls?.find(({ id }) => id === moment.call)?.seq, "sameCall");
-    }
+    case "result":
+      return step(callAt(recording, moment)?.seq, "sameCall");
     case "finished":
     case "failed":
     case "interrupted":
@@ -112,7 +117,7 @@ function joined(recording: Recording, moment: Moment): Step | null {
   }
 }
 
-/** What followed that no `causeSeq` names. */
+/** What followed that {@link Recording.effects} does not list. */
 function joinedAfter(recording: Recording, moment: Moment): Step[] {
   const steps: Step[] = [];
   const add = (seq: number | null | undefined, link: Link) => {
@@ -120,6 +125,13 @@ function joinedAfter(recording: Recording, moment: Moment): Step[] {
     if (found !== null) steps.push({ moment: found, link });
   };
   switch (moment.kind) {
+    case "sent": {
+      const prompt = recording.prompts.get(moment.seq);
+      const turn = recording.turns.get(prompt?.turn ?? "");
+      if (turn === undefined) add(prompt?.endSeq, "recordedCause");
+      else steps.push({ moment: turnStart(turn), link: "recordedCause" });
+      break;
+    }
     case "running": {
       const turn = recording.turns.get(moment.turn);
       for (const seq of turn?.requests ?? []) add(seq, "sameTurn");
@@ -128,18 +140,22 @@ function joinedAfter(recording: Recording, moment: Moment): Step[] {
     }
     case "asked": {
       const request = recording.requests.get(moment.seq);
-      add(request?.endSeq, request?.outcome === "abandoned" ? "sameTurn" : "sameCall");
-      if (moment.turn !== null) add(recording.turns.get(moment.turn)?.endSeq, "sameTurn");
+      const turn = moment.turn === null ? undefined : recording.turns.get(moment.turn);
+      if (request?.by == null) {
+        add(request?.endSeq, request?.outcome === "abandoned" ? "sameTurn" : "sameCall");
+      } else {
+        // Its own row ended it, and the strip does not mark that: what came of it is the result.
+        add(turn?.calls.find(({ seq }) => seq === request.callSeq)?.endSeq, "sameCall");
+      }
+      add(turn?.endSeq, "sameTurn");
       break;
     }
-    case "called": {
-      const calls = recording.turns.get(moment.turn)?.calls;
-      add(calls?.find(({ id }) => id === moment.call)?.endSeq, "sameCall");
+    case "called":
+      add(callAt(recording, moment)?.endSeq, "sameCall");
       break;
-    }
     case "subagents": {
       const calls = recording.turns.get(moment.turn)?.calls ?? [];
-      for (const call of calls) if (moment.calls.includes(call.id)) add(call.endSeq, "sameCall");
+      for (const call of calls) if (moment.calls.includes(call.seq)) add(call.endSeq, "sameCall");
       break;
     }
     case "commit":
@@ -163,13 +179,15 @@ export function thread(recording: Recording, moment: Moment): Thread {
   for (let at = moment; ; ) {
     // An event can only cite an earlier one; a row that does not is not followed.
     const cited = at.cause !== null && at.cause < at.seq ? at.cause : null;
-    const cause = cited === null ? null : momentAt(recording, cited);
-    if (cited !== null && cause === null) {
+    // What a turn did leads through the turn to the message that both name.
+    const within = cited !== null && at.kind !== "running" && ownMessage(recording, at) === cited;
+    const near: Step | null = within || cited === null ? joined(recording, at) : null;
+    const cause = near !== null || cited === null ? null : momentAt(recording, cited);
+    if (near === null && cited !== null && cause === null) {
       missing = cited;
       break;
     }
-    const step: Step | null =
-      cause === null ? joined(recording, at) : { moment: cause, link: "recordedCause" };
+    const step: Step | null = cause === null ? near : { moment: cause, link: "recordedCause" };
     if (step === null || seen.has(key(step.moment))) break;
     seen.add(key(step.moment));
     before.unshift(step);

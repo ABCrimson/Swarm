@@ -17,53 +17,74 @@ that changes anything.
 ## What The Log Does Not Say
 
 The fold (`recording.ts`) works from these facts about the log. A change to an adapter's events can break
-one of them without breaking a type.
+one of them without breaking a type. One log holds rows of several builds, so a rule for 0.14.1 and older
+still applies to the old rows of a log that newer ones follow. A recorded word is never overruled by an
+inferred one.
 
-- **A CLI turn has no start event.** Its start is its settlement less `durationMs`; while it runs, only its
-  first event is known.
+- **A CLI turn of 0.14.1 or older has no start event.** Its start is its settlement less `durationMs`; while it
+  runs, only its first event is known. Since then `agent_turn_dispatched` is its start, whatever `durationMs`
+  says (`startKnown`). A turn that Codex runs by itself has a start and a settlement as well, which name no
+  message; one that was steered into it adds a second start, and the settlement ends both.
+- **A message is not a turn.** `agent_turn_requested` is on disk before the message is queued, and
+  `agent_turn_settled` with its `requestId` ends it whether or not a turn began. Without any other row of a turn, a
+  settlement that tells of no work (an error with no cost, number of turns or duration) is the message's end
+  (`unsent`), unless the start may lie in a part that is not loaded. Any other settlement is its turn's. The row
+  holds the message's text, redacted and cut at 256 KiB; a row written before the log kept it has none, and there
+  the details say "Not Recorded".
+- **An answer can be cut.** An `agent_block` with `partial` holds what the agent had written when its turn ended.
+  Text is among the turn's words (`said`, with the same mark), and the details call it "Cut Off". Thinking, cut or
+  whole, is not among them.
+- **A crash of Swarm leaves a message without an ending,** and nothing writes it later. The fold calls a message
+  `waiting` only until its worker or its agent is gone, its agent begins a later one, or a part of the log that
+  may hold its end could not be read; then it is `lost`. A crash that recorded no exit leaves it `waiting` in
+  the fold, so ask whether the worker is still there before calling it that.
 - **A webview chat turn has a start and no end.** It reaches as far as the last event that cites it as its
   cause.
-- **No event records the answer to a permission request.** The result of the tool call it held up is the
-  first sign of one. A Claude Code request older than ten minutes is not waiting, because the adapter
-  denies it then (`PERMISSION_DECISION_TIMEOUT`), unless a chat still holds it open.
-- **A Codex sub-agent leaves only its permission requests.** The adapter drops the items and turns of other
-  threads and passes their approval requests on, so such a request names a turn that no other event names
-  (`agent/codex/reader.rs`). It must not open a turn in the fold, or the worker reads as waiting for good. It
-  waits until the worker's own thread reports the sub-agent as over (`collabAgentToolCall`,
-  `subAgentActivity`) or is gone itself. When a turn of the worker ends first, nothing tells whether the
-  sub-agent still waits: the request stops counting as waiting and stays among the needs as "No Answer Is
-  Recorded" until the worker's next turn. Until the sub-agent is reported as over, the request is answered in
-  this window's chat or the worker is gone, the brief says no more than "Nothing Is Known To Be Waiting On You",
-  and the counts "None Known" (`SwarmAt.unanswered`).
+- **A log of 0.14.1 or older does not record how a permission request ended.** The result of the tool call it
+  held up is the first sign of an answer, and the end of its turn gives it up. Since then
+  `agent_permission_resolved` ends each one and says who or what did (`PermissionRequest.by`). A Claude Code
+  request past its deadline is not waiting, because the adapter denies it then (`expiresAtMs`, or ten minutes
+  where the row has none: `PERMISSION_DECISION_TIMEOUT`), unless a chat still holds it open.
+- **A Codex sub-agent leaves only its permission requests and their endings.** The adapter drops the items and
+  turns of other threads and passes their approval requests on, so such a request names a turn that no other
+  event names (`agent/codex/reader.rs`). It must not open a turn in the fold, or the worker reads as waiting for
+  good. Its own `agent_permission_resolved` ends it. In a log of 0.14.1 or older it waits until the worker's own
+  thread reports the sub-agent as over (`collabAgentToolCall`, `subAgentActivity`) or is gone itself, and when a
+  turn of the worker ends first, nothing there tells whether the sub-agent still waits: the request stops
+  counting as waiting and stays among the needs as "No Answer Is Recorded" until the worker's next turn. Until
+  the sub-agent is reported as over, the request is answered in this window's chat or the worker is gone, the
+  brief says no more than "Nothing Is Known To Be Waiting On You", and the counts "None Known"
+  (`SwarmAt.unanswered`).
 - **A crash records nothing.** A worker unheard for 15 minutes in the middle of a turn is drawn as silent,
-  not as working or failed. A worker runs one turn at a time, so a turn still open when its next one begins
-  has lost its end (`lost`): it is neither silent nor running.
+  not as working or failed. A worker runs one turn at a time, one that Codex runs by itself included, so a turn
+  still open when its next one begins has lost its end (`lost`): it is neither silent nor running, and its
+  requests wait no more.
 - **The log cannot say which workers exist now.** The page passes the ids of the worker store as `live`,
   and `null` until the backend's list has arrived. With `null` every request without a recorded end
   counts as waiting, so one left behind by a crash can be announced until the list is in; with the list, a
   request of a worker that is gone stops waiting once that worker counts as silent. The fold, which does not
   know `live`, makes no silent mark for a turn that such a request held, so `needs` names it.
-- **The log does not hold everything a chat asks.** A webview chat's approvals are never recorded, and a Codex
-  sub-agent's request no longer counts as waiting after the end of its worker's turn. The page passes the workers
-  behind the shell's Needs Approval marks (`useWaitingWorkers`) as `asking`. One that does not wait in the log is
-  named as asking in its chat, and at the present, never at a playhead in the past, it counts as waiting
-  (`swarmAt`).
-- **The chat knows of an answer before the log does.** An approved command can run for an hour before its
-  result is recorded, and the result of a sub-agent's never is. The page passes what became of each request in
-  this window's chats (`AgentTranscript.asks`), and `answered` ends the wait there, and counts the silence of
-  its turn from there. That holds for a playhead in the past too, and after the result: ask `waitedUntil` when
-  a wait ended, because `end` is when its result came, or, for a sub-agent's request that outlived its
-  worker's turn (`outlived`), when that turn ended, which says nothing of the wait. It also keeps a Claude
-  Code request that is open in the chat waiting past its ten minutes while no denial is recorded: the
-  adapter's timer can stand still while the machine sleeps (macOS, Linux). An answer given in another window,
-  or before a reload, is not known here.
-- **The shell's marks and the Recorder still differ in two cases.** After a reload the chat has the open
-  questions back, from the server's session list, but not the rows before them, and a question closed before
-  the reload is only in the log. And a Claude Code request whose denial after ten minutes is recorded counts in
-  the chat until its turn settles or a newer session list leaves it out, but not here (`ranOut`). A chat that
-  has such a request from the session list asks the server again past its deadline, and then shows it as No
-  Longer Open; the request's event carries no deadline, so a chat that knows it only from there does not ask.
-  The denial of a Claude Code sub-agent's request is never in the log, so that one goes on counting here too,
+- **The log does not hold everything a chat asks.** A webview chat's approvals are never recorded, and in a log
+  of 0.14.1 or older a Codex sub-agent's request stops counting as waiting when its worker's turn ends. The page
+  passes the workers behind the shell's Needs Approval marks (`useWaitingWorkers`) as `asking`. One that does
+  not wait in the log is named as asking in its chat, and at the present, never at a playhead in the past, it
+  counts as waiting (`swarmAt`).
+- **The chat can know of an answer that the log does not say.** A daemon of 0.14.1 or older records none: an
+  approved command can run for an hour before its result is recorded, and the result of a sub-agent's never is.
+  A request whose own end is recorded is left as the log has it. For any other the page passes what became of it
+  in this window's chats (`AgentTranscript.asks`), and `answered` ends the wait there, and counts the silence of
+  its turn from there. That holds for a playhead in the past too, and after the result: ask `waitedUntil` when a
+  wait ended, because `end` is when its result came, or, for a sub-agent's request that outlived its worker's
+  turn (`outlived`), when that turn ended, which says nothing of the wait. It also keeps a Claude Code request
+  that is open in the chat waiting past its deadline while no denial is recorded: the adapter's timer can stand
+  still while the machine sleeps (macOS, Linux). With such a daemon an answer given in another window, or before
+  a reload, is not known here.
+- **The shell's marks and the Recorder can still differ.** After a reload the chat has the open questions back,
+  from the server's session list, but not the rows before them, and a question closed before the reload is only
+  in the log. And with a daemon of 0.14.1 or older, a Claude Code request that ran out of time counts in the
+  chat until its turn settles or a newer session list leaves it out, but not here (`ranOut`): a chat that has it
+  from the session list asks the server again past its deadline, and then shows it as No Longer Open. That
+  daemon never records the denial of a Claude Code sub-agent's request, so that one goes on counting here too,
   as asking in its chat, for as long as the chat counts it. Open Worker goes to the chat only when the chat
   holds the request.
 - **A shell that exits does not end the worker's agent session.** `worker_state: error` says only that the
@@ -71,9 +92,12 @@ one of them without breaking a type.
   `worker_killed`. The exit can also come first: a shell can die while its agent is still starting, and the
   agent's start can lie before what is loaded. So the agent's next event takes a recorded exit back
   (`LaneDraft.runs`), and the worker has ended with the second of the two exits, whichever that is.
-- **The adapters record no cause.** A link in the details is either the log's own `causeSeq` or a join on an
-  id both events carry (tool call, turn, ship), and it always says which. An inferred link must never be
-  drawn like a recorded one.
+- **The adapters record one cause: the message.** Every event of a CLI turn names its `agent_turn_requested` in
+  `causeSeq` (rows of 0.14.1 and older name none), which does not say what led to what inside the turn. So a
+  link in the details is either the log's own `causeSeq` or a join on an id both events carry (tool call, turn,
+  ship), and it always says which. An inferred link must never be drawn like a recorded one. Several calls of a
+  turn can share an id, so only the fold joins by it (`#returned`, `#ask`). Everything after it goes by the call's
+  seq (`PermissionRequest.callSeq`, `callAt`).
 - **Codex reports no price,** and its token usage is a running total over the thread. Take the last value;
   never sum it.
 - **The model can change inside a session.** `agent_model_changed` moves one turn (a Codex reroute) or every

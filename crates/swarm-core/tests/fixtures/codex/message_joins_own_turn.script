@@ -1,0 +1,17 @@
+# After the first message's turn Codex runs one by itself, and has written one
+# message in it when the second message is steered into that turn, which the
+# acknowledgement says.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-000000000011
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","rootTurnId":"@TURN","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":5}}}
+{"method":"turn/started","params":{"threadId":"@THREAD","turn":{"id":"019a7c00-0000-7000-8000-000000000012","rootTurnId":"019a7c00-0000-7000-8000-000000000011","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1790201250,"completedAt":null,"durationMs":null}}}
+{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m1","text":"before","phase":null},"threadId":"@THREAD","turnId":"019a7c00-0000-7000-8000-000000000012","completedAtMs":1}}
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-000000000012
+{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m2","text":"after","phase":null},"threadId":"@THREAD","turnId":"019a7c00-0000-7000-8000-000000000012","completedAtMs":1}}
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"019a7c00-0000-7000-8000-000000000012","rootTurnId":"019a7c00-0000-7000-8000-000000000011","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":5}}}

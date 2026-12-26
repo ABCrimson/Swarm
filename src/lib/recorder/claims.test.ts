@@ -66,6 +66,7 @@ const died = settled({
 const shell: Row = ["worker_state", { state: "error" }];
 const agent: Row = ["agent_session_exited", { exitCode: 1 }];
 const typed: Row = ["worker_input", { preview: "ls" }];
+const message: Row = ["agent_turn_requested", { requestId: "q" }];
 
 /** What a log lacks: what came `before` its rows, what lay `within` them after so many, or what came `after` them. */
 interface Lack {
@@ -301,6 +302,34 @@ describe("a request", () => {
     const [request] = recording.requests.values();
     if (request === undefined) throw new Error("no request");
     expect(answerWords(recording, request, request.end === null)).toMatch(words);
+  });
+});
+
+describe("a message that nothing has answered", () => {
+  const done = [spawned, session, call, settled()];
+  it.each<[string, readonly Row[], Lack]>([
+    ["a whole log", done, ALL],
+    ["a log loaded in part", [typed], { before: true }],
+    ["a gap before it", done, { within: 4 }],
+    ["a gap in the middle", done, { within: 2 }],
+    ["a gap after it", done, { after: true }],
+    ["an agent that died", [spawned, session, call, died, agent], ALL],
+    ["an agent that died, then its shell", [spawned, session, call, died, agent, shell], ALL],
+    ["a shell that exited, then its agent", [spawned, session, call, shell, died, agent], ALL],
+    ["a worker that was killed", [spawned, session, call, ["worker_killed"]], ALL],
+  ])("is no work, and nothing that waits on you: %s", (_, rows, lack) => {
+    // Typing into its shell is done to a worker too, and no sign that its agent lives.
+    const [without, recording] = [read([...rows, typed], lack), read([...rows, message], lack)];
+    expect(recording.prompts.size).toBe(1);
+    expect(state(recording)).not.toMatch(/Working|Waiting/);
+    expect(counted(recording)).toMatch(/(None|Nobody) Waiting, 0 Working$/);
+    expect(needs(recording, { live }).waiting).toEqual([]);
+    expect(calm(recording)).toBe(calm(without));
+    expect(others(recording)).toEqual(others(without));
+  });
+
+  it("is of an agent, whose start need not be loaded", () => {
+    expect(runsOn(lane(read([spawned, message], ALL)).lane)).toBe("An Unnamed Agent");
   });
 });
 

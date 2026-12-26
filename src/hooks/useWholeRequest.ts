@@ -84,10 +84,10 @@ async function fetchNeed(need: Need, item: PermissionItem, signal: AbortSignal):
     completeRequest(seq, payload);
     return "found";
   }
-  const { input, workerId } = item.payload;
+  const { input } = item.payload;
   const itemId =
     typeof input === "object" && input !== null && "itemId" in input ? input.itemId : undefined;
-  const call = typeof itemId === "string" ? await readPatchCall(seq, workerId, itemId) : null;
+  const call = typeof itemId === "string" ? await readPatchCall(seq, item.payload, itemId) : null;
   if (call === null) return "absent";
   addPatchCall(call.seq, call.payload);
   return "found";

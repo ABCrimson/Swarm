@@ -5,8 +5,8 @@
 //!
 //! # Why the `agent_*` canonical family, not `agent_turn_started`
 //!
-//! A turn's root event is not `agent_turn_started {workerId, model,
-//! requestId}`: the three AI paths use *different* correlation id
+//! `agent_turn_started {workerId, model, requestId}` starts a turn of the
+//! webview chat only: the three AI paths use *different* correlation id
 //! spaces:
 //!
 //! - `src/lib/ai-chat.ts` (the webview-direct `@anthropic-ai/sdk` path
@@ -19,26 +19,33 @@
 //! - `crates/swarm-core/src/agent/claude_code.rs` (`ClaudeCodeAdapter`,
 //!   driving `AgentChat.tsx`) generates its own `turn_id: TurnId =
 //!   Uuid::new_v4().to_string()` inside `send_turn` and **never emits
-//!   `AgentTurnStarted` at all** — the first persisted event for one of
-//!   its turns is `agent_block`/`agent_tool_call` (its streamed
-//!   `agent_turn_delta` chunks arrive earlier but are ephemeral and never
-//!   reach the log).
+//!   `AgentTurnStarted` at all** — the first event of a turn that answers
+//!   a message is `agent_turn_dispatched`.
 //! - `crates/swarm-core/src/agent/codex.rs` (`CodexAdapter`, driving the
 //!   same `AgentChat.tsx`) takes its `TurnId` from Codex's own `turn/start`
-//!   acknowledgement and likewise never emits `AgentTurnStarted` — the
-//!   first persisted event for one of its turns is
-//!   `agent_tool_call`/`agent_block`.
+//!   acknowledgement and likewise never emits `AgentTurnStarted` — such a
+//!   turn begins with `agent_turn_dispatched` here too, also one that Codex
+//!   runs by itself and that answers no message.
 //!
 //! These are not the same `turnId`. A causal record keyed off
 //! `agent_turn_started` would silently show ZERO turns for every
 //! provider-adapter-driven worker (`ClaudeCodeAdapter` or `CodexAdapter`)
 //! — exactly the fabricated-emptiness
 //! failure mode the honesty rule exists to prevent. [`build_ship_context`]
-//! instead derives turn existence from the `agent_block`/`agent_tool_call`/
-//! `agent_tool_result`/`agent_turn_settled` family directly, grouped by
-//! their own `turnId` — the richer, tool-call-bearing signal, and the
-//! canonical agent event family (see `docs/architecture.md`'s causal
-//! record section).
+//! instead takes its turns from five types, grouped by their own `turnId`:
+//! `agent_turn_dispatched`, `agent_block`, `agent_tool_call`,
+//! `agent_tool_result` and `agent_turn_settled` — the tool-call-bearing
+//! signal, and the canonical agent event family (see
+//! `docs/architecture.md`'s causal record section).
+//!
+//! **An ending is not a turn.** A message that never reached its provider
+//! (withdrawn, or refused at dispatch) is ended by an `agent_turn_settled`
+//! too, under a `turnId` that no other row names. Such a settle is an error,
+//! carries the message's `requestId`, and knows no cost, number of turns or
+//! duration. One of that shape makes no turn unless another row of its turn
+//! is in range: an agent that crashed in a turn of which nothing else is in
+//! range ends it with the same shape, and is left out with them. Every other
+//! settle is the end of a turn.
 //!
 //! **Known scope boundary:** `AIChat.tsx`'s tool-driven side effects
 //! (correlated via the envelope `causeSeq`, not a payload `turnId`) are
@@ -49,7 +56,7 @@
 //! this feature exists to keep sharp. A future phase can add a second,
 //! clearly-labeled section for that signal if it proves valuable.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -80,6 +87,7 @@ const MAX_TURNS: usize = 200;
 /// "this worker's activity used the webview chat path, which this query
 /// structurally cannot see turn-level detail for."
 pub const RELEVANT_EVENT_TYPES: &[&str] = &[
+    "agent_turn_dispatched",
     "agent_block",
     "agent_tool_call",
     "agent_tool_result",
@@ -140,9 +148,9 @@ pub struct CausalToolCall {
 }
 
 /// One AI/agent turn within a [`ShipContext`]'s range, identified by the
-/// `turnId` its `agent_block`/`agent_tool_call`/`agent_tool_result`/
-/// `agent_turn_settled` events share (see the module doc for why this is
-/// NOT `agent_turn_started`'s `requestId`).
+/// `turnId` its `agent_turn_dispatched`/`agent_block`/`agent_tool_call`/
+/// `agent_tool_result`/`agent_turn_settled` events share (see the module
+/// doc for why this is NOT `agent_turn_started`'s `requestId`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CausalTurn {
@@ -152,6 +160,10 @@ pub struct CausalTurn {
     /// range; `None` when no settlement was observed in range (the turn
     /// was still open at `seqTo`, or settled outside the window).
     pub status: Option<String>,
+    /// `true` when that settlement says that a person stopped the turn, which
+    /// is no failure; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled: Option<bool>,
     /// Tool calls this turn issued, in seq order.
     pub tool_calls: Vec<CausalToolCall>,
 }
@@ -169,6 +181,21 @@ pub struct CausalCommit {
     pub seq_from: u64,
     /// Inclusive end of that range.
     pub seq_to: u64,
+}
+
+/// Whether a settle has the shape of one that ends a message which never
+/// became a turn (see the module doc).
+fn may_be_unsent(settle: &serde_json::Value) -> bool {
+    let known = |field| settle.get(field).is_some_and(|value| !value.is_null());
+    payload_str(settle, "requestId").is_some()
+        && payload_str(settle, "status") == Some("error")
+        && !known("costUsd")
+        && !known("numTurns")
+        && settle
+            .get("durationMs")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+            == 0
 }
 
 /// The full causal record for one worker's `(seqFrom, seqTo]` range — the
@@ -273,10 +300,10 @@ fn payload_str<'a>(payload: &'a serde_json::Value, field: &str) -> Option<&'a st
 /// seqFrom, seqTo, _)`'s result, in ascending seq order) — pure and
 /// Tauri-free, so it's unit-testable without a real `EventLog`. Keeps only
 /// rows inside `(seq_from, seq_to]`, for `worker_id` (matching
-/// `payload.workerId`, never the envelope's `originWorker`: the agent
-/// adapters emit the `agent_*` family with `.emit()`, not `.emit_with()`,
-/// so the payload is the only reliable subject field), and of the
-/// [`RELEVANT_EVENT_TYPES`]; everything else in `events` is ignored. The
+/// `payload.workerId`, never the envelope's `originWorker`: that names a
+/// worker that caused the event, and the agent adapters attribute their
+/// `agent_*` events to a message (`causeSeq`), never to a worker), and of
+/// the [`RELEVANT_EVENT_TYPES`]; everything else in `events` is ignored. The
 /// caller's query already applies all three, but this function re-checks
 /// them rather than trusting the query's shape.
 ///
@@ -309,7 +336,7 @@ pub fn build_ship_context(
         let payload = &event.payload;
 
         match event.event_type.as_str() {
-            "agent_block" => {
+            "agent_turn_dispatched" | "agent_block" => {
                 if let Some(turn_id) = payload_str(payload, "turnId") {
                     turns.turn(turn_id);
                 }
@@ -333,6 +360,9 @@ pub fn build_ship_context(
                 );
             }
             "agent_tool_result" => {
+                if let Some(turn_id) = payload_str(payload, "turnId") {
+                    turns.ran.insert(turn_id.to_owned());
+                }
                 // A result whose call is not in range is dropped, never
                 // attached to a fabricated call.
                 if let Some(tool_use_id) = payload_str(payload, "toolUseId")
@@ -347,10 +377,16 @@ pub fn build_ship_context(
             }
             "agent_turn_settled" => {
                 if let Some(turn_id) = payload_str(payload, "turnId") {
+                    if may_be_unsent(payload) && !turns.has_run(turn_id) {
+                        continue;
+                    }
                     let turn = turns.turn(turn_id);
                     if let Some(status) = payload_str(payload, "status") {
                         turn.status = Some(status.to_owned());
                     }
+                    turn.cancelled = payload
+                        .get("cancelled")
+                        .and_then(serde_json::Value::as_bool);
                 }
             }
             "commit_created" => {
@@ -397,9 +433,17 @@ struct TurnTable {
     turns: Vec<CausalTurn>,
     by_id: HashMap<String, usize>,
     calls: HashMap<String, (usize, usize)>,
+    /// Turns with a tool result in range. A result opens no turn, but it
+    /// proves that its turn ran.
+    ran: HashSet<String>,
 }
 
 impl TurnTable {
+    /// Whether a row before now proved that turn `turn_id` ran.
+    fn has_run(&self, turn_id: &str) -> bool {
+        self.by_id.contains_key(turn_id) || self.ran.contains(turn_id)
+    }
+
     /// The index of turn `turn_id`, created empty on first sight.
     fn index_of(&mut self, turn_id: &str) -> usize {
         if let Some(&index) = self.by_id.get(turn_id) {
@@ -408,6 +452,7 @@ impl TurnTable {
         self.turns.push(CausalTurn {
             turn_id: turn_id.to_owned(),
             status: None,
+            cancelled: None,
             tool_calls: Vec::new(),
         });
         let index = self.turns.len() - 1;
@@ -742,6 +787,131 @@ mod tests {
             serde_json::json!({ "workerId": me, "turnId": "t1", "blockIndex": 0, "kind": "text", "content": {} }),
         )];
         let ctx = build_ship_context(events, me, 0, 10, false);
+        assert_eq!(ctx.turns[0].status, None);
+    }
+
+    /// A message that was never sent is ended by a settle, and is no turn.
+    #[test]
+    fn test_an_ending_without_a_start_is_no_turn_of_the_ship() {
+        let worker = Uuid::new_v4();
+        let settle = |seq, turn: &str| {
+            ev(
+                seq,
+                "agent_turn_settled",
+                serde_json::json!({ "workerId": worker, "turnId": turn, "requestId": Uuid::nil(), "status": "error" }),
+            )
+        };
+        let began = ev(
+            2,
+            "agent_turn_dispatched",
+            serde_json::json!({ "workerId": worker, "turnId": "real", "requestId": Uuid::nil() }),
+        );
+        let events = vec![began, settle(3, "real"), settle(4, "never")];
+        let context = build_ship_context(events, worker, 0, 9, false);
+        let turns: Vec<_> = context
+            .turns
+            .iter()
+            .map(|turn| turn.turn_id.as_str())
+            .collect();
+        assert_eq!(turns, ["real"]);
+        assert_eq!(context.turns[0].status.as_deref(), Some("error"));
+    }
+
+    /// A turn that began before the range and ended in it, with only a tool's
+    /// result between: the result proves that it ran.
+    #[test]
+    fn test_an_ending_after_a_tool_result_is_the_end_of_a_turn() {
+        let me = Uuid::new_v4();
+        let row = |seq, event_type: &str, more: serde_json::Value| {
+            let mut payload = serde_json::json!({ "workerId": me, "turnId": "t1" });
+            payload
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            ev(seq, event_type, payload)
+        };
+        let events = vec![
+            row(
+                5,
+                "agent_tool_result",
+                serde_json::json!({ "toolUseId": "u1" }),
+            ),
+            row(
+                6,
+                "agent_turn_settled",
+                serde_json::json!({ "requestId": Uuid::nil(), "status": "ok" }),
+            ),
+        ];
+        let ctx = build_ship_context(events, me, 4, 9, false);
+        assert_eq!(ctx.turns.len(), 1);
+        assert_eq!(ctx.turns[0].turn_id, "t1");
+        assert_eq!(ctx.turns[0].status.as_deref(), Some("ok"));
+        assert_eq!(ctx.turns[0].tool_calls, []);
+    }
+
+    /// A settle that tells of work is the end of a turn, though the range holds
+    /// nothing else of it. One that tells of none may be a message never sent.
+    #[test]
+    fn test_an_ending_alone_is_a_turn_when_it_tells_of_work() {
+        let me = Uuid::new_v4();
+        for (more, turns) in [
+            (serde_json::json!({ "status": "ok", "durationMs": 0 }), 1),
+            (serde_json::json!({ "costUsd": 0.5 }), 1),
+            (serde_json::json!({ "numTurns": 3 }), 1),
+            (serde_json::json!({ "durationMs": 7 }), 1),
+            (serde_json::json!({ "requestId": null }), 1),
+            (serde_json::json!({}), 0),
+        ] {
+            let mut settle = serde_json::json!({
+                "workerId": me, "turnId": "t1", "requestId": Uuid::nil(), "status": "error",
+                "costUsd": null, "numTurns": null, "durationMs": 0,
+            });
+            settle
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            let events = vec![ev(5, "agent_turn_settled", settle)];
+            let ctx = build_ship_context(events, me, 3, 9, false);
+            assert_eq!(ctx.turns.len(), turns, "{more}");
+        }
+    }
+
+    /// A person stopped one of the two turns, and only the settle can say so: a
+    /// ship must not tell of it as a failure.
+    #[test]
+    fn test_a_turn_that_a_person_stopped_says_so() {
+        let me = Uuid::new_v4();
+        let settle = |seq, turn: &str, cancelled: Option<bool>| {
+            let mut payload = serde_json::json!({
+                "workerId": me, "turnId": turn, "status": "error", "durationMs": 788,
+            });
+            if let Some(cancelled) = cancelled {
+                payload["cancelled"] = cancelled.into();
+            }
+            ev(seq, "agent_turn_settled", payload)
+        };
+        let events = vec![settle(1, "stopped", Some(true)), settle(2, "failed", None)];
+        let ctx = serde_json::to_value(build_ship_context(events, me, 0, 9, false)).unwrap();
+        assert_eq!(
+            ctx["turns"],
+            serde_json::json!([
+                { "turnId": "stopped", "status": "error", "cancelled": true, "toolCalls": [] },
+                { "turnId": "failed", "status": "error", "toolCalls": [] },
+            ])
+        );
+    }
+
+    /// A turn that has only begun is a turn.
+    #[test]
+    fn test_a_start_alone_opens_its_turn() {
+        let me = Uuid::new_v4();
+        let events = vec![ev(
+            1,
+            "agent_turn_dispatched",
+            serde_json::json!({ "workerId": me, "turnId": "t1" }),
+        )];
+        let ctx = build_ship_context(events, me, 0, 10, false);
+        assert_eq!(ctx.turns[0].turn_id, "t1");
         assert_eq!(ctx.turns[0].status, None);
     }
 

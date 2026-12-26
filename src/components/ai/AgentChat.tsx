@@ -6,12 +6,13 @@ import { Pill, type PillTone } from "#components/ui/Pill";
 import { useArmed } from "#hooks/useArmed";
 import { useWholeRequest, type WholeRequest } from "#hooks/useWholeRequest";
 import { changesOf, readAfterDeadline, readSessionList } from "#lib/agent-attach";
-import type { PermissionDecision } from "#lib/agent-events";
+import type { PermissionDecision, ResolvedBy } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
+import { isOutcomeUnknown } from "#lib/transport";
 import {
   type AgentTranscriptItem,
   type PermissionItem,
@@ -27,6 +28,7 @@ import {
   useApprovalReview,
 } from "./ApprovalArgs.tsx";
 import { Composer } from "./Composer.tsx";
+import { type Endings, endingsOf, namedCall } from "./endings.ts";
 import { ToolCallDisplay } from "./ToolCallDisplay.tsx";
 
 interface AgentChatProps {
@@ -42,7 +44,28 @@ const DENIAL_SUBCLASS_LABELS: Readonly<Record<string, string>> = {
   redirection_guard: "Redirection Blocked",
 };
 
-function permissionLabel(state: PermissionState, subclass: string | null | undefined): string {
+/** What ended a question that nobody answered. */
+const ENDED_LABELS: Readonly<Record<Exclude<ResolvedBy, "user">, string>> = {
+  timeout: "Nobody Answered In Time",
+  provider: "Withdrawn By The Agent",
+  turn_cancelled: "Stopped With Its Turn",
+  turn_ended: "Ended With Its Turn",
+  session_closed: "Ended With Its Session",
+};
+
+/** What a message without a good ending says of itself. */
+const FAILURE_LABELS = {
+  unsent: "Not Sent",
+  turn: "Turn Failed",
+  unknown: "Outcome Unknown",
+} as const;
+
+/** What the log says ended a question comes first; the state alone covers the rest, and a log that does not say. */
+function permissionLabel(
+  { state, by }: Pick<PermissionItem, "state" | "by">,
+  subclass: string | null | undefined,
+): string {
+  if (by !== undefined && by !== "user") return ENDED_LABELS[by];
   switch (state) {
     case "report":
       return (subclass && DENIAL_SUBCLASS_LABELS[subclass]) || "Permission Denied";
@@ -152,6 +175,9 @@ const USER_BUBBLE = `${BUBBLE_BASE} max-w-[85%] self-end whitespace-pre-wrap`;
 const USER_BUBBLE_OK = `${USER_BUBBLE} bg-plasma/15 text-[oklch(0.92_0.03_205)]`;
 const USER_BUBBLE_FAILED = `${USER_BUBBLE} border border-[oklch(0.45_0.18_25)] bg-[oklch(0.16_0.08_25/0.35)] text-[oklch(0.92_0.03_205)]`;
 
+/** A message that did not run its course, though nothing failed: a person stopped it, or nobody knows. */
+const USER_BUBBLE_QUIET = `${USER_BUBBLE} border border-border bg-surface-2/60 text-fg`;
+
 const STREAM_WRAP = "w-full max-w-[90%] self-start";
 
 const THINKING_BLOCK = `${BUBBLE_BASE} max-w-[90%] self-start whitespace-pre-wrap bg-transparent text-fg-dim italic`;
@@ -180,7 +206,7 @@ const PERMISSION_TOOL = "font-mono text-(length:--text-xs) text-[oklch(0.85_0.12
 const PERMISSION_MESSAGE =
   "font-mono text-[12px] leading-[1.4] wrap-anywhere whitespace-pre-wrap text-[oklch(0.88_0.06_60)]";
 
-/** Status lines are words in the text face; only their numbers are mono (`SETTLED_NUMBER`). */
+/** Status lines are words in the text face; only their numbers are mono (`SETTLED_NUMBER`). Red is for a failure. */
 const SETTLED = "self-center font-sans text-(length:--text-xs) text-fg-dim";
 const SETTLED_ERROR = "self-center font-sans text-(length:--text-xs) text-[oklch(0.72_0.20_25)]";
 const SETTLED_NUMBER = "font-mono tabular-nums";
@@ -338,18 +364,11 @@ function PermissionRow({
   const waiting = state === "pending" || state === "answering";
   const { items } = useAgentTranscript(workerId);
   // Codex's fileChange request names only its item: the paths and diff being approved are on that item's own tool call (same id, sent first).
+  // A result whose call is not here makes a row without the changes.
   const isPatch = payload.tool === "fileChange";
   const request = toRecord(payload.input);
-  const { itemId, command, networkApprovalContext } = request;
-  const patch = isPatch
-    ? items.findLast(
-        (row): row is Extract<AgentTranscriptItem, { kind: "tool_call" }> =>
-          row.kind === "tool_call" &&
-          row.payload.toolUseId === itemId &&
-          // A result whose call is not here makes a row without the changes.
-          changesOf(row.payload.input) !== null,
-      )
-    : undefined;
+  const { command, networkApprovalContext } = request;
+  const changes = isPatch ? changesOf(namedCall(items, item)?.payload.input) : null;
   // The exact arguments are what the user approves; the provider's message
   // is only prose beside them (Codex sends none).
   const review = useApprovalReview(
@@ -357,12 +376,12 @@ function PermissionRow({
     isPatch
       ? {
           ...request,
-          changes: patch ? changesOf(patch.payload.input) : "(Not Received Yet)",
+          changes: changes ?? "(Not Received Yet)",
         }
       : payload.input,
   );
 
-  const whole = useWholeRequest(item, isPatch && patch === undefined);
+  const whole = useWholeRequest(item, isPatch && changes === null);
   const missingId = useId();
   // Codex may leave the command out, which is right only for a request that names a host to reach instead.
   const unnamed =
@@ -387,17 +406,19 @@ function PermissionRow({
   const answer = async (decision: PermissionDecision) => {
     const { setPermissionState } = useAgentSessionStore.getState();
     setPermissionState(workerId, payload.requestId, "answering");
-    // Both outcomes move the row only while it is still `answering`: the
-    // turn may settle (row -> `expired`) before the answer resolves.
+    // Both outcomes move the row only while it is still `answering`: the log
+    // may say how the question ended before the answer resolves.
     try {
-      await agentPermissionRespond(workerId, payload.requestId, decision);
-      setPermissionState(workerId, payload.requestId, decision, "answering");
+      const reply = await agentPermissionRespond(workerId, payload.requestId, decision);
+      const counted = reply === null || reply.applied;
+      setPermissionState(workerId, payload.requestId, counted ? decision : "gone", "answering");
     } catch (err) {
       if (setPermissionState(workerId, payload.requestId, "pending", "answering")) {
         toast.error(`Permission Answer Failed: ${escapeForDisplay(errorMessage(err))}`);
-        // A list that closed the question meanwhile left the row to its answer. Both
-        // providers take a second answer to a closed question without an error, so
-        // the row must not go on offering one.
+        // An answer that could not be written leaves the question open, and one that
+        // came after its end says `applied: false`. But a list that closed the question
+        // meanwhile left the row to its answer, so the list is read again: the row must
+        // not go on offering what the server no longer asks.
         readSessionList().catch((unread: unknown) => {
           console.warn("AgentChat: the session list could not be read", unread);
         });
@@ -413,7 +434,7 @@ function PermissionRow({
     >
       <div className={PERMISSION_HEADER}>
         <Pill tone={PERMISSION_TONE[state]} size="sm">
-          {permissionLabel(state, payload.denialSubclass)}
+          {permissionLabel(item, payload.denialSubclass)}
         </Pill>
         <span className={PERMISSION_TOOL}>{escapeForDisplay(payload.tool)}</span>
       </div>
@@ -461,24 +482,31 @@ function PermissionRow({
 function TranscriptRow({
   workerId,
   item,
+  endings,
   inputRef,
 }: {
   readonly workerId: string;
+  readonly endings: Endings;
   readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly item: AgentTranscriptItem;
 }): React.ReactNode {
   switch (item.kind) {
     case "user":
-      // The red tint is not the only sign of a failure: the words tell a refused send from a turn that ran and failed.
-      return item.failure !== null ? (
-        <div className={`${USER_BUBBLE_FAILED} ${ROW}`}>
-          <span className="sr-only">You: </span>
-          {item.text}
-          <div className={SETTLED_ERROR}>
-            {item.failure === "unsent" ? "Not Sent" : "Turn Failed"}
+      if (item.failure !== null) {
+        // The red tint is not the only sign of a failure: the words tell a refused send, a turn that ran and failed, and a message nobody can speak for.
+        const stopped = endings.stopped.has(item.id);
+        const quiet = stopped || item.failure === "unknown";
+        return (
+          <div className={`${quiet ? USER_BUBBLE_QUIET : USER_BUBBLE_FAILED} ${ROW}`}>
+            <span className="sr-only">You: </span>
+            {item.text}
+            <div className={quiet ? SETTLED : SETTLED_ERROR}>
+              {stopped && item.failure === "turn" ? "Turn Stopped" : FAILURE_LABELS[item.failure]}
+            </div>
           </div>
-        </div>
-      ) : (
+        );
+      }
+      return (
         <div className={`${USER_BUBBLE_OK} ${ROW}`}>
           <span className="sr-only">You: </span>
           {item.text}
@@ -512,21 +540,36 @@ function TranscriptRow({
             name={item.payload.name}
             input={toRecord(item.payload.input)}
             result={item.result ? toResultString(item.result.content) : undefined}
-            status={item.result ? (item.result.isError ? "error" : "complete") : "executing"}
+            status={
+              endings.calls.get(item.id) ??
+              (item.result ? (item.result.isError ? "error" : "complete") : "executing")
+            }
           />
         </div>
       );
     case "permission":
       return <PermissionRow workerId={workerId} item={item} inputRef={inputRef} />;
     case "settled": {
-      const { status, error, durationMs, numTurns, costUsd } = item.payload;
+      const { status, error, cancelled, durationMs, numTurns, costUsd } = item.payload;
+      const why = error ? `: ${escapeForDisplay(error)}` : "";
+      if (item.unsent) {
+        return (
+          <div className={`${cancelled ? SETTLED : SETTLED_ERROR} ${ROW}`}>
+            {cancelled ? "Message Stopped Before It Was Sent" : `Message Not Sent${why}`}
+          </div>
+        );
+      }
       return (
-        <div className={`${status === "ok" ? SETTLED : SETTLED_ERROR} ${ROW}`}>
-          {status === "ok"
-            ? "Turn Complete"
-            : `Turn Failed${error ? `: ${escapeForDisplay(error)}` : ""}`}
-          {", "}
-          <span className={SETTLED_NUMBER}>{formatDurationMs(durationMs)}</span>
+        <div className={`${cancelled || status === "ok" ? SETTLED : SETTLED_ERROR} ${ROW}`}>
+          {/* What the provider says of a stop is how its process went, and no reason: a person was the reason. */}
+          {cancelled ? "Turn Stopped" : status === "ok" ? "Turn Complete" : `Turn Failed${why}`}
+          {/* A stop that ended the process has no length: its settle says 0. */}
+          {!(cancelled && durationMs === 0) && (
+            <>
+              {", "}
+              <span className={SETTLED_NUMBER}>{formatDurationMs(durationMs)}</span>
+            </>
+          )}
           {numTurns != null && (
             <>
               {", "}
@@ -566,6 +609,8 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const transcript = useAgentTranscript(workerId);
   const session = useAgentSessionStore((s) => s.sessions.get(workerId));
   const ended = useAgentSessionStore((s) => s.ended.get(workerId));
+  const { items, currentTurnId } = transcript;
+  const endings = endingsOf(items, currentTurnId, ended !== undefined);
   const [draftEmpty, setDraftEmpty] = useState(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -582,18 +627,26 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
     const text = String(formData.get("message") ?? "").trim();
     if (!text) return;
     const bubbleId = crypto.randomUUID();
-    useAgentSessionStore.getState().addUserTurn(workerId, bubbleId, text);
+    const { addUserTurn, recordSend } = useAgentSessionStore.getState();
+    addUserTurn(workerId, bubbleId, text);
     setDraftEmpty(true);
-    agentSendTurn(workerId, text).catch((err: unknown) => {
-      // Never admitted (e.g. the scheduler queue is full): no settle
-      // will arrive for it, so the bubble fails here.
-      useAgentSessionStore.getState().failUserTurn(workerId, bubbleId);
-      toast.error(`Send Turn Failed: ${escapeForDisplay(errorMessage(err))}`);
+    const replied = agentSendTurn(workerId, text, bubbleId).then((reply) => {
+      if (reply) recordSend(workerId, bubbleId, reply);
+    });
+    replied.catch((err: unknown) => {
+      // Refused (e.g. the scheduler queue is full) is not the same as a lost
+      // reply: then the message may be recorded and run, and only the log can
+      // say. The store lets what the log says win over both.
+      const lost = isOutcomeUnknown(err);
+      const failure = lost ? "unknown" : "unsent";
+      useAgentSessionStore.getState().failUserTurn(workerId, bubbleId, failure);
+      const what = lost ? "No Reply To Send Turn" : "Send Turn Failed";
+      toast.error(`${what}: ${escapeForDisplay(errorMessage(err))}`);
     });
   };
 
   const cancel = () => {
-    // A turn has no id until its first event. A Cancel pressed before that is
+    // A turn has no id until it starts. A Cancel pressed before that is
     // kept in the store, and `useAgentSessionEvents` sends it when the id
     // arrives; the button is busy meanwhile.
     const turnId = transcript.currentTurnId;
@@ -621,7 +674,13 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
             <div className={`${SETTLED} mt-6`}>No Messages Yet — Say Something Below</div>
           )}
           {transcript.items.map((item) => (
-            <TranscriptRow key={item.id} workerId={workerId} item={item} inputRef={inputRef} />
+            <TranscriptRow
+              key={item.id}
+              workerId={workerId}
+              item={item}
+              endings={endings}
+              inputRef={inputRef}
+            />
           ))}
           {streaming.map(([key, block]) =>
             block.kind === "thinking" ? (

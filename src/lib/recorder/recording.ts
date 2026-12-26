@@ -2,24 +2,43 @@
 // and marks. Pure: no DOM, no React, no clock of its own. `#lib/recorder/feed`
 // brings the events; `as-of`, `digest` and `thread` answer from the result.
 //
-// What the log does not say, and what the fold does about it:
-// - A CLI turn has no start event. Its start is its settlement less
+// What the adapters record since they record messages, and what the fold does
+// for a log without it. A recorded word is never overruled by an inferred one:
+// - `agent_turn_requested` is a message a person sent, on disk before it was
+//   queued. Every event of its turn names it in `causeSeq`, and the settlement
+//   that ends it in `requestId`. An older log has none, and its turns answer
+//   nothing (`Turn.prompt`).
+// - `agent_turn_dispatched` opens a CLI turn: that is its start, whatever
+//   `durationMs` says. A turn without one starts at its settlement less
 //   `durationMs`; until then it is only known by its first event
 //   (`startKnown`).
+// - A settlement for a message without a start is that message's end, and no
+//   turn. Where the start may be in what is not loaded it is a turn's.
+// - `agent_permission_resolved` ends a permission request and says by whom.
+//   Without one, the result of the tool call that it held up is the first sign
+//   of an answer, and the end of its turn gives it up.
+// - `cancelled` on a settlement says that a person stopped the turn. Without
+//   it, only the text of an `error` tells an interrupted turn from a failure.
+//
+// What no log says, and what the fold does about it:
 // - A webview chat turn has a start and never an end. It reaches as far as the
 //   last event that cites it as its cause.
-// - No event records the answer to a permission request. The result of the
-//   tool call it held up is the first sign of one.
 // - A Codex sub-agent's items and turns are not recorded, only its permission
 //   requests: each names a turn no other event names. Such a request is the
-//   worker's, never a turn of its own, and nothing but the sub-agent's reported
-//   end says that it was answered.
-// - A crash records nothing. Its turns stay open and fall silent.
+//   worker's, never a turn of its own. It ends by its own row; in a lane whose
+//   turns record no start, nothing but the sub-agent's reported end says that it
+//   was answered.
+// - A crash of Swarm records nothing, so whatever was open lacks its end. A turn
+//   stays open and falls silent. A message is `lost` once its worker or its
+//   agent is gone or has answered a later one, and where a part of the log that
+//   may hold its end could not be read; a later row that names it says better.
 // - A worker's shell can exit while its agent runs on: `worker_state` ends the
 //   shell, `agent_session_exited` the agent, and the worker is gone with the
 //   second of the two.
-// - A worker runs one turn at a time, so a turn still open when the next one
-//   begins has lost its end.
+// - A worker runs one turn at a time, one that Codex runs by itself included, so
+//   a turn still open when the next one begins has lost its end.
+// - A command that Codex leaves running can outlive the turn that began it, by
+//   any number of turns. Its result ends the call and opens no turn.
 // - Seqs are shared with events that are never persisted, so a hole in the
 //   seqs is not missing history. Only the feed can tell what was not read
 //   (`Recording.tears`).
@@ -27,9 +46,8 @@
 //   edit tools (a successful tool result).
 // - Codex reports no price, and its token usage is a running total over the
 //   thread.
-// - An interrupted turn settles with the status `error`; only its text tells it
-//   from a failure.
 
+import { mayBeResultOf, mayBeUnsent } from "#lib/agent-events";
 import type { DomainEvent } from "#lib/event-bus";
 import {
   count,
@@ -49,7 +67,8 @@ export const SILENT_AFTER_MS = 15 * 60_000;
  * Claude Code's adapter denies a request nobody answers after this long
  * (`PERMISSION_DECISION_TIMEOUT`, `agent/claude_code.rs`), so an older one is
  * not waiting whatever the log lacks: a subagent's request, for one, holds up a
- * tool call that is never recorded.
+ * tool call that is never recorded. A request that gives its own `expiresAtMs`
+ * is held to that instead.
  */
 export const CLAUDE_ASK_EXPIRES_MS = 10 * 60_000;
 /**
@@ -62,10 +81,13 @@ const SUBAGENT_OVER = new Set(["completed", "errored", "interrupted", "shutdown"
 /** A turn cut off this shortly before its worker was killed was cut off by the kill. */
 const KILL_TEARDOWN_MS = 10_000;
 
-/** The adapters' own words for a stopped turn (`TURN_CANCELLED`, `TURN_INTERRUPTED`). */
+/** The adapters' own words for a stopped turn (`TURN_CANCELLED`, `TURN_INTERRUPTED`), for a row without `cancelled`. */
 const INTERRUPTED = new Set(["Turn Cancelled", "Turn Interrupted"]);
-/** `PROCESS_EXITED_WITHOUT_RECEIPT`: a settlement the adapter wrote for a process that died. */
-const CUT_OFF = "Process Exited Without A Receipt";
+/**
+ * `PROCESS_EXITED_WITHOUT_RECEIPT` and `APP_CLOSED_BEFORE_THE_TURN_ENDED`: a settlement that the
+ * adapter wrote, for a process that died or for one still running when the app closed its log.
+ */
+const CUT_OFF = ["Process Exited Without A Receipt", "The App Closed Before This Turn Ended"];
 /** `PERMISSION_TIMED_OUT` and `DENIED_BY_USER` (`agent/claude_code.rs`), as the tool result quotes them. */
 const TIMED_OUT = "No Decision Arrived In Time";
 const DENIED_BY_USER = "Denied By The User";
@@ -74,6 +96,40 @@ const DENIED_BY_USER = "Denied By The User";
 //
 // These types are what 0.15.0's server-side projection may replace: a page
 // that reads only them, and not the log, survives that change.
+
+/** What ended a request, as the log says it (Rust's `ResolvedBy`). */
+export type EndedBy =
+  "user" | "timeout" | "turn_cancelled" | "provider" | "turn_ended" | "session_closed";
+
+/** A message a person sent to an agent. */
+export interface Prompt {
+  readonly seq: number;
+  readonly at: number;
+  readonly worker: string;
+  /** The id its turn and its ending name. */
+  readonly id: string;
+  /** The id its client gave it: that window's own copy has it too. */
+  readonly client: string | null;
+  /** Null where the text was not recorded. */
+  readonly text: string | null;
+  /** Whether `text` is only its start. */
+  readonly truncated: boolean;
+  /** The bytes of all of it; null where the text was not recorded. */
+  readonly bytes: number | null;
+  /**
+   * `waiting` in the queue; `started`, and `turn` answers it; `unsent`, ended without a start;
+   * `lost`: its worker or its agent is gone, or answered a later one, and the log holds no ending.
+   * What is not loaded may hold that ending, or be why it is not known.
+   */
+  readonly state: "waiting" | "started" | "unsent" | "lost";
+  readonly turn: string | null;
+  readonly end: number | null;
+  readonly endSeq: number | null;
+  /** Why it was not sent. */
+  readonly error: string | null;
+  /** Whether a person took it back, by Stop, a kill or closing the app. */
+  readonly cancelled: boolean;
+}
 
 /** One tool call of a turn. */
 export interface ToolCall {
@@ -96,19 +152,31 @@ export interface ToolCall {
  */
 type TurnOutcome = "open" | "lost" | "finished" | "failed" | "interrupted" | "cut" | "unrecorded";
 
+/** Something an agent said. */
+interface Said {
+  readonly seq: number;
+  readonly text: string;
+  /** Its turn ended before it was all said. */
+  readonly partial?: true;
+}
+
 export interface Turn {
   readonly id: string;
   readonly worker: string;
+  /** The seq of the message it answers, loaded or not; null where the log names none. */
+  readonly prompt: number | null;
   readonly outcome: TurnOutcome;
+  /** Whether the log says that a person stopped it. Its process can have had to be ended for that (`cut`). */
+  readonly cancelled: boolean;
   /** Its first event in the log. */
   readonly seq: number;
   readonly at: number;
-  /** When it began, as far as is known; before `at` once the settlement gave its length. */
+  /** When it began, as far as is known; before `at` where only the length its settlement gave tells it. */
   readonly start: number;
   readonly startKnown: boolean;
   /**
    * Its last event: for a chat turn, the last one that names it as the cause.
-   * An answer in a chat, which is no event, moves only `last` (`answered`).
+   * An answer that only a chat of this window knows is no event, and moves only `last` (`answered`).
    */
   readonly lastSeq: number;
   readonly last: number;
@@ -118,18 +186,19 @@ export interface Turn {
   readonly dollars: number | null;
   readonly tokens: number | null;
   /** What the agent said, in order. */
-  readonly said: readonly { readonly seq: number; readonly text: string }[];
+  readonly said: readonly Said[];
   readonly calls: readonly ToolCall[];
   /** The seqs of its permission requests, into {@link Recording.requests}. */
   readonly requests: readonly number[];
 }
 
 /**
- * How a request ended, inferred: `allowed` ran, `denied` and `timedOut` say so
- * in the tool result, `abandoned` outlived its turn, its sub-agent or its
- * worker, and `unclear` closed with an error that names no decision.
- * `unanswered` is a sub-agent's, asked before a turn of its worker ended:
- * nothing tells whether it still waits.
+ * How a request ended: as its own row says ({@link PermissionRequest.by}), or
+ * inferred. Inferred, `allowed` ran, `denied` and `timedOut` say so in the tool
+ * result, and `abandoned` outlived its turn, its sub-agent or its worker. Two
+ * are only ever inferred: `unclear` closed with an error that names no
+ * decision, and `unanswered` is a sub-agent's, asked before a turn of its
+ * worker ended, where nothing tells whether it still waits.
  */
 type RequestOutcome =
   "waiting" | "allowed" | "denied" | "timedOut" | "abandoned" | "unclear" | "unanswered";
@@ -143,13 +212,18 @@ export interface PermissionRequest {
   readonly turn: string | null;
   /** The thread of the Codex sub-agent that asked; null when the worker itself did, as far as is known. */
   readonly subagent: string | null;
-  /** The tool call it held up; null when the log does not hold one. */
+  /** The id of the tool call it held up; null when the log does not hold one. */
   readonly call: string | null;
+  /** The seq of that call, whose id another can have as well; null when it is not loaded. */
+  readonly callSeq: number | null;
   readonly tool: string;
   readonly input: unknown;
   readonly reason: string | null;
   readonly outcome: RequestOutcome;
-  /** An upper bound on the wait, unless it `outlived` its worker's turn: an allowed command's end includes its own run. */
+  /**
+   * When it ended, where `by` says how. Inferred, it is an upper bound on the wait, unless it
+   * `outlived` its worker's turn: an allowed command's end includes its own run.
+   */
   readonly end: number | null;
   readonly endSeq: number | null;
   /** Whether a turn of its worker ended first, as a sub-agent's can: `end` is then that turn's, and says nothing of the wait. */
@@ -159,8 +233,12 @@ export interface PermissionRequest {
    * person did in a chat (`answered`). Null when neither is known.
    */
   readonly expires: number | null;
-  /** When a person answered it in a chat of this window (`answered`); null when that is not known. No event says it. */
+  /** When a person answered it, by the log or, where that does not say, by a chat of this window (`answered`); null when not known. */
   readonly answeredAt: number | null;
+  /** What ended it, by its own row; null while it is open and where `outcome` is inferred. */
+  readonly by: EndedBy | null;
+  /** What a person wrote to the agent with a denial. */
+  readonly note: string | null;
 }
 
 interface Ship {
@@ -182,7 +260,7 @@ interface Ship {
   } | null;
 }
 
-/** What a mark on the strip says; the kinds from `running` on are never in {@link Recording.moments}. */
+/** What a mark on the strip says; `running`, `sent`, `shipStarted`, `called` and `result` are never in {@link Recording.moments}. */
 type MomentDetail =
   | { readonly kind: "spawned" }
   | {
@@ -190,6 +268,10 @@ type MomentDetail =
       readonly kind: "chat" | "finished" | "failed" | "interrupted" | "cut" | "silent" | "running";
       readonly turn: string;
     }
+  /** A message to the worker. Its text and what became of it are in {@link Recording.prompts} under this moment's seq. */
+  | { readonly kind: "sent" }
+  /** The end of a message that never reached a turn; `prompt` is its seq. */
+  | { readonly kind: "unsent"; readonly prompt: number }
   /** Its state is in {@link Recording.requests} under this moment's seq. */
   | { readonly kind: "asked"; readonly turn: string | null }
   /** A denial the provider had already made when it reported it: nothing waits. */
@@ -200,7 +282,8 @@ type MomentDetail =
       readonly input: unknown;
       readonly reason: string | null;
     }
-  | { readonly kind: "subagents"; readonly turn: string; readonly calls: readonly string[] }
+  /** `calls` are the seqs of the tool calls that sent them out. */
+  | { readonly kind: "subagents"; readonly turn: string; readonly calls: readonly number[] }
   | {
       readonly kind: "commit";
       readonly ship: string | null;
@@ -234,7 +317,7 @@ type MomentDetail =
   | { readonly kind: "input"; readonly text: string | null }
   | { readonly kind: "file"; readonly path: string }
   | { readonly kind: "other"; readonly type: string }
-  | { readonly kind: "called" | "result"; readonly turn: string; readonly call: string };
+  | { readonly kind: "called" | "result"; readonly turn: string };
 
 export type Moment = MomentDetail & {
   readonly seq: number;
@@ -290,6 +373,8 @@ export interface Lane {
   readonly last: number;
   readonly turns: readonly Turn[];
   readonly requests: readonly PermissionRequest[];
+  /** The messages it was sent, in log order. */
+  readonly prompts: readonly Prompt[];
   readonly ends: readonly LaneEnd[];
   /** The seqs at which an agent session of it ended, whatever became of its shell. */
   readonly agentExits: readonly number[];
@@ -342,6 +427,8 @@ export interface Recording {
   readonly turns: ReadonlyMap<string, Turn>;
   /** By the seq of the request. */
   readonly requests: ReadonlyMap<number, PermissionRequest>;
+  /** By the seq of the message. */
+  readonly prompts: ReadonlyMap<number, Prompt>;
   readonly ships: ReadonlyMap<string, Ship>;
   /** In log order. */
   readonly moments: readonly Moment[];
@@ -356,7 +443,10 @@ export interface Recording {
     readonly at: number;
     readonly dollars: number;
   }[];
-  /** The seqs that name each seq as their cause. */
+  /**
+   * The seqs that name each seq as their cause. An event that names its turn is not among them:
+   * the turn holds it, and names its message (`Turn.prompt`).
+   */
   readonly effects: ReadonlyMap<number, readonly number[]>;
 }
 
@@ -432,6 +522,17 @@ export function modelAt({ models }: Lane, seq: number, turn: string | null): str
   return (used ?? models.find((use) => use.turn === null))?.model ?? null;
 }
 
+/**
+ * Whether a person stopped the agent session that exited at `seq`. The exit
+ * itself does not say: the turn that ran does, whose process was ended for that.
+ * Of one that was idle nobody knows.
+ */
+export function wasStopped({ turns, agentExits }: Lane, seq: number): boolean {
+  const turn = turns.findLast(({ endSeq }) => endSeq !== null && endSeq < seq);
+  if (turn?.outcome !== "cut" || !turn.cancelled || !agentExits.includes(seq)) return false;
+  return (turn.endSeq ?? -1) > (agentExits.findLast((exit) => exit < seq) ?? -1);
+}
+
 /** Whether part of the log between two times could not be read. */
 export function tornIn({ tears }: Recording, from: number, to: number): boolean {
   return tears.some((tear) => tear.from < to && tear.to > from);
@@ -490,7 +591,7 @@ class TurnDraft {
   readonly lane: LaneDraft;
   readonly data: Mutable<Omit<Turn, "calls" | "said" | "requests">>;
   readonly calls: ToolCall[] = [];
-  readonly said: { readonly seq: number; readonly text: string }[] = [];
+  readonly said: Said[] = [];
   readonly requests: number[] = [];
   #published: Turn | null = null;
 
@@ -499,7 +600,9 @@ class TurnDraft {
     this.data = {
       id,
       worker: lane.id,
+      prompt: null,
       outcome,
+      cancelled: false,
       seq,
       at,
       start: at,
@@ -514,10 +617,15 @@ class TurnDraft {
     };
   }
 
-  /** Must be called with every change: it is what gives the next snapshot a new identity. */
+  /**
+   * Must be called with every change: it is what gives the next snapshot a new
+   * identity. What comes after its end does not make the turn longer.
+   */
   touch(seq: number, at: number): void {
-    this.data.lastSeq = seq;
-    this.data.last = at;
+    if (this.data.end === null) {
+      this.data.lastSeq = seq;
+      this.data.last = at;
+    }
     this.#published = null;
     this.lane.touch();
   }
@@ -559,12 +667,15 @@ class LaneDraft {
   shellGone = false;
   /** The requests that no turn of its own will answer for: a sub-agent's, and one whose turn is not known yet. */
   readonly loose = new Set<number>();
+  /** Whether its log says how a question ended: it says when a turn started. */
+  recordsEnds = false;
   dollars = 0;
   /** Tokens of its threads before {@link thread}. */
   settledTokens = 0;
   threadTokens = 0;
   readonly turns: TurnDraft[] = [];
   readonly requests: number[] = [];
+  readonly prompts: number[] = [];
   readonly ends: LaneEnd[] = [];
   readonly agentExits: number[] = [];
   readonly models: ModelUse[] = [];
@@ -596,11 +707,16 @@ class LaneDraft {
   #kind(torn: number): Lane["kind"] {
     if (this.provider !== null) return "agent";
     if (this.chats) return "chat";
-    if (this.turns.length > 0) return "agent";
+    // Only an agent is sent a message.
+    if (this.turns.length > 0 || this.prompts.length > 0) return "agent";
     return this.spawn === null || torn > this.spawn ? "unknown" : "terminal";
   }
 
-  publish(requests: ReadonlyMap<number, PermissionRequest>, torn: number): Lane {
+  publish(
+    requests: ReadonlyMap<number, PermissionRequest>,
+    prompts: ReadonlyMap<number, Prompt>,
+    torn: number,
+  ): Lane {
     if (torn !== this.#torn) this.#published = null;
     this.#torn = torn;
     this.#published ??= {
@@ -616,6 +732,7 @@ class LaneDraft {
       last: this.last,
       turns: this.turns.map((turn) => turn.publish()),
       requests: this.requests.flatMap((seq) => requests.get(seq) ?? []),
+      prompts: this.prompts.flatMap((seq) => prompts.get(seq) ?? []),
       ends: this.ends.slice(),
       agentExits: this.agentExits.slice(),
       heard: this.heard.slice(),
@@ -627,6 +744,7 @@ class LaneDraft {
 
 /** Done to a worker, not by it: no sign that its agent is alive. */
 const DONE_TO_IT = new Set([
+  "agent_turn_requested",
   "worker_input",
   "worker_state",
   "worker_killed",
@@ -676,10 +794,43 @@ function requestOutcome(failed: boolean, content: unknown): RequestOutcome {
 function turnOutcome(
   status: unknown,
   error: string | null,
+  cancelled: boolean,
 ): "finished" | "interrupted" | "cut" | "failed" {
+  if (CUT_OFF.some((words) => error?.startsWith(words))) return "cut";
+  if (cancelled) return "interrupted";
   if (status === "ok") return "finished";
-  if (error !== null && INTERRUPTED.has(error)) return "interrupted";
-  return error?.startsWith(CUT_OFF) ? "cut" : "failed";
+  // Rows of a build that did not record a stop say it in words.
+  return error !== null && INTERRUPTED.has(error) ? "interrupted" : "failed";
+}
+
+const ENDED_BY: ReadonlySet<unknown> = new Set<EndedBy>([
+  "user",
+  "timeout",
+  "turn_cancelled",
+  "provider",
+  "turn_ended",
+  "session_closed",
+]);
+
+function isEndedBy(by: unknown): by is EndedBy {
+  return ENDED_BY.has(by);
+}
+
+/** How a request ended, by its own row; null where the row cannot be read. */
+function resolvedOutcome(by: EndedBy, decision: unknown): RequestOutcome | null {
+  if (by === "timeout") return "timedOut";
+  if (by !== "user") return "abandoned";
+  return decision === "deny" ? "denied" : decision === "allow" ? "allowed" : null;
+}
+
+/** What tells a request apart: Codex uses an id again in the next turn. */
+function askKey(worker: string, turnId: unknown, requestId: unknown): string {
+  return JSON.stringify([worker, turnId, requestId]);
+}
+
+/** What tells a tool call apart: its seq, or, where it is not loaded, its turn and its id. */
+function callKey(seq: number | null, turnId: string | null, id: string): number | string {
+  return seq ?? JSON.stringify([turnId, id]);
 }
 
 /** What the feed knows to be missing around the loaded events. */
@@ -703,11 +854,14 @@ class Folding {
   #turns = new Map<string, TurnDraft>();
   /** Turns without a settlement. */
   #open = new Set<TurnDraft>();
-  /** Each tool call's turn and place in it. */
-  #calls = new Map<string, { readonly turn: TurnDraft; readonly index: number }>();
   #requests = new Map<number, PermissionRequest>();
-  /** The request each unfinished tool call is held up by. */
-  #heldUp = new Map<string, number>();
+  /** The seq of each request, by {@link askKey}. */
+  #asked = new Map<string, number>();
+  /** The request each unfinished tool call is held up by, by {@link callKey}. */
+  #heldUp = new Map<number | string, number>();
+  #prompts = new Map<number, Prompt>();
+  /** The seq of each message, by its id. */
+  #sent = new Map<string, number>();
   #ships = new Map<string, Ship>();
   #moments: Moment[] = [];
   #quiet: Stretch[] = [];
@@ -731,6 +885,15 @@ class Folding {
     const to = this.#times.at(-1) ?? 0;
     const now = Math.max(to, clock);
     const requests = new Map(this.#requests);
+    // What became of a message may be in the part that is missing now.
+    const prompts = new Map(
+      this.#prompts
+        .entries()
+        .map(([seq, prompt]) => [
+          seq,
+          torn && prompt.state === "waiting" ? { ...prompt, state: "lost" as const } : prompt,
+        ]),
+    );
     const tears = this.#tears.slice();
     if (torn) {
       tears.push({ from: to, to: now, fromSeq: this.lastSeq, toSeq: Number.POSITIVE_INFINITY });
@@ -745,10 +908,11 @@ class Folding {
       session: this.#session,
       moments: this.#momentsAt(now, tears),
       lanes: new Map(
-        this.#lanes.entries().map(([id, lane]) => [id, lane.publish(requests, lastTear)]),
+        this.#lanes.entries().map(([id, lane]) => [id, lane.publish(requests, prompts, lastTear)]),
       ),
       turns: new Map(this.#turns.entries().map(([id, turn]) => [id, turn.publish()])),
       requests,
+      prompts,
       ships: new Map(this.#ships),
       quiet: this.#quiet.slice(),
       tears,
@@ -801,26 +965,93 @@ class Folding {
     if (before !== undefined && (torn || at - before > FOLD_AFTER_MS)) {
       const stretch = { from: before, to: at, fromSeq: this.lastSeq, toSeq: seq };
       (torn ? this.#tears : this.#quiet).push(stretch);
+      // What became of a message may be in what is not loaded.
+      if (torn) for (const lane of this.#lanes.values()) this.#lose(lane);
     }
     this.lastSeq = seq;
     this.#rows.push(event);
     this.#times.push(at);
 
-    if (event.causeSeq !== undefined) {
-      this.#effects.set(event.causeSeq, [...(this.#effects.get(event.causeSeq) ?? []), seq]);
-      this.#turns.get(chatTurnId(event.causeSeq))?.touch(seq, at);
+    const { causeSeq } = event;
+    const turnId = text(fields(event.payload).turnId);
+    if (causeSeq !== undefined) {
+      // Everything a turn does names the same message: listed again for each, that copies without end.
+      if (turnId === null) {
+        this.#effects.set(causeSeq, [...(this.#effects.get(causeSeq) ?? []), seq]);
+      }
+      this.#turns.get(chatTurnId(causeSeq))?.touch(seq, at);
     }
     const subject = subjectOf(event);
     const lane = subject === null ? null : this.#lane(subject, at);
-    if (lane !== null && !DONE_TO_IT.has(event.type)) lane.heard.push(seq);
+    const unsent = this.#unsent(event);
+    if (lane !== null && unsent === null && !DONE_TO_IT.has(event.type)) lane.heard.push(seq);
     const { originWorker } = event;
     if (originWorker !== undefined && originWorker !== subject) {
       this.#lane(originWorker, at).heard.push(seq);
     }
 
-    if (!this.#record(event, at, lane)) {
+    if (unsent !== null) this.#notSent(unsent, event, at);
+    else if (!this.#record(event, at, lane)) {
       this.#mark(event, at, { kind: "other", type: event.type }, subject);
     }
+    const turn = this.#turns.get(turnId ?? "");
+    if (turn !== undefined && causeSeq !== undefined) this.#answers(turn, causeSeq);
+  }
+
+  /** The message this event ends without a turn, if it does. */
+  #unsent({ type, payload }: DomainEvent): Prompt | null {
+    if (type !== "agent_turn_settled") return null;
+    const { turnId, requestId } = fields(payload);
+    if (this.#turns.has(text(turnId) ?? "") || !mayBeUnsent(fields(payload))) return null;
+    const prompt = this.#prompts.get(this.#sent.get(text(requestId) ?? "") ?? -1);
+    if (prompt === undefined || prompt.state === "started") return null;
+    // Its turn may have begun in what could not be read.
+    return this.#tears.some((tear) => tear.toSeq > prompt.seq) ? null : prompt;
+  }
+
+  #notSent(prompt: Prompt, event: DomainEvent, at: number): void {
+    const { error, cancelled } = fields(event.payload);
+    this.#prompts.set(prompt.seq, {
+      ...prompt,
+      state: "unsent",
+      end: at,
+      endSeq: event.seq,
+      error: text(error),
+      cancelled: cancelled === true,
+    });
+    this.#mark(event, at, { kind: "unsent", prompt: prompt.seq }, prompt.worker);
+  }
+
+  /** Messages of `lane` that nothing will end any more: all, or those before `seq`. */
+  #lose(lane: LaneDraft, before = Number.POSITIVE_INFINITY): void {
+    for (const seq of lane.prompts) {
+      const prompt = this.#prompts.get(seq);
+      if (prompt?.state !== "waiting" || seq >= before) continue;
+      this.#prompts.set(seq, { ...prompt, state: "lost" });
+      lane.touch();
+    }
+  }
+
+  /** The start of a turn, and the message it answers. */
+  #begin(turn: TurnDraft, { payload, causeSeq }: DomainEvent): void {
+    const { data, lane } = turn;
+    // Its first event is this one, so it stands where it started.
+    data.startKnown = true;
+    lane.recordsEnds = true;
+    const seq = this.#sent.get(text(fields(payload).requestId) ?? "") ?? causeSeq;
+    if (seq !== undefined) this.#answers(turn, seq);
+  }
+
+  /** The first cause that a turn's events name is the message it answers. */
+  #answers({ data, lane }: TurnDraft, seq: number): void {
+    if (data.prompt !== null) return;
+    data.prompt = seq;
+    // A worker takes its messages in the order the log has them.
+    this.#lose(lane, seq);
+    const prompt = this.#prompts.get(seq);
+    if (prompt === undefined) return;
+    this.#prompts.set(seq, { ...prompt, state: "started", turn: data.id });
+    lane.touch();
   }
 
   /** The lane of a worker heard of at `at`. */
@@ -938,6 +1169,7 @@ class Folding {
         lane.ends.push({ how: "killed", seq, at, by: event.originWorker ?? null });
         lane.shellGone = false;
         this.#close(lane, seq, at);
+        this.#lose(lane);
         return mark({ kind: "killed", kept: lane.kept, turn: cut || running ? last.id : null });
       }
       case "worker_state": {
@@ -988,6 +1220,7 @@ class Folding {
         lane.agent = false;
         lane.agentExits.push(seq);
         const cut = this.#close(lane, seq, at);
+        this.#lose(lane);
         if (lane.shellGone) {
           lane.shellGone = false;
           lane.ends.push({ how: "exited", seq, at, by: null });
@@ -1019,6 +1252,16 @@ class Folding {
         if (model !== null && lane.provider === null) lane.models.push({ seq, model, turn: null });
         return mark({ kind: "chat", turn: turn.data.id });
       }
+      case "agent_turn_requested":
+        return this.#send(lane, event, at);
+      case "agent_turn_dispatched": {
+        const id = text(p.turnId);
+        if (id === null) return false;
+        this.#begin(this.#turn(lane, id, seq, at), event);
+        return true;
+      }
+      case "agent_permission_resolved":
+        return this.#resolve(lane, event, at);
       case "agent_permission_request": {
         const id = text(p.turnId);
         if (id === null) return false;
@@ -1026,9 +1269,15 @@ class Folding {
         lane.runs();
         return this.#ask(lane, own ? this.#turn(lane, id, seq, at) : null, event, at);
       }
+      case "agent_tool_result": {
+        const id = text(p.turnId);
+        if (id === null) return false;
+        lane.runs();
+        this.#turns.get(id)?.touch(seq, at);
+        return this.#returned(lane, event, at);
+      }
       case "agent_block":
       case "agent_tool_call":
-      case "agent_tool_result":
       case "agent_turn_settled": {
         const id = text(p.turnId);
         return id !== null && this.#step(this.#turn(lane, id, seq, at), event, at);
@@ -1046,7 +1295,9 @@ class Folding {
     switch (event.type) {
       case "agent_block": {
         const words = p.kind === "text" ? wordsOf(p.content) : null;
-        if (words !== null) turn.said.push({ seq, text: words });
+        if (words !== null) {
+          turn.said.push({ seq, text: words, ...(p.partial === true && { partial: true }) });
+        }
         this.#subagentsOver(lane, text(p.kind), p.content, seq, at);
         return true;
       }
@@ -1054,7 +1305,6 @@ class Folding {
         const id = text(p.toolUseId);
         const name = text(p.name);
         if (id === null || name === null) return false;
-        this.#calls.set(id, { turn, index: turn.calls.length });
         turn.calls.push({
           id,
           seq,
@@ -1065,29 +1315,8 @@ class Folding {
           input: p.input,
           failed: false,
         });
-        if (SUBAGENT_TOOLS.has(name)) this.#fanOut(turn, event, at, id);
-        this.#adopt(turn, id, name, p.input);
-        return true;
-      }
-      case "agent_tool_result": {
-        const id = text(p.toolUseId);
-        if (id === null) return false;
-        const failed = p.isError === true;
-        const place = this.#calls.get(id);
-        const call = place?.turn.calls[place.index];
-        if (place !== undefined && call !== undefined) {
-          place.turn.calls[place.index] = { ...call, end: at, endSeq: seq, failed };
-          if (!failed) {
-            for (const path of writtenBy(call.name, call.input)) {
-              this.#wrote(path, relativePath(path, lane.root), lane.id, seq, at);
-            }
-          }
-        }
-        const request = this.#heldUp.get(id);
-        if (request !== undefined) {
-          this.#heldUp.delete(id);
-          this.#answer(request, requestOutcome(failed, p.content), seq, at);
-        }
+        if (SUBAGENT_TOOLS.has(name)) this.#fanOut(turn, event, at);
+        this.#adopt(turn, id, seq, name, p.input);
         return true;
       }
       case "agent_turn_settled":
@@ -1098,8 +1327,39 @@ class Folding {
     }
   }
 
+  /** What a tool call came back with. */
+  #returned(lane: LaneDraft, { seq, payload }: DomainEvent, at: number): boolean {
+    const p = fields(payload);
+    const id = text(p.toolUseId);
+    if (id === null) return false;
+    const failed = p.isError === true;
+    const turnId = text(p.turnId);
+    const calls = this.#turns.get(turnId ?? "")?.calls ?? [];
+    // Several calls of a turn can share an id: it is the newest one's that has no result yet and names no other command.
+    const index = calls.findLastIndex(
+      (call) => call.id === id && call.end === null && mayBeResultOf(call.input, p.content),
+    );
+    const call = calls[index];
+    if (call !== undefined) {
+      calls[index] = { ...call, end: at, endSeq: seq, failed };
+      if (!failed) {
+        for (const path of writtenBy(call.name, call.input)) {
+          this.#wrote(path, relativePath(path, lane.root), lane.id, seq, at);
+        }
+      }
+    }
+    const key = callKey(call?.seq ?? null, turnId, id);
+    const request = this.#heldUp.get(key);
+    if (request !== undefined) {
+      this.#heldUp.delete(key);
+      this.#answer(request, requestOutcome(failed, p.content), seq, at);
+    }
+    return true;
+  }
+
   /** Subagents started while an earlier one of the same turn still runs are one fan-out. */
-  #fanOut(turn: TurnDraft, event: DomainEvent, at: number, call: string): void {
+  #fanOut(turn: TurnDraft, event: DomainEvent, at: number): void {
+    const call = event.seq;
     const index = this.#moments.findLastIndex(
       (moment) => moment.kind === "subagents" || moment.seq < turn.data.seq,
     );
@@ -1107,13 +1367,45 @@ class Folding {
     if (
       group?.kind === "subagents" &&
       group.turn === turn.data.id &&
-      turn.calls.some(({ id, end }) => end === null && group.calls.includes(id))
+      turn.calls.some(({ seq, end }) => end === null && group.calls.includes(seq))
     ) {
       this.#moments[index] = { ...group, calls: [...group.calls, call] };
       return;
     }
     const detail = { kind: "subagents", turn: turn.data.id, calls: [call] } as const;
     this.#mark(event, at, detail, turn.lane.id);
+  }
+
+  /** A message on its way to `lane`. */
+  #send(lane: LaneDraft, { seq, payload }: DomainEvent, at: number): boolean {
+    const p = fields(payload);
+    const id = text(p.requestId);
+    if (id === null) return false;
+    this.#sent.set(id, seq);
+    this.#prompts.set(seq, {
+      seq,
+      at,
+      worker: lane.id,
+      id,
+      client: text(p.clientRequestId),
+      text: text(p.prompt),
+      truncated: p.truncated === true,
+      bytes: count(p.promptBytes),
+      state: this.#agentGone(lane) ? "lost" : "waiting",
+      turn: null,
+      end: null,
+      endSeq: null,
+      error: null,
+      cancelled: false,
+    });
+    lane.prompts.push(seq);
+    return true;
+  }
+
+  /** Whether the agent of `lane` is known to have exited, and no other to have started since. */
+  #agentGone({ agent, agentExits }: LaneDraft): boolean {
+    const exit = agentExits.at(-1);
+    return !agent && exit !== undefined && this.#tears.every(({ toSeq }) => toSeq <= exit);
   }
 
   /** Whether the worker's own thread asks; a request that cannot be told yet is not said to. */
@@ -1141,15 +1433,19 @@ class Folding {
     }
     // Codex names the tool call; a Claude Code request is tied to its call only
     // by asking for the same tool with the same input.
-    const call =
-      turn === null
-        ? null
-        : (text(input.itemId) ??
-          turn.calls.find(
-            ({ id, end, name, input: called }) =>
-              end === null && name === tool && !this.#heldUp.has(id) && sameValue(called, p.input),
-          )?.id ??
-          null);
+    const itemId = turn === null ? null : text(input.itemId);
+    const held =
+      itemId === null
+        ? turn?.calls.find(
+            (called) =>
+              called.end === null &&
+              called.name === tool &&
+              !this.#heldUp.has(called.seq) &&
+              sameValue(called.input, p.input),
+          )
+        : turn?.calls.findLast(({ id }) => id === itemId);
+    const call = itemId ?? held?.id ?? null;
+    const callSeq = held?.seq ?? null;
     const known = lane.thread !== null || during !== null;
     this.#requests.set(seq, {
       seq,
@@ -1158,6 +1454,7 @@ class Folding {
       turn: turnId,
       subagent: turn === null && known ? text(input.threadId) : null,
       call,
+      callSeq,
       tool,
       input: p.input,
       reason,
@@ -1165,13 +1462,17 @@ class Folding {
       end: null,
       endSeq: null,
       expires:
-        (lane.provider ?? "claude_code") === "claude_code" && !CODEX_ASKS.has(tool)
+        count(p.expiresAtMs) ??
+        ((lane.provider ?? "claude_code") === "claude_code" && !CODEX_ASKS.has(tool)
           ? at + CLAUDE_ASK_EXPIRES_MS
-          : null,
+          : null),
       answeredAt: null,
       outlived: false,
+      by: null,
+      note: null,
     });
-    if (call !== null) this.#heldUp.set(call, seq);
+    this.#asked.set(askKey(lane.id, p.turnId, p.requestId), seq);
+    if (call !== null) this.#heldUp.set(callKey(callSeq, turnId, call), seq);
     if (turn === null) lane.loose.add(seq);
     lane.requests.push(seq);
     during?.requests.push(seq);
@@ -1180,15 +1481,42 @@ class Folding {
     return true;
   }
 
-  /** Ties a tool call to the request that was recorded before it. */
-  #adopt(turn: TurnDraft, call: string, name: string, input: unknown): void {
+  /** The recorded end of a request, over whatever was inferred before it. */
+  #resolve(lane: LaneDraft, event: DomainEvent, at: number): boolean {
+    const p = fields(event.payload);
+    const { by } = p;
+    if (!isEndedBy(by)) return false;
+    const outcome = resolvedOutcome(by, p.decision);
+    if (outcome === null) return false;
+    const seq = this.#asked.get(askKey(lane.id, p.turnId, p.requestId));
+    const request = seq === undefined ? undefined : this.#requests.get(seq);
+    // Its request lies before the loaded log.
+    if (request === undefined) return true;
+    this.#requests.set(request.seq, {
+      ...request,
+      outcome,
+      end: at,
+      endSeq: event.seq,
+      outlived: false,
+      answeredAt: by === "user" ? at : null,
+      by,
+      note: text(p.note),
+    });
+    // It stays among the lane's `loose` ones: its turn may still be heard of, and takes it then.
+    const turn = this.#turns.get(request.turn ?? "");
+    if (turn?.data.outcome === "open") turn.touch(event.seq, at);
+    return true;
+  }
+
+  /** Ties a tool call to the request that was recorded before it. One that names a call asks about an earlier one. */
+  #adopt(turn: TurnDraft, call: string, callSeq: number, name: string, input: unknown): void {
     for (const seq of turn.requests) {
       const request = this.#requests.get(seq);
       if (request?.outcome !== "waiting" || request.call !== null) continue;
       if (request.subagent !== null) continue;
       if (request.tool !== name || !sameValue(request.input, input)) continue;
-      this.#requests.set(seq, { ...request, call });
-      this.#heldUp.set(call, seq);
+      this.#requests.set(seq, { ...request, call, callSeq });
+      this.#heldUp.set(callSeq, seq);
       return;
     }
   }
@@ -1246,14 +1574,15 @@ class Folding {
     const p = fields(event.payload);
     const length = count(p.durationMs) ?? 0;
     // 0 is the length of a settlement the adapter wrote for a dead process.
-    if (length > 0) {
+    if (length > 0 && !data.startKnown) {
       const previous = lane.turns[lane.turns.indexOf(turn) - 1]?.data;
       const free = previous?.end ?? previous?.last ?? 0;
       data.start = Math.min(data.at, Math.max(free, at - length));
       data.startKnown = true;
     }
     data.error = text(p.error);
-    const outcome = turnOutcome(p.status, data.error);
+    data.cancelled = p.cancelled === true;
+    const outcome = turnOutcome(p.status, data.error, data.cancelled);
     this.#end(turn, outcome, seq, at);
     this.#charge(turn, count(p.costUsd), tokensOf(p.usage), seq, at);
     this.#mark(event, at, { kind: outcome, turn: data.id }, lane.id);
@@ -1299,7 +1628,8 @@ class Folding {
     for (const request of turn.requests) this.#giveUp(request, seq, at);
     for (const request of turn.lane.loose) {
       if (outcome === "cut") this.#gone(turn.lane, request, seq, at);
-      else this.#answer(request, "unanswered", seq, at);
+      // Rows of a build that did not record how a question ended.
+      else if (!turn.lane.recordsEnds) this.#answer(request, "unanswered", seq, at);
     }
   }
 
@@ -1372,6 +1702,14 @@ class Folding {
     this.#distinct.add(file);
     this.#files.push({ seq, at, worker, path, file, distinct: this.#distinct.size });
   }
+}
+
+/** The tool call that a `called` or a `result` moment is of. */
+export function callAt(
+  recording: Recording,
+  { turn, seq }: Extract<Moment, { kind: "called" | "result" }>,
+): ToolCall | undefined {
+  return recording.turns.get(turn)?.calls.find((call) => call.seq === seq || call.endSeq === seq);
 }
 
 /**
