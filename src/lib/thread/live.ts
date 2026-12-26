@@ -1,30 +1,48 @@
-// What the server says about a session that runs now.
+// What the server says about a session that runs now, and which request of the
+// log a question in its list is. Pure.
 
-import type { AgentSessionStartedPayload, TrustTier } from "#lib/agent-events";
+import type {
+  AgentPermissionRequestPayload,
+  AgentSessionStartedPayload,
+  OpenPermission,
+  OpenTurn,
+  TrustTier,
+} from "#lib/agent-events";
+import { fields, text } from "#lib/recorder/payload";
+import { CODEX_ASKS, type PermissionRequest } from "#lib/recorder/recording";
 
-/** An entry of the agent-session store fits it as it is. The optional fields stay undefined while no source fills them. */
+/**
+ * The part of a live session that the threads read. An entry of the
+ * agent-session store fits it as it is; the store's own type also holds what
+ * only its merging of the list and the events needs. The optional fields stay
+ * undefined until the server's list, or an event, has said them.
+ */
 export interface LiveSession extends AgentSessionStartedPayload {
-  readonly trustTier?: TrustTier | null | undefined;
-  /** Undefined while nobody has said; null when no turn runs. */
-  readonly turn?:
-    | { readonly turnId: string; readonly startedAtMs: number; readonly cancelling: boolean }
-    | null
-    | undefined;
+  readonly trustTier?: TrustTier | undefined;
+  /** Null when no turn runs. */
+  readonly turn?: OpenTurn | null | undefined;
   readonly openPermissions?: readonly OpenPermission[] | undefined;
 }
 
-/** A question the server says is open. No command lists these yet. */
-export interface OpenPermission {
-  readonly requestId: string;
-  /** The seq of its event; null while the log has not acknowledged it. */
-  readonly seq: number | null;
-  readonly turnId: string;
-  readonly tool: string;
-  readonly input: unknown;
-  /** The input was cut: only the event holds the whole of it. */
-  readonly inputTruncated: boolean;
-  readonly message?: string | null | undefined;
-  readonly askedAtMs: number;
-  /** Absent when the provider waits for as long as it takes (Codex). */
-  readonly expiresAtMs?: number | null | undefined;
+/** What tells one question from another. `seq` is null while the log has not acknowledged it. */
+type AskName = Pick<AgentPermissionRequestPayload, "requestId" | "turnId"> &
+  Pick<OpenPermission, "seq">;
+
+/** The turn that asked. A recorded request's `turn` is its worker's: a sub-agent's own stands in the input. */
+const askedIn = ({ tool, input, turn }: PermissionRequest): string | null =>
+  (CODEX_ASKS.has(tool) ? text(fields(input).turnId) : null) ?? turn;
+
+/** Whether `ask` is `request`. The id alone does not say it: Codex counts from 0 again in every process. */
+export function isAsk(ask: AskName, request: PermissionRequest): boolean {
+  if (ask.seq !== null) return ask.seq === request.seq;
+  return ask.requestId === request.requestId && ask.turnId === askedIn(request);
+}
+
+/**
+ * Whether `ask` is a newer question with the id of `request`, whose process is
+ * then gone. One without a seq is newer than all that the log holds.
+ */
+export function replaces(ask: AskName, request: PermissionRequest): boolean {
+  if (ask.requestId !== request.requestId) return false;
+  return ask.seq === null ? !isAsk(ask, request) : ask.seq > request.seq;
 }

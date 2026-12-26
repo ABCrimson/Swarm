@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { OpenPermission } from "#lib/agent-events";
 import { type Lane, SILENT_AFTER_MS } from "#lib/recorder/recording";
-import type { LiveSession, OpenPermission } from "#lib/thread/live";
+import type { LiveSession } from "#lib/thread/live";
 import { mostUrgent, nextChange, type StatusInput, threadStatus } from "#lib/thread/status";
 import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 

@@ -8,7 +8,7 @@ import {
   type ToolCall,
   type Turn,
 } from "#lib/recorder/recording";
-import type { LiveSession } from "#lib/thread/live";
+import { isAsk, type LiveSession, replaces } from "#lib/thread/live";
 
 export type ThreadStatus =
   /** `deadline`: when the provider answers by itself; null when it waits. */
@@ -86,10 +86,20 @@ export interface StatusInput {
 
 /**
  * No event says that an account's limit was reached, only the provider's words
- * do. A full disk and a server that is busy ("not your usage limit") are none.
+ * do. A full disk, a context or a file that is too long, and a server that is
+ * busy ("not your usage limit") are none.
  */
-const LIMIT_WORDS =
-  /\bhit your (?:[\w'’-]+ ){0,3}limit\b|\busage limit reached\b|\bout of (?:extra )?usage\b|\brate limit(?:ed| reached| exceeded)\b/i;
+const LIMIT_WORDS = new RegExp(
+  [
+    String.raw`\b(?:hit|reached) your (?:[\w.'’-]+ ){0,3}(?<!\b(?:context|window|size) )limit\b`,
+    String.raw`\b(?:usage|session|weekly|\d+-hour) limit reached\b`,
+    String.raw`\b(?:fable|opus|sonnet|haiku)(?: [\d.]+)? limit reached\b`,
+    String.raw`\bout of (?:extra )?usage\b`,
+    String.raw`\brate limit(?:ed| reached| exceeded)\b`,
+    String.raw`\bquota exceeded\. check your plan\b`,
+  ].join("|"),
+  "i",
+);
 
 const past = (deadline: number | null, now: number): boolean =>
   deadline !== null && now >= deadline;
@@ -97,14 +107,12 @@ const past = (deadline: number | null, now: number): boolean =>
 /** Whether the log leaves `request` of `lane` open, as far as it can: a sub-agent's may outlive its worker's turn. */
 function asksStill(request: PermissionRequest, lane: Lane, input: StatusInput): boolean {
   const { session, openInChat, now } = input;
-  const { seq, requestId, outcome, call, expires, endSeq } = request;
+  const { seq, outcome, call, expires, endSeq } = request;
   if (outcome !== "waiting" && outcome !== "unanswered") return false;
   // After the machine slept the clock is ahead of the adapter's timer. Its denial would be the call's result.
   if (past(expires, now) && !(call !== null && openInChat.has(seq))) return false;
   const listed = session?.openPermissions;
-  if (listed !== undefined) {
-    return listed.some((one) => (one.seq === null ? one.requestId === requestId : one.seq === seq));
-  }
+  if (listed !== undefined) return listed.some((ask) => isAsk(ask, request));
   // The worker's next turn is the sign that a person has been there (`needs`, digest.ts).
   return outcome === "waiting" || openInChat.has(seq) || lane.turns.at(-1)?.endSeq === endSeq;
 }
@@ -142,11 +150,10 @@ function openRequest(input: StatusInput): PermissionRequest | null {
   }
   // An answer names the id, and Codex counts from 0 again in every process: an
   // older request with the id of a newer one is of a process that is gone.
-  const again = ({ seq, requestId }: PermissionRequest): boolean =>
-    requestId !== null &&
-    [...recorded, ...listed].some(
-      (later) => later.requestId === requestId && (later.seq ?? seq) > seq,
-    );
+  const again = (request: PermissionRequest): boolean =>
+    request.requestId !== null &&
+    (recorded.some(({ seq, requestId }) => requestId === request.requestId && seq > request.seq) ||
+      listed.some((ask) => replaces(ask, request)));
   return (
     open
       .filter((request) => !answered.has(request.seq) && !again(request))

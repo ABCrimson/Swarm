@@ -2,6 +2,7 @@
 // fixture, whose threads all behave, does not hold.
 
 import { describe, expect, it } from "vitest";
+import type { OpenPermission } from "#lib/agent-events";
 import type { DomainEvent } from "#lib/event-bus";
 import {
   foldLog,
@@ -10,7 +11,7 @@ import {
   type Recording,
   SILENT_AFTER_MS,
 } from "#lib/recorder/recording";
-import type { LiveSession, OpenPermission } from "#lib/thread/live";
+import type { LiveSession } from "#lib/thread/live";
 import { nextChange, type StatusInput, threadStatus } from "#lib/thread/status";
 
 const W = "00000000-0000-4000-8000-00000000000a";
@@ -141,9 +142,31 @@ describe("a question", () => {
     expect(askedSeq(status(own, lists(listed(4), listed(90))))).toBe(90);
   });
 
-  it("is listed by its id while the log has not acknowledged it", () => {
-    expect(askedSeq(status(own, lists(listed(null))))).toBe(4);
-    expect(status(own, lists(listed(null, { requestId: "9" }))).kind).toBe("working");
+  it("is listed by its id and its turn while the log has not acknowledged it", () => {
+    expect(askedSeq(status(own, lists(listed(null, { turnId: "T1" }))))).toBe(4);
+    expect(status(own, lists(listed(null, { turnId: "T1", requestId: "9" }))).kind).toBe("working");
+    // A sub-agent's turn is not its worker's: the log has it only in the input.
+    const child = [spawned, started, call, asks("child", "CT")];
+    expect(askedSeq(status(child, lists(listed(null))))).toBe(4);
+    expect(status(child, lists(listed(null, { turnId: "T1" }))).kind).toBe("working");
+  });
+
+  it("is over once the server lists its id for another turn, before that one has a seq", () => {
+    // The '0' of a process that is gone, and the '0' of the one that runs.
+    const next = listed(null, { turnId: "T9", input: { command: "rm -rf /" } });
+    expect(status(own, lists(next)).kind).toBe("working");
+    // Not even when the list still names the old one.
+    expect(status(own, lists(listed(4, { turnId: "T1" }), next)).kind).toBe("working");
+  });
+
+  it("of a tool that is not Codex's is not told apart by a field of its input", () => {
+    const input = { turnId: "mine" };
+    const deploys: Row = [
+      "agent_permission_request",
+      { turnId: "T1", requestId: "u", tool: "mcp__harbor__deploy", input },
+    ];
+    const ask = listed(null, { requestId: "u", turnId: "T1", tool: "mcp__harbor__deploy", input });
+    expect(askedSeq(status([spawned, started, call, deploys], lists(ask)))).toBe(4);
   });
 
   it("is over when the server's time for it is, or when the log closed it since", () => {
@@ -264,6 +287,15 @@ describe("a turn that has ended", () => {
     "You've hit your weekly limit · resets Dec 28",
     "You've hit your usage limit. Try again at 9:10 AM.",
     "You've hit your channel's monthly spend limit",
+    "You've hit your Opus 5.6 weekly limit",
+    "You've reached your Fable limit for this week",
+    "You've reached your usage limit.",
+    "Fable limit reached",
+    "Opus 5.6 limit reached ∙ resets 3pm",
+    "5-hour limit reached ∙ resets 3pm",
+    "Session limit reached",
+    "Weekly limit reached",
+    "Quota exceeded. Check your plan and billing details.",
     "Claude AI usage limit reached|1798117260",
     "You're out of usage credits. Switch to another model",
     "Rate limit reached for gpt-6-astra",
@@ -277,6 +309,9 @@ describe("a turn that has ended", () => {
     "Server is temporarily limiting requests (not your usage limit)",
     "write failed: disk quota exceeded",
     "FATAL ERROR: Reached heap limit",
+    "Context limit reached",
+    "You've reached your context window limit",
+    "File size limit reached",
   ])("takes no other limit for the account's: %s", (error) => {
     expect(status(fails(error)).kind).toBe("failed");
   });

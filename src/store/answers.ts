@@ -6,8 +6,12 @@ import type { PermissionDecision } from "#lib/agent-events";
 import { errorMessage } from "#lib/is-error";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
+import { isAsk, replaces } from "#lib/thread/live";
 import {
   type AgentTranscript,
+  type AgentTranscriptItem,
+  askSeq,
+  type PermissionItem,
   type PermissionState,
   useAgentSessionStore,
 } from "#store/agent-sessions";
@@ -18,34 +22,53 @@ export type AnswerState =
   | { readonly state: "sent"; readonly decision: PermissionDecision; readonly at: number }
   | { readonly state: "failed"; readonly message: string };
 
+const isQuestion = (item: AgentTranscriptItem): item is PermissionItem =>
+  item.kind === "permission";
+
+/** What names the question of a chat's row: its event's seq, which its key need not be. */
+const nameOf = (row: PermissionItem) => ({
+  requestId: row.payload.requestId,
+  turnId: row.payload.turnId,
+  seq: askSeq(row),
+});
+
+/** The agent chat's row of `request`. */
+const rowOf = (
+  transcript: AgentTranscript | undefined,
+  request: PermissionRequest,
+): PermissionItem | undefined =>
+  transcript?.items.filter(isQuestion).find((row) => isAsk(nameOf(row), request));
+
 /**
  * Moves the agent chat's row of `request`, so that neither frame offers what the
- * other has answered. The chat finds a row by the provider's id, and Codex
- * counts its ids from 0 again in every process: when the chat's first row with
- * that id is another request, nothing is moved. Nor is a row that expired with
- * its turn, which an answer that failed would offer again.
+ * other has answered. The chat moves its newest row with the provider's id, and
+ * Codex counts its ids from 0 again in every process: when that row is another
+ * request, nothing is moved. Nor is a row that expired with its turn, which an
+ * answer that failed would offer again.
  */
 function moveChatRow(
-  { worker, requestId, seq }: PermissionRequest,
+  request: PermissionRequest,
   state: PermissionState,
   from?: PermissionState,
 ): void {
+  const { worker, requestId } = request;
   if (requestId === null) return;
   const { transcripts, setPermissionState } = useAgentSessionStore.getState();
   const row = transcripts
     .get(worker)
-    ?.items.find((item) => item.kind === "permission" && item.payload.requestId === requestId);
-  if (row?.kind !== "permission" || row.id !== `${seq}` || row.state === "expired") return;
+    ?.items.filter(isQuestion)
+    .findLast(({ payload }) => payload.requestId === requestId);
+  if (row === undefined || row.state === "expired" || !isAsk(nameOf(row), request)) return;
   setPermissionState(worker, requestId, state, from);
 }
 
-/** Whether the agent chat already sent an answer to the request at `seq`. */
-function chatAnswered(transcript: AgentTranscript | undefined, seq: number): boolean {
-  const row = transcript?.items.find((item) => item.id === `${seq}`);
-  return (
-    row?.kind === "permission" &&
-    (row.state === "answering" || row.state === "allow" || row.state === "deny")
-  );
+/** Whether the agent chat already sent an answer to `request`. */
+function chatAnswered(
+  transcript: AgentTranscript | undefined,
+  request: PermissionRequest,
+): boolean {
+  const state = rowOf(transcript, request)?.state;
+  return state === "answering" || state === "allow" || state === "deny";
 }
 
 /**
@@ -58,12 +81,16 @@ function whyOver(
   request: PermissionRequest,
   transcript: AgentTranscript | undefined,
 ): string | null {
-  const { seq, requestId, outcome, call, expires } = request;
-  const replaced = transcript?.items.some(
-    (item) =>
-      item.kind === "permission" && item.payload.requestId === requestId && Number(item.id) > seq,
-  );
-  if (replaced === true || (outcome !== "waiting" && outcome !== "unanswered")) {
+  const { seq, outcome, call, expires } = request;
+  const replaced = transcript?.items.filter(isQuestion).some((row) => {
+    const name = nameOf(row);
+    // A row that closed before the log had its event may be the older one.
+    const counts = name.seq !== null || row.state === "pending" || row.state === "answering";
+    return counts && replaces(name, request);
+  });
+  const closed = outcome !== "waiting" && outcome !== "unanswered";
+  // The server's list no longer names one that is gone.
+  if (replaced === true || closed || rowOf(transcript, request)?.state === "gone") {
     return "This Request Is Over";
   }
   // The clock runs on while the machine sleeps, and the adapter's timer does not (`asksStill`, status.ts).
@@ -90,7 +117,7 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
       const known = get().answers.get(seq);
       if (known !== undefined && known.state !== "failed") return;
       const transcript = useAgentSessionStore.getState().transcripts.get(worker);
-      if (chatAnswered(transcript, seq)) return;
+      if (chatAnswered(transcript, request)) return;
       const over = whyOver(request, transcript);
       if (over !== null) {
         put(seq, { state: "failed", message: over });
@@ -131,9 +158,9 @@ export function askedInChats(
     // Runs on every streamed token, so the rows are read only while a question is open.
     if (waitingApprovals === 0) continue;
     for (const item of items) {
-      if (item.kind === "permission" && item.state === "answering") {
-        known.set(Number(item.id), ON_ITS_WAY);
-      }
+      if (item.kind !== "permission" || item.state !== "answering") continue;
+      const seq = askSeq(item);
+      if (seq !== null) known.set(seq, ON_ITS_WAY);
     }
   }
   return known;
