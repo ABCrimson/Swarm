@@ -255,9 +255,12 @@ impl Runtime {
     /// [`OrchestrationEngine::shutdown`]) and returns its final head
     /// seq. PTY workers are not killed.
     ///
-    /// Each worker's session is stopped in `kill_worker`'s order: the
-    /// worker is held closing while attaches and sends in flight for it
-    /// finish (see [`AgentSessionRegistry::begin_close`]), its waiting
+    /// Each worker's session is stopped in `kill_worker`'s order: every
+    /// worker is marked closing before anything is waited for, and stays so
+    /// until the engine has drained, so no message is dispatched once this
+    /// began, also when the budget runs out. The attaches and sends in flight
+    /// then end (see [`AgentSessionRegistry::begin_close`]; neither a
+    /// handshake nor a slow log is waited for), the worker's waiting
     /// messages are ended, then its session is removed and shut down, so one
     /// an attach registers meanwhile is stopped too, and any other shutdown
     /// of it in progress is awaited. Then the scheduler is given time to go
@@ -266,7 +269,10 @@ impl Runtime {
     ///
     /// Agent sessions, attaches, sends, stops and that wait included, get up
     /// to `session_timeout` in total; a session that outlives it may leave
-    /// its running turn without an ending. The engine drain has no budget: it
+    /// its running turn without an ending. A slow log takes nothing from that
+    /// budget: an ending needs only to be queued in it. A message that was on
+    /// its way to the log is ended by the writer when its row lands (see
+    /// `commands::agent::record`). The engine drain has no budget: it
     /// waits until the writer has committed the last event accepted before
     /// it, however slow the disk's flushes are, and gives up only at
     /// [`crate::orchestration::engine::DRAIN_CEILING`] (logged at error
@@ -284,12 +290,18 @@ impl Runtime {
     pub async fn shutdown(&self, session_timeout: Duration) -> Result<u64, AppError> {
         self.metrics_cancel.cancel();
 
+        let workers = self.registry.list_workers();
+        // Dropped at the end of this function: see the doc.
+        let _closing: Vec<_> = workers
+            .iter()
+            .map(|worker| self.agent_session_registry.mark_closing(worker.id))
+            .collect();
         let mut sessions = JoinSet::new();
-        for worker in self.registry.list_workers() {
+        for worker in workers {
             let registry = self.agent_session_registry.clone();
             let (scheduler, sink) = (Arc::clone(&self.scheduler), self.sink.clone());
             sessions.spawn(async move {
-                let _closing = registry.begin_close(worker.id).await;
+                registry.wait_in_flight(worker.id).await;
                 end_waiting(
                     &scheduler,
                     &sink,
@@ -941,6 +953,134 @@ mod tests {
             "{error}"
         );
         assert_eq!(*cancelled, json!(true));
+        end_shell(&runtime, id);
+    }
+
+    /// A runtime whose writer stops when it meets a `system_log` that says
+    /// "Stall", as a disk does whose flush hangs, and goes on once the returned
+    /// sender fires or drops. The writer has stopped when this returns.
+    async fn stalled(dir: &Path, workers: impl AsyncFnOnce(&Runtime)) -> (Runtime, Release) {
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (entered_tx, entered) = tokio::sync::oneshot::channel();
+        let mut entered_tx = Some(entered_tx);
+        let runtime = Runtime::start(config(dir, "swarmd"), move |envelope| {
+            if let SwarmEvent::SystemLog(log) = &envelope.event
+                && log.message == "Stall"
+            {
+                entered_tx.take().expect("one stall").send(()).unwrap();
+                let _ = released.recv();
+            }
+        })
+        .unwrap();
+        workers(&runtime).await;
+        runtime.sink.emit(SwarmEvent::SystemLog(SystemLogPayload {
+            level: "info".to_owned(),
+            message: "Stall".to_owned(),
+            target: "test".to_owned(),
+            timestamp: 0,
+        }));
+        entered.await.unwrap();
+        (runtime, release)
+    }
+
+    type Release = std::sync::mpsc::Sender<()>;
+
+    /// `(prompt's client id, error, cancelled)` of every request that a closed
+    /// runtime's log in `dir` holds, once for each of its endings; one without
+    /// an ending fails.
+    fn endings_by_client_id(dir: &Path) -> Vec<(Value, Value, Value)> {
+        let log = EventLog::open(&dir.join(EVENT_LOG_FILE)).unwrap();
+        log.events_since(0, 1000)
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.event_type == "agent_turn_requested")
+            .flat_map(|row| {
+                let ended = endings(dir, &row.payload["requestId"]);
+                assert!(!ended.is_empty(), "no ending: {}", row.payload);
+                ended.into_iter().map(move |(error, cancelled)| {
+                    (row.payload["clientRequestId"].clone(), error, cancelled)
+                })
+            })
+            .collect()
+    }
+
+    /// A message whose client id is its prompt, sent from a task of its own;
+    /// resolves once its request is on its way to the log.
+    async fn sending(
+        runtime: &Runtime,
+        ctx: &Ctx,
+        id: Uuid,
+        prompt: &str,
+    ) -> tokio::task::JoinHandle<Result<Value, Value>> {
+        let queued = runtime.scheduler.slots().queued;
+        let args = json!({ "workerId": id, "prompt": prompt, "clientRequestId": prompt });
+        let send = tokio::spawn(agent_send_turn(ctx.clone(), args));
+        wait_for("the place in the queue", || {
+            (runtime.scheduler.slots().queued > queued).then_some(())
+        })
+        .await;
+        send
+    }
+
+    /// The app closes while the log hangs with one message on its way to it.
+    /// The running turn, the waiting message and that one each get their
+    /// ending, because the disk recovers while the close still drains.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_a_close_that_meets_a_send_on_a_hanging_log_ends_every_message() {
+        let (dir, _cleanup) = temp_dir("runtime-close-slow");
+        let mut worker = None;
+        let (runtime, release) = stalled(&dir, async |runtime| {
+            let (ctx, id, agent) = gated_worker(runtime, &dir).await;
+            for prompt in ["a", "b"] {
+                let args = json!({ "workerId": id, "prompt": prompt, "clientRequestId": prompt });
+                agent_send_turn(ctx.clone(), args).await.unwrap();
+            }
+            wait_for("the first message", || agent.sent().first().cloned()).await;
+            worker = Some((ctx, id, agent));
+        })
+        .await;
+        let (ctx, id, agent) = worker.unwrap();
+        let send = sending(&runtime, &ctx, id, "c").await;
+
+        let (closed, ()) = tokio::join!(runtime.shutdown(Duration::from_millis(500)), async {
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            drop(release);
+        });
+        closed.unwrap();
+        send.await.unwrap().unwrap_err();
+
+        assert_eq!(agent.sent().len(), 1, "nothing is sent after the close");
+        assert!(runtime.agent_session_registry.get(&id).is_err());
+        let rows = endings_by_client_id(&dir);
+        let of = |id: &str| -> Vec<_> { rows.iter().filter(|row| row.0 == id).collect() };
+        for prompt in ["a", "b", "c"] {
+            assert_eq!(of(prompt).len(), 1, "{prompt}: {rows:?}");
+            assert_eq!(of(prompt)[0].2, json!(true), "{prompt}: {rows:?}");
+        }
+        end_shell(&runtime, id);
+    }
+
+    /// The same close with nothing running: the message that was on its way to
+    /// the log does not reach the provider once the budget is spent.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_a_message_the_close_overtook_is_ended_and_never_sent() {
+        let (dir, _cleanup) = temp_dir("runtime-close-overtook");
+        let mut worker = None;
+        let (runtime, release) = stalled(&dir, async |runtime| {
+            worker = Some(gated_worker(runtime, &dir).await);
+        })
+        .await;
+        let (ctx, id, agent) = worker.unwrap();
+        let send = sending(&runtime, &ctx, id, "a").await;
+        let (closed, ()) = tokio::join!(runtime.shutdown(Duration::from_millis(500)), async {
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            drop(release);
+        });
+        closed.unwrap();
+        send.await.unwrap().unwrap_err();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(agent.sent().len(), 0);
+        assert_eq!(endings_by_client_id(&dir).len(), 1);
         end_shell(&runtime, id);
     }
 }

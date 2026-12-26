@@ -41,8 +41,9 @@ in that window was accepted.
   `agent_send_turn` admission, turn dispatch, `agent_cancel` and `agent_permission_respond` are
   refused. An attach whose registration is refused shuts its own session down while still holding
   its permit, so its `agent_session_exited` precedes `worker_killed`.
-- **`Runtime::shutdown`** stops each worker's session the same way (close, drain, end what waits, remove, shut
-  down) inside its existing timeout, without killing the worker.
+- **`Runtime::shutdown`** marks every worker closing first and keeps the marks until the event engine has
+  drained, then stops each worker's session the same way (drain, end what waits, remove, shut down) inside its
+  existing timeout, without killing the worker.
 
 [ADR-0008](0008-worktree-removal-never-forces.md) stays in force: the worktree step is unchanged, and
 stopping the provider first also means no provider process holds the checkout as its cwd during
@@ -66,8 +67,8 @@ Pinned by `test_kill_worker_stops_the_provider_session_before_removing_the_workt
 
 - When `kill_worker` returns, no session of the worker is registered, still handshaking or still
   shutting down, and no message waits for it.
-- A kill waits for session teardowns and for a message being written down (at most 5 s), and never for a
-  handshake (the amendment of 2026-12-01): a Claude Code session gets a 3 s stdin-EOF grace before its CLI is
+- A kill waits for session teardowns, never for a handshake (the amendment of 2026-12-01), and at most 250 ms
+  for a message that a slow log has not taken yet (the amendment of 2026-12-25): a Claude Code session gets a 3 s stdin-EOF grace before its CLI is
   killed, a Codex session the same 3 s plus its process-tree kill, and a kill of a Codex worker then waits up
   to 10 s for the worker's home to be released. `swarmd`'s `STOP_WORKERS_TIMEOUT` (40 s) covers that; a daemon
   stop that outlasts it gives up on the kill and leaves that worker and its worktree unreconciled.
@@ -160,3 +161,24 @@ Pinned by the `commands/agent.rs` tests listed in the Decision, `test_a_closing_
 `a_spawn_dropped_mid_handshake_kills_the_child_at_once`,
 `a_spawn_dropped_while_its_child_starts_stops_the_child` and
 `an_unclaimed_child_dropped_during_runtime_shutdown_is_still_killed` (`agent/codex/tests.rs`).
+
+## Amended 2026-12-25: a kill ends the messages that wait
+
+`agent_send_turn` writes a message to the log before it queues it
+([ADR-0018](0018-agent-turn-scheduler.md)), so a kill owes each message an ending. It waits for the sends under
+way (`SendPermit`), then withdraws the worker's messages from the scheduler's queue and ends each, and only
+then stops the session: the end of the running turn would let the next message start. A turn that was already
+dispatched is ended by its session.
+
+A send under way waits for the log, which can take as long as a disk's flush. An app close has 2.5 s, so a
+close that waited for the log would spend its budget before it ended anything. The closing mark therefore ends
+that wait too (`SendPermit::unless_closing`), after 250 ms in which a healthy log answers. The message is not
+sent, and the event writer puts its ending right behind its row when the row lands
+(`EventSink::emit_awaiting_seq_or`).
+
+Pinned by `test_a_kill_ends_each_waiting_request_once_before_the_worker_is_gone`,
+`test_a_request_acknowledged_too_late_is_ended`,
+`test_sends_that_race_a_stop_and_a_kill_are_ended_once_or_never_recorded` (`commands/agent.rs`),
+`test_a_kill_waits_for_a_send_and_refuses_the_next` (`agent/registry.rs`),
+`test_a_close_that_meets_a_send_on_a_hanging_log_ends_every_message` and
+`test_a_message_the_close_overtook_is_ended_and_never_sent` (`runtime.rs`).

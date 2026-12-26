@@ -237,6 +237,11 @@ impl AgentSession for GatedAgent {
         Box::pin(async {
             *self.stopped.lock() = true;
             self.end(true);
+            // A CLI takes a while to go after its turn ended. In that time the
+            // dispatch loop would start a message that still waits.
+            for _ in 0..64 {
+                tokio::task::yield_now().await;
+            }
             Ok(ExitSummary {
                 exit_code: None,
                 signal: None,

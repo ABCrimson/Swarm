@@ -56,6 +56,7 @@
 
 pub mod emitter;
 
+pub(crate) use emitter::{Ack, Backlog, WriterCmd, WriterMsg};
 pub use emitter::{
     AgentBlockPayload, AgentModelChangedPayload, AgentPermissionRequestPayload,
     AgentPermissionResolvedPayload, AgentSessionExitedPayload, AgentSessionStartedPayload,
@@ -69,4 +70,3 @@ pub use emitter::{
     WorkerOutputPayload, WorkerSpawnedPayload, WorkerStatePayload, WorktreeCreatedPayload,
     WorktreeRemovedPayload,
 };
-pub(crate) use emitter::{Backlog, WriterCmd, WriterMsg};

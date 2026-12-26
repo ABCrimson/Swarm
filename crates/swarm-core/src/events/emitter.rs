@@ -1017,8 +1017,20 @@ pub(crate) struct WriterMsg {
     /// `Err` in that case, which the writer loop ignores) — a caller
     /// that drops its receiver (e.g. a cancelled IPC call) can never
     /// stall the single writer thread.
-    pub(crate) ack: Option<oneshot::Sender<u64>>,
+    pub(crate) ack: Option<Ack>,
 }
+
+/// Where the writer reports the seq of a row, and what it does when nobody
+/// takes it.
+pub(crate) struct Ack {
+    pub(crate) seq: oneshot::Sender<u64>,
+    /// [`EventSink::emit_awaiting_seq_or`]'s second event.
+    pub(crate) unclaimed: Option<Unclaimed>,
+}
+
+/// Makes the event that follows a row whose seq nobody took. It runs on the
+/// writer thread, so it must neither block nor panic.
+pub(crate) type Unclaimed = Box<dyn FnOnce() -> SwarmEvent + Send>;
 
 /// Everything the single writer thread can be asked to do. The channel
 /// is FIFO, so both barriers below observe every event queued before
@@ -1053,6 +1065,12 @@ pub(crate) struct Backlog {
 }
 
 impl Backlog {
+    /// Called when a persistent event is about to be queued, or when the
+    /// writer thread records one of its own.
+    pub(crate) fn accept_one(&self) {
+        self.accepted.fetch_add(1, Ordering::AcqRel);
+    }
+
     /// Called by the writer thread once a persistent event is committed.
     pub(crate) fn commit_one(&self) {
         self.committed.fetch_add(1, Ordering::Release);
@@ -1176,7 +1194,7 @@ impl EventSink {
                 // commit an event the backlog has not counted yet.
                 let persistent = crate::orchestration::is_persistent(&msg.event);
                 if persistent {
-                    self.backlog.accepted.fetch_add(1, Ordering::AcqRel);
+                    self.backlog.accept_one();
                 }
                 let sent = tx.send(WriterCmd::Record(msg)).is_ok();
                 if persistent && !sent {
@@ -1251,13 +1269,41 @@ impl EventSink {
         event: SwarmEvent,
         provenance: Provenance,
     ) -> oneshot::Receiver<u64> {
-        let (ack_tx, ack_rx) = oneshot::channel();
+        self.record_acked(event, provenance, None)
+    }
+
+    /// [`Self::emit_awaiting_seq`] for an event that must not stand alone in
+    /// the log when its caller gave up on it: if the receiver is closed or
+    /// gone when the row is written, the writer records what `unclaimed`
+    /// returns right behind the row, with the row's seq as its cause. That
+    /// holds up to the last row of a shutdown's drain, when no sink takes an
+    /// event any more. Nothing follows a row that the log dropped.
+    ///
+    /// A caller that stops waiting must therefore close the receiver, and then
+    /// look with `try_recv` whether the seq had arrived before: that row
+    /// counts as claimed.
+    pub(crate) fn emit_awaiting_seq_or(
+        &self,
+        event: SwarmEvent,
+        provenance: Provenance,
+        unclaimed: impl FnOnce() -> SwarmEvent + Send + 'static,
+    ) -> oneshot::Receiver<u64> {
+        self.record_acked(event, provenance, Some(Box::new(unclaimed)))
+    }
+
+    fn record_acked(
+        &self,
+        event: SwarmEvent,
+        provenance: Provenance,
+        unclaimed: Option<Unclaimed>,
+    ) -> oneshot::Receiver<u64> {
+        let (seq, written) = oneshot::channel();
         self.record(WriterMsg {
             event,
             provenance,
-            ack: Some(ack_tx),
+            ack: Some(Ack { seq, unclaimed }),
         });
-        ack_rx
+        written
     }
 }
 

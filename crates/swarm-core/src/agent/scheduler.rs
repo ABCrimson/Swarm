@@ -48,6 +48,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::mem::DropGuard;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
@@ -57,7 +58,7 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use super::AgentTurnStatus;
-use super::adapter::{TurnInput, TurnOrigin};
+use super::adapter::{AgentSession, TurnId, TurnInput, TurnOrigin};
 use super::registry::AgentSessionRegistry;
 use crate::error::AppError;
 use crate::events::{AgentTurnSettledPayload, EventSink, SwarmEvent};
@@ -632,6 +633,10 @@ async fn dispatch_loop<F, Fut>(
 /// - `Turn Rejected: …`, `cancelled` only when the session that refused is no
 ///   longer the worker's registered one, because it was stopped or replaced
 ///   while it was asked. One that is still registered refused by itself.
+/// - `The Provider Adapter Failed: …`, never `cancelled`: `send_turn` panicked.
+///   The build unwinds, so the rest of the app keeps running, and this message
+///   must not stay open in the log. A panic after `send_turn` returned leaves
+///   the ending to the session, which owes it from then on.
 pub(crate) async fn execute_turn(
     sessions: AgentSessionRegistry,
     sink: EventSink,
@@ -642,7 +647,7 @@ pub(crate) async fn execute_turn(
 
     let origin = request.turn.origin();
     let refused = match sessions.get(&request.worker_id) {
-        Ok(session) => match session.send_turn(request.turn).await {
+        Ok(session) => match taken(&*session, &sink, request.worker_id, request.turn).await {
             Ok(turn_id) => {
                 if let Err(e) = session.await_turn_completion(turn_id).await {
                     tracing::warn!(
@@ -669,6 +674,23 @@ pub(crate) async fn execute_turn(
     }
 }
 
+/// `send_turn`, with the ending that a panic in it leaves due.
+async fn taken(
+    session: &dyn AgentSession,
+    sink: &EventSink,
+    worker_id: Uuid,
+    turn: TurnInput,
+) -> Result<TurnId, AppError> {
+    let origin = turn.origin();
+    let panicked = DropGuard::new((), |()| {
+        let why = "The Provider Adapter Failed: This Message Was Not Taken";
+        settle_unsent(sink, worker_id, origin, why.to_owned(), false);
+    });
+    let taken = session.send_turn(turn).await;
+    DropGuard::dismiss(panicked);
+    taken
+}
+
 /// Ends a request that never became a turn of its session: one error settle
 /// that names the request, under a fresh turn id that no other row has.
 /// `cancelled` says that a person stopped it (Stop, Kill or closing the app).
@@ -680,20 +702,30 @@ pub(crate) fn settle_unsent(
     cancelled: bool,
 ) {
     sink.emit_with(
-        SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
-            worker_id,
-            turn_id: Uuid::new_v4().to_string(),
-            status: AgentTurnStatus::Error,
-            error: Some(error),
-            cost_usd: None,
-            usage: None,
-            duration_ms: 0,
-            num_turns: None,
-            cancelled: cancelled.then_some(true),
-            request_id: origin.request_id,
-        }),
+        unsent_ending(worker_id, origin.request_id, error, cancelled),
         origin.provenance(),
     );
+}
+
+/// The settle that [`settle_unsent`] writes.
+pub(crate) fn unsent_ending(
+    worker_id: Uuid,
+    request_id: Option<Uuid>,
+    error: String,
+    cancelled: bool,
+) -> SwarmEvent {
+    SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
+        worker_id,
+        turn_id: Uuid::new_v4().to_string(),
+        status: AgentTurnStatus::Error,
+        error: Some(error),
+        cost_usd: None,
+        usage: None,
+        duration_ms: 0,
+        num_turns: None,
+        cancelled: cancelled.then_some(true),
+        request_id,
+    })
 }
 
 #[cfg(test)]

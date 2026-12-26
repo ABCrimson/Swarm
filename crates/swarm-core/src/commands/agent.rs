@@ -13,16 +13,16 @@
 //! `list_agent_sessions` asks every session of that registry where it
 //! stands and acts on none.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::agent::adapter::TurnOrigin;
-use crate::agent::registry::AttachPermit;
-use crate::agent::scheduler::settle_unsent;
+use crate::agent::registry::{AttachPermit, SendPermit};
+use crate::agent::scheduler::{settle_unsent, unsent_ending};
 use crate::agent::{
     AgentAdapter, AgentScheduler, AgentSession, AgentSessionSnapshot, AgentSpawnSpec,
     AgentTurnRequest, MAX_AGENT_CONCURRENCY, MIN_AGENT_CONCURRENCY, PermissionDecision, ProviderId,
@@ -43,6 +43,11 @@ const AGENT_TURN_STARTED_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long `agent_send_turn` waits for its request to be on disk.
 const AGENT_TURN_REQUESTED_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How much longer it waits once a kill or an app close began: long enough for
+/// a healthy log, so that the message gets its receipt and its ending like any
+/// other, and little of the time an app close has (2.5 s in both shells).
+const AGENT_TURN_REQUESTED_CLOSING_GRACE: Duration = Duration::from_millis(250);
+
 /// The longest `clientRequestId` that `agent_send_turn` takes, in bytes: the
 /// log keeps it with the message.
 const MAX_CLIENT_REQUEST_ID: usize = 128;
@@ -53,6 +58,10 @@ const MAX_NOTE_BYTES: usize = 4096;
 
 /// Why a message was not sent when the log acknowledged it too late.
 const LOG_TOOK_TOO_LONG: &str = "The Log Took Too Long, So The Message Was Not Sent";
+/// Why it was not sent when its worker was closed before the log had it.
+const CLOSED_FIRST: &str = "The Worker Was Closed Before This Message Was Sent";
+/// Why it was not sent when its session was stopped first.
+const SESSION_STOPPED: &str = "The Session Was Stopped Before This Message Was Sent";
 
 /// Evaluates `$body` with `$adapter` bound to the Rust adapter serving
 /// `$provider`, as `Some(result)`; `None` for a provider with no Rust
@@ -318,11 +327,11 @@ struct QueuedTurn {
 /// the worker ([`AppError::WorkerClosing`]), when the worker has no agent
 /// session ([`AppError::WorkerNotFound`]) and when the queue is full
 /// ([`AppError::QueueFull`]). A message the log cannot take, or does not
-/// acknowledge within `AGENT_TURN_REQUESTED_ACK_TIMEOUT`, is never sent.
-/// Every message that was written down gets one `agent_turn_settled` with its
-/// `requestId`: from its session once it became a turn, and otherwise from
-/// the scheduler, or from the kill, stop or close that took it out of the
-/// queue (see `end_waiting`).
+/// acknowledge in time, is never sent, though its row and its ending may still
+/// come (see `record`). Every message that was written down gets one
+/// `agent_turn_settled` with its `requestId`: from its session once it became a
+/// turn, and otherwise from the scheduler, or from the kill, stop or close that
+/// took it out of the queue (see `end_waiting`).
 pub async fn agent_send_turn(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let AgentSendTurnArgs {
         worker_id,
@@ -356,21 +365,13 @@ async fn record_then_queue(
     prompt: String,
     client_request_id: Option<String>,
 ) -> Result<QueuedTurn, AppError> {
-    let _sending = ctx.agent_session_registry.begin_send(worker_id).await?;
+    let sending = ctx.agent_session_registry.begin_send(worker_id).await?;
     // Before anything is written down: a full queue has no request to end.
     let place = ctx.scheduler.try_reserve()?;
 
     let request_id = Uuid::new_v4();
-    let written = ctx.sink.emit_awaiting_seq(
-        SwarmEvent::AgentTurnRequested(request_payload(
-            worker_id,
-            request_id,
-            client_request_id,
-            &prompt,
-        )),
-        Provenance::default(),
-    );
-    let seq = recorded(&ctx.sink, worker_id, request_id, written).await?;
+    let payload = request_payload(worker_id, request_id, client_request_id, &prompt);
+    let seq = record(&ctx.sink, &sending, payload).await?;
 
     let turn = TurnInput {
         prompt,
@@ -386,6 +387,13 @@ async fn record_then_queue(
     if let Err(e) = ctx.scheduler.enqueue_reserved(place, request) {
         settle_unsent(&ctx.sink, worker_id, origin, e.to_string(), false);
         return Err(e);
+    }
+    // A stop takes the session out before it empties the queue. If the session
+    // is gone here, that may have been before this message was in the queue, so
+    // this end of the race ends it; it would wait for a free slot otherwise. A
+    // kill needs no such look: it waits for `sending` first.
+    if let Err(AppError::WorkerNotFound { .. }) = ctx.agent_session_registry.get(&worker_id) {
+        end_waiting(&ctx.scheduler, &ctx.sink, worker_id, SESSION_STOPPED).await;
     }
     Ok(QueuedTurn { request_id, seq })
 }
@@ -408,50 +416,73 @@ fn request_payload(
     }
 }
 
-/// Waits until the request that `written` acknowledges is on disk, and
-/// resolves to its seq.
+/// Writes `request` down and resolves to its seq once it is on disk.
 ///
-/// A write that takes longer than `AGENT_TURN_REQUESTED_ACK_TIMEOUT` may still
-/// land. The message is not sent then, so a task waits on and ends the
-/// request if its row does appear.
+/// It gives up after `AGENT_TURN_REQUESTED_ACK_TIMEOUT`, or
+/// `AGENT_TURN_REQUESTED_CLOSING_GRACE` after a kill or an app close began, so
+/// that neither waits out a slow log. The row may still land then. The message
+/// is not sent, so the writer itself ends the request right behind its row
+/// ([`EventSink::emit_awaiting_seq_or`]), also in the last drain of an app
+/// close, when the sinks are shut.
 ///
 /// # Errors
 ///
-/// [`AppError::EventLog`] — the log dropped the row, or took too long. Either
-/// way the message must not be sent, and its ending is taken care of.
-async fn recorded(
+/// [`AppError::EventLog`] — the log dropped the row, or took too long.
+/// [`AppError::WorkerClosing`] — the worker was closed first. Either way the
+/// message must not be sent, and its ending is taken care of.
+async fn record(
     sink: &EventSink,
-    worker_id: Uuid,
-    request_id: Uuid,
-    mut written: oneshot::Receiver<u64>,
+    sending: &SendPermit,
+    request: AgentTurnRequestedPayload,
 ) -> Result<u64, AppError> {
-    match tokio::time::timeout(AGENT_TURN_REQUESTED_ACK_TIMEOUT, &mut written).await {
-        Ok(Ok(seq)) => Ok(seq),
-        Ok(Err(_)) => Err(AppError::EventLog(
-            "The Message Could Not Be Recorded, So It Was Not Sent".to_owned(),
-        )),
-        Err(_elapsed) => {
-            let sink = sink.clone();
-            tokio::spawn(async move {
-                // `Err`: the log dropped the row after all, so there is
-                // nothing to end.
-                if let Ok(seq) = written.await {
-                    let origin = TurnOrigin {
-                        request_id: Some(request_id),
-                        cause_seq: Some(seq),
-                    };
-                    settle_unsent(
-                        &sink,
-                        worker_id,
-                        origin,
-                        LOG_TOOK_TOO_LONG.to_owned(),
-                        false,
-                    );
-                }
-            });
-            Err(AppError::EventLog(LOG_TOOK_TOO_LONG.to_owned()))
+    let (worker_id, request_id) = (request.worker_id, request.request_id);
+    // Why nobody took the seq, and whether a person stopped the message. Unset,
+    // this task itself was dropped, which only the end of the app does.
+    let gave_up = Arc::new(OnceLock::<(&str, bool)>::new());
+    let mut written = sink.emit_awaiting_seq_or(
+        SwarmEvent::AgentTurnRequested(request),
+        Provenance::default(),
+        {
+            let gave_up = Arc::clone(&gave_up);
+            move || {
+                let (why, cancelled) = *gave_up.get().unwrap_or(&(CLOSED_FIRST, true));
+                unsent_ending(worker_id, Some(request_id), why.to_owned(), cancelled)
+            }
+        },
+    );
+    let acknowledged = tokio::time::timeout(AGENT_TURN_REQUESTED_ACK_TIMEOUT, &mut written);
+    let waited = match sending.unless_closing(acknowledged).await {
+        Ok(waited) => waited.map_err(|_elapsed| {
+            let error = AppError::EventLog(LOG_TOOK_TOO_LONG.to_owned());
+            ((LOG_TOOK_TOO_LONG, false), error)
+        }),
+        Err(closing) => tokio::time::timeout(AGENT_TURN_REQUESTED_CLOSING_GRACE, &mut written)
+            .await
+            .map_err(|_elapsed| ((CLOSED_FIRST, true), closing)),
+    };
+    let (reason, error) = match waited {
+        Ok(Ok(seq)) => return Ok(seq),
+        Ok(Err(_)) => {
+            return Err(AppError::EventLog(
+                "The Message Could Not Be Recorded, So It Was Not Sent".to_owned(),
+            ));
         }
+        Err(gave_up) => gave_up,
+    };
+    // Set before the receiver closes: the writer reads it only after that.
+    let _ = gave_up.set(reason);
+    written.close();
+    // The seq came between the last look and the closing, so the row counts as
+    // claimed and its ending is due here.
+    if let Ok(seq) = written.try_recv() {
+        let origin = TurnOrigin {
+            request_id: Some(request_id),
+            cause_seq: Some(seq),
+        };
+        let (why, cancelled) = reason;
+        settle_unsent(sink, worker_id, origin, why.to_owned(), cancelled);
     }
+    Err(error)
 }
 
 /// Takes the messages that wait for `worker_id` out of the queue and ends
@@ -510,20 +541,18 @@ struct AgentShutdownArgs {
 /// messages that wait for it. The PTY worker itself is untouched. A
 /// `kill_worker` racing this waits for the shutdown to finish before it
 /// touches the worker. A message that is queued after the withdrawal, because
-/// its send began before the session was gone, finds no session when it is
-/// dispatched and is ended there (see `crate::agent::scheduler::execute_turn`).
+/// its send began before the session was gone, is ended by that send.
 pub async fn agent_shutdown(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let AgentShutdownArgs { worker_id } = parse_args(args)?;
     let uuid = parse_uuid(&worker_id)?;
     if let Some(session) = ctx.agent_session_registry.take_session(&uuid) {
-        let why = "The Session Was Stopped Before This Message Was Sent";
         // Both begin in one poll, so a caller that leaves cannot stop the
         // session and leave its messages waiting, or the other way round. The
         // withdrawal goes first: it is in the queue before the running turn
         // can end and let the next one start.
         let ((), stopped) = tokio::join!(
             biased;
-            end_waiting(&ctx.scheduler, &ctx.sink, uuid, why),
+            end_waiting(&ctx.scheduler, &ctx.sink, uuid, SESSION_STOPPED),
             session.shutdown(),
         );
         stopped.map_err(|e| err_value(&e))?;
@@ -713,14 +742,14 @@ mod tests {
     use crate::agent::ClaudeCodeAdapter;
     use crate::agent::adapter::{BoxFuture, ExitSummary};
     use crate::agent::child_leases::ChildLeases;
-    use crate::agent::listed_session;
     use crate::agent::scheduler::AGENT_TURN_QUEUE_CAPACITY;
+    use crate::agent::{AgentSessionRegistry, listed_session};
     use crate::commands::test_support::{
         GatedAgent, attach_gated, test_ctx, test_ctx_with_claude, test_ctx_with_codex,
     };
     use crate::commands::worker::{kill_worker, spawn_worker};
     use crate::events::AgentSessionExitedPayload;
-    use crate::orchestration::DomainEvent;
+    use crate::orchestration::{DomainEvent, EventLog, OrchestrationEngine};
     use crate::test_support::wait_for;
 
     /// Written by the fake CLI's `"held"` `initialize` once it is waiting
@@ -1918,22 +1947,84 @@ mod tests {
         assert!(agent.sent().is_empty());
     }
 
-    /// The row of a write that took too long gets an ending when it lands.
+    /// The log hangs while a request is on its way to it. The send gives up
+    /// after its five seconds, or soon after a kill begins, and the row gets
+    /// its ending when it lands after all: here in the drain of a shutdown that
+    /// had already closed every sink.
     #[tokio::test(start_paused = true)]
     async fn test_a_request_acknowledged_too_late_is_ended() {
-        let (tx, rows) = std::sync::mpsc::channel();
-        let sink = EventSink::new(tx);
-        let (ack, written) = tokio::sync::oneshot::channel();
-        let id = Uuid::new_v4();
-        recorded(&sink, id, id, written).await.unwrap_err();
-        assert!(
-            rows.try_recv().is_err(),
-            "no ending for a row that may never exist"
-        );
-        ack.send(41).unwrap();
-        let ending = wait_for("the ending", || rows.try_recv().ok()).await;
-        assert_eq!(ending.provenance.cause_seq, Some(41));
-        assert_matches!(ending.event, SwarmEvent::AgentTurnSettled(s) if s.request_id == Some(id) && s.cancelled.is_none());
+        for killed in [false, true] {
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let rows = Arc::new(parking_lot::Mutex::new(Vec::new()));
+            let engine = OrchestrationEngine::start(EventLog::open_in_memory().unwrap(), None, {
+                let rows = Arc::clone(&rows);
+                move |row| {
+                    if let SwarmEvent::AgentSessionExited(_) = &row.event {
+                        let _ = released.recv();
+                    }
+                    rows.lock().push(row.clone());
+                }
+            });
+            let hang = || {
+                SwarmEvent::AgentSessionExited(AgentSessionExitedPayload {
+                    worker_id: Uuid::nil(),
+                    exit_code: None,
+                    signal: None,
+                })
+            };
+            engine.sink().emit(hang());
+            let sessions = AgentSessionRegistry::new();
+            let id = Uuid::new_v4();
+            let permit = sessions.begin_attach(id).unwrap();
+            permit.insert(Arc::new(Panics)).unwrap();
+            drop(permit);
+            let sending = sessions.begin_send(id).await.unwrap();
+            let started = tokio::time::Instant::now();
+            let request = request_payload(id, id, None, "Hello");
+            let sink = engine.sink();
+            let mut send = std::pin::pin!(record(&sink, &sending, request));
+            tokio::select! {
+                biased;
+                _ = &mut send => unreachable!("the log hangs"),
+                () = std::future::ready(()) => {}
+            }
+            let _closing = killed.then(|| sessions.mark_closing(id));
+
+            let (why, cancelled, waited) = if killed {
+                assert_matches!(send.await, Err(AppError::WorkerClosing { .. }));
+                (CLOSED_FIRST, Some(true), AGENT_TURN_REQUESTED_CLOSING_GRACE)
+            } else {
+                assert_matches!(send.await, Err(AppError::EventLog(e)) if e == LOG_TOOK_TOO_LONG);
+                (LOG_TOOK_TOO_LONG, None, AGENT_TURN_REQUESTED_ACK_TIMEOUT)
+            };
+            assert_eq!(started.elapsed(), waited);
+
+            let drain = std::thread::spawn(move || engine.shutdown());
+            // A closed sink drops the acknowledgement at once.
+            while sink
+                .emit_awaiting_seq(hang(), Provenance::default())
+                .try_recv()
+                != Err(TryRecvError::Closed)
+            {
+                std::thread::yield_now();
+            }
+            drop(release);
+            drain.join().unwrap().unwrap();
+            let rows = rows.lock();
+            let of_id: Vec<_> = rows
+                .iter()
+                .skip_while(|row| !matches!(row.event, SwarmEvent::AgentTurnRequested(_)))
+                .take(2)
+                .collect();
+            let [request, ending] = of_id[..] else {
+                panic!("a row without an ending: {rows:?}")
+            };
+            assert_eq!(ending.cause_seq, Some(request.seq));
+            assert_matches!(&ending.event, SwarmEvent::AgentTurnSettled(settled)
+                if settled.request_id == Some(id)
+                    && settled.error.as_deref() == Some(why)
+                    && settled.cancelled == cancelled);
+        }
     }
 
     /// On threads of their own, so that two sends are truly under way at once.
@@ -2069,14 +2160,7 @@ mod tests {
         ctx.scheduler.wait_idle().await;
         let rows = emitted(&ctx, &events).await;
         assert_eq!(endings_by_request(&rows), [(1, 1), (1, 1)]);
-        assert_eq!(
-            unsent(
-                &rows,
-                "The Session Was Stopped Before This Message Was Sent"
-            )
-            .len(),
-            1
-        );
+        assert_eq!(unsent(&rows, SESSION_STOPPED).len(), 1);
     }
 
     /// A runtime that is gone takes the dispatch loop with it: the message was
@@ -2165,5 +2249,97 @@ mod tests {
             );
             assert!(!ctx.agent_session_registry.is_fenced(&id));
         }
+    }
+
+    /// A session with a bug: it panics on the message it is given.
+    struct Panics;
+
+    impl AgentSession for Panics {
+        fn session_key(&self) -> &String {
+            unreachable!("never listed")
+        }
+        fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+            None
+        }
+        fn send_turn(&self, _: TurnInput) -> BoxFuture<'_, Result<String, AppError>> {
+            Box::pin(async { panic!("a bug in an adapter") })
+        }
+        fn await_turn_completion(&self, _: String) -> BoxFuture<'_, Result<(), AppError>> {
+            unreachable!("no turn starts")
+        }
+        fn cancel(&self, _: String) -> BoxFuture<'_, Result<(), AppError>> {
+            unreachable!("no turn starts")
+        }
+        fn respond_permission(
+            &self,
+            _: String,
+            _: PermissionDecision,
+            _: Option<String>,
+        ) -> BoxFuture<'_, Result<bool, AppError>> {
+            unreachable!("it asks nothing")
+        }
+        fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+            Box::pin(async {
+                Ok(ExitSummary {
+                    exit_code: None,
+                    signal: None,
+                })
+            })
+        }
+    }
+
+    /// The build unwinds on a panic so that the rest of the app keeps running:
+    /// the message whose adapter panicked ends like any other that was refused.
+    #[tokio::test]
+    async fn test_a_panic_in_an_adapter_ends_its_message() {
+        let (ctx, _dir, events) = test_ctx();
+        let id = Uuid::new_v4();
+        let permit = ctx.agent_session_registry.begin_attach(id).unwrap();
+        permit.insert(Arc::new(Panics)).unwrap();
+        drop(permit);
+        for prompt in ["a", "b"] {
+            agent_send_turn(ctx.clone(), json!({ "workerId": id, "prompt": prompt }))
+                .await
+                .unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(5), ctx.scheduler.wait_idle())
+            .await
+            .expect("idle");
+        let rows = emitted(&ctx, &events).await;
+        assert_eq!(endings_by_request(&rows), [(1, 1), (1, 1)]);
+        let stopped = rows.iter().any(
+            |row| matches!(row, SwarmEvent::AgentTurnSettled(settled) if settled.cancelled.is_some()),
+        );
+        assert!(!stopped, "nobody stopped them: {rows:?}");
+    }
+
+    /// A stop overtakes a send while another worker holds the only slot: the
+    /// message ends now, not when that slot is free.
+    #[tokio::test]
+    async fn test_a_send_that_a_stop_overtakes_ends_without_a_free_slot() {
+        let (ctx, _dir, events) = test_ctx();
+        ctx.scheduler.set_concurrency(1);
+        let (other, busy) = gated_agent(&ctx);
+        agent_send_turn(ctx.clone(), json!({ "workerId": other, "prompt": "long" }))
+            .await
+            .unwrap();
+        wait_for("the long turn", || busy.sent().first().cloned()).await;
+        let (id, agent) = gated_agent(&ctx);
+        let args = json!({ "workerId": id, "prompt": "x" });
+        let send = tokio::spawn(agent_send_turn(ctx.clone(), args));
+        while !ctx.agent_session_registry.is_fenced(&id) {
+            tokio::task::yield_now().await;
+        }
+        agent_shutdown(ctx.clone(), json!({ "workerId": id }))
+            .await
+            .unwrap();
+        send.await.unwrap().unwrap();
+
+        assert_eq!(ctx.scheduler.slots().queued, 0, "nothing waits for a slot");
+        let rows = emitted(&ctx, &events).await;
+        assert_eq!(endings_by_request(&rows), [(1, 0), (1, 1)]);
+        assert_eq!(unsent(&rows, SESSION_STOPPED).len(), 1);
+        busy.let_all_finish(&ctx).await;
+        assert_eq!(agent.sent().len(), 0);
     }
 }

@@ -121,10 +121,12 @@ open the event log and start the writer; build the worker registry, session mana
 load `sessions.json`; apply the persisted `max_workers`; start a background task that probes git and
 prunes worktrees of `default_repo_root`; start the metrics loop; build both adapters, the agent session
 registry and the scheduler; apply the persisted `agent_concurrency`.
-**Shutdown** (`Runtime::shutdown`, once, on exit): stop the metrics loop, end every message that waits for an
+**Shutdown** (`Runtime::shutdown`, once, on exit): stop the metrics loop, mark every worker closing until the
+end, so that nothing more is dispatched, end every message that waits for an
 agent, shut every live agent session down (in-flight turns get their settlement) and wait until the
-scheduler is idle, all within the caller's session budget (2.5 s in both shells; what outlasts it can leave a
-message, a question or a turn without its ending), then drain the event writer and record the exact head seq. Closing the event sinks and queuing the writer's shutdown
+scheduler is idle, all within the caller's session budget (2.5 s in both shells; a session that outlasts it can
+leave a question or a turn without its ending; a slow log takes nothing from it, since an ending needs only to be
+queued by then), then drain the event writer and record the exact head seq. Closing the event sinks and queuing the writer's shutdown
 barrier are one step under the sinks' lock, which every emit holds across its closed check and its send,
 so an emit racing shutdown is either queued ahead of the barrier or refused at the sink; a record found
 behind the barrier is logged at error level with its type tag, never emitted. The drain has no budget: it returns once the writer has
@@ -284,10 +286,11 @@ against a checkout being removed:
    holds one from before its handshake until it registers its session), which is only an attach whose handshake
    finished as the mark rose: it cannot register its session, shuts the session down itself and reports no
    surviving worker, so the wait is that session's teardown. It waits for the send permits too: an
-   `agent_send_turn` holds one from before its message is written down until it is queued, at most the 5 s it
-   gives the log.
+   `agent_send_turn` holds one from before its message is written down until it is queued. A message that a slow log
+   still has not taken 250 ms after the mark is given up, and its ending follows its row.
 2. It takes the worker's waiting messages out of the scheduler's queue and ends each with a cancelled
-   `agent_turn_settled`. After step 1 every message written down for the worker is in that queue, was
+   `agent_turn_settled`, before the session is stopped: the end of the running turn would let the next one
+   start. After step 1 every message written down for the worker is in that queue, was
    dispatched (its session or the scheduler ends it) or was refused.
 3. It removes the worker's session, one a drained attach registered included, and shuts it down, so the provider
    and its process tree are stopped and reaped (stdin closed; then, if the provider still runs after its grace,
@@ -476,11 +479,14 @@ session reach its `Arc<dyn AgentSession>` through the
   `normal`, `high`, `critical`) then FIFO; at most 256 wait (`QueueFull`).
 - **Record, then queue.** `agent_send_turn` takes a place in the queue (`try_reserve`), so a full queue refuses
   before anything is written; writes `agent_turn_requested` and waits until it is on disk, at most 5 s; then
-  queues the message in its place. A message the log cannot take is never sent. A lock per worker
+  queues the message in its place. A message the log cannot take is never sent. One that was given up on
+  carries its ending with it: if its row lands after all, the event writer itself puts the settle right behind
+  it (`EventSink::emit_awaiting_seq_or`), also in the last drain of an app close, when no sink takes an event
+  any more. A lock per worker
   (`AgentSessionRegistry::begin_send`) keeps two sends to it in the same order in the log and in the queue.
   Whoever takes a message out of the queue ends it: `kill_worker`, `agent_shutdown` and `Runtime::shutdown`
-  withdraw a worker's messages before they stop its session, and the executor ends one that finds no session
-  or that the session refuses. The texts are in [api.md](api.md#receipts).
+  withdraw a worker's messages before they stop its session, a send that a stop overtook withdraws its own, and
+  the executor ends one that finds no session, that the session refuses or on which an adapter panics. The texts are in [api.md](api.md#receipts).
 - Fixtures in `crates/swarm-core/tests/fixtures/` play real orderings from ESM fake CLIs.
 
 ### Message Bus

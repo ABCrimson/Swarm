@@ -48,8 +48,10 @@ the write, so a full queue records nothing.
 
 A message that never starts is ended by one `agent_turn_settled` with its `requestId`. A kill, a stop and a
 close withdraw a worker's waiting messages (`withdraw`) and end each before its place is free, so `wait_idle`
-resolves only once those endings are emitted; the executor ends a message that finds no session or that its
-session refuses.
+resolves only once those endings are emitted; the executor ends a message that finds no session, that its
+session refuses or on which the adapter panics. A sender that gives up on a slow log cannot end its message
+itself, because the row may land when the app is closing and no sink takes an event any more. It leaves the
+ending with the row, and the event writer records the two together.
 
 ## Consequences
 

@@ -1133,16 +1133,16 @@ Sends one message to `workerId`'s attached session. The message is written down 
 
 **Returns:** `{ requestId: string, seq: number }` -- the message's id, made by the server, and the seq of its `agent_turn_requested`.
 
-**Errors:** nothing is sent to the provider for any of them, and all but the last two record nothing.
+**Errors:** nothing is sent to the provider for any of them. The last three can leave the message in the log, each time with its ending; the others record nothing.
 
 | Error (string)                  | Condition |
 |---------------------------------|-----------|
 | ``Invalid UUID "<id>": ...``    | `workerId` is not a valid UUID string |
 | `The Client Request Id Is Too Long.` | `clientRequestId` is longer than 128 bytes |
 | ``Worker `<id>` Not Found``     | `workerId` has no attached agent session (the PTY worker may still exist) |
-| ``Worker `<id>` Is Closing``    | A [`kill_worker`](#kill_worker) for this worker is in progress |
 | `AI Queue Full (256 Capacity)`  | The scheduler's bounded queue (`AGENT_TURN_QUEUE_CAPACITY`) is full. The place is taken before the message is written down |
 | `Event Log: The Message Could Not Be Recorded, So It Was Not Sent` | The log cannot take the row |
+| ``Worker `<id>` Is Closing``    | A [`kill_worker`](#kill_worker) for this worker is in progress, or the app is closing. One that begins while the message is on its way to a slow log gives it 250 ms more; a row that lands later is followed by its ending |
 | `Event Log: The Log Took Too Long, So The Message Was Not Sent` | The row was not on disk within 5 s. Should it land after all, its ending follows it |
 | `Channel Closed: ...`           | The scheduler has stopped (the server is going away) after the row was written. The message's ending is written too |
 
@@ -1744,10 +1744,12 @@ Some request/response flows use a dedicated terminal event (a "receipt") instead
   | `The App Closed Before This Message Was Sent` | `true` | The desktop app was closing. `swarmd` kills its workers when it stops, so there the first row applies |
   | `No Live Session For This Worker: ...` | `true` | Its turn came, and a stop had taken the session meanwhile |
   | `Turn Rejected: ...` | `true` only when the session was stopped or replaced meanwhile | The session refused it, for example because the message could not be written to the provider |
-  | `The Log Took Too Long, So The Message Was Not Sent` | absent | Its `agent_turn_requested` landed after `agent_send_turn` had given up on it |
+  | `The Provider Adapter Failed: This Message Was Not Taken` | absent | A bug in SWARM: the adapter panicked while it took the message. The app goes on |
+  | `The Log Took Too Long, So The Message Was Not Sent` | absent | Its `agent_turn_requested` landed after `agent_send_turn` had given up on it. The event writer itself puts this ending right behind the row |
+  | `The Worker Was Closed Before This Message Was Sent` | `true` | The same, for a message that a kill or a closing app overtook on its way to a slow log |
   | `Channel Closed: ...` | absent | The scheduler had stopped when it was to be queued |
 
-  A crash of SWARM itself, or a close that runs out of time (a log or a provider that stalls past the 2.5 s an exit gives its agent sessions), can leave a message without its ending, and so can a log that refuses the row. Nothing writes it later.
+  A crash of SWARM itself, or a close that runs out of time (a provider that stalls past the 2.5 s an exit gives its agent sessions, or a log that stalls past the 120 s its last drain may take), can leave a message without its ending, and so can a log that refuses the row. Nothing writes it later.
 - **`agent_permission_resolved`** -- exactly once per question, whether a person answered it or not, before the settle of the turn it names. The crash and the overrun close named above can leave a question without one, and so can a log that refuses the row.
 - **`ship_settled`** -- emitted at most once per `shipId`, after the last `ship_progress` row: on success of the chosen action's final step and on any failure, except a `nothingToCommit` failure of `git_stage_commit` (see [`git_stage_commit`](#git_stage_commit)), a call whose arguments do not deserialize or whose `shipId` is not a UUID (a malformed `workerId` with a valid `shipId` still settles, under the nil worker id), and a panicked backend task. `src/hooks/useShip.ts` awaits it from whichever of `git_stage_commit`, `git_push` or `ship_compare_url` is the chosen action's final step (`finalStep: true`, or the compare call). Its recorder subscribes (`onEvent`) *before* the first call that might emit it and starts the `SHIP_SETTLED_TIMEOUT_MS` wait only after that call resolves: event delivery and the IPC response are two independent transport paths with no ordering guarantee between them, so the subscription must already be in place when the event fires. Like `ship_progress`, the receipt is persistent, so a client whose rpc reply was lost (`isOutcomeUnknown`) learns the outcome from the replay after it reconnects. The flow stays `running` while it waits: a receipt settles or fails it; if no receipt arrives within `rpcDeadlineMs` of the final step's command (plus `SHIP_SETTLED_TIMEOUT_MS` after a lost call's terminal `ship_progress` row, or the 30 s of silence after an ok reply), the flow returns to `idle` and the panel reloads the preview.
 
