@@ -617,6 +617,9 @@ function TranscriptRow({
         </div>
       );
     }
+    case "model":
+      // The badge over the chat names the model that answers.
+      return null;
     case "tool_call":
       // The card has no class of its own to take; the wrapper is the row.
       return (

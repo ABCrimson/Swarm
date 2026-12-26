@@ -114,6 +114,8 @@ export type AgentTranscriptItem =
       readonly payload: AgentToolCallPayload;
       /** `null` until the matching `agent_tool_result` (same `toolUseId`) arrives. */
       readonly result: AgentToolResultPayload | null;
+      /** The seq of that result, where its event was heard. */
+      readonly resultSeq?: number;
     }
   | {
       /** The React key. It never changes, so a listed question's buttons stay mounted when its event arrives. */
@@ -129,6 +131,12 @@ export type AgentTranscriptItem =
       readonly expiresAtMs?: number | null;
       /** What ended it, as the log says; absent while it is open, and where no event said. */
       readonly by?: ResolvedBy;
+    }
+  | {
+      readonly id: string;
+      /** The provider moved to another model in the middle of a turn. */
+      readonly kind: "model";
+      readonly payload: AgentModelChangedPayload & { readonly turnId: string };
     }
   | {
       readonly id: string;
@@ -363,7 +371,7 @@ interface AgentSessionStoreActions {
    */
   readonly removeSession: (workerId: string, seq?: number) => void;
   /**
-   * Shows the model that really answers: for the rest of the session (scope
+   * Puts a change within a turn into the transcript, and shows the model that really answers: for the rest of the session (scope
    * `session`) or until the named turn settles (scope `turn`).
    */
   readonly changeModel: (change: AgentModelChangedPayload, seq?: number) => void;
@@ -774,6 +782,7 @@ function reduce(
       );
       if (target?.kind === "tool_call") {
         target.result = result;
+        target.resultSeq = event.seq;
       } else {
         // No matching call in this transcript (e.g. it predates the
         // backfill window): show the result honestly under an unknown
@@ -1107,8 +1116,14 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
       });
     },
 
-    changeModel({ workerId, turnId, to, scope }, seq = Number.POSITIVE_INFINITY) {
+    changeModel(change, seq = Number.POSITIVE_INFINITY) {
+      const { workerId, turnId, to, scope } = change;
       set((s) => {
+        if (turnId != null && Number.isFinite(seq) && !s.killed.has(workerId)) {
+          const t = transcriptOf(s.transcripts, workerId);
+          const row = { id: `${seq}`, kind: "model" as const, payload: { ...change, turnId } };
+          if (t.items.every(({ id }) => id !== row.id)) place(t, row, true);
+        }
         const session = s.sessions.get(workerId);
         if (!session || isLate(s.sessions, workerId, seq)) return;
         if (scope === "session") session.model = to;

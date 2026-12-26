@@ -414,11 +414,12 @@ export function InsideTurn({
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a list that scrolls has to be reachable from the keyboard */}
       <ol tabIndex={0} aria-labelledby={`inside-${turn.id}`}>
         {turn.calls.map((call, index) => {
-          const { words, quote } = callTold(call, states[index] ?? "requested", root);
+          const state = states[index] ?? "requested";
+          const { words, quote } = callTold(call, state, root);
           return (
             <li
               key={call.id}
-              data-failed={call.failed || undefined}
+              data-failed={(state === "ran" && call.failed) || undefined}
               title={spoken({ words, quote, code: true })}
             >
               <time>{clockSeconds(call.at)}</time>

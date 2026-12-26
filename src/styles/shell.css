@@ -850,6 +850,10 @@
     margin-top: 4px;
   }
 
+  .later {
+    margin-top: 12px;
+  }
+
   .says {
     padding-block: 8px;
   }
@@ -909,9 +913,15 @@
     white-space: nowrap;
 
     /* What is not known of a call takes no room from the call: where both do not fit it stands under it. */
-    &:has(> .lost) {
+    &:has(> .lost),
+    [data-kind="model"] & {
       flex-wrap: wrap;
       gap: 0 10px;
+    }
+
+    /* Of a change of the model both names and the reason are read without opening it. */
+    [data-kind="model"] & {
+      white-space: normal;
     }
 
     .step-line:hover > &,
@@ -930,6 +940,11 @@
       flex: 1 1 0;
       max-width: max-content;
       color: var(--color-fg-muted);
+    }
+
+    [data-kind="model"] & > .note {
+      flex: none;
+      max-width: 100%;
     }
 
     > :is(.failed, .lost) {

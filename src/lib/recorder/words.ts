@@ -147,14 +147,14 @@ const DONE: Readonly<Record<string, string>> = {
   Using: "Used",
 };
 
-const STATES: Readonly<Record<Exclude<CallState, "ran">, string>> = {
+const STATES: Readonly<Record<Exclude<CallState, "ran" | "stopped">, string>> = {
   notRun: "Not Run",
   began: "Began",
   requested: "Requested",
   held: "Requested",
 };
 
-/** A call and what became of it: "Ran", "Not Run", "Began" or "Requested", and the command. */
+/** A call and what became of it: "Ran", "Stopped While Running", "Not Run", "Began" or "Requested", and the command. */
 export function callTold(
   { name, input, failed }: Pick<ToolCall, "name" | "input" | "failed">,
   state: CallState,
@@ -166,6 +166,10 @@ export function callTold(
     // A command that failed ran all the same. A file that could not be read was not read.
     const done = failed && call.words !== "Running" ? `Failed ${what}` : DONE[call.words];
     return { ...call, words: done ?? "Used" };
+  }
+  if (state === "stopped") {
+    const doing = call.words === "Subagent" ? "Asking A Subagent:" : call.words;
+    return { ...call, words: `Stopped While ${doing}` };
   }
   // A command says by itself what was to be done.
   const words = STATES[state];

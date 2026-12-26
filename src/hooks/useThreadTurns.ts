@@ -28,6 +28,8 @@ export interface ThreadTurns {
 interface Built {
   readonly thread: string;
   readonly recording: Recording | null;
+  /** Whether the log is not read now. */
+  readonly unread: boolean;
   readonly transcript: AgentTranscript;
   readonly heard: ReturnType<typeof useHeardThread>;
   readonly answers: ReadonlyMap<number, AnswerState>;
@@ -40,11 +42,12 @@ const NONE: readonly ThreadTurn[] = [];
 const NO_EVENTS = foldLog([], Date.now());
 
 function build(from: Omit<Built, "turns">, before?: Built): Built {
-  const { thread, recording, transcript, heard, answers } = from;
+  const { thread, recording, unread, transcript, heard, answers } = from;
   const known = before?.thread === thread ? before.turns : NONE;
   const tail = {
     ...tailOf(transcript, heard),
     answers: decisionsIn(answers, transcript.items),
+    unread,
   };
   // Without the log there is still what this window heard, though nothing says how much came before.
   return { ...from, turns: turnsOf(recording ?? NO_EVENTS, thread, tail, known) };
@@ -54,6 +57,7 @@ function build(from: Omit<Built, "turns">, before?: Built): Built {
 const alike = (a: Built, b: Omit<Built, "turns">): boolean =>
   a.thread === b.thread &&
   a.recording === b.recording &&
+  a.unread === b.unread &&
   a.transcript === b.transcript &&
   a.heard === b.heard &&
   a.answers === b.answers;
@@ -69,6 +73,7 @@ export function useThreadTurns(thread: string): ThreadTurns {
   const from = {
     thread,
     recording,
+    unread: recording === null || state.status === "failed",
     transcript: useAgentTranscript(thread),
     heard: useHeardThread(thread),
     answers: useAnswers((s) => s.answers),

@@ -99,6 +99,27 @@ describe("asOf", () => {
     expect(asOf(here, { seq: 2 }).lanes[0]).toMatchObject({ state: "working", call: { id: "1" } });
   });
 
+  it("names a call that was asked about again, whatever was answered then", () => {
+    const event = (seq: number, type: string, payload: object): DomainEvent => ({
+      seq,
+      ts: seq * 1000,
+      type,
+      payload: { workerId: "a", turnId: "t", ...payload },
+    });
+    const input = { command: "touch a", itemId: "1" };
+    const asks = { tool: "commandExecution", input };
+    const log = foldLog([
+      event(1, "agent_tool_call", { toolUseId: "1", name: "commandExecution", input }),
+      event(2, "agent_permission_request", { requestId: "q", ...asks }),
+      event(3, "agent_permission_resolved", { requestId: "q", by: "user", decision: "allow" }),
+      event(4, "agent_permission_request", { requestId: "r", ...asks }),
+      event(5, "agent_permission_resolved", { requestId: "r", by: "user", decision: "deny" }),
+    ]);
+    for (const seq of [3, 5]) {
+      expect(asOf(log, { seq }).lanes[0]).toMatchObject({ state: "working", call: { id: "1" } });
+    }
+  });
+
   it("tells apart events that share a time when asked by seq", () => {
     expect(worker("Rate Limiter", seqOf("killed") - 1).state).toBe("agentGone");
     expect(worker("Rate Limiter", seqOf("killed")).state).toBe("ended");

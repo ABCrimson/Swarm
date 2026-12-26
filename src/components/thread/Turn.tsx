@@ -71,7 +71,7 @@ interface Entry {
 const isSaid = ({ item }: Entry): boolean => item.kind === "say";
 
 /** Whether nobody is known to have answered it, here or elsewhere. */
-const isOpen = ({ item }: Entry): boolean =>
+const isOpen = ({ item }: Pick<Entry, "item">): boolean =>
   item.kind === "ask" && askedOf(item.request, item.answer) === "open";
 
 /** When `item` was over. */
@@ -169,26 +169,36 @@ const isHalfWritten = ({ step, call, result }: Extract<TurnItem, { kind: "step" 
 /** Whether what `item` is about may have changed a file: a question may have been allowed, and its call is then in no row. */
 function mayHaveChanged(item: TurnItem, items: readonly TurnItem[]): boolean {
   if (item.kind === "block") return !item.reads;
-  if (item.kind !== "ask" || !(item.untold || standsAlone(item, items))) return false;
+  if (item.kind !== "ask" || !standsAlone(item, items)) return false;
   const { request, answer } = item;
   const { tool, input } = request;
   return askedOf(request, answer) !== "denied" && !CHANGES_NOTHING.has(stepKind(tool, input));
 }
 
-/** What is left of what a turn wrote. With a part of it not loaded, nothing is said of the whole. */
-function filesLine({ files: { length }, items, turn }: ThreadTurn, partial: boolean): string {
-  if (length === 0) {
-    // Of a call that was only requested nobody knows that it did not run.
-    const ran = items.flatMap((item) => (item.kind === "step" && item.ran !== false ? [item] : []));
-    if (partial || mayHaveRun(turn) || ran.some(isHalfWritten)) {
-      return "What It Changed Is Not Wholly Known.";
-    }
-    const may =
-      items.some((item) => mayHaveChanged(item, items)) ||
-      ran.some(({ step }) => step !== "edit" && !CHANGES_NOTHING.has(step));
-    return may ? "No File Edits Were Recorded." : "Nothing Was Changed.";
+/** Whether `item` is a question about an edit. Codex asks about one without naming its files. */
+const asksToEdit = (item: TurnItem): boolean =>
+  item.kind === "ask" &&
+  (item.request.tool === "fileChange" ||
+    stepKind(item.request.tool, item.request.input) === "edit");
+
+/** What is left of what a turn wrote. Where some of it is not known, nothing is said of the whole. */
+function filesLine(
+  { files: { length }, items: own, later, turn }: ThreadTurn,
+  partial: boolean,
+): string {
+  const items = [...own, ...later];
+  // Of a call that was only requested nobody knows that it did not run.
+  const ran = items.flatMap((item) => (item.kind === "step" && item.ran !== false ? [item] : []));
+  const may = items.filter((item) => mayHaveChanged(item, items));
+  const unknown = partial || mayHaveRun(turn) || ran.some(isHalfWritten);
+  if (length > 0) {
+    const atLeast = unknown || may.some(asksToEdit) ? "At Least " : "";
+    return `${atLeast}${pluralize("Changed File", length)} Kept In The Worktree.`;
   }
-  return `${partial ? "At Least " : ""}${pluralize("Changed File", length)} Kept In The Worktree.`;
+  if (unknown) return "What It Changed Is Not Wholly Known.";
+  return may.length > 0 || ran.some(({ step }) => step !== "edit" && !CHANGES_NOTHING.has(step))
+    ? "No File Edits Were Recorded."
+    : "Nothing Was Changed.";
 }
 
 /** Who or what stopped a turn that was stopped. "You" is whoever uses this Swarm, in any window. */
@@ -525,6 +535,7 @@ export function Turn({
   if (touched !== null) held.push(touched);
   const { folded, standing, answer } = partsOf(entries, live, held);
   const open = chosen ?? (!live && reading.size > 0);
+  const asked = status?.kind === "needs_you" ? status.request.seq : null;
 
   // When the turn settles its standing steps go behind the line, and the focus of one with them.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the turn settles, and then only
@@ -637,6 +648,22 @@ export function Turn({
           error={message !== null ? message.error : failed ? error : null}
           files={message !== null || never ? "" : filesLine(turn, partial)}
         />
+      )}
+      {turn.later.some(({ seq }) => seq !== asked) && (
+        <div className="later">
+          <p className="said">Asked After This Turn</p>
+          {turn.later.map((item) =>
+            item.seq === asked ? null : (
+              <StepRow
+                key={item.seq}
+                item={item}
+                root={root}
+                provider={provider}
+                next={asked !== null && isOpen({ item })}
+              />
+            ),
+          )}
+        </div>
       )}
     </article>
   );

@@ -348,7 +348,7 @@ function answeredIn(
   turns: readonly ThreadTurn[],
 ): { readonly seq: number; readonly decision: PermissionDecision } | null {
   const last = turns.findLast(({ unstarted }) => unstarted === null);
-  const ask = last?.items.findLast((item) => item.kind === "ask");
+  const ask = last?.later.at(-1) ?? last?.items.findLast((item) => item.kind === "ask");
   return ask?.kind === "ask" && ask.answer !== null && ask.request.outcome === "waiting"
     ? { seq: ask.seq, decision: ask.answer }
     : null;

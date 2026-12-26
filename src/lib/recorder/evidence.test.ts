@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { DomainEvent } from "#lib/event-bus";
 import {
   answerFor,
   askedOf,
@@ -7,8 +8,9 @@ import {
   heardCalls,
   type KnownCall,
   type QuestionState,
+  recordedStates,
 } from "#lib/recorder/evidence";
-import type { PermissionRequest } from "#lib/recorder/recording";
+import { LogFold, type PermissionRequest } from "#lib/recorder/recording";
 import type { AgentTranscriptItem } from "#store/agent-sessions";
 
 /** Claude Code's words for a call that it rejected, whether that waited or, in an older one, ran. */
@@ -19,6 +21,13 @@ const INVALID =
 const NO_TOOL = "<tool_use_error>Error: No such tool available: Bsh</tool_use_error>";
 const LEFT_OUT =
   "[Tool call skipped: The run reached its limit before this call ran. Nothing was changed.]";
+const STOPPED = `${REJECTED}\n\nCorrection to the text above: this call was stopped while running.`;
+const MONITOR =
+  "A safety monitor blocked this turn, so this tool call was cancelled. If it had already started, some of its effects may have happened.";
+const GIVEN_UP =
+  "[Tool call not completed: your task was stopped. The call may have run in part or in full. Run it again only if a later message tells you to continue.]";
+const INTERRUPTED =
+  "[Tool call interrupted: the session ended before this call's result was recorded, so its outcome is unknown. Check whether it took effect before relying on it or running it again.]";
 
 /** A call by its tool, how its question stands, and the words of a failure that came back. */
 function call(name: string, asked: QuestionState | null = null, back?: string): KnownCall {
@@ -50,6 +59,17 @@ describe("what became of a call that has a result", () => {
     ["of a server was allowed and then rejected", "mcp__x__do", "allowed", REJECTED, "requested"],
     ["of a server was rejected at its question", "mcp__x__do", "untold", REJECTED, "notRun"],
     ["of a server was denied", "mcp__x__do", "denied", "Denied By The User", "notRun"],
+    // Asked about again, it had begun, whatever was answered then.
+    ["had begun, and was denied when it was asked about again", "Bash", "begun", "Denied", "ran"],
+    ["had begun by its questions, and says that it never did", "Bash", "begun", LEFT_OUT, "notRun"],
+    ["was stopped while it ran", "Bash", null, STOPPED, "stopped"],
+    ["was denied and has the words of one that ran", "Bash", "denied", STOPPED, "stopped"],
+    // The provider's words leave open whether it had begun.
+    ["was cancelled by a safety monitor", "Bash", null, MONITOR, "requested"],
+    ["was cancelled by a safety monitor once allowed", "Bash", "allowed", MONITOR, "requested"],
+    ["was cancelled by a safety monitor once denied", "Bash", "denied", MONITOR, "notRun"],
+    ["was given up with its task", "Bash", null, GIVEN_UP, "requested"],
+    ["was lost with its session", "Bash", null, INTERRUPTED, "requested"],
   ])("one that %s", (_, name, asked, back, state) => {
     expect(claude(call(name, asked, back))).toEqual([state]);
   });
@@ -79,6 +99,10 @@ describe("what became of a call that has no result", () => {
     expect(states("claude_code", call("Read", "allowed"), "Read")).toEqual(["began", "began"]);
   });
 
+  it("began if it was asked about again, however that question ended", () => {
+    expect(states("claude_code", "Bash", call("Bash", "begun"))).toEqual(["began", "began"]);
+  });
+
   it("began if it is Codex's, which reports a call as it starts it", () => {
     expect(states("codex", "commandExecution", "github.create_issue")).toEqual(["began", "began"]);
     // Its own names say so where no start of its session is loaded.
@@ -99,6 +123,61 @@ describe("what became of a call that has no result", () => {
     expect(some("claude_code", "Bash")).toEqual(["requested"]);
     expect(some("claude_code", "Read", "Read")).toEqual(["requested", "requested"]);
     expect(some("codex", "commandExecution")).toEqual(["began"]);
+  });
+});
+
+describe("what the log says of the calls of a turn", () => {
+  const row = (seq: number, type: string, payload: object): DomainEvent => ({
+    seq,
+    ts: seq * 1000,
+    type,
+    payload: { workerId: "w", turnId: "t", ...payload },
+  });
+  const LS = { name: "Bash", input: { command: "ls" } };
+  const states = (events: readonly DomainEvent[], earlier = false) => {
+    const fold = new LogFold();
+    fold.append(events);
+    const recording = fold.snapshot(10_000, { earlier });
+    const turn = recording.turns.get("t");
+    if (turn === undefined) throw new Error("No turn");
+    return recordedStates(recording, turn);
+  };
+
+  it("claims no beginning of a call where a part of the turn is not loaded", () => {
+    const calls = [row(5, "agent_tool_call", { toolUseId: "a", ...LS })];
+    expect(states(calls, true)).toEqual(["requested"]);
+    expect(states([row(4, "agent_turn_dispatched", {}), ...calls])).toEqual(["began"]);
+  });
+
+  it("ties a question to the call that had no result yet, and takes no beginning back", () => {
+    const asks = (seq: number, requestId: string, more: object = {}) =>
+      row(seq, "agent_permission_request", { requestId, tool: "Bash", input: LS.input, ...more });
+    const ends = (seq: number, requestId: string, decision: string) =>
+      row(seq, "agent_permission_resolved", { requestId, by: "user", decision });
+    const back = (seq: number, toolUseId: string) =>
+      row(seq, "agent_tool_result", { toolUseId, isError: true, content: "Boom" });
+    const first = [
+      row(1, "agent_turn_dispatched", {}),
+      row(2, "agent_tool_call", { toolUseId: "a", ...LS }),
+    ];
+    expect(
+      states([
+        ...first,
+        back(3, "a"),
+        row(4, "agent_tool_call", { toolUseId: "b", ...LS }),
+        asks(5, "q"),
+        ends(6, "q", "deny"),
+      ]),
+    ).toEqual(["ran", "notRun"]);
+    const again = [
+      ...first,
+      asks(3, "q", { toolUseId: "a" }),
+      ends(4, "q", "allow"),
+      asks(5, "r", { toolUseId: "a" }),
+    ];
+    expect(states(again)).toEqual(["held"]);
+    expect(states([...again, ends(6, "r", "deny")])).toEqual(["began"]);
+    expect(states([...again, ends(6, "r", "deny"), back(7, "a")])).toEqual(["ran"]);
   });
 });
 
@@ -124,6 +203,46 @@ describe("what a chat holds of two calls that are alike", () => {
   it("ties a refusal of the provider to the call that it names", () => {
     const refusal = ask("c2", "report", { suggestedDecision: "deny" });
     expect(states(row(1), row(2, "Not In This Mode"), refusal)).toEqual(["began", "notRun"]);
+  });
+
+  it("ties a question that names no call to one that had no result when it was asked", () => {
+    // The first came back before the second was called and asked about.
+    const back = { ...row(1, "Boom"), resultSeq: 2 };
+    expect(states(back, row(3), { ...ask("q", "deny"), id: "4" })).toEqual(["ran", "notRun"]);
+    // A denial comes back as a result, too.
+    const denied = { ...row(3, "Denied"), resultSeq: 5 };
+    expect(states(back, denied, { ...ask("q", "deny"), id: "4" })).toEqual(["ran", "notRun"]);
+  });
+
+  it.each(["deny", "gone", "timeout", "session_closed"])(
+    "keeps that a call had begun which was allowed and then asked about again: %s",
+    (state) => {
+      const about = { toolUseId: "c1" };
+      const [first, again] = [ask("q", "allow", about), ask("r", state, about)];
+      expect(states(row(1), first, again)).toEqual(["began"]);
+      expect(states(row(1, "Denied"), first, again)).toEqual(["ran"]);
+      expect(states(row(1), first, again, ask("s", "deny", about))).toEqual(["began"]);
+      expect(states(row(1), first, ask("r", "pending", about))).toEqual(["held"]);
+      // Withdrawn and asked again, it is not known to have begun.
+      expect(states(row(1), ask("q", "gone", about), again)).not.toEqual(["began"]);
+    },
+  );
+
+  it("knows a call of Codex to have begun once it is asked about twice", () => {
+    const codex = { tool: "commandExecution", input: { ...input, itemId: "c1" } };
+    const called = { ...row(1), payload: { ...row(1).payload, name: "commandExecution" } };
+    const questions = [ask("q", "gone", codex), ask("r", "deny", codex)];
+    expect(states(called, ...questions)).toEqual(["began"]);
+  });
+
+  it("waits for an answer that is on its way as for one that is not", () => {
+    expect(states(row(1), ask("q", "answering"))).toEqual(["held"]);
+  });
+
+  it("does not know what was answered to a question that the provider ended", () => {
+    const over = { ...ask("q", "gone"), by: "provider" };
+    expect(states(row(1), over)).toEqual(["requested"]);
+    expect(states(row(1, REJECTED), over)).toEqual(["notRun"]);
   });
 
   it("ties an open question to the one that has no result", () => {

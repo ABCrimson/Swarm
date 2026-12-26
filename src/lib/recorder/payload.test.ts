@@ -25,6 +25,16 @@ describe("sameInput", () => {
     // With the folder unknown, a path that was typed short is the end of the whole one.
     ["a/n.txt", "/w/a/n.txt", null, true],
     ["n.txt", "/w/an.txt", null, false],
+    // From the home folder, which the log does not name.
+    ["~/n.txt", "/home/dev/n.txt", "/w", true],
+    ["/home/dev/n.txt", "~/n.txt", "/w", true],
+    ["~/a/n.txt", "C:\\Users\\dev\\a\\n.txt", "C:\\w", true],
+    ["~/n.txt", "/home/dev/n.txt", null, true],
+    ["~/n.txt", "/home/dev/an.txt", "/w", false],
+    ["~/n.txt", "b/n.txt", null, false],
+    ["~n.txt", "/home/dev/n.txt", "/w", false],
+    // With the folder known, a short path is a whole one, too.
+    ["n.txt", "/w/b/w/n.txt", "/w", false],
   ] as const)("compares %s with %s from %s: %s", (typed, asked, root, same) => {
     expect(sameInput(at(typed), at(asked), root)).toBe(same);
     expect(sameInput(at(typed), at(asked, "y"), root)).toBe(false);

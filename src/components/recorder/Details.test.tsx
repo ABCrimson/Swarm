@@ -5,6 +5,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Details, InsideTurn } from "#components/recorder/Details";
+import { StepRow } from "#components/thread/StepRow";
 import type { DomainEvent } from "#lib/event-bus";
 import { turnStart } from "#lib/recorder/as-of";
 import { Deck } from "#lib/recorder/deck";
@@ -12,6 +13,7 @@ import type { LogSource } from "#lib/recorder/feed";
 import { foldLog, LogFold, type Moment, type Recording } from "#lib/recorder/recording";
 import { momentAt } from "#lib/recorder/thread";
 import { spoken, tell } from "#lib/recorder/words";
+import { turnsOf } from "#lib/thread/turns";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
 const DESK = "00000000-0000-4000-8000-00000000000a";
@@ -127,6 +129,59 @@ describe("inside a turn", () => {
       "Requested rm -rf old",
       "Not Run rm -rf old",
       "Requested, To Read /w/a.txt",
+    ]);
+  });
+});
+
+describe("a call that was stopped while it ran", () => {
+  const STOPPED =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected.\n\nCorrection to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full, and its changes may have been written.";
+  const events = [
+    ["worker_spawned", { name: "Tides" }],
+    ["agent_tool_call", { toolUseId: "a", name: "Bash", input: { command: "sleep 8" } }],
+    ["agent_tool_result", { toolUseId: "a", isError: true, content: STOPPED }],
+    ["agent_tool_call", { toolUseId: "b", name: "Edit", input: { file_path: "/w/n.txt" } }],
+    ["agent_tool_result", { toolUseId: "b", isError: true, content: STOPPED }],
+    ["agent_tool_call", { toolUseId: "c", name: "Task", input: { description: "Look" } }],
+    ["agent_tool_result", { toolUseId: "c", isError: true, content: STOPPED }],
+    ["agent_tool_call", { toolUseId: "d", name: "Bash", input: { command: "false" } }],
+    ["agent_tool_result", { toolUseId: "d", isError: true, content: "Exit code 1" }],
+    ["agent_turn_settled", { status: "error", error: "Turn Cancelled", cancelled: true }],
+  ] as const;
+  const recorded = foldLog(
+    events.map(([type, payload], index) => ({
+      seq: index + 1,
+      ts: START + index * 1000,
+      type,
+      payload: { workerId: DESK, turnId: "t", ...payload },
+    })),
+  );
+
+  it("is said to have been by the Recorder and by the thread, of one log", () => {
+    const deck = new Deck(
+      { recording: recorded, now: recorded.to, live: new Set([DESK]), left: null },
+      { from: null },
+    );
+    const [turn] = turnsOf(recorded, DESK, null);
+    if (turn === undefined) throw new Error("no turn");
+    render(<InsideTurn deck={deck} turn={turn.turn} />);
+    const rows = [...document.querySelectorAll(".rec-inside li")];
+    expect(rows.map((row) => row.querySelector("span")?.textContent.trim())).toEqual([
+      "Stopped While Running sleep 8",
+      "Stopped While Editing /w/n.txt",
+      "Stopped While Asking A Subagent: Look",
+      "Ran false",
+    ]);
+    // What was stopped is no failure.
+    expect(rows.map((row) => row.hasAttribute("data-failed"))).toEqual([false, false, false, true]);
+    const { container } = render(
+      turn.items.map((item) => <StepRow key={item.seq} item={item} root={null} />),
+    );
+    expect([...container.querySelectorAll(".failed")].map((one) => one.textContent)).toEqual([
+      "Stopped",
+      "Stopped",
+      "Stopped",
+      "Failed",
     ]);
   });
 });

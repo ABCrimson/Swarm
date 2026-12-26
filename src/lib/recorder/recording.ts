@@ -110,9 +110,11 @@ const LEFT_OUT =
 const REFUSED_INPUT = /^<tool_use_error>(?:InputValidationError:|Error: No such tool available\b)/;
 /** How it begins for a call whose tool looked at its input and did nothing with it. A tool that threw, and one that was cancelled, may have acted. */
 const LOOKED_ONLY = /^<tool_use_error>(?!Error calling tool|Error: Streaming fallback|Cancelled\b)/;
-/** What such a result goes on to say of a call that ran, or may have: its opening words are wrong then. */
-const STOPPED_RUNNING =
-  /\bstopped while running\b|\bmay have run in part or in full\b|\bsome of its effects may have happened\b/;
+/** What such a result goes on to say of a call that ran: its opening words are wrong then. */
+const STOPPED_RUNNING = /\bstopped while running\b/;
+/** What it says of a call that was given up, with its task, its session or its turn, whether it had begun or not. */
+const LEAVES_OPEN =
+  /\bmay have run in part or in full\b|\bsome of its effects may have happened\b|\bso its outcome is unknown\b/;
 /** The scheduler's words for a message that no session ran to its end (`agent/scheduler.rs`). */
 const RECEIPT = /^(?:No Live Session For This Worker|Turn Rejected)(?::|$)/;
 /** What follows them where Codex had been given the message and did not say which turn it began (`send_turn`, `agent/codex.rs`). */
@@ -853,16 +855,19 @@ export function requestOutcome(failed: boolean, content: unknown): RequestOutcom
 export const isStoppedRunning = (content: unknown): boolean =>
   STOPPED_RUNNING.test(wordsOf(content) ?? "");
 
-/** Whether a failed result says that its call still waited, for an answer or for its turn to run, when it was given up: it never ran. */
+/** Whether a failed result says neither that its call began nor that it did not, where it does not say that it was stopped while it ran. */
+export const leavesOpen = (content: unknown): boolean => LEAVES_OPEN.test(wordsOf(content) ?? "");
+
+/** Whether a failed result that does not say more says that its call still waited, for an answer or for its turn to run, when it was given up: it never ran. */
 const isNeverAnswered = (content: unknown): boolean => {
   const words = wordsOf(content) ?? "";
-  return (REJECTED.test(words) || LEFT_OUT.test(words)) && !isStoppedRunning(content);
+  return REJECTED.test(words) || LEFT_OUT.test(words);
 };
 
 /** Whether a failed result says itself that its call never began, which holds for one that was allowed, too. */
 export const isNeverBegun = (content: unknown): boolean => {
   const words = wordsOf(content) ?? "";
-  return (LEFT_OUT.test(words) || REFUSED_INPUT.test(words)) && !isStoppedRunning(content);
+  return LEFT_OUT.test(words) || REFUSED_INPUT.test(words);
 };
 
 /** Whether a failed result is known to come before its tool wrote anything. */
@@ -888,7 +893,8 @@ export const mayHaveRun = (turn: Settled): boolean =>
 /** Whether a turn is such a receipt and says that no agent began the message. */
 export const neverRan = (turn: Settled): boolean => onlyReceipt(turn) && !mayHaveRun(turn);
 
-function turnOutcome(
+/** How the settlement of a turn says that it ended. */
+export function turnOutcome(
   status: unknown,
   error: string | null,
   cancelled: boolean,

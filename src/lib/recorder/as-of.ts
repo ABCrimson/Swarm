@@ -3,7 +3,7 @@
 // turn's true start, how far a chat turn reached), and says which worker is
 // gone only as far as the caller knows.
 
-import { askedOf, callStates, type QuestionState } from "#lib/recorder/evidence";
+import { askedAgain, askedOf, callStates, type QuestionState } from "#lib/recorder/evidence";
 import {
   CLAUDE_ASK_EXPIRES_MS,
   countTo,
@@ -110,9 +110,8 @@ export function turnStart(turn: Turn): Moment {
   return { kind: "running", turn: id, worker, seq, at, cause, by: null };
 }
 
-/** What was known at `seq` of the question `request`. A chat says when it answered, and not what: then it is over. */
-function askedAt(request: PermissionRequest | undefined, seq: number): QuestionState | null {
-  if (request === undefined || request.seq > seq) return null;
+/** What is known of the question `request` in the fold up to a moment. A chat says when it answered, and not what: then it is over. */
+function askedAt(request: PermissionRequest): QuestionState | null {
   const { by, answeredAt } = request;
   const asked = askedOf(request, null);
   const isOver = by === null && answeredAt !== null && (asked === "open" || asked === "untold");
@@ -127,13 +126,19 @@ function callAt(
   seq: number,
 ): ToolCall | null {
   const { requests } = recording;
-  const held = new Map(turn.requests.map((one) => [requests.get(one)?.call, requests.get(one)]));
+  const held = new Map<string, QuestionState | null>();
+  for (const one of turn.requests) {
+    const request = requests.get(one);
+    if (request == null || request.call === null || request.seq > seq) continue;
+    const { call, tool } = request;
+    held.set(call, askedAgain(held.get(call), askedAt(request), tool));
+  }
   const open = turn.calls.filter((c) => c.seq <= seq && (c.endSeq === null || c.endSeq > seq));
   const states = callStates(
     open.map((call) => ({
       call: { ...call, end: null },
       result: () => null,
-      asked: askedAt(held.get(call.id), seq),
+      asked: held.get(call.id) ?? null,
     })),
     provider,
     partlyLoaded(recording, turn),

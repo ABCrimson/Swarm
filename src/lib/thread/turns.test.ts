@@ -364,6 +364,60 @@ describe("a turn's own", () => {
     },
   );
 
+  // Codex asks again about a command that failed in its sandbox: it had run there.
+  it.each<
+    [string, ended: object | null, state: string, content: object | null, step: readonly boolean[]]
+  >([
+    ["denied", { by: "user", decision: "deny" }, "deny", null, [true, false]],
+    [
+      "denied, with what came back",
+      { by: "user", decision: "deny" },
+      "deny",
+      { status: "declined", exitCode: null },
+      [true, true],
+    ],
+    ["timed out", { by: "timeout" }, "timeout", null, [true, false]],
+    ["gone with its session", { by: "session_closed" }, "session_closed", null, [true, false]],
+    // The question stands for it.
+    ["still open", null, "pending", null, []],
+  ])("command that is asked about again had begun: %s", (_, ended, state, content, step) => {
+    const input = { command: "ls", itemId: "1", threadId: "own" };
+    const asks = { tool: "commandExecution", input };
+    const events = lone(
+      call("1", "commandExecution", { command: "ls" }),
+      ["agent_permission_request", { requestId: "q", ...asks }],
+      ["agent_permission_resolved", { requestId: "q", by: "user", decision: "allow" }],
+      ["agent_permission_request", { requestId: "r", ...asks }],
+      ...(ended === null
+        ? []
+        : [["agent_permission_resolved", { requestId: "r", ...ended }] as const]),
+      ...(content === null
+        ? []
+        : [["agent_tool_result", { toolUseId: "1", isError: true, content }] as const]),
+    );
+    const heard = (turn: ThreadTurn | undefined) =>
+      (turn?.items ?? []).flatMap((item) =>
+        item.kind === "step" ? [item.ran, item.call.end !== null] : [],
+      );
+    const [logged] = turnsOf(foldLog(events, NOW), LONE, null);
+    expect(heard(logged)).toEqual(step);
+    expect(logged?.items.filter(({ kind }) => kind === "ask")).toHaveLength(2);
+    // The same from the chat alone.
+    const row = (index: number, more: object) => ({
+      id: `${index + 1}`,
+      payload: events[index]?.payload,
+      ...more,
+    });
+    const result = content === null ? null : { toolUseId: "1", isError: true, content };
+    const items = [
+      row(1, { kind: "tool_call", result }),
+      row(2, { kind: "permission", state: "allow", by: "user" }),
+      row(4, { kind: "permission", state }),
+    ] as unknown as LiveTail["items"];
+    const [told] = turnsOf(foldLog(events.slice(0, 1), NOW), LONE, tail({ items }));
+    expect(heard(told)).toEqual(step);
+  });
+
   // The question that comes back for the first of two calls says nothing of the second one's.
   it.each([
     [
@@ -917,6 +971,32 @@ describe("turnsOf", () => {
     const events = lone(call("1", "Bash", { command: "ls" }), settled);
     const turns = turnsOf(foldLog(events, NOW), LONE, tail({ items }));
     expect(turns.map(({ id }) => id)).toEqual(["t1", "mine"]);
+  });
+
+  it("shows what became of a question that no turn holds, and leaves every other turn as it is", () => {
+    const theirs = { turnId: "sub", requestId: "0" };
+    const input = { threadId: "sub", itemId: "i", command: "ls" };
+    const events = lone(
+      ["agent_session_started", { provider: "codex", sessionKey: "own", cwd: "/w" }],
+      call("1", "commandExecution", { command: "ls" }),
+      settled,
+      ["agent_permission_request", { ...theirs, tool: "commandExecution", input }],
+      ["agent_permission_resolved", { ...theirs, by: "user", decision: "allow" }],
+    );
+    const fold = new LogFold();
+    const upTo = (from: number, to: number, before: readonly ThreadTurn[]) => {
+      fold.append(events.slice(from, to));
+      return turnsOf(fold.snapshot(NOW), LONE, null, before);
+    };
+    const outcomes = (turns: readonly ThreadTurn[]) =>
+      turns.map(({ later }) => later.map(({ request }) => request.outcome));
+    const over = upTo(0, 4, []);
+    expect(outcomes(over)).toEqual([[]]);
+    const open = upTo(4, 5, over);
+    expect(outcomes(open)).toEqual([["waiting"]]);
+    const allowed = upTo(5, 6, open);
+    expect(outcomes(allowed)).toEqual([["allowed"]]);
+    expect(upTo(6, 6, allowed)).toBe(allowed);
   });
 
   it("lists a thought in its place, and nothing for words that are only spaces", () => {

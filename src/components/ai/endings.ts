@@ -5,7 +5,7 @@
 
 import type { AgentTurnSettledPayload, ProviderId } from "#lib/agent-events";
 import { type CallState, callStates, type HeardCall, heardCalls } from "#lib/recorder/evidence";
-import { isStoppedRunning, isUnacknowledged } from "#lib/recorder/recording";
+import { isUnacknowledged } from "#lib/recorder/recording";
 import type { AgentTranscriptItem } from "#store/agent-sessions";
 import type { ToolStatus } from "./ToolCallDisplay.tsx";
 
@@ -27,8 +27,7 @@ function statusOf(
 ): ToolStatus {
   switch (state) {
     case "ran":
-      if (result?.isError !== true) return "complete";
-      return isStoppedRunning(result.content) ? "stopped" : "error";
+      return result?.isError === true ? "error" : "complete";
     case "began":
       if (!ended) return "executing";
       return settle?.cancelled ? "stopped" : "unknown";

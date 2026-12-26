@@ -138,7 +138,10 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   - **With a result, the result decides** (`requestOutcome` in `recording.ts`). Words of a denial, of a time that ran
     out, or of a call that was given up while it waited mean "Not Run", and so do Claude Code's words for a call that it
     refused for its tool or its input before it began (`isNeverBegun`). A call that was stopped while it ran says
-    "Stopped" and may have written, though its result opens with the same words. Every other call ran.
+    "Stopped", or "Stopped While Running" in the Recorder, and may have written, though its result opens with the same
+    words. Every other call ran.
+    Some results leave open whether the call had begun ("If it had already started, some of its effects may have
+    happened", `leavesOpen`): such a call is "Requested".
     An older Claude Code writes the plain words of a rejection for a call that it has begun, too. So where the call was
     allowed they prove neither, and the call is "Requested".
     The words of a denial and of a time that ran out count only as Swarm's adapter writes them, whole and first. The
@@ -154,8 +157,18 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
     the worker is killed or the process dies.
 - **A question and its call are one thing.** They are tied by the call's id (`toolUseId`). A log without it ties them by
   the tool and the same input (`sameInput` in `payload.ts`), where a path is compared whole: Claude Code asks with the
-  full path of a file that its call names as it was typed. While the question is open it alone stands there, and also
-  where neither an answer nor a result was recorded.
+  full path of a file that its call names as it was typed, from the worker's folder or with `~/`. No log names the home
+  folder, so any whole path that ends as such a one does is the same file. A call that had its result before the
+  question came is not the one that is asked about. While the question is open it alone stands there, and also where
+  neither an answer nor a result was recorded.
+- **A call that is asked about again has begun, and no answer takes that back** (`askedAgain` in `evidence.ts`). Codex
+  runs an allowed command in its sandbox and, when that fails, asks for the same call without one. Whatever became of
+  the second question, "Not Run" and "Nothing Was Changed." would be lies. Each question keeps its own row.
+- **A question that no turn holds stands under the turn before it,** as "Asked After This Turn" (`later` of a
+  `ThreadTurn`). A sub-agent of Codex outlives the turn that began it and asks on. While such a question waits, it
+  belongs to the last turn, where the card is.
+- **A change of the model within a turn is a row, "Moved To",** with both models and the provider's reason. It is
+  no step, and nothing is counted for it.
 - **One question is asked at a time, and each other open one is named in its turn:** "Asks", what it asks for, and "Answer
   The Question Below First". It does not fold away while it waits.
 - **What a provider did itself has a row, "Recorded",** with its kind and what it was about: a search of the web, a
@@ -172,7 +185,8 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   Recorded." by a call that can write and began, or may have, by a question that was allowed, or may have been, and has
   no call in the log, as those of a Codex sub-agent have none, and by anything a provider did itself that is not known
   only to read (`BLOCKS_THAT_READ`). An edit without a result, or with a failure that is not known to have come before
-  it wrote (`isBeforeWriting`), makes it "What It Changed Is Not Wholly Known.".
+  it wrote (`isBeforeWriting`), makes it "What It Changed Is Not Wholly Known.". Where other files are known to be
+  written, such an edit, or a question about one that may have been allowed, makes their number "At Least".
 - **A turn that a person stopped was "Stopped By You", in ink.** `cancelled` says it for a Stop, a kill and a closing
   app. Its process can have ended with it, which the line then says. In a log without `cancelled` the turn that a kill
   ended is found by `killedTurn` and was "Stopped", as is one whose worker another worker killed. A process that ended
@@ -180,6 +194,8 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **A result can come after the end of its turn.** Codex leaves commands running. It is added to its step and opens no
   turn, and one whose call this window never heard is left to the log (`isNoTurns`).
 - **While the log cannot be read, what this window hears still stands,** under the words that say so, with no numbers.
+  The end of a turn that it heard counts then, too, without a time. While the log is read, a turn is over when the log
+  says so: 250 ms of an end without its length and price would be a flicker.
 - **A turn has a number only when every turn before it is loaded** (`isWhole`).
 - **A receipt counts what was done, not what was asked for.** Files read and edited are different files, each with a
   result that is no error. Tests, searches and commands are counted by call. One that did not run is not counted, nor

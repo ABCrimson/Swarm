@@ -185,6 +185,13 @@ function wordsOf(item: TurnItem, root: string | null, live: boolean, next: boole
         ...prose(titled(item.name), about && escapeForDisplay(about)),
       };
     }
+    case "model": {
+      const { from, to, once, reason } = item;
+      const note = [from && `From ${from}`, once && "For This Turn Only", reason]
+        .filter((part) => typeof part === "string")
+        .join(", ");
+      return { verb: "Moved To", ...code(escapeForDisplay(to), escapeForDisplay(note)) };
+    }
     default: {
       const line = begin(item.text.trim().replaceAll(/\s+/g, " "));
       const note = item.cut === true ? CUT_OFF : null;
@@ -288,6 +295,11 @@ function Detail({
       return (
         <Output name="What Was Recorded" value={JSON.stringify(item.content, null, 2) ?? ""} />
       );
+    case "model": {
+      const { from, to, once, reason } = item;
+      const change = { from, to, scope: once ? "turn" : "session", reason };
+      return <Output name="What Was Recorded" value={JSON.stringify(change, null, 2)} />;
+    }
     default:
       return <Markdown text={item.text} />;
   }

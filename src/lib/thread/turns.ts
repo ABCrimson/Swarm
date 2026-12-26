@@ -36,6 +36,7 @@ import {
   type Recording,
   type ToolCall,
   type Turn,
+  turnOutcome,
 } from "#lib/recorder/recording";
 import { SHELLS } from "#lib/thread/ask";
 import {
@@ -107,9 +108,21 @@ export type TurnItem =
       readonly content: unknown;
       /** Whether it is of a kind that changes nothing. */
       readonly reads: boolean;
+    }
+  /** The provider moved to another model, in its own words why. */
+  | {
+      readonly kind: "model";
+      readonly seq: number;
+      readonly at: number;
+      readonly from: string | null;
+      readonly to: string;
+      /** Whether only this turn did. */
+      readonly once: boolean;
+      readonly reason: string | null;
     };
 
 type Step = Extract<TurnItem, { kind: "step" }>;
+type Ask = Extract<TurnItem, { kind: "ask" }>;
 
 export interface Receipt {
   /** Different files, each with a result that is no error. */
@@ -139,6 +152,8 @@ export interface ThreadTurn {
   readonly unstarted: Unstarted | null;
   readonly turn: Turn;
   readonly items: readonly TurnItem[];
+  /** The questions that came after it, of a sub-agent that went on: no turn of the thread is theirs. */
+  readonly later: readonly Ask[];
   /** The files a result says it wrote, relative to the thread's worktree. */
   readonly files: readonly string[];
   readonly receipt: Receipt;
@@ -161,6 +176,8 @@ export type LiveTail = Pick<AgentTranscript, "items" | "streaming"> &
   Partial<Pick<AgentTranscript, "turnBubbles" | "currentTurnId"> & HeardTurns> & {
     /** What this window answered, by the seq of the request: the log may not say it yet, or never. */
     readonly answers?: Answers;
+    /** Whether the log is not read now: then this window alone says how a turn ended. */
+    readonly unread?: boolean;
   };
 
 /**
@@ -420,6 +437,7 @@ export function receiptLine(receipt: Receipt): string {
 /** How a call reads in the thread: whether it ran, or null where nobody knows. */
 const RAN: Readonly<Record<CallState, boolean | null>> = {
   ran: true,
+  stopped: true,
   began: true,
   requested: null,
   notRun: false,
@@ -490,6 +508,15 @@ function blockItem(seq: number, at: number, payload: unknown): TurnItem | null {
   return { kind: "block", seq, at, name, content, reads: BLOCKS_THAT_READ.has(name) };
 }
 
+/** The row of an `agent_model_changed`. */
+function modelItem(seq: number, at: number, payload: unknown): TurnItem | null {
+  const { from, to, scope, reason } = fields(payload);
+  const model = text(to);
+  if (model === null) return null;
+  const once = scope === "turn";
+  return { kind: "model", seq, at, from: text(from), to: model, once, reason: text(reason) };
+}
+
 /** What the log holds of `turn`. */
 function recordedItems(
   recording: Recording,
@@ -501,9 +528,15 @@ function recordedItems(
   const items: TurnItem[] = [];
   for (const { type, seq, payload } of log.between(turn.seq, turn.lastSeq)) {
     const { workerId, turnId, kind } = fields(payload);
-    if (type !== "agent_block" || workerId !== turn.worker || turnId !== turn.id) continue;
+    if (workerId !== turn.worker || turnId !== turn.id) continue;
+    const at = log.timeOf(seq);
     // What was said is in a list of the fold, below.
-    const item = kind === "text" ? null : blockItem(seq, log.timeOf(seq), payload);
+    const isBlock = type === "agent_block" && kind !== "text";
+    const item = isBlock
+      ? blockItem(seq, at, payload)
+      : type === "agent_model_changed"
+        ? modelItem(seq, at, payload)
+        : null;
     if (item !== null) items.push(item);
   }
   const refusals = refusalsIn(recording, turn);
@@ -527,11 +560,38 @@ function recordedItems(
     const untold = isUntold(request, asked, step);
     items.push({ kind: "ask", seq, at: request.at, request, answer, untold });
     // While nothing came back, the question alone tells of a call that nobody is known to have allowed.
+    // One that had begun when it was asked about again has its row.
     const tells = asked === "untold" || (asked === "denied" && request.outcome === "waiting");
-    if (step?.call.end === null && tells) steps.delete(step.call.id);
+    if (step?.call.end === null && step.ran !== true && tells) steps.delete(step.call.id);
   }
   return [...items, ...steps.values()].sort((a, b) => a.seq - b.seq);
 }
+
+/**
+ * The questions of `lane` that came between its turns, by the turn under which each stands: the one
+ * before it, or the last one while it waits for an answer, as the card that asks it does. One whose
+ * turn before it is not loaded has none.
+ */
+function laterAsks(
+  lane: Lane | undefined,
+  answers: Answers,
+): ReadonlyMap<string | undefined, readonly Ask[]> {
+  const loose = (lane?.requests ?? []).filter(({ turn }) => turn === null);
+  return Map.groupBy(
+    loose.map((request): Ask => {
+      const { seq, at } = request;
+      const answer = answers.get(seq) ?? null;
+      const untold = isUntold(request, askedOf(request, answer), undefined);
+      return { kind: "ask", seq, at, request, answer, untold };
+    }),
+    ({ request, answer, seq }) =>
+      askedOf(request, answer) === "open"
+        ? lane?.turns.at(-1)?.id
+        : lane?.turns.findLast((turn) => turn.seq < seq)?.id,
+  );
+}
+
+const NONE_LATER: readonly Ask[] = [];
 
 /** One turn's part of the live tail. */
 interface TailTurn {
@@ -540,7 +600,12 @@ interface TailTurn {
   readonly items: TurnItem[];
   /** Whether anything of it is newer than the recording. */
   fresh: boolean;
+  /** Its end, where this window heard it and the log cannot tell it. */
+  settled: Settled | null;
 }
+
+/** The end of a turn as the chat has it. */
+type Settled = Extract<AgentTranscript["items"][number], { kind: "settled" }>;
 
 /** A message of this window that no row of the log is loaded for. */
 interface OwnMessage {
@@ -645,7 +710,7 @@ function tailTurns(
   const turnOf = (id: string): TailTurn => {
     let turn = turns.get(id);
     if (turn === undefined) {
-      turn = { copy: prompts.get(id) ?? null, items: [], fresh: false };
+      turn = { copy: prompts.get(id) ?? null, items: [], fresh: false, settled: null };
       turns.set(id, turn);
     }
     return turn;
@@ -657,11 +722,17 @@ function tailTurns(
     // A sub-agent's question names a turn that is none of this thread's.
     if (row.kind === "permission" && !recorded.has(turnId)) continue;
     const turn = turnOf(turnId);
-    if (row.kind === "permission" || Number(row.id) <= newest) continue;
+    const seq = Number(row.id);
+    if (row.kind === "permission" || seq <= newest) continue;
     turn.fresh = true;
-    const words =
-      row.kind === "block" ? blockItem(Number(row.id), timeOf(turnId), row.payload) : null;
-    const item = steps.get(Number(row.id)) ?? words;
+    if (row.kind === "settled" && tail.unread === true) turn.settled = row;
+    const at = timeOf(turnId);
+    const item =
+      row.kind === "block"
+        ? blockItem(seq, at, row.payload)
+        : row.kind === "model"
+          ? modelItem(seq, at, row.payload)
+          : (steps.get(seq) ?? null);
     if (item !== null) turn.items.push(item);
   }
   // Of a chat that went with its worker only the messages are left.
@@ -713,6 +784,15 @@ function openTurn(id: string, worker: string, seq: number, at: number): Turn {
   };
 }
 
+/** `turn` as it ended, where only this window heard that. A chat keeps no times, so it has none. */
+function endedTurn(turn: Turn, settled: Settled | null | undefined): Turn {
+  if (settled == null) return turn;
+  const { status, error = null, cancelled: stopped } = settled.payload;
+  const cancelled = stopped === true;
+  const outcome = turnOutcome(status, error, cancelled);
+  return { ...turn, outcome, error, cancelled, endSeq: Number(settled.id) };
+}
+
 function filesOf(items: readonly TurnItem[], lane: Lane | undefined): string[] {
   const paths = items.flatMap((item) =>
     item.kind === "step" && item.ran && landed(item.call)
@@ -732,9 +812,20 @@ function isWhole({ tears }: Recording, lane: Lane | undefined, seq: number): boo
 }
 
 /** Whether `old` still says all there is of `turn`: nothing new was heard, and no question moved. */
-function stands(old: ThreadTurn, turn: Turn, recording: Recording, answers: Answers): boolean {
+function stands(
+  old: ThreadTurn,
+  turn: Turn,
+  later: readonly Ask[],
+  recording: Recording,
+  answers: Answers,
+): boolean {
   return (
     old.turn === turn &&
+    old.later.length === later.length &&
+    old.later.every(
+      ({ request, answer }, index) =>
+        request === later[index]?.request && answer === later[index].answer,
+    ) &&
     old.items.every(
       (item) =>
         item.seq <= turn.lastSeq &&
@@ -814,7 +905,8 @@ function draftsOf(
   const drafts: Draft[] = recorded.map((turn) => {
     const message = recording.prompts.get(turn.prompt ?? -1);
     const prompt = message === undefined ? null : wordsOfMessage(message, copies);
-    return { turn, prompt: prompt ?? ownWords(heard.turns.get(turn.id)?.copy), unstarted: null };
+    const { copy, settled } = heard.turns.get(turn.id) ?? {};
+    return { turn: endedTurn(turn, settled), prompt: prompt ?? ownWords(copy), unstarted: null };
   });
   // A turn that only the tail names is new, or of a page that is not loaded: then nothing of it is newer.
   const ids = new Set(recorded.map(({ id }) => id));
@@ -825,7 +917,7 @@ function draftsOf(
     if (message === null && prompt === null && turn.items.length === 0) return [];
     const at = tail.at?.get(id) ?? recording.now;
     const opened = known.get(id)?.turn ?? openTurn(id, thread, newest + 1, at);
-    return [{ turn: opened, prompt, unstarted: null }];
+    return [{ turn: endedTurn(opened, turn.settled), prompt, unstarted: null }];
   });
 
   const waiting: Draft[] = [];
@@ -870,6 +962,7 @@ export function turnsOf(
   const answers = tail.answers ?? NO_ANSWERS;
   const recorded = new Map((lane?.turns ?? []).map((turn) => [turn.id, turn]));
   const heard = tailTurns(tail, recording, lane, recorded);
+  const asks = laterAsks(lane, answers);
   let count = 0;
   const turns = draftsOf(recording, thread, tail, heard, known).map((draft): ThreadTurn => {
     const { turn, prompt, unstarted } = draft;
@@ -882,6 +975,7 @@ export function turnsOf(
     const number = counts && isWhole(recording, lane, seq) ? count : null;
     const wordless = prompt === null ? wordlessOf(recording, turn) : null;
     const live = heard.turns.get(id)?.items ?? [];
+    const later = asks.get(id) ?? NONE_LATER;
     const old = known.get(id);
     if (
       old !== undefined &&
@@ -891,7 +985,7 @@ export function turnsOf(
       old.wordless === wordless &&
       sameWords(old.prompt, prompt) &&
       (unstarted === null
-        ? stands(old, turn, recording, answers)
+        ? stands(old, turn, later, recording, answers)
         : old.turn.endSeq === turn.endSeq && old.turn.at === turn.at)
     ) {
       return old;
@@ -908,6 +1002,7 @@ export function turnsOf(
       unstarted,
       turn,
       items,
+      later,
       files: filesOf(items, lane),
       receipt: receiptOf(turn, items),
     };

@@ -134,11 +134,12 @@ export const askedCall = (ask: {
 
 const WINDOWS_PATH = /^(?:[a-z]:|\\\\)/i;
 
-/** `path` from `root`, written in one way: Windows takes either slash, and either case of a drive. */
+/** `path` from `root`, written in one way: Windows takes either slash, and either case of a drive. One from the home folder stays so. */
 function wholePath(path: string, root: string | null, windows: boolean): string {
   const plain = (one: string): string => (windows ? one.replaceAll("\\", "/") : one);
   const typed = plain(path);
-  const whole = /^(?:[a-z]:)?\//i.test(typed) || root === null ? typed : `${plain(root)}/${typed}`;
+  const whole =
+    /^(?:(?:[a-z]:)?|~)\//i.test(typed) || root === null ? typed : `${plain(root)}/${typed}`;
   const parts: string[] = [];
   for (const part of whole.split("/")) {
     if (part === "..") parts.pop();
@@ -149,13 +150,17 @@ function wholePath(path: string, root: string | null, windows: boolean): string 
   return windows ? clean.replace(/^[a-z]:/i, (drive) => drive.toLowerCase()) : clean;
 }
 
-/** Whether both name one file, from the folder `root`; where that is not known, a short one is the end of the whole one. */
+/** Whether `short` is written from the home folder, and `whole` may be the same file. */
+const isAtHome = (short: string, whole: string): boolean =>
+  short.startsWith("~/") && /^(?:[a-z]:)?\//.test(whole) && whole.endsWith(short.slice(1));
+
+/** Whether both name one file, from the folder `root`; where that is not known, a short one is the end of the whole one. So is one from the home folder, which no log names. */
 function samePath(a: string, b: string, root: string | null): boolean {
   const windows = [a, b, root ?? ""].some((path) => WINDOWS_PATH.test(path));
   const one = wholePath(a, root, windows);
   const other = wholePath(b, root, windows);
-  if (one === other) return true;
-  return root === null && (one.endsWith(`/${other}`) || other.endsWith(`/${one}`));
+  if (one === other || isAtHome(one, other) || isAtHome(other, one)) return true;
+  return one.endsWith(`/${other}`) || other.endsWith(`/${one}`);
 }
 
 /** Whether two JSON values are equal. The log writes object keys sorted, so equal values print the same. */

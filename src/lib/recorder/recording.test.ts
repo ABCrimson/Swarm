@@ -560,7 +560,11 @@ describe("permission requests", () => {
     ],
     [
       "[Tool call not completed: your task was stopped. The call may have run in part or in full. Run it again only if a later message tells you to continue.]",
-      "allowed",
+      "unclear",
+    ],
+    [
+      "A safety monitor blocked this turn, so this tool call was cancelled. If it had already started, some of its effects may have happened.",
+      "unclear",
     ],
   ])("reads the answer from a failed result: %j", (content, outcome) => {
     const { requests } = foldLog(log(ask({ itemId: "c" }), result("c", content, true)));

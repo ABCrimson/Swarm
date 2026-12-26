@@ -2,11 +2,11 @@
 // message behind it, a question and its answer, a turn that broke off, a log
 // that cannot be read. Over the real stores; only the feed is a stand-in.
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { useThreads } from "#hooks/useThreads";
-import type { AgentSessionSnapshot } from "#lib/agent-events";
+import type { AgentModelChangedPayload, AgentSessionSnapshot } from "#lib/agent-events";
 import type { DomainEvent } from "#lib/event-bus";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog, LogFold } from "#lib/recorder/recording";
@@ -83,7 +83,11 @@ let log: DomainEvent[];
 function hear(events: readonly DomainEvent[], recorded = true): void {
   act(() => {
     for (const one of events) {
-      if (one.type.startsWith("agent_")) chat().applyEvent(one as unknown as AgentTranscriptEvent);
+      if (one.type === "agent_model_changed") {
+        chat().changeModel(one.payload as unknown as AgentModelChangedPayload, one.seq);
+      } else if (one.type.startsWith("agent_")) {
+        chat().applyEvent(one as unknown as AgentTranscriptEvent);
+      }
     }
   });
   if (!recorded) return;
@@ -644,6 +648,41 @@ describe("the tile while its thread lives", () => {
     expect(screen.getByText("The Answer.")).toBeVisible();
   });
 
+  it.each([
+    [{ status: "error", error: "Turn Cancelled", cancelled: true }, "Stopped By You."],
+    [{ status: "error", error: "Boom" }, "The Turn Ended With An Error."],
+    [{ status: "ok" }, null],
+  ])("says how a turn ended that it heard end, while the log cannot be read: %j", (end, words) => {
+    hear([spawned]);
+    feed.state = { ...(feed.state as FeedState), status: "failed", error: "disk", recording: null };
+    render(<Thread />);
+    const write = { file_path: "/w/b.txt", content: "x" };
+    hear([says(8, "A", "Now."), calls(9, "A", "Write", write)], false);
+    expect(turns()[0]).toMatchObject({ steps: ["Writing /w/b.txt"] });
+    hear([settles(10, "A", end)], false);
+    expect(turns()[0]).toMatchObject({ now: null, steps: [] });
+    fireEvent.click(screen.getByRole("button", { name: /^1 Step/ }));
+    expect(turns()[0]?.steps).toEqual(["Began /w/b.txt No Result Recorded"]);
+    const ending = document.querySelector(".ending");
+    if (words === null) expect(ending).toBeNull();
+    else {
+      expect(ending?.querySelector("strong")).toHaveTextContent(words);
+      expect(ending).toHaveTextContent("What It Changed Is Not Wholly Known.");
+    }
+  });
+
+  it("says how a turn ended whose beginning alone was read before the log failed", () => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND)]);
+    const { rerender } = render(<Thread />);
+    hear([settles(3, "A", { status: "error", error: "Turn Cancelled", cancelled: true })], false);
+    // While the log is read, it says when a turn is over.
+    expect(turns()[0]).toMatchObject({ now: "Working" });
+    feed.state = { ...(feed.state as FeedState), status: "failed", error: "disk" };
+    rerender(<Thread />);
+    expect(turns()[0]).toMatchObject({ now: null });
+    expect(document.querySelector(".ending strong")).toHaveTextContent("Stopped By You.");
+  });
+
   it("does not say that a command runs which waits for an answer, while the log cannot be read", () => {
     hear([spawned]);
     feed.state = { ...(feed.state as FeedState), status: "failed", error: "disk", recording: null };
@@ -743,6 +782,20 @@ describe("the tile while its thread lives", () => {
       expect(seen.steps?.at(-1)).toBe(step);
     });
 
+    it("knows that nothing was changed where all that a sub-agent asked for was denied", () => {
+      const input = { threadId: "sub", turnId: "SUB", itemId: "i1", ...RM };
+      const asked = { turnId: "SUB", requestId: "q", tool: "commandExecution", input };
+      const denied = { turnId: "SUB", requestId: "q", by: "user", decision: "deny" };
+      expect(
+        told(
+          codex,
+          inA(3, "agent_turn_dispatched", {}),
+          inA(4, "agent_permission_request", asked),
+          inA(5, "agent_permission_resolved", denied),
+        ),
+      ).toMatchObject({ steps: ["Denied rm -rf old"], files: NOTHING });
+    });
+
     it("says what a provider did itself, and that a search changed nothing", () => {
       const tool = { type: "server_tool_use", name: "web_search", input: { query: "moon phases" } };
       expect(
@@ -803,9 +856,244 @@ describe("the tile while its thread lives", () => {
         UNKNOWN,
       ],
       ["ENOSPC: no space left on device, write", UNKNOWN],
+      // It was begun, and called off.
+      [
+        "<tool_use_error>Error: Streaming fallback - tool execution discarded</tool_use_error>",
+        UNKNOWN,
+      ],
+      ["<tool_use_error>Cancelled: parallel tool call Bash errored</tool_use_error>", UNKNOWN],
       ["<tool_use_error>File has not been read yet.</tool_use_error>", NOTHING],
     ])("says of an edit that failed only what is known: %s", (words, files) => {
       expect(told(calls(3, "A", "Write", NOTE), back(4, "c3", words)).files).toBe(files);
+    });
+
+    it.each([
+      "A safety monitor blocked this turn, so this tool call was cancelled. If it had already started, some of its effects may have happened.",
+      "[Tool call not completed: your task was stopped. The call may have run in part or in full. Run it again only if a later message tells you to continue.]",
+    ])("does not know whether a call ran whose result leaves that open: %s", (words) => {
+      const seen = told(calls(3, "A", "Bash", RM), back(4, "c3", words));
+      expect(seen).toMatchObject({
+        line: "1 Step",
+        steps: ["Requested rm -rf old"],
+        files: "No File Edits Were Recorded.",
+      });
+      expect(screen.queryByText(/^(?:Stopped|Failed)$/)).toBeNull();
+    });
+
+    it("does not count the changed files as all where another edit may have written", () => {
+      const other = { file_path: "/w/b.txt", content: "x" };
+      const wrote = [
+        calls(3, "A", "Write", NOTE),
+        inA(4, "agent_tool_result", { toolUseId: "c3", isError: false, content: "Written" }),
+      ];
+      const ONE = "1 Changed File Kept In The Worktree.";
+      const seen = (...more: readonly DomainEvent[]) => {
+        log = [];
+        const { files } = told(...wrote, ...more);
+        cleanup();
+        return files;
+      };
+      expect(seen()).toBe(ONE);
+      expect(seen(calls(5, "A", "Write", other))).toBe(`At Least ${ONE}`);
+      expect(seen(calls(5, "A", "Write", other), back(6, "c5", STOPPED_RUNNING))).toBe(
+        `At Least ${ONE}`,
+      );
+      // It looked at its input and wrote nothing.
+      const looked = "<tool_use_error>File has not been read yet.</tool_use_error>";
+      expect(seen(calls(5, "A", "Write", other), back(6, "c5", looked))).toBe(ONE);
+      // A sub-agent of Codex was allowed one, and its call is not in the log.
+      const theirs = {
+        requestId: "q",
+        tool: "fileChange",
+        input: { threadId: "sub", itemId: "i" },
+      };
+      const asked = inA(5, "agent_permission_request", { ...theirs, turnId: "SUB" });
+      expect(seen(asked, allowed(6, "SUB"))).toBe(`At Least ${ONE}`);
+    });
+
+    describe("a command that Codex asks about again, outside its sandbox", () => {
+      const TOUCH = { command: "touch a", itemId: "c3", threadId: "own", turnId: "A" };
+      const asksFor = (seq: number, requestId: string) =>
+        inA(seq, "agent_permission_request", { requestId, tool: "commandExecution", input: TOUCH });
+      const ends = (seq: number, requestId: string, how: object) =>
+        inA(seq, "agent_permission_resolved", { requestId, ...how });
+      const twice = [
+        codex,
+        calls(3, "A", "commandExecution", { command: "touch a" }),
+        asksFor(4, "q"),
+        ends(5, "q", { by: "user", decision: "allow" }),
+        asksFor(6, "r"),
+      ];
+      const NO_EDITS = "No File Edits Were Recorded.";
+
+      it("had run in it when that was denied, before its result as after", () => {
+        const denied = ends(7, "r", { by: "user", decision: "deny" });
+        hear([spawned, ...twice, denied]);
+        const { rerender } = render(<Thread />);
+        expect(turns()[0]?.steps).toEqual(["Running touch a", "Allowed touch a", "Denied touch a"]);
+        const declined = { status: "declined", exitCode: null, aggregatedOutput: null };
+        hear([back(8, "c3", declined), settles(9, "A", { status: "error", error: "No" })]);
+        rerender(<Thread />);
+        fireEvent.click(screen.getByRole("button", { name: /^Ran 1 Command/ }));
+        expect(turns()[0]?.steps?.[0]).toBe("Ran touch a");
+        expect(document.querySelector(".ending p")).toHaveTextContent(NO_EDITS);
+      });
+
+      it.each([
+        ["was killed", { cancelled: true }, [event(9, "worker_killed")]],
+        ["died", {}, []],
+      ] as const)("had run in it when its process %s at the question", (_, more, after) => {
+        const over = ends(7, "r", { by: "session_closed" });
+        hear([spawned, ...twice, over, settles(8, "A", { ...CUT, ...more }), ...after]);
+        render(<Thread />);
+        fireEvent.click(screen.getByRole("button", { name: /^Began 1 Command/ }));
+        expect(turns()[0]?.steps).toEqual([
+          "Began touch a No Result Recorded",
+          "Allowed touch a",
+          "Not Answered touch a",
+        ]);
+        expect(document.querySelector(".ending p")).toHaveTextContent(NO_EDITS);
+      });
+
+      it("had run in it where nothing says how the question ended", () => {
+        hear([spawned, ...twice, settles(7, "A", CUT)]);
+        render(<Thread />);
+        fireEvent.click(screen.getByRole("button", { name: /^Began 1 Command/ }));
+        expect(turns()[0]?.steps).toEqual([
+          "Began touch a No Result Recorded",
+          "Allowed touch a",
+          "No Answer Recorded touch a",
+        ]);
+      });
+
+      it("waits for the answer, which stands for it", () => {
+        hear([spawned, ...twice]);
+        render(<Thread />);
+        expect(turns()[0]?.steps).toEqual(["Allowed touch a"]);
+        expect(card()).toBeVisible();
+      });
+    });
+
+    it("names the model that answers from the middle of a turn on", () => {
+      const change = { from: "claude-opus-5-6", to: "claude-sonnet-5-5", reason: "refusal" };
+      const rows = [
+        calls(3, "A", "Bash", { command: "ls" }),
+        inA(4, "agent_model_changed", { ...change, scope: "session" }),
+        says(5, "A", "Done."),
+      ];
+      hear([spawned, says(2, "A", "Now.")]);
+      const { rerender } = render(<Thread />);
+      const seen = () => [...document.querySelectorAll('[data-kind="model"] .step-line')];
+      hear(rows, false);
+      const live = seen().map((row) => row.querySelector(".what")?.textContent);
+      expect(live).toEqual(["claude-sonnet-5-5From claude-opus-5-6, refusal"]);
+      hear([...rows, settles(6, "A")]);
+      rerender(<Thread />);
+      fireEvent.click(screen.getByRole("button", { expanded: false }));
+      expect(seen().map((row) => row.querySelector(".what")?.textContent)).toEqual(live);
+      expect(seen()[0]?.querySelector(".verb")).toHaveTextContent("Moved To");
+      // It is no step, and changed nothing.
+      expect(document.querySelector(".fold .did")).toHaveTextContent("Began 1 Command");
+    });
+
+    describe("a question of a sub-agent that comes when the turn is over", () => {
+      const theirs = (seq: number, more: object = {}) =>
+        event(seq, "agent_permission_request", {
+          turnId: "SUB",
+          requestId: "q",
+          tool: "commandExecution",
+          input: { threadId: "sub", turnId: "SUB", itemId: "i1", ...RM },
+          ...more,
+        });
+      const over = [
+        codex,
+        inA(3, "agent_turn_dispatched", {}),
+        says(4, "A", "It Works."),
+        settles(5, "A"),
+      ];
+      const later = () =>
+        screen
+          .getAllByRole("article")
+          .map((turn) => [...turn.querySelectorAll(".later .what")].map((row) => row.textContent));
+
+      it("stands under that turn with its answer, while it lives, read again and with a turn after it", () => {
+        hear([spawned, ...over, theirs(6)]);
+        const { rerender, unmount } = render(<Thread />);
+        expect(card()).toBeVisible();
+        expect(later()).toEqual([[]]);
+        hear([allowed(7, "SUB")]);
+        rerender(<Thread />);
+        expect(card()).toBeNull();
+        expect(later()).toEqual([["rm -rf old"]]);
+        expect(document.querySelector(".later .verb")).toHaveTextContent("Allowed");
+        // Read from the log alone.
+        unmount();
+        act(() => useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true));
+        const again = render(<Thread />);
+        expect(later()).toEqual([["rm -rf old"]]);
+        hear([inA(8, "agent_turn_dispatched", { turnId: "B" }), says(9, "B", "And Now.")]);
+        again.rerender(<Thread />);
+        expect(later()).toEqual([["rm -rf old"], []]);
+      });
+
+      it("is asked once, also when another turn has begun", () => {
+        const next = [inA(7, "agent_turn_dispatched", { turnId: "B" }), says(8, "B", "And Now.")];
+        hear([spawned, ...over, theirs(6), ...next]);
+        render(<Thread />);
+        expect(card()).toBeVisible();
+        expect(later()).toEqual([[], []]);
+      });
+
+      it("is said to be allowed once it was, before the log says so", async () => {
+        hear([spawned, ...over, theirs(6)]);
+        const { rerender } = render(<Thread />);
+        await act(() => vi.advanceTimersByTimeAsync(2000));
+        fireEvent.click(screen.getByRole("button", { name: "Allow Once" }));
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        rerender(<Thread />);
+        expect(card()).toBeNull();
+        expect(later()).toEqual([["rm -rf old"]]);
+        expect(spoken()).toBe("Allowed");
+      });
+
+      it("is among what may have changed a file, once it was allowed", () => {
+        const failed = [...over.slice(0, 3), settles(5, "A", { status: "error", error: "No" })];
+        hear([spawned, ...failed, theirs(6)]);
+        const { rerender } = render(<Thread />);
+        hear([allowed(7, "SUB")]);
+        rerender(<Thread />);
+        expect(document.querySelector(".ending p")).toHaveTextContent(
+          "No File Edits Were Recorded.",
+        );
+      });
+
+      it("names each other one that is open", () => {
+        hear([spawned, ...over, theirs(6), theirs(7, { requestId: "r" })]);
+        render(<Thread />);
+        expect(document.querySelectorAll(".later .step")).toHaveLength(1);
+        expect(document.querySelector(".later .step")).toHaveTextContent(
+          "Answer The Question Below First",
+        );
+      });
+    });
+
+    it("ties a question that names no call to the one that had no result, live and in the log", () => {
+      const rows = [
+        calls(3, "A", "Bash", RM),
+        back(4, "c3", "Boom"),
+        calls(5, "A", "Bash", RM),
+        asksOf(6, "Bash", RM),
+        inA(7, "agent_permission_resolved", { requestId: "q", by: "user", decision: "deny" }),
+        back(8, "c5", "Denied By The User"),
+      ];
+      const steps = ["Ran rm -rf old", "Not Run rm -rf old", "Denied rm -rf old"];
+      hear([spawned, says(2, "A", "Now.")]);
+      const { unmount } = render(<Thread />);
+      hear(rows, false);
+      // The question is the log's to show.
+      expect(turns()[0]?.steps).toEqual(steps.slice(0, 2));
+      unmount();
+      expect(told(says(2, "A", "Now."), ...rows).steps).toEqual(steps);
     });
 
     it("counts a command without a result as begun, and not as run", () => {

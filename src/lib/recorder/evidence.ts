@@ -8,6 +8,8 @@ import { askedCall, fields, sameInput, text } from "#lib/recorder/payload";
 import {
   CODEX_ASKS,
   isNeverBegun,
+  isStoppedRunning,
+  leavesOpen,
   type PermissionRequest,
   partlyLoaded,
   type Recording,
@@ -18,10 +20,11 @@ import {
 import { type AgentTranscriptItem, askSeq, type PermissionItem } from "#store/agent-sessions";
 
 /**
- * What is known of the question that a call was held up by. `denied`: nobody allowed it.
- * `untold`: it is over, and nothing says how it was answered.
+ * What is known of the questions that a call was held up by. `denied`: nobody allowed it.
+ * `untold`: it is over, and nothing says how it was answered. `begun`: it had begun when it was asked
+ * about again, and nobody is known to have allowed what was asked then.
  */
-export type QuestionState = "open" | "allowed" | "denied" | "untold";
+export type QuestionState = "open" | "allowed" | "denied" | "untold" | "begun";
 
 /** A call of a turn, with all that tells what became of it. */
 export interface KnownCall {
@@ -33,10 +36,11 @@ export interface KnownCall {
 }
 
 /**
- * What became of a call. `ran` has a result, and `began` has none. `requested`: nobody knows whether
- * it began, with a result or without one. `held`: its question is open, and stands for it.
+ * What became of a call. `ran` has a result, `stopped` has one that says that it was stopped while it
+ * ran, and `began` has none. `requested`: nobody knows whether it began, with a result or without one.
+ * `held`: its question is open, and stands for it.
  */
-export type CallState = "ran" | "notRun" | "began" | "requested" | "held";
+export type CallState = "ran" | "stopped" | "notRun" | "began" | "requested" | "held";
 
 /** The ends of a request that do not say what was answered. There the word of the window that answered stands. */
 const UNSAID: ReadonlySet<PermissionRequest["outcome"]> = new Set([
@@ -66,6 +70,21 @@ export function askedOf(
   return by === null || by === "provider" ? "untold" : "denied";
 }
 
+/**
+ * What the questions of one call say together, where `now` is about the same call of `tool` as those
+ * before it, which said `was`; undefined where there were none. One that was allowed had begun when it was
+ * asked about again: Codex asks so for a command that failed in its sandbox, and never about a call that
+ * it has not begun.
+ */
+export function askedAgain(
+  was: QuestionState | null | undefined,
+  now: QuestionState | null,
+  tool: string,
+): QuestionState | null {
+  if (was === undefined || now === "open" || now === "allowed") return now;
+  return was === "allowed" || was === "begun" || CODEX_ASKS.has(tool) ? "begun" : now;
+}
+
 /** The tools of Claude Code that only read. It runs those side by side. */
 const ONLY_READS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "WebFetch", "WebSearch"]);
 
@@ -76,14 +95,16 @@ const OF_A_SERVER = "mcp__";
  * What the result of a call says of it. A provider writes the words of a refusal for a call that it
  * stopped while it ran, too, and a server may write them after it did the work: where the call was
  * allowed, or nothing tells that it was asked about, they prove nothing. Words that say of Claude
- * Code's own call that it never began do.
+ * Code's own call that it never began do, and those that leave it open (`leavesOpen`) prove neither.
  */
 function resulted({ call, result, asked }: KnownCall): CallState {
   const back = result();
   const outcome = requestOutcome(call.failed, back);
-  if (outcome === "allowed") return "ran";
+  if (outcome === "allowed") return call.failed && isStoppedRunning(back) ? "stopped" : "ran";
   if (asked === "denied") return "notRun";
   const never = isNeverBegun(back);
+  if (asked === "begun") return never ? "notRun" : "ran";
+  if (leavesOpen(back)) return "requested";
   if (outcome === "unclear" && !never) return "ran";
   if (call.name.startsWith(OF_A_SERVER)) return asked === "untold" ? "notRun" : "requested";
   return asked === "allowed" && !never ? "requested" : "notRun";
@@ -110,6 +131,7 @@ export function callStates(
     first = false;
     if (asked === "open") return "held";
     if (asked === "denied") return "notRun";
+    if (asked === "begun") return "began";
     return begun && asked !== "untold" ? "began" : "requested";
   });
 }
@@ -151,12 +173,13 @@ export function recordedCalls(
 ): KnownCall[] {
   const { log, requests } = recording;
   const refused = new Set(refusals.map(({ call }) => call));
-  const asked = new Map(
-    turn.requests.flatMap((seq) => {
-      const request = requests.get(seq);
-      return request ? [[request.call, askedOf(request, answers.get(seq) ?? null)]] : [];
-    }),
-  );
+  const asked = new Map<string, QuestionState | null>();
+  for (const seq of turn.requests) {
+    const request = requests.get(seq);
+    if (request == null || request.call === null) continue;
+    const { call, tool } = request;
+    asked.set(call, askedAgain(asked.get(call), askedOf(request, answers.get(seq) ?? null), tool));
+  }
   return turn.calls.map((call) => ({
     call,
     result: () =>
@@ -211,23 +234,25 @@ export function heardCalls(
     items.filter((row) => row.kind === "tool_call"),
     ({ payload }) => payload.turnId,
   );
-  const asked = new Map<CallRow, QuestionState>();
+  const asked = new Map<CallRow, QuestionState | null>();
   for (const ask of items) {
     if (ask.kind !== "permission" || holds?.(ask.payload.turnId) === false) continue;
     const { turnId, requestId, tool, input, suggestedDecision } = ask.payload;
     const says = heardAsked(ask, answers);
     const named = suggestedDecision === "deny" ? requestId : askedCall(ask.payload);
+    const since = askSeq(ask) ?? Number.POSITIVE_INFINITY;
     const row = turns.get(turnId)?.find((one) => {
-      const { payload, result } = one;
+      const { payload, result, resultSeq = since } = one;
       if (named !== null) return payload.toolUseId === named;
       return (
         payload.name === tool &&
         !asked.has(one) &&
-        (says !== "open" || result === null) &&
+        // One that was over is not asked about.
+        (result === null || (says !== "open" && resultSeq >= since)) &&
         sameInput(payload.input, input, root)
       );
     });
-    if (row !== undefined) asked.set(row, says);
+    if (row !== undefined) asked.set(row, askedAgain(asked.get(row), says, tool));
   }
   return new Map(
     [...turns].flatMap(([turn, rows]) => {
