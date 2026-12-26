@@ -51,9 +51,14 @@ const NAMED_CHARACTERS: ReadonlyMap<number, string> = new Map([
   [0x0d, "Carriage Return"],
 ]);
 
-/** `Line Feed U+000A`, `Carriage Return U+000D`, `Tab U+0009`, or `Invisible Character U+XXXX` (at least four hex digits). */
+/** One that can be seen, and is spelled because too many stood on one letter. */
+const MARK = /^[\p{Grapheme_Extend}--\p{Default_Ignorable_Code_Point}]$/v;
+
+/** `Line Feed U+000A`, `Carriage Return U+000D`, `Tab U+0009`, `Combining Mark U+XXXX` or `Invisible Character U+XXXX` (at least four hex digits). */
 function escapeTitle(codePoint: number): string {
-  const name = NAMED_CHARACTERS.get(codePoint) ?? "Invisible Character";
+  const name =
+    NAMED_CHARACTERS.get(codePoint) ??
+    (MARK.test(String.fromCodePoint(codePoint)) ? "Combining Mark" : "Invisible Character");
   return `${name} U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
@@ -136,7 +141,7 @@ export function paintSpelled(
 }
 
 /**
- * Spelled text in a code view: each run that spells an invisible character
+ * Spelled text in a code view: each run that spells a character
  * (`spellInvisibleInCode`, `spellInvisibleInRow`) is drawn marked, up to
  * `maxMarked` (`MAX_MARKED_RUNS` unless a caller painting one line in several
  * calls passes what is left of their shared budget), every other stretch as

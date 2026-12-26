@@ -71,6 +71,9 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **What an answer turns on is among the lines, never beside them.** Only the lines have to be seen before Allow. So a
   tool that the title does not name is the first of them, bare as no field is, and a directory that is not the thread's
   own worktree is one too. The card's facts leave out of the lines only what the card says itself (`CardSays`).
+- **No line of the command may cover another.** What a pointer would hit is the command itself, so nothing here can tell
+  that the marks piled on one letter lie over the line above. The fourth mark on a letter, or the fifth of a script
+  that has marks of its own, is spelled as an invisible character is (`PILED` in `display-escape.ts`).
 - **A session without `interactivePermissions` asks nothing.** What it reports was decided already, so its
   requests are never offered.
 - **A time that has run out does not always close a question.** The clock runs on while the machine sleeps, and the

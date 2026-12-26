@@ -586,6 +586,20 @@ describe("RequestCard", () => {
     expect(well).toHaveTextContent("mcp__harbor__deploy ls\\u202E target: production");
   });
 
+  it("spells the marks that would pile up over another line of the command", () => {
+    const request = {
+      ...long,
+      seq: 1,
+      input: { command: `rm -rf ~\necho a${"\u0310".repeat(5)}` },
+    };
+    feed.recording = { ...recording, requests: new Map([[1, request]]) };
+    show(request);
+    const well = screen.getByRole("region", { name: "The Exact Command, 2 Lines" });
+    expect(well.querySelector("code")?.textContent).toBe(
+      `rm -rf ~\necho a${"\u0310".repeat(3)}\\u0310\\u0310`,
+    );
+  });
+
   it("keeps a flag and its value on one line, as far as 28 letters", () => {
     const command = "run  --batch 5000 --apply \\ -f a/very/long/path/of/a/file.sql x-y -v  two";
     const request = { ...long, seq: 1, input: { command } };
