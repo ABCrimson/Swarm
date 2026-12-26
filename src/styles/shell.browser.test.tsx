@@ -291,6 +291,34 @@ describe("An answer", () => {
 });
 
 describe("Home", () => {
+  it.for([1440, 1024, 800])(
+    "stands on the axis of a thread under its brightest words, at %s",
+    async (width) => {
+      await page.viewport(width, 800);
+      draw(view("rail"));
+      const home = document.querySelector(".home > h1");
+      if (home === null) throw new Error("No title");
+      const { left } = home.getBoundingClientRect();
+      const { color } = getComputedStyle(home);
+      draw(
+        <div data-frame="threads" data-depth="thread" className="shell">
+          <nav className="rail" />
+          <section className="tile">
+            <header className="tile-head">
+              <div className="tile-line">
+                <h1>Tide Tables</h1>
+              </div>
+            </header>
+          </section>
+        </div>,
+      );
+      const thread = document.querySelector(".tile-line > h1");
+      if (thread === null) throw new Error("No thread");
+      expect(left).toBeCloseTo(thread.getBoundingClientRect().left, 0);
+      expect(color).toBe(getComputedStyle(thread).color);
+    },
+  );
+
   const view = (depth: "rail" | "thread") => (
     <div data-frame="threads" data-depth={depth} className="shell">
       <nav className="rail" />
