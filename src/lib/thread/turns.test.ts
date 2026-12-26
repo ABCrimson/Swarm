@@ -195,12 +195,13 @@ describe("a turn's own", () => {
     expect(words(OTHER)).toEqual([["o1", "Theirs.", "Write", "Theirs Too."]]);
   });
 
-  const asked = () =>
+  const asked = (...more: readonly (readonly [string, Record<string, unknown>])[]) =>
     foldLog(
-      lone(call("1", "Bash", { command: "ls" }), [
-        "agent_permission_request",
-        { requestId: "1", tool: "Bash", input: { command: "ls" } },
-      ]),
+      lone(
+        call("1", "Bash", { command: "ls" }),
+        ["agent_permission_request", { requestId: "1", tool: "Bash", input: { command: "ls" } }],
+        ...more,
+      ),
       NOW,
     );
   /** The same log, whose one request ended as `outcome`. */
@@ -217,14 +218,33 @@ describe("a turn's own", () => {
   it.each([
     ["denied", false],
     ["timedOut", false],
-    ["abandoned", false],
-    ["unanswered", false],
     ["allowed", true],
     ["unclear", true],
   ] as const)("call that was asked about and %s ran: %s", (outcome, ran) => {
     const [turn] = turnsOf(endedAs(asked(), outcome), LONE, null);
     expect(turn?.items).toMatchObject([{ kind: "step", ran }, { kind: "ask" }]);
     expect(turn && receiptLine(turn.receipt)).toBe(ran ? "Ran 1 Command" : "");
+  });
+
+  it.each(["abandoned", "unanswered"] as const)(
+    "call that was asked about and %s may have run, for all that is recorded",
+    (outcome) => {
+      const [turn] = turnsOf(endedAs(asked(), outcome), LONE, null);
+      expect(turn?.items).toMatchObject([{ kind: "ask", untold: true }]);
+      expect(turn && receiptLine(turn.receipt)).toBe("");
+    },
+  );
+
+  it("call whose question was open when its turn was stopped never ran, though it has a result", () => {
+    const content =
+      "The user doesn't want to proceed with this tool use. The tool use was rejected.";
+    const stopped = asked(["agent_tool_result", { toolUseId: "1", isError: true, content }]);
+    const [turn] = turnsOf(stopped, LONE, null);
+    expect(turn?.items).toMatchObject([
+      { kind: "step", ran: false },
+      { kind: "ask", untold: false },
+    ]);
+    expect(turn && receiptLine(turn.receipt)).toBe("");
   });
 
   it("call runs from the moment it was allowed here, before the log says so", () => {

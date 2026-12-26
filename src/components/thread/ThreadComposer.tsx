@@ -13,6 +13,7 @@ import {
   useAgentSessionStore,
   useAgentTranscript,
 } from "#store/agent-sessions";
+import { useHeardThread } from "#store/heard-turns";
 import {
   draftsAtom,
   refusalsAtom,
@@ -172,15 +173,23 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
 /**
  * What stands in the place of the message box once the thread has ended. What
  * was typed and never ran is still there to be copied: the draft, and the
- * messages that waited for their turn when the session went.
+ * messages that waited for their turn when the session went. One whose receipt
+ * has come stands in the transcript.
  */
 function Ended({ id }: { readonly id: string }): React.ReactElement {
   const ref = useRef<HTMLDivElement>(null);
   const draft = useAtomValue(draftsAtom).get(id) ?? "";
   const returned = useAtomValue(refusalsAtom).get(id)?.bubbles;
   const { items } = useAgentTranscript(id);
-  const waited = items.flatMap((item) =>
-    item.kind === "user" && item.failure === "unsent" && !returned?.has(item.id) ? [item.text] : [],
+  const { prompts, kept = [] } = useHeardThread(id) ?? {};
+  const told = new Set(prompts?.values());
+  const waited = [...kept, ...items].flatMap((item) =>
+    item.kind === "user" &&
+    item.failure === "unsent" &&
+    !told.has(item.id) &&
+    !returned?.has(item.id)
+      ? [item.text]
+      : [],
   );
   const unsent = stacked(...waited, draft);
 

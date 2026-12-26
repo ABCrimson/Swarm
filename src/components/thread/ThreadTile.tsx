@@ -13,7 +13,7 @@ import type { PermissionDecision } from "#lib/agent-events";
 import { escapeForDisplay } from "#lib/display-escape";
 import { day } from "#lib/recorder/clock";
 import { appLog } from "#lib/recorder/feed";
-import type { Recording } from "#lib/recorder/recording";
+import { neverRan, type Recording } from "#lib/recorder/recording";
 import { holdLine } from "#lib/thread/hold";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import type { ThreadStatus } from "#lib/thread/status";
@@ -214,6 +214,7 @@ function Page({
   spoken,
   status,
   killed,
+  unsent,
   ended,
   root,
 }: {
@@ -223,6 +224,8 @@ function Page({
   readonly status: ThreadStatus | null;
   /** The turn that a kill ended. */
   readonly killed: string | null;
+  /** Whether what never ran waited for a worker that was killed. */
+  readonly unsent: boolean;
   readonly ended: boolean;
   readonly root: string | null;
 }): React.ReactElement {
@@ -235,7 +238,7 @@ function Page({
           key={one.turn.id}
           {...one}
           status={one.turn.id === spoken ? status : null}
-          killed={one.turn.id === killed}
+          killed={one.turn.id === killed || (unsent && neverRan(one.turn.turn))}
           ended={ended}
           root={root}
         />
@@ -269,7 +272,9 @@ function Transcript({
       : { turns, recording, pages: pagesOf(turns, recording, known.pages) };
   if (current !== known) setKnown(current);
   const { pages } = current;
-  const root = recording?.lanes.get(id)?.root ?? null;
+  const lane = recording?.lanes.get(id);
+  const root = lane?.root ?? null;
+  const over = lane?.ends.at(-1)?.how === "killed";
   const hollow = kind in ELSEWHERE ? null : hollowWords(log);
   const spoken = spokenOf(status, turns);
   const killed = recording === null ? null : killedTurn(recording, id);
@@ -286,6 +291,7 @@ function Transcript({
             spoken={here ? spoken : null}
             status={here ? status : null}
             killed={killed}
+            unsent={over}
             ended={open === false}
             root={root}
           />

@@ -15,9 +15,14 @@ const TONES: Partial<Record<StatusKind, "bright" | "mid">> = {
   queued: "mid",
 };
 
-/** How long a state has lasted. A silent thread says since when, because a length would read as work. */
-function age({ kind, since }: ThreadRow["status"], now: number): string {
-  return kind === "silent" ? `Since ${clock(since)}` : elapsed(now - since);
+/**
+ * How long a state has lasted; empty where nothing says since when. A silent thread says since when,
+ * because a length would read as work.
+ */
+function age(status: ThreadRow["status"], now: number): string {
+  const { kind, since } = status;
+  if (kind === "silent") return `Since ${clock(since)}`;
+  return kind === "working" && !status.sinceKnown ? "" : elapsed(now - since);
 }
 
 /** One thread on one line: its mark, its title and its age. */

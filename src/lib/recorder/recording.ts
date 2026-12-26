@@ -73,6 +73,11 @@ const CUT_OFF = "Process Exited Without A Receipt";
 /** `PERMISSION_TIMED_OUT` and `DENIED_BY_USER` (`agent/claude_code.rs`), as the tool result quotes them. */
 const TIMED_OUT = "No Decision Arrived In Time";
 const DENIED_BY_USER = "Denied By The User";
+/** Claude Code's result for a call that still waited for its answer when the turn was stopped. */
+const NEVER_ANSWERED =
+  /^The user doesn't want to proceed with this tool use\. The tool use was rejected\b/;
+/** The scheduler's words for a message that no session took (`agent/scheduler.rs`). */
+const NEVER_RAN = /^(?:No Live Session For This Worker|Turn Rejected)(?::|$)/;
 
 // ── The recording ───────────────────────────────────
 //
@@ -131,7 +136,7 @@ export interface Turn {
 /**
  * How a request ended, inferred: `allowed` ran, `denied` and `timedOut` say so
  * in the tool result, `abandoned` outlived its turn, its sub-agent or its
- * worker, and `unclear` closed with an error that names no decision.
+ * worker, or was open when the turn was stopped, and `unclear` closed with an error that names no decision.
  * `unanswered` is a sub-agent's, asked before a turn of its worker ended:
  * nothing tells whether it still waits.
  */
@@ -695,8 +700,24 @@ function requestOutcome(failed: boolean, content: unknown): RequestOutcome {
   if (words.includes(TIMED_OUT)) return "timedOut";
   if (words.includes(DENIED_BY_USER)) return "denied";
   // Claude Code opens a failed command's result with its exit code.
-  return /^Exit code \d+/i.test(words) ? "allowed" : "unclear";
+  if (/^Exit code \d+/i.test(words)) return "allowed";
+  return isNeverAnswered(content) ? "abandoned" : "unclear";
 }
+
+/** Whether a failed result says that its call still waited for an answer when the turn was stopped: it never ran. */
+export const isNeverAnswered = (content: unknown): boolean =>
+  NEVER_ANSWERED.test(wordsOf(content) ?? "");
+
+/**
+ * Whether a turn is only the receipt for a message that no agent began: its worker had no session any
+ * more, or refused it.
+ */
+export const neverRan = ({ seq, endSeq, error }: Pick<Turn, "seq" | "endSeq" | "error">): boolean =>
+  seq === endSeq && isNeverRun(error);
+
+/** Whether `error` of a settlement says that. */
+export const isNeverRun = (error: string | null | undefined): boolean =>
+  NEVER_RAN.test(error ?? "");
 
 function turnOutcome(
   status: unknown,
@@ -960,7 +981,8 @@ class Folding {
         lane.kept = p.disposition === "preserved_dirty";
         return true;
       case "worker_killed": {
-        const last = lane.turns.at(-1)?.data;
+        // A kill also settles what waited behind the turn that it cut.
+        const last = lane.turns.findLast(({ data }) => !neverRan(data))?.data;
         const cut = last?.outcome === "cut" && at - (last.end ?? 0) <= KILL_TEARDOWN_MS;
         const running = last !== undefined && last.outcome === "open";
         lane.ends.push({ how: "killed", seq, at, by: event.originWorker ?? null });

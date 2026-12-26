@@ -119,12 +119,12 @@ function wordsOf(item: TurnItem, root: string | null, live: boolean): Words {
     case "step":
       return callWords(item, root, live);
     case "ask": {
-      const { answer, request } = item;
+      const { answer, request, untold } = item;
       const { tool, input, outcome } = request;
       const { quote } = callLine(tool, input, root);
       // The log says it with the result of the call, or never; this window knows what it sent.
       const sent = answerFor(request, answer);
-      const verb = sent === null ? ANSWERS[outcome] : DECIDED[sent];
+      const verb = untold ? "No Answer Recorded" : sent ? DECIDED[sent] : ANSWERS[outcome];
       return { verb, ...code(quote ?? escapeForDisplay(tool)) };
     }
     case "refused": {

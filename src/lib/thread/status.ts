@@ -174,7 +174,7 @@ function startedUnrecorded({ lane, alive, running }: StatusInput): number | null
 
 /** The first that holds: a question, how the last turn went, what is asked for next, then how it rests. */
 export function threadStatus(input: StatusInput): ThreadStatus {
-  const { lane, alive, answered, streamedAt, queued, seenSeq, waitingOn, now } = input;
+  const { lane, alive, answered, streamedAt, queued, running, seenSeq, waitingOn, now } = input;
   const turn = lane?.turns.at(-1) ?? null;
   const end = lane?.ends.at(-1);
   // A worker whose shell exited stays in the list of workers.
@@ -211,7 +211,10 @@ export function threadStatus(input: StatusInput): ThreadStatus {
     }
     if (waitingOn.length > 0) return { kind: "waiting", since: turn.start, turn, on: waitingOn };
     const call = turn.calls.findLast(({ end: done }) => done === null) ?? null;
-    return { kind: "working", since: turn.start, sinceKnown: turn.startKnown, turn, call };
+    // The session heard of the turn before its first block was recorded.
+    const begun = running?.turn === turn.id ? running.since : null;
+    const since = Math.min(turn.start, begun ?? turn.start);
+    return { kind: "working", since, sinceKnown: turn.startKnown || begun !== null, turn, call };
   }
   if (queued !== null) return { kind: "queued", ...queued };
   if (turn?.outcome === "finished" && (turn.endSeq ?? turn.lastSeq) > seenSeq) {

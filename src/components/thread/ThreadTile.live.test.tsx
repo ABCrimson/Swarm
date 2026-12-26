@@ -278,6 +278,56 @@ describe("the tile while its thread lives", () => {
     },
   );
 
+  it.each([
+    ["cut", CUT],
+    ["interrupted", { status: "error", error: "Turn Cancelled" }],
+  ] as const)(
+    "claims nothing of a question whose answer it does not know, in a turn that was %s",
+    (_, more) => {
+      hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A"), settles(4, "A", more)]);
+      render(<Thread />);
+      fireEvent.click(screen.getByRole("button", { name: /^1 Step/, expanded: false }));
+      expect(turns()[0]?.steps).toEqual(["No Answer Recorded rm -r build"]);
+      expect(document.querySelector(".ending p")).toHaveTextContent(NOT_WRITTEN);
+    },
+  );
+
+  it("does not say that a call ran whose question was open when the turn was stopped", () => {
+    const content =
+      "The user doesn't want to proceed with this tool use. The tool use was rejected.";
+    const back = { turnId: "A", toolUseId: "c2", isError: true, content };
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    const { rerender } = render(<Thread />);
+    hear([event(4, "agent_tool_result", back)], false);
+    expect(turns()[0]?.steps).toEqual([]);
+    log.push(event(4, "agent_tool_result", back));
+    hear([settles(5, "A", { status: "error", error: "Turn Cancelled" })]);
+    rerender(<Thread />);
+    fireEvent.click(screen.getByRole("button", { name: /^1 Step/, expanded: false }));
+    expect(turns()[0]?.steps).toEqual(["Not Run rm -r build", "Not Answered rm -r build"]);
+    expect(screen.queryByText("Failed")).toBeNull();
+    expect(document.querySelector(".ending p")).toHaveTextContent("Nothing Was Changed.");
+  });
+
+  it("does not turn its clock back when the first block is recorded", () => {
+    hear([spawned]);
+    const { rerender } = render(<Thread />);
+    const streams = { turnId: "A", blockIndex: 0, kind: "text", text: "It " };
+    hear([event(5, "agent_turn_delta", streams)], false);
+    expect(turns()[0]?.now).toBe("Working 55 s");
+    hear([says(9, "A", "It Is.")]);
+    rerender(<Thread />);
+    expect(turns()[0]?.now).toBe("Working 55 s");
+  });
+
+  it("claims no time for a turn whose beginning it does not know", () => {
+    hear([spawned]);
+    log.push(says(9, "A", "It Is."));
+    hear([]);
+    render(<Thread />);
+    expect(turns()[0]?.now).toBe("Working");
+  });
+
   it("keeps what the classic chat allowed when the worker is killed, and its chat goes with it", () => {
     hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
     const { rerender } = render(<Thread />);
@@ -319,6 +369,45 @@ describe("the tile while its thread lives", () => {
       expect(state()).toBe("stopped");
       // What the process reported is no less true.
       expect(screen.getByText("What It Reported")).toBeVisible();
+    });
+
+    it("was stopped too, where only a receipt for a message that never ran came between", () => {
+      const error = "No Live Session For This Worker: gone";
+      const receipt = settles(4, "B", { status: "error", durationMs: 0, error });
+      expect(ending([settles(3, "A", CUT), receipt, kill(5)])).toEqual(STOPPED);
+      const [, unsent] = screen.getAllByRole("article");
+      const box = unsent?.querySelector(".ending");
+      expect(box?.querySelector("p")?.textContent?.trim()).toBe("This Message Was Not Sent.");
+      expect(box).not.toHaveAttribute("data-tone");
+      expect(unsent?.querySelector(".fold")).toBeNull();
+      expect(screen.getAllByText(/^Stopped At/)).toHaveLength(1);
+    });
+
+    it("shows once, as not sent, what waited when it was killed", () => {
+      hear([spawned, says(2, "A", "Now.")]);
+      const { rerender } = render(<Thread />);
+      type("one", "Then This");
+      type("two", "Then That");
+      act(() => {
+        chat().removeSession(W, 5);
+        useWorkerStore.setState({ workers: new Map() });
+      });
+      log.push(settles(3, "A", CUT));
+      hear([kill(5)]);
+      rerender(<Thread />);
+      const kept = () => screen.queryByRole("textbox", { name: "Not Sent" });
+      expect(kept()).toHaveValue("Then This\n\nThen That");
+      expect(turns()).toMatchObject([{ asked: NONE }]);
+      const error = "No Live Session For This Worker: gone";
+      hear([settles(6, "B", { status: "error", durationMs: 0, error })]);
+      rerender(<Thread />);
+      expect(kept()).toHaveValue("Then That");
+      expect(turns()).toMatchObject([{ asked: NONE }, { asked: "Then This" }]);
+      hear([settles(7, "C", { status: "error", durationMs: 0, error })]);
+      rerender(<Thread />);
+      expect(kept()).toBeNull();
+      expect(turns().map(({ asked }) => asked)).toEqual([NONE, "Then This", "Then That"]);
+      expect(state()).toBe("stopped");
     });
 
     it("was stopped too when the turn settled nothing", () => {

@@ -30,6 +30,9 @@ stopped, new, idle, ended. A new state needs a place in both.
 - **A turn is in the log only from its first recorded block.** What streams before that is heard by the session of
   this window alone, so `threadStatus` takes its turn as `running`; without it a thread would say "Queued" while its
   answer is being written.
+- **A clock never runs back, and claims no start that nobody knows.** The recorded start of an open turn is its first
+  event, which is later than the first word this window heard. The earlier of the two stands. Without either a
+  settlement or a live session to tell it, the thread is "Working", with no time.
 - **The state is said at the turn it speaks of,** which is not always the last one: a message that waits stands behind
   the turn that runs, and says "Queued" (`spokenOf` in `ThreadTile.tsx`).
 - **An answer is no event.** `status.ts` takes the answers of this window from `answeredHere`; without them a
@@ -80,12 +83,20 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **A message belongs to the turn that began after it was sent.** The agent chat forgets which one that was when the
   turn settles, so `heard-turns.ts` keeps it, for as long as the window lives. A turn that ran before a message was
   typed never gets it: a wrong question above an answer is worse than none.
+- **A message that never ran is said to be not sent, once, with its text.** The scheduler settles what no session took
+  with a receipt that is the whole turn (`neverRan`): it cuts no turn, fails nothing and is no sign that an agent
+  lives. The chat of a killed worker goes with it, so `heard-turns.ts` keeps what was typed. A message stands above its
+  receipt, and until that comes in the box "Not Sent".
 - **Only a call with a result is said to be done.** In a turn that is over, one without it "Began" and has "No Result
   Recorded": nothing says how far it came. So too in a thread that has ended with its turn open, as when the app was
   closed: its process is gone, and nothing runs there.
 - **What this window answered stands wherever the log names no answer** (`answerFor`). The log says what was answered
   only with the call's result, so a process that dies after an Allow leaves a request that looks unanswered. The call
   began all the same, may have written, and is counted.
+- **Where neither the log nor this window knows an answer, none is denied.** Another window may have allowed the call
+  before it was cut. Its question says "No Answer Recorded", and its turn "No File Edits Were Recorded.".
+- **A question that was open when the turn was stopped is another matter.** Claude Code then writes a result that is an
+  error, in words of its own (`NEVER_ANSWERED` in `recording.ts`): the call was "Not Run", and did not fail.
 - **A turn that a kill ended was "Stopped", in ink.** Its process ended all the same, and says so in "What It Reported".
   A process that ended by itself is a fault, also when its worker is killed later: `killedTurn` takes the turn that the
   Recorder's fold gives to the kill.
@@ -93,7 +104,8 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **A turn has a number only when every turn before it is loaded** (`isWhole`).
 - **A receipt counts what was done, not what was asked for.** Files read and edited are different files, each with a
   result that is no error. Tests, searches and commands are counted by call. A call that was denied, ran out of time
-  or has no answer, in the log or from this window, did not run and is not counted.
+  or was stopped at its question did not run, and one of which no answer is known is not said to have: neither is
+  counted.
 - **A shell line is "Read" or "Searched" only in a form that cannot do harm** (`PRINTS_LINES`, `SEARCHES_FILES`).
   Everything else is a command, because the line of a reading step names a file and not the whole command.
 - **The shell that Codex wraps a command in is left out of the row, never out of the details.** `unwrapped`

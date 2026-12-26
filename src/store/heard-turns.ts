@@ -1,17 +1,21 @@
 // What this window heard of each thread's turns that the agent chat's own store
-// does not keep: which message began a turn, once it has settled, and when a
-// turn or a wait began. It listens from the moment the threads' chunk is
+// does not keep: which message began a turn, once it has settled, when a turn or
+// a wait began, and what was typed for a worker that was killed. It listens from the moment the threads' chunk is
 // loaded, whichever frame is on screen, because a hidden frame runs no effects.
 
 import { create } from "zustand";
-import { type HeardTurns, pairTurns } from "#lib/thread/turns";
+import { type HeardTurns, type LiveTail, pairTurns } from "#lib/thread/turns";
 import { type AgentTranscript, useAgentSessionStore } from "#store/agent-sessions";
+
+type UserRow = Extract<AgentTranscript["items"][number], { kind: "user" }>;
 
 interface Heard extends HeardTurns {
   /** The turn that runs by the live session; null when none does. */
   readonly running: string | null;
   /** The messages of this window that no turn has begun for, oldest first. */
   readonly waiting: readonly string[];
+  /** The messages of a worker that was killed: its chat goes with it, and what was typed must not. */
+  readonly kept: readonly UserRow[];
 }
 
 type Sessions = ReturnType<typeof useAgentSessionStore.getState>;
@@ -20,21 +24,69 @@ export const useHeardTurns = create<{ readonly threads: ReadonlyMap<string, Hear
   threads: new Map(),
 }));
 
-const NOTHING: Heard = { prompts: new Map(), at: new Map(), running: null, waiting: [] };
+/** What a thread's chat and what was heard of it say together. */
+export const tailOf = (transcript: LiveTail, heard: Heard | undefined): LiveTail => ({
+  ...transcript,
+  ...heard,
+  items: [...(heard?.kept ?? []), ...transcript.items],
+});
+
+/** What was heard of one thread; undefined when nothing was. */
+export const useHeardThread = (thread: string): Heard | undefined =>
+  useHeardTurns((s) => s.threads.get(thread));
+
+const NOTHING: Heard = {
+  prompts: new Map(),
+  at: new Map(),
+  running: null,
+  waiting: [],
+  left: [],
+  kept: [],
+};
+
+const messagesOf = ({ items }: AgentTranscript): UserRow[] =>
+  items.filter((row) => row.kind === "user");
 
 /** What is known of a thread once `transcript` was heard. */
 function heardOf(transcript: AgentTranscript, thread: string, state: Sessions, was: Heard): Heard {
   const { currentTurnId: running } = transcript;
-  const { prompts, waiting: rows } = pairTurns({ ...transcript, prompts: was.prompts });
-  // A message that waited when the session ended is not in the queue any more.
-  const waiting = state.ended.has(thread) ? [] : rows.map(({ id }) => id);
+  // A message that waited when the session went is not in the queue any more.
+  const gone = state.ended.has(thread) || state.killed.has(thread);
+  const known = gone ? [...was.left, ...was.waiting] : was.left;
+  const { prompts, waiting: rows } = pairTurns({
+    ...transcript,
+    prompts: was.prompts,
+    left: known,
+  });
+  const taken = new Set(prompts.values());
+  const left = known.filter((id) => !taken.has(id));
+  const waiting = gone ? [] : rows.map(({ id }) => id);
   const at = new Map(was.at);
   const turn = state.sessions.get(thread)?.turn;
   for (const id of waiting) if (!at.has(id)) at.set(id, Date.now());
-  if (running !== null && !at.has(running)) {
-    at.set(running, turn?.turnId === running ? turn.startedAtMs : Date.now());
+  if (running !== null) {
+    // The server's list may know an earlier beginning than the first event that came here.
+    const since = turn?.turnId === running ? turn.startedAtMs : Date.now();
+    at.set(running, Math.min(since, at.get(running) ?? since));
   }
-  return { prompts, at, running, waiting };
+  return { ...was, prompts, at, running, waiting, left };
+}
+
+/** What stays of a thread whose worker was killed, and whose chat was `last`. */
+function keptOf(last: AgentTranscript, was: Heard): Heard {
+  const left = [...was.left, ...was.waiting];
+  const unsent = new Set(left);
+  const rows = messagesOf(last).map((row) =>
+    unsent.has(row.id) ? { ...row, failure: "unsent" as const } : row,
+  );
+  return { ...was, running: null, waiting: [], left, kept: [...was.kept, ...rows] };
+}
+
+/** What a chat that is heard for the first time says of the messages that no turn began for. */
+function firstOf(transcript: AgentTranscript, ended: boolean): Heard {
+  if (!ended) return NOTHING;
+  const unsent = messagesOf(transcript).filter(({ failure }) => failure === "unsent");
+  return { ...NOTHING, left: unsent.map(({ id }) => id) };
 }
 
 /** Whether a change of a chat can say anything new: a piece of streamed text cannot, once its turn is known. */
@@ -42,8 +94,14 @@ const moved = (a: AgentTranscript, b: AgentTranscript | undefined): boolean =>
   a.items !== b?.items || a.currentTurnId !== b.currentTurnId;
 
 function hear(state: Sessions, before: Sessions | null): void {
-  const { transcripts, ended } = state;
-  if (transcripts === before?.transcripts && ended === before.ended) return;
+  const { transcripts, ended, killed, sessions } = state;
+  if (
+    transcripts === before?.transcripts &&
+    ended === before.ended &&
+    sessions === before.sessions
+  ) {
+    return;
+  }
   const { threads } = useHeardTurns.getState();
   const next = new Map<string, Heard>();
   let changed = false;
@@ -52,9 +110,17 @@ function hear(state: Sessions, before: Sessions | null): void {
     const same =
       was !== undefined &&
       ended.has(id) === before?.ended.has(id) &&
-      !moved(transcript, before?.transcripts.get(id));
-    next.set(id, same ? was : heardOf(transcript, id, state, was ?? NOTHING));
+      sessions.get(id)?.turn?.startedAtMs === before.sessions.get(id)?.turn?.startedAtMs &&
+      !moved(transcript, before.transcripts.get(id));
+    const first = was ?? firstOf(transcript, ended.has(id));
+    next.set(id, same ? was : heardOf(transcript, id, state, first));
     if (!same) changed = true;
+  }
+  for (const [id, was] of threads) {
+    if (next.has(id) || !killed.has(id)) continue;
+    const last = before?.transcripts.get(id);
+    next.set(id, last === undefined ? was : keptOf(last, was));
+    if (last !== undefined) changed = true;
   }
   if (changed || next.size !== threads.size) useHeardTurns.setState({ threads: next });
 }

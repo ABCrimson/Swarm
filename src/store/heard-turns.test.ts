@@ -4,7 +4,7 @@ import type { DomainEvent } from "#lib/event-bus";
 import { foldLog } from "#lib/recorder/recording";
 import { turnsOf } from "#lib/thread/turns";
 import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-sessions";
-import { useHeardTurns } from "#store/heard-turns";
+import { tailOf, useHeardTurns } from "#store/heard-turns";
 
 const W = "00000000-0000-4000-8000-00000000000a";
 const NOW = 1_798_117_260_000;
@@ -63,12 +63,11 @@ const settles = (seq: number, turnId: string): void =>
   hear(seq, "agent_turn_settled", turnId, { status: "ok", durationMs: 1 });
 /** Each turn on screen, with the message that stands above it. */
 const shown = (): string[] =>
-  turnsOf(foldLog(log, NOW), W, {
-    items: [],
-    streaming: new Map(),
-    ...chat().transcripts.get(W),
-    ...heard(),
-  }).map(({ id, prompt, queued }) => `${id}: ${prompt?.text ?? "-"}${queued ? ", Queued" : ""}`);
+  turnsOf(
+    foldLog(log, NOW),
+    W,
+    tailOf({ items: [], streaming: new Map(), ...chat().transcripts.get(W) }, heard()),
+  ).map(({ id, prompt, queued }) => `${id}: ${prompt?.text ?? "-"}${queued ? ", Queued" : ""}`);
 
 describe("the turns that this window heard", () => {
   beforeEach(() => {
@@ -141,6 +140,75 @@ describe("the turns that this window heard", () => {
     expect(heard()).toMatchObject({ running: null, waiting: [] });
     chat().removeSession(W);
     expect(heard()).toBeUndefined();
+  });
+
+  const receipt = (seq: number, turnId: string, error = "No Live Session For This Worker: gone") =>
+    hear(seq, "agent_turn_settled", turnId, { status: "error", durationMs: 0, error });
+  const [cut, gone] = ["Process Exited Without A Receipt", "worker_killed"];
+  const kill = (seq: number): void => {
+    log.push({ seq, ts: NOW + seq, type: gone, payload: { workerId: W } });
+    chat().removeSession(W, seq);
+  };
+  /** One message that runs, and two that wait behind it. */
+  const queue = (): void => {
+    chat().hydrate(list(100, null));
+    for (const text of ["One", "Two", "Three"]) chat().addUserTurn(W, text.toLowerCase(), text);
+    says(101, "A", "At It.");
+  };
+
+  it.each([
+    ["before", [102, 103, 104, 105]],
+    ["after", [103, 104, 105, 102]],
+  ] as const)(
+    "keep the text of what never ran when its worker is killed, with receipts that came %s it",
+    (_, [ended, second, third, killed]) => {
+      queue();
+      const all = [
+        [ended, () => receipt(ended, "A", cut)],
+        [second, () => receipt(second, "B")],
+        [third, () => receipt(third, "C")],
+        [killed, () => kill(killed)],
+      ] as const;
+      for (const [, happens] of all.toSorted(([a], [b]) => a - b)) happens();
+      log.sort((a, b) => a.seq - b.seq);
+      expect(shown()).toEqual(["A: One", "B: Two", "C: Three"]);
+      expect(heard()).toMatchObject({ running: null, waiting: [], left: [] });
+    },
+  );
+
+  it("say what waited when the worker was killed, and that nothing waits any more", () => {
+    queue();
+    kill(102);
+    expect(shown()).toEqual(["A: One"]);
+    expect(heard()).toMatchObject({ running: null, waiting: [], left: ["two", "three"] });
+    receipt(103, "B");
+    expect(shown()).toEqual(["A: One", "B: Two"]);
+    expect(heard()?.left).toEqual(["three"]);
+  });
+
+  it("give a message that waited when the session exited to the receipt that comes for it", () => {
+    queue();
+    settles(102, "A");
+    chat().endSession(W, 103);
+    expect(shown()).toEqual(["A: One"]);
+    expect(heard()?.left).toEqual(["two", "three"]);
+    receipt(104, "B");
+    expect(shown()).toEqual(["A: One", "B: Two"]);
+    expect(heard()?.left).toEqual(["three"]);
+  });
+
+  it("do not give a message that waited to a turn that ran", () => {
+    queue();
+    chat().endSession(W, 102);
+    settles(103, "B");
+    expect(shown()).toEqual(["A: One", "B: -"]);
+  });
+
+  it("do not begin a turn later than was known before", () => {
+    says(101, "A", "At It.");
+    expect(heard()?.at.get("A")).toBe(NOW);
+    chat().hydrate(list(100, "A"));
+    expect(heard()?.at.get("A")).toBe(NOW - 9000);
   });
 
   it("take the beginning of a turn from the server's list", () => {

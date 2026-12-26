@@ -4,6 +4,7 @@
 import {
   type Lane,
   modelAt,
+  neverRan,
   type Recording,
   SILENT_AFTER_MS,
   tornAfter,
@@ -99,10 +100,12 @@ export interface ThreadSources {
 
 const NOBODY: readonly string[] = [];
 
-/** Whether the last thing heard of the worker is the end of its agent. */
+/** Whether the last thing heard of the worker is the end of its agent, or a receipt for a message that never ran. */
 function agentGone(lane: Lane | null): boolean {
   const exit = lane?.agentExits.at(-1);
-  return exit !== undefined && exit >= (lane?.heard.at(-1) ?? 0);
+  if (lane === null || exit === undefined) return false;
+  const receipts = new Set(lane.turns.filter(neverRan).map(({ seq }) => seq));
+  return exit >= (lane.heard.findLast((seq) => !receipts.has(seq)) ?? 0);
 }
 
 /** The states that say what a thread does now. The others are recorded, or known without the log. */

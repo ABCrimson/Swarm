@@ -259,6 +259,14 @@ describe("a turn that is open", () => {
   it("is silent from when it was last heard, and looked at again a moment later", () => {
     const works = status(open);
     expect(works).toMatchObject({ kind: "working", since: 3000, sinceKnown: false });
+    // The session heard of it before the log did, and that is not taken back.
+    const running = { turn: "T1", since: 1000 };
+    const known = { kind: "working", since: 1000, sinceKnown: true };
+    expect(status(open, { running })).toMatchObject(known);
+    expect(status(open, { running: { ...running, since: 5000 } })).toMatchObject({
+      ...known,
+      since: 3000,
+    });
     const change = nextChange([works], NOW);
     expect(change).toBe(3000 + SILENT_AFTER_MS + 1);
     expect(status(open, { now: (change ?? 0) - 1 }).kind).toBe("working");

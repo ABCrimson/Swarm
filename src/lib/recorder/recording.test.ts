@@ -10,6 +10,7 @@ import {
   foldLog,
   LogFold,
   modelAt,
+  neverRan,
   type Recording,
   SILENT_AFTER_MS,
 } from "#lib/recorder/recording";
@@ -50,6 +51,9 @@ const session = (provider: string, sessionKey = "s") => ({
     capabilities: { nativeCost: provider === "claude_code" },
   },
 });
+
+const STOPPED_AT_THE_QUESTION =
+  "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
 
 /** A recording as plain data, for comparing two of them. */
 const plain = ({ log: rows, ...rest }: Recording) => ({ ...rest, rows: [...rows] });
@@ -256,6 +260,30 @@ describe("turns", () => {
   });
 });
 
+describe("a message that never ran", () => {
+  const killed = { type: "worker_killed", payload: { workerId: A } };
+  const died = settled({ status: "error", error: "Process Exited Without A Receipt" });
+  const unsent = (turnId: string, error = "No Live Session For This Worker: gone") =>
+    settled({ status: "error", error }, turnId);
+
+  it("does not take a kill from the turn that it cut", () => {
+    const { moments } = foldLog(log(died, unsent("u"), unsent("v"), killed));
+    expect(moments.at(-1)).toMatchObject({ kind: "killed", turn: "t" });
+  });
+
+  it.each([
+    ["No Live Session For This Worker: gone", true],
+    ["Turn Rejected: full", true],
+    ["Process Exited Without A Receipt", false],
+    ["The Turn Rejected: x", false],
+  ])("is told by its receipt, which is all there is of it: %s", (error, never) => {
+    const { turns } = foldLog(log(unsent("u", error), call("c", "Bash"), unsent("t", error)));
+    const [alone, worked] = [turns.get("u"), turns.get("t")];
+    expect(alone && neverRan(alone)).toBe(never);
+    expect(worked && neverRan(worked)).toBe(false);
+  });
+});
+
 describe("a shell that exits under a running agent", () => {
   const exit = { type: "worker_state", payload: { workerId: A, state: "error" } };
 
@@ -454,6 +482,9 @@ describe("permission requests", () => {
     [{ status: "failed", exitCode: 2 }, "allowed"],
     ["Exit code 1\nboom", "allowed"],
     ["something else", "unclear"],
+    // Claude Code's words for a call whose question was open when its turn was stopped.
+    [STOPPED_AT_THE_QUESTION, "abandoned"],
+    [`Exit code 1\n${STOPPED_AT_THE_QUESTION}`, "allowed"],
   ])("reads the answer from a failed result: %j", (content, outcome) => {
     const { requests } = foldLog(log(ask({ itemId: "c" }), result("c", content, true)));
     expect(requests.get(1)?.outcome).toBe(outcome);

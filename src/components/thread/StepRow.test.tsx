@@ -89,6 +89,7 @@ describe("StepRow", () => {
     [ask("abandoned", "allow"), ["Allowed", "ls -la"]],
     [ask("unanswered", "deny"), ["Denied", "ls -la"]],
     [ask("abandoned"), ["Not Answered", "ls -la"]],
+    [{ ...ask("abandoned"), untold: true }, ["No Answer Recorded", "ls -la"]],
     // The log's own word stands above it.
     [ask("timedOut", "allow"), ["Auto-Denied", "ls -la"]],
     [

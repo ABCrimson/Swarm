@@ -15,7 +15,16 @@ import {
   wordsOf,
   writtenBy,
 } from "#lib/recorder/payload";
-import type { Lane, PermissionRequest, Recording, ToolCall, Turn } from "#lib/recorder/recording";
+import {
+  isNeverAnswered,
+  isNeverRun,
+  type Lane,
+  neverRan,
+  type PermissionRequest,
+  type Recording,
+  type ToolCall,
+  type Turn,
+} from "#lib/recorder/recording";
 import { SHELLS } from "#lib/thread/ask";
 import type { AgentTranscript, AgentTranscriptItem } from "#store/agent-sessions";
 
@@ -47,6 +56,8 @@ export type TurnItem =
       readonly request: PermissionRequest;
       /** What this window answered; null when nobody here did, or before the answer was sent. */
       readonly answer: PermissionDecision | null;
+      /** Whether it is over and nothing says how: its call may have run, as after an answer of another window. */
+      readonly untold: boolean;
     }
   | {
       readonly kind: "refused";
@@ -92,6 +103,8 @@ export interface HeardTurns {
   readonly prompts: ReadonlyMap<string, string | null>;
   /** When a turn was first heard of while it ran, and when a message was sent that waited, by the id of each. */
   readonly at: ReadonlyMap<string, number>;
+  /** The messages that waited when the session went and have no receipt yet, oldest first: they never ran. */
+  readonly left: readonly string[];
 }
 
 /** What this client heard that the recording, published every 250 ms, does not hold yet. */
@@ -362,13 +375,14 @@ export const answerFor = (
   answer: PermissionDecision | null,
 ): PermissionDecision | null => (UNSAID.has(outcome) ? answer : null);
 
-/** How a request ended when the call it held up did not run, as far as the log says. */
-const NOT_RUN: ReadonlySet<PermissionRequest["outcome"]> = new Set([
-  "denied",
-  "timedOut",
-  "abandoned",
-  "unanswered",
-]);
+/** How a request ended when the call it held up did not run. */
+const NOT_RUN: ReadonlySet<PermissionRequest["outcome"]> = new Set(["denied", "timedOut"]);
+/** How one ended that the log gave up on: no event says an answer, so its call may have run without a result. */
+const GIVEN_UP: ReadonlySet<PermissionRequest["outcome"]> = new Set(["abandoned", "unanswered"]);
+
+/** Whether the result of `call` is what ended `request`, whose turn was stopped before anybody answered. */
+const isRejected = (request: PermissionRequest, call: ToolCall | undefined): boolean =>
+  request.outcome === "abandoned" && call?.endSeq != null && call.endSeq === request.endSeq;
 
 /** The words of a thinking block: Claude Code names them `thinking`. */
 function thoughtOf(content: unknown): string | null {
@@ -381,7 +395,10 @@ const isSaid = (words: string | null): words is string => words !== null && word
 type Answers = ReadonlyMap<number, PermissionDecision>;
 const NO_ANSWERS: Answers = new Map();
 
-/** What the log holds of `turn`. A call whose question is still open is drawn by the question alone. */
+/**
+ * What the log holds of `turn`. A call whose question is still open is drawn by the question alone, and
+ * so is one of which nothing says that it was answered, or what came of it.
+ */
 function recordedItems(recording: Recording, turn: Turn, answers: Answers): TurnItem[] {
   const { log, requests: all } = recording;
   const requests = turn.requests.flatMap((seq) => all.get(seq) ?? []);
@@ -407,23 +424,30 @@ function recordedItems(recording: Recording, turn: Turn, answers: Answers): Turn
   for (const { seq, text: words } of turn.said) {
     if (isSaid(words)) items.push({ kind: "say", seq, at: log.timeOf(seq), text: words });
   }
+  const called = new Map(turn.calls.map((call) => [call.id, call]));
   for (const call of turn.calls) {
     const held = holders.get(call.id);
     const outcome = held?.outcome;
     // It runs from the moment it was allowed, which the log says only with the result, or never.
     const answer = held === undefined ? null : answerFor(held, answers.get(held.seq) ?? null);
     if (outcome === "waiting" && answer !== "allow") continue;
+    if (outcome && GIVEN_UP.has(outcome) && answer === null && call.end === null) continue;
     const { seq, at, endSeq } = call;
     const step = stepKind(call.name, call.input);
+    const stopped = refused.has(call.id) || (held !== undefined && isRejected(held, call));
     const allowed = answer === null ? !(outcome && NOT_RUN.has(outcome)) : answer === "allow";
-    const ran = allowed && !refused.has(call.id);
+    const ran = allowed && !stopped;
     const result = (): unknown =>
       endSeq === null ? undefined : fields(log.find(endSeq)?.payload).content;
     items.push({ kind: "step", seq, at, step, call, ran, result });
   }
   for (const request of requests) {
     const answer = answers.get(request.seq) ?? null;
-    items.push({ kind: "ask", seq: request.seq, at: request.at, request, answer });
+    const untold =
+      answer === null &&
+      GIVEN_UP.has(request.outcome) &&
+      !isRejected(request, called.get(request.call ?? ""));
+    items.push({ kind: "ask", seq: request.seq, at: request.at, request, answer, untold });
   }
   return items.sort((a, b) => a.seq - b.seq);
 }
@@ -454,7 +478,8 @@ function tailItem(row: AgentTranscriptItem, at: number): TurnItem | null {
   const failed = row.result?.isError ?? false;
   const call = { id, seq, at, end: done, endSeq: null, name, input, failed };
   const step = stepKind(name, input);
-  return { kind: "step", seq, at, step, call, ran: true, result: () => row.result?.content };
+  const ran = !failed || !isNeverAnswered(row.result?.content);
+  return { kind: "step", seq, at, step, call, ran, result: () => row.result?.content };
 }
 
 type UserRow = Extract<AgentTranscriptItem, { kind: "user" }>;
@@ -462,7 +487,8 @@ type UserRow = Extract<AgentTranscriptItem, { kind: "user" }>;
 /**
  * Which message of this window began each turn: the oldest one that waited when
  * the turn was first heard of. `prompts` is what was known before, and stands,
- * because a chat forgets it when the turn settles.
+ * because a chat forgets it when the turn settles. The receipt for a message that never ran takes the
+ * oldest one that was `left` when the session went.
  */
 export function pairTurns(
   {
@@ -470,6 +496,7 @@ export function pairTurns(
     streaming,
     turnBubbles,
     prompts: known = new Map(),
+    left = [],
     currentTurnId = null,
   }: LiveTail & { readonly currentTurnId?: string | null },
   recorded: ReadonlyMap<string, Pick<Turn, "seq">> = new Map(),
@@ -477,20 +504,22 @@ export function pairTurns(
   const prompts = new Map(known);
   const taken = new Set(known.values());
   const waiting: UserRow[] = [];
-  const meet = (turn: string, seq = Number.POSITIVE_INFINITY): void => {
+  const unsent = left.filter((id) => !taken.has(id));
+  const meet = (turn: string, seq = Number.POSITIVE_INFINITY, never = false): void => {
     if (prompts.has(turn)) return;
     // A turn that ran already when the message was sent is another's: the log, its event's seq or the chat says so.
     const began = Math.min(seq, recorded.get(turn)?.seq ?? seq);
     const before = began <= (waiting[0]?.sentAfter ?? -1);
     const asked = before || turnBubbles?.get(turn) === "" ? undefined : waiting.shift();
-    prompts.set(turn, asked?.id ?? null);
+    prompts.set(turn, asked?.id ?? (never ? unsent.shift() : null) ?? null);
   };
   for (const row of items) {
     if (row.kind === "user") {
       if (row.failure !== "unsent" && !taken.has(row.id)) waiting.push(row);
       // A sub-agent's question names a turn that is none of this thread's.
     } else if (row.kind !== "permission" || recorded.has(row.payload.turnId)) {
-      meet(row.payload.turnId, Number(row.id));
+      const never = row.kind === "settled" && isNeverRun(row.payload.error);
+      meet(row.payload.turnId, Number(row.id), never);
     }
   }
   for (const { turnId } of streaming.values()) meet(turnId);
@@ -518,11 +547,7 @@ function tailTurns(
 ): Map<string, TailTurn> {
   const { items, streaming } = tail;
   const { prompts, waiting } = pairTurns(tail, recorded);
-  const typed = new Map(
-    items.flatMap((row) =>
-      row.kind === "user" && row.failure !== "unsent" ? [[row.id, row]] : [],
-    ),
-  );
+  const typed = new Map(items.flatMap((row) => (row.kind === "user" ? [[row.id, row]] : [])));
   const held = heldCalls(items);
   /** A chat keeps no times: what it heard is as late as the newest recording, or else as its turn. */
   const timeOf = (turnId: string): number => Math.max(now, tail.at?.get(turnId) ?? 0);
@@ -555,6 +580,8 @@ function tailTurns(
     const item = tailItem(row, at);
     if (item !== null) turn.items.push(item);
   }
+  // Of a chat that went with its worker only the messages are left.
+  for (const [id, asked] of prompts) if (asked !== null && recorded.has(id)) turnOf(id);
   let index = 0;
   for (const { turnId, kind, text: words } of streaming.values()) {
     // After everything that has a seq of its own.
@@ -681,12 +708,14 @@ export function killedTurn(recording: Recording, thread: string): string | null 
   return moment?.kind === "killed" ? moment.turn : null;
 }
 
-/** Tokens in the window at the last settle; null for Claude Code, whose receipt holds only sums. */
+/** Tokens in the window at the last settle of a turn that ran; null for Claude Code, whose receipt holds only sums. */
 export function contextOf(
   recording: Recording,
   thread: string,
 ): { readonly used: number; readonly window: number } | null {
-  const settled = recording.lanes.get(thread)?.turns.findLast(({ endSeq }) => endSeq !== null);
+  const settled = recording.lanes
+    .get(thread)
+    ?.turns.findLast((turn) => turn.endSeq !== null && !neverRan(turn));
   const event = settled?.endSeq == null ? undefined : recording.log.find(settled.endSeq);
   const { last, modelContextWindow } = fields(fields(event?.payload).usage);
   const used = count(fields(last).totalTokens);

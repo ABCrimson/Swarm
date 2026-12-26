@@ -11,6 +11,7 @@ import { useNow } from "#hooks/useNow";
 import { settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
+import { neverRan } from "#lib/recorder/recording";
 import { dollars } from "#lib/recorder/words";
 import { holdLine } from "#lib/thread/hold";
 import type { ThreadStatus } from "#lib/thread/status";
@@ -35,7 +36,7 @@ export interface TurnProps {
   readonly beside: boolean;
   /** Whether some of what the turn did may not be loaded. */
   readonly partial: boolean;
-  /** Whether a kill of its worker ended it: its process did not end by itself. */
+  /** Whether a kill of its worker ended it, or kept it from beginning: its process did not end by itself. */
   readonly killed?: boolean;
   /** Whether its thread has ended: then nothing of it runs, also when no end of the turn was recorded. */
   readonly ended?: boolean;
@@ -122,11 +123,15 @@ function partsOf(
 
 const itemsOf = (entries: readonly Entry[]): TurnItem[] => entries.map(({ item }) => item);
 
+/** Whether `item` was done, or may have been. */
+const isDone = (item: TurnItem): boolean =>
+  item.kind === "step" || (item.kind === "ask" && item.untold);
+
 /** What a settled turn did, in one line; null when nothing of it was recorded. */
 function didLine({ receipt, items }: ThreadTurn): string | null {
   const line = receiptLine(receipt);
   if (line !== "") return line;
-  const steps = items.filter(({ kind }) => kind === "step").length;
+  const steps = items.filter(isDone).length;
   if (steps > 0) return pluralize("Step", steps);
   if (items.some(({ kind }) => kind === "think")) return "Thought";
   return items.some(({ kind }) => kind === "say") ? "Answered" : null;
@@ -151,7 +156,9 @@ function filesLine({ files: { length }, items }: ThreadTurn, partial: boolean): 
     if (partial || edits.some(({ call }) => call.end === null)) {
       return "What It Changed Is Not Wholly Known.";
     }
-    const may = ran.some(({ step }) => step !== "edit" && !CHANGES_NOTHING.has(step));
+    const may =
+      items.some((item) => item.kind === "ask" && item.untold) ||
+      ran.some(({ step }) => step !== "edit" && !CHANGES_NOTHING.has(step));
     return may ? "No File Edits Were Recorded." : "Nothing Was Changed.";
   }
   return `${partial ? "At Least " : ""}${pluralize("Changed File", length)} Kept In The Worktree.`;
@@ -203,7 +210,11 @@ function Now({ status }: { readonly status: ThreadStatus }): React.ReactElement 
   const { kind, since } = status;
   const words =
     kind === "working" ? (
-      <Since since={since} words="Working" form={counted} />
+      status.sinceKnown ? (
+        <Since since={since} words="Working" form={counted} />
+      ) : (
+        <span>Working</span>
+      )
     ) : kind === "needs_you" ? (
       <Since since={since} words="Waiting For Your Answer" form={elapsed} />
     ) : kind === "waiting" ? (
@@ -271,6 +282,7 @@ function Ending({
   /** Of a failure: whether it is only a provider's limit, which waits and is not broken. */
   readonly limited: boolean | null;
   readonly error: string | null;
+  /** What is left of what the turn wrote; empty for one that never began. */
   readonly files: string;
 }): React.ReactElement {
   return (
@@ -451,12 +463,15 @@ export function Turn({
     ));
 
   const early = pluralize("Earlier Step", folded.length);
+  const never = neverRan(turn.turn);
   const did = live ? receiptLine(receiptOf(turn.turn, itemsOf(folded))) : (didLine(turn) ?? "");
-  const facts = live ? (did === "" ? [] : [early]) : costOf(turn.receipt);
+  const facts = live ? (did === "" ? [] : [early]) : never ? [] : costOf(turn.receipt);
   const words = did === "" ? (live ? early : "No Step Recorded") : did;
   // A person ends a turn by a cancel or by a kill, and neither is a fault.
-  const stopped = killed && outcome === "cut";
-  const ending = endingOf(stopped ? "interrupted" : outcome, turn.turn.end);
+  const stopped = killed && (never || outcome === "cut");
+  const ending = never
+    ? "This Message Was Not Sent."
+    : endingOf(stopped ? "interrupted" : outcome, turn.turn.end);
   const failed = outcome === "failed" || outcome === "cut";
 
   return (
@@ -509,7 +524,7 @@ export function Turn({
           words={ending}
           limited={failed && !stopped ? status?.kind === "limited" : null}
           error={failed ? error : null}
-          files={filesLine(turn, partial)}
+          files={never ? "" : filesLine(turn, partial)}
         />
       )}
     </article>

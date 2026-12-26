@@ -2,10 +2,10 @@ import { useState } from "react";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { appLog } from "#lib/recorder/feed";
 import { foldLog, type Recording, tornAfter } from "#lib/recorder/recording";
-import { type HeardTurns, type ThreadTurn, turnsOf } from "#lib/thread/turns";
+import { type ThreadTurn, turnsOf } from "#lib/thread/turns";
 import { type AgentTranscript, useAgentTranscript } from "#store/agent-sessions";
 import { type AnswerState, decisionsIn, useAnswers } from "#store/answers";
-import { useHeardTurns } from "#store/heard-turns";
+import { tailOf, useHeardThread } from "#store/heard-turns";
 
 export interface ThreadTurns {
   readonly turns: readonly ThreadTurn[];
@@ -29,7 +29,7 @@ interface Built {
   readonly thread: string;
   readonly recording: Recording | null;
   readonly transcript: AgentTranscript;
-  readonly heard: HeardTurns | undefined;
+  readonly heard: ReturnType<typeof useHeardThread>;
   readonly answers: ReadonlyMap<number, AnswerState>;
   readonly turns: readonly ThreadTurn[];
 }
@@ -42,7 +42,10 @@ const NO_EVENTS = foldLog([], Date.now());
 function build(from: Omit<Built, "turns">, before?: Built): Built {
   const { thread, recording, transcript, heard, answers } = from;
   const known = before?.thread === thread ? before.turns : NONE;
-  const tail = { ...transcript, ...heard, answers: decisionsIn(answers, transcript.items) };
+  const tail = {
+    ...tailOf(transcript, heard),
+    answers: decisionsIn(answers, transcript.items),
+  };
   // Without the log there is still what this window heard, though nothing says how much came before.
   return { ...from, turns: turnsOf(recording ?? NO_EVENTS, thread, tail, known) };
 }
@@ -67,7 +70,7 @@ export function useThreadTurns(thread: string): ThreadTurns {
     thread,
     recording,
     transcript: useAgentTranscript(thread),
-    heard: useHeardTurns((s) => s.threads.get(thread)),
+    heard: useHeardThread(thread),
     answers: useAnswers((s) => s.answers),
   };
   const [known, setKnown] = useState(() => build(from));
