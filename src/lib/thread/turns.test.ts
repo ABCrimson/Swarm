@@ -40,14 +40,14 @@ function block(seq: number, text: string, turnId = OPEN): DomainEvent {
 }
 
 describe("receiptLine", () => {
-  // The design's own lines, without the time and the price it puts in the same string. Three are
-  // corrected: it counts a file printed with sed, and Claude Code's own rg, as commands, and an rg
-  // with a second command behind it as a search.
+  // The design's own lines, without the time and the price it puts in the same string. Six are
+  // corrected: it counts a file printed with sed, and Claude Code's own rg, as commands, an rg with a
+  // second command behind it as a search, and a command that has no result as run.
   it.each([
     ["5bb84be1-ff54-4df2-a88e-8d79f710b209", "Read 1 File, Edited 1, Ran The Tests"],
     [
       "47021cf2-3b7e-7e4c-a457-3085433dbf49",
-      "Read 3 Files, Edited 1, Ran The Tests, Ran 8 Commands",
+      "Read 3 Files, Edited 1, Ran 8 Commands, Began 1 Command",
     ],
     [
       "608e4509-2599-4b28-bf4f-e3a7fe870a97",
@@ -57,7 +57,7 @@ describe("receiptLine", () => {
     ["b70535d1-261c-4102-a650-65187aee2581", "Read 4 Files, Searched Twice"],
     ["d1f2cd46-44fa-7f64-a680-516a786fdf13", "Read 2 Files, Searched, Ran 2 Commands"],
     ["12a98cec-98b9-7c68-9baa-9027c0893c31", "Edited 3 Files, Ran The Tests, Ran 1 Command"],
-    ["36e2bfb8-ec00-47ad-9534-02d4cd738a99", "Searched, Ran 2 Commands"],
+    ["36e2bfb8-ec00-47ad-9534-02d4cd738a99", "Searched, Ran 1 Command, Began 1 Command"],
     [
       "6df7318b-9570-4cf6-ba40-43e06d80c855",
       "Read 3 Files, Searched 5 Times, Edited 4, Ran 10 Commands",
@@ -74,7 +74,7 @@ describe("receiptLine", () => {
     ["a46bcb30-7c91-474f-a834-40e5e68ac555", "Ran 1 Command"],
     ["3956089c-2184-43a1-bba2-04e33ceb1779", "Ran 1 Command"],
     ["39f5148a-8dde-4b22-a157-3e7555c7afdb", "Read 1 File, Edited 1"],
-    ["9f4f32cb-d3bc-4ff4-b9d3-27d766262fb2", "Read 1 File, Edited 1, Ran 1 Command"],
+    ["9f4f32cb-d3bc-4ff4-b9d3-27d766262fb2", "Read 1 File, Edited 1, Began 1 Command"],
     ["3bf06ee5-e2f3-4a09-b530-73a51afdbde9", "Ran 2 Commands"],
     [
       "633a1493-0192-49ac-81d3-1cbf9da18e96",
@@ -223,7 +223,7 @@ describe("a turn's own", () => {
   ] as const)("call that was asked about and %s ran: %s", (outcome, ran) => {
     const [turn] = turnsOf(endedAs(asked(), outcome), LONE, null);
     expect(turn?.items).toMatchObject([{ kind: "step", ran }, { kind: "ask" }]);
-    expect(turn && receiptLine(turn.receipt)).toBe(ran ? "Ran 1 Command" : "");
+    expect(turn && receiptLine(turn.receipt)).toBe(ran ? "Began 1 Command" : "");
   });
 
   it.each(["abandoned", "unanswered"] as const)(
@@ -256,24 +256,27 @@ describe("a turn's own", () => {
   it.each([
     ["allowed here", STOPPED, "allow", true],
     ["allowed in another window", STOPPED, null, true],
-    // What this window sent stands above words that Claude Code writes for a call it never began, too.
-    ["allowed here, by the words of a call that never ran", REJECTED, "allow", true],
+    // Claude Code writes the same words for a call that it never began, and one of its older builds for one that ran.
+    ["allowed here, by the words of a refusal", REJECTED, "allow", null],
     ["denied here", REJECTED, "deny", false],
-  ] as const)("call that was %s and stopped ran: %#", (_, content, answer, ran) => {
-    const answers = new Map(answer === null ? [] : [[3, answer]]);
-    const [turn] = turnsOf(asked(back(content)), LONE, tail({ answers }));
-    expect(turn?.items).toMatchObject([
-      { kind: "step", ran },
-      { kind: "ask", untold: false },
-    ]);
-    expect(turn && receiptLine(turn.receipt)).toBe(ran ? "Ran 1 Command" : "");
-  });
+  ] as const)(
+    "call that was %s and stopped ran, as far as is known: %#",
+    (_, content, answer, ran) => {
+      const answers = new Map(answer === null ? [] : [[3, answer]]);
+      const [turn] = turnsOf(asked(back(content)), LONE, tail({ answers }));
+      expect(turn?.items).toMatchObject([
+        { kind: "step", ran },
+        { kind: "ask", untold: false },
+      ]);
+      expect(turn && receiptLine(turn.receipt)).toBe(ran ? "Ran 1 Command" : "");
+    },
+  );
 
   it.each([
     ["never asked about, and never begun", REJECTED, null, false],
     ["never asked about, and stopped while it ran", STOPPED, null, true],
     ["stopped while it ran", STOPPED, "expired", true],
-    ["allowed here", REJECTED, "allow", true],
+    ["allowed here", REJECTED, "allow", null],
     ["stopped at its question", REJECTED, "expired", false],
     ["denied here", REJECTED, "deny", false],
   ] as const)(
@@ -555,7 +558,7 @@ describe("a turn's own", () => {
         { kind: "step", ran },
         { kind: "ask", answer },
       ]);
-      expect(turn && receiptLine(turn.receipt)).toBe(ran ? "Ran 1 Command" : "");
+      expect(turn && receiptLine(turn.receipt)).toBe(ran ? "Began 1 Command" : "");
     },
   );
 

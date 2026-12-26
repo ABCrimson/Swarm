@@ -7,6 +7,7 @@ import { escapeForDisplay, escapePathForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clock, clockSeconds, day, elapsed } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
+import { recordedStates } from "#lib/recorder/evidence";
 import type { LogSource } from "#lib/recorder/feed";
 import { keyOf, markOf, titled } from "#lib/recorder/marks";
 import {
@@ -24,7 +25,7 @@ import type { Step } from "#lib/recorder/thread";
 import {
   answerWords,
   askLine,
-  callLine,
+  callTold,
   cutWords,
   dollars,
   remedyWords,
@@ -405,14 +406,15 @@ export function InsideTurn({
 }): React.ReactElement {
   const recording = useDeck(deck, (state) => state.recording);
   const root = recording.lanes.get(turn.worker)?.root ?? null;
+  const states = recordedStates(recording, turn);
   const heading = `Inside This Turn${partlyLoaded(recording, turn) ? ", As Loaded" : ""}`;
   return (
     <section className="rec-inside" aria-labelledby={`inside-${turn.id}`}>
       <h2 id={`inside-${turn.id}`}>{heading}</h2>
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a list that scrolls has to be reachable from the keyboard */}
       <ol tabIndex={0} aria-labelledby={`inside-${turn.id}`}>
-        {turn.calls.map((call) => {
-          const { words, quote } = callLine(call.name, call.input, root);
+        {turn.calls.map((call, index) => {
+          const { words, quote } = callTold(call, states[index] ?? "requested", root);
           return (
             <li
               key={call.id}

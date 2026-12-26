@@ -2,11 +2,12 @@ import { useDeck } from "#hooks/useDeck";
 import { asOf } from "#lib/recorder/as-of";
 import { day, elapsed } from "#lib/recorder/clock";
 import type { Deck } from "#lib/recorder/deck";
+import { recordedStates } from "#lib/recorder/evidence";
 import type { Hit, Present } from "#lib/recorder/layout";
 import { type Recording, waitedUntil } from "#lib/recorder/recording";
 import {
   askLine,
-  callLine,
+  callTold,
   costOf,
   rangeWords,
   runsOn,
@@ -103,7 +104,9 @@ function cardFor(
     }
     case "turn": {
       const { turn, row } = hit;
-      const call = turn.calls.findLast((candidate) => candidate.at <= at);
+      const index = turn.calls.findLastIndex((candidate) => candidate.at <= at);
+      const call = turn.calls[index];
+      const state = call && recordedStates(recording, turn)[index];
       const span =
         turn.end === null
           ? `From ${when(turn.start)}, No End Recorded`
@@ -112,7 +115,7 @@ function cardFor(
         title:
           call === undefined
             ? `${workerName(recording, row.lane.id)}, A Turn`
-            : spoken(callLine(call.name, call.input, row.lane.root)),
+            : spoken(callTold(call, state ?? "requested", row.lane.root)),
         lines: [`${workerName(recording, row.lane.id)}, ${when(call?.at ?? at, true)}`, span],
       };
     }

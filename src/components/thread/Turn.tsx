@@ -11,7 +11,8 @@ import { useNow } from "#hooks/useNow";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
-import { isStoppedRunning, isUnacknowledged, mayHaveRun, neverRan } from "#lib/recorder/recording";
+import { askedOf } from "#lib/recorder/evidence";
+import { isBeforeWriting, isUnacknowledged, mayHaveRun, neverRan } from "#lib/recorder/recording";
 import { cutWords, dollars } from "#lib/recorder/words";
 import { holdLine } from "#lib/thread/hold";
 import { isLimit, type ThreadStatus } from "#lib/thread/status";
@@ -19,6 +20,7 @@ import {
   receiptLine,
   receiptOf,
   type StepKind,
+  stepKind,
   type ThreadTurn,
   type TurnItem,
 } from "#lib/thread/turns";
@@ -68,6 +70,10 @@ interface Entry {
 
 const isSaid = ({ item }: Entry): boolean => item.kind === "say";
 
+/** Whether nobody is known to have answered it, here or elsewhere. */
+const isOpen = ({ item }: Entry): boolean =>
+  item.kind === "ask" && askedOf(item.request, item.answer) === "open";
+
 /** When `item` was over. */
 function endOf(item: TurnItem): number {
   if (item.kind === "step") return item.call.end ?? item.at;
@@ -91,9 +97,7 @@ function entriesOf({ items, turn }: ThreadTurn, status: ThreadStatus | null): re
   let after = turn.start;
   for (const one of items) {
     const item = one === streams ? settled(one) : one;
-    if (item.kind === "ask" && asked !== null) {
-      if (item.seq === asked || item.request.outcome === "waiting") continue;
-    }
+    if (item.seq === asked) continue;
     if (item.kind === "say") said += 1;
     entries.push({ item, after, key: item.kind === "say" ? `say-${said}` : `${item.seq}` });
     after = Math.max(after, endOf(item));
@@ -127,15 +131,21 @@ function partsOf(
 
 const itemsOf = (entries: readonly Entry[]): TurnItem[] => entries.map(({ item }) => item);
 
-/** Whether `item` was done, or may have been. */
-const isDone = (item: TurnItem): boolean =>
-  item.kind === "step" || (item.kind === "ask" && item.untold);
+/** Whether `item` is a question that stands alone for what it was about: the thread has no row of its call. */
+function standsAlone(item: TurnItem, items: readonly TurnItem[]): boolean {
+  if (item.kind !== "ask") return false;
+  const { call } = item.request;
+  return items.every((one) => one.kind !== "step" || one.call.id !== call);
+}
 
 /** What a settled turn did, in one line; null when nothing of it was recorded. */
 function didLine({ receipt, items }: ThreadTurn): string | null {
   const line = receiptLine(receipt);
   if (line !== "") return line;
-  const steps = items.filter(isDone).length;
+  // What was done, and what may have been.
+  const steps = items.filter(
+    (item) => item.kind === "step" || item.kind === "block" || standsAlone(item, items),
+  ).length;
   if (steps > 0) return pluralize("Step", steps);
   if (items.some(({ kind }) => kind === "think")) return "Thought";
   return items.some(({ kind }) => kind === "say") ? "Answered" : null;
@@ -152,9 +162,18 @@ function costOf({ durationMs, dollars: price, tokens }: ThreadTurn["receipt"]): 
 /** Steps that change no file. A command, another tool or a subagent may, and the log does not say so. */
 const CHANGES_NOTHING: ReadonlySet<StepKind> = new Set(["read", "search", "tasks"]);
 
-/** Whether nothing says how much of an edit was written: it has no result, and may never have begun, or was stopped while it ran. */
+/** Whether nothing says how much of an edit was written: it has no result, or one of a failure that may have come after a part of it. */
 const isHalfWritten = ({ step, call, result }: Extract<TurnItem, { kind: "step" }>): boolean =>
-  step === "edit" && (call.end === null || (call.failed && isStoppedRunning(result())));
+  step === "edit" && (call.end === null || (call.failed && !isBeforeWriting(result())));
+
+/** Whether what `item` is about may have changed a file: a question may have been allowed, and its call is then in no row. */
+function mayHaveChanged(item: TurnItem, items: readonly TurnItem[]): boolean {
+  if (item.kind === "block") return !item.reads;
+  if (item.kind !== "ask" || !(item.untold || standsAlone(item, items))) return false;
+  const { request, answer } = item;
+  const { tool, input } = request;
+  return askedOf(request, answer) !== "denied" && !CHANGES_NOTHING.has(stepKind(tool, input));
+}
 
 /** What is left of what a turn wrote. With a part of it not loaded, nothing is said of the whole. */
 function filesLine({ files: { length }, items, turn }: ThreadTurn, partial: boolean): string {
@@ -165,7 +184,7 @@ function filesLine({ files: { length }, items, turn }: ThreadTurn, partial: bool
       return "What It Changed Is Not Wholly Known.";
     }
     const may =
-      items.some((item) => item.kind === "ask" && item.untold) ||
+      items.some((item) => mayHaveChanged(item, items)) ||
       ran.some(({ step }) => step !== "edit" && !CHANGES_NOTHING.has(step));
     return may ? "No File Edits Were Recorded." : "Nothing Was Changed.";
   }
@@ -492,8 +511,12 @@ export function Turn({
   const { outcome, start, error, cancelled } = turn.turn;
   const isTurn = turn.unstarted === null;
   const live = isTurn && outcome === "open";
-  const held = touched === null ? [...reading] : [...reading, touched];
-  const { folded, standing, answer } = partsOf(entriesOf(turn, status), live, held);
+  const entries = entriesOf(turn, status);
+  // One question is asked at a time, below. Each other one that is open says so where it stands.
+  const next = live && status?.kind === "needs_you" ? entries.filter(isOpen) : [];
+  const held = [...reading, ...next.map(({ item }) => item.seq)];
+  if (touched !== null) held.push(touched);
+  const { folded, standing, answer } = partsOf(entries, live, held);
   const open = chosen ?? (!live && reading.size > 0);
 
   // When the turn settles its standing steps go behind the line, and the focus of one with them.
@@ -521,6 +544,7 @@ export function Turn({
             root={root}
             provider={provider}
             live={live && !ended}
+            next={next.some((one) => one.item === item)}
             wasOpen={opened.has(item.seq)}
             onOpen={(seq, isOpen) => {
               setOpened((was) => changed(was, seq, isOpen));

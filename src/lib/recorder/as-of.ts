@@ -12,6 +12,7 @@ import {
   type LaneEnd,
   type Moment,
   type PermissionRequest,
+  partlyLoaded,
   type Recording,
   SILENT_AFTER_MS,
   search,
@@ -120,11 +121,12 @@ function askedAt(request: PermissionRequest | undefined, seq: number): QuestionS
 
 /** The newest call of `turn` that was known at `seq` to have begun and had no result. */
 function callAt(
-  { requests }: Recording,
+  recording: Recording,
   { provider }: Lane,
   turn: Turn,
   seq: number,
 ): ToolCall | null {
+  const { requests } = recording;
   const held = new Map(turn.requests.map((one) => [requests.get(one)?.call, requests.get(one)]));
   const open = turn.calls.filter((c) => c.seq <= seq && (c.endSeq === null || c.endSeq > seq));
   const states = callStates(
@@ -134,6 +136,7 @@ function callAt(
       asked: askedAt(held.get(call.id), seq),
     })),
     provider,
+    partlyLoaded(recording, turn),
   );
   return open[states.lastIndexOf("began")] ?? null;
 }

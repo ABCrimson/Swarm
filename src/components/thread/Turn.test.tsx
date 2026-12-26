@@ -217,13 +217,19 @@ describe("Turn", () => {
   });
 
   it("says that nothing was changed only when nothing that ran could have changed a file", () => {
-    const as = (step: StepKind, end: number | null = NOW, ran: boolean | null = true) => {
+    const as = (
+      step: StepKind,
+      end: number | null = NOW,
+      ran: boolean | null = true,
+      back = "<tool_use_error>String to replace not found in file.</tool_use_error>",
+    ) => {
       const [first] = done.items.filter((item) => item.kind === "step");
       if (first === undefined) throw new Error("No step");
       const item = {
         ...first,
         step,
         ran,
+        result: () => back,
         call: { ...first.call, end, failed: end !== null },
       };
       const turn = { ...done.turn, outcome: "failed" as const };
@@ -239,6 +245,10 @@ describe("Turn", () => {
       expect(as(step)).toContain("No File Edits Were Recorded.");
     }
     expect(as("edit", null)).toContain("What It Changed Is Not Wholly Known.");
+    // One that failed on the way may have written a part.
+    expect(as("edit", NOW, true, "EIO: i/o error, write")).toContain(
+      "What It Changed Is Not Wholly Known.",
+    );
     // Of a call that was only requested nobody knows either; one that was not run changed nothing.
     expect(as("edit", null, null)).toContain("What It Changed Is Not Wholly Known.");
     expect(as("command", null, null)).toContain("No File Edits Were Recorded.");

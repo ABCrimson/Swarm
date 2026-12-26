@@ -6,19 +6,22 @@ import type { PermissionDecision } from "#lib/agent-events";
 import { pluralize } from "#lib/format";
 import { momentOf } from "#lib/recorder/as-of";
 import {
+  type Answers,
   askedOf,
   type CallState,
   callStates,
+  heardCalls,
   type KnownCall,
+  NO_ANSWERS,
   type QuestionState,
+  recordedCalls,
+  refusalsIn,
 } from "#lib/recorder/evidence";
 import {
-  askedCall,
   count,
   fields,
   relativePath,
   SUBAGENT_TOOLS,
-  sameInput,
   text,
   unwrapped,
   wordsOf,
@@ -29,6 +32,7 @@ import {
   onlyReceipt,
   type PermissionRequest,
   type Prompt,
+  partlyLoaded,
   type Recording,
   type ToolCall,
   type Turn,
@@ -48,12 +52,7 @@ import {
   wordlessOf,
   wordsOfMessage,
 } from "#lib/thread/messages";
-import {
-  type AgentTranscript,
-  type AgentTranscriptItem,
-  askSeq,
-  type PermissionItem,
-} from "#store/agent-sessions";
+import type { AgentTranscript } from "#store/agent-sessions";
 
 export type StepKind =
   "read" | "search" | "edit" | "test" | "command" | "subagent" | "thread" | "tasks" | "tool";
@@ -97,6 +96,17 @@ export type TurnItem =
       readonly at: number;
       readonly tool: string;
       readonly reason: string | null;
+    }
+  /** What a provider did itself and reports only once it is over: a search of the web, a picture, a message to a sub-agent. */
+  | {
+      readonly kind: "block";
+      readonly seq: number;
+      readonly at: number;
+      /** What the provider calls it. */
+      readonly name: string;
+      readonly content: unknown;
+      /** Whether it is of a kind that changes nothing. */
+      readonly reads: boolean;
     };
 
 type Step = Extract<TurnItem, { kind: "step" }>;
@@ -108,6 +118,8 @@ export interface Receipt {
   readonly searches: number;
   readonly tests: number;
   readonly commands: number;
+  /** Commands and tests that began and have no result: nobody knows that they ran to an end. */
+  readonly begun: number;
   readonly subagents: number;
   readonly threads: number;
   /** Null for a settlement the adapter wrote for a dead process. */
@@ -148,7 +160,7 @@ export interface HeardTurns {
 export type LiveTail = Pick<AgentTranscript, "items" | "streaming"> &
   Partial<Pick<AgentTranscript, "turnBubbles" | "currentTurnId"> & HeardTurns> & {
     /** What this window answered, by the seq of the request: the log may not say it yet, or never. */
-    readonly answers?: ReadonlyMap<number, PermissionDecision>;
+    readonly answers?: Answers;
   };
 
 /**
@@ -345,6 +357,7 @@ export function receiptOf(turn: Turn, items: readonly TurnItem[]): Receipt {
   const read = new Set<string>();
   const edited = new Set<string>();
   let started = 0;
+  let begun = 0;
   const by: Record<StepKind, number> = {
     read: 0,
     search: 0,
@@ -358,6 +371,10 @@ export function receiptOf(turn: Turn, items: readonly TurnItem[]): Receipt {
   };
   for (const item of items) {
     if (item.kind !== "step" || !item.ran) continue;
+    if (item.call.end === null && item.step !== "subagent") {
+      if (item.step === "command" || item.step === "test") begun += 1;
+      continue;
+    }
     by[item.step] += 1;
     if (!landed(item.call)) continue;
     if (item.step === "thread") started += 1;
@@ -372,6 +389,7 @@ export function receiptOf(turn: Turn, items: readonly TurnItem[]): Receipt {
     searches: by.search,
     tests: by.test,
     commands: by.command,
+    begun,
     subagents: by.subagent,
     threads: started,
     durationMs: turn.startKnown && turn.end !== null ? turn.end - turn.start : null,
@@ -384,13 +402,14 @@ const times = (n: number): string => (n === 1 ? "" : n === 2 ? " Twice" : ` ${n}
 
 /** "Read 6 Files, Edited 3, Ran The Tests Twice"; empty when the turn only spoke. */
 export function receiptLine(receipt: Receipt): string {
-  const { read, edited, searches, tests, commands, subagents, threads } = receipt;
+  const { read, edited, searches, tests, commands, begun, subagents, threads } = receipt;
   return [
     read > 0 && `Read ${pluralize("File", read)}`,
     searches > 0 && `Searched${times(searches)}`,
     edited > 0 && (read > 0 ? `Edited ${edited}` : `Edited ${pluralize("File", edited)}`),
     tests > 0 && `Ran The Tests${times(tests)}`,
     commands > 0 && `Ran ${pluralize("Command", commands)}`,
+    begun > 0 && `Began ${pluralize("Command", begun)}`,
     subagents > 0 && `Asked ${pluralize("Subagent", subagents)}`,
     threads > 0 && `Started ${pluralize("Thread", threads)}`,
   ]
@@ -408,8 +427,13 @@ const RAN: Readonly<Record<CallState, boolean | null>> = {
 };
 
 /** The steps of `calls`, which are those of one turn, from the seq after `newest` on. A question that is open stands for its call. */
-function stepsOf(calls: readonly KnownCall[], provider: string | null, newest = -1): Step[] {
-  const states = callStates(calls, provider);
+function stepsOf(
+  calls: readonly KnownCall[],
+  provider: string | null,
+  partial: boolean,
+  newest = -1,
+): Step[] {
+  const states = callStates(calls, provider, partial);
   return calls.flatMap(({ call, result }, index) => {
     const state = states[index] ?? "requested";
     const { seq, at, name, input } = call;
@@ -439,28 +463,31 @@ const isSaid = (words: string | null): words is string => words !== null && word
 const cutAt = (partial: unknown): { readonly cut?: true } =>
   partial === true ? { cut: true } : {};
 
-type Answers = ReadonlyMap<number, PermissionDecision>;
-const NO_ANSWERS: Answers = new Map();
+/** What a provider does itself that changes nothing, by the names of its blocks and, for Claude's `server_tool_use`, of its tools. */
+const BLOCKS_THAT_READ: ReadonlySet<string> = new Set([
+  "webSearch",
+  "web_search",
+  "web_search_tool_result",
+  "web_fetch",
+  "web_fetch_tool_result",
+  "imageView",
+  "contextCompaction",
+  "redacted_thinking",
+]);
 
-/** What the log holds of the calls of `turn`. `refused` are the calls that the provider refused by itself. */
-function recordedCalls(
-  { log, requests }: Recording,
-  turn: Turn,
-  answers: Answers,
-  refused: ReadonlySet<string> = new Set(),
-): KnownCall[] {
-  const asked = new Map(
-    turn.requests.flatMap((seq) => {
-      const request = requests.get(seq);
-      return request ? [[request.call, askedOf(request, answers.get(seq) ?? null)]] : [];
-    }),
-  );
-  return turn.calls.map((call) => ({
-    call,
-    result: () =>
-      call.endSeq === null ? undefined : fields(log.find(call.endSeq)?.payload).content,
-    asked: refused.has(call.id) ? "denied" : (asked.get(call.id) ?? null),
-  }));
+/** What a block says, or that it stands there; null for one of nothing, and for a call, which has a row of its own. */
+function blockItem(seq: number, at: number, payload: unknown): TurnItem | null {
+  const { kind, content, partial } = fields(payload);
+  if (kind === "text" || kind === "thinking") {
+    const words = kind === "text" ? wordsOf(content) : thoughtOf(content);
+    if (!isSaid(words)) return null;
+    const said = kind === "text" ? "say" : "think";
+    return { kind: said, seq, at, text: words, ...cutAt(partial) };
+  }
+  if (kind === "tool_use") return null;
+  const called = kind === "server_tool_use" ? text(fields(content).name) : null;
+  const name = called ?? text(kind) ?? "unknown";
+  return { kind: "block", seq, at, name, content, reads: BLOCKS_THAT_READ.has(name) };
 }
 
 /** What the log holds of `turn`. */
@@ -472,34 +499,24 @@ function recordedItems(
 ): TurnItem[] {
   const { log } = recording;
   const items: TurnItem[] = [];
-  /** The calls the provider refused by itself: its report bears the call's id. */
-  const refused = new Set<string>();
-  // Thoughts and reported denials are in no list of the fold.
   for (const { type, seq, payload } of log.between(turn.seq, turn.lastSeq)) {
-    const p = fields(payload);
-    if (p.workerId !== turn.worker || p.turnId !== turn.id) continue;
-    const at = log.timeOf(seq);
-    if (type === "agent_block" && p.kind === "thinking") {
-      const thought = thoughtOf(p.content);
-      if (isSaid(thought)) {
-        items.push({ kind: "think", seq, at, text: thought, ...cutAt(p.partial) });
-      }
-    } else if (type === "agent_permission_request" && p.suggestedDecision === "deny") {
-      const call = text(p.requestId);
-      if (call !== null) refused.add(call);
-      const tool = text(p.tool) ?? "A Tool";
-      items.push({ kind: "refused", seq, at, tool, reason: text(p.message) });
-    }
+    const { workerId, turnId, kind } = fields(payload);
+    if (type !== "agent_block" || workerId !== turn.worker || turnId !== turn.id) continue;
+    // What was said is in a list of the fold, below.
+    const item = kind === "text" ? null : blockItem(seq, log.timeOf(seq), payload);
+    if (item !== null) items.push(item);
+  }
+  const refusals = refusalsIn(recording, turn);
+  for (const { seq, tool, reason } of refusals) {
+    items.push({ kind: "refused", seq, at: log.timeOf(seq), tool, reason });
   }
   for (const { seq, text: words, partial } of turn.said) {
     if (!isSaid(words)) continue;
     items.push({ kind: "say", seq, at: log.timeOf(seq), text: words, ...cutAt(partial) });
   }
+  const calls = recordedCalls(recording, turn, answers, refusals);
   const steps = new Map(
-    stepsOf(recordedCalls(recording, turn, answers, refused), provider).map((one) => [
-      one.call.id,
-      one,
-    ]),
+    stepsOf(calls, provider, partlyLoaded(recording, turn)).map((one) => [one.call.id, one]),
   );
   for (const seq of turn.requests) {
     const request = recording.requests.get(seq);
@@ -523,77 +540,6 @@ interface TailTurn {
   readonly items: TurnItem[];
   /** Whether anything of it is newer than the recording. */
   fresh: boolean;
-}
-
-type CallRow = Extract<AgentTranscriptItem, { kind: "tool_call" }>;
-
-/** What the chat, or an answer of this window that it may not have, says of a question. */
-function heardAsked(row: PermissionItem, answers: Answers): QuestionState {
-  const { state, by, payload } = row;
-  if (payload.suggestedDecision === "deny") return "denied";
-  const sent = by === undefined ? answers.get(askSeq(row) ?? -1) : undefined;
-  const now = sent ?? state;
-  if (now === "allow") return "allowed";
-  if (now === "deny") return "denied";
-  if (now === "pending" || now === "answering") return "open";
-  return by === undefined || by === "provider" ? "untold" : "denied";
-}
-
-/** What the chat holds of the calls of each turn that has one newer than `newest`, tied to their questions as the log ties them. */
-function heardCalls(
-  { items, answers = NO_ANSWERS }: LiveTail,
-  newest: number,
-  root: string | null,
-  timeOf: (turn: string) => number,
-): ReadonlyMap<string, KnownCall[]> {
-  const all = items.filter((row) => row.kind === "tool_call");
-  const fresh = new Set(
-    all.flatMap((row) => (Number(row.id) > newest && !isNoTurns(row) ? row.payload.turnId : [])),
-  );
-  const rows = all.filter((row) => fresh.has(row.payload.turnId) && !isNoTurns(row));
-  const asked = new Map<CallRow, QuestionState>();
-  for (const ask of items) {
-    if (ask.kind !== "permission" || !fresh.has(ask.payload.turnId)) continue;
-    const { turnId, requestId, tool, input, suggestedDecision } = ask.payload;
-    const says = heardAsked(ask, answers);
-    const named = suggestedDecision === "deny" ? requestId : askedCall(ask.payload);
-    const row = rows.find((one) => {
-      const { payload, result } = one;
-      if (payload.turnId !== turnId) return false;
-      if (named !== null) return payload.toolUseId === named;
-      return (
-        payload.name === tool &&
-        !asked.has(one) &&
-        (says !== "open" || result === null) &&
-        sameInput(payload.input, input, root)
-      );
-    });
-    if (row !== undefined) asked.set(row, says);
-  }
-  const known = rows.map((row): KnownCall & { readonly turn: string } => {
-    const { turnId: turn, toolUseId: id, name, input } = row.payload;
-    const at = timeOf(turn);
-    const end = row.result === null ? null : at;
-    const failed = row.result?.isError ?? false;
-    return {
-      turn,
-      call: { id, seq: Number(row.id), at, end, endSeq: null, name, input, failed },
-      result: () => row.result?.content,
-      asked: asked.get(row) ?? null,
-    };
-  });
-  return Map.groupBy(known, ({ turn }) => turn);
-}
-
-/** The words of `row` until the recording has them; null for what is no words. */
-function tailWords(row: AgentTranscriptItem, at: number): TurnItem | null {
-  if (row.kind !== "block") return null;
-  const { kind, content, partial } = row.payload;
-  const words =
-    kind === "thinking" ? thoughtOf(content) : kind === "text" ? wordsOf(content) : null;
-  if (!isSaid(words)) return null;
-  const seq = Number(row.id);
-  return { kind: kind === "thinking" ? "think" : "say", seq, at, text: words, ...cutAt(partial) };
 }
 
 /** A message of this window that no row of the log is loaded for. */
@@ -666,17 +612,33 @@ function tailTurns(
   const prompts = new Map([...paired.prompts, ...receipts]);
   /** A chat keeps no times: what it heard is as late as the newest recording, or else as its turn. */
   const timeOf = (turnId: string): number => Math.max(recording.now, tail.at?.get(turnId) ?? 0);
-  const root = lane?.root ?? null;
+  const answers = tail.answers ?? NO_ANSWERS;
+  // Only a turn with a call that the recording does not have yet is read here.
+  const fresh = new Set(
+    items.flatMap((row) =>
+      row.kind === "tool_call" && Number(row.id) > newest && !isNoTurns(row)
+        ? row.payload.turnId
+        : [],
+    ),
+  );
+  const heard = heardCalls(
+    items.filter((row) => !isNoTurns(row)),
+    lane?.root ?? null,
+    { holds: (id) => fresh.has(id), timeOf, answers },
+  );
   const steps = new Map(
-    [...heardCalls(tail, newest, root, timeOf)].flatMap(([id, calls]) => {
+    [...heard].flatMap(([id, calls]) => {
       const turn = recorded.get(id);
       const here = new Set(calls.map(({ call }) => call.id));
       // The chat may have come in the middle of the turn, and one that it missed can be open.
-      const before =
-        turn === undefined ? [] : recordedCalls(recording, turn, tail.answers ?? NO_ANSWERS);
+      const before = turn === undefined ? [] : recordedCalls(recording, turn, answers);
       const missed = before.filter(({ call }) => !here.has(call.id));
       const known = [...missed, ...calls];
-      return stepsOf(known, lane?.provider ?? null, newest).map((step) => [step.seq, step]);
+      const partial = turn !== undefined && partlyLoaded(recording, turn);
+      return stepsOf(known, lane?.provider ?? null, partial, newest).map((step) => [
+        step.seq,
+        step,
+      ]);
     }),
   );
   const turns = new Map<string, TailTurn>();
@@ -697,7 +659,9 @@ function tailTurns(
     const turn = turnOf(turnId);
     if (row.kind === "permission" || Number(row.id) <= newest) continue;
     turn.fresh = true;
-    const item = steps.get(Number(row.id)) ?? tailWords(row, timeOf(turnId));
+    const words =
+      row.kind === "block" ? blockItem(Number(row.id), timeOf(turnId), row.payload) : null;
+    const item = steps.get(Number(row.id)) ?? words;
     if (item !== null) turn.items.push(item);
   }
   // Of a chat that went with its worker only the messages are left.

@@ -9,7 +9,7 @@ import { useThreads } from "#hooks/useThreads";
 import type { AgentSessionSnapshot } from "#lib/agent-events";
 import type { DomainEvent } from "#lib/event-bus";
 import type { FeedState } from "#lib/recorder/feed";
-import { foldLog } from "#lib/recorder/recording";
+import { foldLog, LogFold } from "#lib/recorder/recording";
 import { agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-sessions";
 import { useAnswers } from "#store/answers";
@@ -225,12 +225,27 @@ describe("the tile while its thread lives", () => {
     ]);
   });
 
-  it("shows no question that waits behind the one that is asked", () => {
-    const both = [calls(2, "A", "Bash", COMMAND), asks(3, "A"), calls(4, "A", "Bash", COMMAND)];
-    hear([spawned, ...both, asks(5, "A")]);
+  it("asks one question at a time, and names each other one in its turn", async () => {
+    const second = { command: "cat b" };
+    const other = event(5, "agent_permission_request", {
+      turnId: "A",
+      requestId: "q5",
+      tool: "Bash",
+      input: second,
+    });
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A"), calls(4, "A", "Bash", second)]);
+    hear([other, ...[6, 7, 8, 9, 10, 11].map((seq) => says(seq, "A", `Then ${seq}.`))]);
     render(<Thread />);
     expect(screen.getAllByRole("region", { name: "Waiting For Your Answer" })).toHaveLength(1);
-    expect(turns()[0]?.steps).toEqual([]);
+    expect(card()).toHaveTextContent("rm -r build");
+    // It is not folded away either.
+    expect(turns()[0]?.steps).toEqual(["Asks cat b"]);
+    expect(screen.getByText("Answer The Question Below First")).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(card()).toHaveTextContent("cat b");
+    expect(screen.queryByText("Asks")).toBeNull();
   });
 
   it.each([
@@ -324,7 +339,7 @@ describe("the tile while its thread lives", () => {
       const allowed = name === "Allow Once";
       fireEvent.click(
         screen.getByRole("button", {
-          name: allowed ? /^Ran 1 Command/ : /^1 Step/,
+          name: allowed ? /^Began 1 Command/ : /^1 Step/,
           expanded: false,
         }),
       );
@@ -517,7 +532,7 @@ describe("the tile while its thread lives", () => {
       useWorkerStore.setState({ workers: new Map() });
     });
     rerender(<Thread />);
-    fireEvent.click(screen.getByRole("button", { name: /^Ran 1 Command/, expanded: false }));
+    fireEvent.click(screen.getByRole("button", { name: /^Began 1 Command/, expanded: false }));
     expect(turns()[0]?.steps).toEqual([
       "Began rm -r build No Result Recorded",
       "Allowed rm -r build",
@@ -639,6 +654,182 @@ describe("the tile while its thread lives", () => {
     expect(turns()[0]?.steps).toEqual(["Running rm -r build"]);
   });
 
+  describe("a turn that was stopped", () => {
+    const REJECTED =
+      "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file).";
+    const NOTE = { file_path: "/w/n.txt", content: "x" };
+    const RM = { command: "rm -rf old" };
+    const UNKNOWN = "What It Changed Is Not Wholly Known.";
+    const NOTHING = "Nothing Was Changed.";
+    const inA = (seq: number, type: string, more: object) =>
+      event(seq, type, { turnId: "A", ...more });
+    const codex = event(2, "agent_session_started", {
+      provider: "codex",
+      sessionKey: "own",
+      cwd: "/w",
+      capabilities: { nativeCost: false },
+    });
+    const block = (seq: number, kind: string, content: object) =>
+      inA(seq, "agent_block", { blockIndex: seq, kind, content });
+    const back = (seq: number, toolUseId: string, content: unknown) =>
+      inA(seq, "agent_tool_result", { toolUseId, isError: true, content });
+    const asksOf = (seq: number, tool: string, input: object, more: object = {}) =>
+      inA(seq, "agent_permission_request", { requestId: "q", tool, input, ...more });
+    const allowed = (seq: number, turnId = "A") =>
+      inA(seq, "agent_permission_resolved", {
+        turnId,
+        requestId: "q",
+        by: "user",
+        decision: "allow",
+      });
+    /** The line over the steps, the steps, and what is said of the files. */
+    const told = (...events: readonly DomainEvent[]) => {
+      hear([spawned, ...events, settles(20, "A", { status: "error", error: "Turn Cancelled" })]);
+      render(<Thread />);
+      const line = document.querySelector(".fold .did")?.textContent;
+      const fold = screen.queryAllByRole("button", { expanded: false });
+      for (const one of fold) if (one.matches(".fold")) fireEvent.click(one);
+      const rows = [...document.querySelectorAll(".step-line .what")].map((row) =>
+        [...row.children].map((part) => part.textContent).join(" · "),
+      );
+      const files = document.querySelector(".ending p")?.textContent?.replace(/^.*?\d\. /, "");
+      return { line, steps: turns()[0]?.steps, rows, files };
+    };
+
+    const COLLAB = {
+      type: "collabAgentToolCall",
+      id: "x1",
+      tool: "spawnAgent",
+      prompt: "Delete The Old Folder",
+    };
+    const PICTURE = { type: "imageGeneration", id: "g", savedPath: "/w/a.png" };
+    const SEARCH = { type: "webSearch", id: "s", query: "tide tables" };
+    it.each<[string, readonly DomainEvent[], string, string]>([
+      [
+        "a Codex sub-agent was allowed something",
+        [
+          inA(4, "agent_permission_request", {
+            turnId: "SUB",
+            requestId: "q",
+            tool: "commandExecution",
+            input: { threadId: "sub", turnId: "SUB", itemId: "i1", ...RM },
+          }),
+          allowed(5, "SUB"),
+        ],
+        "1 Step",
+        "Allowed rm -rf old",
+      ],
+      [
+        "it was allowed more than it had",
+        [asksOf(4, "permissions", { itemId: "i9", permissions: { network: true } }), allowed(5)],
+        "1 Step",
+        "Allowed permissions",
+      ],
+      [
+        "it gave a sub-agent work",
+        [block(4, "collabAgentToolCall", COLLAB)],
+        "1 Step",
+        "Recorded Collab Agent Tool Call",
+      ],
+      [
+        "it drew a picture",
+        [block(4, "webSearch", SEARCH), block(5, "imageGeneration", PICTURE)],
+        "2 Steps",
+        "Recorded Image Generation",
+      ],
+    ])("does not say that nothing was changed where %s", (_, events, line, step) => {
+      const seen = told(codex, inA(3, "agent_turn_dispatched", {}), ...events);
+      expect(seen).toMatchObject({ line, files: "No File Edits Were Recorded." });
+      expect(seen.steps?.at(-1)).toBe(step);
+    });
+
+    it("says what a provider did itself, and that a search changed nothing", () => {
+      const tool = { type: "server_tool_use", name: "web_search", input: { query: "moon phases" } };
+      expect(
+        told(
+          block(3, "webSearch", SEARCH),
+          block(4, "server_tool_use", tool),
+          block(5, "redacted_thinking", { type: "redacted_thinking", data: "x" }),
+        ),
+      ).toMatchObject({
+        line: "3 Steps",
+        rows: ["Web Search · tide tables", "Web Search · moon phases", "Redacted Thinking"],
+        files: NOTHING,
+      });
+      fireEvent.click(screen.getByRole("button", { name: /tide tables/ }));
+      expect(screen.getByRole("region", { name: "What Was Recorded" })).toHaveTextContent(
+        '"id": "s"',
+      );
+    });
+
+    it("says of what a provider did itself the same before the log has it", () => {
+      hear([spawned, says(2, "A", "Now.")]);
+      hear([block(3, "collabAgentToolCall", COLLAB)], false);
+      render(<Thread />);
+      expect(turns()[0]?.steps).toEqual(["Recorded Collab Agent Tool Call"]);
+    });
+
+    it.each([
+      ["Write", NOTE, UNKNOWN],
+      ["Bash", RM, "No File Edits Were Recorded."],
+    ] as const)(
+      "does not know of a call that was allowed and then rejected whether it ran: %s",
+      (tool, input, files) => {
+        const seen = told(
+          calls(3, "A", tool, input),
+          asksOf(4, tool, input, { toolUseId: "c3" }),
+          allowed(5),
+          back(6, "c3", REJECTED),
+        );
+        expect(seen).toMatchObject({ line: "1 Step", files });
+        expect(seen.steps?.[0]).toMatch(/^Requested /);
+        expect(screen.queryByText("Failed")).toBeNull();
+      },
+    );
+
+    it.each([
+      "<tool_use_error>InputValidationError: Bash failed due to the following issue:</tool_use_error>",
+      "<tool_use_error>Error: No such tool available: Bash</tool_use_error>",
+    ])("does not say that a call ran which was refused before it began: %s", (words) => {
+      const seen = told(calls(3, "A", "Bash", RM), back(4, "c3", words));
+      expect(seen).toMatchObject({ line: "1 Step", steps: ["Not Run rm -rf old"], files: NOTHING });
+      fireEvent.click(screen.getByRole("button", { name: /Not Run/ }));
+      expect(screen.getByRole("region", { name: "What Came Back" })).toHaveTextContent(words);
+    });
+
+    it.each([
+      [
+        "A safety monitor blocked this turn, so this tool call was cancelled. If it had already started, some of its effects may have happened.",
+        UNKNOWN,
+      ],
+      ["ENOSPC: no space left on device, write", UNKNOWN],
+      ["<tool_use_error>File has not been read yet.</tool_use_error>", NOTHING],
+    ])("says of an edit that failed only what is known: %s", (words, files) => {
+      expect(told(calls(3, "A", "Write", NOTE), back(4, "c3", words)).files).toBe(files);
+    });
+
+    it("counts a command without a result as begun, and not as run", () => {
+      expect(told(calls(3, "A", "Bash", RM))).toMatchObject({
+        line: "Began 1 Command",
+        steps: ["Began rm -rf old No Result Recorded"],
+      });
+    });
+  });
+
+  it("does not say that a call runs which may stand behind one that is not loaded", () => {
+    const [first, ...more] = [
+      calls(12, "A", "Bash", COMMAND),
+      calls(13, "A", "Bash", { command: "ls" }),
+    ];
+    const fold = new LogFold();
+    fold.append([first as DomainEvent]);
+    const recording = fold.snapshot(NOW, { earlier: true });
+    feed.state = { status: "ready", error: null, recording } as FeedState;
+    hear([first as DomainEvent, ...more], false);
+    render(<Thread />);
+    expect(turns()[0]?.steps).toEqual(["Requested rm -r build", "Requested ls"]);
+  });
+
   // What Claude Code 2.1.358 did with these pairs, with the disk watched. In the first four the second
   // call never began while the first was open; in the last it ran beside it, and nothing said so.
   describe("a call without a result behind another", () => {
@@ -709,7 +900,7 @@ describe("the tile while its thread lives", () => {
         useWorkerStore.setState({ workers: new Map() });
         render(<Thread />);
         expect(document.querySelector(".fold")).toHaveTextContent(
-          asked === null ? /^Ran 1 Command\d/ : /^2 Steps\d/,
+          asked === null ? /^Began 1 Command\d/ : /^2 Steps\d/,
         );
         open();
         expect(turns()[0]?.steps).toEqual([

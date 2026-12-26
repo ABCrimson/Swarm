@@ -165,7 +165,9 @@ describe("tell, for events the night does not have", () => {
     const called = call && momentAt(recording, call.seq);
     const result = call?.endSeq != null ? momentAt(recording, call.endSeq) : null;
     if (!(called && result)) throw new Error("the night has a call with a result");
-    expect(tell(recording, result).words).toBe(`Done ${tell(recording, called).words}`);
+    expect(tell(recording, called).words).toMatch(/^Requested/);
+    expect(tell(recording, result).words).not.toMatch(/^(?:Requested|Began)/);
+    expect(tell(recording, result).quote).toBe(tell(recording, called).quote);
     const ship = [...recording.ships.values()][0];
     const started = ship && momentAt(recording, ship.seq);
     expect(started && tell(recording, started).words).toBe("Started To Ship");

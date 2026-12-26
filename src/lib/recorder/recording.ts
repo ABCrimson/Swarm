@@ -106,8 +106,13 @@ const REJECTED =
 /** How its result for a call begins that it left out where nobody stopped the turn. */
 const LEFT_OUT =
   /^\[Tool call (?:skipped|not run|not completed): [^\]]*\b(?:before this call ran|did not run|had no effects)\b/;
-/** What such a result goes on to say of a call that ran: its opening words are wrong then. */
-const STOPPED_RUNNING = /\bstopped while running\b|\bmay have run in part or in full\b/;
+/** How it begins for a call that it refused for its tool or its input, before anything of it was begun. */
+const REFUSED_INPUT = /^<tool_use_error>(?:InputValidationError:|Error: No such tool available\b)/;
+/** How it begins for a call whose tool looked at its input and did nothing with it. A tool that threw, and one that was cancelled, may have acted. */
+const LOOKED_ONLY = /^<tool_use_error>(?!Error calling tool|Error: Streaming fallback|Cancelled\b)/;
+/** What such a result goes on to say of a call that ran, or may have: its opening words are wrong then. */
+const STOPPED_RUNNING =
+  /\bstopped while running\b|\bmay have run in part or in full\b|\bsome of its effects may have happened\b/;
 /** The scheduler's words for a message that no session ran to its end (`agent/scheduler.rs`). */
 const RECEIPT = /^(?:No Live Session For This Worker|Turn Rejected)(?::|$)/;
 /** What follows them where Codex had been given the message and never acknowledged it (`send_turn`, `agent/codex.rs`). */
@@ -853,6 +858,16 @@ const isNeverAnswered = (content: unknown): boolean => {
   const words = wordsOf(content) ?? "";
   return (REJECTED.test(words) || LEFT_OUT.test(words)) && !isStoppedRunning(content);
 };
+
+/** Whether a failed result says itself that its call never began, which holds for one that was allowed, too. */
+export const isNeverBegun = (content: unknown): boolean => {
+  const words = wordsOf(content) ?? "";
+  return (LEFT_OUT.test(words) || REFUSED_INPUT.test(words)) && !isStoppedRunning(content);
+};
+
+/** Whether a failed result is known to come before its tool wrote anything. */
+export const isBeforeWriting = (content: unknown): boolean =>
+  LOOKED_ONLY.test(wordsOf(content) ?? "");
 
 /** Whether `error` of a settlement is the scheduler's own: no agent reported anything of the turn. */
 export const isReceipt = (error: string | null | undefined): boolean => RECEIPT.test(error ?? "");

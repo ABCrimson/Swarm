@@ -4,12 +4,18 @@
 // run only where that follows from what was recorded. Pure.
 
 import type { PermissionDecision } from "#lib/agent-events";
+import { askedCall, fields, sameInput, text } from "#lib/recorder/payload";
 import {
   CODEX_ASKS,
+  isNeverBegun,
   type PermissionRequest,
+  partlyLoaded,
+  type Recording,
   requestOutcome,
   type ToolCall,
+  type Turn,
 } from "#lib/recorder/recording";
+import { type AgentTranscriptItem, askSeq, type PermissionItem } from "#store/agent-sessions";
 
 /**
  * What is known of the question that a call was held up by. `denied`: nobody allowed it.
@@ -66,26 +72,36 @@ const ONLY_READS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "WebFet
 /** How Claude Code names a tool of an MCP server, which writes its own results. */
 const OF_A_SERVER = "mcp__";
 
-/** What the result of a call says of it. Its question decides only where the words of a failure do not. */
+/**
+ * What the result of a call says of it. A provider writes the words of a refusal for a call that it
+ * stopped while it ran, too, and a server may write them after it did the work: where the call was
+ * allowed, or nothing tells that it was asked about, they prove nothing. Words that say of Claude
+ * Code's own call that it never began do.
+ */
 function resulted({ call, result, asked }: KnownCall): CallState {
-  const outcome = requestOutcome(call.failed, result());
+  const back = result();
+  const outcome = requestOutcome(call.failed, back);
   if (outcome === "allowed") return "ran";
-  // An older Claude Code writes the words of a refusal for a call that it stopped while it ran, too.
-  if (asked === "allowed") return "ran";
   if (asked === "denied") return "notRun";
-  if (outcome === "unclear") return "ran";
-  // A server can write the words of a refusal after it did the work: without a question they prove nothing.
-  return asked === null && call.name.startsWith(OF_A_SERVER) ? "requested" : "notRun";
+  const never = isNeverBegun(back);
+  if (outcome === "unclear" && !never) return "ran";
+  if (call.name.startsWith(OF_A_SERVER)) return asked === "untold" ? "notRun" : "requested";
+  return asked === "allowed" && !never ? "requested" : "notRun";
 }
 
 /**
  * What became of each of `calls`, which are those of one turn in their order. One without a result
  * has begun only if `provider` reports calls as they start, as Codex does, if it is the first that has
- * none, or if it and all before it that have none only read and wait for no answer.
+ * none, or if it and all before it that have none only read and wait for no answer. Where the turn is
+ * only `partial`ly loaded, one that has none may stand before the first of them.
  */
-export function callStates(calls: readonly KnownCall[], provider: string | null): CallState[] {
-  let first = true;
-  let onlyReads = true;
+export function callStates(
+  calls: readonly KnownCall[],
+  provider: string | null,
+  partial = false,
+): CallState[] {
+  let first = !partial;
+  let onlyReads = !partial;
   return calls.map((known) => {
     const { call, asked } = known;
     if (call.end !== null) return resulted(known);
@@ -96,4 +112,140 @@ export function callStates(calls: readonly KnownCall[], provider: string | null)
     if (asked === "denied") return "notRun";
     return begun && asked !== "untold" ? "began" : "requested";
   });
+}
+
+/** What this window answered, by the seq of the request. */
+export type Answers = ReadonlyMap<number, PermissionDecision>;
+export const NO_ANSWERS: Answers = new Map();
+
+/** A report that the provider refused a call by itself. */
+export interface Refusal {
+  readonly seq: number;
+  /** The id of the call; null where the report names none. */
+  readonly call: string | null;
+  readonly tool: string;
+  readonly reason: string | null;
+}
+
+/** The refusals that the log holds of `turn`: they are in no list of the fold. */
+export function refusalsIn({ log }: Recording, turn: Turn): Refusal[] {
+  const refusals: Refusal[] = [];
+  for (const { type, seq, payload } of log.between(turn.seq, turn.lastSeq)) {
+    if (type !== "agent_permission_request") continue;
+    const p = fields(payload);
+    if (p.workerId !== turn.worker || p.turnId !== turn.id || p.suggestedDecision !== "deny") {
+      continue;
+    }
+    const tool = text(p.tool) ?? "A Tool";
+    refusals.push({ seq, call: text(p.requestId), tool, reason: text(p.message) });
+  }
+  return refusals;
+}
+
+/** What the log holds of the calls of `turn`. */
+export function recordedCalls(
+  recording: Recording,
+  turn: Turn,
+  answers: Answers = NO_ANSWERS,
+  refusals: readonly Refusal[] = [],
+): KnownCall[] {
+  const { log, requests } = recording;
+  const refused = new Set(refusals.map(({ call }) => call));
+  const asked = new Map(
+    turn.requests.flatMap((seq) => {
+      const request = requests.get(seq);
+      return request ? [[request.call, askedOf(request, answers.get(seq) ?? null)]] : [];
+    }),
+  );
+  return turn.calls.map((call) => ({
+    call,
+    result: () =>
+      call.endSeq === null ? undefined : fields(log.find(call.endSeq)?.payload).content,
+    asked: refused.has(call.id) ? "denied" : (asked.get(call.id) ?? null),
+  }));
+}
+
+/** What the log says became of each call of `turn`, in the order of its calls. */
+export const recordedStates = (recording: Recording, turn: Turn): CallState[] =>
+  callStates(
+    recordedCalls(recording, turn, NO_ANSWERS, refusalsIn(recording, turn)),
+    recording.lanes.get(turn.worker)?.provider ?? null,
+    partlyLoaded(recording, turn),
+  );
+
+type CallRow = Extract<AgentTranscriptItem, { kind: "tool_call" }>;
+
+/** What a chat, or an answer of this window that it may not have, says of a question. */
+function heardAsked(row: PermissionItem, answers: Answers): QuestionState {
+  const { state, by, payload } = row;
+  if (payload.suggestedDecision === "deny") return "denied";
+  const sent = by === undefined ? answers.get(askSeq(row) ?? -1) : undefined;
+  const now = sent ?? state;
+  if (now === "allow") return "allowed";
+  if (now === "deny") return "denied";
+  if (now === "pending" || now === "answering") return "open";
+  return by === undefined || by === "provider" ? "untold" : "denied";
+}
+
+/** What a chat says of a call: the row that tells it, too. */
+export interface HeardCall extends KnownCall {
+  readonly row: CallRow;
+}
+
+/** What the `items` of a chat hold of the calls of the turns that `holds` names, by turn, tied to their questions as the log ties them. */
+export function heardCalls(
+  items: readonly AgentTranscriptItem[],
+  root: string | null,
+  {
+    holds,
+    timeOf = () => 0,
+    answers = NO_ANSWERS,
+  }: {
+    readonly holds?: (turn: string) => boolean;
+    /** A chat keeps no times. */
+    readonly timeOf?: (turn: string) => number;
+    readonly answers?: Answers;
+  } = {},
+): ReadonlyMap<string, HeardCall[]> {
+  const turns = Map.groupBy(
+    items.filter((row) => row.kind === "tool_call"),
+    ({ payload }) => payload.turnId,
+  );
+  const asked = new Map<CallRow, QuestionState>();
+  for (const ask of items) {
+    if (ask.kind !== "permission" || holds?.(ask.payload.turnId) === false) continue;
+    const { turnId, requestId, tool, input, suggestedDecision } = ask.payload;
+    const says = heardAsked(ask, answers);
+    const named = suggestedDecision === "deny" ? requestId : askedCall(ask.payload);
+    const row = turns.get(turnId)?.find((one) => {
+      const { payload, result } = one;
+      if (named !== null) return payload.toolUseId === named;
+      return (
+        payload.name === tool &&
+        !asked.has(one) &&
+        (says !== "open" || result === null) &&
+        sameInput(payload.input, input, root)
+      );
+    });
+    if (row !== undefined) asked.set(row, says);
+  }
+  return new Map(
+    [...turns].flatMap(([turn, rows]) => {
+      if (holds?.(turn) === false) return [];
+      const at = timeOf(turn);
+      const calls = rows.map((row): HeardCall => {
+        const { payload, result } = row;
+        const { toolUseId: id, name, input } = payload;
+        const end = result === null ? null : at;
+        const failed = result?.isError ?? false;
+        return {
+          row,
+          call: { id, seq: Number(row.id), at, end, endSeq: null, name, input, failed },
+          result: () => result?.content,
+          asked: asked.get(row) ?? null,
+        };
+      });
+      return [[turn, calls]];
+    }),
+  );
 }

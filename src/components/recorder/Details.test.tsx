@@ -4,13 +4,14 @@
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Details } from "#components/recorder/Details";
+import { Details, InsideTurn } from "#components/recorder/Details";
 import type { DomainEvent } from "#lib/event-bus";
 import { turnStart } from "#lib/recorder/as-of";
 import { Deck } from "#lib/recorder/deck";
 import type { LogSource } from "#lib/recorder/feed";
 import { foldLog, LogFold, type Moment, type Recording } from "#lib/recorder/recording";
 import { momentAt } from "#lib/recorder/thread";
+import { spoken, tell } from "#lib/recorder/words";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
 const DESK = "00000000-0000-4000-8000-00000000000a";
@@ -56,6 +57,79 @@ const readFrom =
     through: null,
   });
 const chain = () => screen.getAllByRole("listitem").map((item) => item.textContent);
+
+describe("inside a turn", () => {
+  const REJECTED =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file).";
+  const of = (seq: number, type: string, payload: object): DomainEvent => ({
+    seq,
+    ts: START + seq * 1000,
+    type,
+    payload: { workerId: DESK, turnId: "t", ...payload },
+  });
+  const call = (seq: number, name: string, input: object) =>
+    of(seq, "agent_tool_call", { toolUseId: `c${seq}`, name, input });
+  const back = (seq: number, id: number, content: string, isError = true) =>
+    of(seq, "agent_tool_result", { toolUseId: `c${id}`, isError, content });
+  const RM = { command: "rm -rf old" };
+  const recorded = foldLog([
+    of(1, "worker_spawned", { name: "Tides" }),
+    of(2, "agent_turn_dispatched", {}),
+    call(3, "Bash", { command: "ls" }),
+    back(4, 3, "a.txt", false),
+    call(5, "Bash", RM),
+    of(6, "agent_permission_request", { requestId: "q", toolUseId: "c5", tool: "Bash", input: RM }),
+    of(7, "agent_permission_resolved", { requestId: "q", by: "user", decision: "deny" }),
+    back(8, 5, "Denied By The User"),
+    call(9, "Write", { file_path: "/w/n.txt", content: "x" }),
+    back(10, 9, REJECTED),
+    of(11, "agent_permission_request", {
+      requestId: "c12",
+      tool: "WebFetch",
+      input: {},
+      suggestedDecision: "deny",
+    }),
+    call(12, "WebFetch", { url: "https://example.com" }),
+    back(13, 12, "Not Allowed In This Mode"),
+    call(14, "Bash", { command: "sleep 8" }),
+    call(15, "Read", { file_path: "/w/a.txt" }),
+  ]);
+  const deck = new Deck(
+    { recording: recorded, now: recorded.to, live: new Set([DESK]), left: null },
+    { from: null },
+  );
+
+  it("says of each call only what the log says became of it", () => {
+    const turn = recorded.turns.get("t");
+    if (turn === undefined) throw new Error("no turn");
+    render(<InsideTurn deck={deck} turn={turn} />);
+    const said = [...document.querySelectorAll(".rec-inside li span")].map((one) =>
+      one.textContent.trim(),
+    );
+    expect(said).toEqual([
+      "Ran ls",
+      "Not Run rm -rf old",
+      "Not Run, To Edit /w/n.txt",
+      "Not Run, To Fetch https://example.com",
+      "Began sleep 8",
+      "Requested, To Read /w/a.txt",
+    ]);
+  });
+
+  it("says the same of a call and of its result where they stand alone", () => {
+    const told = (seq: number) => {
+      const moment = momentAt(recorded, seq);
+      return moment && spoken(tell(recorded, moment));
+    };
+    expect([3, 4, 5, 8, 15].map(told)).toEqual([
+      "Requested ls",
+      "Ran ls",
+      "Requested rm -rf old",
+      "Not Run rm -rf old",
+      "Requested, To Read /w/a.txt",
+    ]);
+  });
+});
 
 describe("a cause that is not loaded", () => {
   it("is read from the log, back to its root", async () => {

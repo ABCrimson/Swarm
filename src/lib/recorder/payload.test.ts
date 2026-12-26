@@ -18,6 +18,7 @@ describe("sameInput", () => {
     ["C:/w/n.txt", "c:\\w\\n.txt", null, true],
     ["./a/../n.txt", "/w/n.txt", "/w", true],
     ["a/n.txt", "/w/n.txt", "/w", false],
+    ["n.txt", "/w/b/n.txt", "/w", false],
     ["N.txt", "/w/n.txt", "/w", false],
     // On POSIX a backslash is a letter of a name.
     ["a\\n.txt", "/w/a/n.txt", "/w", false],
@@ -27,6 +28,12 @@ describe("sameInput", () => {
   ] as const)("compares %s with %s from %s: %s", (typed, asked, root, same) => {
     expect(sameInput(at(typed), at(asked), root)).toBe(same);
     expect(sameInput(at(typed), at(asked, "y"), root)).toBe(false);
+  });
+
+  it("compares the path of a notebook as that of any file", () => {
+    const cell = (notebook_path: string) => ({ notebook_path, new_source: "1" });
+    expect(sameInput(cell("a.ipynb"), cell("/w/a.ipynb"), "/w")).toBe(true);
+    expect(sameInput(cell("a.ipynb"), cell("/w/b.ipynb"), "/w")).toBe(false);
   });
 
   it("compares every other input as it is", () => {

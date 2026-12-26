@@ -105,9 +105,10 @@ export function keyOf({ kind, seq }: Moment): string {
   return `${kind}:${seq}`;
 }
 
-/** A log identifier such as `worker_paused` as a label. */
+/** A log identifier such as `worker_paused` or `webSearch` as a label. */
 export function titled(name: string): string {
   return escapeForDisplay(name)
+    .replaceAll(/([a-z])([A-Z])/g, "$1 $2")
     .split(/[_\s-]+/)
     .filter((word) => word !== "")
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))

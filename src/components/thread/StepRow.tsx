@@ -7,6 +7,7 @@ import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clockSeconds } from "#lib/recorder/clock";
 import { answerFor } from "#lib/recorder/evidence";
+import { titled } from "#lib/recorder/marks";
 import { count, fields, text } from "#lib/recorder/payload";
 import {
   type EndedBy,
@@ -140,6 +141,16 @@ function askWords({
   return [sent ? DECIDED[sent] : ANSWERS[outcome], null];
 }
 
+/** Of a question behind the one that is asked. */
+const NEXT = "Answer The Question Below First";
+
+/** What a provider did itself was about: the fields that say it, in the order in which they do. */
+function aboutBlock(content: unknown): string | null {
+  const { query, path, prompt, input } = fields(content);
+  const saved = own(content, "savedPath");
+  return text(query) ?? text(path) ?? text(saved) ?? text(prompt) ?? text(fields(input).query);
+}
+
 /** Of a thought that was stopped in the middle. */
 const CUT_OFF = "Cut Off";
 
@@ -150,14 +161,14 @@ const begin = (line: string): string => line.slice(0, LINE_LETTERS).toWellFormed
 const unmarked = (line: string): string =>
   line.replaceAll(/\*\*(?=\S)([^*]+)(?<=\S)\*\*/g, "$1").replaceAll(/`([^`]+)`/g, "$1");
 
-function wordsOf(item: TurnItem, root: string | null, live: boolean): Words {
+function wordsOf(item: TurnItem, root: string | null, live: boolean, next: boolean): Words {
   switch (item.kind) {
     case "step":
       return callWords(item, root, live);
     case "ask": {
       const { tool, input } = item.request;
       const { quote } = callLine(tool, input, root);
-      const [verb, note] = askWords(item);
+      const [verb, note] = next ? ["Asks", NEXT] : askWords(item);
       return { verb, ...code(quote ?? escapeForDisplay(tool), note) };
     }
     case "refused": {
@@ -165,6 +176,13 @@ function wordsOf(item: TurnItem, root: string | null, live: boolean): Words {
       return {
         verb: "Refused",
         ...code(escapeForDisplay(tool), reason && escapeForDisplay(reason)),
+      };
+    }
+    case "block": {
+      const about = aboutBlock(item.content);
+      return {
+        verb: "Recorded",
+        ...prose(titled(item.name), about && escapeForDisplay(about)),
       };
     }
     default: {
@@ -266,6 +284,10 @@ function Detail({
       return <AskDetail request={item.request} provider={provider} />;
     case "refused":
       return <Prose text={item.reason ?? "The Provider Gave No Reason"} />;
+    case "block":
+      return (
+        <Output name="What Was Recorded" value={JSON.stringify(item.content, null, 2) ?? ""} />
+      );
     default:
       return <Markdown text={item.text} />;
   }
@@ -280,6 +302,7 @@ export function StepRow({
   root,
   provider = null,
   live = false,
+  next = false,
   wasOpen = false,
   onOpen,
 }: {
@@ -290,17 +313,19 @@ export function StepRow({
   readonly provider?: string | null;
   /** Whether its turn runs, so that a call that began and has no result still does. */
   readonly live?: boolean;
+  /** Whether it is a question that waits behind the one that is asked. */
+  readonly next?: boolean;
   /** Whether it was open where it stood before: a step moves into its turn's fold. */
   readonly wasOpen?: boolean;
   readonly onOpen?: (seq: number, open: boolean) => void;
 }): React.ReactElement {
   const [open, setOpen] = useState(wasOpen);
   const { kind, seq, at } = item;
-  const { verb, target, code: isCode, note } = wordsOf(item, root, live);
-  // One that was not run neither failed nor took time.
-  const call = kind === "step" && item.ran !== false ? item.call : null;
+  const { verb, target, code: isCode, note } = wordsOf(item, root, live, next);
+  // One that is not known to have run is not said to have failed, or to have taken time.
+  const call = kind === "step" && item.ran === true ? item.call : null;
   const failed = kind === "step" && call?.failed === true;
-  const lost = call?.end === null && !live;
+  const lost = kind === "step" && item.ran !== false && item.call.end === null && !live;
   const lasted = call === null || call.end === null ? 0 : call.end - call.at;
   return (
     <div className="step" data-seq={seq} data-kind={kind} data-open={open ? "" : undefined}>

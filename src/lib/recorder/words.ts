@@ -8,6 +8,7 @@ import { pluralize } from "#lib/format";
 import type { LaneAt } from "#lib/recorder/as-of";
 import { clock, clockSeconds, DAY_MS, day, elapsed } from "#lib/recorder/clock";
 import type { Need, Needs } from "#lib/recorder/digest";
+import { type CallState, recordedStates } from "#lib/recorder/evidence";
 import { titled } from "#lib/recorder/marks";
 import { type Action, describeCall } from "#lib/recorder/payload";
 import {
@@ -17,6 +18,7 @@ import {
   type PermissionRequest,
   type Prompt,
   type Recording,
+  type ToolCall,
   tornAfter,
   tornIn,
   wasStopped,
@@ -134,6 +136,48 @@ const TO_DO: Readonly<Record<string, string>> = {
   Using: "To Use",
 };
 
+const DONE: Readonly<Record<string, string>> = {
+  Editing: "Edited",
+  Reading: "Read",
+  Running: "Ran",
+  Fetching: "Fetched",
+  "Searching For": "Searched For",
+  Subagent: "Asked A Subagent:",
+  Using: "Used",
+};
+
+const STATES: Readonly<Record<Exclude<CallState, "ran">, string>> = {
+  notRun: "Not Run",
+  began: "Began",
+  requested: "Requested",
+  held: "Requested",
+};
+
+/** A call and what became of it: "Ran", "Not Run", "Began" or "Requested", and the command. */
+export function callTold(
+  { name, input, failed }: Pick<ToolCall, "name" | "input" | "failed">,
+  state: CallState,
+  root: string | null,
+): Line {
+  const call = callLine(name, input, root);
+  const what = TO_DO[call.words] ?? "To Use";
+  if (state === "ran") {
+    // A command that failed ran all the same. A file that could not be read was not read.
+    const done = failed && call.words !== "Running" ? `Failed ${what}` : DONE[call.words];
+    return { ...call, words: done ?? "Used" };
+  }
+  // A command says by itself what was to be done.
+  const words = STATES[state];
+  return { ...call, words: call.words === "Running" ? words : `${words}, ${what}` };
+}
+
+/** A call by itself, with no claim of what became of it: the command, or "Edit" and the path. */
+export function callName({ name, input }: ToolCall, root: string | null): string {
+  const call = callLine(name, input, root);
+  if (call.words === "Running" && call.quote !== null) return call.quote;
+  return spoken({ ...call, words: (TO_DO[call.words] ?? "To Use").replace(/^To /, "") });
+}
+
 /** What a request asks for: "To Run" and the command. */
 export function askLine(recording: Recording, request: PermissionRequest): Line {
   const root = recording.lanes.get(request.worker)?.root ?? null;
@@ -231,11 +275,15 @@ export function tell(recording: Recording, moment: Moment): Line {
       return line("Wrote", escapePathForDisplay(moment.path), true);
     case "called":
     case "result": {
-      const calls = recording.turns.get(moment.turn)?.calls;
-      const call = calls?.find(({ id }) => id === moment.call);
-      if (call === undefined) return line("Used A Tool");
-      const said = callLine(call.name, call.input, lane?.root ?? null);
-      return moment.kind === "called" ? said : { ...said, words: `Done ${said.words}` };
+      const turn = recording.turns.get(moment.turn);
+      const index = turn?.calls.findIndex(({ id }) => id === moment.call) ?? -1;
+      const call = turn?.calls[index];
+      if (turn === undefined || call === undefined) {
+        return line(moment.kind === "called" ? "Requested A Tool" : "Got A Tool's Result");
+      }
+      // The event of a call says that it was asked for, and no more.
+      const state = moment.kind === "called" ? undefined : recordedStates(recording, turn)[index];
+      return callTold(call, state ?? "requested", lane?.root ?? null);
     }
     case "other":
       return line("Recorded", escapeForDisplay(moment.type), true);
@@ -382,7 +430,7 @@ const REMEDIES: Readonly<Record<string, string>> = {
 
 /** What the ship error's `remedy` id (`ShipRemedy`, `git/ship/error.rs`) asks for; an id this build does not know is shown as it is. */
 export function remedyWords(remedy: string): string {
-  return REMEDIES[remedy] ?? titled(remedy.replaceAll(/([a-z])([A-Z])/g, "$1 $2"));
+  return REMEDIES[remedy] ?? titled(remedy);
 }
 
 /** How a request ended, by its own row; `took` is how long it waited. */

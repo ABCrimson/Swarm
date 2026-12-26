@@ -241,11 +241,11 @@ describe("what the log says of an end", () => {
     ]);
   });
 
-  it("believes an Allow over words that a stopped call comes back with", () => {
+  it("believes a result that says its call never ran, though that was allowed", () => {
     const words = "[Tool call not run: the turn was stopped before this call ran]";
     const rows = [calls("c"), asks("q", "c"), ends("q", "user", { decision: "allow" })];
     expect(itemsOf([...rows, back("c", words, true), settles(STOP)])).toEqual([
-      ["c", true],
+      ["c", false],
       ["allowed", false],
     ]);
   });
