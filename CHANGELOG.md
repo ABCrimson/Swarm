@@ -38,6 +38,9 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - **The Recorder loads the newest 5,000 events first and earlier ones on request.** A stretch it could not read says Not Loaded and is never drawn as quiet. [The Flight Recorder](docs/recorder.md) says what the event log cannot tell.
 - **The app notes when its window was last in view.** The time stays in the browser's `localStorage` (`swarm.recorder.absence`), and only the Recorder reads it.
 - **A page that attaches late sees the agents that run and can answer what they ask.** `list_agent_sessions` returns every live session with its running turn and open questions, and the turn slots. The page reads it after every attach, so a question survives a reload and can be answered from a second browser. Allow stays off, with the reason and a Retry, until the whole request is on screen; Deny works throughout. A list that cannot be read is said, with a Retry that stays up until a list is read.
+- **The event log says what became of every message to an agent.** `agent_send_turn` writes `agent_turn_requested` before the message is queued and returns its `requestId` and `seq`; `agent_turn_dispatched` says when the provider has the message and names its turn; and one `agent_turn_settled` ends it, also when the session is stopped, the worker is killed, the provider crashes or the app closes. Every event of the turn carries the message's `seq` as `causeSeq`. A turn that Codex runs by itself has a start and an ending too.
+- **Every question an agent asks leaves one row that says how it ended.** `agent_permission_resolved` names who or what ended it: a person's answer, the time that ran out, a stopped turn, the provider, or the end of the turn or the session. `agent_permission_respond` returns `{ applied }`, so of two windows that answer at once one learns that the other was first, and takes a `note` that Claude Code reads with a denial.
+- **The text of the messages you send to an agent is kept in the event log.** It passes through the redactor, which knows common token shapes and nothing else, and is cut at 256 KiB; the agent gets it as you typed it. Nothing deletes it yet. Settings says what the log keeps, and [SECURITY.md](SECURITY.md) says what it does not hide.
 
 ### Changed
 
@@ -107,6 +110,9 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - **The desktop app no longer embeds source maps.** A release build leaves them out of the executable, which removes about 3.7 MB of compressed files that nothing in a release build could read. `pnpm build --sourcemap` writes them, and the `swarmd --serve-ui` bundle keeps its own.
 - **An agent's chat stays readable after its session ends**, until its worker is killed, and a message whose turn never began reads Not Sent.
 - **A toast's action is 44 px tall in a window under 760 px wide.**
+- **A message whose ending is not known says so.** Once a later turn has begun or the session has ended, it reads Outcome Unknown in the chat and the Recorder, where the chat would have gone on showing Working….
+- **Closing the app or stopping `swarmd` can take up to 1 s longer**, in which the log gets the endings of the messages that were still open. The worst case for `swarmd` is about 53.5 s before the event drain.
+- **A command that Codex left running ends with its session.** A stop or a kill also ends a dev server that Codex's shell started and that would have outlived it.
 
 ### Fixed
 
@@ -251,6 +257,13 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - **Making an open worker terminal taller on a Windows host no longer erases its scrollback.** The console reprints its screen after a resize, and that overwrote earlier lines the terminal had pulled back into view. `worker_spawned` and `list_workers` now carry `windowsBuild`, the host's Windows build number (`null` elsewhere), so the terminal leaves those lines in scrollback, also in a browser on another system. On builds before 21376 (Windows 10 among them), whose console does not rewrap lines, the terminal no longer rewraps them either when its width changes. Reopening the terminal afterwards replays the output at the new size and can still lose those lines.
 - **A Codex approval nobody answered no longer outlives its turn in the adapter**, a sub-agent's included.
 - **In WebKit the agent chat stays at its newest row when that row grows**, in a pane a fraction of a pixel tall.
+- **What you stopped reads as stopped.** A turn that a person ended by Stop, a kill or closing the app reads Turn Stopped in the chat, and Stopped in the ship preview and a pull request's Causal Record, where it was told as a failure. A tool call that was denied or never allowed reads Not Run.
+- **What an agent had said when its turn ended early stays.** The words that were still streaming at a stop, a kill or a crash are saved as an `agent_block` marked `partial`, so a reload and a second window show them too.
+- **A stopped Codex session keeps its last lines.** SWARM waits up to 1 s for Codex to exit and reads its output to the end before it settles the turn, and the end of a command that outlives its turn is in the log.
+- **Closing the app ends a message to a Codex that hangs.** The wait for Codex to exit was 3 s, longer than the 2.5 s that a closing app gives its sessions, so the message was left without an ending.
+- **A killed Codex worker leaves no private home behind.** Codex exits while the `git clone` of its plugin catalog still writes in that folder, so the deletion could fail. SWARM now ends what Codex leaves running and tries for up to 5 s, and the next start deletes the homes of workers that are gone.
+- **The dock and launcher badge drops a question when the log says it ended**, also when it was answered in a browser. (macOS and Linux)
+- **The words of a request that Claude Code makes again are not shown twice.** The chat drops what the first try had streamed.
 
 ### Security
 
@@ -275,6 +288,8 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 
 ---
 - **A Codex command request that names neither a command nor a host to reach can only be denied**, and says so; Allow used to be offered for it. Allow also arms anew whenever the arguments beside it change.
+- **A token in a worker's name is masked before it reaches the branch and the event log.**
+- **A token right after an escape or an underscore is masked**, as in `\nsk-…` inside JSON text, `%3Dsk-…` or `OPENAI_sk-proj-…`. The time the redactor takes grows with the length of the text and no faster.
 
 ## [0.14.1] - 2026-12-01
 
