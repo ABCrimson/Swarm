@@ -2,14 +2,15 @@
 //!
 //! A provider that needs a human decision emits `agent_permission_request`
 //! without a suggested decision (one with a suggested decision reports a
-//! denial the provider already made, and asks nothing). The event stream
-//! has no event for an answered question, because the webview closes it
-//! in its own store, so the shell keeps its own set: a question opens on
-//! that event (from the [`crate::startup`] event callback), closes when
-//! `agent_permission_respond` for it succeeds (from
-//! [`crate::commands`]), and every question of a worker closes when its
-//! turn settles or its session exits, since none can outlive the turn
-//! that asked it.
+//! denial the provider already made, and asks nothing). The log then says
+//! once how that question ended, in its `agent_permission_resolved`: a
+//! person answered it, on this desktop or in a browser, it timed out, the
+//! provider withdrew it, or its turn or session ended. The shell follows
+//! those two events (from the [`crate::startup`] event callback) and no
+//! command. A settled turn closes nothing by itself, because a Codex
+//! sub-agent can still wait when the main turn is done. An exited session
+//! closes every question of its worker, in case the log could not take a
+//! question's own ending.
 //!
 //! The badge is the number of distinct workers with an open question. It
 //! is the dock badge on macOS and the launcher badge on Linux; Windows
@@ -19,10 +20,8 @@
 //! Rust: the webview has no permission for any of it.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use parking_lot::Mutex;
-use serde_json::Value;
 use swarm_core::agent::PermissionId;
 use swarm_core::events::SwarmEvent;
 use swarm_core::worker::registry::WorkerId;
@@ -47,20 +46,15 @@ impl OpenQuestions {
                 self.asks
                     .insert((request.worker_id, request.request_id.clone()));
             }
-            SwarmEvent::AgentTurnSettled(settled) => self.release(settled.worker_id),
-            SwarmEvent::AgentSessionExited(exited) => self.release(exited.worker_id),
+            SwarmEvent::AgentPermissionResolved(resolved) => {
+                self.asks
+                    .remove(&(resolved.worker_id, resolved.request_id.clone()));
+            }
+            SwarmEvent::AgentSessionExited(exited) => {
+                self.asks.retain(|(asker, _)| *asker != exited.worker_id);
+            }
             _ => {}
         }
-    }
-
-    /// Closes `worker`'s question `request_id`, which was just answered.
-    pub(crate) fn answered(&mut self, worker: WorkerId, request_id: &str) {
-        self.asks.remove(&(worker, request_id.to_owned()));
-    }
-
-    /// Closes every question of `worker`.
-    fn release(&mut self, worker: WorkerId) {
-        self.asks.retain(|(asker, _)| *asker != worker);
     }
 
     /// How many distinct workers wait on an answer: the badge.
@@ -73,27 +67,10 @@ impl OpenQuestions {
     }
 }
 
-/// The question a command call answered: `agent_permission_respond`'s
-/// `workerId` and `requestId`, once the command has succeeded. `None` for
-/// any other command, a failed call, or arguments without both (the
-/// worker id must parse as a UUID).
-fn answered_request<'a>(
-    command: &str,
-    args: &'a Value,
-    succeeded: bool,
-) -> Option<(WorkerId, &'a str)> {
-    if !succeeded || command != "agent_permission_respond" {
-        return None;
-    }
-    let worker = WorkerId::parse_str(args.get("workerId")?.as_str()?).ok()?;
-    Some((worker, args.get("requestId")?.as_str()?))
-}
-
-/// Managed state: the open questions, shared by the event callback and
-/// the command forwarders.
-#[derive(Clone, Default)]
+/// The open questions behind the badge, owned by the event callback.
+#[derive(Default)]
 pub(crate) struct Attention {
-    questions: Arc<Mutex<OpenQuestions>>,
+    questions: Mutex<OpenQuestions>,
 }
 
 impl Attention {
@@ -104,7 +81,7 @@ impl Attention {
         if !matches!(
             event,
             SwarmEvent::AgentPermissionRequest(_)
-                | SwarmEvent::AgentTurnSettled(_)
+                | SwarmEvent::AgentPermissionResolved(_)
                 | SwarmEvent::AgentSessionExited(_)
         ) {
             return;
@@ -117,29 +94,9 @@ impl Attention {
         );
     }
 
-    /// Closes the question a successful `agent_permission_respond`
-    /// answered, if `command` was one, and updates the badge.
-    pub(crate) fn on_command<R: tauri::Runtime>(
-        &self,
-        app: &AppHandle<R>,
-        command: &str,
-        args: &Value,
-        succeeded: bool,
-    ) {
-        if let Some((worker, request_id)) = answered_request(command, args, succeeded) {
-            self.update(
-                |questions| questions.answered(worker, request_id),
-                |before, after| {
-                    show(app, before, after);
-                },
-            );
-        }
-    }
-
     /// Runs `change` and, when the badge number moved, `notify` with the
-    /// number before and after. `notify` runs under the lock, so changes
-    /// from the event writer thread and the command tasks reach it in the
-    /// order they were made.
+    /// number before and after. `notify` runs under the lock, so it sees
+    /// the changes in the order they were made.
     fn update(&self, change: impl FnOnce(&mut OpenQuestions), notify: impl FnOnce(usize, usize)) {
         let mut questions = self.questions.lock();
         let before = questions.workers_waiting();
@@ -181,8 +138,10 @@ fn show<R: tauri::Runtime>(app: &AppHandle<R>, before: usize, after: usize) {
 mod tests {
     use swarm_core::agent::{AgentTurnStatus, PermissionDecision};
     use swarm_core::events::{
-        AgentPermissionRequestPayload, AgentSessionExitedPayload, AgentTurnSettledPayload,
+        AgentPermissionRequestPayload, AgentPermissionResolvedPayload, AgentSessionExitedPayload,
+        AgentTurnSettledPayload, ResolvedBy,
     };
+    use tauri::test::{mock_builder, mock_context, noop_assets};
 
     use super::*;
 
@@ -199,6 +158,17 @@ mod tests {
             denial_subclass: None,
             message: None,
             expires_at_ms: None,
+        })
+    }
+
+    fn resolved(worker: WorkerId, request: &str, by: ResolvedBy) -> SwarmEvent {
+        SwarmEvent::AgentPermissionResolved(AgentPermissionResolvedPayload {
+            worker_id: worker,
+            turn_id: "turn".into(),
+            request_id: request.into(),
+            by,
+            decision: None,
+            note: None,
         })
     }
 
@@ -236,16 +206,37 @@ mod tests {
     fn an_answer_closes_the_question() {
         let mut questions = OpenQuestions::default();
         questions.observe(&ask(WORKER, "r1"));
-        questions.answered(WORKER, "r1");
+        questions.observe(&resolved(WORKER, "r1", ResolvedBy::User));
         assert_eq!(questions.workers_waiting(), 0);
     }
 
     #[test]
-    fn a_settled_turn_closes_its_workers_questions() {
-        let mut questions = OpenQuestions::default();
-        questions.observe(&ask(WORKER, "r1"));
-        questions.observe(&settle(WORKER));
-        assert_eq!(questions.workers_waiting(), 0);
+    fn a_question_leaves_the_badge_by_whatever_ended_it() {
+        for by in [
+            ResolvedBy::User,
+            ResolvedBy::Timeout,
+            ResolvedBy::TurnCancelled,
+            ResolvedBy::Provider,
+            ResolvedBy::TurnEnded,
+            ResolvedBy::SessionClosed,
+        ] {
+            let mut open = OpenQuestions::default();
+            open.observe(&ask(WORKER, "1"));
+            assert_eq!(open.workers_waiting(), 1);
+            open.observe(&resolved(WORKER, "1", by));
+            assert_eq!(open.workers_waiting(), 0, "{by:?}");
+        }
+    }
+
+    /// A Codex sub-agent still waits when the main turn is done.
+    #[test]
+    fn a_settled_turn_does_not_close_a_question_that_is_still_open() {
+        let mut open = OpenQuestions::default();
+        open.observe(&ask(WORKER, "sub"));
+        open.observe(&settle(WORKER));
+        assert_eq!(open.workers_waiting(), 1);
+        open.observe(&exit(WORKER));
+        assert_eq!(open.workers_waiting(), 0);
     }
 
     #[test]
@@ -276,7 +267,7 @@ mod tests {
         questions.observe(&ask(WORKER, "r1"));
         questions.observe(&ask(WORKER, "r2"));
         assert_eq!(questions.workers_waiting(), 1);
-        questions.answered(WORKER, "r1");
+        questions.observe(&resolved(WORKER, "r1", ResolvedBy::User));
         assert_eq!(questions.workers_waiting(), 1);
     }
 
@@ -289,48 +280,36 @@ mod tests {
         questions.observe(&ask(WORKER, "7"));
         questions.observe(&ask(other, "7"));
         assert_eq!(questions.workers_waiting(), 2);
-        questions.answered(WORKER, "7");
+        questions.observe(&resolved(WORKER, "7", ResolvedBy::User));
         assert_eq!(questions.workers_waiting(), 1);
     }
 
-    /// Another worker's settled turn leaves this worker's question open.
+    /// The ending of another worker's question leaves this worker's open.
     #[test]
-    fn a_settled_turn_leaves_other_workers_questions() {
+    fn an_ending_leaves_other_workers_questions() {
+        let other = WorkerId::from_u128(2);
         let mut questions = OpenQuestions::default();
         questions.observe(&ask(WORKER, "r1"));
-        questions.observe(&ask(WorkerId::from_u128(2), "r2"));
-        questions.observe(&settle(WorkerId::from_u128(2)));
+        questions.observe(&ask(other, "r2"));
+        questions.observe(&resolved(other, "r2", ResolvedBy::User));
         assert_eq!(questions.workers_waiting(), 1);
     }
 
-    /// Only a successful `agent_permission_respond` closes a question,
-    /// and the request id is read from its camelCase arguments.
+    /// The callback hands on both events of a question, not only the first.
     #[test]
-    fn only_a_successful_respond_reports_an_answer() {
-        let args = serde_json::json!({
-            "workerId": WORKER.to_string(),
-            "requestId": "r1",
-            "decision": "allow",
-        });
-        assert_eq!(
-            answered_request("agent_permission_respond", &args, true),
-            Some((WORKER, "r1"))
-        );
-        assert_eq!(
-            answered_request("agent_permission_respond", &args, false),
-            None
-        );
-        assert_eq!(answered_request("kill_worker", &args, true), None);
-        let no_worker = serde_json::json!({ "requestId": "r1" });
-        assert_eq!(
-            answered_request("agent_permission_respond", &no_worker, true),
-            None
-        );
-        let bad_worker = serde_json::json!({ "workerId": "w", "requestId": "r1" });
-        assert_eq!(
-            answered_request("agent_permission_respond", &bad_worker, true),
-            None
-        );
+    fn the_event_callback_follows_a_question_to_its_ending() {
+        let app = mock_builder().build(mock_context(noop_assets())).unwrap();
+        let attention = Attention::default();
+        for (event, waiting) in [
+            (ask(WORKER, "r1"), 1),
+            (settle(WORKER), 1),
+            (resolved(WORKER, "r1", ResolvedBy::Timeout), 0),
+            (ask(WORKER, "r2"), 1),
+            (exit(WORKER), 0),
+        ] {
+            attention.on_event(app.handle(), &event);
+            assert_eq!(attention.questions.lock().workers_waiting(), waiting);
+        }
     }
 
     /// The badge is shown only when the count moves, and attention is
@@ -345,7 +324,10 @@ mod tests {
         };
         assert_eq!(moved(&|q| q.observe(&ask(WORKER, "r1"))), Some((0, 1)));
         assert_eq!(moved(&|q| q.observe(&ask(WORKER, "r2"))), None);
-        assert_eq!(moved(&|q| q.answered(WORKER, "r1")), None);
-        assert_eq!(moved(&|q| q.observe(&settle(WORKER))), Some((1, 0)));
+        assert_eq!(
+            moved(&|q| q.observe(&resolved(WORKER, "r1", ResolvedBy::User))),
+            None
+        );
+        assert_eq!(moved(&|q| q.observe(&exit(WORKER))), Some((1, 0)));
     }
 }

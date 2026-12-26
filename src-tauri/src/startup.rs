@@ -78,8 +78,8 @@ fn data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, StartupErr
 }
 
 /// Starts swarm-core against `data_dir`, registers [`Runtime`], [`Ctx`],
-/// [`Registry`], [`Attention`] and the webview's [`WebviewStores`] as
-/// managed state for the command handlers, and shows the main window.
+/// [`Registry`] and the webview's [`WebviewStores`] as managed state for
+/// the command handlers, and shows the main window.
 ///
 /// Every event the runtime records is emitted to the webview on
 /// [`EVENT_CHANNEL`] from the event writer thread, in seq order. `emit`
@@ -88,8 +88,9 @@ fn data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, StartupErr
 /// its backlog waits in memory. Nothing may be dropped there, because
 /// ephemeral events (terminal output, metrics) are never persisted and
 /// cannot be replayed. With the `tracing` cargo feature each emit waits
-/// until the main thread has run its script. The same callback hands each
-/// event to [`Attention`] for the attention badge.
+/// until the main thread has run its script. The same callback owns the
+/// [`Attention`] badge and hands it each event: the log alone says when a
+/// question opens and ends.
 ///
 /// # Errors
 ///
@@ -99,7 +100,6 @@ fn data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, StartupErr
 fn boot<R: tauri::Runtime>(app: &AppHandle<R>, data_dir: PathBuf) -> Result<(), StartupError> {
     let emitter = app.clone();
     let attention = Attention::default();
-    let observer = attention.clone();
     let runtime = Runtime::start(
         RuntimeConfig {
             paths: Paths {
@@ -112,11 +112,10 @@ fn boot<R: tauri::Runtime>(app: &AppHandle<R>, data_dir: PathBuf) -> Result<(), 
             if let Err(error) = emitter.emit(EVENT_CHANNEL, event) {
                 tracing::error!(%error, seq = event.seq, "failed to emit a domain event");
             }
-            observer.on_event(&emitter, &event.event);
+            attention.on_event(&emitter, &event.event);
         },
     )?;
 
-    app.manage(attention);
     app.manage(Ctx::from_runtime(&runtime));
     app.manage(Registry::new());
     // After the instance lock: only the process that holds the data
@@ -207,7 +206,6 @@ mod tests {
         assert!(app.try_state::<Ctx>().is_none());
         assert!(app.try_state::<Registry>().is_none());
         assert!(app.try_state::<Runtime>().is_none());
-        assert!(app.try_state::<Attention>().is_none());
         assert!(app.try_state::<WebviewStores>().is_none());
     }
 
@@ -267,7 +265,6 @@ mod tests {
         assert!(app.try_state::<Ctx>().is_some());
         assert!(app.try_state::<Registry>().is_some());
         assert!(app.try_state::<Runtime>().is_some());
-        assert!(app.try_state::<Attention>().is_some());
         assert!(app.try_state::<WebviewStores>().is_some());
     }
 }
