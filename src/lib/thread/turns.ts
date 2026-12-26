@@ -118,7 +118,7 @@ const SEARCHES_FILES =
 
 /** The line that a POSIX shell reads: Claude Code's Bash, or what Codex put in its login shell. */
 function posixLine(name: string, typed: string): string | null {
-  const bare = bareCommand(typed);
+  const bare = bareCommand(name, typed);
   return name === "Bash" || bare !== typed ? bare.trim() : null;
 }
 
@@ -134,16 +134,19 @@ export function stepKind(name: string, input: unknown): StepKind {
     const line = posixLine(name, typed);
     if (line !== null && PRINTS_LINES.test(line)) return "read";
     if (line !== null && SEARCHES_FILES.test(line)) return "search";
-    return TESTS.test(bareCommand(typed).trim().slice(0, READ_FOR_TESTS)) ? "test" : "command";
+    return TESTS.test(bareCommand(name, typed).trim().slice(0, READ_FOR_TESTS))
+      ? "test"
+      : "command";
   }
   return "tool";
 }
 
 /** What a reading step read: the file, or the one that sed printed. */
-export function readTarget({ input }: ToolCall): string {
+export function readTarget({ name, input }: ToolCall): string {
   const { file_path, command } = fields(input);
   const typed = text(command);
-  const printed = typed === null ? undefined : PRINTS_LINES.exec(bareCommand(typed).trim())?.[1];
+  const printed =
+    typed === null ? undefined : PRINTS_LINES.exec(bareCommand(name, typed).trim())?.[1];
   return text(file_path) ?? printed ?? JSON.stringify(input);
 }
 

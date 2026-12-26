@@ -116,12 +116,12 @@ const LOGIN_SHELL = /^(?:\/usr)?\/bin\/(?:ba|z)?sh -l?c (?=\S)/;
 const PIECE = /'([^']*)'|"([^"$`\\]*(?:\\["$`\\][^"$`\\]*)*)"|\\(')|([\w+./:@\]-]+)/gy;
 
 /**
- * The command a person would recognise: Codex runs each one in a login shell and records the whole line,
- * with the command as its last word. A quote that ends early hands the rest to the outer shell, so a line
+ * What `tool` ran, as a person would recognise it: Codex runs each command in a login shell and records
+ * the whole line, with the command as its last word. Another tool's line is the one that was typed. A quote that ends early hands the rest to the outer shell, so a line
  * that is not wholly that one word stays as it is.
  */
-export function bareCommand(command: string): string {
-  const shell = LOGIN_SHELL.exec(command)?.[0];
+export function bareCommand(tool: string, command: string): string {
+  const shell = tool === "commandExecution" ? LOGIN_SHELL.exec(command)?.[0] : undefined;
   if (shell === undefined) return command;
   let bare = "";
   let read = shell.length;
@@ -177,7 +177,7 @@ export function describeCall(name: string, input: unknown, root: string | null =
   }
   if (SUBAGENT_TOOLS.has(name)) return { verb: "Subagent", object: text(description) ?? "" };
   const typed = text(command);
-  if (typed !== null) return { verb: "Running", object: bareCommand(typed) };
+  if (typed !== null) return { verb: "Running", object: bareCommand(name, typed) };
   if (path !== null) return { verb: "Reading", object: relativePath(path, root) };
   const sought = text(pattern) ?? text(query);
   if (sought !== null) return { verb: "Searching For", object: sought };

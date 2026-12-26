@@ -15,6 +15,7 @@ describe("describeCall", () => {
     ["Bash", { command: "pnpm test" }, "Running", "pnpm test"],
     ["commandExecution", { command: "/bin/bash -lc 'pnpm test'" }, "Running", "pnpm test"],
     ["commandExecution", { command: "/usr/bin/zsh -lc 'a\nb'" }, "Running", "a\nb"],
+    ["PowerShell", { command: "/bin/sh -c 'ls'" }, "Running", "/bin/sh -c 'ls'"],
     ["Read", { file_path: `${ROOT}/src/a.ts` }, "Reading", "src/a.ts"],
     ["Edit", { file_path: `${ROOT}/src/a.ts` }, "Editing", "src/a.ts"],
     ["NotebookEdit", { notebook_path: "/n.ipynb" }, "Editing", "/n.ipynb"],
@@ -83,7 +84,7 @@ describe("bareCommand", () => {
     [String.raw`/bin/bash -lc 'rg '\''a b'\'' src'`, "rg 'a b' src"],
     ["ls -la", "ls -la"],
   ])("reads the command out of %s", (line, command) => {
-    expect(bareCommand(line)).toBe(command);
+    expect(bareCommand("commandExecution", line)).toBe(command);
   });
 
   it.each([
@@ -91,7 +92,7 @@ describe("bareCommand", () => {
     `/bin/bash -lc "rg $(rm -r src)"`,
     "/bin/bash -lc 'rg a' b",
   ])("leaves a line whole that says more than one command to its shell: %s", (line) => {
-    expect(bareCommand(line)).toBe(line);
+    expect(bareCommand("commandExecution", line)).toBe(line);
   });
 
   it.each(["a", "''", '""', "\\'", '"a"'])(
@@ -99,7 +100,7 @@ describe("bareCommand", () => {
     (piece) => {
       const line = `/bin/bash -lc ${piece.repeat(20_000)};`;
       const began = performance.now();
-      expect(bareCommand(line)).toBe(line);
+      expect(bareCommand("commandExecution", line)).toBe(line);
       expect(performance.now() - began).toBeLessThan(250);
     },
   );

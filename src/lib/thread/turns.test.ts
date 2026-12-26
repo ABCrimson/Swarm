@@ -196,6 +196,9 @@ describe("stepKind", () => {
     // PowerShell ends a string at the quote that a backslash would hold in Bash.
     ["PowerShell", { command: 'rg "a\\" ; Remove-Item src #"' }, "command"],
     ["PowerShell", { command: "rg needle" }, "command"],
+    // Only Codex writes the wrapper: to PowerShell this is a line of its own, quoted in its own way.
+    ["PowerShell", { command: '/bin/bash -lc "rg \\"a\\" ; Remove-Item src #"' }, "command"],
+    ["PowerShell", { command: "/bin/bash -lc 'rg needle'" }, "command"],
     ["commandExecution", { command: "rg needle" }, "command"],
     // The wrapper's quote ends early, and what follows is the outer shell's.
     ["commandExecution", { command: "/bin/bash -lc 'rg a' ; rm -r 'src'" }, "command"],
