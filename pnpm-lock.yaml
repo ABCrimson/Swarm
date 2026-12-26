@@ -212,7 +212,7 @@ snapshots:
 				"immer": "11.2.26",
 				"jotai": "3.1.1",
 				"modern-cmdk": "1.7.2",
-				"radix-ui": "1.10.0",
+				"radix-ui": "1.10.1-rc.1798249789256",
 				"react": "19.3.0-canary-0572957b-20261221",
 				"react-dom": "19.3.0-canary-0572957b-20261221",
 				"react-is": "19.3.0-canary-0572957b-20261221",
@@ -226,7 +226,7 @@ snapshots:
 			"devDependencies": {
 				"@biomejs/biome": "2.6.12",
 				"@oxc-transform-react/binding-wasm32-wasip1": "0.164.0",
-				"@playwright/test": "1.67.0-alpha-2026-12-25",
+				"@playwright/test": "1.67.0-alpha-2026-12-26",
 				"@tailwindcss/vite": "0.0.0-insiders.Xe4b450a",
 				"@tauri-apps/cli": "3.0.0-alpha.7",
 				"@testing-library/dom": "10.4.2",
@@ -1144,12 +1144,12 @@ snapshots:
 			"optional": true,
 		},
 
-		"@playwright/test@1.67.0-alpha-2026-12-25": {
-			"integrity": "sha512-FCBP879VE/EZ0zTJd/0/orjjlMC1U3Ya646JpiRBgyeaF1NYYmVwFpBtq9L8LigD0Oo25Xy3+YlaZ9xUtHVnag==",
+		"@playwright/test@1.67.0-alpha-2026-12-26": {
+			"integrity": "sha512-Ev2IB0pSgsXp+mNkX6WpaHnfGD95N1aI1YTcUvBNtgjQ11ymakpq6DfXLkGyzZ6IY5wSpPHsxYkPLkQz4ZqxVA==",
 			"engines": {"node": ">=20"},
 			"hasBin": true,
 			"dependencies": {
-				"playwright": "1.67.0-alpha-2026-12-25",
+				"playwright": "1.67.0-alpha-2026-12-26",
 			},
 		},
 
@@ -1185,8 +1185,8 @@ snapshots:
 			},
 		},
 
-		"@radix-ui/react-accordion@1.3.7": {
-			"integrity": "sha512-pyi86PVDKl0W5+3tbVHy/Ff373ChpECPwa9vRiBPJEohg5gxQTR4K3m5tW2RwhMHgeR7djOsCt04PyLT9exkrQ==",
+		"@radix-ui/react-accordion@1.3.8-rc.1798249789256": {
+			"integrity": "sha512-f5w6kW+5DXieY9x7oJvVo+8lYZZ8nZWYuhUSRRDfddexU37+qMHmDue35jLFVji9+q7cTYTMa8bnahkwLGH3gQ==",
 			"peerDependencies": {
 				"@types/react": {
 					"specifier": "*",
@@ -1208,7 +1208,7 @@ snapshots:
 				},
 			},
 			"dependencies": {
-				"@radix-ui/react-collapsible": "1.2.7",
+				"@radix-ui/react-collapsible": "1.2.8-rc.1798249789256",
 				"@radix-ui/react-collection": "1.2.5",
 				"@radix-ui/react-compose-refs": "1.1.7",
 				"@radix-ui/react-context": "1.3.2",
@@ -1372,8 +1372,8 @@ snapshots:
 			},
 		},
 
-		"@radix-ui/react-collapsible@1.2.7": {
-			"integrity": "sha512-hvToRm5ohrV2GlCW/fHQshM8DterZKc2HdiWJ3cYZ13T6/ocT2vJ2i58o7xId9D1n0x4IZ2zcMnsHe6L5BI4LQ==",
+		"@radix-ui/react-collapsible@1.2.8-rc.1798249789256": {
+			"integrity": "sha512-5lhwglO8fkXiZc0RKdW53dY5+nUgNnNu0WvurfA2lqK2wTblJnkZ6GljyT+AcSVvIHddOczV0UOe0Ni6qohGWg==",
 			"peerDependencies": {
 				"@types/react": {
 					"specifier": "*",
@@ -3723,7 +3723,7 @@ snapshots:
 				},
 				"playwright": {
 					"specifier": "*",
-					"version": "1.67.0-alpha-2026-12-25",
+					"version": "1.67.0-alpha-2026-12-26",
 				},
 				"vite": {
 					"version": "8.5.0-beta.0",
@@ -4757,7 +4757,7 @@ snapshots:
 				},
 				"radix-ui": {
 					"specifier": ">=1.4.0 <2.0.0",
-					"version": "1.10.0",
+					"version": "1.10.1-rc.1798249789256",
 				},
 				"react": {
 					"specifier": ">=19.0.0 <21.0.0",
@@ -5097,18 +5097,18 @@ snapshots:
 			"engines": {"node": ">=12"},
 		},
 
-		"playwright-core@1.67.0-alpha-2026-12-25": {
-			"integrity": "sha512-xqgvtvBwvoT/Hku4AE8On8x5wsGObalqpf1SavK70ZndZit7OM8WHzBSDq9d/FgZvVL29LtZsMvHM5DdbBrIYw==",
+		"playwright-core@1.67.0-alpha-2026-12-26": {
+			"integrity": "sha512-ZxH7d6nRDkNFIUj4x2O0wVhZOCr4vrGb5xMKGZxQ70v4qVHGNUI9YZCaucNxLmkOHYDB7LRT3oRyL268XDbnPA==",
 			"engines": {"node": ">=20"},
 			"hasBin": true,
 		},
 
-		"playwright@1.67.0-alpha-2026-12-25": {
-			"integrity": "sha512-aQU8RpjuL98AANaWF8z6dIuCTdrkakCOgsiHrHuA+3QKapjoITLiyJyv7WEdN0UE7wa7C0vmR7UjhnKg06J+OA==",
+		"playwright@1.67.0-alpha-2026-12-26": {
+			"integrity": "sha512-O3/dmvakXSJcD61bnuoqCDatm+e7Lb3cmM6wRVIWgn6TmdWhOf3HyNN/MXy+rl+qkDFubJYqXvyhqW2o1fN9OQ==",
 			"engines": {"node": ">=20"},
 			"hasBin": true,
 			"dependencies": {
-				"playwright-core": "1.67.0-alpha-2026-12-25",
+				"playwright-core": "1.67.0-alpha-2026-12-26",
 			},
 		},
 
@@ -5152,8 +5152,8 @@ snapshots:
 			"engines": {"node": ">=6"},
 		},
 
-		"radix-ui@1.10.0": {
-			"integrity": "sha512-SqsNy0spnARKeReKTalQALb/bbI3g+Y9/kl2/Ro+Gr0j9kG76bsvDyvLRVNUHwk+qZNsaHsHHHB7JBWfOceyLQ==",
+		"radix-ui@1.10.1-rc.1798249789256": {
+			"integrity": "sha512-VJd+T1S77tQNaQh1N1oFc1tjp+krVYB/MkP4c9bF2LjmYUN39yixW/5/m7xDjsEWU2ECs3Sgy/l3XGAlDgRsWA==",
 			"peerDependencies": {
 				"@types/react": {
 					"specifier": "*",
@@ -5176,13 +5176,13 @@ snapshots:
 			},
 			"dependencies": {
 				"@radix-ui/react-accessible-icon": "1.2.6",
-				"@radix-ui/react-accordion": "1.3.7",
+				"@radix-ui/react-accordion": "1.3.8-rc.1798249789256",
 				"@radix-ui/react-alert-dialog": "1.2.7",
 				"@radix-ui/react-arrow": "1.1.22",
 				"@radix-ui/react-aspect-ratio": "1.2.5",
 				"@radix-ui/react-avatar": "1.3.6",
 				"@radix-ui/react-checkbox": "1.4.7",
-				"@radix-ui/react-collapsible": "1.2.7",
+				"@radix-ui/react-collapsible": "1.2.8-rc.1798249789256",
 				"@radix-ui/react-collection": "1.2.5",
 				"@radix-ui/react-compose-refs": "1.1.7",
 				"@radix-ui/react-context": "1.3.2",

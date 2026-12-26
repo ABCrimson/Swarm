@@ -206,14 +206,14 @@ The commands a change must pass are listed in [AGENTS.md](AGENTS.md#gates), the 
 | App | 0.14.1 | `package.json` |
 | pnpm | 13.0.0-alpha.0 | `package.json` `packageManager` |
 | Node.js | 28.0.0-nightly202612231083142e48 | `package.json` `devEngines.runtime` |
-| Rust toolchain | nightly-2026-12-25 (rustc 1.103.0-nightly; `rust-version` 1.101, edition 2024) | `rust-toolchain.toml`, `Cargo.toml` |
+| Rust toolchain | nightly-2026-12-26 (rustc 1.103.0-nightly; `rust-version` 1.101, edition 2024) | `rust-toolchain.toml`, `Cargo.toml` |
 | Tauri | 3.0.0-alpha.7 (`tauri`, `tauri-runtime-wry`) | `Cargo.toml` |
 | React | 19.3.0-canary-0572957b-20261221 | `package.json` |
 | TypeScript | 7.2.0-dev.20261217.1 | `package.json` |
 | Vite | 8.5.0-beta.0 | `package.json` |
 | Biome | 2.6.12 | `package.json` |
 | Vitest | 5.2.0-beta.3 | `package.json` |
-| Playwright | 1.67.0-alpha-2026-12-25 | `package.json` |
+| Playwright | 1.67.0-alpha-2026-12-26 | `package.json` |
 
 </details>
 
