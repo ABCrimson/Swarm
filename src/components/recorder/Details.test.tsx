@@ -9,7 +9,7 @@ import type { DomainEvent } from "#lib/event-bus";
 import { turnStart } from "#lib/recorder/as-of";
 import { Deck } from "#lib/recorder/deck";
 import type { LogSource } from "#lib/recorder/feed";
-import { foldLog, type Moment, type Recording } from "#lib/recorder/recording";
+import { foldLog, LogFold, type Moment, type Recording } from "#lib/recorder/recording";
 import { momentAt } from "#lib/recorder/thread";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
@@ -289,6 +289,37 @@ describe("the card of a moment", () => {
     card(moment, { of: cut });
     expect(screen.getByRole("heading", { name: "Last Thing It Said, Cut Off" })).toBeVisible();
     expect(screen.getByText("Half a sen")).toBeVisible();
+  });
+
+  it("says that the last words that are loaded were cut off", () => {
+    const event = (seq: number, type: string, payload: object = {}): DomainEvent => ({
+      seq,
+      ts: seq * 1000,
+      type,
+      payload: { workerId: "00000000-0000-4000-8000-00000000000a", turnId: "t", ...payload },
+    });
+    const fold = new LogFold();
+    fold.append([event(1, "agent_turn_dispatched")]);
+    // What came between, in the middle of the turn, could not be read.
+    fold.append(
+      [
+        event(7, "agent_block", {
+          blockIndex: 0,
+          kind: "text",
+          content: { text: "Half a sen" },
+          partial: true,
+        }),
+        event(8, "agent_turn_settled", { status: "error", durationMs: 0, cancelled: true }),
+      ],
+      true,
+    );
+    const cut = fold.snapshot();
+    const moment = cut.moments.at(-1);
+    if (moment === undefined) throw new Error("the stop is a moment");
+    card(moment, { of: cut });
+    expect(
+      screen.getByRole("heading", { name: "Last Thing It Said That Is Loaded, Cut Off" }),
+    ).toBeVisible();
   });
 
   it("tells only what was known of a turn that still ran at the playhead", () => {

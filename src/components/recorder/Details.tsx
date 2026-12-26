@@ -138,8 +138,8 @@ export function Details({
       {said !== null && (
         <div className="rec-said">
           <h3>
-            Last Thing It Said{said.partial && ", Cut Off"}
-            {cutShort && " That Is Loaded"}
+            Last Thing It Said{cutShort && " That Is Loaded"}
+            {said.partial && ", Cut Off"}
           </h3>
           <blockquote title={said.text}>{said.text}</blockquote>
         </div>
