@@ -435,7 +435,21 @@ describe("an answer to a listed question", () => {
 });
 
 describe("a listed question with a deadline", () => {
-  const due = () => list(question({ expiresAtMs: Date.now() + 2000 }));
+  // On the timers' own clock: a list that is read later names the same instant, and that instant comes.
+  const NOW = Date.UTC(2026, 11, 24);
+  const due = () => list(question({ expiresAtMs: NOW + 2000 }));
+  beforeEach(() => {
+    vi.useFakeTimers({
+      now: NOW,
+      toFake: [
+        "Date",
+        "setTimeout",
+        "clearTimeout",
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+      ],
+    });
+  });
 
   it("asks the server when its time is over, and offers no button once it is closed there", async () => {
     vi.mocked(listAgentSessions).mockResolvedValue(list());
