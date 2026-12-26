@@ -451,9 +451,11 @@
   }
 
   @container tile (width >= 1120px) {
-    /* The line ends where the margin beside the column does, and its facts stand over that margin. */
+    /* The line ends where the margin beside the column does (`.turn-margin`), and its facts stand
+       over that margin. */
     .tile-head {
-      max-width: calc(var(--axis) + var(--col) + 56px + 560px + 28px);
+      max-width: calc(var(--axis) + var(--col) + 56px + 560px + 24px);
+      padding-inline-end: 24px;
     }
 
     .tile-line > h1 {
@@ -607,6 +609,26 @@
       inset-inline-start: -44px;
       margin: 0;
       font-size: 11px;
+    }
+  }
+
+  .turn-margin {
+    margin-top: 4px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 20px;
+  }
+
+  /* Beside the column, on the first line of the request. It takes no room of the turn's, so no
+     text moves for it. */
+  @container tile (width >= 1120px) {
+    .turn-margin[data-beside="true"] {
+      position: absolute;
+      inset-block-start: 3px;
+      inset-inline-start: calc(100% + 56px);
+      width: calc(100cqi - var(--axis) - var(--col) - 56px - 24px);
+      max-width: 560px;
+      margin: 0;
     }
   }
 

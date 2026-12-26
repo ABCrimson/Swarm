@@ -4,6 +4,7 @@ import { Output } from "#components/thread/Output";
 import { PassingButton } from "#components/thread/PassingButton";
 import { StatusMark } from "#components/thread/StatusMark";
 import { StepRow } from "#components/thread/StepRow";
+import { TurnMargin } from "#components/thread/TurnMargin";
 import { CodeText } from "#components/ui/CodeText";
 import { focusTile } from "#hooks/useHandOff";
 import { useNow } from "#hooks/useNow";
@@ -374,7 +375,7 @@ function stepAt(target: EventTarget): number | null {
  * it ended. A settled one is a line and an answer; the steps are behind the
  * line, and not in the document until it is opened.
  */
-export function Turn({ turn, status, root, partial }: TurnProps): React.ReactElement {
+export function Turn({ turn, status, root, day, beside, partial }: TurnProps): React.ReactElement {
   const articleRef = useRef<HTMLElement>(null);
   /** Whether the reader opened or closed the fold; null while it is as it came. */
   const [chosen, setChosen] = useState<boolean | null>(null);
@@ -436,6 +437,7 @@ export function Turn({ turn, status, root, partial }: TurnProps): React.ReactEle
         {clock(start)}
       </time>
       <Prompt text={turn.prompt?.text ?? null} />
+      <TurnMargin day={day} beside={beside} />
       {folded.length > 0 ? (
         <Fold
           words={words}
