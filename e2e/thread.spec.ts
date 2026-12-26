@@ -226,7 +226,15 @@ test.describe("A thread in Threads", () => {
         })
         .toBe(true);
     await open("Offline Tide Tables");
-    await open(LONG);
+    // The end is not shown first: the first frame has the line where it was.
+    const painted = await rail.getByRole("button", { name: LONG }).evaluate(async (row, turn) => {
+      if (row instanceof HTMLElement) row.click();
+      const find = () => document.querySelector(`[data-turn="${turn}"]`);
+      while (find() === null) await new Promise(requestAnimationFrame);
+      const { top = 0 } = document.querySelector('[role="log"]')?.getBoundingClientRect() ?? {};
+      return (find()?.getBoundingClientRect().top ?? 0) - top;
+    }, left.turn);
+    expect(Math.abs(painted - left.away)).toBeLessThanOrEqual(1);
     await expectSame();
     await rail.getByRole("button", { name: "Swarm" }).click();
     await open(LONG);
@@ -234,8 +242,10 @@ test.describe("A thread in Threads", () => {
     await leave();
     await enter();
     await expectSame();
-    // Who read to the end is at the end again.
-    await log.evaluate((scroller) => scroller.scrollTo({ top: 0, behavior: "instant" }));
+    // Who read to the end is at the end again. By a key: the line is held for a few frames more,
+    // and what a reader does ends that.
+    await log.press("End");
+    await expect.poll(() => log.evaluate((scroller) => scroller.scrollTop)).toBeGreaterThan(-1);
     await open("Offline Tide Tables");
     await open(LONG);
     await expect.poll(() => log.evaluate((scroller) => scroller.scrollTop)).toBeGreaterThan(-1);

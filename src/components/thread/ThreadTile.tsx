@@ -133,6 +133,27 @@ function spokenOf(status: ThreadStatus, turns: readonly ThreadTurn[]): string | 
   return turn?.id ?? null;
 }
 
+/**
+ * Lays out the rows from `first` on that fill `height`, before they are on
+ * screen: by the height that is guessed until then the place of a reader can
+ * lie beyond the end, and the end would be painted first.
+ */
+function layOutFrom(first: Element | null, height: number): void {
+  const rows: HTMLElement[] = [];
+  let left = height;
+  for (let row = first; row instanceof HTMLElement && left > 0; row = row.nextElementSibling) {
+    row.style.contentVisibility = "visible";
+    left -= row.offsetHeight;
+    rows.push(row);
+  }
+  // By the second frame they are on screen, and stay laid out by themselves.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      for (const row of rows) row.style.removeProperty("content-visibility");
+    }),
+  );
+}
+
 /** The transcript's scroller. It keeps its place for a reader who leaves the thread and comes back. */
 function Scroller({
   id,
@@ -157,7 +178,10 @@ function Scroller({
     places.delete(id);
     const turn =
       place && !asks ? scroller.querySelector(`[data-turn="${CSS.escape(place.turn)}"]`) : null;
-    if (place && turn instanceof HTMLElement) holdLine(turn, place.top);
+    if (place && turn instanceof HTMLElement) {
+      layOutFrom(turn.closest(".turn-row"), scroller.clientHeight - place.top);
+      holdLine(turn, place.top);
+    }
     // This runs before the element leaves the page; behind a hidden frame it has no boxes.
     return () => {
       if (scroller.getClientRects().length === 0 || scroller.scrollTop > -1) return;
