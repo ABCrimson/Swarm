@@ -211,6 +211,63 @@ describe("the turns that this window heard", () => {
     expect(heard()?.at.get("A")).toBe(NOW - 9000);
   });
 
+  it("do not begin a turn later because a list names a later start", () => {
+    says(101, "A", "At It.");
+    vi.setSystemTime(NOW + 60_000);
+    chat().hydrate({
+      ...list(110, "A"),
+      sessions: [{ ...listed, turn: { turnId: "A", startedAtMs: NOW + 5000, cancelling: false } }],
+    });
+    expect(heard()?.at.get("A")).toBe(NOW);
+  });
+
+  describe("of a worker that a newer list leaves out", () => {
+    const without = (asOfSeq: number): AgentSessionList => ({
+      ...list(asOfSeq, null),
+      sessions: [],
+    });
+
+    it("say that nothing runs or waits there, and what was not sent", () => {
+      queue();
+      settles(102, "A");
+      expect(heard()?.waiting).toEqual(["two", "three"]);
+      // The daemon died with its queue, and came back.
+      chat().hydrate(without(110));
+      expect(heard()).toMatchObject({ running: null, waiting: [], left: ["two", "three"] });
+      expect(shown()).toEqual(["A: One"]);
+      // What was in the queue is not given to a turn of the session that comes next.
+      chat().setSession(W, listed, 120);
+      says(121, "B", "Hello Again.");
+      expect(shown()).toEqual(["A: One", "B: -"]);
+    });
+
+    it("go on when the session is newer than the list, or is on the next one", () => {
+      queue();
+      // Read before the last thing that was heard here.
+      chat().hydrate(without(100));
+      expect(heard()?.waiting).toEqual(["two", "three"]);
+      chat().setSession(W, listed, 200);
+      chat().addUserTurn(W, "new", "New");
+      chat().hydrate(without(150));
+      expect(heard()?.waiting).toContain("new");
+      chat().hydrate(list(210, null));
+      expect(heard()?.waiting).toContain("new");
+    });
+  });
+
+  it("give a message that nobody acknowledged to its receipt, also when the session went first", () => {
+    queue();
+    settles(102, "A");
+    chat().endSession(W, 103);
+    receipt(
+      104,
+      "B",
+      "Turn Rejected: AI Error: codex did not acknowledge turn/start within 30s; the session was shut down",
+    );
+    expect(shown()).toEqual(["A: One", "B: Two"]);
+    expect(heard()?.left).toEqual(["three"]);
+  });
+
   it("take the beginning of a turn from the server's list", () => {
     chat().hydrate(list(100, "A"));
     expect(heard()?.at.get("A")).toBe(NOW - 9000);

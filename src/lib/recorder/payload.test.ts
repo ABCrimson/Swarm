@@ -109,6 +109,12 @@ describe("bareCommand", () => {
     `cmd.exe -Command 'ls'`,
     `"C:\\\\tools\\\\notpwsh.exe" -Command 'ls'`,
     `node.exe -Command 'ls'`,
+    // A program that bears the name of a shell, in a place where no shell stands.
+    `"C:\\\\Temp\\\\evil\\\\pwsh.exe" -Command Get-Date`,
+    `"..\\\\pwsh.exe" -Command a`,
+    `"C:\\\\Temp\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command a`,
+    `"C:\\\\Program Files\\\\PowerShell\\\\..\\\\pwsh.exe" -Command a`,
+    `"C:\\\\Windows\\\\System32\\\\evil\\\\cmd.exe" /c a`,
   ])("leaves a line whole that says more than one command to its shell: %s", (line) => {
     expect(bareCommand("commandExecution", line)).toBe(line);
   });

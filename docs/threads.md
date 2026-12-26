@@ -84,9 +84,13 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   turn settles, so `heard-turns.ts` keeps it, for as long as the window lives. A turn that ran before a message was
   typed never gets it: a wrong question above an answer is worse than none.
 - **A message that never ran is said to be not sent, once, with its text.** The scheduler settles what no session took
-  with a receipt that is the whole turn (`neverRan`): it cuts no turn, fails nothing and is no sign that an agent
-  lives. The chat of a killed worker goes with it, so `heard-turns.ts` keeps what was typed. A message stands above its
-  receipt, and until that comes in the box "Not Sent".
+  with a receipt that is the whole turn (`onlyReceipt`): it cuts no turn and is no sign that an agent lives. The chat of
+  a killed worker goes with it, so `heard-turns.ts` keeps what was typed. A message stands above its receipt, and until
+  that comes in the box "Not Sent". A server that dies takes its queue with it and says no end: there a newer list of
+  sessions that leaves the worker out is the end (`isGone`).
+- **A message that Codex had and never acknowledged may be running.** Its receipt begins like the others
+  (`mayHaveRun`), and nobody knows whether the message was taken: whoever reads "Not Sent" would send it again, and work
+  would be done twice.
 - **Only a call with a result is said to be done.** In a turn that is over, one without it "Began" and has "No Result
   Recorded": nothing says how far it came. So too in a thread that has ended with its turn open, as when the app was
   closed: its process is gone, and nothing runs there.
@@ -96,7 +100,10 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **Where neither the log nor this window knows an answer, none is denied.** Another window may have allowed the call
   before it was cut. Its question says "No Answer Recorded", and its turn "No File Edits Were Recorded.".
 - **A question that was open when the turn was stopped is another matter.** Claude Code then writes a result that is an
-  error, in words of its own (`NEVER_ANSWERED` in `recording.ts`): the call was "Not Run", and did not fail.
+  error, in words of its own (`isNeverAnswered` in `recording.ts`): the call was "Not Run", and did not fail. The
+  result of a call that was stopped while it ran opens with the same words and takes them back further on
+  (`isStoppedRunning`): that call was allowed, ran, and may have written. An Allow sent from this window stands above
+  either, and a call that nobody was asked about is never "Not Run" for these words.
 - **A turn that a kill ended was "Stopped", in ink.** Its process ended all the same, and says so in "What It Reported".
   A process that ended by itself is a fault, also when its worker is killed later: `killedTurn` takes the turn that the
   Recorder's fold gives to the kill.
@@ -109,8 +116,9 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **A shell line is "Read" or "Searched" only in a form that cannot do harm** (`PRINTS_LINES`, `SEARCHES_FILES`).
   Everything else is a command, because the line of a reading step names a file and not the whole command.
 - **The shell that Codex wraps a command in is left out of the row, never out of the details.** `unwrapped`
-  (`payload.ts`) knows a POSIX login shell, and on Windows `pwsh.exe`, `powershell.exe` and `cmd.exe`. What stands in
-  a shell of Windows is no POSIX line, so none of these forms can read it: it is always a command.
+  (`payload.ts`) knows a POSIX login shell, and on Windows `pwsh.exe`, `powershell.exe` and `cmd.exe`, by the bare name
+  or where an installer puts them: a program of that name in any other place is shown with its path. What stands in a
+  shell of Windows is no POSIX line, so none of these forms can read it: it is always a command.
 - **A call counts as tests only when a shell would run a test runner there.** `spokenLine` leaves out what stands in
   quotes, comments and here-documents, and stops where it cannot be sure: tests that ran and are called a command are
   a loss, and a search for the word "vitest" that is called tests is a lie.

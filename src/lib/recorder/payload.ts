@@ -112,8 +112,22 @@ export function wordsOf(content: unknown): string | null {
 }
 
 const LOGIN_SHELL = /^(?:\/usr)?\/bin\/(?:ba|z)?sh -l?c (?=\S)/;
-/** A shell of Windows, by the path it is started from, and how each takes a command (Codex's `derive_exec_args`). */
-const WINDOWS_SHELL = /(?:^|\\)(?:(cmd)|pwsh|powershell)\.exe$/i;
+/** Where Windows and the installers of PowerShell put a shell. */
+const SHELL_PLACES = [
+  String.raw`Windows\\(?:System32|SysWOW64)(?:\\WindowsPowerShell\\v1\.0)?`,
+  String.raw`Program Files(?: \(x86\))?\\PowerShell\\(?!\.)[^\\]+`,
+  String.raw`Program Files\\WindowsApps\\(?!\.)[^\\]+`,
+  String.raw`Users\\(?!\.)[^\\]+\\AppData\\Local\\Microsoft\\WindowsApps`,
+].join("|");
+/**
+ * A shell of Windows, by its bare name or in one of those places. A program that bears its name
+ * anywhere else may do anything, so the line that starts it stays whole.
+ */
+const WINDOWS_SHELL = new RegExp(
+  String.raw`^(?:[a-z]:\\(?:${SHELL_PLACES})\\)?(?:(cmd)|pwsh|powershell)\.exe$`,
+  "i",
+);
+/** How each takes a command (Codex's `derive_exec_args`). */
 const TAKES_COMMAND = { cmd: / \/c (?=\S)/y, powershell: / (?:-NoProfile )?-Command (?=\S)/y };
 /** The pieces that Rust's shlex writes one word in, and the `\'` that a shell's own quoting has. */
 const PIECE = /'([^']*)'|"([^"$`\\]*(?:\\["$`\\][^"$`\\]*)*)"|\\(')|([\w+./:@\]-]+)/gy;

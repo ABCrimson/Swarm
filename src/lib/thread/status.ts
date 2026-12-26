@@ -4,6 +4,7 @@
 import {
   type Lane,
   type PermissionRequest,
+  reasonOf,
   SILENT_AFTER_MS,
   type ToolCall,
   type Turn,
@@ -147,7 +148,7 @@ function openRequest(input: StatusInput): PermissionRequest | null {
       call: null,
       tool: asked.tool,
       input: asked.input,
-      reason: asked.message ?? null,
+      reason: reasonOf(asked.input, asked.message ?? null),
       outcome: "waiting",
       end: null,
       endSeq: null,
@@ -219,7 +220,8 @@ export function threadStatus(input: StatusInput): ThreadStatus {
     const since = Math.min(turn.start, begun ?? turn.start);
     return { kind: "working", since, sinceKnown: turn.startKnown || begun !== null, turn, call };
   }
-  if (queued !== null) return { kind: "queued", ...queued };
+  // A queue goes with its worker.
+  if (queued !== null && alive !== false) return { kind: "queued", ...queued };
   if (turn?.outcome === "finished" && (turn.endSeq ?? turn.lastSeq) > seenSeq) {
     return { kind: "finished", since: turn.end ?? turn.last, turn };
   }

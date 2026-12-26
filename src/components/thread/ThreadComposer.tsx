@@ -184,11 +184,11 @@ function Ended({ id }: { readonly id: string }): React.ReactElement {
   const draft = useAtomValue(draftsAtom).get(id) ?? "";
   const returned = useAtomValue(refusalsAtom).get(id)?.bubbles;
   const { items } = useAgentTranscript(id);
-  const { prompts, kept = [] } = useHeardThread(id) ?? {};
+  const { prompts, left, kept = [] } = useHeardThread(id) ?? {};
   const told = new Set(prompts?.values());
   const waited = [...kept, ...items].flatMap((item) =>
     item.kind === "user" &&
-    item.failure === "unsent" &&
+    (item.failure === "unsent" || left?.includes(item.id)) &&
     !told.has(item.id) &&
     !returned?.has(item.id)
       ? [item.text]

@@ -247,6 +247,64 @@ describe("a turn's own", () => {
     expect(turn && receiptLine(turn.receipt)).toBe("");
   });
 
+  const REJECTED =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+  const STOPPED = `${REJECTED}\n\nCorrection to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full, and its changes may have been written.`;
+  const back = (content: string) =>
+    ["agent_tool_result", { toolUseId: "1", isError: true, content }] as const;
+
+  it.each([
+    ["allowed here", STOPPED, "allow", true],
+    ["allowed in another window", STOPPED, null, true],
+    // What this window sent stands above words that Claude Code writes for a call it never began, too.
+    ["allowed here, by the words of a call that never ran", REJECTED, "allow", true],
+    ["denied here", REJECTED, "deny", false],
+  ] as const)("call that was %s and stopped ran: %#", (_, content, answer, ran) => {
+    const answers = new Map(answer === null ? [] : [[3, answer]]);
+    const [turn] = turnsOf(asked(back(content)), LONE, tail({ answers }));
+    expect(turn?.items).toMatchObject([
+      { kind: "step", ran },
+      { kind: "ask", untold: false },
+    ]);
+    expect(turn && receiptLine(turn.receipt)).toBe(ran ? "Ran 1 Command" : "");
+  });
+
+  it.each([
+    ["never asked about", REJECTED, null, true],
+    ["stopped while it ran", STOPPED, "expired", true],
+    ["allowed here", REJECTED, "allow", true],
+    ["stopped at its question", REJECTED, "expired", false],
+    ["denied here", REJECTED, "deny", false],
+  ] as const)(
+    "call that was %s reads the same in the live tail and in the log",
+    (_, content, state, ran) => {
+      const question = [
+        "agent_permission_request",
+        { requestId: "1", tool: "Bash", input: { command: "ls" } },
+      ] as const;
+      const events = lone(
+        call("1", "Bash", { command: "ls" }),
+        ...(state === null ? [] : [question]),
+        back(content),
+      );
+      const answers = new Map(state === "allow" || state === "deny" ? [[3, state]] : []);
+      const [spawn, ...heard] = events;
+      const result = heard.at(-1);
+      const items = heard.flatMap(({ seq, type, payload }): object[] => {
+        const row = { id: `${seq}`, payload };
+        if (type === "agent_tool_call")
+          return [{ ...row, kind: "tool_call", result: result?.payload }];
+        return type === "agent_permission_request" ? [{ ...row, kind: "permission", state }] : [];
+      }) as unknown as LiveTail["items"];
+      // The recording holds the question, as it does 250 ms after it was heard, and not the call.
+      const early = foldLog(spawn === undefined ? [] : [spawn], NOW);
+      const step = (turns: readonly ThreadTurn[]) =>
+        turns[0]?.items.find((item) => item.kind === "step");
+      expect(step(turnsOf(early, LONE, tail({ items, answers })))).toMatchObject({ ran });
+      expect(step(turnsOf(foldLog(events, NOW), LONE, tail({ answers })))).toMatchObject({ ran });
+    },
+  );
+
   it("call runs from the moment it was allowed here, before the log says so", () => {
     const recorded = asked();
     const before = turnsOf(recorded, LONE, tail({}));

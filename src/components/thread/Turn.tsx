@@ -11,7 +11,7 @@ import { useNow } from "#hooks/useNow";
 import { settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
-import { neverRan } from "#lib/recorder/recording";
+import { isStoppedRunning, mayHaveRun, neverRan } from "#lib/recorder/recording";
 import { dollars } from "#lib/recorder/words";
 import { holdLine } from "#lib/thread/hold";
 import { isLimit, type ThreadStatus } from "#lib/thread/status";
@@ -148,12 +148,15 @@ function costOf({ durationMs, dollars: price, tokens }: ThreadTurn["receipt"]): 
 /** Steps that change no file. A command, another tool or a subagent may, and the log does not say so. */
 const CHANGES_NOTHING: ReadonlySet<StepKind> = new Set(["read", "search", "tasks"]);
 
+/** Whether nothing says how much of an edit was written: it has no result, or was stopped while it ran. */
+const isHalfWritten = ({ step, call, result }: Extract<TurnItem, { kind: "step" }>): boolean =>
+  step === "edit" && (call.end === null || (call.failed && isStoppedRunning(result())));
+
 /** What is left of what a turn wrote. With a part of it not loaded, nothing is said of the whole. */
-function filesLine({ files: { length }, items }: ThreadTurn, partial: boolean): string {
+function filesLine({ files: { length }, items, turn }: ThreadTurn, partial: boolean): string {
   if (length === 0) {
     const ran = items.flatMap((item) => (item.kind === "step" && item.ran ? [item] : []));
-    const edits = ran.filter(({ step }) => step === "edit");
-    if (partial || edits.some(({ call }) => call.end === null)) {
+    if (partial || mayHaveRun(turn) || ran.some(isHalfWritten)) {
       return "What It Changed Is Not Wholly Known.";
     }
     const may =
@@ -476,7 +479,9 @@ export function Turn({
   const stopped = killed && (never || outcome === "cut");
   const ending = never
     ? "This Message Was Not Sent."
-    : endingOf(stopped ? "interrupted" : outcome, turn.turn.end, limited);
+    : mayHaveRun(turn.turn)
+      ? "It Is Not Known Whether This Message Was Taken."
+      : endingOf(stopped ? "interrupted" : outcome, turn.turn.end, limited);
   const failed = outcome === "failed" || outcome === "cut";
 
   return (

@@ -55,6 +55,11 @@ const session = (provider: string, sessionKey = "s") => ({
 const STOPPED_AT_THE_QUESTION =
   "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
 
+/** What Claude Code adds to those words when the call ran already. */
+const STOPPED_WHILE_RUNNING = `${STOPPED_AT_THE_QUESTION}
+
+Correction to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full, and its changes may have been written. No permission prompt was involved. Work it started elsewhere (a remote command, a background process) may still be running, so check before starting the same work again. The instruction to stop and wait still stands.`;
+
 /** A recording as plain data, for comparing two of them. */
 const plain = ({ log: rows, ...rest }: Recording) => ({ ...rest, rows: [...rows] });
 
@@ -276,6 +281,20 @@ describe("a message that never ran", () => {
     ["Turn Rejected: full", true],
     ["Process Exited Without A Receipt", false],
     ["The Turn Rejected: x", false],
+    // Codex had been given the message, and nobody knows what became of it (`send_turn`, `codex.rs`).
+    [
+      "Turn Rejected: AI Error: codex did not acknowledge turn/start within 30s; the session was shut down",
+      false,
+    ],
+    [
+      "Turn Rejected: AI Error: codex acknowledged turn/start without a turn: missing field `turn`; the session was shut down",
+      false,
+    ],
+    [
+      "Turn Rejected: IPC Error: codex session closed before acknowledging the turn (exit code: 1)",
+      false,
+    ],
+    ["Turn Rejected: IPC Error: codex session already shut down", true],
   ])("is told by its receipt, which is all there is of it: %s", (error, never) => {
     const { turns } = foldLog(log(unsent("u", error), call("c", "Bash"), unsent("t", error)));
     const [alone, worked] = [turns.get("u"), turns.get("t")];
@@ -485,6 +504,8 @@ describe("permission requests", () => {
     // Claude Code's words for a call whose question was open when its turn was stopped.
     [STOPPED_AT_THE_QUESTION, "abandoned"],
     [`Exit code 1\n${STOPPED_AT_THE_QUESTION}`, "allowed"],
+    // It opens with the same words, and ran.
+    [STOPPED_WHILE_RUNNING, "allowed"],
   ])("reads the answer from a failed result: %j", (content, outcome) => {
     const { requests } = foldLog(log(ask({ itemId: "c" }), result("c", content, true)));
     expect(requests.get(1)?.outcome).toBe(outcome);

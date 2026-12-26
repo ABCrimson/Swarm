@@ -73,11 +73,16 @@ const CUT_OFF = "Process Exited Without A Receipt";
 /** `PERMISSION_TIMED_OUT` and `DENIED_BY_USER` (`agent/claude_code.rs`), as the tool result quotes them. */
 const TIMED_OUT = "No Decision Arrived In Time";
 const DENIED_BY_USER = "Denied By The User";
-/** Claude Code's result for a call that still waited for its answer when the turn was stopped. */
-const NEVER_ANSWERED =
+/** How Claude Code's result for a call begins whose turn was stopped, whether the call still waited or ran. */
+const REJECTED =
   /^The user doesn't want to proceed with this tool use\. The tool use was rejected\b/;
-/** The scheduler's words for a message that no session took (`agent/scheduler.rs`). */
-const NEVER_RAN = /^(?:No Live Session For This Worker|Turn Rejected)(?::|$)/;
+/** What such a result goes on to say of a call that ran: its opening words are wrong then. */
+const STOPPED_RUNNING = /\bstopped while running\b|\bmay have run in part or in full\b/;
+/** The scheduler's words for a message that no session ran to its end (`agent/scheduler.rs`). */
+const RECEIPT = /^(?:No Live Session For This Worker|Turn Rejected)(?::|$)/;
+/** What follows them where Codex had been given the message and never acknowledged it (`send_turn`, `agent/codex.rs`). */
+const UNACKNOWLEDGED =
+  /\bcodex (?:did not acknowledge turn\/start|acknowledged turn\/start without a turn|session closed before acknowledging)\b/;
 
 // ── The recording ───────────────────────────────────
 //
@@ -691,6 +696,12 @@ function tokensOf(usage: unknown): { total: number; running: boolean } | null {
     : null;
 }
 
+/** Why a request is made: Codex says it in the input, and Claude Code beside it or as a description. */
+export function reasonOf(input: unknown, message: string | null): string | null {
+  const { reason, description } = fields(input);
+  return text(reason) ?? message ?? text(description);
+}
+
 function requestOutcome(failed: boolean, content: unknown): RequestOutcome {
   const result = fields(content);
   if (result.status === "declined") return "denied";
@@ -701,23 +712,33 @@ function requestOutcome(failed: boolean, content: unknown): RequestOutcome {
   if (words.includes(DENIED_BY_USER)) return "denied";
   // Claude Code opens a failed command's result with its exit code.
   if (/^Exit code \d+/i.test(words)) return "allowed";
+  if (isStoppedRunning(content)) return "allowed";
   return isNeverAnswered(content) ? "abandoned" : "unclear";
 }
 
+/** Whether a failed result says that its call was stopped while it ran: what it did until then stands. */
+export const isStoppedRunning = (content: unknown): boolean =>
+  STOPPED_RUNNING.test(wordsOf(content) ?? "");
+
 /** Whether a failed result says that its call still waited for an answer when the turn was stopped: it never ran. */
 export const isNeverAnswered = (content: unknown): boolean =>
-  NEVER_ANSWERED.test(wordsOf(content) ?? "");
+  REJECTED.test(wordsOf(content) ?? "") && !isStoppedRunning(content);
 
-/**
- * Whether a turn is only the receipt for a message that no agent began: its worker had no session any
- * more, or refused it.
- */
-export const neverRan = ({ seq, endSeq, error }: Pick<Turn, "seq" | "endSeq" | "error">): boolean =>
-  seq === endSeq && isNeverRun(error);
+/** Whether `error` of a settlement is the scheduler's own: no agent reported anything of the turn. */
+export const isReceipt = (error: string | null | undefined): boolean => RECEIPT.test(error ?? "");
 
-/** Whether `error` of a settlement says that. */
-export const isNeverRun = (error: string | null | undefined): boolean =>
-  NEVER_RAN.test(error ?? "");
+type Settled = Pick<Turn, "seq" | "endSeq" | "error">;
+
+/** Whether a turn is only the receipt for a message: its worker had no session any more, or did not take it. */
+export const onlyReceipt = ({ seq, endSeq, error }: Settled): boolean =>
+  seq === endSeq && isReceipt(error);
+
+/** Whether a turn is such a receipt and leaves open whether an agent began the message. */
+export const mayHaveRun = (turn: Settled): boolean =>
+  onlyReceipt(turn) && UNACKNOWLEDGED.test(turn.error ?? "");
+
+/** Whether a turn is such a receipt and says that no agent began the message. */
+export const neverRan = (turn: Settled): boolean => onlyReceipt(turn) && !mayHaveRun(turn);
 
 function turnOutcome(
   status: unknown,
@@ -982,7 +1003,7 @@ class Folding {
         return true;
       case "worker_killed": {
         // A kill also settles what waited behind the turn that it cut.
-        const last = lane.turns.findLast(({ data }) => !neverRan(data))?.data;
+        const last = lane.turns.findLast(({ data }) => !onlyReceipt(data))?.data;
         const cut = last?.outcome === "cut" && at - (last.end ?? 0) <= KILL_TEARDOWN_MS;
         const running = last !== undefined && last.outcome === "open";
         lane.ends.push({ how: "killed", seq, at, by: event.originWorker ?? null });
@@ -1180,7 +1201,7 @@ class Folding {
     const tool = text(p.tool);
     if (tool === null) return false;
     const input = fields(p.input);
-    const reason = text(input.reason) ?? text(p.message) ?? text(input.description);
+    const reason = reasonOf(p.input, text(p.message));
     const running = lane.turns.at(-1);
     const during = turn ?? (running?.data.outcome === "open" ? running : null);
     const turnId = during?.data.id ?? null;

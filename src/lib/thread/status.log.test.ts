@@ -147,6 +147,20 @@ describe("a question", () => {
     expect(askedSeq(status(own, lists(listed(4), listed(90))))).toBe(90);
   });
 
+  it("that only the list names has the reason that the log would give it", () => {
+    const why = "The sandbox blocked it: retry with full network access?";
+    const reasonOf = (more: Partial<OpenPermission>) => {
+      const is = status([spawned, started], lists(listed(400, more)));
+      return is.kind === "needs_you" ? is.request.reason : undefined;
+    };
+    const input = { command: "git push --force", reason: why };
+    // Codex's adapter sends no message: its reason is in the input (`codex/reader.rs`).
+    expect(reasonOf({ input, message: null })).toBe(why);
+    expect(reasonOf({ message: "Not On The List" })).toBe("Not On The List");
+    expect(reasonOf({ input: { command: "ls", description: "Look" } })).toBe("Look");
+    expect(reasonOf({})).toBeNull();
+  });
+
   it("is listed by its id and its turn while the log has not acknowledged it", () => {
     expect(askedSeq(status(own, lists(listed(null, { turnId: "T1" }))))).toBe(4);
     // Another one is asked as itself, and not as the one that the log holds.
@@ -293,6 +307,8 @@ describe("a turn that has ended", () => {
   it("gives way to a message that waits for its turn", () => {
     const queued = { count: 2, since: 9000 };
     expect(status(ends(), { queued })).toEqual({ kind: "queued", ...queued });
+    // The queue goes with its worker.
+    expect(status(ends(), { queued, alive: false, seenSeq: 99 }).kind).toBe("ended");
   });
 
   it.each([

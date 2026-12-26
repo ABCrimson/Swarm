@@ -4,7 +4,7 @@
 import {
   type Lane,
   modelAt,
-  neverRan,
+  onlyReceipt,
   type Recording,
   SILENT_AFTER_MS,
   tornAfter,
@@ -100,11 +100,11 @@ export interface ThreadSources {
 
 const NOBODY: readonly string[] = [];
 
-/** Whether the last thing heard of the worker is the end of its agent, or a receipt for a message that never ran. */
+/** Whether the last thing heard of the worker is the end of its agent, or the scheduler's receipt for a message. */
 function agentGone(lane: Lane | null): boolean {
   const exit = lane?.agentExits.at(-1);
   if (lane === null || exit === undefined) return false;
-  const receipts = new Set(lane.turns.filter(neverRan).map(({ seq }) => seq));
+  const receipts = new Set(lane.turns.filter(onlyReceipt).map(({ seq }) => seq));
   return exit >= (lane.heard.findLast((seq) => !receipts.has(seq)) ?? 0);
 }
 
@@ -166,7 +166,8 @@ function rowOf(id: string, sources: ThreadSources): ThreadRow {
     provider: session?.provider ?? lane?.provider ?? null,
     model: session?.model ?? (lane === null ? null : modelAt(lane, Number.POSITIVE_INFINITY, turn)),
     tier: session?.trustTier ?? null,
-    open: session !== undefined ? true : gone ? false : null,
+    // A server that died says no end of a session, but its list of workers has none of it.
+    open: alive !== false && session !== undefined ? true : gone ? false : null,
     lastSeq: Math.max(lane?.heard.at(-1) ?? 0, lane?.spawn ?? 0),
     lastAt: lane?.last ?? sources.now,
     facts,

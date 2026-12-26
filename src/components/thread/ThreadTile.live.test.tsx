@@ -309,6 +309,67 @@ describe("the tile while its thread lives", () => {
     expect(document.querySelector(".ending p")).toHaveTextContent("Nothing Was Changed.");
   });
 
+  const STOPPED_RUNNING =
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.\n\nCorrection to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full, and its changes may have been written.";
+
+  it("says that a command ran which was allowed and then stopped, and not that nothing was changed", () => {
+    const back = { turnId: "A", toolUseId: "c2", isError: true, content: STOPPED_RUNNING };
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    act(() => void chat().setPermissionState(W, "q3", "allow"));
+    hear([event(4, "agent_tool_result", back)]);
+    hear([settles(5, "A", { status: "error", error: "Turn Cancelled" })]);
+    render(<Thread />);
+    fireEvent.click(screen.getByRole("button", { name: /^Ran 1 Command/, expanded: false }));
+    expect(turns()[0]?.steps).toEqual(["Ran rm -r build", "Allowed rm -r build"]);
+    expect(document.querySelector(".ending p")).toHaveTextContent(NOT_WRITTEN);
+  });
+
+  it("does not know what an edit wrote that was stopped while it ran", () => {
+    const back = { turnId: "A", toolUseId: "c2", isError: true, content: STOPPED_RUNNING };
+    const change = { file_path: "/w/a.ts", old_string: "a", new_string: "b" };
+    hear([
+      spawned,
+      calls(2, "A", "Edit", change),
+      event(3, "agent_tool_result", back),
+      settles(4, "A", { status: "error", error: "Turn Cancelled" }),
+    ]);
+    render(<Thread />);
+    expect(document.querySelector(".ending p")).toHaveTextContent(
+      "What It Changed Is Not Wholly Known.",
+    );
+  });
+
+  it("does not say that a message was not sent which Codex had and never acknowledged", () => {
+    hear([spawned]);
+    const { rerender } = render(<Thread />);
+    type("one", "Deploy It");
+    const error =
+      "Turn Rejected: AI Error: codex did not acknowledge turn/start within 30s; the session was shut down";
+    hear([settles(3, "A", { status: "error", durationMs: 0, error })]);
+    rerender(<Thread />);
+    expect(turns()).toMatchObject([{ asked: "Deploy It" }]);
+    expect(document.querySelector(".ending p")).toHaveTextContent(
+      "It Is Not Known Whether This Message Was Taken. What It Changed Is Not Wholly Known.",
+    );
+    expect(screen.getByText(error)).toBeInTheDocument();
+  });
+
+  it("says that a message was not sent whose server died and came back without its worker", () => {
+    const list = (asOfSeq: number, sessions: AgentSessionSnapshot[]) =>
+      act(() => chat().hydrate({ asOfSeq, turns: { limit: 3, running: 0, queued: 0 }, sessions }));
+    list(1, [session]);
+    hear([spawned, says(2, "A", "Done."), settles(3, "A")]);
+    const { rerender } = render(<Thread />);
+    type("two", "And Then This");
+    expect(turns()).toMatchObject([{}, { asked: "And Then This", now: "Queued" }]);
+    list(50, []);
+    act(() => useWorkerStore.setState({ workers: new Map() }));
+    rerender(<Thread />);
+    expect(turns()).toMatchObject([{ now: null }]);
+    expect(state()).not.toBe("queued");
+    expect(screen.getByRole("textbox", { name: "Not Sent" })).toHaveValue("And Then This");
+  });
+
   it("does not turn its clock back when the first block is recorded", () => {
     hear([spawned]);
     const { rerender } = render(<Thread />);

@@ -47,11 +47,24 @@ const NOTHING: Heard = {
 const messagesOf = ({ items }: AgentTranscript): UserRow[] =>
   items.filter((row) => row.kind === "user");
 
+/**
+ * Whether `thread` has no session any more. A server that died says no end: the list it gives when it is
+ * back leaves the worker out, and is newer than all that was heard of it.
+ */
+function isGone({ ended, killed, listed, listSeq, sessions, heard }: Sessions, thread: string) {
+  if (ended.has(thread) || killed.has(thread)) return true;
+  const session = sessions.get(thread);
+  if (!listed || session === undefined) return false;
+  const { asOfSeq, startedSeq = asOfSeq } = session;
+  if (startedSeq === undefined || asOfSeq === listSeq) return false;
+  return Math.max(startedSeq, heard.get(thread) ?? -1) <= listSeq;
+}
+
 /** What is known of a thread once `transcript` was heard. */
 function heardOf(transcript: AgentTranscript, thread: string, state: Sessions, was: Heard): Heard {
-  const { currentTurnId: running } = transcript;
   // A message that waited when the session went is not in the queue any more.
-  const gone = state.ended.has(thread) || state.killed.has(thread);
+  const gone = isGone(state, thread);
+  const running = gone ? null : transcript.currentTurnId;
   const known = gone ? [...was.left, ...was.waiting] : was.left;
   const { prompts, waiting: rows } = pairTurns({
     ...transcript,
@@ -94,11 +107,12 @@ const moved = (a: AgentTranscript, b: AgentTranscript | undefined): boolean =>
   a.items !== b?.items || a.currentTurnId !== b.currentTurnId;
 
 function hear(state: Sessions, before: Sessions | null): void {
-  const { transcripts, ended, killed, sessions } = state;
+  const { transcripts, ended, killed, sessions, listSeq } = state;
   if (
     transcripts === before?.transcripts &&
     ended === before.ended &&
-    sessions === before.sessions
+    sessions === before.sessions &&
+    listSeq === before.listSeq
   ) {
     return;
   }
@@ -109,7 +123,8 @@ function hear(state: Sessions, before: Sessions | null): void {
     const was = threads.get(id);
     const same =
       was !== undefined &&
-      ended.has(id) === before?.ended.has(id) &&
+      before !== null &&
+      isGone(state, id) === isGone(before, id) &&
       sessions.get(id)?.turn?.startedAtMs === before.sessions.get(id)?.turn?.startedAtMs &&
       !moved(transcript, before.transcripts.get(id));
     const first = was ?? firstOf(transcript, ended.has(id));
