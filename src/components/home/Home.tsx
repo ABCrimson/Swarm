@@ -1,3 +1,4 @@
+import { FIRST_THREAD } from "#components/shell/Rail";
 import { RailRow } from "#components/shell/RailRow";
 import { useNow } from "#hooks/useNow";
 import type { Threads } from "#hooks/useThreads";
@@ -22,20 +23,24 @@ export function Home({
         <h1>Nothing Is Open</h1>
         {/* No list says that nobody waits, which only the log knows. The rail says why it is not read. */}
         {status !== "ready" && <p>Who Needs You Is Not Known Until The Log Is Read</p>}
+        {status === "ready" && rows.size === 0 && <p>{FIRST_THREAD}</p>}
         {waiting.length > 0 && (
-          <ul aria-label="Needs You">
-            {waiting.map((row) => (
-              <RailRow
-                key={row.id}
-                row={row}
-                now={now}
-                current={false}
-                tabbable
-                unread={false}
-                onOpen={onOpen}
-              />
-            ))}
-          </ul>
+          <>
+            <h2 id="home-needs_you">Needs You</h2>
+            <ul aria-labelledby="home-needs_you">
+              {waiting.map((row) => (
+                <RailRow
+                  key={row.id}
+                  row={row}
+                  now={now}
+                  current={false}
+                  tabbable
+                  unread={false}
+                  onOpen={onOpen}
+                />
+              ))}
+            </ul>
+          </>
         )}
       </div>
     </main>

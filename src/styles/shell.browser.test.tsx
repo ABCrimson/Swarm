@@ -19,11 +19,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
+import { Home } from "#components/home/Home";
 import { StatusMark } from "#components/thread/StatusMark";
 import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { SwarmToaster } from "#components/ui/Toast";
 import { URGENCY } from "#lib/thread/status";
-import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { NO_FACTS, railOrder, type ThreadRow } from "#lib/thread/threads";
 
 const { documentElement: html } = document;
 
@@ -39,6 +40,7 @@ beforeEach(() => {
 afterEach(async () => {
   root.unmount();
   host.remove();
+  toast.dismiss();
   html.removeAttribute("data-shell");
   html.removeAttribute("data-theme");
   await page.viewport(1280, 800);
@@ -102,6 +104,8 @@ const PAIRS: readonly (readonly [string, string, number])[] = [
   ["diff-del-ink", "diff-del", 4.5],
   ["diff-del-ink", "diff-del-word", 4.5],
   ["border-control", "void", 3],
+  // The thumb of a scrollbar stands on the command well, too.
+  ["border-control", "surface-0", 3],
   ["border-control", "surface-1", 3],
   ["border-control", "surface-2", 3],
   ["spine", "void", 3],
@@ -262,6 +266,49 @@ describe("the marks and the controls", () => {
   });
 });
 
+describe("Home", () => {
+  const view = (depth: "rail" | "thread") => (
+    <div data-frame="threads" data-depth={depth} className="shell">
+      <nav className="rail" />
+      <Home
+        threads={{
+          status: "ready",
+          error: null,
+          retry: () => {},
+          rows: new Map(),
+          order: railOrder(new Map(), []),
+        }}
+        onOpen={() => {}}
+      />
+    </div>
+  );
+
+  it.for([
+    [1440, 900],
+    [1024, 768],
+    [800, 500],
+  ] as const)("begins under the toasts, at %s x %s", async ([width, height]) => {
+    await page.viewport(width, height);
+    draw(
+      <>
+        {view("rail")}
+        <SwarmToaster />
+      </>,
+    );
+    // Two lines, as the toasts of a missing GPU or a failed answer have.
+    const words = `Could Not Be Read At ${width}`;
+    toast.error("The Threads", { description: words });
+    const said = page.getByText(words);
+    await expect.element(said).toBeVisible();
+    const box = said.element().closest("[data-sonner-toast]");
+    if (box === null) throw new Error("No toast");
+    // Where it comes to stand (Toast.tsx).
+    await expect.poll(() => box.getBoundingClientRect().top).toBe(56);
+    const title = page.getByRole("heading", { level: 1 }).element();
+    expect(title.getBoundingClientRect().top).toBeGreaterThan(box.getBoundingClientRect().bottom);
+  });
+});
+
 describe("the head of a tile", () => {
   const thread: ThreadRow = {
     id: "e6ca609c",
@@ -286,11 +333,11 @@ describe("the head of a tile", () => {
     facts: NO_FACTS,
   };
   /** The head in a tile of `width` px: what of it is on screen, and how wide the title stands. */
-  function head(width: number, title = thread.title) {
+  function head(width: number, title = thread.title, branch = thread.branch) {
     draw(
       <div data-frame="threads" style={{ width }}>
         <main className="tile">
-          <ThreadHeader thread={{ ...thread, title }} onBack={() => {}} />
+          <ThreadHeader thread={{ ...thread, title, branch }} onBack={() => {}} />
         </main>
       </div>,
     );
@@ -311,6 +358,54 @@ describe("the head of a tile", () => {
       branch: code !== undefined && code.top < bottom ? code.width : 0,
     };
   }
+
+  it.for([990, 1440, 1920])(
+    "draws the end of a cut branch at its ellipsis, in a window of %i px",
+    async (width) => {
+      await document.fonts.ready;
+      await page.viewport(width, 900);
+      expect(head(width - 264, "Segments").branch).toBeGreaterThan(0);
+      const [start, end] = [...host.querySelectorAll("code span")];
+      if (start === undefined || end === undefined) throw new Error("No branch");
+      const probe = document.createElement("span");
+      probe.style.cssText = "position: absolute; white-space: pre";
+      start.parentElement?.append(probe);
+      const advance = (letter: string): number => {
+        probe.textContent = letter.repeat(100);
+        return probe.getBoundingClientRect().width / 100;
+      };
+      const room = start.getBoundingClientRect();
+      const dots = advance("\u2026");
+      const letter = advance("0");
+      probe.remove();
+      expect(start.scrollWidth).toBeGreaterThan(start.clientWidth);
+      // An engine draws as many whole letters as fit before the ellipsis, and then nothing.
+      const drawn = Math.floor((room.width - dots) / letter) * letter + dots;
+      expect(end.getBoundingClientRect().left - (room.left + drawn)).toBeLessThan(1);
+    },
+  );
+
+  it("does not cut a branch that has room, whatever letters it has", async () => {
+    await document.fonts.ready;
+    await page.viewport(1920, 900);
+    for (const branch of ["fix/tides-e6ca609c", "fix/\u6f6e\u6c50\u8868-e6ca609c", "main"]) {
+      head(1656, "Segments", branch);
+      const [start] = [...host.querySelectorAll("code span")];
+      expect(start?.scrollWidth, branch).toBe(start?.clientWidth);
+    }
+  });
+
+  it("ends 16 px before the edge of its tile, however wide", async () => {
+    for (const width of [340, 500, 760, 1000, 1176, 1656]) {
+      head(width);
+      const line = host.querySelector(".tile-line")?.getBoundingClientRect().right ?? 0;
+      const edge = host.querySelector(".tile")?.getBoundingClientRect().right ?? 0;
+      expect(edge - line, `${width} px`).toBeGreaterThanOrEqual(16);
+    }
+    await page.viewport(390, 844);
+    head(390);
+    expect(host.querySelector(".tile-line")?.getBoundingClientRect().right).toBe(374);
+  });
 
   it("cuts the branch once and keeps its end, before the title gives a letter", async () => {
     await document.fonts.ready;

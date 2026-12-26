@@ -7,6 +7,8 @@ import type { ThreadRow } from "#lib/thread/threads";
 const BRANCH_END = 9;
 /** A branch of so many letters is never cut. */
 const BRANCH_LEAST = 12;
+/** Letters that are all one `ch` wide: the cut then falls between two of them (shell.css). */
+const EVEN = /^[ -~]*$/;
 
 /**
  * What a tile is known by. How it fits is shell.css's: the branch gives its
@@ -44,7 +46,7 @@ export function ThreadHeader({
           <span className="tile-branch">
             {/* Cut once, in its middle: the first part gives letters, the end stands. */}
             <code title={branch} dir="ltr">
-              <span>{branch.slice(0, cut)}</span>
+              <span className={EVEN.test(branch) ? "even" : undefined}>{branch.slice(0, cut)}</span>
               <span>{branch.slice(cut)}</span>
             </code>
           </span>

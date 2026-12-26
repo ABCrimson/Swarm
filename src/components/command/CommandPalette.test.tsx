@@ -217,8 +217,16 @@ describe("CommandPalette", () => {
     expect(store.get(commandPaletteOpenAtom)).toBe(false);
   });
 
-  it("Theme: Light sets the color theme", async () => {
+  it("offers no theme over the classic view, which has its own colours", async () => {
+    render(<CommandPalette />);
+    act(() => store.set(commandPaletteOpenAtom, true));
+    expect(await screen.findByRole("option", { name: "Go To Threads" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: /^Theme: / })).toBeNull();
+  });
+
+  it("Theme: Light sets the color theme of the threads", async () => {
     const user = userEvent.setup();
+    store.set(currentPageAtom, "threads");
     render(<CommandPalette />);
     act(() => store.set(commandPaletteOpenAtom, true));
 

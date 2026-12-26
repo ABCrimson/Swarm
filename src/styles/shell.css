@@ -227,6 +227,13 @@
     }
   }
 
+  /* Home says it where it is on screen. */
+  @media (width >= 760px) {
+    .rail-way {
+      display: none;
+    }
+  }
+
   /* One thread on one line, in the rail and in the list of who needs you. */
   .row {
     display: flex;
@@ -357,7 +364,7 @@
     align-items: center;
     gap: 4px;
     height: 48px;
-    padding: 0 12px 0 var(--axis);
+    padding: 0 16px 0 var(--axis);
   }
 
   /* A window with room for the rail needs no way back to it. */
@@ -424,11 +431,17 @@
       display: flex;
       flex: 1 1 12ch;
       min-width: 0;
-      max-width: 30ch;
+      max-width: calc(30ch + 1px);
 
       > span:first-child {
         overflow: hidden;
         text-overflow: ellipsis;
+      }
+
+      /* Whole letters and the ellipsis, all of one width, or what no letter has room in stands
+         empty before the last nine. The half pixels take up what an engine rounds. */
+      > .even {
+        max-width: calc(round(down, 100% - 9ch + 0.5px, 1ch) + 0.5px);
       }
 
       > span:last-child {
@@ -440,7 +453,7 @@
   @container tile (width >= 1120px) {
     /* The line ends where the margin beside the column does, and its facts stand over that margin. */
     .tile-head {
-      max-width: calc(var(--axis) + var(--col) + 56px + 560px + 24px);
+      max-width: calc(var(--axis) + var(--col) + 56px + 560px + 28px);
     }
 
     .tile-line > h1 {
@@ -682,11 +695,12 @@
     }
   }
 
-  /* Nothing is open: the same axis as an open thread's title, and the rows on it. */
+  /* Nothing is open: the same axis as an open thread's title, and the rows on it. It begins under
+     a toast of two lines (Toast.tsx), which would hide the title. */
   .home {
     flex: 1;
     min-height: 0;
-    padding: 12dvh 40px 48px;
+    padding: max(12dvh, 140px) 40px 48px;
     overflow: hidden auto;
 
     > * {
@@ -707,9 +721,15 @@
       color: var(--color-fg-muted);
     }
 
+    > h2 {
+      margin-top: 20px;
+      color: var(--color-fg-muted);
+      font-size: 12px;
+      line-height: 24px;
+    }
+
     /* The marks stand on the axis, not the edge that a row shows under the pointer. */
     > ul {
-      margin-top: 20px;
       padding-inline: 228px 36px;
     }
 
@@ -720,7 +740,7 @@
 
   @container tile (width < 880px) {
     .home {
-      padding: 48px 24px 40px 48px;
+      padding: 140px 24px 40px 48px;
 
       > * {
         padding-inline-start: 0;
@@ -901,7 +921,7 @@
     }
 
     .tile-head {
-      padding: 0 8px 0 28px;
+      padding: 0 16px 0 28px;
     }
 
     /* To the window's edge. */

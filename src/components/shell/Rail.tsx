@@ -12,6 +12,9 @@ const NAMES: Partial<Record<Section, string>> = {
   quiet: "Quiet",
 };
 
+/** Where a thread comes from, for whoever has none. */
+export const FIRST_THREAD = "A Worker Started In The Classic View Appears Here";
+
 /** An age under a minute is in seconds. */
 const TICK_MS = 1000;
 
@@ -109,7 +112,12 @@ export function Rail({
         }}
       >
         {status === "loading" && <p className="rail-note">Reading The Log</p>}
-        {status === "ready" && ids.length === 0 && <p className="rail-note">No Threads Yet</p>}
+        {status === "ready" && ids.length === 0 && (
+          <div className="rail-note">
+            <p>No Threads Yet</p>
+            <p className="rail-way">{FIRST_THREAD}</p>
+          </div>
+        )}
         {status === "failed" && (
           <div className="rail-note" role="alert">
             <p>The Log Could Not Be Read. Your Threads Are Not Affected.</p>

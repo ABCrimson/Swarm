@@ -55,11 +55,10 @@ function toRecord(entry: FrecencyEntry): { frequency: number; lastUsed: number }
 
 /**
  * Global command palette (the remappable Command Palette binding,
- * Ctrl+K by default) built on `modern-cmdk`: navigation, the threads' color
- * theme, worker spawn
- * (a real backend spawn under the first free `Worker N` name), open and kill
- * (a real backend kill, asked first through `useRequestKill`), the graph/list
- * view toggle and session snapshots.
+ * Ctrl+K by default) built on `modern-cmdk`: navigation, the color theme while
+ * the threads are on screen, worker spawn (a real backend spawn under the first
+ * free `Worker N` name), open and kill (a real backend kill, asked first
+ * through `useRequestKill`), the graph/list view toggle and session snapshots.
  *
  * Ranking uses `modern-cmdk`'s own frecency engine, persisted through
  * {@link frecencyAtom}: a typed query is scored by the machine's
@@ -167,7 +166,7 @@ function PaletteBody({
   readonly frecency: ReadonlyMap<string, FrecencyEntry>;
   readonly onRun: () => void;
 }): React.ReactElement {
-  const setPage = useSetAtom(currentPageAtom);
+  const [page, setPage] = useAtom(currentPageAtom);
   const setColorTheme = useSetAtom(colorThemeAtom);
   const setSidebarCollapsed = useSetAtom(sidebarCollapsedAtom);
   const narrow = useAtomValue(narrowWindowAtom);
@@ -222,15 +221,14 @@ function PaletteBody({
     }
   };
 
-  const navigate = (page: PageId, label: string, keywords: readonly string[]): CommandDef => ({
-    id: `nav:${page}`,
+  const navigate = (to: PageId, label: string, keywords: readonly string[]): CommandDef => ({
+    id: `nav:${to}`,
     label: `Go To ${label}`,
     group: "Navigation",
     keywords: ["navigate", ...keywords],
-    action: () => setPage(page),
+    action: () => setPage(to),
   });
 
-  // The threads have a theme; the classic view has its own colours.
   const theme = (value: ColorTheme, label: string): CommandDef => ({
     id: `theme:${value}`,
     label: `Theme: ${label}`,
@@ -254,9 +252,10 @@ function PaletteBody({
       // The classic view stays on screen until the threads' chunk has loaded.
       action: () => startTransition(() => setPage("threads")),
     },
-    theme("system", "System"),
-    theme("dark", "Dark"),
-    theme("light", "Light"),
+    // The threads have a theme; the classic view has its own colours.
+    ...(page === "threads"
+      ? [theme("system", "System"), theme("dark", "Dark"), theme("light", "Light")]
+      : []),
     // A narrow window shows the sidebar's icons alone, whatever the choice.
     ...(narrow
       ? []

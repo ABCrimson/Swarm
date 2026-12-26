@@ -37,6 +37,9 @@ describe("Home", () => {
     const onOpen = vi.fn();
     render(<Home threads={threads} onOpen={onOpen} />);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Nothing Is Open");
+    // The list has its name on screen.
+    expect(screen.getByRole("heading", { level: 2, name: "Needs You" })).toBeVisible();
+    expect(screen.getByRole("list", { name: "Needs You" })).toBeVisible();
     const first = screen.getAllByRole("listitem")[0];
     expect(first).toHaveTextContent("Backfill");
     await userEvent.setup().click(screen.getAllByRole("button")[0] ?? document.body);
@@ -46,15 +49,27 @@ describe("Home", () => {
   it("has no empty list when nobody needs you", () => {
     render(<Home threads={{ ...threads, order: railOrder(new Map(), []) }} onOpen={vi.fn()} />);
     expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
     expect(screen.queryByText(/Not Known/)).toBeNull();
+    expect(screen.queryByText(/Classic View/)).toBeNull();
+  });
+
+  it("says where a thread comes from while there is none", () => {
+    render(
+      <Home
+        threads={{ ...threads, rows: new Map(), order: railOrder(new Map(), []) }}
+        onOpen={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("A Worker Started In The Classic View Appears Here")).toBeVisible();
   });
 
   it.each(["loading", "failed"] as const)(
     "does not pass for a log that asks nothing while it is %s",
     (status) => {
-      render(
-        <Home threads={{ ...threads, status, order: railOrder(new Map(), []) }} onOpen={vi.fn()} />,
-      );
+      const none = { rows: new Map(), order: railOrder(new Map(), []) };
+      render(<Home threads={{ ...threads, ...none, status }} onOpen={vi.fn()} />);
+      expect(screen.queryByText(/Classic View/)).toBeNull();
       expect(screen.getByText("Who Needs You Is Not Known Until The Log Is Read")).toBeVisible();
       // The rail beside it says why, and has the button.
       expect(screen.queryByRole("alert")).toBeNull();

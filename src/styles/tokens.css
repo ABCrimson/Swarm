@@ -231,7 +231,8 @@
 
 /* The thread shell, while it is on screen (`useColorTheme`). It names the same tokens again, so the
    palette and the toasts over it follow. Which may stand on which, and by how much they differ:
-   shell.browser.test.tsx. */
+   shell.browser.test.tsx. `border-control` is the thumb of a scrollbar, too: it says that there is
+   more to read, so it keeps the 3:1 of whatever is only seen. */
 :root[data-shell] {
   color-scheme: dark;
   --color-void: oklch(0.188 0.004 230);
