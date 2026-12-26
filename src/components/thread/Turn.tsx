@@ -202,7 +202,7 @@ function stoppedWords({ end, outcome, cancelled }: ThreadTurn["turn"], foreign: 
 const NOT_SENT = /(?:Before This Message Was Sent|This Message Was Not (?:Taken|Sent))$/;
 
 /** Of a message that nothing proves unsent. */
-const MAY_BE_TAKEN = "It Is Not Known Whether This Message Was Taken.";
+const MAY_BE_TAKEN = "Swarm Does Not Know Whether The Agent Received This Message.";
 
 /** What became of a message that no turn answers; null while it waits. */
 function messageEnding(
@@ -210,8 +210,10 @@ function messageEnding(
   ended: boolean,
 ): { readonly words: string; readonly error: string | null } | null {
   if (unstarted === "waiting" && !ended) return null;
-  if (unstarted !== "unsent") return { words: MAY_BE_TAKEN, error: null };
-  if (isUnacknowledged(error)) return { words: MAY_BE_TAKEN, error };
+  // Sent again without a look, it may be done twice.
+  const words = `${MAY_BE_TAKEN} Look For Its Work Before You Send It Again.`;
+  if (unstarted !== "unsent") return { words, error: null };
+  if (isUnacknowledged(error)) return { words, error };
   return error !== null && NOT_SENT.test(error)
     ? { words: `${escapeForDisplay(error)}.`, error: null }
     : { words: "This Message Was Not Sent.", error };
@@ -342,6 +344,9 @@ function Prompt({
   );
 }
 
+/** The end of a receipt that has no more to report (`stderr_snippet`, `agent/mod.rs`). */
+const SAID_NOTHING = " (No Stderr Output)";
+
 function Ending({
   words,
   limited,
@@ -355,12 +360,14 @@ function Ending({
   /** What is left of what the turn wrote; may be empty. */
   readonly files: string;
 }): React.ReactElement {
+  const silent = error?.endsWith(SAID_NOTHING) === true;
   return (
     <div className="ending" data-tone={limited === null ? undefined : limited ? "wait" : "fail"}>
       <p>
         <strong>{words}</strong> {files}
+        {silent && " The Agent Left No Message."}
       </p>
-      {error !== null && (
+      {error !== null && !silent && (
         <details>
           {/* biome-ignore lint/a11y/noStaticElementInteractions: a summary is a button */}
           <summary onClick={({ currentTarget }) => holdLine(currentTarget)}>

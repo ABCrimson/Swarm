@@ -468,10 +468,11 @@ test.describe("The message box", () => {
     };
     const asked = tile.getByRole("heading", { level: 2 });
     await expect(asked).toHaveText(["Draw the tide curve"]);
-    const a = { requestId: "a", turnId: "turn-a" };
+    const [mine, theirs] = [crypto.randomUUID(), crypto.randomUUID()];
+    const a = { requestId: mine, turnId: "turn-a" };
     await emitEvents(page, [
       event("agent_turn_requested", {
-        requestId: "a",
+        requestId: mine,
         clientRequestId: Reflect.get(sent ?? {}, "clientRequestId"),
         prompt: "Draw the tide curve",
         promptBytes: 19,
@@ -479,7 +480,7 @@ test.describe("The message box", () => {
       event("agent_turn_dispatched", a),
       // Typed in another window.
       event("agent_turn_requested", {
-        requestId: "b",
+        requestId: theirs,
         clientRequestId: "theirs",
         prompt: "Then the moon",
         promptBytes: 13,
@@ -500,7 +501,7 @@ test.describe("The message box", () => {
       event("agent_turn_settled", { ...a, ...stop, durationMs: 900, error: "Turn Cancelled" }),
       event("agent_turn_settled", {
         ...stop,
-        requestId: "b",
+        requestId: theirs,
         turnId: "no-turn",
         error: "The Session Was Stopped Before This Message Was Sent",
       }),

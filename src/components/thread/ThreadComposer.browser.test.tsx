@@ -142,6 +142,31 @@ it.each([390, 1280])("draws the whole ring of a focused send button, at %s", asy
   expect(top - ring).toBeGreaterThanOrEqual(clip.top);
 });
 
+it("draws no frame around the transcript when the thread ends after a key, and says where the focus is", async () => {
+  const log = page.getByRole("log");
+  for (const [width, height] of [
+    [390, 844],
+    [1440, 900],
+  ] as const) {
+    await draw({ ...asks, status: { kind: "idle", since: 0 }, family: "idle" }, width, height);
+    focus(text.element());
+    await userEvent.keyboard("a");
+    await draw(
+      { ...asks, open: false, status: { kind: "idle", since: 0 }, family: "idle" },
+      width,
+      height,
+    );
+    // The keys still scroll the transcript.
+    await expect.element(log).toHaveFocus();
+    expect(log.element().matches(":focus-visible")).toBe(true);
+    const { outlineColor, outlineStyle, boxShadow } = getComputedStyle(log.element());
+    // A forced palette draws no shadow, and paints every outline that there is.
+    expect(outlineStyle).toBe("solid");
+    expect(outlineColor).toMatch(/\/ 0\)$|^rgba\(0, 0, 0, 0\)$/);
+    expect(boxShadow).toMatch(/ 2px 0px 0px 0px inset$/);
+  }
+});
+
 it("takes the focus of a press beside its text", async () => {
   await draw({ ...asks, status: { kind: "idle", since: 0 } }, 1000, 800);
   focus(page.getByRole("log").element());

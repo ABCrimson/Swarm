@@ -82,7 +82,9 @@ export class SwarmApp {
  * - `pageErrors` is automatic: every spec records the page's uncaught errors
  *   and fails at teardown if any is left after `allowedPageErrors`. A spec
  *   that provokes an error on purpose declares it with
- *   `test.use({ allowedPageErrors: [/message/] })`.
+ *   `test.use({ allowedPageErrors: [/message/] })`. An event that the app
+ *   refuses because its payload is not a real one counts as an error, too: a
+ *   spec that emits it would test nothing.
  * - `app` has already opened the app and waited for it to be ready, so no
  *   spec presses a key into a half-mounted shell.
  */
@@ -96,6 +98,9 @@ export const test = base.extend<{
     async ({ page, allowedPageErrors }, use) => {
       const errors: Error[] = [];
       page.on("pageerror", (error) => errors.push(error));
+      page.on("console", (message) => {
+        if (message.text().startsWith("event-bus: invalid")) errors.push(new Error(message.text()));
+      });
       await use(errors);
       const unexpected = errors.filter((error) =>
         allowedPageErrors.every((pattern) => !pattern.test(error.message)),

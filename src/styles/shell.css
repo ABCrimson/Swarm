@@ -521,9 +521,13 @@
     /* A row that a key reached stands clear of the fade. */
     scroll-padding-block: 24px;
 
-    /* Inside: the window would cut a ring around it. */
+    /* It has the focus after a thread has ended, so that the keys scroll it. A ring would be a frame around the
+       whole window, so a line at its side says it. The outline is for a forced palette, which draws no shadow. */
     &:focus-visible {
+      border-radius: 0;
+      outline-color: transparent;
       outline-offset: -2px;
+      box-shadow: inset 2px 0 var(--color-border-control);
     }
   }
 
@@ -579,7 +583,7 @@
     }
   }
 
-  /* Text fades out where it goes on beyond an edge, and only there (useBeyond). The ring of the
+  /* Text fades out where it goes on beyond an edge, and only there (useBeyond). The mark of the
      focus would fade too, so then there is no mask. */
   .scroller:is([data-above], [data-below]):not(:focus-visible) {
     --above: 0%;
@@ -903,6 +907,12 @@
     min-width: 0;
     color: var(--color-fg);
     white-space: nowrap;
+
+    /* What is not known of a call takes no room from the call: where both do not fit it stands under it. */
+    &:has(> .lost) {
+      flex-wrap: wrap;
+      gap: 0 10px;
+    }
 
     .step-line:hover > &,
     [data-open] > .step-line > & {
@@ -1528,9 +1538,27 @@
       margin-inline-start: -8px;
     }
 
+    .row {
+      flex-wrap: wrap;
+      row-gap: 0;
+      height: auto;
+      padding-block: 6px;
+    }
+
     .row-title {
+      flex: 1;
       font-size: 14px;
     }
+  }
+
+  /* Under the title, on a line of its own. */
+  .row-asks {
+    width: 100%;
+    padding-inline-start: 22px;
+    overflow: hidden;
+    color: var(--color-fg-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* ── Controls ──────────────────────────────────── */

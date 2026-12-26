@@ -126,12 +126,7 @@ export function Rail({
         {status === "ready" && ids.length === 0 && (
           <div className="rail-note">
             <p>No Threads Yet</p>
-            <div className="rail-way">
-              <p>{FIRST_THREAD}</p>
-              <button type="button" className="button" onClick={onClassic}>
-                Open Classic View
-              </button>
-            </div>
+            <p className="rail-way">{FIRST_THREAD}</p>
           </div>
         )}
         {status === "failed" && (

@@ -117,9 +117,10 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **A message that no turn answers is a row and not a turn** (`unstarted`). While it waits it stands last. One that was
   not sent stands where it was sent, with the reason and without a number, and says nothing about files. "Not Sent"
   needs proof: a receipt that says so, a send that was refused, or a turn that ran ahead of the message when the session
-  went. Of every other one the thread says "It Is Not Known Whether This Message Was Taken.": a reply was lost, Swarm
+  went. Of every other one the thread says "Swarm Does Not Know Whether The Agent Received This Message.": a reply was lost, Swarm
   died, the server of an idle thread died before the first word (`unknown` in `heard-turns.ts`), or Codex never
-  acknowledged it (`isUnacknowledged`). Whoever reads "Not Sent" sends it again, and work would be done twice.
+  acknowledged it (`isUnacknowledged`). Whoever reads "Not Sent" sends it again, and work would be done twice, so
+  under those words it says to look for the work first.
 - **What was typed for a worker that is gone is shown once.** Its chat goes with it, so `heard-turns.ts` keeps the text.
   What is proven unsent stands in the box "Not Sent" unless the transcript has it. An older log ends such a message with a receipt that is
   a whole turn and names nobody (`onlyReceipt`), so `unheardReceipts` gives those out in order. A server that dies says
@@ -218,7 +219,9 @@ their stylesheet are a chunk of their own that loads with the first visit.
 - **The focus must never rest on `<body>`,** where no key of the frame is heard. `useKeptFocus` gives it back after a
   press on nothing and after a resize that hides what had it, `useHandOff` after a card that goes, and `ThreadShell`
   after a row that moves. WebKit gives a pressed button no focus and takes it from the one that had it, so
-  `useKeptFocus` focuses a pressed button of the rail itself.
+  `useKeptFocus` focuses a pressed button of the rail itself. A thread that has ended has no message box, so its
+  transcript gets the focus and the keys scroll it. A line at its side marks that, because a ring there would frame the
+  whole window.
 
 - **A thread that comes to wait is said where the rail is not heard or not seen:** by a `role="status"` line of
   `ThreadShell`, which counts the others, and by the number beside the way back in a window of one column. The line is

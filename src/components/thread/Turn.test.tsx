@@ -163,7 +163,7 @@ describe("Turn", () => {
   );
 
   const KILLED = "The Worker Was Killed Before This Message Was Sent";
-  const LOST = "It Is Not Known Whether This Message Was Taken.";
+  const LOST = "Swarm Does Not Know Whether The Agent Received This Message.";
   const REJECTED = "Turn Rejected: Boom\u202E";
   const HAD_IT =
     "Turn Rejected: AI Error: codex did not acknowledge turn/start within 30s; the session was shut down";
@@ -172,7 +172,12 @@ describe("Turn", () => {
     ["lost", false, null, LOST],
     ["unsent", true, KILLED, `${KILLED}.`],
     ["unsent", false, REJECTED, "This Message Was Not Sent. What It Reported"],
-    ["unsent", false, HAD_IT, "It Is Not Known Whether This Message Was Taken. What It Reported"],
+    [
+      "unsent",
+      false,
+      HAD_IT,
+      "Swarm Does Not Know Whether The Agent Received This Message. Look For Its Work Before You Send It Again. What It Reported",
+    ],
   ] as const)("says what became of a message with no turn: %s, %s, %s", (...one) => {
     const [unstarted, ended, error, words] = one;
     const turn = { ...done.turn, outcome: "open" as const, end: null, error };
@@ -182,6 +187,22 @@ describe("Turn", () => {
     expect(container).not.toHaveTextContent("Nothing Was Changed.");
     expect(container.querySelector(".fold")).toBeNull();
     expect(screen.queryByText(/^Working|^Queued/)).toBeNull();
+  });
+
+  it("says that a process which died left no message, and has no report to open then", () => {
+    const report = (error: string) => {
+      const turn = { ...done.turn, outcome: "cut" as const, error };
+      const { container, unmount } = show({ ...done, turn });
+      const said = container.querySelector(".ending")?.textContent ?? "";
+      unmount();
+      return said;
+    };
+    const quiet = report("Process Exited Without A Receipt (No Stderr Output)");
+    expect(quiet).toMatch(/ The Agent Left No Message\.$/);
+    expect(quiet).not.toContain("What It Reported");
+    const told = report("Process Exited Without A Receipt (Stderr: out of memory)");
+    expect(told).toContain("What It Reported");
+    expect(told).not.toContain("Left No Message");
   });
 
   it("calls a message queued that waits", () => {

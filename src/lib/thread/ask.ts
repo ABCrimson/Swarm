@@ -44,6 +44,16 @@ export function askedFor({ tool, input }: PermissionRequest): string {
 const isNamed = (tool: string, input: unknown): boolean =>
   tool === PATCH || runsCommand(tool, input);
 
+/**
+ * What is asked for, on the one line that a list has for it: the start of a command, or the name of a tool.
+ * It says which question it is, and nobody answers by it.
+ */
+export function askedInShort({ tool, input }: PermissionRequest): string | null {
+  if (tool === PATCH) return null;
+  const command = SHELLS.has(tool) ? commandOf(input) : null;
+  return (command ?? tool).slice(0, 400).trim().replace(/\s+/g, " ");
+}
+
 function evidence(input: unknown): Evidence {
   return typeof input === "object" && input !== null ? { ...input } : { input };
 }

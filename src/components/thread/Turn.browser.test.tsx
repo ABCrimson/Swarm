@@ -10,6 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { Markdown } from "#components/thread/Markdown";
+import { StepRow } from "#components/thread/StepRow";
 import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { Turn } from "#components/thread/Turn";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
@@ -163,6 +164,33 @@ it("says the day beside the column from 1,120 px on, under the request before, a
     expect(words?.height).toBe(0);
   }
   expect(at(1440, "Dec 23").box(".at-day").width).toBe(0);
+});
+
+it("shows the whole command of a call that has no result, with what is not known of it underneath", () => {
+  const [turn] = turns;
+  const step = turn?.items.find((item) => item.kind === "step");
+  if (turn === undefined || step?.kind !== "step") throw new Error("No step");
+  const command = "python3 tools/tables/build.py --station gull-point --all";
+  const call = { ...step.call, name: "Bash", input: { command }, end: null };
+  const item = { ...step, call, step: "command" as const, ran: null, result: () => null };
+  flushSync(() =>
+    root.render(
+      <div className="scroller">
+        <div style={{ inlineSize: 600 }}>
+          <StepRow item={item} root={null} />
+        </div>
+      </div>,
+    ),
+  );
+  const target = host.querySelector(".target");
+  const lost = host.querySelector(".lost");
+  if (target === null || lost === null) throw new Error("No line");
+  expect(target.textContent).toContain(command);
+  expect(target.scrollWidth).toBeLessThanOrEqual(target.clientWidth);
+  expect(lost.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    target.getBoundingClientRect().bottom - 1,
+  );
+  expect(lost.getBoundingClientRect().left).toBe(target.getBoundingClientRect().left);
 });
 
 it("begins every title on one axis, and the facts beside it on another, whoever runs the thread", () => {

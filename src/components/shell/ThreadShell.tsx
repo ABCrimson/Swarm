@@ -93,7 +93,7 @@ export function ThreadShell(): React.ReactElement {
         onClassic={() => navigate(classicPage)}
       />
       {thread === undefined ? (
-        <Home threads={threads} onOpen={open} onClassic={() => navigate(classicPage)} />
+        <Home threads={threads} onOpen={open} />
       ) : (
         <ThreadTile
           thread={thread}

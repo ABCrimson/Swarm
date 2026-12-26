@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
 import type { PermissionRequest } from "#lib/recorder/recording";
-import { type Evidence, exactOf, readEvidence, recordedEvidence } from "#lib/thread/ask";
+import {
+  askedInShort,
+  type Evidence,
+  exactOf,
+  readEvidence,
+  recordedEvidence,
+} from "#lib/thread/ask";
 import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -99,6 +105,15 @@ describe("exactOf", () => {
       "  }",
       "}",
     ]);
+  });
+
+  it("says on one line which question it is", () => {
+    const short = (tool: string, input: object) =>
+      askedInShort({ ...requestAt(BACKFILL), tool, input });
+    expect(short("Bash", { command: "cd /srv\n  rm -rf old" })).toBe("cd /srv rm -rf old");
+    expect(short("commandExecution", { command: " " })).toBe("commandExecution");
+    expect(short("mcp__harbor__deploy", { command: "ls" })).toBe("mcp__harbor__deploy");
+    expect(short("fileChange", { itemId: "call_1" })).toBeNull();
   });
 
   it("leaves nothing out of a request it does not know", () => {

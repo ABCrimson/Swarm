@@ -331,7 +331,6 @@ describe("Home", () => {
           order: railOrder(new Map(), []),
         }}
         onOpen={() => {}}
-        onClassic={() => {}}
       />
     </div>
   );

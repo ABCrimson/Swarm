@@ -147,7 +147,7 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
         <div className="composer-acts">
           {busy && (
             <PassingButton className="button" aria-busy={stopping} onClick={cancel}>
-              Cancel Turn
+              {stopping ? "Stopping" : "Stop"}
             </PassingButton>
           )}
           <button
@@ -170,7 +170,7 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
       )}
       {asked?.refused != null && (
         <p role="alert" className="refused">
-          {`The Turn Was Not Cancelled. ${escapeForDisplay(asked.refused)}`}
+          {`The Turn Was Not Stopped. ${escapeForDisplay(asked.refused)}`}
         </p>
       )}
     </>

@@ -127,10 +127,10 @@ describe("ThreadComposer", () => {
     expect(box()).toHaveValue("Other");
   });
 
-  it("offers Cancel Turn while a turn runs, for that turn only", async () => {
+  it("offers Stop while a turn runs, for that turn only", async () => {
     const user = userEvent.setup();
     const { rerender } = render(view());
-    expect(screen.queryByRole("button", { name: "Cancel Turn" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     const payload = {
       workerId: ID,
       turnId: "turn-7",
@@ -140,12 +140,12 @@ describe("ThreadComposer", () => {
     };
     useAgentSessionStore.getState().applyEvent({ type: "agent_block", seq: 9, payload });
     rerender(view());
-    await user.click(await screen.findByRole("button", { name: "Cancel Turn" }));
+    await user.click(await screen.findByRole("button", { name: "Stop" }));
     expect(vi.mocked(agentCancel).mock.calls).toEqual([[ID, "turn-7"]]);
     expect(screen.getByRole("button", { name: "Queue This Message" })).toBeVisible();
   });
 
-  it("says when a turn was not cancelled, and hands the focus on when it ends", async () => {
+  it("says when a turn was not stopped, and hands the focus on when it ends", async () => {
     vi.mocked(agentCancel).mockRejectedValueOnce(new Error("gone"));
     const user = userEvent.setup();
     render(view());
@@ -153,16 +153,16 @@ describe("ThreadComposer", () => {
     const block = { blockIndex: 0, kind: "text", content: { type: "text", text: "Hello" } };
     const { applyEvent } = useAgentSessionStore.getState();
     applyEvent({ type: "agent_block", seq: 9, payload: { ...turn, ...block } });
-    const cancel = await screen.findByRole("button", { name: "Cancel Turn" });
+    const cancel = await screen.findByRole("button", { name: "Stop" });
     await user.click(cancel);
-    expect(await screen.findByText("The Turn Was Not Cancelled. gone")).toBeVisible();
+    expect(await screen.findByText("The Turn Was Not Stopped. gone")).toBeVisible();
     expect(box()).not.toHaveAccessibleDescription(/gone/);
     await user.click(cancel);
     expect(vi.mocked(agentCancel).mock.calls).toEqual([
       [ID, "turn-7"],
       [ID, "turn-7"],
     ]);
-    expect(screen.queryByText(/^The Turn Was Not Cancelled/)).toBeNull();
+    expect(screen.queryByText(/^The Turn Was Not Stopped/)).toBeNull();
     expect(cancel).toHaveFocus();
     act(() =>
       applyEvent({
@@ -180,11 +180,12 @@ describe("ThreadComposer", () => {
     const block = { blockIndex: 0, kind: "text", content: { type: "text", text: "Hello" } };
     const payload = { workerId: ID, turnId: "turn-7", ...block };
     act(() => useAgentSessionStore.getState().applyEvent({ type: "agent_block", seq: 9, payload }));
-    const cancel = screen.getByRole("button", { name: "Cancel Turn" });
+    const cancel = screen.getByRole("button", { name: "Stop" });
     await user.tripleClick(cancel);
     await user.keyboard("{Enter}");
     expect(agentCancel).toHaveBeenCalledOnce();
     expect(cancel).toHaveAttribute("aria-busy", "true");
+    expect(cancel).toHaveAccessibleName("Stopping");
   });
 
   it("is busy while the server says that the turn is being cancelled", async () => {
@@ -220,7 +221,7 @@ describe("ThreadComposer", () => {
         ],
       }),
     );
-    const cancel = screen.getByRole("button", { name: "Cancel Turn" });
+    const cancel = screen.getByRole("button", { name: "Stopping" });
     expect(cancel).toHaveAttribute("aria-busy", "true");
     await user.click(cancel);
     expect(agentCancel).not.toHaveBeenCalled();
@@ -230,7 +231,7 @@ describe("ThreadComposer", () => {
     const user = userEvent.setup();
     render(view());
     await user.type(box(), "Go{Enter}");
-    await user.click(await screen.findByRole("button", { name: "Cancel Turn" }));
+    await user.click(await screen.findByRole("button", { name: "Stop" }));
     expect(agentCancel).not.toHaveBeenCalled();
     expect(useAgentSessionStore.getState().transcripts.get(ID)?.cancelRequestedFor).not.toBeNull();
   });
@@ -322,17 +323,14 @@ describe("ThreadComposer", () => {
     const user = userEvent.setup();
     render(view({ ...idle, status }));
     expect(box()).toHaveAttribute("placeholder", "Queue The Next Message");
-    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+    await user.click(screen.getByRole("button", { name: "Stop" }));
     expect(vi.mocked(agentCancel).mock.calls).toEqual([[ID, turn.id]]);
-    expect(screen.getByRole("button", { name: "Cancel Turn" })).toHaveAttribute(
-      "aria-busy",
-      "true",
-    );
+    expect(screen.getByRole("button", { name: "Stopping" })).toHaveAttribute("aria-busy", "true");
     const payload = { workerId: ID, turnId: turn.id, status: "ok", durationMs: 1 } as const;
     act(() =>
       useAgentSessionStore.getState().applyEvent({ type: "agent_turn_settled", seq: 9, payload }),
     );
-    expect(screen.queryByRole("button", { name: "Cancel Turn" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Stop/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Send" })).toBeVisible();
   });
 });

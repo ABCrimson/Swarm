@@ -25,13 +25,14 @@ function age(status: ThreadRow["status"], now: number): string {
   return kind === "working" && !status.sinceKnown ? "" : elapsed(now - since);
 }
 
-/** One thread on one line: its mark, its title and its age. */
+/** One thread on one line: its mark, its title and its age. A list with room for it says under them what it asks. */
 export function RailRow({
   row,
   now,
   current,
   tabbable,
   unread,
+  asks,
   onOpen,
 }: {
   readonly row: ThreadRow;
@@ -41,6 +42,7 @@ export function RailRow({
   readonly tabbable: boolean;
   /** The log is not read yet, and only it knows this thread's state. */
   readonly unread: boolean;
+  readonly asks?: React.ReactNode;
   readonly onOpen: (id: string) => void;
 }): React.ReactElement {
   const { id, family, status, unheard } = row;
@@ -64,6 +66,7 @@ export function RailRow({
         <span className="row-age">
           {unread ? "Not Read Yet" : unheard ? "Not Read" : age(status, now)}
         </span>
+        {asks}
       </button>
     </li>
   );

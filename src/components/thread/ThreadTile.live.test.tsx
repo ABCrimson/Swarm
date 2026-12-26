@@ -210,7 +210,7 @@ describe("the tile while its thread lives", () => {
     act(() => chat().failUserTurn(W, "own-a", "unknown"));
     expect(turns()).toMatchObject([{ asked: "Deploy It", now: null }]);
     expect(document.querySelector(".ending")).toHaveTextContent(
-      "It Is Not Known Whether This Message Was Taken.",
+      "Swarm Does Not Know Whether The Agent Received This Message.",
     );
   });
 
@@ -454,7 +454,7 @@ describe("the tile while its thread lives", () => {
     rerender(<Thread />);
     expect(turns()).toMatchObject([{ asked: "Deploy It" }]);
     expect(document.querySelector(".ending p")).toHaveTextContent(
-      "It Is Not Known Whether This Message Was Taken. What It Changed Is Not Wholly Known.",
+      "Swarm Does Not Know Whether The Agent Received This Message. What It Changed Is Not Wholly Known.",
     );
     expect(screen.getByText(error)).toBeInTheDocument();
   });
@@ -496,7 +496,7 @@ describe("the tile while its thread lives", () => {
       rerender(<Thread />);
       expect(turns()).toMatchObject([{}, { asked: "Delete The Old Branch", now: null }]);
       expect(document.querySelector(".ending")).toHaveTextContent(
-        "It Is Not Known Whether This Message Was Taken.",
+        "Swarm Does Not Know Whether The Agent Received This Message.",
       );
       expect(screen.queryByText(/Not Sent/)).toBeNull();
       expect(screen.queryByRole("textbox", { name: "Not Sent" })).toBeNull();
