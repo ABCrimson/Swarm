@@ -19,9 +19,16 @@ import { clock } from "#lib/recorder/clock";
 import { appLog } from "#lib/recorder/feed";
 import { titled } from "#lib/recorder/marks";
 import { fields, text } from "#lib/recorder/payload";
-import type { PermissionRequest } from "#lib/recorder/recording";
+import { CODEX_ASKS, type PermissionRequest } from "#lib/recorder/recording";
 import { providerName } from "#lib/recorder/words";
-import { askedFor, type Evidence, exactOf, readEvidence, recordedEvidence } from "#lib/thread/ask";
+import {
+  askedFor,
+  type CardSays,
+  type Evidence,
+  exactOf,
+  readEvidence,
+  recordedEvidence,
+} from "#lib/thread/ask";
 import { directionRuns } from "#lib/thread/bidi";
 import { isLogged } from "#lib/thread/live";
 import { readFromStart, readOn, readToEnd } from "#lib/thread/read-on";
@@ -34,7 +41,7 @@ const askerOf = ({ provider }: ThreadRow): string =>
 
 /** Who asks for what, in one line. */
 export function askTitle(thread: ThreadRow, request: PermissionRequest): string {
-  return `${askerOf(thread)} Asks ${askedFor(request).to}`;
+  return `${askerOf(thread)} Asks ${askedFor(request)}`;
 }
 
 /** The longest flag, with its value, that is kept on one line. */
@@ -137,7 +144,14 @@ const BLOCK_LINES = 100;
 const LAID_OUT_BLOCKS = 2;
 
 /** All of what is asked for, a numbered line for each of its own. */
-function ExactText({ lines }: { readonly lines: readonly string[] }): React.ReactElement {
+function ExactText({
+  lines,
+  startRef,
+}: {
+  readonly lines: readonly string[];
+  /** Over the first line. */
+  readonly startRef: RefObject<HTMLDivElement | null>;
+}): React.ReactElement {
   const pieces = piecesOf(lines);
   const blocks = Array.from({ length: Math.ceil(pieces.length / BLOCK_LINES) }, (_, index) =>
     pieces.slice(index * BLOCK_LINES, (index + 1) * BLOCK_LINES),
@@ -164,6 +178,12 @@ function ExactText({ lines }: { readonly lines: readonly string[] }): React.Reac
                     <ExactPiece key={place} {...piece} />
                   ))}
                   {before + at < pieces.length - 1 ? "\n" : ""}
+                  {before + at === 0 && (
+                    <span ref={startRef} className="exact-start">
+                      <i />
+                      <i />
+                    </span>
+                  )}
                 </span>
               ))}
             </span>
@@ -174,13 +194,15 @@ function ExactText({ lines }: { readonly lines: readonly string[] }): React.Reac
   );
 }
 
-/** Why Allow is held although all of the request is here, by where its last line is. */
-const HOLDS = {
-  away: "Scroll To The End To Allow",
-  covered: "Part Of The Last Line Is Hidden",
-  // Its half second runs.
-  glass: "",
-} as const;
+/** Why Allow is held although all of the request is here, by where the line is that has to be seen. */
+const holdOf = (what: string, place: ReturnType<typeof useShownToEnd>["at"], to: string): string =>
+  ({
+    away: `Scroll To The ${to} To Allow`,
+    covered: `Part Of The ${what} Is Hidden`,
+    zoomed: "Zoom Out To Allow",
+    // Its half second runs.
+    glass: "",
+  })[place];
 
 /** When the provider answers by itself. A component of its own: it alone renders every second. */
 function Expiry({ at }: { readonly at: number }): React.ReactElement {
@@ -359,9 +381,11 @@ function PathText({ path }: { readonly path: string }): React.ReactNode {
  * screen: a press counts only when the card stood where it is for
  * `ARMING_DELAY_MS` before the press began and until it ended, and Allow only
  * when the last line of what it allows was on the glass for as long, and is
- * there when the press begins and when it ends. A press on a held Allow reads
- * on instead. Deny waits for the first alone, because refusing what nobody has
- * read is safe. Key it by the request's `seq`: another question is another card.
+ * there when the press begins and when it ends. The first line, which names the
+ * tool or begins the command, must have been there for as long once. A press on
+ * a held Allow reads on instead. Deny waits only for the card to stand still,
+ * because refusing what nobody has read is safe. Key it by the request's `seq`:
+ * another question is another card.
  */
 export function RequestCard({
   thread,
@@ -379,11 +403,14 @@ export function RequestCard({
   const faultId = useId();
   const { evidence, failure, readAgain } = useEvidence(request);
   const { armed, armedNow, round } = useArmed(cardRef);
+  /** Whether the first line was on the glass once for as long as the last one must be. */
+  const [begun, setBegun] = useState(false);
+  const watch = { revision: request.seq, dwell: ARMING_DELAY_MS, live: true, aroundRef: bodyRef };
+  const start = useShownToEnd(wellRef, { ...watch, whole: evidence !== null && !begun });
+  if (start.shown && !begun) setBegun(true);
   const { shown, known, at, end, readable, again } = useShownToEnd(wellRef, {
-    revision: request.seq,
+    ...watch,
     whole: evidence !== null,
-    dwell: ARMING_DELAY_MS,
-    live: true,
   });
   /** Whether the last line was shown once: whoever has read on to it goes back there by one press. */
   const [readOnce, setReadOnce] = useState(false);
@@ -405,7 +432,7 @@ export function RequestCard({
   const open = answered === undefined || answered.state === "failed";
   useHandOff(cardRef);
 
-  const seen = evidence !== null && shown;
+  const seen = evidence !== null && begun && shown;
   const note = (): void => {
     const deny = armedNow.current && !rest.pausedNow.current;
     const allow = deny && !held.pausedNow.current && seen && readable();
@@ -420,7 +447,9 @@ export function RequestCard({
     const [well, body, last] = [wellRef.current, bodyRef.current, end.current];
     const words = well?.firstElementChild;
     if (!well || !body || !last || !words) return;
-    if (readOnce) readToEnd(well, body, last);
+    // Whoever jumped to the end has not seen what it is the end of.
+    if (shown && !begun) readFromStart(well, body);
+    else if (readOnce && begun) readToEnd(well, body, last);
     else readOn(well, body, words, last);
     again();
   };
@@ -461,23 +490,30 @@ export function RequestCard({
   };
 
   const all = evidence ?? { ...fields(request.input) };
-  const { what, lines, folded } = exactOf(all, request.tool);
+  const { cwd, description, reason } = fields(all);
+  // A thread is thought to work in its own worktree. Any other place is one of the lines, which have to be read.
+  const isOwn = cwd == null || cwd === thread.worktreePath;
+  const place = evidence === null || !isOwn ? null : thread.worktreePath;
+  const card: CardSays = new Set(["description", "reason", ...(isOwn ? (["cwd"] as const) : [])]);
+  const { what, lines, folded } = exactOf(all, request.tool, card);
   const count = lines.length === 1 ? "1 Line" : `${lines.length} Lines`;
-  const { named } = askedFor(request);
-  // The lines leave a description out beside a command or a patch, and the reason may be another text.
-  const { cwd, description } = fields(all);
+  // What the lines leave out beside a command or a patch is said here, from where they leave it out.
+  const why = CODEX_ASKS.has(request.tool) ? text(reason) : null;
   const said = new Set(
-    [request.reason, what === "Request" ? null : text(description)].filter((one) => one !== null),
+    [request.reason, ...(what === "Request" ? [] : [text(description), why])].filter(
+      (one) => one !== null,
+    ),
   );
-  const place = evidence === null ? null : (text(cwd) ?? thread.worktreePath);
   /** Why the log could not give the whole request. */
   const unread = evidence === null && failure !== null ? escapeForDisplay(failure) : null;
   // One short line, whose room is always kept: the buttons beside it must not move for it.
   const hold =
     evidence !== null
-      ? known && !shown
-        ? HOLDS[at]
-        : ""
+      ? !known || seen
+        ? ""
+        : shown
+          ? holdOf(what, start.at, "Start")
+          : holdOf(what, at, "End")
       : unread !== null
         ? ""
         : isLogged(request)
@@ -530,7 +566,7 @@ export function RequestCard({
             onKeyDown={onExactKeyDown}
             style={{ "--digits": `${lines.length}`.length }}
           >
-            <ExactText lines={lines} />
+            <ExactText lines={lines} startRef={start.end} />
             {/* Over the last line, with the two corners that say it is on screen. */}
             <div ref={end} className="exact-end">
               <i />
@@ -539,11 +575,6 @@ export function RequestCard({
           </section>
         </div>
         <dl className="ask-facts">
-          {!named && (
-            <Fact name="Tool">
-              <code>{escapeForDisplay(request.tool)}</code>
-            </Fact>
-          )}
           {thread.tier !== null && <Fact name="Why It Asks">Trust Tier {titled(thread.tier)}</Fact>}
           {place !== null && (
             <Fact name="Runs In">

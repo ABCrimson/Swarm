@@ -24,9 +24,14 @@ const lines = (count: number) =>
   Array.from({ length: count }, (_, line) => `echo ${line + 1}`).join("\n");
 const cwd = "/home/dev/.swarm/worktrees/tern-71e3f6c3/w-e6ca609c";
 const reason = "Rewrite November's segments on staging, then compare the fingerprints";
+/** A tool that no title names, with so many fields. */
+const deletes = (count: number) => ({
+  tool: "mcp__github-admin__delete_repository",
+  input: Object.fromEntries(Array.from({ length: count }, (_, at) => [`field${at}`, "main"])),
+});
 /**
- * Commands of so many lines, one whose answer was not sent, for a long reason, and one of Codex's
- * with a line for what it sends to programs. In a window lower than `roomy` the thread's own lines
+ * Commands of so many lines, one whose answer was not sent, for a long reason, one of Codex's
+ * with a line for what it sends to programs, one that runs elsewhere, and tools that are no shell. In a window lower than `roomy` the thread's own lines
  * give way.
  */
 const asked = [
@@ -35,10 +40,19 @@ const asked = [
   { name: "40 lines", command: lines(40), reason, roomy: 420 },
   { name: "6 lines, not sent", command: lines(6), reason, roomy: 480 },
   { name: "1 line, with fields for programs", command: lines(1), reason: null, roomy: 420 },
-].map(({ name, command, reason, roomy }, index) => {
+  {
+    name: "1 line, elsewhere",
+    command: lines(1),
+    reason,
+    roomy: 420,
+    more: { cwd: "/srv/production" },
+  },
+  { name: "a tool with 2 fields", command: "", reason: null, roomy: 420, asks: deletes(2) },
+  { name: "a tool with 12 fields", command: "", reason, roomy: 420, asks: deletes(12) },
+].map(({ name, command, reason, roomy, more, asks }, index) => {
   const fields = { availableDecisions: ["accept", "cancel"], environmentId: "local" };
   const codex = name.endsWith("programs") && { tool: "commandExecution", expires: null };
-  const input = { command, cwd, ...(codex && fields) };
+  const input = { command, cwd, ...(codex && fields), ...more };
   const request: PermissionRequest = {
     ...found,
     seq: 900_000 + index,
@@ -46,6 +60,7 @@ const asked = [
     input,
     reason,
     ...codex,
+    ...asks,
   };
   return { name, request, roomy };
 });
@@ -68,7 +83,7 @@ const threadOf = (request: PermissionRequest): ThreadRow => ({
   parent: null,
   children: [],
   repoRoot: null,
-  worktreePath: "/home/dev/w",
+  worktreePath: cwd,
   branch: null,
   baseCommit: null,
   provider: "claude_code",

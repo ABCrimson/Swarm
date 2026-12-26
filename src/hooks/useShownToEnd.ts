@@ -9,18 +9,37 @@ function inSight(x: number, y: number): boolean {
 }
 
 /**
- * Whether `row` is on the glass: at both its ends and in its middle, along its
- * first and its last pixels, a pointer would hit something of `well` there. So
- * nothing lies over it, whatever it is: a button, a toast, a menu, a dialog.
+ * Where a row is that is on screen by its geometry. `glass`: at both its ends
+ * and in its middle, along its first and its last pixels, a pointer would hit
+ * something of `well` there, and so it would in the middle of every row above it
+ * that stands whole in the view. `covered`: something lies over one of them,
+ * whatever it is, a button, a toast, a menu or a dialog. `zoomed`: the page is
+ * zoomed in so far that no whole row is in sight at once.
  */
-function onGlass(well: Element, row: Element): boolean {
+type Seen = "covered" | "zoomed" | "glass";
+
+function seenAt(well: Element, row: Element, around: Element | null): Seen {
   const { left, right, top, bottom, width, height } = row.getBoundingClientRect();
-  const [aside, down] = [Math.min(1, width / 2), Math.min(1, height / 2)];
-  return [left + aside, left + width / 2, right - aside].every((x) =>
-    [top + down, bottom - down].every(
-      (y) => inSight(x, y) && well.contains(document.elementFromPoint(x, y)),
-    ),
+  const view = window.visualViewport;
+  if (view && view.width < width) return "zoomed";
+  const aside = Math.min(1, width / 2);
+  const down = Math.min(1, height / 2);
+  const isClear = (y: number): boolean =>
+    [left + aside, left + width / 2, right - aside].every(
+      (x) => inSight(x, y) && well.contains(document.elementFromPoint(x, y)),
+    );
+  if (![top + down, bottom - down].every(isClear)) return "covered";
+  // Nobody reads a row that is scrolled away, or cut at the edge of the view.
+  const from = Math.max(
+    well.getBoundingClientRect().top,
+    around?.getBoundingClientRect().top ?? 0,
+    view?.offsetTop ?? 0,
   );
+  const above = height > 0 ? Math.max(0, Math.floor((top - from) / height)) : 0;
+  const clear = Array.from({ length: above }, (_, row) => top - (row + 0.5) * height).every(
+    isClear,
+  );
+  return clear ? "glass" : "covered";
 }
 
 /**
@@ -32,7 +51,7 @@ function onGlass(well: Element, row: Element): boolean {
  * it, and the window's. It stays true from then on, and the watch ends.
  *
  * With `live` geometry is not enough, because what is on screen by its place
- * can lie under something else: the dwell counts only while `onGlass` agrees,
+ * can lie under something else: the dwell counts only while `seenAt` agrees,
  * which is asked in every frame and once more when it is over. `shown` is then
  * true only for as long as the end is still there: scrolled away or covered, it
  * takes the whole dwell again. `readable` asks at this very moment, for a press.
@@ -43,7 +62,7 @@ function onGlass(well: Element, row: Element): boolean {
  * the current content's first observation has arrived; until then the hold's
  * sentence waits, so that content that fits never flashes it. `at` says where
  * the end is by the last observation: away, on the glass, or on screen and
- * covered. `again` starts the dwell again.
+ * not to be read there. `again` starts the dwell again.
  */
 export function useShownToEnd(
   wellRef: RefObject<HTMLElement | null>,
@@ -52,6 +71,7 @@ export function useShownToEnd(
     whole,
     dwell,
     live = false,
+    aroundRef,
   }: {
     /** Changes when the content grows or is another request: `shown` is false in that same render. */
     readonly revision: number;
@@ -60,11 +80,13 @@ export function useShownToEnd(
     /** In ms. */
     readonly dwell: number;
     readonly live?: boolean;
+    /** What the well stands in, where that scrolls too. */
+    readonly aroundRef?: RefObject<HTMLElement | null>;
   },
 ): {
   readonly shown: boolean;
   readonly known: boolean;
-  readonly at: "away" | "covered" | "glass";
+  readonly at: "away" | Seen;
   /** The well's last child, over the last line of the content or its last pixel row. It holds the two corners. */
   readonly end: RefObject<HTMLDivElement | null>;
   readonly readable: () => boolean;
@@ -74,11 +96,13 @@ export function useShownToEnd(
   const [shownAt, setShownAt] = useState<number | null>(null);
   // The revision of the last observation, so a growth waits for its own.
   const [observedAt, setObservedAt] = useState<number | null>(null);
-  const [place, setPlace] = useState<"away" | "covered" | "glass">("away");
+  const [place, setPlace] = useState<"away" | Seen>("away");
   const [round, setRound] = useState(0);
   const readable = (): boolean => {
     const [well, row] = [wellRef.current, end.current];
-    return well !== null && row !== null && onGlass(well, row);
+    return (
+      well !== null && row !== null && seenAt(well, row, aroundRef?.current ?? null) === "glass"
+    );
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: `round` starts the dwell again
   useEffect(() => {
@@ -91,10 +115,11 @@ export function useShownToEnd(
     let frame: number | undefined;
     /** Whether both corners are on screen. */
     let watching = false;
-    /** Whether the last look found the end on the glass; null before the first. */
-    let seen: boolean | null = null;
+    /** Where the last look found the end; null before the first. */
+    let seen: Seen | null = null;
     // Each corner's latest entry: the row counts as seen only while both are on screen at once.
     const onScreen = new Map<Element, boolean>();
+    const find = (): Seen => (live ? seenAt(well, edge, aroundRef?.current ?? null) : "glass");
     const stop = (): void => {
       clearTimeout(timer);
       if (frame !== undefined) cancelAnimationFrame(frame);
@@ -116,7 +141,7 @@ export function useShownToEnd(
       if (live) setShownAt(null);
     });
     const show = (): void => {
-      if (live && !onGlass(well, edge)) {
+      if (live && find() !== "glass") {
         // What came over it since the last frame: the next one begins again.
         seen = null;
         return;
@@ -127,14 +152,14 @@ export function useShownToEnd(
       observer.disconnect();
     };
     const look = (): void => {
-      const now = !live || onGlass(well, edge);
+      const now = find();
       if (now !== seen) {
         seen = now;
-        setPlace(now ? "glass" : "covered");
+        setPlace(now);
         clearTimeout(timer);
-        if (!now) setShownAt(null);
-        if (now && dwell > 0) timer = setTimeout(show, dwell);
-        else if (now) show();
+        if (now !== "glass") setShownAt(null);
+        else if (dwell > 0) timer = setTimeout(show, dwell);
+        else show();
       }
       if (watching && live) frame = requestAnimationFrame(look);
     };
@@ -143,7 +168,7 @@ export function useShownToEnd(
       stop();
       observer.disconnect();
     };
-  }, [wellRef, revision, whole, dwell, live, round]);
+  }, [wellRef, aroundRef, revision, whole, dwell, live, round]);
   return {
     shown: shownAt === revision,
     at: observedAt === revision ? place : "away",

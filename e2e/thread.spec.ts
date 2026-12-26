@@ -14,6 +14,30 @@ test.describe("A question in Threads", () => {
     await expect(command(tile)).toBeFocused();
   });
 
+  test("a thread that is opened by keys right after an arrow shows its question from the top", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 760, height: 400 });
+    const lines = Array.from({ length: 40 }, (_, at) => `echo ${at}`).join("\n");
+    const { open, rail, tile } = await openShell(page, {
+      asks: { tool: "Bash", input: { command: lines } },
+    });
+    for (let round = 0; round < 6; round++) {
+      await rail.getByRole("button", { name: "Search Index" }).focus();
+      // The focus of this test itself has its scroll behind it, too.
+      await page.waitForTimeout(300);
+      await page.keyboard.press("ArrowUp");
+      await page.keyboard.press("Enter");
+      await expect(command(tile)).toBeFocused();
+      await page.waitForTimeout(250);
+      const tops = await tile
+        .locator(".ask-body, .exact")
+        .evaluateAll((all) => all.map(({ scrollTop }) => scrollTop));
+      expect(tops).toEqual([0, 0]);
+      await open("Offline Tide Tables");
+    }
+  });
+
   for (const by of ["pointer", "Enter"] as const) {
     test(`two presses of Allow 150 ms apart by ${by} answer nothing`, async ({ page }) => {
       const { open, tile } = await openShell(page);

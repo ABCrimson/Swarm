@@ -18,12 +18,23 @@ export const FIRST_THREAD = "A Thread Started In The Classic View Appears Here";
 /** An age under a minute is in seconds. */
 const TICK_MS = 1000;
 
-/** Puts the focus on the rail's one Tab stop, or on its first button while it has no rows. */
-export function focusRail(rail: Element | null | undefined, options?: FocusOptions): void {
+/**
+ * Focuses a button of the rail and brings it into sight. WebKit scrolls to what
+ * was focused a moment later, and to whatever has the focus by then: an Enter
+ * right after an arrow would open a question that is scrolled away from its top.
+ */
+function focusInSight(target: HTMLElement | null | undefined): void {
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: "nearest" });
+}
+
+/** Puts the focus on the rail's one Tab stop, or on its first button while it has no rows; `still` scrolls nothing. */
+export function focusRail(rail: Element | null | undefined, still = false): void {
   // Two lookups: one selector for both would find whichever stands first.
   const target =
     rail?.querySelector<HTMLElement>('[tabindex="0"]') ?? rail?.querySelector("button");
-  target?.focus(options);
+  if (still) target?.focus({ preventScroll: true });
+  else focusInSight(target);
 }
 
 /** Which of `count` rows a key leads to from the one at `index`; null for a key that moves nothing. */
@@ -52,7 +63,7 @@ function onRowsKeyDown(event: React.KeyboardEvent<HTMLElement>): void {
   const next = index === -1 ? null : rowAfter(event.key, index, rows.length);
   if (next === null) return;
   event.preventDefault();
-  rows[next]?.focus();
+  focusInSight(rows[next]);
 }
 
 /** Every thread by what it needs, with the way home and the way back to the classic view. */

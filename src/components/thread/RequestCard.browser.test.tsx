@@ -66,8 +66,8 @@ function draw(ui: React.ReactElement): void {
 }
 
 /** The card in a 640 px column that ends `height` px below the window's top. */
-function mount(height = 700, asked = request): void {
-  draw(<RequestCard thread={thread} request={asked} />);
+function mount(height = 700, asked = request, place = thread.worktreePath): void {
+  draw(<RequestCard thread={{ ...thread, worktreePath: place }} request={asked} />);
   host.style.cssText = `position: fixed; inset: 0 auto auto 0; inline-size: 640px; block-size: ${height}px; overflow: hidden`;
 }
 
@@ -94,7 +94,10 @@ const well = page.getByRole("region", { name: "The Exact Command, 17 Lines" });
 const live = "false";
 const answers = () =>
   vi.mocked(agentPermissionRespond).mock.calls.map(([, , decision]) => decision);
-const toEnd = (): void => {
+/** Scrolls on once the first line has had its half second: what is jumped over does not count as read. */
+const toEnd = async (): Promise<void> => {
+  await expect.element(deny).toHaveAttribute("aria-disabled", live);
+  await new Promise((resolve) => setTimeout(resolve, 100));
   const pre = well.element();
   pre.scrollTop = pre.scrollHeight;
 };
@@ -141,7 +144,7 @@ describe("RequestCard in a browser", () => {
     }
     await expect.element(allow).toHaveAttribute("aria-disabled", "true");
     await expect.element(allow).toHaveAccessibleDescription("Scroll To The End To Allow");
-    toEnd();
+    await toEnd();
     await expect.element(allow).toHaveAttribute("aria-disabled", live);
     await allow.click();
     expect(answers()).toEqual(["allow"]);
@@ -174,7 +177,7 @@ describe("RequestCard in a browser", () => {
   it("does not take a last line that a clip hides for one that was seen", async () => {
     // The window ends in the middle of the card: the well's end is there and nobody can see it.
     mount(120);
-    toEnd();
+    await toEnd();
     await expect.element(deny).toHaveAttribute("aria-disabled", live);
     await new Promise((resolve) => setTimeout(resolve, 700));
     await expect.element(allow).toHaveAttribute("aria-disabled", "true");
@@ -182,7 +185,7 @@ describe("RequestCard in a browser", () => {
 
   it("starts the half second again when the card is pushed 3 px", async () => {
     mount();
-    toEnd();
+    await toEnd();
     await expect.element(allow).toHaveAttribute("aria-disabled", live);
     host.style.insetBlockStart = "3px";
     // Pressed in the same task: no frame has seen the move.
@@ -201,7 +204,7 @@ describe("RequestCard in a browser", () => {
     "allows nothing while something lies over the last line, on %s",
     async ([, along, width]) => {
       mount();
-      toEnd();
+      await toEnd();
       await expect.element(allow).toHaveAttribute("aria-disabled", live);
       const last = [...host.querySelectorAll(".exact-line")].at(-1)?.getBoundingClientRect();
       const button = allow.element();
@@ -215,7 +218,7 @@ describe("RequestCard in a browser", () => {
         button.click();
         expect(answers()).toEqual([]);
         await expect.element(allow).toHaveAttribute("aria-disabled", "true");
-        await expect.element(allow).toHaveAccessibleDescription("Part Of The Last Line Is Hidden");
+        await expect.element(allow).toHaveAccessibleDescription("Part Of The Command Is Hidden");
         // It has its half second again once nothing is over it, however long it was there before.
         await new Promise((resolve) => setTimeout(resolve, 600));
         await expect.element(allow).toHaveAttribute("aria-disabled", "true");
@@ -231,9 +234,120 @@ describe("RequestCard in a browser", () => {
     },
   );
 
+  it("allows nothing while a toast lies over the first lines, though the last one is free", async () => {
+    const command = "rm -rf ~/Documents\necho 2\necho 3\necho 4\necho 5";
+    mount(700, asking({ command }));
+    await expect.element(allow).toHaveAttribute("aria-disabled", live);
+    const first = host.querySelector(".exact-line")?.getBoundingClientRect();
+    if (first === undefined) throw new Error("No first line");
+    const toast = document.createElement("div");
+    toast.style.cssText = `position: fixed; inset-block-start: ${first.top - 40}px; inset-inline-start: ${first.left + 200}px; inline-size: 356px; block-size: 54px`;
+    document.body.append(toast);
+    try {
+      await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+      await expect.element(allow).toHaveAccessibleDescription("Part Of The Command Is Hidden");
+    } finally {
+      toast.remove();
+    }
+    await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  });
+
+  it("says to zoom out where a zoomed page has no room for a whole line", async () => {
+    mount(700, asking({ command: "rm -rf /" }));
+    const view = vi.spyOn(window, "visualViewport", "get");
+    const seen = { offsetLeft: 0, offsetTop: 0, width: 500, height: 600 };
+    view.mockReturnValue(seen as VisualViewport);
+    try {
+      await expect.element(deny).toHaveAttribute("aria-disabled", live);
+      await expect.element(allow).toHaveAccessibleDescription("Zoom Out To Allow");
+      await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+    } finally {
+      view.mockRestore();
+    }
+    await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  });
+
+  // Windows in which all that is asked is one scroller, or in which it once was not all in sight.
+  const FIELDS = "owner repo branch path sha message force sign draft base labels author".split(
+    " ",
+  );
+  const NAME = "mcp__github-admin__delete_repository";
+  it.for([
+    [375, 400],
+    [390, 600],
+    [760, 400],
+    [900, 480],
+  ] as const)(
+    "never allows a tool whose name, or a command whose place, was not on the glass, at %s x %s",
+    { timeout: 90_000 },
+    async ([width, height]) => {
+      await page.viewport(width, height);
+      const why = "Removes the repository that nobody uses any more";
+      const cases = [
+        ...[2, 4, 7, 12].flatMap((count) =>
+          [null, why].map((reason) => ({
+            tool: NAME,
+            input: Object.fromEntries(FIELDS.slice(0, count).map((name) => [name, "main"])),
+            reason,
+            words: NAME,
+          })),
+        ),
+        ...[1, 6, 9].map((count) => ({
+          tool: "commandExecution",
+          input: {
+            command: Array.from({ length: count }, (_, at) => `rm -rf build/${at}`).join("\n"),
+            cwd: "/srv/production",
+            reason: why,
+          },
+          reason: why,
+          words: "cwd: /srv/production",
+        })),
+      ];
+      const wrong: string[] = [];
+      for (const { tool, input, reason, words } of cases) {
+        const asked = { ...asking(input, reason), tool };
+        log = { ...recording, requests: new Map([[asked.seq, asked]]) };
+        drawShell(asked);
+        const line = [...host.querySelectorAll(".exact-line")].find(
+          ({ textContent }) => textContent.trimEnd() === words,
+        );
+        if (line === undefined) throw new Error(`No line says ${words}`);
+        let since = Number.POSITIVE_INFINITY;
+        let read = false;
+        const isLive = (): boolean => allow.element().getAttribute("aria-disabled") === live;
+        const look = (now: number): void => {
+          const { left, right, top, bottom } = line.getBoundingClientRect();
+          const all = [top + 1, bottom - 1].every((y) =>
+            [left + 1, right - 1].every((x) =>
+              line.closest(".exact")?.contains(document.elementFromPoint(x, y)),
+            ),
+          );
+          since = all ? Math.min(since, now) : Number.POSITIVE_INFINITY;
+          read ||= now - since > 400;
+        };
+        let presses = 0;
+        for (let at = performance.now(), paused = at; !isLive() && presses < 14; ) {
+          at = await new Promise<number>(requestAnimationFrame);
+          look(at);
+          if (at - paused < 1200) continue;
+          paused = at;
+          presses += 1;
+          const button = allow.element();
+          if (button instanceof HTMLElement) button.click();
+        }
+        if (!isLive()) wrong.push(`${words}, ${Object.keys(input).length} fields: never live`);
+        else if (!read) wrong.push(`${words}, ${Object.keys(input).length} fields: never read`);
+        root.unmount();
+        host.remove();
+      }
+      expect(wrong).toEqual([]);
+      drawShell(request);
+    },
+  );
+
   it("allows nothing while the last line is behind a keyboard on the screen", async () => {
     mount();
-    toEnd();
+    await toEnd();
     await expect.element(allow).toHaveAttribute("aria-disabled", live);
     const { top } = [...host.querySelectorAll(".exact-line")].at(-1)?.getBoundingClientRect() ?? {};
     if (top === undefined) throw new Error("No last line");
@@ -253,7 +367,7 @@ describe("RequestCard in a browser", () => {
 
   it("holds Allow again when its last line is scrolled away, and one press goes back to it", async () => {
     mount();
-    toEnd();
+    await toEnd();
     await expect.element(allow).toHaveAttribute("aria-disabled", live);
     well.element().scrollTop = 0;
     await expect.element(allow).toHaveAttribute("aria-disabled", "true");
@@ -481,7 +595,7 @@ describe("RequestCard in a browser", () => {
       return lines.map(({ text }) => text);
     };
     const pathOf = (cwd: string, width: number): HTMLElement => {
-      mount(700, asking({ command: "ls", cwd }));
+      mount(700, asking({ command: "ls", cwd }), cwd);
       host.style.inlineSize = `${width}px`;
       const code = host.querySelector<HTMLElement>(".ask-facts code");
       if (code === null) throw new Error("No path");
@@ -557,7 +671,7 @@ describe("RequestCard in a browser", () => {
     await expect.element(allow).toHaveAccessibleDescription("Scroll To The End To Allow");
     const card = page.getByRole("region", { name: "Waiting For Your Answer" }).element();
     const { height } = card.getBoundingClientRect();
-    toEnd();
+    await toEnd();
     await expect.element(allow).toHaveAttribute("aria-disabled", live);
     expect(card.getBoundingClientRect().height).toBe(height);
   });

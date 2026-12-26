@@ -34,10 +34,15 @@ export const allow = (scope: Locator) => scope.getByRole("button", { name: "Allo
 export const command = (scope: Locator) =>
   scope.getByRole("region", { name: /^The Exact Command/ });
 /** Brings the last line of what is asked for into sight, whichever part of the card scrolls. */
-export const showEnd = (scope: Locator) =>
-  command(scope).evaluate((well) =>
+export async function showEnd(scope: Locator): Promise<void> {
+  // The first line has its half second as Deny has, give or take a frame: without it Allow stays held.
+  const deny = scope.getByRole("button", { name: "Deny" });
+  await expect(deny).not.toHaveAttribute("aria-disabled", "true");
+  await scope.page().waitForTimeout(100);
+  await command(scope).evaluate((well) =>
     well.lastElementChild?.scrollIntoView({ block: "nearest", behavior: "instant" }),
   );
+}
 
 /**
  * Whether Allow answers a press now, and whether the last line of what it

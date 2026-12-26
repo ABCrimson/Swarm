@@ -62,7 +62,7 @@ export function ThreadShell(): React.ReactElement {
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs again whenever a row may have moved
   useLayoutEffect(() => {
     if (heldRef.current && document.activeElement === document.body) {
-      focusRail(frameRef.current?.querySelector(".rail"), { preventScroll: true });
+      focusRail(frameRef.current?.querySelector(".rail"), true);
     }
   }, [threads.order]);
 

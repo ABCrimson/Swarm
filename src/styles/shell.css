@@ -1424,6 +1424,26 @@
     }
   }
 
+  /* Over the first line, or the first two rows of a longer one: the name of a tool is seldom more. A
+     corner stands at each end of it. */
+  .exact-start {
+    display: flex;
+    position: absolute;
+    inset: 0;
+    justify-content: space-between;
+    max-height: 2lh;
+    pointer-events: none;
+
+    > i {
+      width: 1px;
+      height: 1px;
+
+      &:last-child {
+        align-self: flex-end;
+      }
+    }
+  }
+
   .ask-facts {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

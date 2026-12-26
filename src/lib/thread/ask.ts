@@ -16,17 +16,18 @@ export const SHELLS: ReadonlySet<string> = new Set(["Bash", "PowerShell", "comma
 /** Codex's request for a patch. It names only an item: what it would write is in that item's own call. */
 const PATCH = "fileChange";
 
-/** What is asked for, in the shell's words, and whether they leave open which tool it is. */
-export function askedFor({ tool, input }: PermissionRequest): {
-  readonly to: string;
-  readonly named: boolean;
-} {
-  if (SHELLS.has(tool) && text(fields(input).command) !== null) {
-    return { to: "To Run A Command", named: true };
-  }
-  if (tool === PATCH) return { to: "To Change Files", named: true };
-  return { to: "For Permission", named: false };
+const runsCommand = (tool: string, input: unknown): boolean =>
+  SHELLS.has(tool) && text(fields(input).command) !== null;
+
+/** What is asked for, in the shell's words. */
+export function askedFor({ tool, input }: PermissionRequest): string {
+  if (runsCommand(tool, input)) return "To Run A Command";
+  return tool === PATCH ? "To Change Files" : "For Permission";
 }
+
+/** Whether those words say what the tool does. */
+const isNamed = (tool: string, input: unknown): boolean =>
+  tool === PATCH || runsCommand(tool, input);
 
 function evidence(input: unknown): Evidence {
   return typeof input === "object" && input !== null ? { ...input } : { input };
@@ -85,27 +86,23 @@ export async function readEvidence(
   return whole;
 }
 
-/** Codex's fields that only say which request it is, and its reason, which the card says in words of its own. */
-const CODEX_NAMES = new Set([
-  "approvalId",
-  "itemId",
-  "reason",
-  "startedAtMs",
-  "threadId",
-  "turnId",
-]);
+/** Codex's fields that only say which request it is. */
+const CODEX_NAMES = new Set(["approvalId", "itemId", "startedAtMs", "threadId", "turnId"]);
+
+/** The fields beside a command or a patch that a card says in words of its own. */
+export type CardSays = ReadonlySet<"cwd" | "description" | "reason">;
 
 /**
- * Whether a field beside a command or a patch may be left out of the lines. The
- * card says a directory and a description. Another tool's field may bear one of
- * Codex's names and change what runs, so those count only in a request of
+ * Whether a field beside a command or a patch may be left out of the lines: the
+ * card says it, as text. Another tool's field may bear one of Codex's names and
+ * change what runs, so those, and the reason, count only in a request of
  * Codex's. Its `kind` is left out only for a command: `writeStdin` types into a
- * terminal that already runs. `alone`, the lines stand without a card, and say
- * the directory, the description and the reason too.
+ * terminal that already runs.
  */
-function saidElsewhere(name: string, value: unknown, codex: boolean, alone: boolean): boolean {
-  if (alone && name === "reason") return false;
-  if (name === "cwd" || name === "description") return !alone && text(value) !== null;
+function saidElsewhere(name: string, value: unknown, codex: boolean, card: CardSays): boolean {
+  if (name === "cwd" || name === "description" || (codex && name === "reason")) {
+    return card.has(name) && text(value) !== null;
+  }
   return codex && (CODEX_NAMES.has(name) || (name === "kind" && value === "command"));
 }
 
@@ -126,7 +123,10 @@ const isForPrograms = (name: string, value: unknown): boolean =>
 
 export interface Exact {
   readonly what: "Command" | "Patch" | "Request";
-  /** As recorded: spell the invisible where it is drawn. */
+  /**
+   * As recorded: spell the invisible where it is drawn. The first is the name of the tool where the title of
+   * the card does not say what it does, bare as no field is.
+   */
   readonly lines: readonly string[];
   /** The lines of each field that says nothing to decide on: they stand folded, and are said to be there. */
   readonly folded: readonly (readonly string[])[];
@@ -152,26 +152,34 @@ function changeLines(change: unknown): string[] {
   return [oneLine(name), ...linesOf(shown(diff ?? ""))];
 }
 
-/** Everything that `tool` would run or write, in one text whose last line is the last thing to read. */
-export function exactOf(all: Evidence, tool: string, alone = false): Exact {
+const NOTHING: CardSays = new Set();
+
+/**
+ * Everything that `tool` would run or write, in one text whose last line is the last thing to read. Without
+ * `card` the lines stand alone, beside a name of the tool.
+ */
+export function exactOf(all: Evidence, tool: string, card?: CardSays): Exact {
   const { command, changes } = fields(all);
   const codex = CODEX_ASKS.has(tool);
   const typed = text(command);
   const patch = tool === PATCH && isPatch(changes) ? changes : null;
   const first = typed !== null ? "command" : patch !== null ? "changes" : null;
-  const folds = typed !== null && tool === "commandExecution" && !alone;
+  const folds = typed !== null && tool === "commandExecution" && card !== undefined;
+  const name = card === undefined || isNamed(tool, all) ? [] : [oneLine(tool)];
   const rest: string[] = [];
   const folded: string[][] = [];
-  for (const [name, value] of Object.entries(all)) {
-    if (value == null) continue;
-    if (first !== null && (name === first || saidElsewhere(name, value, codex, alone))) continue;
-    const lines = linesOf(`${name}: ${shown(value)}`);
-    if (folds && isForPrograms(name, value)) folded.push(lines);
+  for (const [field, value] of Object.entries(all)) {
+    if (value == null || field === first) continue;
+    if (first !== null && saidElsewhere(field, value, codex, card ?? NOTHING)) continue;
+    const lines = linesOf(`${field}: ${shown(value)}`);
+    if (folds && isForPrograms(field, value)) folded.push(lines);
     else rest.push(...lines);
   }
-  if (typed !== null) return { what: "Command", lines: [...linesOf(typed), ...rest], folded };
+  if (typed !== null) {
+    return { what: "Command", lines: [...name, ...linesOf(typed), ...rest], folded };
+  }
   if (patch !== null) {
     return { what: "Patch", lines: [...patch.flatMap(changeLines), ...rest], folded };
   }
-  return { what: "Request", lines: rest, folded };
+  return { what: "Request", lines: [...name, ...rest], folded };
 }

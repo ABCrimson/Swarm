@@ -157,11 +157,9 @@ function resultText(content: unknown): string {
 }
 
 const given = (input: unknown, tool: string): string =>
-  exactOf(
-    typeof input === "object" && input !== null ? { ...input } : { input },
-    tool,
-    true,
-  ).lines.join("\n");
+  exactOf(typeof input === "object" && input !== null ? { ...input } : { input }, tool).lines.join(
+    "\n",
+  );
 
 /** Of a call in a turn or a thread that is over: nothing says how far it came. */
 const NO_RESULT = "No Result Recorded";

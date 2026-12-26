@@ -127,7 +127,7 @@ describe("RequestCard", () => {
     (cwd, parts) => {
       const request = { ...long, seq: 1, input: { command: "ls", cwd } };
       feed.recording = { ...recording, requests: new Map([[1, request]]) };
-      show(request);
+      render(<RequestCard thread={{ ...rowFor(request), worktreePath: cwd }} request={request} />);
       const place = screen.getByText("Runs In").nextElementSibling?.querySelector("code");
       expect([...(place?.children ?? [])].map((name) => name.textContent)).toEqual(parts);
       expect([...(place?.querySelectorAll("bdi") ?? [])].map((run) => run.textContent)).toEqual(
@@ -291,7 +291,7 @@ describe("RequestCard", () => {
     expect(respond).not.toHaveBeenCalled();
     await wait(5000);
     expect(button("Allow Once")).toHaveAttribute("aria-disabled", "true");
-    expect(button("Allow Once")).toHaveAccessibleDescription("Part Of The Last Line Is Hidden");
+    expect(button("Allow Once")).toHaveAccessibleDescription("Part Of The Command Is Hidden");
     // Uncovered between the two ends of a press: what was held when it began does not allow.
     fireEvent.pointerDown(button("Allow Once"));
     cover(false);
@@ -443,6 +443,38 @@ describe("RequestCard", () => {
     expect(button("Allow Once")).toHaveAccessibleDescription("");
   });
 
+  it("is not allowed at the end of what was never seen from its beginning", async () => {
+    show();
+    const well = screen.getByRole("region", { name: /The Exact Command/ });
+    layOut(well);
+    await wait(ARMED);
+    const only = (on: boolean, corners: string): void =>
+      act(() => {
+        for (const corner of well.querySelectorAll(corners)) setIntersecting(on, corner);
+      });
+    // Whoever presses End at once is at the last line, and the first one names the tool.
+    fireEvent.keyDown(well, { key: "End" });
+    only(true, ".exact-end > i");
+    await wait(5000);
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Allow Once")).toHaveAccessibleDescription("Scroll To The Start To Allow");
+    press("Allow Once");
+    expect(respond).not.toHaveBeenCalled();
+    expect(well.scrollTop).toBeLessThanOrEqual(0);
+    only(false, ".exact-end > i");
+    only(true, ".exact-start > i");
+    await wait(500);
+    // It was seen, and one press leads back.
+    press("Allow Once");
+    expect(well.scrollTop).toBeGreaterThan(100);
+    await wait(0);
+    only(true, ".exact-end > i");
+    // A frame more: that is when it is looked at.
+    await wait(ARMED);
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+  });
+
   // (e) Allow is held until everything it allows is here.
   it("holds Allow while the log is read for a question it had not loaded", async () => {
     installIntersectionObserver({ intersecting: true });
@@ -503,15 +535,43 @@ describe("RequestCard", () => {
     expect(answers()).toEqual(["allow"]);
   });
 
-  it("says where it would run: the directory of the request, and the worktree only without one", async () => {
-    const codex = show(requestAt(492_542));
-    const place = () => screen.getByText("Runs In").nextElementSibling;
-    expect(place()).toHaveTextContent(
-      /^\/home\/dev\/.swarm\/worktrees\/harbor-5c1e90fa\/w-963cca9c$/,
+  it("says where it would run, and puts a place that is not the thread's own among the lines", () => {
+    const own = "/home/dev/.swarm/worktrees/harbor-5c1e90fa/w-963cca9c";
+    const codex = requestAt(492_542);
+    const place = () => screen.queryByText("Runs In")?.nextElementSibling?.textContent;
+    const lines = () =>
+      [...document.querySelectorAll(".exact-line")].map((line) => line.textContent?.trimEnd());
+    const first = render(
+      <RequestCard thread={{ ...rowFor(codex), worktreePath: own }} request={codex} />,
     );
-    codex.unmount();
+    expect(place()).toBe(own);
+    expect(lines().join("\n")).not.toContain("cwd:");
+    first.unmount();
+    // It is read before Allow, as the command is, and Allow lives while it is on the glass.
+    const second = show(codex);
+    expect(place()).toBeUndefined();
+    expect(lines().at(-1)).toBe(`cwd: ${own}`);
+    second.unmount();
     show();
-    expect(place()).toHaveTextContent(/^\/home\/dev\/.swarm\/worktrees\/tern\/w-1$/);
+    expect(place()).toBe("/home/dev/.swarm/worktrees/tern/w-1");
+  });
+
+  it("says why Codex asks, also for a question that only the server's list names", async () => {
+    const why = "The sandbox blocked it: retry with full network access?";
+    const input = { command: "git push --force", reason: why, kind: "command" };
+    const listed = { ...requestAt(492_542), seq: 9_000_000, input, reason: null };
+    const payload = {
+      workerId: listed.worker,
+      requestId: listed.requestId,
+      tool: listed.tool,
+      input,
+    };
+    const event = { seq: 9_000_000, ts: NOW, type: "agent_permission_request", payload };
+    vi.spyOn(appLog, "read").mockResolvedValue({ events: [event], through: null });
+    show(listed);
+    await wait(0);
+    expect(screen.getByRole("region", { name: "What It Says" })).toHaveTextContent(why);
+    expect(document.querySelector(".exact")).not.toHaveTextContent("reason");
   });
 
   it("names a tool that is no shell, though it takes a command, and says what the lines leave out", () => {
@@ -520,11 +580,10 @@ describe("RequestCard", () => {
     feed.recording = { ...recording, requests: new Map([[1, request]]) };
     show(request);
     expect(screen.getByText("Claude Code Asks For Permission")).toBeVisible();
-    expect(screen.getByText("mcp__harbor__deploy")).toBeVisible();
     expect(screen.getByText("Deploy")).toBeVisible();
     expect(screen.getByText("Ship It")).toBeVisible();
-    const well = screen.getByRole("region", { name: "The Exact Command, 2 Lines" });
-    expect(well).toHaveTextContent("ls\\u202E target: production");
+    const well = screen.getByRole("region", { name: "The Exact Command, 3 Lines" });
+    expect(well).toHaveTextContent("mcp__harbor__deploy ls\\u202E target: production");
   });
 
   it("keeps a flag and its value on one line, as far as 28 letters", () => {

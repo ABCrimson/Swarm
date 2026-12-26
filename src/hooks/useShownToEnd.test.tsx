@@ -168,6 +168,44 @@ describe("useShownToEnd", () => {
     },
   );
 
+  it("says that a page is zoomed in too far to show a whole line, and lives when it is zoomed out", async () => {
+    const whole = { offsetLeft: 0, offsetTop: 0, width: 800, height: 600 };
+    vi.stubGlobal("visualViewport", { ...whole, width: 590 });
+    installIntersectionObserver({ intersecting: true });
+    render(<Well />);
+    const row = screen.getByTestId("left").parentElement;
+    if (row === null) throw new Error("No last line");
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 400, 600, 21));
+    await wait(1000);
+    expect(said()).toBe("held known");
+    expect(screen.getByText("zoomed")).toBeVisible();
+    vi.stubGlobal("visualViewport", whole);
+    await wait(FRAME + 500);
+    expect(said()).toBe("shown known");
+  });
+
+  it.each([
+    ["a line above it", 320, "held known"],
+    // A pointer does not hit there what the well cuts off.
+    ["what is scrolled away", 290, "shown known"],
+  ])(
+    "asks for the lines above the end too, as far as they are in the view: %s",
+    async (_, y, is) => {
+      installIntersectionObserver({ intersecting: true });
+      render(<Well />);
+      const row = screen.getByTestId("left").parentElement;
+      const well = row?.parentElement;
+      if (!row || !well) throw new Error("No last line");
+      vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 400, 600, 20));
+      vi.spyOn(well, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 300, 620, 130));
+      vi.spyOn(document, "elementFromPoint").mockImplementation((_x, at) =>
+        at < 300 || Math.abs(at - y) < 12 ? document.body : row,
+      );
+      await wait(1000);
+      expect(said()).toBe(is);
+    },
+  );
+
   it("watches on for as long as it may be scrolled away, or without `live` until it was shown", async () => {
     installIntersectionObserver({ intersecting: true });
     const live = render(<Well />);
