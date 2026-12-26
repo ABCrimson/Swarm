@@ -1770,7 +1770,7 @@ Returns **persisted** envelopes with `seq > afterSeq`, ascending, in the same sh
 | `afterSeq` | `number` | Yes      | Return events with a greater `seq` |
 | `limit`    | `number` | No       | Page size, default and maximum 5000 (`PAGE_LIMIT`); a larger value is silently clamped, not rejected |
 
-The limit counts rows, not bytes: the text of a message (`agent_turn_requested`) is at most 256 KiB of a row, and what a tool was given or returned is not cut at all.
+The limit counts rows, not bytes: the text of a message (`agent_turn_requested`) is at most 256 KiB of a row, and what a tool was given or returned is not cut at all. `swarmd` sends a page as one frame, however large: 100 messages of 256 KiB make one of about 35 MB. Its write deadline is 40 s, so over a link slower than about 7 Mbit/s such a page is never delivered: the daemon drops the connection, and asking again for the same page ends the same way. A client may also refuse the frame by a cap of its own (16 MiB is a common default). SWARM's own browser build has this limit too: its backfill always asks for full pages. Another client on a slow link asks with a smaller `limit` and pages with `afterSeq`.
 
 `limit` exists for single-row backward hops (`events_since({ afterSeq: causeSeq - 1, limit: 1 })`) as well as bulk backfill, which always wants the largest page.
 
