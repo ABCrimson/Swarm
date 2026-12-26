@@ -89,7 +89,9 @@
 //!    question leaves one `agent_permission_resolved` that says what ended
 //!    it. A turn that completes ends its own unanswered questions, on
 //!    whichever thread it ran: a sub-agent's question names the sub-agent's
-//!    turn, so it outlives this session's turn and not its own.
+//!    turn, so it outlives this session's turn and not its own. A question
+//!    about a turn of this thread that has ended is refused (`-32602`) without
+//!    a row, because nothing would end it.
 //! 5. **Cancel** sends `turn/interrupt`; the turn settles `interrupted`
 //!    and the thread stays open for the next turn. A refusal
 //!    (`no active turn to interrupt`) races a turn finishing on its own,

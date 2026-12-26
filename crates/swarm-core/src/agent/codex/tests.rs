@@ -18,8 +18,9 @@ use uuid::Uuid;
 use super::home::{CODEX_HOME_ENV, HOMES_DIR, PrivateHomes};
 use super::process::{WriteJob, find_program, first_line, resolve_program, resolve_with_pathext};
 use super::protocol::{
-    ApprovalsReviewer, AskForApproval, Incoming, METHOD_NOT_FOUND, OPTED_OUT_NOTIFICATIONS,
-    RequestId, SandboxMode, ThreadOpened, ThreadStartParams, VERIFIED_CODEX_VERSION,
+    ApprovalsReviewer, AskForApproval, INVALID_PARAMS, Incoming, METHOD_NOT_FOUND,
+    OPTED_OUT_NOTIFICATIONS, RequestId, SandboxMode, ThreadOpened, ThreadStartParams,
+    VERIFIED_CODEX_VERSION,
 };
 use super::reader::{handle_line, permission_id};
 use super::state::ApprovalKind;
@@ -2927,6 +2928,33 @@ fn asking_session() -> (
     shared.state.lock().writer = Some(writer);
     line(&shared, ask_line(3, "t"));
     (shared, rows, lines)
+}
+
+/// A question that names a turn of this thread that is over would have no
+/// ending: it is refused, and the log says nothing of it. The question before
+/// it under the same id is closed all the same.
+#[test]
+fn a_question_of_an_ended_turn_is_refused() {
+    let (shared, rows, mut lines) = asking_session();
+    tell(&shared, "turn/completed", "t");
+    // A sub-agent's question, which its own turn ends.
+    let mut subs = ask_line(4, "sub");
+    subs["params"]["threadId"] = json!("another");
+    line(&shared, subs);
+    assert_eq!(ends(&rows).len(), 2, "the question and its turn");
+    for id in [3, 4] {
+        line(&shared, ask_line(id, "t"));
+        let answer = lines.try_recv().expect("a refusal").line;
+        let answer: Value = serde_json::from_str(&answer).expect("JSON");
+        assert_eq!(answer["id"], id);
+        assert_eq!(answer["error"]["code"], INVALID_PARAMS, "{answer}");
+    }
+    assert_eq!(shared.state.lock().approvals.len(), 0);
+    let rows: Vec<_> = rows.try_iter().map(|row| row.event).collect();
+    assert_matches!(
+        rows.as_slice(),
+        [SwarmEvent::AgentPermissionResolved(ended)] if ended.request_id == "4"
+    );
 }
 
 /// A question whose answer could not be written is open again.

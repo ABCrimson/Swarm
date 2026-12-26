@@ -40,7 +40,8 @@ against a live 0.156.1 server (no model turns):
 - Approvals arrive as the server's own requests (`item/commandExecution/requestApproval`,
   `item/fileChange/requestApproval`, `item/permissions/requestApproval`), are surfaced as pending
   `agent_permission_request`, and are answered by `respond_permission` as a real round trip. A request
-  the server later withdraws (`serverRequest/resolved`) is dropped. Every other server request is
+  the server later withdraws (`serverRequest/resolved`) is dropped. One that names a turn of the session's
+  own thread that has ended is answered `-32602` and leaves no row. Every other server request is
   answered `-32601`; none is left unanswered, because the server blocks the turn.
 - Cancel is `turn/interrupt` (graceful; the thread survives); `resume` is `thread/resume`.
   Capabilities say so. `native_cost` is `false`: usage is token counts, never a dollar figure.

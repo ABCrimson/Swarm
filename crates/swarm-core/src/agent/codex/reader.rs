@@ -699,8 +699,9 @@ pub(super) fn permission_id(id: &RequestId) -> PermissionId {
 
 /// Server requests: the three approval kinds are registered and surfaced
 /// as `agent_permission_request` (their `params` forwarded whole as its
-/// `input`); every other method is answered with JSON-RPC `-32601` so the
-/// server never blocks on it.
+/// `input`), but for one that names a turn of this thread that has ended,
+/// which is answered `-32602` and leaves no row; every other method is
+/// answered with JSON-RPC `-32601` so the server never blocks on it.
 fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &RawValue) {
     let asked_at_ms = clock::unix_millis();
     let tool = match method {
@@ -753,13 +754,21 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
         .thread_id
         .as_deref()
         .is_some_and(|thread| shared.is_own_thread(thread));
+    // An id in use again: Codex takes no answer to the question before.
+    inner.end_approvals(&shared.sink, End::Withdrawn, |approval| approval.id == id);
+    if on_own_thread && shared.was_settled(&request.turn_id) {
+        // Its turn's end has ended that turn's questions already, so nothing
+        // would end this one before the session does.
+        tracing::warn!(method, turn_id = %request.turn_id, "codex adapter: an approval request of a turn that has ended, refused");
+        let message = format!("turn {} has ended", request.turn_id);
+        answer_error(&inner, id, INVALID_PARAMS, &message);
+        return;
+    }
     if on_own_thread {
         heard_of(shared, &mut inner, &request.turn_id, false);
     }
     let origin = inner.origin_of(&request.turn_id);
     let request_id = permission_id(&id);
-    // An id in use again: Codex takes no answer to the question before.
-    inner.end_approvals(&shared.sink, End::Withdrawn, |approval| approval.id == id);
     let listed = OpenPermission {
         request_id: request_id.clone(),
         seq: None,
