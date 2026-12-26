@@ -140,7 +140,11 @@ export const AgentTurnRequestedPayloadSchema = z.object({
 });
 export type AgentTurnRequestedPayload = z.infer<typeof AgentTurnRequestedPayloadSchema>;
 
-/** `agent_turn_dispatched`: the provider has the message; the turn's first event. */
+/**
+ * `agent_turn_dispatched`: the message is handed to the provider; the turn's
+ * first event. One without a `requestId` starts a turn that Codex runs by
+ * itself, and a message that joins it adds a second one.
+ */
 export const AgentTurnDispatchedPayloadSchema = z.object({
   workerId: z.uuid(),
   turnId: z.string(),

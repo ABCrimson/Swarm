@@ -23,7 +23,8 @@ inferred one.
 
 - **A CLI turn of 0.14.1 or older has no start event.** Its start is its settlement less `durationMs`; while it
   runs, only its first event is known. Since then `agent_turn_dispatched` is its start, whatever `durationMs`
-  says (`startKnown`). A turn that Codex runs by itself still has none, and no settlement either.
+  says (`startKnown`). A turn that Codex runs by itself has a start and a settlement as well, which name no
+  message; one that was steered into it adds a second start, and the settlement ends both.
 - **A message is not a turn.** `agent_turn_requested` is on disk before the message is queued, and
   `agent_turn_settled` with its `requestId` ends it whether or not a turn began. Without a start, that
   settlement is the message's end (`unsent`), unless the start may lie in a part that is not loaded. The row

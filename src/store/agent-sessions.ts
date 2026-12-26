@@ -203,7 +203,7 @@ export interface AgentTranscript {
   readonly requestBubbles: ReadonlyMap<string, string | null>;
   /**
    * `turnId` → the user bubble that started it (to mark it failed on an error
-   * settle), or `NO_BUBBLE`.
+   * settle), or `NO_BUBBLE`, also for a turn that Codex runs by itself.
    */
   readonly turnBubbles: ReadonlyMap<string, string>;
 }
@@ -564,10 +564,17 @@ function reduce(
       );
       return;
     }
-    case "agent_turn_dispatched":
-      if (!late) t.currentTurnId = event.payload.turnId;
-      mapMessage(t, event.payload, event.seq, late);
+    case "agent_turn_dispatched": {
+      const { turnId, requestId } = event.payload;
+      if (!late) t.currentTurnId = turnId;
+      // A turn that Codex runs by itself answers no message, until one joins it.
+      if (requestId == null) t.turnBubbles.set(turnId, NO_BUBBLE);
+      else {
+        if (t.turnBubbles.get(turnId) === NO_BUBBLE) t.turnBubbles.delete(turnId);
+        mapMessage(t, event.payload, event.seq, late);
+      }
       return;
+    }
     case "agent_turn_delta": {
       const { turnId, blockIndex, kind, text } = event.payload;
       runs(turnId);

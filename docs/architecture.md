@@ -461,6 +461,10 @@ session reach its `Arc<dyn AgentSession>` through the
   (<cause>)", the cause being the known teardown reason or the stderr tail) if the process ends first. `Err`
   means that the session has written neither a start nor a settle and never will, so the caller ends the
   message (`settle_unsent`). `send_turn` on a busy session is `AgentSessionBusy`.
+- **A turn that Codex runs by itself is a turn.** For a thread goal Codex begins turns that no message asked
+  for. Their start and settle carry no `requestId`, a person can stop them, and a message sent meanwhile is
+  steered into the running one, which a second start says. `turn/start` carries the request id, and Codex gives
+  it back with the message, so a goal's turn on a resumed thread is not taken for the message's.
 - **A turn starts once in the log.** The adapter writes `agent_turn_dispatched` when it first has proof that the
   message is with the provider (the write to Claude Code finished, Codex acknowledged `turn/start`, or the
   provider's own output shows it), before any other event of the turn. A settle without a start is a

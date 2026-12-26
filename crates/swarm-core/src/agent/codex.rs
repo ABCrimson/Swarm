@@ -69,8 +69,15 @@
 //!    settled, a sub-agent's (another thread), and one of a turn Codex runs
 //!    by itself on this thread, as it does for a thread goal
 //!    (`turn/started` names an earlier turn as its `rootTurnId`; measured on
-//!    0.181.0-alpha.18, 2026-12-25). A message sent while such a turn runs is
-//!    steered into it, and the acknowledgement names that turn.
+//!    0.181.0-alpha.18, 2026-12-25). On a resumed thread the first turn of a
+//!    goal is its own root, as a message's is, so there only the
+//!    acknowledgement and the message's echo start the message: `turn/start`
+//!    carries the request id as `clientUserMessageId`, and the server gives it
+//!    back as the echo's `clientId` (measured, same version and day).
+//!    A turn that Codex runs by itself has a start and a settle too, which
+//!    name no message, and can be interrupted. A message sent while it runs
+//!    is steered into it: the acknowledgement names that turn, a second start
+//!    names the message, and the one settle ends both.
 //! 4. **Approvals.** The server asks through its own requests
 //!    (`item/commandExecution/requestApproval`,
 //!    `item/fileChange/requestApproval`,
@@ -97,12 +104,12 @@
 //!
 //! ## Condition B
 //!
-//! Exactly one `agent_turn_settled` per message that began a turn: from
+//! Exactly one `agent_turn_settled` per turn that has a start: from
 //! `turn/completed`, or synthesized by `teardown` when the process ends
 //! first, also when the acknowledgement never came. A message that began none
 //! has no turn to settle — its [`CodexSession::send_turn`] fails instead, and
-//! the caller ends the request. Once teardown began, nothing but teardown's own settlement and
-//! `agent_session_exited` is emitted for the session — lines the child
+//! the caller ends the request. Once teardown began, nothing but teardown's
+//! own settlements and `agent_session_exited` is emitted for the session — lines the child
 //! still writes are dropped — so no event ever follows the exit.
 //!
 //! ## `never` and `danger-full-access` are unconstructible
@@ -690,7 +697,11 @@ impl AgentSession for CodexSession {
         }
         let turn = match &inner.turn {
             // `Starting` has no id yet, so there is nothing a client could name.
-            TurnSlot::Idle | TurnSlot::Starting => None,
+            TurnSlot::Idle | TurnSlot::Starting => inner.unasked.as_ref().map(|own| OpenTurn {
+                turn_id: own.id.clone(),
+                started_at_ms: own.started_at_ms,
+                cancelling: own.cancelling,
+            }),
             TurnSlot::Running(id) => Some(OpenTurn {
                 turn_id: id.clone(),
                 started_at_ms: inner.turn_started_at_ms,
@@ -734,9 +745,13 @@ impl AgentSession for CodexSession {
                 inner.begun = Arc::clone(&begun);
                 inner.turn_started_at_ms = clock::unix_millis();
                 inner.cancelling = false;
-                inner.blocks = BlockIndex::default();
-                inner.usage = None;
-                inner.turn_error = None;
+                // A turn that Codex runs by itself goes on, and may take the
+                // message in.
+                if inner.unasked.is_none() {
+                    inner.blocks = BlockIndex::default();
+                    inner.usage = None;
+                    inner.turn_error = None;
+                }
             }
 
             let params = TurnStartParams {
@@ -745,6 +760,7 @@ impl AgentSession for CodexSession {
                     text: &turn.prompt,
                     text_elements: [],
                 }],
+                client_user_message_id: turn.request_id,
             };
             let acknowledged = tokio::time::timeout(
                 shared.timeouts.turn_ack,
@@ -805,8 +821,8 @@ impl AgentSession for CodexSession {
         })
     }
 
-    /// Interrupts `turn` with `turn/interrupt`; it then settles
-    /// `interrupted`. A cancel for a turn that is not running is a no-op.
+    /// Interrupts `turn`, a message's or one that Codex runs by itself, with
+    /// `turn/interrupt`; it then settles `interrupted`. A cancel for a turn that is not running is a no-op.
     /// The turn gets a bounded wait (10 s in production) to settle whether the
     /// interrupt was accepted or refused — a refusal (`no active turn to
     /// interrupt`) races a turn that is finishing on its own. If it does
@@ -817,10 +833,13 @@ impl AgentSession for CodexSession {
         Box::pin(async move {
             {
                 let mut inner = shared.state.lock();
-                if !matches!(&inner.turn, TurnSlot::Running(id) if *id == turn) {
+                if matches!(&inner.turn, TurnSlot::Running(id) if *id == turn) {
+                    inner.cancelling = true;
+                } else if let Some(own) = inner.unasked.as_mut().filter(|own| own.id == turn) {
+                    own.cancelling = true;
+                } else {
                     return Ok(());
                 }
-                inner.cancelling = true;
             }
             let interrupt = tokio::time::timeout(
                 shared.timeouts.request,
@@ -895,7 +914,7 @@ impl AgentSession for CodexSession {
         })
     }
 
-    /// Whoever asks for this stops the turn in the slot, so it settles as
+    /// Whoever asks for this stops the turns that run, so they settle as
     /// cancelled. A teardown that began first (the server died) is nobody's
     /// stop, and a later call changes nothing of it.
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
@@ -903,8 +922,13 @@ impl AgentSession for CodexSession {
         Box::pin(async move {
             {
                 let mut inner = shared.state.lock();
-                if !inner.closing && inner.turn != TurnSlot::Idle {
-                    inner.cancelling = true;
+                if !inner.closing {
+                    if inner.turn != TurnSlot::Idle {
+                        inner.cancelling = true;
+                    }
+                    if let Some(own) = &mut inner.unasked {
+                        own.cancelling = true;
+                    }
                 }
             }
             Ok(teardown(&shared).await)

@@ -691,8 +691,9 @@ pub struct AgentTurnRequestedPayload {
 /// message is written to the CLI, or the CLI's own output shows it: a CLI that
 /// hangs can have a short message in its pipe and never read it.
 ///
-/// Persisted. At most one per turn, before every other event of the turn. A
-/// turn without one never verifiably reached the provider.
+/// Persisted, before every other event of the turn. One per turn, and a second
+/// one where a message joins a turn that Codex runs by itself. A message
+/// without one never verifiably reached the provider.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTurnDispatchedPayload {
@@ -700,7 +701,8 @@ pub struct AgentTurnDispatchedPayload {
     pub worker_id: Uuid,
     /// Correlation id every later event of the turn carries.
     pub turn_id: TurnId,
-    /// The [`AgentTurnRequestedPayload::request_id`] the turn answers.
+    /// The [`AgentTurnRequestedPayload::request_id`] the turn answers; absent
+    /// for a turn that Codex runs by itself, as it does for a thread goal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<Uuid>,
 }

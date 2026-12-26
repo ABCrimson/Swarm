@@ -54,7 +54,7 @@ pub(crate) fn question_faults(events: &[Value]) -> Vec<String> {
 pub(crate) fn turn_faults(events: &[Value]) -> Vec<String> {
     let mut faults = Vec::new();
     let (mut started, mut settled) = (HashSet::new(), HashSet::new());
-    let mut ended = HashSet::new();
+    let (mut named, mut ended) = (HashSet::new(), HashSet::new());
     for event in events {
         let (kind, payload) = (event["type"].as_str().unwrap_or(""), &event["payload"]);
         let Some(turn) = payload["turnId"].as_str() else {
@@ -63,7 +63,10 @@ pub(crate) fn turn_faults(events: &[Value]) -> Vec<String> {
         let request = payload["requestId"].as_str();
         match kind {
             "agent_turn_dispatched" => {
-                if !started.insert(turn) || settled.contains(turn) {
+                // A turn that Codex began by itself can take a message in, and
+                // then a second start names it.
+                let joined = request.is_some() && named.insert(turn);
+                if !started.insert(turn) && !joined || settled.contains(turn) {
                     faults.push(format!("turn {turn} started twice, or after its end"));
                 }
             }
@@ -235,5 +238,13 @@ mod tests {
             turn_faults(&[start(), of("agent_block"), ended("t"), exited("w")]),
             NONE
         );
+        let joined = || {
+            event(
+                "agent_turn_dispatched",
+                json!({ "workerId": "w", "turnId": "t", "requestId": "r" }),
+            )
+        };
+        assert_eq!(turn_faults(&[start(), joined(), ended("t")]), NONE);
+        assert_eq!(turn_faults(&[start(), joined(), joined()]), [twice]);
     }
 }

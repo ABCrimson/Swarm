@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::home::{CODEX_HOME_ENV, HOMES_DIR, PrivateHomes};
-use super::process::{find_program, first_line, resolve_program, resolve_with_pathext};
+use super::process::{WriteJob, find_program, first_line, resolve_program, resolve_with_pathext};
 use super::protocol::{
     ApprovalsReviewer, AskForApproval, Incoming, METHOD_NOT_FOUND, OPTED_OUT_NOTIFICATIONS,
     RequestId, SandboxMode, ThreadOpened, ThreadStartParams, VERIFIED_CODEX_VERSION,
@@ -458,6 +458,7 @@ fn turn_start_input_is_one_text_item_with_empty_text_elements() {
             text: "hi",
             text_elements: [],
         }],
+        client_user_message_id: Some(Uuid::nil()),
     })
     .expect("serialize");
     assert_eq!(
@@ -465,6 +466,7 @@ fn turn_start_input_is_one_text_item_with_empty_text_elements() {
         json!({
             "threadId": THREAD,
             "input": [{ "type": "text", "text": "hi", "text_elements": [] }],
+            "clientUserMessageId": Uuid::nil(),
         })
     );
 }
@@ -2372,10 +2374,24 @@ async fn a_turn_codex_started_itself_is_not_the_messages_unless_the_ack_says_so(
         turns,
         ["11", "13", "14"].map(|end| format!("019a7c00-0000-7000-8000-0000000000{end}"))
     );
-    assert_eq!(started(&events), turns);
+    // Codex's own two have a start too, and the message that joined the second
+    // one has its own there.
+    let at = |end| format!("019a7c00-0000-7000-8000-0000000000{end}");
+    assert_eq!(started(&events), ["11", "12", "13", "14", "14"].map(at));
     assert_eq!(told(&events, &inputs.each_ref()), [(1, 1); 3]);
-    let statuses: Vec<_> = settlements(&events).iter().map(|s| s.status).collect();
-    assert_eq!(statuses, [AgentTurnStatus::Ok; 3]);
+    let ends: Vec<_> = settlements(&events)
+        .iter()
+        .map(|s| (s.turn_id.clone(), s.status, s.request_id))
+        .collect();
+    let of = |end, input: Option<&TurnInput>| {
+        let request = input.and_then(|input| input.request_id);
+        (at(end), AgentTurnStatus::Ok, request)
+    };
+    let [a, b, c] = inputs.each_ref().map(Some);
+    assert_eq!(
+        ends,
+        [of("11", a), of("12", None), of("13", b), of("14", c)]
+    );
     let question = h
         .envelopes()
         .into_iter()
@@ -2567,8 +2583,403 @@ fn a_waiting_message_has_one_turn_and_never_one_that_is_over() {
     shared.state.lock().turn = TurnSlot::Starting;
     tell(&shared, "turn/started", "own-1");
     tell(&shared, "turn/completed", "own-2");
-    assert_eq!(rows.try_iter().count(), 0);
     assert_eq!(shared.state.lock().turn, TurnSlot::Starting);
+    let rows: Vec<_> = rows.try_iter().map(|row| row.event).collect();
+    assert_eq!(started(&rows), ["own-1", "own-2"]);
+    let named = |row: &SwarmEvent| match row {
+        SwarmEvent::AgentTurnDispatched(start) => start.request_id,
+        SwarmEvent::AgentTurnSettled(end) => end.request_id,
+        row => panic!("{row:?}"),
+    };
+    assert_eq!((rows.len(), rows.iter().find_map(named)), (4, None));
+}
+
+/// A turn of Codex's own that a message joins is the message's from then on: it
+/// ends once, and a stop pressed before still counts.
+#[test]
+fn a_message_takes_over_the_turn_it_joins() {
+    let (shared, rows) = waiting_session();
+    shared.state.lock().turn = TurnSlot::Idle;
+    tell(&shared, "turn/started", "g");
+    let message = {
+        let mut inner = shared.state.lock();
+        inner.unasked.as_mut().expect("runs").cancelling = true;
+        inner.turn = TurnSlot::Starting;
+        inner.origin.request_id
+    };
+    let item = json!({ "type": "userMessage", "id": "u", "clientId": message });
+    let params = json!({ "threadId": THREAD, "turnId": "g", "item": item });
+    line(
+        &shared,
+        json!({ "method": "item/started", "params": params }),
+    );
+    {
+        let inner = shared.state.lock();
+        assert_eq!(inner.turn, TurnSlot::Running("g".to_owned()));
+        assert!(inner.cancelling && inner.unasked.is_none());
+    }
+    let failed = json!({ "id": "g", "status": "failed" });
+    line(&shared, turn_line("turn/completed", failed));
+    let rows: Vec<_> = rows.try_iter().map(|row| row.event).collect();
+    assert_eq!(started(&rows), ["g", "g"]);
+    let settles = settlements(&rows);
+    let [settle] = settles.as_slice() else {
+        panic!("{settles:?}");
+    };
+    assert_eq!((settle.request_id, settle.cancelled), (message, Some(true)));
+}
+
+/// The blocks of one turn are counted through, also across the message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_joins_a_turn_leaves_its_blocks_counted() {
+    let h = Harness::new("message_joins_own_turn.script");
+    let session = h.spawn().await;
+    let turn = session.send_turn(asked("a", 5)).await.expect("turn");
+    session.await_turn_completion(turn).await.expect("await");
+    wait_for("the first block", || {
+        h.events()
+            .iter()
+            .any(|event| matches!(event, SwarmEvent::AgentBlock(_)))
+            .then_some(())
+    })
+    .await;
+    let turn = session.send_turn(asked("b", 5)).await.expect("turn");
+    session.await_turn_completion(turn).await.expect("await");
+    h.flush().await;
+    let blocks: Vec<_> = h
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            SwarmEvent::AgentBlock(block) => Some(block.block_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(blocks, [0, 1]);
+    session.shutdown().await.expect("shutdown");
+}
+
+/// Each of these would give the waiting message a turn that is not its own, or
+/// its place to a message that is not there.
+#[test]
+fn a_waiting_message_keeps_its_place() {
+    let (shared, rows) = waiting_session();
+    // A turn of Codex's own, whose completion cannot be read but for its ids.
+    let turn =
+        json!({ "id": "own", "rootTurnId": "earlier", "status": "completed", "durationMs": "?" });
+    line(&shared, turn_line("turn/completed", turn));
+    // The start of an earlier message failed only now.
+    assert_eq!(shared.release_start(&Arc::default()), None);
+    assert_eq!(shared.state.lock().turn, TurnSlot::Starting);
+    // Its session closes: `send_turn` refuses it, so no start may be written.
+    shared.state.lock().closing = true;
+    tell(&shared, "turn/started", "t");
+    assert_eq!(
+        started(&rows.try_iter().map(|row| row.event).collect::<Vec<_>>()),
+        [""; 0]
+    );
+}
+
+/// Has the reader handle `line`.
+fn line(shared: &Shared, line: Value) {
+    handle_line(shared, &line.to_string());
+}
+
+/// `turn/started` or `turn/completed` of a turn on the session's own thread.
+fn turn_line(method: &str, turn: Value) -> Value {
+    json!({ "method": method, "params": { "threadId": THREAD, "turn": turn } })
+}
+
+/// Codex asks about a command in `turn`.
+fn ask_line(id: i64, turn: &str) -> Value {
+    json!({
+        "id": id, "method": "item/commandExecution/requestApproval",
+        "params": { "threadId": THREAD, "turnId": turn, "command": "ls" },
+    })
+}
+
+/// How the rows say that questions and turns ended.
+fn ends(rows: &std::sync::mpsc::Receiver<WriterMsg>) -> Vec<Value> {
+    rows.try_iter()
+        .filter_map(|row| match row.event {
+            SwarmEvent::AgentPermissionResolved(p) => Some(json!(p.by)),
+            SwarmEvent::AgentTurnSettled(p) => Some(json!([p.turn_id, p.status, p.cancelled])),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A turn that Codex runs by itself works like any other, so the log says that
+/// it began and how it ended, and names no message.
+#[test]
+fn a_turn_codex_runs_by_itself_begins_and_ends_in_the_log() {
+    let (shared, rows) = waiting_session();
+    tell(&shared, "turn/started", "a");
+    tell(&shared, "turn/completed", "a");
+    let own = |status: &str| {
+        json!({
+            "id": "g", "rootTurnId": "a", "status": status,
+            "error": { "message": "You've hit your usage limit" },
+        })
+    };
+    line(&shared, turn_line("turn/started", own("inProgress")));
+    line(
+        &shared,
+        json!({
+            "method": "item/started",
+            "params": { "threadId": THREAD, "turnId": "g", "item": {
+                "type": "commandExecution", "id": "c", "command": "make", "cwd": "/w",
+                "status": "inProgress",
+            } },
+        }),
+    );
+    line(&shared, ask_line(3, "g"));
+    line(&shared, turn_line("turn/completed", own("failed")));
+
+    let rows: Vec<_> = rows.try_iter().collect();
+    assert_eq!(rows[2..].len(), 5, "start, call, question, its end, settle");
+    assert!(
+        rows[2..]
+            .iter()
+            .all(|row| row.provenance == Provenance::default())
+    );
+    let rows: Vec<_> = rows.into_iter().map(|row| row.event).collect();
+    assert_eq!(started(&rows), ["a", "g"]);
+    let settle = settlements(&rows)[1];
+    assert_eq!(
+        (settle.turn_id.as_str(), settle.status, settle.request_id),
+        ("g", AgentTurnStatus::Error, None)
+    );
+    assert_eq!(settle.error.as_deref(), Some("You've hit your usage limit"));
+    assert_eq!(settle.cancelled, None);
+}
+
+/// A person sees such a turn run, can stop it, and a session that ends takes
+/// it along.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_codex_runs_by_itself_can_be_stopped() {
+    for cancel in [true, false] {
+        let h = Harness::new("own_turn_runs_on.script");
+        let session = h.spawn().await;
+        let turn = session.send_turn(asked("go", 5)).await.expect("turn");
+        session.await_turn_completion(turn).await.expect("await");
+        let own = wait_for("Codex's own turn", || session.snapshot()?.turn).await;
+        assert!(!own.cancelling && own.started_at_ms > 0);
+        if cancel {
+            session.cancel(own.turn_id.clone()).await.expect("cancel");
+            assert_eq!(session.snapshot().expect("alive").turn, None);
+        }
+        session.shutdown().await.expect("shutdown");
+        h.flush().await;
+        let events = h.events();
+        let ends: Vec<_> = settlements(&events)
+            .iter()
+            .map(|end| (end.turn_id.clone(), end.cancelled, end.request_id.is_some()))
+            .collect();
+        assert_eq!(ends[1..], [(own.turn_id, Some(true), false)], "{cancel}");
+    }
+}
+
+/// On a resumed thread the first turn of a goal is its own root, like a
+/// message's. Only the acknowledgement or the echo of the message says which
+/// turn is the message's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_goals_turn_on_a_resumed_thread_is_not_the_waiting_messages() {
+    let h = Harness::new("resumed_goal.script");
+    let session = h
+        .adapter
+        .spawn(h.spec(None, None, Some(THREAD)))
+        .await
+        .expect("resumed");
+    let input = asked("b", 5);
+    let turn = session.send_turn(input.clone()).await.expect("turn");
+    assert_eq!(turn, "019a7c00-0000-7000-8000-000000000013");
+    session.await_turn_completion(turn).await.expect("await");
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+    let events = h.events();
+    assert_eq!(told(&events, &[&input]), [(1, 1)]);
+    let ends: Vec<_> = settlements(&events)
+        .iter()
+        .map(|end| (end.status, end.request_id == input.request_id))
+        .collect();
+    assert_eq!(
+        ends,
+        [(AgentTurnStatus::Ok, false), (AgentTurnStatus::Error, true)]
+    );
+}
+
+/// The echo of a message carries the id it was sent with: that is its turn,
+/// also when Codex began the turn by itself. Another id is another message.
+#[test]
+fn the_echo_of_the_message_says_which_turn_is_its_own() {
+    let echo = |turn: &str, id: Value| {
+        json!({ "method": "item/started", "params": { "threadId": THREAD, "turnId": turn,
+            "item": { "type": "userMessage", "id": "u", "clientId": id } } })
+    };
+    let (shared, rows) = waiting_session();
+    let request = shared.state.lock().origin.request_id;
+    let own = json!({ "id": "g", "rootTurnId": "a", "status": "inProgress" });
+    line(&shared, turn_line("turn/started", own));
+    line(&shared, echo("g", json!(Uuid::new_v4())));
+    assert_eq!(shared.state.lock().turn, TurnSlot::Starting);
+    line(&shared, echo("g", json!(request)));
+    assert_eq!(shared.state.lock().turn, TurnSlot::Running("g".to_owned()));
+    tell(&shared, "turn/completed", "g");
+    let named: Vec<_> = rows
+        .try_iter()
+        .map(|row| match row.event {
+            SwarmEvent::AgentTurnDispatched(start) => start.request_id,
+            SwarmEvent::AgentTurnSettled(end) => end.request_id,
+            row => panic!("{row:?}"),
+        })
+        .collect();
+    assert_eq!(named, [None, request, request]);
+}
+
+/// A turn is cancelled when it did not end well and a person or Codex stopped
+/// it, and its open question ends the same way.
+#[test]
+fn a_question_and_its_turn_say_the_same_about_a_stop() {
+    for (status, cancelling, cancelled) in [
+        ("completed", false, false),
+        ("completed", true, false),
+        ("interrupted", false, true),
+        ("failed", false, false),
+        ("failed", true, true),
+    ] {
+        let (shared, rows) = waiting_session();
+        line(&shared, ask_line(3, "t"));
+        shared.state.lock().cancelling = cancelling;
+        line(
+            &shared,
+            turn_line("turn/completed", json!({ "id": "t", "status": status })),
+        );
+        let ends = ends(&rows);
+        let by = if cancelled {
+            "turn_cancelled"
+        } else {
+            "turn_ended"
+        };
+        assert_eq!(ends[0], by, "{status}, {cancelling}");
+        assert_eq!(ends[1][2] == true, cancelled, "{status}, {cancelling}");
+    }
+}
+
+/// A teardown takes the turn before its completion is read, or after both of
+/// its rows, and never between them.
+#[test]
+fn a_completion_is_told_whole_or_not_at_all() {
+    for turn in [
+        json!({ "id": "t", "status": "completed" }),
+        json!({ "id": "t", "status": 5 }),
+    ] {
+        for round in 0..2_000_u32 {
+            let (shared, rows) = waiting_session();
+            line(&shared, ask_line(3, "t"));
+            let reader = std::thread::spawn({
+                let (shared, end) = (
+                    Arc::clone(&shared),
+                    turn_line("turn/completed", turn.clone()),
+                );
+                move || line(&shared, end)
+            });
+            for _ in 0..(round % 1000) * 40 {
+                std::hint::spin_loop();
+            }
+            // The first critical section of the teardown.
+            let claimed = {
+                let mut inner = shared.state.lock();
+                inner.closing = true;
+                std::mem::replace(&mut inner.turn, TurnSlot::Idle)
+            };
+            reader.join().expect("read");
+            let told = ends(&rows).len();
+            let expected = if claimed == TurnSlot::Idle { 2 } else { 0 };
+            assert_eq!(told, expected, "round {round} of {turn}");
+        }
+    }
+}
+
+/// A message that Codex refuses gives its place back to the next one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_after_a_refused_one_has_a_turn() {
+    let h = Harness::new("turn_refused_then_taken.script");
+    let session = h.spawn().await;
+    let (a, b) = (asked("a", 5), asked("b", 9));
+    let error = session.send_turn(a.clone()).await.expect_err("refused");
+    assert_matches!(&error, AppError::Ai(m) if m.contains("codex rejected turn/start"));
+    let turn = session.send_turn(b.clone()).await.expect("turn");
+    session.await_turn_completion(turn).await.expect("await");
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+    assert_eq!(told(&h.events(), &[&a, &b]), [(0, 0), (1, 1)]);
+}
+
+/// A session with question 3 of turn `t` open, and the lines that wait for its
+/// stdin thread.
+fn asking_session() -> (
+    Arc<Shared>,
+    std::sync::mpsc::Receiver<WriterMsg>,
+    tokio::sync::mpsc::UnboundedReceiver<WriteJob>,
+) {
+    let (shared, rows) = waiting_session();
+    let (writer, lines) = tokio::sync::mpsc::unbounded_channel();
+    shared.state.lock().writer = Some(writer);
+    line(&shared, ask_line(3, "t"));
+    (shared, rows, lines)
+}
+
+/// A question whose answer could not be written is open again.
+#[tokio::test]
+async fn an_answer_that_failed_leaves_the_question_to_a_second_one() {
+    let (shared, rows, mut lines) = asking_session();
+    let session = CodexSession {
+        shared,
+        thread_id: THREAD.to_owned(),
+    };
+    for (written, decision) in [
+        (Err("broken pipe".to_owned()), PermissionDecision::Allow),
+        (Ok(()), PermissionDecision::Deny),
+    ] {
+        let fails = written.is_err();
+        let (answered, ()) = tokio::join!(
+            session.respond_permission("3".to_owned(), decision, None),
+            async {
+                let job = lines.recv().await.expect("the answer");
+                job.done
+                    .expect("somebody waits")
+                    .send(written)
+                    .expect("it does");
+            }
+        );
+        assert_eq!(answered.is_err(), fails, "{answered:?}");
+    }
+    assert_eq!(ends(&rows), ["user"]);
+}
+
+/// Codex asks something else under the id while the first answer is written.
+/// That answer ends neither question.
+#[tokio::test]
+async fn an_answer_to_a_replaced_question_does_not_end_the_one_after_it() {
+    let (shared, rows, mut lines) = asking_session();
+    let session = CodexSession {
+        shared: Arc::clone(&shared),
+        thread_id: THREAD.to_owned(),
+    };
+    let (answered, ()) = tokio::join!(
+        session.respond_permission("3".to_owned(), PermissionDecision::Allow, None),
+        async {
+            let job = lines.recv().await.expect("the answer");
+            line(&shared, ask_line(3, "t"));
+            job.done
+                .expect("somebody waits")
+                .send(Ok(()))
+                .expect("it does");
+        }
+    );
+    assert!(!answered.expect("no error"));
+    assert_eq!(shared.state.lock().approvals.len(), 1);
+    assert_eq!(ends(&rows), ["provider"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

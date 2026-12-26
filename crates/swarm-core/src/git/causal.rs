@@ -24,9 +24,8 @@
 //! - `crates/swarm-core/src/agent/codex.rs` (`CodexAdapter`, driving the
 //!   same `AgentChat.tsx`) takes its `TurnId` from Codex's own `turn/start`
 //!   acknowledgement and likewise never emits `AgentTurnStarted` — such a
-//!   turn begins with `agent_turn_dispatched` here too. (A turn Codex runs
-//!   by itself, answering no message, has none: its blocks and calls are
-//!   all the log holds of it.)
+//!   turn begins with `agent_turn_dispatched` here too, also one that Codex
+//!   runs by itself and that answers no message.
 //!
 //! These are not the same `turnId`. A causal record keyed off
 //! `agent_turn_started` would silently show ZERO turns for every

@@ -92,6 +92,23 @@ describe("a message", () => {
     expect(moments.map(({ kind }) => kind)).toEqual(["finished"]);
   });
 
+  it("can join a turn that Codex began by itself, which ends for both", () => {
+    const { prompts, turns } = foldLog(
+      log(
+        ["agent_turn_dispatched", { turnId: "g" }],
+        ["agent_block", { turnId: "g", blockIndex: 0, kind: "text", content: { text: "x" } }],
+        sent("a"),
+        began("g", "a", 3),
+        settled("g", "a", 3, { status: "error", error: "Boom" }),
+        ["agent_turn_dispatched", { turnId: "h" }],
+        ["agent_turn_settled", { turnId: "h", status: "ok", durationMs: 9 }],
+      ),
+    );
+    expect(turns.get("g")).toMatchObject({ start: 1000, prompt: 3, outcome: "failed" });
+    expect(prompts.get(3)).toMatchObject({ state: "started", turn: "g" });
+    expect(turns.get("h")).toMatchObject({ start: 6000, prompt: null, outcome: "finished" });
+  });
+
   it("that ends without a start is no turn, and is no sign that its agent lives", () => {
     const stop = { status: "error", error: "The Worker Was Killed", cancelled: true };
     const rows = log(

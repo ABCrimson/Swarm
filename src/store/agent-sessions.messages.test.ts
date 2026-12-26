@@ -98,6 +98,29 @@ describe("a message and its turn", () => {
     ]);
   });
 
+  it("a turn that Codex runs by itself is no message's, runs, and ends", () => {
+    const own = (seq: number, type: "agent_turn_dispatched" | "agent_turn_settled") =>
+      play(type === "agent_turn_settled" ? settled(seq, "g") : started(seq, "g"));
+    own(1, "agent_turn_dispatched");
+    // Sent while it runs, and not recorded yet: nothing says that it joined it.
+    store().addUserTurn(W, "mine", "a");
+    store().requestCancel(W);
+    expect(store().takeCancelRequest(W)).toBeNull();
+    expect(chat().currentTurnId).toBe("g");
+    own(2, "agent_turn_settled");
+    expect(chat().currentTurnId).toBeNull();
+    expect(chat().pendingTurns).toBe(1);
+    expect(failures()).toEqual([["mine", null]]);
+  });
+
+  it("a message that joins a turn of Codex's own is ended by that turn", () => {
+    play(started(1, "g"));
+    store().addUserTurn(W, "mine", "a");
+    play(requested(2, R1, "mine"), started(3, "g", R1), settled(4, "g", R1));
+    expect(failures()).toEqual([["mine", "turn"]]);
+    expect(chat().pendingTurns).toBe(0);
+  });
+
   it("a message that ended without a start was never sent, also after its session ended", () => {
     store().addUserTurn(W, "first", "a");
     store().addUserTurn(W, "second", "b");

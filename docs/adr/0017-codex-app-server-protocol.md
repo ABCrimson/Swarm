@@ -57,7 +57,7 @@ against a live 0.156.1 server (no model turns):
 - A thread is persisted by Codex only once it ran a turn; resuming one that never did fails with the
   server's `no rollout found`.
 - A turn whose `turn/start` is never acknowledged has no id to settle, so its `send_turn` fails instead
-  of hanging. Once teardown begins, nothing but its own settlement and `agent_session_exited` is
+  of hanging. Once teardown begins, nothing but its own settlements and `agent_session_exited` is
   emitted, so no event follows the exit.
 - `never` and `danger-full-access` stay unconstructible ([ADR-0015](0015-trust-tiers-closed-vocabulary.md)).
 - The fixtures are scripts authored from the generated schema and played by an ESM fake app-server that

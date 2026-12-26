@@ -17,6 +17,7 @@ use crate::agent::child_leases::ChildLease;
 use crate::agent::delivery::Delivery;
 use crate::agent::drained_stderr_snippet;
 use crate::agent::snapshot::{End, OpenAsk, SessionFacts};
+use crate::clock;
 use crate::error::AppError;
 use crate::events::{AgentTurnDispatchedPayload, EventSink, SwarmEvent};
 use crate::worker::proc::StderrTail;
@@ -127,9 +128,17 @@ impl RequestFailure {
 pub(super) struct Settled {
     /// The session is torn down: nothing else will settle.
     pub(super) closed: bool,
-    /// The most recent turn ids that ended, oldest first: those that settled,
-    /// and those Codex ran for no message.
+    /// The most recent turn ids that ended, oldest first.
     pub(super) recent: VecDeque<TurnId>,
+}
+
+/// A turn Codex runs by itself, as it does for a thread goal.
+#[derive(Debug)]
+pub(super) struct Unasked {
+    pub(super) id: TurnId,
+    pub(super) started_at_ms: i64,
+    /// A person stopped it, as [`Inner::cancelling`] says of a message's turn.
+    pub(super) cancelling: bool,
 }
 
 /// Mutable session state. Guarded by a `parking_lot::Mutex` that is never
@@ -145,10 +154,11 @@ pub(super) struct Inner {
     /// after it settled. Set at most once, and `send_turn` keeps its own
     /// handle, which no later message changes.
     pub(super) begun: Arc<OnceLock<TurnId>>,
-    /// The latest turn Codex began on this thread for no message, as it does
-    /// for a thread goal. A message sent meanwhile belongs to it only if the
-    /// acknowledgement says so (Codex steers it in then).
-    pub(super) unasked: Option<TurnId>,
+    /// The turn that runs on this thread for no message (a thread runs one at
+    /// a time). A message sent meanwhile belongs to it only if the
+    /// acknowledgement or the message's echo says so (Codex steers it in
+    /// then), and from then on the turn is the message's.
+    pub(super) unasked: Option<Unasked>,
     /// When `send_turn` took the slot, Unix ms.
     pub(super) turn_started_at_ms: i64,
     /// A person stopped the turn in the slot: with
@@ -221,6 +231,34 @@ impl Inner {
             }),
             self.origin.provenance(),
         );
+    }
+
+    /// Codex runs `turn_id` for no message: writes the start of it that names
+    /// none.
+    pub(super) fn begin_unasked(&mut self, shared: &Shared, turn_id: &TurnId) {
+        if self.closing {
+            return;
+        }
+        if self.turn == TurnSlot::Idle {
+            self.blocks = BlockIndex::default();
+        }
+        shared.sink.emit(SwarmEvent::AgentTurnDispatched(
+            AgentTurnDispatchedPayload {
+                worker_id: shared.worker_id,
+                turn_id: turn_id.clone(),
+                request_id: None,
+            },
+        ));
+        self.unasked = Some(Unasked {
+            id: turn_id.clone(),
+            started_at_ms: clock::unix_millis(),
+            cancelling: false,
+        });
+    }
+
+    /// Whether Codex runs `turn_id` by itself.
+    pub(super) fn is_unasked(&self, turn_id: &str) -> bool {
+        self.unasked.as_ref().is_some_and(|own| own.id == turn_id)
     }
 
     /// The message `turn_id` answers. A turn that is not the message's own (a
@@ -318,6 +356,11 @@ impl Shared {
     /// (sub-agent threads on the same connection do not).
     pub(super) fn is_own_thread(&self, thread_id: &str) -> bool {
         self.thread_id.get().is_some_and(|own| own == thread_id)
+    }
+
+    /// Whether the session continues a thread of an earlier process.
+    pub(super) fn is_resumed(&self) -> bool {
+        self.facts.get().is_some_and(|facts| facts.resumed)
     }
 
     pub(super) fn was_settled(&self, turn_id: &str) -> bool {

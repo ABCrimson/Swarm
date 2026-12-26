@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::process::reap;
 use super::state::{Shared, TurnSlot};
 
-use crate::agent::adapter::{AgentTurnStatus, ExitSummary};
+use crate::agent::adapter::{AgentTurnStatus, ExitSummary, TurnOrigin};
 use crate::agent::snapshot::End;
 use crate::agent::{PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, signal_name};
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
@@ -106,21 +106,21 @@ async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
 /// The body of [`teardown`].
 ///
 /// Under the state lock it marks the session closing (from then on no
-/// other event, request or answer is produced), claims a running turn and the
-/// open questions, and drops every pending request's reply channel (their
+/// other event, request or answer is produced), claims the running turns and
+/// the open questions, and drops every pending request's reply channel (their
 /// callers resolve as closed). It then closes stdin, gives the
 /// child `grace` to exit, kills its process tree if it still runs, reaps
 /// it and only then releases the child's
 /// [`crate::agent::child_leases::ChildLease`], all in one blocking task
 /// ([`stop_tree`], then [`reap`]), ends the questions ([`End::Closed`]; each
 /// has a row, so each gets its ending), and — only for a session whose start
-/// was announced — synthesizes the running turn's settlement (Condition B)
+/// was announced — synthesizes the running turns' settlements (Condition B)
 /// and emits `agent_session_exited`. A stop that panics is logged
 /// ([`step_output`]) and the child's tree is still killed and the child
 /// reaped; a reap whose task panics is logged and the teardown goes on
 /// with no exit status.
 async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
-    let (running, approvals, origin, cancelling, child, home_lease, writer, announced) = {
+    let (running, unasked, approvals, origin, cancelling, child, home_lease, writer, announced) = {
         let mut inner = shared.state.lock();
         inner.closing = true;
         let running = match std::mem::replace(&mut inner.turn, TurnSlot::Idle) {
@@ -131,6 +131,7 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
         let approvals = std::mem::take(&mut inner.approvals);
         (
             running,
+            inner.unasked.take(),
             approvals,
             inner.origin,
             inner.cancelling,
@@ -200,9 +201,19 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
         }
     }
 
+    // The message's turn, and the one Codex runs by itself.
+    let ended: Vec<_> = running
+        .map(|turn_id| (turn_id, cancelling, origin))
+        .into_iter()
+        .chain(unasked.map(|own| (own.id, own.cancelling, TurnOrigin::default())))
+        .collect();
     if announced {
-        if let Some(turn_id) = &running {
-            let detail = shared.close_detail().await;
+        let detail = if ended.is_empty() {
+            String::new()
+        } else {
+            shared.close_detail().await
+        };
+        for (turn_id, cancelling, origin) in &ended {
             let settled = AgentTurnSettledPayload {
                 worker_id: shared.worker_id,
                 turn_id: turn_id.clone(),
@@ -234,7 +245,9 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
     }
 
     shared.settled.send_modify(|settled| {
-        settled.recent.extend(running);
+        settled
+            .recent
+            .extend(ended.into_iter().map(|(turn_id, ..)| turn_id));
         settled.closed = true;
     });
     exit
