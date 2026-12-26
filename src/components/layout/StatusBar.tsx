@@ -17,8 +17,10 @@ const HEALTH: Readonly<Record<Severity, { readonly label: string; readonly dot: 
 
 /**
  * Status bar, the last row of the main column: system health, worker
- * count, AI spend so far this session, and (toggleable) the particle
- * background's GPU frame time.
+ * count, what the Anthropic API chat has cost since the app started (once it
+ * has used tokens), and (toggleable) the particle background's GPU frame time.
+ * The agents are not in that figure: Claude Code reports a cost turn by turn,
+ * Codex none.
  *
  * Only the health label is a live region (`role="status"`): it changes
  * rarely and is worth announcing. The fast-changing numbers and the
@@ -27,7 +29,9 @@ const HEALTH: Readonly<Record<Severity, { readonly label: string; readonly dot: 
 export function StatusBar(): React.ReactElement {
   const workerCount = useSystemStore((s) => s.metrics.workerCount) ?? 0;
   const cpuPercent = useSystemStore((s) => s.metrics.cpuPercent) ?? 0;
-  const spentUsd = useAiStore((s) => s.cumulativeUsage.totalCostUsd);
+  const spentUsd = useAiStore(({ cumulativeUsage: usage }) =>
+    usage.totalInputTokens + usage.totalOutputTokens > 0 ? usage.totalCostUsd : null,
+  );
   const gpuFrameTime = useAtomValue(gpuFrameTimeAtom);
   // Shared with Settings' "GPU Frame Time Overlay" toggle: one persisted setting.
   const [theme, setTheme] = useAtom(themeAtom);
@@ -53,12 +57,14 @@ export function StatusBar(): React.ReactElement {
       </div>
 
       <div className="flex items-center gap-4">
-        <span title="Anthropic API Spend Recorded Since The App Started">
-          AI Spend <span className="font-mono tabular-nums">{usd.format(spentUsd)}</span>
-        </span>
+        {spentUsd !== null && (
+          <span title="What The Anthropic API Chat Has Cost Since The App Started, Without Claude Code And Codex">
+            API Chat Spend <span className="font-mono tabular-nums">{usd.format(spentUsd)}</span>
+          </span>
+        )}
         {showGpu && (
           <>
-            <span aria-hidden="true" className="h-3 w-px bg-border-2" />
+            {spentUsd !== null && <span aria-hidden="true" className="h-3 w-px bg-border-2" />}
             <span title="Time The GPU Took To Finish The Last Particle Frames">
               GPU <span className="font-mono tabular-nums">{gpuFrameTime.toFixed(1)}ms</span>
             </span>
