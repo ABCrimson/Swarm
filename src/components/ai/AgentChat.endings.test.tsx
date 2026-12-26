@@ -33,6 +33,8 @@ vi.mock(import("#lib/tauri"), async (importOriginal) => ({
 
 const W = "11111111-2222-4333-8444-555555555555";
 const RED = /oklch\(0\.(?:45_0\.18|72_0\.20)_25\)/;
+const REJECTED =
+  "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file).";
 const STDERR = "Process Exited Without A Receipt (Stderr: close time.busy=5.50µs)";
 
 let seq = 0;
@@ -270,6 +272,22 @@ describe("a message", () => {
     expect(red()).toBe(false);
   });
 
+  it.each([undefined, true])(
+    "that Codex had and never acknowledged is not said to be unsent, stopped or not: %s",
+    async (cancelled) => {
+      render(<Harness />);
+      start("codex");
+      const bubble = await say("Deploy It");
+      const error =
+        "Turn Rejected: AI Error: codex acknowledged turn/start with a turn that had ended (x); the session was shut down";
+      settled({ turnId: "fresh", requestId: "r1", error, durationMs: 0, cancelled });
+      expect(within(bubble).getByText("Outcome Unknown")).toBeInTheDocument();
+      expect(line(`What Became Of The Message Is Not Known: ${error}`)).toBeInTheDocument();
+      expect(screen.queryByText(/Not Sent|Before It Was Sent/)).toBeNull();
+      expect(red()).toBe(false);
+    },
+  );
+
   it("that the log could not take is one, with its reason", async () => {
     render(<Harness />);
     const bubble = await say("first");
@@ -469,6 +487,49 @@ describe("a tool call", () => {
     settled();
     const names = screen.getAllByLabelText(/^Tool Call/).map((el) => el.getAttribute("aria-label"));
     expect(names).toEqual(["Tool Call: Bash, Error", "Tool Call: Bash, Not Run"]);
+  });
+
+  const cards = () =>
+    screen
+      .getAllByLabelText(/^Tool Call/)
+      .map((card) => card.getAttribute("aria-label")?.replace("Tool Call: Bash, ", ""));
+
+  it("behind another is not said to execute, nor to have failed when its turn is stopped", () => {
+    render(<Harness />);
+    start();
+    call("a", "t1", { command: "sleep 8" });
+    call("b", "t1", { command: "rm -rf old" });
+    expect(cards()).toEqual(["Executing", "Requested"]);
+    settled();
+    expect(cards()).toEqual(["Stopped", "Requested"]);
+    result("b", REJECTED);
+    expect(cards()).toEqual(["Stopped", "Not Run"]);
+    expect(red()).toBe(false);
+  });
+
+  it("waits for an answer while its question is open", () => {
+    render(<Harness />);
+    start();
+    call("c");
+    ask("q");
+    expect(cards()).toEqual(["Waiting For Your Answer"]);
+    expect(row("Waiting For Your Answer").querySelector(".animate-\\[tool-pulse\\]")).toBeNull();
+    resolved("q", "user", { decision: "allow" });
+    expect(cards()).toEqual(["Executing"]);
+    // Whether it had begun when its turn was stopped, these words do not say.
+    result("c", REJECTED);
+    settled();
+    expect(cards()).toEqual(["Requested"]);
+  });
+
+  it("that was stopped while it ran was stopped, and is no error", () => {
+    render(<Harness />);
+    start();
+    call("c");
+    result("c", `${REJECTED}\n\nCorrection: this call was stopped while running.`);
+    settled();
+    expect(cards()).toEqual(["Stopped"]);
+    expect(red()).toBe(false);
   });
 
   it("asked about again after the agent withdrew its question goes by the later one", () => {

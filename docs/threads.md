@@ -124,8 +124,8 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   an interrupted answer as a block without that mark; then only the end of the turn says that it was stopped.
 - **Of a call the thread says only what was recorded, or what follows from it.** A provider names all the calls of a
   message at once, asks about some, and runs which it likes side by side: that order cannot be guessed. One function
-  gives the state of a call (`callStates` in `evidence.ts`). The log, the live tail and the Recorder all use it, so they
-  cannot say different things.
+  gives the state of a call (`callStates` in `evidence.ts`). The log, the live tail, the Recorder and the chat of the
+  classic view all use it, so they cannot say different things.
   - **With a result, the result decides** (`requestOutcome` in `recording.ts`). Words of a denial, of a time that ran
     out, or of a call that was given up while it waited mean "Not Run", and so do Claude Code's words for a call that it
     refused for its tool or its input before it began (`isNeverBegun`). A call that was stopped while it ran says

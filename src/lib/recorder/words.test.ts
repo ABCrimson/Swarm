@@ -173,6 +173,18 @@ describe("tell, for events the night does not have", () => {
     expect(started && tell(recording, started).words).toBe("Started To Ship");
   });
 
+  it("does not say that a message was not sent which an agent may have had", () => {
+    const error = "Turn Rejected: AI Error: codex did not acknowledge turn/start within 30s";
+    const end = { requestId: "a", turnId: "u", status: "error", error };
+    for (const cancelled of [undefined, true]) {
+      const rows = lines(
+        ["agent_turn_requested", { requestId: "a", prompt: "Deploy It" }],
+        ["agent_turn_settled", { ...end, cancelled }],
+      );
+      expect(rows.at(-1)).toBe(`What Became Of A Message Is Not Known ${error}`);
+    }
+  });
+
   it("shows a control character from the log as an escape", () => {
     const said = lines(["worker_input", { text: "ls\u001b[2J" }]).join();
     expect(said).not.toContain("\u001b");

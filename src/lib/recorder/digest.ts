@@ -5,6 +5,7 @@ import {
   countTo,
   type FileWrite,
   FOLD_AFTER_MS,
+  isUnacknowledged,
   type Lane,
   type Moment,
   type PermissionRequest,
@@ -26,6 +27,8 @@ export interface Digest {
   readonly unfinished: readonly Moment[];
   /** Messages that never reached a turn. */
   readonly unsent: readonly Moment[];
+  /** Messages that an agent may have had, though no turn came of them. */
+  readonly unknown: readonly Moment[];
   /** Requests that waited on a person, answered or not; a reported denial is none. */
   readonly asked: readonly Moment[];
   readonly commits: readonly Moment[];
@@ -52,8 +55,8 @@ export function digest(
 ): Digest {
   const by = Object.groupBy(
     recording.moments.filter(({ at }) => at >= from && at <= to),
-    ({ kind }) => {
-      switch (kind) {
+    (moment) => {
+      switch (moment.kind) {
         case "failed":
         case "interrupted":
         case "cut":
@@ -61,12 +64,15 @@ export function digest(
           return "unfinished";
         case "commit":
           return "commits";
+        case "unsent": {
+          const error = recording.prompts.get(moment.prompt)?.error ?? null;
+          return isUnacknowledged(error) ? "unknown" : "unsent";
+        }
         case "finished":
-        case "unsent":
         case "asked":
         case "shipped":
         case "shipFailed":
-          return kind;
+          return moment.kind;
         default:
           return "rest";
       }
@@ -84,6 +90,7 @@ export function digest(
     finished: by.finished ?? [],
     unfinished: by.unfinished ?? [],
     unsent: by.unsent ?? [],
+    unknown: by.unknown ?? [],
     asked: by.asked ?? [],
     commits: by.commits ?? [],
     shipped: by.shipped ?? [],

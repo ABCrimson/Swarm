@@ -1,62 +1,58 @@
 // What the rows of an agent chat came to. The log says how a turn and a question
 // ended; a tool call and a message of this window have no ending of their own,
-// so theirs follows from it here.
+// so theirs follows from it here. What is known of a call is read by the one
+// reader that the threads and the Recorder have, too (`callStates`).
 
-import type { AgentTurnSettledPayload } from "#lib/agent-events";
-import { askedCall } from "#lib/recorder/payload";
-import type { AgentTranscriptItem, PermissionItem } from "#store/agent-sessions";
-
-type CallItem = Extract<AgentTranscriptItem, { kind: "tool_call" }>;
-
-/**
- * What became of a call that neither runs nor has a result to go by.
- * `not_run`: it needed an answer that never allowed it; `stopped`: a person
- * stopped its turn; `unknown`: its turn or its session is over, and the log
- * does not say what it came to.
- */
-type CallEnding = "not_run" | "stopped" | "unknown";
+import type { AgentTurnSettledPayload, ProviderId } from "#lib/agent-events";
+import { type CallState, callStates, type HeardCall, heardCalls } from "#lib/recorder/evidence";
+import { isStoppedRunning, isUnacknowledged } from "#lib/recorder/recording";
+import type { AgentTranscriptItem } from "#store/agent-sessions";
+import type { ToolStatus } from "./ToolCallDisplay.tsx";
 
 export interface Endings {
-  /** By the id of the tool call's row. One that is not here runs, or its result says it all. */
-  readonly calls: ReadonlyMap<string, CallEnding>;
+  /** What each call says of itself, by the id of its row. */
+  readonly calls: ReadonlyMap<string, ToolStatus>;
   /** The ids of the user bubbles whose failure is that a person stopped them. */
   readonly stopped: ReadonlySet<string>;
+  /** The ids of those that an agent may have had, though no turn came of them. */
+  readonly unknown: ReadonlySet<string>;
 }
 
-/** Whether a question ended without anybody allowing what it asked. One the provider withdrew may have been settled elsewhere. */
-function neverAllowed({ by, state }: PermissionItem): boolean {
-  if (by === "user") return state === "deny";
-  return by !== undefined && by !== "provider";
-}
-
-/** Whether `ask` is about `call`: it names it, but for one of an older build, which has the same tool and input. */
-function isAbout({ payload: ask }: PermissionItem, { payload: call }: CallItem): boolean {
-  const named = askedCall(ask);
-  if (named !== null) return named === call.toolUseId;
-  return ask.tool === call.name && JSON.stringify(ask.input) === JSON.stringify(call.input);
-}
-
-/** The question that held up each of the `calls` of one turn, by the call's row; the later one where the first was withdrawn. */
-function heldBy(
-  calls: readonly CallItem[],
-  asks: readonly PermissionItem[],
-): ReadonlyMap<string, PermissionItem> {
-  const held = new Map<string, PermissionItem>();
-  for (const ask of asks) {
-    const call = calls.find((row) => {
-      const before = held.get(row.id);
-      return (before === undefined || before.by === "provider") && isAbout(ask, row);
-    });
-    if (call !== undefined) held.set(call.id, ask);
+/** What a call says of itself; `ended` where nothing of its turn runs any more, by the word of `settle` where the log has one. */
+function statusOf(
+  { row: { result } }: HeardCall,
+  state: CallState,
+  ended: boolean,
+  settle: AgentTurnSettledPayload | undefined,
+): ToolStatus {
+  switch (state) {
+    case "ran":
+      if (result?.isError !== true) return "complete";
+      return isStoppedRunning(result.content) ? "stopped" : "error";
+    case "began":
+      if (!ended) return "executing";
+      return settle?.cancelled ? "stopped" : "unknown";
+    case "notRun":
+      return "not_run";
+    default:
+      return state;
   }
-  return held;
 }
 
-/** `running` is the turn that runs now, `over` whether the session is. */
+/** What runs the chat, where it runs, and how far it is. */
+interface Running {
+  readonly provider: ProviderId | null;
+  /** The folder that a path of a call is typed from; null when it is not known. */
+  readonly root: string | null;
+  /** The turn that runs now. */
+  readonly turn: string | null;
+  /** Whether the session is over. */
+  readonly over: boolean;
+}
+
 export function endingsOf(
   items: readonly AgentTranscriptItem[],
-  running: string | null,
-  over: boolean,
+  { provider, root, turn: running, over }: Running,
 ): Endings {
   const settles = new Map<string, AgentTurnSettledPayload>();
   const byRequest = new Map<string, AgentTurnSettledPayload>();
@@ -67,39 +63,25 @@ export function endingsOf(
     if (payload.requestId != null) byRequest.set(payload.requestId, payload);
   }
 
-  const calls = new Map<string, CallEnding>();
-  const asks = Map.groupBy(
-    items.filter((item) => item.kind === "permission"),
-    ({ payload }) => payload.turnId,
-  );
-  const turns = Map.groupBy(
-    items.filter((item) => item.kind === "tool_call"),
-    ({ payload }) => payload.turnId,
-  );
-  for (const [turnId, rows] of turns) {
-    // A good result says it all, and comparing the inputs of a long turn costs time.
-    const open = rows.filter(({ result }) => result === null || result.isError);
-    if (open.length === 0) continue;
-    const held = heldBy(rows, asks.get(turnId) ?? []);
+  const calls = new Map<string, ToolStatus>();
+  for (const [turnId, known] of heardCalls(items, root)) {
     const settle = settles.get(turnId);
     const ended = over || settle !== undefined || running !== turnId;
-    for (const row of open) {
-      const ask = held.get(row.id);
-      if (ask !== undefined && neverAllowed(ask)) calls.set(row.id, "not_run");
-      else if (row.result === null && ended) {
-        calls.set(row.id, settle?.cancelled ? "stopped" : "unknown");
-      }
+    for (const [index, state] of callStates(known, provider).entries()) {
+      const call = known[index];
+      if (call !== undefined) calls.set(call.row.id, statusOf(call, state, ended, settle));
     }
   }
 
   const stopped = new Set<string>();
+  const unknown = new Set<string>();
   for (const item of items) {
     // One the backend refused is not in the log and has no ending there: whatever else was stopped, it failed.
     if (item.kind !== "user" || item.requestId === undefined) continue;
     const settle = byRequest.get(item.requestId);
-    if (settle?.cancelled && (item.failure === "turn" || item.failure === "unsent")) {
-      stopped.add(item.id);
-    }
+    if (settle === undefined || (item.failure !== "turn" && item.failure !== "unsent")) continue;
+    if (item.failure === "unsent" && isUnacknowledged(settle.error ?? null)) unknown.add(item.id);
+    else if (settle.cancelled) stopped.add(item.id);
   }
-  return { calls, stopped };
+  return { calls, stopped, unknown };
 }

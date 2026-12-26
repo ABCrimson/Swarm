@@ -1,6 +1,8 @@
 // The fold: what each recorded shape becomes, the traps the log sets, and that
 // folding it in pieces or from the middle gives what folding it whole gives.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type DomainEvent, DomainEventSchema } from "#lib/event-bus";
 import { EVENT_PAYLOAD_SCHEMAS, isEventType } from "#lib/event-payloads";
@@ -8,6 +10,7 @@ import { momentOf } from "#lib/recorder/as-of";
 import {
   FOLD_AFTER_MS,
   foldLog,
+  isUnacknowledged,
   LogFold,
   modelAt,
   neverRan,
@@ -294,12 +297,32 @@ describe("a message that never ran", () => {
       "Turn Rejected: IPC Error: codex session closed before acknowledging the turn (exit code: 1)",
       false,
     ],
+    [
+      "Turn Rejected: AI Error: codex acknowledged turn/start with a turn that had ended (0199); the session was shut down",
+      false,
+    ],
     ["Turn Rejected: IPC Error: codex session already shut down", true],
   ])("is told by its receipt, which is all there is of it: %s", (error, never) => {
     const { turns } = foldLog(log(unsent("u", error), call("c", "Bash"), unsent("t", error)));
     const [alone, worked] = [turns.get("u"), turns.get("t")];
     expect(alone && neverRan(alone)).toBe(never);
     expect(worked && neverRan(worked)).toBe(false);
+  });
+});
+
+describe("isUnacknowledged", () => {
+  it("knows every text that the adapter has for a message whose fate it does not know", () => {
+    const source = readFileSync(
+      join(process.cwd(), "crates/swarm-core/src/agent/codex.rs"),
+      "utf8",
+    );
+    const texts = [...source.matchAll(/"(codex [^"\n]*acknowledg[^"\n]*)"/g)].map(
+      ([, text]) => text,
+    );
+    expect(texts).toHaveLength(4);
+    for (const text of texts) {
+      expect(isUnacknowledged(`Turn Rejected: AI Error: ${text}`), text).toBe(true);
+    }
   });
 });
 

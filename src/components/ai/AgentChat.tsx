@@ -10,6 +10,7 @@ import type { PermissionDecision, ResolvedBy } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
+import { isUnacknowledged } from "#lib/recorder/recording";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { isOutcomeUnknown } from "#lib/transport";
@@ -512,13 +513,14 @@ function TranscriptRow({
       if (item.failure !== null) {
         // The red tint is not the only sign of a failure: the words tell a refused send, a turn that ran and failed, and a message nobody can speak for.
         const stopped = endings.stopped.has(item.id);
-        const quiet = stopped || item.failure === "unknown";
+        const failure = endings.unknown.has(item.id) ? "unknown" : item.failure;
+        const quiet = stopped || failure === "unknown";
         return (
           <div className={`${quiet ? USER_BUBBLE_QUIET : USER_BUBBLE_FAILED} ${ROW}`}>
             <span className="sr-only">You: </span>
             {item.text}
             <div className={quiet ? SETTLED : SETTLED_ERROR}>
-              {stopped && item.failure === "turn" ? "Turn Stopped" : FAILURE_LABELS[item.failure]}
+              {stopped && failure === "turn" ? "Turn Stopped" : FAILURE_LABELS[failure]}
             </div>
           </div>
         );
@@ -557,10 +559,7 @@ function TranscriptRow({
             name={item.payload.name}
             input={toRecord(item.payload.input)}
             result={item.result ? toResultString(item.result.content) : undefined}
-            status={
-              endings.calls.get(item.id) ??
-              (item.result ? (item.result.isError ? "error" : "complete") : "executing")
-            }
+            status={endings.calls.get(item.id) ?? "requested"}
           />
         </div>
       );
@@ -570,9 +569,14 @@ function TranscriptRow({
       const { status, error, cancelled, durationMs, numTurns, costUsd } = item.payload;
       const why = error ? `: ${escapeForDisplay(error)}` : "";
       if (item.unsent) {
+        const unknown = isUnacknowledged(error ?? null);
         return (
-          <div className={`${cancelled ? SETTLED : SETTLED_ERROR} ${ROW}`}>
-            {cancelled ? "Message Stopped Before It Was Sent" : `Message Not Sent${why}`}
+          <div className={`${cancelled || unknown ? SETTLED : SETTLED_ERROR} ${ROW}`}>
+            {unknown
+              ? `What Became Of The Message Is Not Known${why}`
+              : cancelled
+                ? "Message Stopped Before It Was Sent"
+                : `Message Not Sent${why}`}
           </div>
         );
       }
@@ -627,7 +631,12 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const session = useAgentSessionStore((s) => s.sessions.get(workerId));
   const ended = useAgentSessionStore((s) => s.ended.get(workerId));
   const { items, currentTurnId } = transcript;
-  const endings = endingsOf(items, currentTurnId, ended !== undefined);
+  const endings = endingsOf(items, {
+    provider: session?.provider ?? ended?.provider ?? null,
+    root: session?.cwd ?? null,
+    turn: currentTurnId,
+    over: ended !== undefined,
+  });
   const [draftEmpty, setDraftEmpty] = useState(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 

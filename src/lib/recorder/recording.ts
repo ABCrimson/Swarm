@@ -115,9 +115,9 @@ const STOPPED_RUNNING =
   /\bstopped while running\b|\bmay have run in part or in full\b|\bsome of its effects may have happened\b/;
 /** The scheduler's words for a message that no session ran to its end (`agent/scheduler.rs`). */
 const RECEIPT = /^(?:No Live Session For This Worker|Turn Rejected)(?::|$)/;
-/** What follows them where Codex had been given the message and never acknowledged it (`send_turn`, `agent/codex.rs`). */
+/** What follows them where Codex had been given the message and did not say which turn it began (`send_turn`, `agent/codex.rs`). */
 const UNACKNOWLEDGED =
-  /\bcodex (?:did not acknowledge turn\/start|acknowledged turn\/start without a turn|session closed before acknowledging)\b/;
+  /\bcodex (?:did not acknowledge turn\/start|acknowledged turn\/start with(?:out a turn| a turn that had ended)|session closed before acknowledging)\b/;
 
 // ── The recording ───────────────────────────────────
 //

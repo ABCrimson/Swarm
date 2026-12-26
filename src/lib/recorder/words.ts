@@ -13,6 +13,7 @@ import { titled } from "#lib/recorder/marks";
 import { type Action, describeCall } from "#lib/recorder/payload";
 import {
   type EndedBy,
+  isUnacknowledged,
   type Lane,
   type Moment,
   type PermissionRequest,
@@ -224,6 +225,9 @@ export function tell(recording: Recording, moment: Moment): Line {
     }
     case "unsent": {
       const { error = null, cancelled = false } = recording.prompts.get(moment.prompt) ?? {};
+      if (isUnacknowledged(error)) {
+        return line("What Became Of A Message Is Not Known", error && escapeForDisplay(error));
+      }
       if (cancelled) return line("Was Stopped Before It Got A Message");
       return line("Did Not Get A Message", error && escapeForDisplay(error));
     }
