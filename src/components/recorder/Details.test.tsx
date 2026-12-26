@@ -203,6 +203,40 @@ describe("the card of a moment", () => {
     expect(card(named("handoff")).field("Message")).toMatch(/\S/);
   });
 
+  it("holds what a person sent as far as it is recorded, and why it was not sent", () => {
+    const own = { workerId: DESK };
+    const sent = foldLog(
+      [
+        { requestId: "a", prompt: "Fix It\u202E", promptBytes: 9 },
+        { requestId: "b" },
+        { requestId: "c", prompt: "Fix", promptBytes: 300_000, truncated: true },
+        { requestId: "c", turnId: "f", status: "error", error: "It Is Gone\u202E", durationMs: 0 },
+      ].map((payload, i) => ({
+        seq: i + 1,
+        ts: START + i * 1000,
+        type: i < 3 ? "agent_turn_requested" : "agent_turn_settled",
+        payload: { ...own, ...payload },
+      })),
+    );
+    const said = [1, 2, 3, 4].map((seq) => {
+      const moment = momentAt(sent, seq);
+      if (moment === null) throw new Error("not loaded");
+      const { unmount } = card(moment, { of: sent });
+      // The chain below names the message too.
+      const fields = ["Message", "Recorded", "Reason"].map(
+        (term) => screen.queryByText(term, { selector: "dt" })?.nextElementSibling?.textContent,
+      );
+      unmount();
+      return fields;
+    });
+    expect(said).toEqual([
+      ["Fix It\\u202E", undefined, undefined],
+      ["Not Recorded", undefined, undefined],
+      ["Fix", "The First 3 Bytes Of 293 KiB", undefined],
+      [undefined, undefined, "It Is Gone\\u202E"],
+    ]);
+  });
+
   it("says that a chat's prompt is not in the log", () => {
     expect(card(named("chatStarted")).field("Prompt")).toBe("Prompts Are Not In The Log");
   });

@@ -11,9 +11,11 @@ import type { Need, Needs } from "#lib/recorder/digest";
 import { titled } from "#lib/recorder/marks";
 import { type Action, describeCall } from "#lib/recorder/payload";
 import {
+  type EndedBy,
   type Lane,
   type Moment,
   type PermissionRequest,
+  type Prompt,
   type Recording,
   tornAfter,
   tornIn,
@@ -47,6 +49,21 @@ export function dollars(amount: number): string {
 
 export function tokens(amount: number, plus = ""): string {
   return `${COMPACT.format(amount)}${plus} Tokens`;
+}
+
+const SIZE = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+
+function sizeOf(bytes: number): string {
+  if (bytes < 1024) return pluralize("Byte", bytes);
+  const kib = bytes / 1024;
+  return kib < 1024 ? `${SIZE.format(kib)} KiB` : `${SIZE.format(kib / 1024)} MiB`;
+}
+
+/** How much of a message the log holds, "The First 256 KiB Of 1.2 MiB"; null when that is all of it, or nothing. */
+export function cutWords({ text, truncated, bytes }: Prompt): string | null {
+  if (text === null || !truncated) return null;
+  const kept = `The First ${sizeOf(new TextEncoder().encode(text).length)}`;
+  return bytes === null ? `${kept} Only` : `${kept} Of ${sizeOf(bytes)}`;
 }
 
 const PROVIDERS: Readonly<Record<string, string>> = { claude_code: "Claude Code", codex: "Codex" };
@@ -150,6 +167,14 @@ export function tell(recording: Recording, moment: Moment): Line {
       return line("Turn Cut Off With Its Process");
     case "silent":
       return line("Went Silent Mid-Turn");
+    case "sent": {
+      const said = recording.prompts.get(moment.seq)?.text ?? null;
+      return line("Was Sent A Message", said && escapeForDisplay(said));
+    }
+    case "unsent": {
+      const error = recording.prompts.get(moment.prompt)?.error ?? null;
+      return line("Did Not Get A Message", error && escapeForDisplay(error));
+    }
     case "asked": {
       const request = recording.requests.get(moment.seq);
       if (request === undefined) return line("Asked You");
@@ -348,7 +373,22 @@ export function remedyWords(remedy: string): string {
   return REMEDIES[remedy] ?? titled(remedy.replaceAll(/([a-z])([A-Z])/g, "$1 $2"));
 }
 
-/** How a request ended, and what the log leaves out. No event of it is an answer, so none can be said to be missing. */
+/** How a request ended, by its own row; `took` is how long it waited. */
+const ENDED: Readonly<Record<EndedBy, (request: PermissionRequest, took: string) => string>> = {
+  user: ({ outcome }, took) =>
+    `You ${outcome === "denied" ? "Denied" : "Allowed"} It After ${took}`,
+  timeout: (_, took) => `Nobody Answered, So It Was Denied After ${took}`,
+  turn_cancelled: () => "The Turn Was Stopped Before Anybody Answered",
+  provider: (_, took) => `The Agent Withdrew It After ${took}`,
+  turn_ended: () => "The Turn Ended Before Anybody Answered",
+  session_closed: () => "The Agent's Process Ended Before Anybody Answered",
+};
+
+/**
+ * How a request ended, and what the log leaves out. One without a row of its
+ * own end (`by`) is told by what followed: an older build recorded no answer,
+ * so none can be said to be missing.
+ */
 export function answerWords(
   recording: Recording,
   request: PermissionRequest,
@@ -360,6 +400,10 @@ export function answerWords(
       : "No Answer Is Recorded Yet";
   }
   const took = request.end === null ? null : elapsed(request.end - request.at);
+  if (request.by !== null && took !== null) {
+    const words = ENDED[request.by](request, took);
+    return request.note === null ? words : `${words}: ${escapeForDisplay(request.note)}`;
+  }
   switch (request.outcome) {
     case "allowed":
       return `Allowed. The Answer Itself Is Not Recorded; Its Result Arrived ${took} Later`;

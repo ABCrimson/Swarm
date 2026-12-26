@@ -28,12 +28,20 @@ interface Payload {
   readonly input?: unknown;
   readonly isError?: unknown;
   readonly requestId?: unknown;
+  readonly clientRequestId?: unknown;
+  readonly prompt?: unknown;
+  readonly promptBytes?: unknown;
+  readonly truncated?: unknown;
   readonly tool?: unknown;
   readonly itemId?: unknown;
   readonly threadId?: unknown;
   readonly agentThreadId?: unknown;
   readonly agentsStates?: unknown;
   readonly suggestedDecision?: unknown;
+  readonly expiresAtMs?: unknown;
+  readonly by?: unknown;
+  readonly decision?: unknown;
+  readonly note?: unknown;
   readonly message?: unknown;
   readonly reason?: unknown;
   readonly status?: unknown;
@@ -42,6 +50,7 @@ interface Payload {
   readonly costUsd?: unknown;
   readonly usage?: unknown;
   readonly durationMs?: unknown;
+  readonly cancelled?: unknown;
   readonly total?: unknown;
   readonly totalTokens?: unknown;
   readonly input_tokens?: unknown;

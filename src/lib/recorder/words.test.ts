@@ -10,6 +10,7 @@ import { momentAt } from "#lib/recorder/thread";
 import {
   answerWords,
   costOf,
+  cutWords,
   needLine,
   remedyWords,
   runsOn,
@@ -86,6 +87,30 @@ describe("tell", () => {
       const { label } = markOf(recording, moment, present);
       expect(label.split(" ").length, label).toBeLessThanOrEqual(6);
     }
+  });
+});
+
+describe("cutWords", () => {
+  const { prompts } = foldLog([
+    {
+      seq: 1,
+      ts: 0,
+      type: "agent_turn_requested",
+      payload: { workerId: "w", requestId: "a", prompt: "\u00e9".repeat(131_072), promptBytes: 1 },
+    },
+  ]);
+  const [prompt] = prompts.values();
+  if (prompt === undefined) throw new Error("no message");
+
+  it.each([
+    [{ truncated: true, bytes: 1_258_291 }, "The First 256 KiB Of 1.2 MiB"],
+    [{ truncated: true, bytes: 300_000 }, "The First 256 KiB Of 293 KiB"],
+    [{ truncated: true, bytes: null }, "The First 256 KiB Only"],
+    [{ truncated: true, text: "Fix", bytes: 5 }, "The First 3 Bytes Of 5 Bytes"],
+    [{ truncated: false, bytes: 262_144 }, null],
+    [{ truncated: true, text: null, bytes: null }, null],
+  ])("says how much of a message is recorded: %j", (more, words) => {
+    expect(cutWords({ ...prompt, ...more })).toBe(words);
   });
 });
 

@@ -25,6 +25,7 @@ import {
   answerWords,
   askLine,
   callLine,
+  cutWords,
   dollars,
   remedyWords,
   runsOn,
@@ -208,6 +209,14 @@ function fieldsOf(
     if (moment.reason !== null) fields.push(["Reason", escapeForDisplay(moment.reason)]);
   } else if (moment.kind === "message") {
     fields.push(["Message", messageWords(moment.body)]);
+  } else if (moment.kind === "sent") {
+    const prompt = recording.prompts.get(moment.seq);
+    const text = prompt?.text ?? null;
+    const cut = prompt === undefined ? null : cutWords(prompt);
+    fields.push(["Message", text === null ? "Not Recorded" : escapeForDisplay(text)]);
+    if (cut !== null) fields.push(["Recorded", cut]);
+  } else if (moment.kind === "unsent") {
+    if (line.quote !== null) fields.push(["Reason", line.quote]);
   } else if (moment.kind === "failed") {
     if (turn?.error != null) fields.push(["Error", escapeForDisplay(turn.error)]);
   } else if (line.quote !== null && line.code) {
