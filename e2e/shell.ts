@@ -1,0 +1,128 @@
+import { readFileSync } from "node:fs";
+import type { Locator, Page } from "@playwright/test";
+import { expect, SwarmApp } from "./fixtures.ts";
+import { type DomainEventFrame, emitEvents, installTauriIpc, ipcCalls } from "./tauri-ipc.ts";
+
+/** When the fixture is looked at: `NOW` of `src/test/threads-fixture.ts`, which only Vite can load. */
+const SEEN_AT = 1_798_117_260_000;
+const FIXTURE = new URL("../src/test/threads-fixture.ndjson", import.meta.url);
+
+/** The fixture's log, moved so that it is looked at now. */
+function threadLog(): DomainEventFrame[] {
+  const by = Date.now() - SEEN_AT;
+  return readFileSync(FIXTURE, "utf8")
+    .trimEnd()
+    .split("\n")
+    .map((row) => {
+      const event: DomainEventFrame = JSON.parse(row);
+      return { ...event, ts: event.ts + by };
+    });
+}
+
+const LIVE = [
+  "Backfill Old Segments",
+  "Search Index",
+  "Offline Tide Tables",
+  "High Water Is Six Minutes Early At Gull Point",
+  "New Thread",
+] as const;
+
+/** The thread that waits for an answer. */
+export const ASKING = "Backfill Old Segments";
+
+export const allow = (scope: Locator) => scope.getByRole("button", { name: "Allow Once" });
+export const command = (scope: Locator) =>
+  scope.getByRole("region", { name: /^The Exact Command/ });
+export const showEnd = (scope: Locator) =>
+  command(scope).evaluate((well) => well.scrollTo({ top: well.scrollHeight, behavior: "instant" }));
+
+export interface Shell {
+  readonly app: SwarmApp;
+  readonly rail: Locator;
+  /** The one open tile. */
+  readonly tile: Locator;
+  readonly idOf: (name: (typeof LIVE)[number]) => string;
+  /** The newest seq of the log, for events that come after it. */
+  readonly lastSeq: number;
+  /** Opens a thread from its row. */
+  open(name: string): Promise<void>;
+  /** Back to the classic view. */
+  leave(): Promise<void>;
+  enter(): Promise<void>;
+}
+
+/** The desktop bundle with the design's threads behind it, and Threads on screen. */
+export async function openShell(
+  page: Page,
+  { replies = {} }: { readonly replies?: Readonly<Record<string, unknown>> } = {},
+): Promise<Shell> {
+  const log = threadLog();
+  const ids = new Map(
+    log.flatMap(({ type, payload: { name, workerId } }) =>
+      type === "worker_spawned" ? [[String(name), String(workerId)] as const] : [],
+    ),
+  );
+  const idOf = (name: string): string => {
+    const id = ids.get(name);
+    if (id === undefined) throw new Error(`The fixture has no thread "${name}"`);
+    return id;
+  };
+  const workers = LIVE.map((name) => ({
+    id: idOf(name),
+    name,
+    state: "running",
+    pid: 4000,
+    startedAt: 1_762_761_600,
+    worktreePath: null,
+    branch: null,
+  }));
+  const last = (type: string): DomainEventFrame => {
+    const event = log.findLast(
+      ({ type: is, payload: { workerId } }) => is === type && workerId === idOf(ASKING),
+    );
+    if (event === undefined) throw new Error(`The fixture has no ${type} of "${ASKING}"`);
+    return event;
+  };
+  const started = last("agent_session_started");
+  const asked = last("agent_permission_request");
+  await installTauriIpc(page, {
+    replies: { list_workers: workers, ...replies },
+    log: log.filter((event) => event !== asked),
+  });
+  const app = new SwarmApp(page);
+  await app.open();
+  // Threads reads the log. The classic chat does not: at a first start the event bus asks for no
+  // past events, and a chat knows its session and its question only from live ones. So these two
+  // arrive while the app looks on, and are asked just now, so that no time runs out in a test.
+  await expect
+    .poll(() => ipcCalls(page, "plugin:event|listen"))
+    .toContainEqual(expect.objectContaining({ event: "swarm://events" }));
+  const lastSeq = (log.at(-1)?.seq ?? 0) + 2;
+  await emitEvents(page, [
+    { ...started, seq: lastSeq - 1, ts: Date.now() },
+    { ...asked, seq: lastSeq, ts: Date.now() },
+  ]);
+  const rail = page.getByRole("navigation", { name: "Threads" });
+  const tile = page.locator("[data-tile]");
+  const enter = async (): Promise<void> => {
+    await app.nav.getByRole("button", { name: "Threads" }).click();
+    await expect(rail.getByRole("heading", { name: "Needs You" })).toBeVisible();
+  };
+  await enter();
+  return {
+    app,
+    rail,
+    tile,
+    idOf,
+    lastSeq,
+    enter,
+    async open(name) {
+      await rail.getByRole("button", { name }).click();
+      await expect(tile.getByRole("heading", { level: 1, name })).toBeVisible();
+    },
+    async leave() {
+      await rail.getByRole("button", { name: "Classic View" }).click();
+      await expect(app.nav).toBeVisible();
+    },
+  };
+}

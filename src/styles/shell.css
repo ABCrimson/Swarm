@@ -323,16 +323,333 @@
     flex-direction: column;
     min-width: 0;
     height: 100%;
+  }
+
+  /* The axis every text of a thread begins on, and the width of its column. Beside the column
+     the room of a panel is kept free, so opening one moves nothing. On the tile's parts and not
+     on the tile: a container's own `cqi` is its parent's. */
+  .tile-head,
+  .scroller,
+  .dock,
+  .tile-note {
+    --axis: 76px;
+    --col: min(100cqi - 96px, clamp(600px, 100cqi - 576px, 680px));
+  }
+
+  @container tile (width < 600px) {
+    .tile-head,
+    .scroller,
+    .dock,
+    .tile-note {
+      --axis: 44px;
+      --col: calc(100cqi - 80px);
+    }
+  }
+
+  .tile-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    height: 48px;
+    padding: 0 12px 0 var(--axis);
+  }
+
+  /* A window with room for the rail needs no way back to it. */
+  @media (width >= 760px) {
+    .tile-head > .back {
+      display: none;
+    }
+  }
+
+  /* One line that wraps, and shows its first line only: what has no room is not cut, it is gone.
+     The title asks for 88 px, 12 of its letters, so all else leaves before it has less; what is
+     free goes to the title first, until it is whole. */
+  .tile-line {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 0 16px;
+    min-width: 0;
+    height: 28px;
+    overflow: hidden;
+    color: var(--color-fg);
+    font-size: 12px;
+    line-height: 28px;
+    white-space: nowrap;
 
     > h1 {
-      width: min(100% - 80px, 920px);
-      margin: 12dvh auto 0;
-      padding-inline-start: 236px;
-      color: var(--color-fg);
-      font-size: 20px;
-      line-height: 28px;
+      flex: 9999 1 88px;
+      max-width: max-content;
+      overflow: hidden;
+      color: var(--color-fg-bright);
+      font-size: 13px;
       font-weight: 600;
-      text-wrap: balance;
+      text-overflow: ellipsis;
+    }
+
+    > span {
+      flex: none;
+    }
+  }
+
+  .tile-runs {
+    margin-inline-start: auto;
+  }
+
+  /* What the title leaves, as far as the branch has letters. The same wrap: with room for less
+     than 12 of them the branch goes to a second line, after an empty first one. */
+  .tile-line > .tile-branch {
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: max-content;
+    height: 28px;
+    overflow: hidden;
+    color: var(--color-fg-muted);
+
+    &::before {
+      width: 0;
+      height: 28px;
+      content: "";
+    }
+
+    > code {
+      display: flex;
+      flex: 1 1 12ch;
+      min-width: 0;
+      max-width: 30ch;
+
+      > span:first-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      > span:last-child {
+        flex: none;
+      }
+    }
+  }
+
+  @container tile (width >= 1120px) {
+    /* The line ends where the margin beside the column does, and its facts stand over that margin. */
+    .tile-head {
+      max-width: calc(var(--axis) + var(--col) + 56px + 560px + 24px);
+    }
+
+    .tile-line > h1 {
+      flex: 0 0 var(--col);
+      max-width: none;
+    }
+
+    .tile-runs {
+      margin-inline-start: 40px;
+    }
+  }
+
+  @container tile (width < 720px) {
+    .tile-line > .tile-branch {
+      display: none;
+    }
+  }
+
+  @container tile (width < 460px) {
+    .tile-tier {
+      display: none;
+    }
+  }
+
+  .scroller {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden auto;
+
+    /* Inside: the window would cut a ring around it. */
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+  }
+
+  /* Under the transcript and never in it: what a person answers does not scroll away. In a window
+     too low for the whole of it, it scrolls by itself. */
+  .dock {
+    flex: 0 1 auto;
+    width: calc(var(--axis) + var(--col) + 16px);
+    max-width: calc(100% - 12px);
+    min-height: 0;
+    padding: 8px 0 4px calc(var(--axis) - 16px);
+    overflow: hidden auto;
+  }
+
+  .tile-note {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 20px;
+    max-width: calc(var(--axis) + var(--col));
+    padding: 12px 0 20px var(--axis);
+    color: var(--color-fg);
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  /* ── A question ────────────────────────────────── */
+  .ask {
+    margin-bottom: 8px;
+    padding: 14px 16px 6px;
+    border-radius: 12px;
+    background: var(--color-surface-2);
+
+    /* It takes the focus of a press on nothing, which no ring needs to say. */
+    &:focus {
+      outline: 0;
+    }
+  }
+
+  .ask-acts {
+    justify-content: flex-end;
+    margin-top: 12px;
+  }
+
+  .ask-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 16px;
+  }
+
+  .ask-expiry {
+    color: var(--color-amber);
+    font-size: 12px;
+  }
+
+  .ask-says,
+  .ask-failed {
+    color: var(--color-fg);
+    font-size: 13px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .ask-failed {
+    margin-top: 12px;
+    color: var(--color-rose);
+  }
+
+  /* All of what would run. Part of a line at its foot says that there is more. */
+  .exact {
+    max-height: min(226px, 27dvh);
+    margin-top: 10px;
+    padding: 8px 12px 8px 8px;
+    overflow: auto;
+    border-radius: 8px;
+    background: var(--color-surface-0);
+    font-size: 12px;
+    line-height: 21px;
+    tab-size: 4;
+
+    &[data-scrolls] {
+      overscroll-behavior: contain;
+    }
+
+    &:focus-visible {
+      border-radius: 8px;
+      outline-offset: -2px;
+    }
+
+    pre {
+      counter-reset: line;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .exact-line {
+    --numbers: max(18px, var(--digits) * 7px);
+    position: relative;
+    display: block;
+    min-height: 1lh;
+    padding-inline-start: calc(var(--numbers) + 14px);
+    counter-increment: line;
+
+    &::before {
+      position: absolute;
+      inset-inline-start: 0;
+      width: var(--numbers);
+      color: var(--color-fg-muted);
+      content: counter(line);
+      font-size: 11px;
+      text-align: end;
+      user-select: none;
+    }
+  }
+
+  .exact-kept {
+    white-space: pre;
+  }
+
+  /* Over the last row of pixels, so that it adds nothing to scroll (useShownToEnd). */
+  .exact-end {
+    display: flex;
+    justify-content: space-between;
+    height: 1px;
+    margin-top: -1px;
+    pointer-events: none;
+
+    > i {
+      width: 1px;
+    }
+  }
+
+  .ask-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 24px;
+    margin-top: 12px;
+    font-size: 12px;
+    line-height: 18px;
+
+    dt {
+      color: var(--color-fg-muted);
+    }
+
+    dd {
+      color: var(--color-fg);
+      overflow-wrap: anywhere;
+    }
+  }
+
+  /* It keeps its line while it is empty: the buttons over it must not move when it has nothing to say. */
+  .ask-hold {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    min-height: 23px;
+    margin-top: 8px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  @container tile (width < 500px) {
+    .ask-head {
+      flex-direction: column;
+    }
+
+    /* A ledger: the names in one column, the values beside them. */
+    .ask-facts {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 4px;
+
+      > div {
+        display: grid;
+        grid-template-columns: 80px minmax(0, 1fr);
+        column-gap: 8px;
+      }
     }
   }
 
@@ -373,12 +690,6 @@
   }
 
   @container tile (width < 880px) {
-    .tile > h1 {
-      width: auto;
-      margin: 48px 24px 0 48px;
-      padding: 0;
-    }
-
     .home {
       padding: 48px 24px 40px 48px;
 
@@ -543,6 +854,58 @@
       border-width: 8px;
       border-radius: 14px;
     }
+
+    .tile-head,
+    .scroller,
+    .dock,
+    .tile-note {
+      --col: calc(100cqi - 96px);
+    }
+
+    @container tile (width < 600px) {
+      .tile-head,
+      .scroller,
+      .dock,
+      .tile-note {
+        --col: calc(100cqi - 60px);
+      }
+    }
+
+    .tile-head {
+      padding: 0 8px 0 28px;
+    }
+
+    /* To the window's edge. */
+    .back {
+      display: grid;
+      width: 64px;
+      height: 48px;
+      margin-inline: -28px -8px;
+      padding-inline-start: 20px;
+      border: 0;
+
+      &:hover {
+        background-color: transparent;
+      }
+    }
+
+    .dock {
+      padding-bottom: max(12px, env(safe-area-inset-bottom));
+    }
+
+    /* The thread keeps two lines above the card, so the command gives way. */
+    .exact {
+      max-height: clamp(85px, 100dvh - 582px, 226px);
+    }
+
+    .ask-acts > .button {
+      --drawn: 44px;
+      flex: 1;
+    }
+
+    .ask-hold {
+      justify-content: flex-start;
+    }
   }
 
   /* ── What the system asks for ──────────────────── */
@@ -587,6 +950,10 @@
 
     .quiet {
       border: 0;
+    }
+
+    .ask {
+      border: 1px solid;
     }
 
     .row[aria-current]:not(:focus-visible) {

@@ -17,6 +17,9 @@ export const ARMING_DELAY_MS = 500;
 /** How far the block may slide before it has to be found, and read, again. */
 const MOVED_PX = 2;
 
+/** A block's edges. One that grows with its corner in place still moves the buttons in it. */
+const EDGES = ["top", "right", "bottom", "left"] as const;
+
 /** What a press is made of. */
 const PRESSES = ["pointerdown", "keydown", "click"] as const;
 
@@ -57,9 +60,9 @@ const PRESSES = ["pointerdown", "keydown", "click"] as const;
  * to answer.
  *
  * With `moving`, the block that holds the buttons, the same restart runs when
- * the block is more than `MOVED_PX` from where the last restart found it: text
- * that grows above it, a fold or a page that scrolls puts other words, or
- * another button, under the pointer. Its place is read in every frame, and
+ * an edge of the block is more than `MOVED_PX` from where the last restart
+ * found it: text that grows above it or in it, a fold or a page that scrolls
+ * puts other words, or another button, under the pointer. Its place is read in every frame, and
  * once more before a press or a key reaches anything, because a block moved
  * since the last frame has not been seen where it is.
  */
@@ -96,8 +99,10 @@ export function useArmed(moving?: React.RefObject<Element | null>): {
     const look = (): void => {
       const box = moving?.current?.getBoundingClientRect();
       if (box === undefined) return;
-      const { top, left } = found ?? { top: Number.POSITIVE_INFINITY, left: 0 };
-      if (Math.abs(box.top - top) > MOVED_PX || Math.abs(box.left - left) > MOVED_PX) restart();
+      const last = found;
+      if (last === undefined || EDGES.some((edge) => Math.abs(box[edge] - last[edge]) > MOVED_PX)) {
+        restart();
+      }
     };
     const everyFrame = (): void => {
       look();

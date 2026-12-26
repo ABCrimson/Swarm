@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadShell } from "#components/shell/ThreadShell";
 import type { FeedState } from "#lib/recorder/feed";
 import { useAnswers } from "#store/answers";
+import { tilesAtom } from "#store/places";
 import { currentPageAtom } from "#store/ui";
 import { useWorkerStore } from "#store/workers";
 import { installIntersectionObserver } from "#test/intersection-observer";
@@ -92,12 +93,30 @@ describe("ThreadShell", () => {
     expect(document.body).toHaveFocus();
   });
 
-  it("gives the focus to the row of a thread that was opened from the list of who needs you", async () => {
+  it("gives the focus to a thread that was opened from the list of who needs you", async () => {
     show();
     const home = within(screen.getByRole("main"));
     await userEvent.setup().click(home.getByRole("button", { name: /Constants Loader/ }));
-    expect(document.activeElement).toHaveAttribute("aria-current", "page");
-    expect(document.activeElement).toHaveTextContent("Stream The Constants Loader");
+    expect(title()).toHaveTextContent("Stream The Constants Loader");
+    expect(screen.getByRole("log")).toHaveFocus();
+  });
+
+  it("keeps the focus in the rail when a thread is left by its own button", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.click(screen.getByRole("button", { name: /Offline Tide Tables/ }));
+    await user.click(screen.getByRole("button", { name: "Back To Threads" }));
+    expect(title()).toHaveTextContent("Nothing Is Open");
+    expect(screen.getByRole("button", { name: /Offline Tide Tables/ })).toHaveFocus();
+  });
+
+  it("has nothing open when the thread is in no list any more", () => {
+    const store = show();
+    act(() =>
+      store.set(tilesAtom, { open: [{ kind: "thread", id: "gone" }], focus: 0, sizes: [1] }),
+    );
+    expect(title()).toHaveTextContent("Nothing Is Open");
+    expect(document.querySelector("[data-depth]")).toHaveAttribute("data-depth", "rail");
   });
 
   it("wears its own colours", () => {

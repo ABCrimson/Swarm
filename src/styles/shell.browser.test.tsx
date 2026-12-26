@@ -20,8 +20,10 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { StatusMark } from "#components/thread/StatusMark";
+import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { SwarmToaster } from "#components/ui/Toast";
 import { URGENCY } from "#lib/thread/status";
+import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 
 const { documentElement: html } = document;
 
@@ -257,5 +259,86 @@ describe("the marks and the controls", () => {
     expect(heights()).toEqual(drawn.map((height) => `${height}, ${height} drawn`));
     await page.viewport(390, 844);
     expect(heights()).toEqual(drawn.map((height) => `44, ${height} drawn`));
+  });
+});
+
+describe("the head of a tile", () => {
+  const thread: ThreadRow = {
+    id: "e6ca609c",
+    title: "Rewrite The Old Segments Of November And Compare Every Fingerprint",
+    titleFrom: "worker",
+    kind: "agent",
+    status: { kind: "idle", since: 0 },
+    family: "idle",
+    parent: null,
+    children: [],
+    repoRoot: null,
+    worktreePath: null,
+    branch: "swarm/rewrite-the-old-segments-e6ca609c",
+    baseCommit: null,
+    provider: "claude_code",
+    model: "claude-opus-5-6",
+    tier: "standard",
+    open: true,
+    lastSeq: 0,
+    lastAt: 0,
+    facts: NO_FACTS,
+  };
+  /** The head in a tile of `width` px: what of it is on screen, and how wide the title stands. */
+  function head(width: number, title = thread.title) {
+    draw(
+      <div data-frame="threads" style={{ width }}>
+        <main className="tile">
+          <ThreadHeader thread={{ ...thread, title }} onBack={() => {}} />
+        </main>
+      </div>,
+    );
+    const line = host.querySelector(".tile-line");
+    const name = host.querySelector("h1");
+    if (line === null || name === null) throw new Error("No head");
+    const { bottom, right } = line.getBoundingClientRect();
+    const shown = [...line.children].filter((el) => {
+      const box = el.getBoundingClientRect();
+      // What has no room stands in a second line, which is cut off.
+      return box.width > 0 && box.top < bottom && box.right <= right + 1;
+    });
+    const code = host.querySelector("code")?.getBoundingClientRect();
+    return {
+      shown: shown.map((el) => el.className || "title"),
+      title: name.getBoundingClientRect().width,
+      whole: name.scrollWidth <= name.clientWidth,
+      branch: code !== undefined && code.top < bottom ? code.width : 0,
+    };
+  }
+
+  it("cuts the branch once and keeps its end, before the title gives a letter", async () => {
+    await document.fonts.ready;
+    const wide = head(1000, "Segments");
+    expect(wide.shown).toEqual(["title", "tile-runs", "tile-tier", "tile-branch"]);
+    expect(wide.whole).toBe(true);
+    expect(wide.branch).toBeGreaterThan(200);
+    expect(wide.branch).toBeLessThanOrEqual(220);
+    const [start, end] = [...host.querySelectorAll("code span")];
+    expect(start?.scrollWidth).toBeGreaterThan(start?.clientWidth ?? 0);
+    expect(end).toHaveTextContent("-e6ca609c");
+    expect(end?.scrollWidth).toBe(end?.clientWidth);
+    // Less room: the branch is shorter or gone, never under 12 letters, and the title is whole.
+    for (const width of [900, 860, 840, 820, 800, 780, 760]) {
+      const { whole, branch } = head(width, "Rewrite The Old Segments Of November");
+      expect(whole).toBe(true);
+      expect(branch === 0 || branch >= 86).toBe(true);
+    }
+    expect(head(730, "Rewrite The Old Segments Of November And Compare").branch).toBe(0);
+  });
+
+  it("keeps 12 letters of the title whatever stands beside it", async () => {
+    await document.fonts.ready;
+    await page.viewport(1280, 800);
+    for (let width = 700; width >= 300; width -= 20) {
+      expect(head(width).title, `${width} px`).toBeGreaterThanOrEqual(88);
+    }
+    expect(head(500).shown).toEqual(["title", "tile-runs", "tile-tier", "tile-branch"].slice(0, 3));
+    expect(head(440).shown).toEqual(["title", "tile-runs"]);
+    expect(head(300).shown).toEqual(["title"]);
   });
 });

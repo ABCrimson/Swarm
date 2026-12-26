@@ -1,0 +1,380 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { RequestCard } from "#components/thread/RequestCard";
+import { appLog } from "#lib/recorder/feed";
+import type { PermissionRequest, Recording } from "#lib/recorder/recording";
+import { agentPermissionRespond } from "#lib/tauri";
+import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { useAnswers } from "#store/answers";
+import { installIntersectionObserver, setIntersecting } from "#test/intersection-observer";
+import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
+
+const feed = vi.hoisted(() => ({ recording: null as Recording | null }));
+vi.mock("#hooks/useRecorderFeed", () => ({ useRecorderFeed: () => ({ state: feed }) }));
+vi.mock("#lib/tauri", async (original) => ({
+  ...(await original<typeof import("#lib/tauri")>()),
+  agentPermissionRespond: vi.fn(),
+}));
+
+const respond = vi.mocked(agentPermissionRespond);
+const recording = threadRecording();
+const REQUEST_ID = "ddc47cfe-443d-41d9-95f9-287825edc2c4";
+
+function requestAt(seq: number): PermissionRequest {
+  const request = recording.requests.get(seq);
+  if (request === undefined) throw new Error(`The fixture has no request ${seq}`);
+  return request;
+}
+
+/** Claude Code's 17 lines, and when it denies them by itself. */
+const long = requestAt(494_568);
+
+function rowFor(request: PermissionRequest): ThreadRow {
+  return {
+    id: request.worker,
+    title: "Backfill",
+    titleFrom: "worker",
+    kind: "agent",
+    status: { kind: "needs_you", since: request.at, request, deadline: request.expires },
+    family: "needs_you",
+    parent: null,
+    children: [],
+    repoRoot: null,
+    worktreePath: "/home/dev/.swarm/worktrees/tern/w-1",
+    branch: null,
+    baseCommit: null,
+    provider: request.worker === THREADS.backfill.id ? "claude_code" : "codex",
+    model: null,
+    tier: null,
+    open: true,
+    lastSeq: request.seq,
+    lastAt: request.at,
+    facts: NO_FACTS,
+  };
+}
+
+const show = (request = long) => render(<RequestCard thread={rowFor(request)} request={request} />);
+const button = (name: string) => screen.getByRole("button", { name });
+const press = (name: string, detail = 0) => fireEvent.click(button(name), { detail });
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const answers = () => respond.mock.calls.map(([, , decision]) => decision);
+/** Two frames, then half a second. */
+const ARMED = 16 * 2 + 500;
+
+describe("RequestCard", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    installIntersectionObserver({ intersecting: false });
+    feed.recording = recording;
+    useAnswers.setState({ answers: new Map() });
+    respond.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("shows what is asked, whole, and when it is denied by itself", () => {
+    show();
+    expect(screen.getByRole("region", { name: "Waiting For Your Answer" })).toBeVisible();
+    expect(screen.getByText("Claude Code Asks To Run A Command")).toBeVisible();
+    const well = screen.getByRole("region", { name: "The Exact Command, 17 Lines" });
+    expect(well).toHaveTextContent("--apply");
+    expect(well).toHaveTextContent("started_on < '2026-12-01'");
+    expect(screen.getByText("Denied By Itself In 4 min 09 s")).toBeVisible();
+  });
+
+  it("says that Codex waits", () => {
+    show(requestAt(492_542));
+    expect(screen.getByText("Waits Until You Answer")).toBeVisible();
+    expect(screen.getByText("Codex Asks To Run A Command")).toBeVisible();
+  });
+
+  // (a) Nothing answers for 500 ms after the card appears.
+  it("answers nothing before it has stood for half a second", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    await wait(ARMED - 1);
+    press("Deny");
+    press("Allow Once");
+    expect(respond).not.toHaveBeenCalled();
+    expect(button("Deny")).toHaveAttribute("aria-disabled", "true");
+    // Held buttons keep their focus: they are never `disabled`.
+    expect(button("Allow Once")).toBeEnabled();
+  });
+
+  it("never allows presses that began before the card was live, however many follow", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    for (const _ of Array(20)) {
+      await wait(150);
+      press("Allow Once");
+    }
+    expect(respond).not.toHaveBeenCalled();
+    await wait(500);
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+  });
+
+  // (b) Deny waits for that only; Allow for the last line, too.
+  it("can deny a command nobody has read, and not allow it", async () => {
+    show();
+    await wait(5000);
+    expect(button("Deny")).toHaveAttribute("aria-disabled", "false");
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Allow Once")).toHaveAccessibleDescription("Scroll To The End To Allow");
+    press("Allow Once");
+    expect(respond).not.toHaveBeenCalled();
+    press("Deny");
+    expect(respond.mock.calls).toEqual([[THREADS.backfill.id, REQUEST_ID, "deny"]]);
+  });
+
+  it("allows once the last line has stood on screen for half a second", async () => {
+    show();
+    await wait(ARMED);
+    act(() => setIntersecting(true));
+    await wait(499);
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "true");
+    await wait(1);
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "false");
+    expect(button("Allow Once")).toHaveAccessibleDescription("");
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+  });
+
+  // (c) A press on a held Allow reads on, and no run of quick presses gets through.
+  it("scrolls on when a held Allow is pressed, says why once, and starts the half second again", async () => {
+    show();
+    const well = screen.getByRole("region", { name: /The Exact Command/ });
+    vi.spyOn(well, "clientHeight", "get").mockReturnValue(226);
+    await wait(ARMED);
+    press("Allow Once");
+    expect(well.scrollTop).toBe(226);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Allow Is Held Until The Whole Command Was Shown",
+    );
+    await wait(0);
+    act(() => setIntersecting(true));
+    for (const _ of Array(20)) {
+      await wait(150);
+      press("Allow Once");
+    }
+    expect(respond).not.toHaveBeenCalled();
+    await wait(500);
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+  });
+
+  it("denies in the pause that a held Allow began", async () => {
+    show();
+    await wait(ARMED);
+    press("Allow Once");
+    press("Deny");
+    expect(answers()).toEqual(["deny"]);
+  });
+
+  // (d) A press that began before the buttons answered was aimed at something else.
+  it("ignores a pointer press that began too early", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    fireEvent.pointerDown(button("Deny"));
+    await wait(ARMED + 500);
+    press("Deny", 1);
+    expect(respond).not.toHaveBeenCalled();
+    fireEvent.pointerDown(button("Deny"));
+    press("Deny", 1);
+    expect(answers()).toEqual(["deny"]);
+  });
+
+  it("takes a key held down for one press, from the moment it went down", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    // Space answers when it comes up.
+    fireEvent.keyDown(button("Deny"), { key: " " });
+    await wait(ARMED + 500);
+    press("Deny");
+    expect(respond).not.toHaveBeenCalled();
+    // A browser clicks on every Enter that is not prevented, the repeated ones too.
+    expect(fireEvent.keyDown(button("Allow Once"), { key: "Enter" })).toBe(true);
+    expect(fireEvent.keyDown(button("Allow Once"), { key: "Enter", repeat: true })).toBe(false);
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+  });
+
+  it("does not allow what was still held when the press began", async () => {
+    show();
+    await wait(ARMED);
+    // Down while the last line was not read, up when it was.
+    fireEvent.pointerDown(button("Allow Once"));
+    act(() => setIntersecting(true));
+    await wait(1000);
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "false");
+    press("Allow Once", 1);
+    expect(respond).not.toHaveBeenCalled();
+    // Down in the pause which that press began, up after it.
+    fireEvent.keyDown(button("Allow Once"), { key: " " });
+    await wait(1000);
+    press("Allow Once");
+    expect(respond).not.toHaveBeenCalled();
+    await wait(500);
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+  });
+
+  it("does not take the repeats of a held Space for a new press", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    fireEvent.keyDown(button("Deny"), { key: " " });
+    await wait(ARMED);
+    fireEvent.keyDown(button("Deny"), { key: " ", repeat: true });
+    press("Deny");
+    expect(respond).not.toHaveBeenCalled();
+  });
+
+  it("draws Allow as held in the pause, and Deny as live", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    await wait(400);
+    press("Allow Once");
+    await wait(ARMED - 400);
+    expect(button("Deny")).toHaveAttribute("aria-disabled", "false");
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "true");
+    await wait(400);
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "false");
+  });
+
+  it("sends one answer, and waits half a second again when it was not sent", async () => {
+    installIntersectionObserver({ intersecting: true });
+    let fail = (_: Error): void => {};
+    respond.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    show();
+    await wait(ARMED);
+    press("Allow Once");
+    expect(button("Deny")).toHaveAttribute("aria-disabled", "true");
+    await wait(5000);
+    press("Deny");
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+    fail(new Error("Socket Closed"));
+    await wait(499);
+    expect(screen.getByRole("alert")).toBeVisible();
+    press("Deny");
+    expect(answers()).toEqual(["allow"]);
+    await wait(1);
+    press("Deny");
+    expect(answers()).toEqual(["allow", "deny"]);
+  });
+
+  it("does not tell a person to scroll while the end is on screen", async () => {
+    show();
+    await wait(ARMED);
+    act(() => setIntersecting(true));
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Allow Once")).toHaveAccessibleDescription("");
+  });
+
+  // (e) Allow is held until everything it allows is here.
+  it("holds Allow while the log is read for a question it had not loaded", async () => {
+    installIntersectionObserver({ intersecting: true });
+    feed.recording = null;
+    let send = (_: Awaited<ReturnType<typeof appLog.read>>): void => {};
+    vi.spyOn(appLog, "read").mockReturnValue(new Promise((resolve) => (send = resolve)));
+    show({ ...long, input: { command: "set -euo pipefail" } });
+    await wait(5000);
+    expect(button("Allow Once")).toHaveAccessibleDescription("Reading The Whole Request");
+    press("Allow Once");
+    expect(respond).not.toHaveBeenCalled();
+
+    const event = threadEvents.find(({ seq }) => seq === long.seq);
+    if (event === undefined) throw new Error("The fixture has no request");
+    await act(async () => send({ events: [event], through: null }));
+    await wait(499);
+    press("Allow Once");
+    expect(respond).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "The Exact Command, 17 Lines" })).toBeVisible();
+    await wait(1000);
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+  });
+
+  it("says why when the log cannot give it, keeps Allow held and can still deny", async () => {
+    installIntersectionObserver({ intersecting: true });
+    feed.recording = null;
+    vi.spyOn(appLog, "read").mockResolvedValue({ events: [], through: null });
+    show();
+    await wait(5000);
+    expect(button("Allow Once")).toHaveAccessibleDescription("The Log Does Not Hold This Request");
+    press("Allow Once");
+    expect(respond).not.toHaveBeenCalled();
+    press("Deny");
+    expect(answers()).toEqual(["deny"]);
+  });
+
+  it("reads the log again when it is asked to, and Allow lives after that", async () => {
+    installIntersectionObserver({ intersecting: true });
+    feed.recording = null;
+    const event = threadEvents.find(({ seq }) => seq === long.seq);
+    if (event === undefined) throw new Error("The fixture has no request");
+    const read = vi
+      .spyOn(appLog, "read")
+      .mockRejectedValueOnce(new Error("Socket Closed"))
+      .mockResolvedValue({ events: [event], through: null });
+    show();
+    await wait(5000);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(button("Allow Once")).toHaveAccessibleDescription("Socket Closed");
+    fireEvent.click(button("Read It Again"));
+    expect(screen.getByRole("region", { name: /^The Exact/ })).toHaveFocus();
+    await wait(0);
+    await wait(500);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Read It Again" })).toBeNull();
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+  });
+
+  it("says where it would run: the directory of the request, and the worktree only without one", async () => {
+    const codex = show(requestAt(492_542));
+    expect(screen.getByText("/home/dev/.swarm/worktrees/harbor-5c1e90fa/w-963cca9c")).toBeVisible();
+    expect(screen.queryByText("/home/dev/.swarm/worktrees/tern/w-1")).toBeNull();
+    codex.unmount();
+    show();
+    expect(screen.getByText("/home/dev/.swarm/worktrees/tern/w-1")).toBeVisible();
+  });
+
+  it("names a tool that is no shell, though it takes a command, and says what the lines leave out", () => {
+    const input = { command: "ls\u202E", description: "Ship It", target: "production" };
+    const request = { ...long, seq: 1, tool: "mcp__harbor__deploy", input, reason: "Deploy" };
+    feed.recording = { ...recording, requests: new Map([[1, request]]) };
+    show(request);
+    expect(screen.getByText("Claude Code Asks For Permission")).toBeVisible();
+    expect(screen.getByText("mcp__harbor__deploy")).toBeVisible();
+    expect(screen.getByText("Deploy")).toBeVisible();
+    expect(screen.getByText("Ship It")).toBeVisible();
+    const well = screen.getByRole("region", { name: "The Exact Command, 2 Lines" });
+    expect(well).toHaveTextContent("ls\\u202E target: production");
+  });
+
+  it("keeps a flag and its value on one line, as far as 28 letters", () => {
+    const command = "run  --batch 5000 --apply \\ -f a/very/long/path/of/a/file.sql x-y -v  two";
+    const request = { ...long, seq: 1, input: { command } };
+    feed.recording = { ...recording, requests: new Map([[1, request]]) };
+    show(request);
+    const well = screen.getByRole("region", { name: "The Exact Command, 1 Line" });
+    expect([...well.querySelectorAll(".exact-kept")].map((kept) => kept.textContent)).toEqual([
+      "--batch 5000",
+      "--apply",
+      "-f",
+      "x-y",
+      "-v",
+    ]);
+    expect(well.querySelector("code")?.textContent).toBe(command);
+  });
+
+  it("says when the answer was not sent", async () => {
+    respond.mockRejectedValue(new Error("No Such Session"));
+    show();
+    await wait(ARMED);
+    press("Deny");
+    await wait(0);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Your Answer Was Not Sent. No Such Session",
+    );
+  });
+});

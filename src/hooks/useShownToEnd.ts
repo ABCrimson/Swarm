@@ -11,9 +11,10 @@ import { type RefObject, useEffect, useRef, useState } from "react";
  * IntersectionObserver, so the hold stays on. `known` is true while the
  * content is not whole, without IntersectionObserver, or once the current
  * content's first observation has arrived; until then the hold's sentence
- * waits, so that content that fits never flashes it. `showMore` is what a
- * press on a held Allow does: it scrolls the well on by its own height and
- * starts the dwell again.
+ * waits, so that content that fits never flashes it. `atEnd` is true while the
+ * last observation has both corners on screen, the dwell still running: there
+ * is nothing left to scroll to. `showMore` is what a press on a held Allow
+ * does: it scrolls the well on by its own height and starts the dwell again.
  */
 export function useShownToEnd(
   wellRef: RefObject<HTMLElement | null>,
@@ -32,6 +33,7 @@ export function useShownToEnd(
 ): {
   readonly shown: boolean;
   readonly known: boolean;
+  readonly atEnd: boolean;
   /** The well's last child, which holds the two corners. */
   readonly end: RefObject<HTMLDivElement | null>;
   readonly showMore: () => void;
@@ -40,6 +42,7 @@ export function useShownToEnd(
   const [shownAt, setShownAt] = useState<number | null>(null);
   // The revision of the last observation, so a growth waits for its own.
   const [observedAt, setObservedAt] = useState<number | null>(null);
+  const [onScreenNow, setOnScreenNow] = useState(false);
   const [round, setRound] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `round` starts the dwell again
   useEffect(() => {
@@ -52,9 +55,11 @@ export function useShownToEnd(
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) onScreen.set(entry.target, entry.isIntersecting);
       if (onScreen.size < corners.length) return;
+      const both = [...onScreen.values()].every(Boolean);
       setObservedAt(revision);
+      setOnScreenNow(both);
       clearTimeout(timer);
-      if (![...onScreen.values()].every(Boolean)) return;
+      if (!both) return;
       const show = (): void => {
         setShownAt(revision);
         observer.disconnect();
@@ -70,6 +75,7 @@ export function useShownToEnd(
   }, [revision, whole, dwell, round]);
   return {
     shown: shownAt === revision,
+    atEnd: onScreenNow && observedAt === revision,
     known: !whole || observedAt === revision || typeof IntersectionObserver !== "function",
     end,
     showMore: () => {

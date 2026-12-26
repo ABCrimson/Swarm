@@ -1,0 +1,118 @@
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ThreadTile } from "#components/thread/ThreadTile";
+import type { FeedState } from "#lib/recorder/feed";
+import { type ThreadRow, threadsOf } from "#lib/thread/threads";
+import { useAgentSessionStore } from "#store/agent-sessions";
+import { installIntersectionObserver } from "#test/intersection-observer";
+import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
+
+const recording = threadRecording();
+const ready: FeedState = {
+  status: "ready",
+  error: null,
+  recording,
+  earlier: null,
+  loadingEarlier: false,
+  earlierError: null,
+};
+const feed = vi.hoisted(() => ({
+  state: null as FeedState | null,
+  loadEarlier: vi.fn(),
+  retry: vi.fn(),
+}));
+vi.mock("#hooks/useRecorderFeed", () => ({ useRecorderFeed: () => feed }));
+
+const rows = threadsOf({
+  recording,
+  workers: new Map(
+    Object.values(THREADS)
+      .filter(({ alive }) => alive)
+      .map(({ id }) => [id, { id, state: "running", startedAt: "2026-12-24T12:00:00Z" }]),
+  ),
+  listed: true,
+  sessions: new Map(),
+  sessionsListed: false,
+  facts: new Map(),
+  queued: new Map(),
+  streamedAt: new Map(),
+  answered: new Set(),
+  now: NOW,
+});
+function rowOf(name: keyof typeof THREADS): ThreadRow {
+  const row = rows.get(THREADS[name].id);
+  if (row === undefined) throw new Error(`No row for ${name}`);
+  return row;
+}
+
+const onBack = vi.fn();
+const onWorkers = vi.fn();
+const view = (thread: ThreadRow) => <ThreadTile {...{ thread, onBack, onWorkers }} />;
+const command = () => screen.getByRole("region", { name: /^The Exact Command/ });
+
+describe("ThreadTile", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
+    installIntersectionObserver({ intersecting: false });
+    feed.state = ready;
+    useAgentSessionStore.setState({ transcripts: new Map() });
+  });
+
+  // Defect A3 of the design study.
+  it("puts the focus on what is asked when a thread that asks is opened", () => {
+    const { rerender } = render(view(rowOf("tides")));
+    rerender(view(rowOf("backfill")));
+    expect(command()).toHaveFocus();
+  });
+
+  it("does not take the focus when a question comes to a thread that is open", () => {
+    const asks = rowOf("backfill");
+    const { rerender } = render(view({ ...asks, status: { kind: "idle", since: NOW } }));
+    const before = document.activeElement;
+    rerender(view(asks));
+    expect(command()).toBeVisible();
+    expect(before).toHaveFocus();
+  });
+
+  it("keeps the focus in the tile when a question ends by itself", () => {
+    const asks = rowOf("backfill");
+    const { rerender } = render(view(asks));
+    expect(command()).toHaveFocus();
+    rerender(view({ ...asks, status: { kind: "idle", since: NOW } }));
+    // To the message box; before there is one, to the transcript.
+    expect(screen.queryByRole("textbox") ?? screen.getByRole("log")).toHaveFocus();
+  });
+
+  it("begins anew with the next question of a thread", async () => {
+    installIntersectionObserver({ intersecting: true });
+    const asks = rowOf("backfill");
+    const { rerender } = render(view(asks));
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    const allow = () => screen.getByRole("button", { name: "Allow Once" });
+    expect(allow()).toHaveAttribute("aria-disabled", "false");
+    const { status } = rowOf("search-index");
+    rerender(view({ ...asks, status }));
+    expect(command()).toHaveTextContent("pnpm migrate --database harbor_dev");
+    expect(allow()).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("leaves the focus in a dialog that stands over the frames", () => {
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.tabIndex = -1;
+    document.body.append(dialog);
+    dialog.focus();
+    render(view(rowOf("backfill")));
+    expect(dialog).toHaveFocus();
+    dialog.remove();
+  });
+
+  it("says that a built-in chat is not written here, and leads to it", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(view({ ...rowOf("tides"), kind: "chat" }));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Open In Workers" }));
+    expect(onWorkers).toHaveBeenCalledOnce();
+  });
+});

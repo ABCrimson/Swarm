@@ -11,11 +11,12 @@ import { useAtom, useAtomValue } from "jotai";
 import { useLayoutEffect, useRef } from "react";
 import { Home } from "#components/home/Home";
 import { focusRail, Rail } from "#components/shell/Rail";
+import { ThreadTile } from "#components/thread/ThreadTile";
 import { useColorTheme } from "#hooks/useColorTheme";
+import { useKeptFocus } from "#hooks/useKeptFocus";
 import { useNavigate } from "#hooks/useNavigate";
 import { useThreads } from "#hooks/useThreads";
-import { escapeForDisplay } from "#lib/display-escape";
-import { reduceTiles, tilesAtom } from "#store/places";
+import { type Place, reduceTiles, tilesAtom } from "#store/places";
 import { classicPageAtom } from "#store/ui";
 
 /**
@@ -30,16 +31,21 @@ export function ThreadShell(): React.ReactElement {
   const navigate = useNavigate();
   const [tiles, setTiles] = useAtom(tilesAtom);
   const place = tiles.open[tiles.focus];
-  const focused = place?.kind === "thread" ? place.id : null;
-  const open = (id: string): void =>
-    setTiles((was) => reduceTiles(was, { do: "open", place: { kind: "thread", id } }));
+  // A place whose thread is in no list any more has nothing to show.
+  const thread = place?.kind === "thread" ? threads.rows.get(place.id) : undefined;
+  const focused = thread?.id ?? null;
+  const go = (to: Place): void => setTiles((was) => reduceTiles(was, { do: "open", place: to }));
+  const open = (id: string): void => go({ kind: "thread", id });
+  const goHome = (): void => go({ kind: "home" });
   const frameRef = useRef<HTMLDivElement>(null);
   /** Whether a control of the frame has the focus, for as long as nobody takes it away on purpose. */
   const heldRef = useRef(false);
+  useKeptFocus(frameRef);
 
   // What was pressed on the way in is hidden with its frame, where `<Activity>`
-  // writes the style, and what was pressed to open a thread may leave with the
-  // tile. A dialog or a toast over both frames keeps its focus.
+  // writes the style, and the way back from a thread leaves with its tile, which
+  // took the focus when it was opened. A dialog or a toast over both frames
+  // keeps its focus.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs again whenever another place is open
   useLayoutEffect(() => {
     const at = document.activeElement;
@@ -76,17 +82,13 @@ export function ThreadShell(): React.ReactElement {
         threads={threads}
         focused={focused}
         onOpen={open}
-        onHome={() => setTiles((was) => reduceTiles(was, { do: "open", place: { kind: "home" } }))}
+        onHome={goHome}
         onClassic={() => navigate(classicPage)}
       />
-      {focused === null ? (
+      {thread === undefined ? (
         <Home threads={threads} onOpen={open} />
       ) : (
-        <main className="tile" data-tile={focused}>
-          <h1 dir="auto">
-            {escapeForDisplay(threads.rows.get(focused)?.title ?? focused.slice(0, 8))}
-          </h1>
-        </main>
+        <ThreadTile thread={thread} onBack={goHome} onWorkers={() => navigate("workers")} />
       )}
     </div>
   );

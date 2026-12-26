@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
 
-const at = { top: 100, left: 40 };
+const at = { top: 100, left: 40, width: 680, height: 240 };
 const block = document.createElement("div");
 const moving = { current: block };
 
@@ -19,9 +19,9 @@ describe("useArmed with a block that moves", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     document.body.append(block);
-    Object.assign(at, { top: 100, left: 40 });
+    Object.assign(at, { top: 100, left: 40, width: 680, height: 240 });
     vi.spyOn(block, "getBoundingClientRect").mockImplementation(
-      () => new DOMRect(at.left, at.top, 680, 240),
+      () => new DOMRect(at.left, at.top, at.width, at.height),
     );
   });
 
@@ -43,6 +43,20 @@ describe("useArmed with a block that moves", () => {
     await wait(16);
     expect(armed()).toBe(false);
     await wait(499);
+    expect(armed()).toBe(false);
+    await wait(ARM_MS);
+    expect(armed()).toBe(true);
+  });
+
+  // What grows or wraps inside the block moves its buttons, though its corner stands.
+  it.each(["width", "height"] as const)("starts again when its %s changes more", async (side) => {
+    const armed = arm();
+    await wait(ARM_MS);
+    at[side] += 2;
+    await wait(16);
+    expect(armed()).toBe(true);
+    at[side] += 1;
+    await wait(16);
     expect(armed()).toBe(false);
     await wait(ARM_MS);
     expect(armed()).toBe(true);

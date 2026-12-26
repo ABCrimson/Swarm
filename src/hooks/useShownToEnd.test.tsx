@@ -16,10 +16,11 @@ interface Props {
 
 function Well({ revision = 1, whole = true, dwell = 500 }: Props): React.ReactElement {
   const well = useRef<HTMLDivElement>(null);
-  const { shown, known, end, showMore } = useShownToEnd(well, { revision, whole, dwell });
+  const { shown, known, atEnd, end, showMore } = useShownToEnd(well, { revision, whole, dwell });
   return (
     <div ref={well} data-testid="well">
       <output>{`${shown ? "shown" : "held"} ${known ? "known" : "unknown"}`}</output>
+      <i>{atEnd ? "at the end" : "before the end"}</i>
       <button type="button" onClick={showMore}>
         More
       </button>
@@ -66,6 +67,20 @@ describe("useShownToEnd", () => {
     expect(said()).toBe("held known");
     await wait(1);
     expect(said()).toBe("shown known");
+  });
+
+  it("says that the end is on screen before the dwell is over", async () => {
+    const { rerender } = render(<Well />);
+    await wait(0);
+    expect(screen.getByText("before the end")).toBeVisible();
+    act(() => setIntersecting(true));
+    expect(said()).toBe("held known");
+    expect(screen.getByText("at the end")).toBeVisible();
+    act(() => setIntersecting(false, screen.getByTestId("left")));
+    expect(screen.getByText("before the end")).toBeVisible();
+    act(() => setIntersecting(true));
+    rerender(<Well revision={2} />);
+    expect(screen.getByText("before the end")).toBeVisible();
   });
 
   it("waits for word of both corners", async () => {
