@@ -12,6 +12,7 @@ const SPELLED_RLO = `${String.fromCodePoint(0x5c)}u202E`;
 const ESCAPE_CLASSES = [
   "whitespace-nowrap",
   "font-mono",
+  "leading-0",
   "text-amber",
   "underline",
   "decoration-amber",

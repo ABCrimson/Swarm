@@ -1,0 +1,11 @@
+# A server that read the message and is stopped before it answers: the
+# acknowledgement and the first command come after its stdin closed.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE STALL 500
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-0000000000cb
+{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"cmd-1","pluginId":null,"scriptPath":null,"command":"true","cwd":"/work","processId":null,"source":"agent","status":"completed","commandActions":[],"aggregatedOutput":"","exitCode":0,"durationMs":1},"threadId":"@THREAD","turnId":"@TURN","completedAtMs":1790201251000}}

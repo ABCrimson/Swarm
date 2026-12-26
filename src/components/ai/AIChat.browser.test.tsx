@@ -8,7 +8,7 @@
 // message box stays one row high beside New Chat and Send, its placeholder
 // cut on one line with an ellipsis. A marked escape in thinking text is drawn
 // in the mono face at the thinking's size, and the line holding it is as tall
-// as one without.
+// as one without, also when it wraps or holds the mark alone.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -239,12 +239,29 @@ describe("AIChat in a real engine", () => {
       mono.fontFeatureSettings,
     ]);
     reference.remove();
-    expect([mark.fontSize, mark.lineHeight]).toStrictEqual([
-      getComputedStyle(marked).fontSize,
-      getComputedStyle(marked).lineHeight,
-    ]);
+    expect(mark.fontSize).toBe(getComputedStyle(marked).fontSize);
     // One 12 px line at leading 1.5: 18 px in both engines, with the mark and without.
     await expect.poll(() => plain.getBoundingClientRect().height).toBeGreaterThan(0);
+    expect(marked.getBoundingClientRect().height).toBe(plain.getBoundingClientRect().height);
+  });
+
+  it.each([
+    // About 23 words fit a line, so the mark is inside the second of three
+    // lines and the last has room: the mark's own width adds no line.
+    [
+      "on a line that wraps",
+      (run: string) => `${"word ".repeat(35)}${run}${" word".repeat(26)}`,
+      3,
+    ],
+    ["alone on its line", (run: string) => run, 1],
+  ] as const)("grows no line of thinking text with a mark %s", async (_, thinking, lines) => {
+    await document.fonts.load('italic 12px "DM Sans Variable"', "word");
+    await document.fonts.load('12px "JetBrains Mono Variable"', "u202E");
+    const [marked, plain] = thinkingBlocks([thinking(RLO), thinking("abcdef")]);
+    if (!marked.querySelector("[data-escape]")) throw new Error("No marked run in the thinking");
+
+    // 12 px lines at leading 1.5.
+    await expect.poll(() => plain.getBoundingClientRect().height).toBe(lines * 18);
     expect(marked.getBoundingClientRect().height).toBe(plain.getBoundingClientRect().height);
   });
 });

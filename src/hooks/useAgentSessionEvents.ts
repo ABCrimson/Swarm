@@ -9,11 +9,14 @@ import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-se
 
 /** Every transcript event type; the `satisfies` keeps the list exhaustive. */
 const TRANSCRIPT_TYPES = Object.keys({
+  agent_turn_requested: true,
+  agent_turn_dispatched: true,
   agent_turn_delta: true,
   agent_block: true,
   agent_tool_call: true,
   agent_tool_result: true,
   agent_permission_request: true,
+  agent_permission_resolved: true,
   agent_turn_settled: true,
 } as const satisfies Record<AgentTranscriptEvent["type"], true>) as AgentTranscriptEvent["type"][];
 
@@ -36,8 +39,9 @@ function sendRequestedCancel(workerId: string): void {
  * - `agent_session_started` → `setSession`, `agent_session_exited` →
  *   `endSession` (the chat stays readable), `worker_killed` →
  *   `removeSession`, `agent_model_changed` → `changeModel`;
- * - every transcript event (deltas, blocks, tool calls and results,
- *   permission requests, turn receipts) → `applyEvent`, so each
+ * - every transcript event (messages and their starts, deltas, blocks, tool
+ *   calls and results, permission requests and their endings, turn receipts) →
+ *   `applyEvent`, so each
  *   session's chat is kept whether or not its `AgentChat` is mounted. Each
  *   one then sends a Cancel that was waiting for its turn's id, here and not
  *   in `AgentChat`, so a tab switch does not lose the Cancel;
@@ -57,8 +61,8 @@ export function useAgentSessionEvents(): void {
     /** The workers the list was read again for since the stream attached. */
     const sought = new Set<string>();
     const seek = (workerId: string, seq: number): void => {
-      const { listed, listSeq, sessions, ended } = useAgentSessionStore.getState();
-      const known = sessions.has(workerId) || ended.has(workerId);
+      const { listed, listSeq, sessions, ended, killed } = useAgentSessionStore.getState();
+      const known = sessions.has(workerId) || ended.has(workerId) || killed.has(workerId);
       if (!listed || seq <= listSeq || known || sought.has(workerId)) return;
       sought.add(workerId);
       void attachSessions(stop.signal);
@@ -73,7 +77,8 @@ export function useAgentSessionEvents(): void {
       onEvent("agent_model_changed", ({ seq, payload }) => changeModel(payload, seq)),
       ...TRANSCRIPT_TYPES.map((type) =>
         onEvent(type, (e) => {
-          applyEvent({ type, seq: e.seq, ts: e.ts, payload: e.payload } as AgentTranscriptEvent);
+          const { seq, ts, causeSeq, payload } = e;
+          applyEvent({ type, seq, ts, causeSeq, payload } as AgentTranscriptEvent);
           sendRequestedCancel(e.payload.workerId);
           seek(e.payload.workerId, e.seq);
         }),

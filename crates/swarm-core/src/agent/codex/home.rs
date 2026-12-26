@@ -27,12 +27,18 @@
 //! the worker is gone. Every child started in a home holds a lease on
 //! [`PrivateHomes::children`] until it is reaped, and the removal waits for
 //! them, so a home is not deleted under a child still running in it (a
-//! spawn abandoned mid-handshake is reaped in the background).
+//! spawn abandoned mid-handshake is reaped in the background). Codex exits at
+//! stdin EOF without ending the `git clone` of its plugin catalog, which
+//! writes into the home for its first ten seconds or so (0.181.0-alpha.18,
+//! 2026-12-26); the stop ends that too
+//! ([`crate::worker::proc::stop_tree_and_leftovers`]). A home that could not be
+//! deleted, or whose worker ended with SWARM itself, goes at the next start
+//! ([`super::CodexAdapter::sweep_homes`]).
 
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use uuid::Uuid;
 
@@ -40,6 +46,12 @@ use crate::agent::child_leases::ChildLeases;
 
 /// The variable Codex reads its home directory from.
 pub(super) const CODEX_HOME_ENV: &str = "CODEX_HOME";
+
+/// How long [`PrivateHomes::remove`] keeps trying. `kill_worker` answers only
+/// after it.
+const REMOVE_LIMIT: Duration = Duration::from_secs(5);
+/// The pause between two tries of a removal.
+const REMOVE_PAUSE: Duration = Duration::from_millis(100);
 
 /// The directory under the data directory that holds every worker's home.
 pub(crate) const HOMES_DIR: &str = "codex-home";
@@ -148,11 +160,45 @@ impl PrivateHomes {
     /// as removed. Call it once the worker's session has ended (a running
     /// child holds files there) and off the async worker threads: it is
     /// blocking file I/O.
+    ///
+    /// Whatever still holds or writes a file there (a process Codex started
+    /// that got away, a virus scanner) usually ends within moments, so a
+    /// removal that fails is tried again for up to [`REMOVE_LIMIT`].
     pub(crate) fn remove(&self, worker_id: Uuid) -> io::Result<()> {
-        match fs::remove_dir_all(self.home(worker_id)) {
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-            result => result,
+        self.remove_within(worker_id, REMOVE_LIMIT)
+    }
+
+    /// [`Self::remove`], which gives up after `limit` with the last error.
+    pub(super) fn remove_within(&self, worker_id: Uuid, limit: Duration) -> io::Result<()> {
+        let home = self.home(worker_id);
+        let deadline = Instant::now() + limit;
+        loop {
+            match fs::remove_dir_all(&home) {
+                Ok(()) => return Ok(()),
+                // Something else may have deleted a file inside just before.
+                Err(error) if error.kind() == ErrorKind::NotFound && !home.exists() => {
+                    return Ok(());
+                }
+                Err(error) if Instant::now() >= deadline => return Err(error),
+                Err(_) => std::thread::sleep(REMOVE_PAUSE),
+            }
         }
+    }
+
+    /// The workers that have a home here. An entry that is not named like a
+    /// home is not one.
+    pub(super) fn owners(&self) -> Vec<Uuid> {
+        fs::read_dir(&self.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let owner = Uuid::parse_str(&name).ok()?;
+                (owner.to_string() == name).then_some(owner)
+            })
+            .collect()
     }
 
     fn home(&self, worker_id: Uuid) -> PathBuf {

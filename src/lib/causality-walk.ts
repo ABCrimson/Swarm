@@ -86,7 +86,7 @@ export interface CausalityWalkResult {
 /**
  * Walks backward from `startSeq` via each event's own `causeSeq`,
  * terminating on an absent `causeSeq` (a real root — typically
- * `agent_turn_started`, which never carries one) or
+ * `agent_turn_started` or `agent_turn_requested`, which never carry one) or
  * {@link MAX_CAUSALITY_HOPS} hops, whichever comes first. A lookup miss
  * ends the walk early and sets {@link CausalityWalkResult.incomplete} —
  * the rows already collected are still true, just explicitly marked as

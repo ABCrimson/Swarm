@@ -10,8 +10,9 @@ import {
   renderCausalRecordSection,
   renderTruncationNote,
   stripUnknownSeqCitations,
+  turnStatusLabel,
 } from "#lib/ship-causal";
-import type { CausalTurn, DiffStat, ShipContext } from "#store/types";
+import { type CausalTurn, type DiffStat, type ShipContext, ShipContextSchema } from "#store/types";
 
 const mockStreamMessage = vi.fn();
 vi.mock(import("#lib/anthropic"), () => ({
@@ -125,16 +126,18 @@ describe("renderCausalRecordSection", () => {
     expect(section).toContain("**Diff:** 2 Files Changed, +10/-3");
   });
 
-  it("labels failed and unsettled turns and gives a turn with no tool calls its own row", () => {
+  it("labels failed, stopped and unsettled turns and gives a turn with no tool calls its own row", () => {
     const context = makeContext({
       turns: [
         makeTurn({ status: "error", toolCalls: [] }),
         makeTurn({ status: null, toolCalls: [] }),
+        makeTurn({ status: "error", cancelled: true, toolCalls: [] }),
       ],
     });
     const section = renderCausalRecordSection(context, diffStat);
     expect(section).toContain("| 1 (Failed) | — | — | — |");
     expect(section).toContain("| 2 (In Progress) | — | — | — |");
+    expect(section).toContain("| 3 (Stopped) | — | — | — |");
     const { user } = buildCausalPromptInput({
       context,
       diffStat,
@@ -143,6 +146,16 @@ describe("renderCausalRecordSection", () => {
     });
     expect(user).toContain("Turn 1 (Failed):\n  (No Tool Calls)");
     expect(user).toContain("Turn 2 (In Progress):\n  (No Tool Calls)");
+    expect(user).toContain("Turn 3 (Stopped):\n  (No Tool Calls)");
+  });
+
+  it("reads who stopped a turn from the reply, also from a daemon that does not say", () => {
+    const turn = { turnId: "t", status: "error", toolCalls: [] };
+    const { turns } = ShipContextSchema.parse({
+      ...makeContext(),
+      turns: [{ ...turn, cancelled: true }, turn],
+    });
+    expect(turns.map(turnStatusLabel)).toEqual(["Stopped", "Failed"]);
   });
 
   it("escapes markdown table pipes and newlines in a tool name/target", () => {

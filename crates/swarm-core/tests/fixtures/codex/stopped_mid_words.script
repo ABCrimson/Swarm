@@ -1,0 +1,24 @@
+# A message that completes, then a reasoning item and a second message that
+# only stream. `turn/interrupt` ends the turn before either completes, as
+# codex-cli 0.181.0-alpha.18 does, and the thread takes another turn.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-0000000000e1
+{"method":"item/agentMessage/delta","params":{"threadId":"@THREAD","turnId":"@TURN","itemId":"item-1","delta":"I will count."}}
+{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"item-1","text":"I will count.","phase":null,"memoryCitation":null,"delivery":null,"questions":null},"threadId":"@THREAD","turnId":"@TURN","completedAtMs":1790201250500}}
+{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"@THREAD","turnId":"@TURN","itemId":"item-2","delta":"Words first.","summaryIndex":0}}
+{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"@THREAD","turnId":"@TURN","itemId":"item-2","delta":"Then lin","summaryIndex":1}}
+{"method":"item/agentMessage/delta","params":{"threadId":"@THREAD","turnId":"@TURN","itemId":"item-3","delta":"There are "}}
+{"method":"item/agentMessage/delta","params":{"threadId":"@THREAD","turnId":"@TURN","itemId":"item-3","delta":"forty-tw"}}
+#DIRECTIVE EXPECT_REQUEST turn/interrupt
+#DIRECTIVE RESPOND {}
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","items":[],"itemsView":"notLoaded","status":"interrupted","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":50}}}
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-0000000000e2
+{"method":"item/agentMessage/delta","params":{"threadId":"@THREAD","turnId":"@TURN","itemId":"item-4","delta":"Hello."}}
+{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"item-4","text":"Hello.","phase":null,"memoryCitation":null,"delivery":null,"questions":null},"threadId":"@THREAD","turnId":"@TURN","completedAtMs":1790201251000}}
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":10}}}

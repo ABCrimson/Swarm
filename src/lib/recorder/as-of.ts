@@ -99,12 +99,13 @@ export function momentOf(recording: Recording, seq: number): Moment | null {
 }
 
 /**
- * The start of a turn as a mark of its own. The log has none for a CLI turn, so
- * it stands at the inferred start and carries the seq of the first event.
+ * The start of a turn as a mark of its own, caused by the message it answers.
+ * It carries the seq of the turn's first event, and stands where the turn
+ * began: at that event where it is the recorded start, else at the inferred one.
  */
 export function turnStart(turn: Turn): Moment {
-  const { id, worker, seq, start: at } = turn;
-  return { kind: "running", turn: id, worker, seq, at, cause: null, by: null };
+  const { id, worker, seq, start: at, prompt: cause } = turn;
+  return { kind: "running", turn: id, worker, seq, at, cause, by: null };
 }
 
 function laneState(
@@ -126,7 +127,7 @@ function laneState(
 
   const heardSeq = lane.heard[search(lane.heard.length, (i) => (lane.heard[i] ?? seq) <= seq) - 1];
   const heard = heardSeq === undefined ? lane.first : recording.log.timeOf(heardSeq);
-  // An answer in a chat is no event, but the turn goes on from it (`answered`).
+  // An answer that only a chat knows is no event, but the turn goes on from it (`answered`).
   const awake = lane.requests.reduce(
     (last, { turn: asker, answeredAt }) =>
       asker !== null && asker === turn?.id && answeredAt !== null && answeredAt <= at

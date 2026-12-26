@@ -1,0 +1,11 @@
+# Reads turn/start and starts its turn, but never acknowledges the request,
+# and survives stdin EOF. The turn must be ended once, by the session.
+#DIRECTIVE IGNORE_STDIN_EOF
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+{"method":"turn/started","params":{"threadId":"@THREAD","turn":{"id":"019a7c00-0000-7000-8000-0000000000f1","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1790201250,"completedAt":null,"durationMs":null}}}
+#DIRECTIVE HANG

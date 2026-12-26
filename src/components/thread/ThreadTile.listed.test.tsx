@@ -156,7 +156,7 @@ describe("the card of a question that the server's list names", () => {
       listed: true,
       workers: new Map([[W, { id: W, state: "running", startedAt: "2026-12-24T12:00:00Z" }]]),
     });
-    vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue(undefined);
+    vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue({ applied: true });
   });
 
   it("is there after a reload in the middle of the question, and one answer goes out", async () => {

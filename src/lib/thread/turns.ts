@@ -667,7 +667,9 @@ function openTurn(id: string, worker: string, seq: number, at: number): Turn {
   return {
     id,
     worker,
+    prompt: null,
     outcome: "open",
+    cancelled: false,
     seq,
     at,
     start: at,

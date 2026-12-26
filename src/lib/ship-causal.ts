@@ -38,7 +38,11 @@ export function resultLabel(ok: boolean | null): "OK" | "Error" | "Pending" {
 }
 
 /** Exported for `ShipPreview.tsx` — see `resultLabel`'s doc. */
-export function turnStatusLabel(status: string | null): "Completed" | "Failed" | "In Progress" {
+export function turnStatusLabel({
+  status,
+  cancelled,
+}: Pick<CausalTurn, "status" | "cancelled">): "Completed" | "Stopped" | "Failed" | "In Progress" {
+  if (cancelled === true) return "Stopped";
   if (status === "ok") return "Completed";
   if (status === "error") return "Failed";
   return "In Progress";
@@ -51,7 +55,7 @@ function escapeCell(value: string): string {
 
 function renderToolCallRows(turns: readonly CausalTurn[]): string[] {
   return turns.flatMap((turn, index) => {
-    const turnLabel = `${index + 1} (${turnStatusLabel(turn.status)})`;
+    const turnLabel = `${index + 1} (${turnStatusLabel(turn)})`;
     if (turn.toolCalls.length === 0) return [`| ${turnLabel} | — | — | — |`];
     return turn.toolCalls.map((call) => {
       const target = call.target != null ? escapeCell(call.target) : "—";
@@ -214,7 +218,7 @@ function oneLine(value: string): string {
 }
 
 function renderTurnForPrompt(turn: CausalTurn, index: number): string {
-  const header = `Turn ${index + 1} (${turnStatusLabel(turn.status)}):`;
+  const header = `Turn ${index + 1} (${turnStatusLabel(turn)}):`;
   if (turn.toolCalls.length === 0) return `${header}\n  (No Tool Calls)`;
   const calls = turn.toolCalls
     .map(

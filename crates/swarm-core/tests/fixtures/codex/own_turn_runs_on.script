@@ -1,0 +1,14 @@
+# After the message's turn Codex runs one by itself for a thread goal, until it
+# is interrupted or the session ends.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-000000000011
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","rootTurnId":"@TURN","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":5}}}
+{"method":"turn/started","params":{"threadId":"@THREAD","turn":{"id":"019a7c00-0000-7000-8000-000000000012","rootTurnId":"@TURN","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1790201250,"completedAt":null,"durationMs":null}}}
+#DIRECTIVE EXPECT_REQUEST turn/interrupt
+#DIRECTIVE RESPOND {}
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"019a7c00-0000-7000-8000-000000000012","rootTurnId":"@TURN","items":[],"itemsView":"notLoaded","status":"interrupted","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":50}}}

@@ -19,6 +19,8 @@
 //!   substrate
 //! - `child_leases` — per-worker counts of provider children not yet
 //!   reaped, which a kill waits on before it removes the worktree
+//! - `delivery` — how far one line to a provider's stdin got, so an answer
+//!   counts as sent for every reader of it or for none
 //! - [`scheduler`] — priority + concurrency gating for agent turns
 //! - [`registry`] — live `Arc<dyn AgentSession>` handles keyed by
 //!   worker id, the counterpart to
@@ -26,6 +28,8 @@
 //! - `snapshot` — what a session keeps to answer
 //!   [`adapter::AgentSession::snapshot`]: the facts it announced and its
 //!   open questions
+//! - `unfinished` — the words of a block that still streams, which the log
+//!   gets if its turn ends before the block is complete
 //!
 //! ## Wiring
 //!
@@ -50,9 +54,13 @@ pub mod adapter;
 pub(crate) mod child_leases;
 pub mod claude_code;
 pub mod codex;
+mod delivery;
+#[cfg(test)]
+mod honesty;
 pub mod registry;
 pub mod scheduler;
 mod snapshot;
+mod unfinished;
 
 pub use adapter::{
     AgentAdapter, AgentSession, AgentSessionSnapshot, AgentSpawnSpec, AgentTurnStatus, BoxFuture,
@@ -64,7 +72,7 @@ pub use codex::{CodexAdapter, CodexSession};
 pub use registry::AgentSessionRegistry;
 pub use scheduler::{
     AgentScheduler, AgentSchedulerConfig, AgentTurnRequest, MAX_AGENT_CONCURRENCY,
-    MIN_AGENT_CONCURRENCY, TurnPriority, TurnSlots,
+    MIN_AGENT_CONCURRENCY, Reservation, TurnPriority, TurnSlots,
 };
 #[cfg(test)]
 pub(crate) use snapshot::listed_session;
@@ -75,6 +83,11 @@ pub(crate) use snapshot::listed_session;
 /// framer error), else [`stderr_snippet`] of the child's stderr tail
 /// (`Stderr: …` or `No Stderr Output`). Both adapters settle with it.
 pub(crate) const PROCESS_EXITED_WITHOUT_RECEIPT: &str = "Process Exited Without A Receipt";
+
+/// The settlement error of a turn whose provider child was not yet seen dead
+/// when the app closed its log
+/// ([`adapter::AgentSession::end_in_log`]).
+pub(crate) const APP_CLOSED_BEFORE_THE_TURN_ENDED: &str = "The App Closed Before This Turn Ended";
 
 cfg_select! {
     unix => {

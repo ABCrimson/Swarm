@@ -1,7 +1,6 @@
-# A server that keeps talking after its stdin closed. SWARM closes stdin
-# only after its teardown began, so none of the lines written after EOF
-# (a delta, a tool item, a message, an approval request and the turn's
-# completion) may reach the event log.
+# A server that keeps working after its stdin closed: a delta, a command, a
+# message, an approval request and the turn's completion come after EOF, and
+# then it hangs until it is killed.
 #DIRECTIVE EXPECT_REQUEST initialize
 #DIRECTIVE RESPOND_INITIALIZE
 #DIRECTIVE EXPECT_NOTIFICATION initialized

@@ -89,19 +89,27 @@ function formatTime(timestamp: string): string {
 
 // ── Pieces ──────────────────────────────────────────
 
-function toolStatus(call: ChatToolCall): "executing" | "complete" | "error" {
-  if (call.result === undefined) return "executing";
+/** A turn waits for every call that it starts, so one that a turn which is over left without a result never ran. */
+function toolStatus(call: ChatToolCall, live: boolean) {
+  if (call.result === undefined) return live ? "executing" : "not_run";
   return call.isError ? "error" : "complete";
 }
 
-function ToolCalls({ calls }: { readonly calls: readonly ChatToolCall[] }): React.ReactNode {
+function ToolCalls({
+  calls,
+  live = false,
+}: {
+  readonly calls: readonly ChatToolCall[];
+  /** Whether their turn still runs. */
+  readonly live?: boolean;
+}): React.ReactNode {
   return calls.map((call) => (
     <ToolCallDisplay
       key={call.id}
       name={call.name}
       input={call.input}
       result={call.result}
-      status={toolStatus(call)}
+      status={toolStatus(call, live)}
     />
   ));
 }
@@ -168,7 +176,7 @@ function LiveBubble({ live }: { readonly live: LiveTurn }): React.ReactElement {
       {live.phase === "queued" && <div className={META}>Waiting For A Free Stream Slot…</div>}
       {live.thinking && <Thinking text={settledStreamText(live.thinking)} open={!live.text} />}
       {live.text && <AIMessageStream content={live.text} isStreaming />}
-      <ToolCalls calls={live.toolCalls} />
+      <ToolCalls calls={live.toolCalls} live />
       {live.phase !== "queued" && idle && <div className={META}>Thinking…</div>}
     </div>
   );

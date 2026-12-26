@@ -83,7 +83,7 @@ const leaveEnd = (by = 400): void => {
 
 beforeEach(async () => {
   document.documentElement.setAttribute("data-shell", "");
-  vi.mocked(agentSendTurn).mockReset().mockResolvedValue(undefined);
+  vi.mocked(agentSendTurn).mockReset().mockResolvedValue({ requestId: "r", seq: 1 });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);

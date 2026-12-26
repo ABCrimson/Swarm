@@ -102,13 +102,13 @@ fn test_windows_upgrade_stops_the_daemon_then_stages_the_binary() {
 
 /// launchd's default `ExitTimeOut` (20 s) is shorter than swarmd's graceful
 /// shutdown can take; the plist matches the systemd unit's TimeoutStopSec.
-/// Both cover the worst case before the event drain (about 52.5 s: two 5 s
-/// connection drains, the 40 s `STOP_WORKERS_TIMEOUT`, 2.5 s of agent
+/// Both cover the worst case before the event drain (about 53.5 s: two 5 s
+/// connection drains, the 40 s `STOP_WORKERS_TIMEOUT`, 3.5 s of agent
 /// sessions) plus the drain's `DRAIN_CEILING`, so a service manager never
 /// kills swarmd before it can log a drain that overran its ceiling.
 #[test]
 fn test_service_units_wait_for_a_graceful_shutdown() {
-    const BEFORE_THE_DRAIN_SECS: u64 = 53;
+    const BEFORE_THE_DRAIN_SECS: u64 = 54;
     const STOP_WINDOW_SECS: u64 = 180;
     let ceiling = swarm_core::orchestration::engine::DRAIN_CEILING.as_secs();
     assert!(

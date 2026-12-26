@@ -46,7 +46,7 @@ use uuid::Uuid;
 use super::log::EventLog;
 use crate::error::AppError;
 use crate::events::{
-    Backlog, EventSink, Provenance, SwarmEvent, SystemLogPayload, WriterCmd, WriterMsg,
+    Ack, Backlog, EventSink, Provenance, SwarmEvent, SystemLogPayload, WriterCmd, WriterMsg,
 };
 
 /// The single ordered channel name every backend event is logically
@@ -582,11 +582,27 @@ impl<E: FnMut(&DomainEvent)> Writer<E> {
         }
         self.deliver(envelope);
 
-        // Non-blocking by oneshot construction: a dropped receiver
-        // (e.g. a cancelled IPC call) makes `send` return `Err`, which
-        // is ignored — the writer never waits on a disinterested caller.
-        if let Some(ack) = ack {
-            let _ = ack.send(self.seq);
+        // Non-blocking by oneshot construction: a receiver that is closed or
+        // dropped (e.g. a cancelled IPC call) makes `send` return `Err`, and
+        // the writer never waits on a disinterested caller. What the caller
+        // left for that case is recorded before anything else is, the shutdown
+        // barrier included.
+        if let Some(Ack { seq, unclaimed }) = ack
+            && let Err(row) = seq.send(self.seq)
+            && let Some(unclaimed) = unclaimed
+        {
+            let event = unclaimed();
+            if is_persistent(&event) {
+                self.backlog.accept_one();
+            }
+            self.record(WriterMsg {
+                event,
+                provenance: Provenance {
+                    origin_worker: None,
+                    cause_seq: Some(row),
+                },
+                ack: None,
+            });
         }
     }
 
@@ -880,6 +896,8 @@ mod tests {
                     worktree_aware: true,
                     interactive_permissions: false,
                 },
+                trust_tier: None,
+                resumed: None,
             }),
             SwarmEvent::AgentBlock(AgentBlockPayload {
                 worker_id,
@@ -887,6 +905,7 @@ mod tests {
                 block_index: 0,
                 kind: "text".to_string(),
                 content: serde_json::json!({}),
+                partial: None,
             }),
             SwarmEvent::AgentToolCall(AgentToolCallPayload {
                 worker_id,
@@ -911,6 +930,7 @@ mod tests {
                 suggested_decision: Some(PermissionDecision::Deny),
                 denial_subclass: None,
                 message: None,
+                expires_at_ms: None,
             }),
             SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
                 worker_id,
@@ -921,6 +941,8 @@ mod tests {
                 usage: None,
                 duration_ms: 10,
                 num_turns: Some(1),
+                cancelled: None,
+                request_id: None,
             }),
             SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
                 worker_id,
@@ -952,6 +974,7 @@ mod tests {
                 block_index: 0,
                 kind: "text".to_string(),
                 text: "hi".to_string(),
+                restart: None,
             }
         )));
     }
@@ -1127,12 +1150,69 @@ mod tests {
                 WriterCmd::Record(WriterMsg {
                     event: spawned(),
                     provenance: Provenance::default(),
-                    ack: Some(ack_tx),
+                    ack: Some(Ack {
+                        seq: ack_tx,
+                        unclaimed: None,
+                    }),
                 }),
                 msg(spawned()),
             ],
         );
         assert_eq!(seqs(&seen), vec![1, 2]);
+    }
+
+    /// A row whose caller gave up is followed by the event that caller left,
+    /// also when the shutdown barrier is already queued behind it. A row whose
+    /// seq was taken, or that the log dropped, is followed by nothing.
+    #[test]
+    fn test_an_unclaimed_row_is_followed_by_the_event_its_caller_left() {
+        let row = |claimed: bool| {
+            let (seq, written) = oneshot::channel();
+            let record = WriterCmd::Record(WriterMsg {
+                event: spawned(),
+                provenance: Provenance::default(),
+                ack: Some(Ack {
+                    seq,
+                    unclaimed: Some(Box::new(|| {
+                        SwarmEvent::WorkerKilled(crate::events::WorkerKilledPayload {
+                            worker_id: Uuid::nil(),
+                        })
+                    })),
+                }),
+            });
+            (record, claimed.then_some(written))
+        };
+        let (given_up, _) = row(false);
+        let (taken, _written) = row(true);
+        let (done_tx, done_rx) = mpsc::sync_channel(1);
+        let (log, seen) = drive(
+            EventLog::open_in_memory().unwrap(),
+            vec![taken, given_up, WriterCmd::Shutdown(done_tx)],
+        );
+        assert_eq!(done_rx.recv().unwrap().unwrap(), 3);
+        assert_eq!(seqs(&seen), [1, 2, 3]);
+        let stored = log.events_since(0, 10).unwrap();
+        let rows: Vec<_> = stored
+            .iter()
+            .map(|row| (row.event_type.as_str(), row.cause_seq))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("worker_spawned", None),
+                ("worker_spawned", None),
+                ("worker_killed", Some(2)),
+            ]
+        );
+
+        let mut p = probe();
+        p.writer.log.break_table("events");
+        let (WriterCmd::Record(dropped), _) = row(false) else {
+            unreachable!("a record")
+        };
+        p.writer.record(dropped);
+        let emitted = p.emitted.lock();
+        assert_matches!(&emitted[..], [only] if matches!(only.event, SwarmEvent::SystemLog(_)));
     }
 
     type BoxedEmit = Box<dyn FnMut(&DomainEvent)>;
@@ -1171,7 +1251,10 @@ mod tests {
         let msg = WriterMsg {
             event,
             provenance: Provenance::default(),
-            ack: Some(tx),
+            ack: Some(Ack {
+                seq: tx,
+                unclaimed: None,
+            }),
         };
         (msg, rx)
     }

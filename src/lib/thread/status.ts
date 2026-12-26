@@ -155,6 +155,8 @@ function openRequest(input: StatusInput): PermissionRequest | null {
       outlived: false,
       expires: expiresAtMs,
       answeredAt: null,
+      by: null,
+      note: null,
     });
   }
   // An answer names the id, and Codex counts from 0 again in every process: an

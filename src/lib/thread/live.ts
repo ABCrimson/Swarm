@@ -18,7 +18,7 @@ import { CODEX_ASKS, type PermissionRequest } from "#lib/recorder/recording";
  * undefined until the server's list, or an event, has said them.
  */
 export interface LiveSession extends AgentSessionStartedPayload {
-  readonly trustTier?: TrustTier | undefined;
+  readonly trustTier?: TrustTier | null | undefined;
   /** Null when no turn runs. */
   readonly turn?: OpenTurn | null | undefined;
   readonly openPermissions?: readonly OpenPermission[] | undefined;

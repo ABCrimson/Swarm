@@ -16,6 +16,7 @@ use super::tier::child_env;
 use super::wire::{self, ControlResponse, Inbound, InitializeResponse};
 use super::{EXIT_POLL_INTERVAL, SHUTDOWN_GRACE};
 use crate::agent::child_leases::ChildLease;
+use crate::agent::delivery::{self, Delivery};
 use crate::agent::is_executable_file;
 use crate::error::AppError;
 use crate::worker::proc::{PipedHandle, StderrTail, spawn_piped, write_to_piped};
@@ -83,9 +84,11 @@ fn program_in(dir: &Path, program: &str, windows: bool) -> Option<PathBuf> {
 // ── Child process plumbing ───────────────────────────────────────────
 
 /// One line bound for the child's stdin, with an optional completion
-/// signal for callers that need to know the write landed.
+/// signal for callers that need to know the write landed, and the
+/// [`Delivery`] of a line that may be voided before it is written.
 struct StdinFrame {
     line: String,
+    delivery: Option<Arc<Delivery>>,
     ack: Option<oneshot::Sender<Result<(), String>>>,
 }
 
@@ -105,10 +108,26 @@ impl StdinWriter {
         std::thread::Builder::new()
             .name("claude-code-stdin".to_owned())
             .spawn(move || {
-                while let Some(StdinFrame { line, ack }) = frames.blocking_recv() {
+                while let Some(StdinFrame {
+                    line,
+                    delivery,
+                    ack,
+                }) = frames.blocking_recv()
+                {
+                    if delivery.as_ref().is_some_and(|delivery| !delivery.begin()) {
+                        if let Some(ack) = ack {
+                            ack.send(Err(delivery::WITHDRAWN.to_owned())).ok();
+                        }
+                        continue;
+                    }
                     let written = write_to_piped(stdin.as_mut(), line.as_bytes())
                         .map_err(|error| format!("{error:#}"));
                     let failed = written.is_err();
+                    // Before the acknowledgement, so whoever it wakes finds
+                    // the outcome here.
+                    if let Some(delivery) = delivery {
+                        delivery.finish(!failed);
+                    }
                     if let Some(ack) = ack {
                         // The caller may have stopped waiting; the write
                         // happened (or failed) either way.
@@ -135,21 +154,34 @@ impl StdinWriter {
     /// only this: it must never wait on stdin, or a child blocked writing
     /// stdout while not reading stdin would deadlock the pair.
     pub(super) fn send(&self, line: String) -> bool {
-        self.enqueue(StdinFrame { line, ack: None })
+        self.enqueue(StdinFrame {
+            line,
+            delivery: None,
+            ack: None,
+        })
     }
 
-    /// Queues `line` and resolves once it has been written and flushed.
-    pub(super) async fn write(&self, line: String) -> Result<(), String> {
+    /// Queues `line` at once; the future resolves once it has been written
+    /// and flushed, or skipped because `delivery` was voided first.
+    pub(super) fn write(
+        &self,
+        line: String,
+        delivery: &Arc<Delivery>,
+    ) -> impl Future<Output = Result<(), String>> + use<> {
         let (ack, written) = oneshot::channel();
-        if !self.enqueue(StdinFrame {
+        let queued = self.enqueue(StdinFrame {
             line,
+            delivery: Some(Arc::clone(delivery)),
             ack: Some(ack),
-        }) {
-            return Err("Stdin Is Closed".to_owned());
+        });
+        async move {
+            if !queued {
+                return Err("Stdin Is Closed".to_owned());
+            }
+            written
+                .await
+                .unwrap_or_else(|_| Err("The Stdin Writer Stopped".to_owned()))
         }
-        written
-            .await
-            .unwrap_or_else(|_| Err("The Stdin Writer Stopped".to_owned()))
     }
 
     /// Closes stdin once every queued line has been written.
@@ -434,4 +466,97 @@ pub(super) async fn handshake(
         }
     }
     Err(HandshakeError::Exited)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use parking_lot::{Condvar, Mutex};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct PipeState {
+        open: bool,
+        writing: bool,
+        written: Vec<u8>,
+    }
+
+    /// A pipe whose reader takes nothing until its [`Gate`] opens.
+    #[derive(Clone)]
+    struct GatedPipe(Arc<(Mutex<PipeState>, Condvar)>);
+
+    struct Gate(GatedPipe);
+
+    impl Gate {
+        fn open(&self) {
+            let (state, changed) = &*self.0.0;
+            state.lock().open = true;
+            changed.notify_all();
+        }
+    }
+
+    impl GatedPipe {
+        fn new() -> (Gate, Self) {
+            let pipe = Self(Arc::default());
+            (Gate(pipe.clone()), pipe)
+        }
+
+        fn wait_while(&self, what: &str, mut waiting: impl FnMut(&PipeState) -> bool) {
+            let (state, changed) = &*self.0;
+            let mut state = state.lock();
+            let result =
+                changed.wait_while_for(&mut state, |state| waiting(state), Duration::from_secs(10));
+            assert!(
+                !result.timed_out(),
+                "no {what}; the pipe holds {:?}",
+                String::from_utf8_lossy(&state.written)
+            );
+        }
+
+        fn wait_until_writing(&self) {
+            self.wait_while("write", |state| !state.writing);
+        }
+
+        fn wait_for(&self, text: &str) {
+            self.wait_while(text, |state| state.written != text.as_bytes());
+        }
+    }
+
+    impl Write for GatedPipe {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let (state, changed) = &*self.0;
+            let mut state = state.lock();
+            state.writing = true;
+            changed.notify_all();
+            changed.wait_while(&mut state, |state| !state.open);
+            state.written.extend_from_slice(bytes);
+            changed.notify_all();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A line voided while an earlier one holds the pipe never reaches it, and
+    /// the lines after it still do.
+    #[tokio::test]
+    async fn test_a_voided_line_is_skipped_and_the_next_is_written() {
+        let (gate, pipe) = GatedPipe::new();
+        let stdin = StdinWriter::start(Box::new(pipe.clone())).unwrap();
+        assert!(stdin.send("first\n".to_owned()));
+        pipe.wait_until_writing();
+        let voided = Arc::new(Delivery::default());
+        let answer = stdin.write("answer\n".to_owned(), &voided);
+        let answer = tokio::spawn(answer);
+        tokio::task::yield_now().await;
+        voided.void();
+        assert!(stdin.send("last\n".to_owned()));
+        gate.open();
+        assert!(answer.await.unwrap().is_err());
+        pipe.wait_for("first\nlast\n");
+    }
 }

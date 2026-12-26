@@ -397,6 +397,13 @@ pub fn do_spawn_worker(
     config: WorkerConfig,
     provenance: Provenance,
 ) -> Result<Uuid, AppError> {
+    // Once, before anything reads it: the log line, the branch's slug, the
+    // registry and `worker_spawned` all take the name from here. A slug would
+    // hide a credential from any redaction after it.
+    let config = WorkerConfig {
+        name: crate::redact::redact(&config.name),
+        ..config
+    };
     tracing::info!(
         name = %config.name,
         env_key_count = config.env.len(),

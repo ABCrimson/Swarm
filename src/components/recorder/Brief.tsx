@@ -265,6 +265,12 @@ function Digest({
           Did Not{sum.finished.length === 0 && " Finish"}.{" "}
         </>
       )}
+      {sum.unsent.length > 0 && (
+        <>
+          {count("unsent", sum.unsent, pluralize("Message", sum.unsent.length))}{" "}
+          {sum.unsent.length === 1 ? "Was" : "Were"} Not Sent.{" "}
+        </>
+      )}
       {shipped && (
         <>{count("shipped", sum.shipped, pluralize("Ship", sum.shipped.length))} Went Out</>
       )}

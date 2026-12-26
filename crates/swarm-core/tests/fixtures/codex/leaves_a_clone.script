@@ -1,0 +1,8 @@
+# Codex clones its plugin catalog into the worker's home from its first moment,
+# exits as soon as its stdin closes, and leaves the clone running.
+#DIRECTIVE LEAVE_A_CLONE
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001

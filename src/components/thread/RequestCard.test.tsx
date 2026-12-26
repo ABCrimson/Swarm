@@ -89,7 +89,7 @@ describe("RequestCard", () => {
     installIntersectionObserver({ intersecting: false });
     feed.recording = recording;
     useAnswers.setState({ answers: new Map() });
-    respond.mockReset().mockResolvedValue(undefined);
+    respond.mockReset().mockResolvedValue({ applied: true });
   });
 
   it("shows what is asked, whole, and when it is denied by itself", () => {

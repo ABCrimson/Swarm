@@ -4,7 +4,13 @@
 
 import { escapeForDisplay } from "#lib/display-escape";
 import { elapsed } from "#lib/recorder/clock";
-import { type Moment, type Recording, tornAfter, waitedUntil } from "#lib/recorder/recording";
+import {
+  type Moment,
+  type Recording,
+  tornAfter,
+  waitedUntil,
+  wasStopped,
+} from "#lib/recorder/recording";
 
 /** The colour roles of a mark: the strip's inks and the stylesheet's `data-tone`. */
 export type Tone = "text" | "work" | "wait" | "fail" | "good" | "still";
@@ -33,6 +39,8 @@ const GLYPHS = {
   interrupted: glyph("disc", "still", PAUSE),
   cut: glyph("disc", "still", PAUSE),
   silent: glyph("ring", "work", `M-1.8-1.8C-1.6-3.6 1.9-3.6 1.9-1.6 1.9-.3 0-.3 0 1M0 3.3${DOT}`),
+  sent: glyph("ring", "text"),
+  unsent: glyph("disc", "fail", CROSS),
   asked: glyph("disc", "wait", EXCLAIM),
   timedOut: glyph("disc", "wait", "M0-3.2V.2L2.3 1.7"),
   denied: glyph("disc", "wait", MINUS),
@@ -59,6 +67,7 @@ const WEIGHTS: Readonly<Record<keyof typeof GLYPHS | "waiting" | "waited", numbe
   killed: 88,
   exited: 87,
   failed: 86,
+  unsent: 85,
   timedOut: 84,
   waited: 72,
   denied: 68,
@@ -77,6 +86,7 @@ const WEIGHTS: Readonly<Record<keyof typeof GLYPHS | "waiting" | "waited", numbe
   file: 10,
   state: 9,
   running: 8,
+  sent: 8,
   other: 8,
   finished: 0,
 };
@@ -147,9 +157,22 @@ export function markOf(
       return plain("other", titled(moment.type));
     case "exited": {
       const lane = moment.worker === null ? undefined : recording.lanes.get(moment.worker);
+      if (lane !== undefined && wasStopped(lane, moment.seq)) return plain("interrupted", STOPPED);
       const ended = lane?.kind !== "unknown" && lane?.ends.some(({ seq }) => seq === moment.seq);
       return plain("exited", ended || lane?.kind === "chat" ? LABELS.exited : "Shell Exited");
     }
+    case "interrupted":
+    case "cut":
+      return plain(
+        moment.kind,
+        recording.turns.get(moment.turn)?.cancelled ? STOPPED : LABELS[moment.kind],
+      );
+    case "unsent":
+      // One that a person took back is no failure to send it.
+      return plain(
+        recording.prompts.get(moment.prompt)?.cancelled ? "interrupted" : "unsent",
+        LABELS.unsent,
+      );
     case "called":
       return plain("other", "Tool Call");
     case "result":
@@ -161,6 +184,9 @@ export function markOf(
   }
 }
 
+/** What a person ended. */
+const STOPPED = "Stopped";
+
 const LABELS = {
   spawned: "Started",
   chat: "Chat Turn",
@@ -170,6 +196,8 @@ const LABELS = {
   interrupted: "Interrupted",
   cut: "Cut Off",
   silent: "Went Silent",
+  sent: "Message",
+  unsent: "Message Not Sent",
   refused: "Refused",
   commit: "Commit",
   shipped: "Shipped",

@@ -6,7 +6,12 @@ import { HighlightedJson } from "./HighlightedJson.tsx";
 
 // ── Types ───────────────────────────────────────────
 
-type ToolStatus = "executing" | "complete" | "error";
+/**
+ * `not_run`, `stopped` and `unknown` are the calls that are over without a
+ * result to judge them by: never allowed, stopped by a person, and with an
+ * outcome nobody knows. None of the three is a fault.
+ */
+type ToolStatus = "executing" | "complete" | "error" | "not_run" | "stopped" | "unknown";
 
 interface ToolCallDisplayProps {
   /** Tool name (e.g., "spawn_worker"). */
@@ -23,7 +28,13 @@ const STATUS_LABEL: Record<ToolStatus, string> = {
   executing: "Executing",
   complete: "Complete",
   error: "Error",
+  not_run: "Not Run",
+  stopped: "Stopped",
+  unknown: "Outcome Unknown",
 };
+
+/** The statuses that the card also says in words: their marks alone would leave a reader guessing. */
+const SPOKEN: ReadonlySet<ToolStatus> = new Set(["not_run", "stopped", "unknown"]);
 
 // ── Styles (utilities; literals with no token wait for the W4.8 design direction (docs/roadmap.md)) ──
 
@@ -145,6 +156,24 @@ function StatusGlyph({ status }: { readonly status: ToolStatus }): React.ReactEl
       return (
         <GlyphIcon className="text-rose">
           <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
+        </GlyphIcon>
+      );
+    case "not_run":
+      return (
+        <GlyphIcon className="text-fg-dim">
+          <path d="M5.5 12h13" />
+        </GlyphIcon>
+      );
+    case "stopped":
+      return (
+        <GlyphIcon className="text-fg-dim">
+          <path d="M7 7h10v10H7z" />
+        </GlyphIcon>
+      );
+    case "unknown":
+      return (
+        <GlyphIcon className="text-fg-dim">
+          <path d="M8 9a4 4 0 1 1 5.6 3.7c-1 .5-1.6 1.2-1.6 2.3M12 19h.01" />
         </GlyphIcon>
       );
   }
@@ -316,6 +345,11 @@ export function ToolCallDisplay({
         <Pill tone="neutral" size="sm" className={`font-mono ${badgeClasses}`}>
           {escapeForDisplay(name)}
         </Pill>
+        {SPOKEN.has(status) && (
+          <span className="shrink-0 font-sans text-(length:--text-xs) text-fg-dim">
+            {STATUS_LABEL[status]}
+          </span>
+        )}
         <span className={CHEVRON} aria-hidden="true">
           <span className="group-open:hidden">▾</span>
           <span className="hidden group-open:inline">▴</span>

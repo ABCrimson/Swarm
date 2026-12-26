@@ -28,6 +28,8 @@ const REQUEST: PermissionRequest = {
   outlived: false,
   expires: null,
   answeredAt: null,
+  by: null,
+  note: null,
 };
 
 /** The agent chat's row of a request, as `agent_permission_request` makes it. */
@@ -76,7 +78,7 @@ describe("useAnswers", () => {
         interactivePermissions: true,
       },
     });
-    respond.mockReset().mockResolvedValue(undefined);
+    respond.mockReset().mockResolvedValue({ applied: true });
   });
 
   it("sends one command, whoever presses and however often", async () => {

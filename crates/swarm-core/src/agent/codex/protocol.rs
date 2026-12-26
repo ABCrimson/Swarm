@@ -23,6 +23,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
+use uuid::Uuid;
 
 /// The codex-cli release these shapes were verified against: the newest
 /// schema snapshot under `tests/fixtures/codex/schema/`.
@@ -445,6 +446,10 @@ pub struct TurnStartParams<'a> {
     pub thread_id: &'a str,
     /// The user's input.
     pub input: [UserInput<'a>; 1],
+    /// SWARM's id for the message, which the server gives back as `clientId`
+    /// of the message's echo ([`Item::UserMessage`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_user_message_id: Option<Uuid>,
 }
 
 /// One `turn/start` input item.
@@ -485,12 +490,27 @@ pub struct Turn {
     pub id: String,
     /// Lifecycle status.
     pub status: TurnStatus,
+    /// The first turn of the chain of work that led to this one.
+    #[serde(default)]
+    pub root_turn_id: Option<String>,
     /// Populated when `status` is `failed` (and sometimes `interrupted`).
     #[serde(default)]
     pub error: Option<TurnError>,
     /// Wall-clock duration, once known (signed on the wire).
     #[serde(default)]
     pub duration_ms: Option<i64>,
+}
+
+impl Turn {
+    /// The turn carries on an earlier one, as those Codex runs by itself for a
+    /// thread goal do. A `turn/start` that names no root, as this adapter's,
+    /// begins a turn that is its own root, but so does the first turn of a goal
+    /// after a `thread/resume` (measured, 0.181.0-alpha.18, 2026-12-25).
+    pub fn continues_another(&self) -> bool {
+        self.root_turn_id
+            .as_ref()
+            .is_some_and(|root| *root != self.id)
+    }
 }
 
 /// A turn's lifecycle status.
@@ -637,7 +657,11 @@ pub struct DeltaNotification {
 )]
 pub enum Item {
     /// Echo of the user's own input.
-    UserMessage,
+    UserMessage {
+        /// The `clientUserMessageId` it was sent with.
+        #[serde(default)]
+        client_id: Option<String>,
+    },
     /// Assistant text.
     AgentMessage {
         /// Item id.
@@ -749,6 +773,9 @@ impl ItemStatus {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalRequest {
+    /// The thread that asks: this session's, or a sub-agent's.
+    #[serde(default)]
+    pub thread_id: Option<String>,
     /// The turn the gated item belongs to.
     pub turn_id: String,
     /// `item/permissions/requestApproval` only: the requested profile.

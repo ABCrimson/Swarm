@@ -57,7 +57,7 @@ describe("ThreadComposer", () => {
   beforeEach(() => {
     store = createStore();
     useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
-    vi.mocked(agentSendTurn).mockReset().mockResolvedValue(undefined);
+    vi.mocked(agentSendTurn).mockReset().mockResolvedValue({ requestId: "r", seq: 1 });
     vi.mocked(agentCancel).mockReset().mockResolvedValue(undefined);
   });
 

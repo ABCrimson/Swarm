@@ -53,7 +53,8 @@ Rewrite the adapter for the control protocol of 2.1.28x (oldest supported CLI: `
   child ([ADR-0038](0038-agent-provider-trust-model.md)). Subagent frames carry `parent_tool_use_id` and are
   kept out of the transcript.
 - **Teardown** runs once, in its own task: an idle session closes stdin and lets the CLI exit (3 s
-  grace), a busy one is killed, and an in-flight turn gets a synthesised settlement.
+  grace) and a busy one is killed. A CLI works on until it is dead, so its output is read to the end before
+  an in-flight turn gets a synthesised settlement: a `result` found there settles the turn instead.
 - Stdin writes run on a dedicated thread, never on a Tokio worker.
 
 ## Consequences

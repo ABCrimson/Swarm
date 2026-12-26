@@ -81,15 +81,17 @@ const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// How long shutdown waits for workers to stop. A kill abandons an agent
 /// attach's handshake at once and waits only for session teardowns and
-/// reaps. Its worst case, all kills running at once (ADR-0040), is 26 s:
-/// up to two idle-session stdin-EOF graces of 3 s each (`SHUTDOWN_GRACE`
-/// in `claude_code.rs`, `graceful_exit` in `codex.rs`), one for an attach
+/// reaps. Its worst case, all kills running at once (ADR-0040), is about 30 s:
+/// up to two idle-session stdin-EOF graces of at most 3 s each
+/// (`SHUTDOWN_GRACE` in `claude_code.rs`; `graceful_exit` in `codex.rs` is
+/// 1 s), one for an attach
 /// whose handshake finished as the close began (`begin_close` waits for
 /// its shutdown) and one for the session registered before it
 /// (`take_session` then `shutdown`), each plus the process-tree kill; then
 /// up to 10 s for an abandoned attach's CLI to be reaped (`CHILD_REAP_WAIT`
 /// in `commands/worker.rs`) and, for a Codex worker, up to 10 s more for
-/// its private home's children (`HOME_RELEASE_WAIT` in `codex.rs`). The
+/// its private home's children (`HOME_RELEASE_WAIT` in `codex.rs`) and 5 s
+/// for deleting the home (`REMOVE_LIMIT` in `codex/home.rs`). The
 /// budget leaves a margin over that, and
 /// `swarmd.service` and the launchd plist size their stop timeouts from it
 /// and the event drain's `DRAIN_CEILING`.
@@ -431,8 +433,29 @@ async fn serve(
     Ok(())
 }
 
+/// The log filter for `rust_log`, else [`DEFAULT_LOG_FILTER`]. Whatever it asks
+/// for, the WebSocket library stays at `debug`: at `trace` it prints every frame
+/// whole, with the daemon token and the messages people send in it.
+fn log_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
+    use tracing_subscriber::EnvFilter;
+    // A directive for one of its modules would win over the one added here.
+    let asked = rust_log.map(|rust_log| {
+        let others: Vec<_> = rust_log
+            .split(',')
+            .filter(|directive| !directive.trim_start().starts_with("tungstenite"))
+            .collect();
+        others.join(",")
+    });
+    asked
+        .filter(|directives| !directives.is_empty())
+        .and_then(|directives| EnvFilter::try_new(directives).ok())
+        .unwrap_or_else(|| EnvFilter::new(DEFAULT_LOG_FILTER))
+        .add_directive("tungstenite=debug".parse().expect("a valid directive"))
+}
+
 /// Logs to `log_file` (appended, never with color) or to stderr (colored
-/// only on a terminal). `RUST_LOG` overrides [`DEFAULT_LOG_FILTER`].
+/// only on a terminal). `RUST_LOG` overrides [`DEFAULT_LOG_FILTER`]
+/// ([`log_filter`]).
 ///
 /// Lines are written by a dedicated thread, so logging from a Tokio worker
 /// never waits on the disk. The returned guard owns that thread: dropping it
@@ -440,9 +463,7 @@ async fn serve(
 /// hook's stderr report, because under the Windows task stderr goes nowhere.
 fn init_tracing(log_file: Option<&Path>) -> io::Result<WorkerGuard> {
     use tracing_appender::non_blocking::NonBlockingBuilder;
-    use tracing_subscriber::EnvFilter;
-    let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER));
+    let filter = log_filter(std::env::var("RUST_LOG").ok().as_deref());
     let builder = || {
         NonBlockingBuilder::default()
             // Past 128,000 queued lines a logging thread waits for the
@@ -668,6 +689,39 @@ async fn stop_runtime(state: &AppState, runtime: Runtime) {
 mod tests {
     use super::*;
 
+    /// The WebSocket library prints whole frames at `trace`: the daemon token
+    /// in a `hello`, and every message a person sends.
+    #[test]
+    fn test_no_rust_log_puts_websocket_frames_in_the_log() {
+        #[derive(Clone, Default)]
+        struct Buf(std::sync::Arc<parking_lot::Mutex<Vec<u8>>>);
+        impl io::Write for Buf {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        for rust_log in ["trace", "tungstenite=trace", "tungstenite::protocol=trace"] {
+            let buf = Buf::default();
+            let writer = buf.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_env_filter(log_filter(Some(rust_log)))
+                .with_writer(move || writer.clone())
+                .finish();
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::trace!(target: "tungstenite::protocol", "Received message secret");
+                tracing::trace!(target: "tungstenite::protocol::frame", "writing frame secret");
+                tracing::warn!(target: "tungstenite::protocol", "a warning");
+            });
+            let text = String::from_utf8(buf.0.lock().clone()).unwrap();
+            assert!(!text.contains("secret"), "{rust_log}: {text}");
+            assert!(text.contains("a warning"), "{rust_log}: {text}");
+        }
+    }
+
     /// A log past the rotation size moves to `<path>.1` on open and a fresh
     /// file starts; a small one is appended to in place.
     #[test]
@@ -723,15 +777,17 @@ mod tests {
     }
 
     /// A kill waits for session teardowns, never for a handshake (ADR-0040):
-    /// up to two of an adapter's 3 s stdin-EOF graces (`SHUTDOWN_GRACE` in
-    /// `claude_code.rs`, `graceful_exit` in `codex.rs`, neither public),
+    /// up to two of an adapter's stdin-EOF graces, at most 3 s each
+    /// (`SHUTDOWN_GRACE` in `claude_code.rs`, `graceful_exit` in `codex.rs`,
+    /// neither public),
     /// one for an attach whose handshake finished as the close began
     /// (`AgentSessionRegistry::begin_close` waits for it) and one for the
     /// session registered before (`kill_worker`'s `take_session` and
     /// `shutdown`), up to 10 s for an abandoned attach's CLI to be reaped
     /// (`CHILD_REAP_WAIT` in `commands/worker.rs`, not public) and, for a
     /// Codex worker, up to 10 s for its home's children to be reaped
-    /// (`HOME_RELEASE_WAIT` in `codex.rs`). A budget at or under that sum
+    /// (`HOME_RELEASE_WAIT` in `codex.rs`) and 5 s to delete the home
+    /// (`REMOVE_LIMIT` in `codex/home.rs`). A budget at or under that sum
     /// would abandon a kill mid-teardown and leave the worker's worktree
     /// unreconciled.
     #[test]
@@ -739,12 +795,14 @@ mod tests {
         const SESSION_TEARDOWN_GRACE: Duration = Duration::from_secs(3);
         const CHILD_REAP_WAIT: Duration = Duration::from_secs(10);
         const CODEX_HOME_RELEASE_WAIT: Duration = Duration::from_secs(10);
+        const CODEX_HOME_REMOVE_LIMIT: Duration = Duration::from_secs(5);
         assert!(
             STOP_WORKERS_TIMEOUT
                 > SESSION_TEARDOWN_GRACE
                     + SESSION_TEARDOWN_GRACE
                     + CHILD_REAP_WAIT
-                    + CODEX_HOME_RELEASE_WAIT,
+                    + CODEX_HOME_RELEASE_WAIT
+                    + CODEX_HOME_REMOVE_LIMIT,
             "{STOP_WORKERS_TIMEOUT:?} leaves no room to tear a session down and wait for its reaps"
         );
     }

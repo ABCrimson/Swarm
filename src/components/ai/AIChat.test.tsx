@@ -13,7 +13,7 @@ import { type ChatResponse, streamMessage } from "#lib/anthropic";
 import { agentTurnStarted } from "#lib/tauri";
 import { executeTool, resetToolApprovals } from "#lib/tools";
 import { useAiStore } from "#store/ai";
-import { EMPTY_THREAD, useMessageHistoryStore } from "#store/message-history";
+import { type ChatMessage, EMPTY_THREAD, useMessageHistoryStore } from "#store/message-history";
 import { selectedModelAtom } from "#store/ui";
 
 vi.mock(import("#lib/anthropic"), async (importOriginal) => ({
@@ -103,6 +103,24 @@ describe("AIChat", () => {
     expect(
       screen.getByText(/, Answered By claude-haiku \(Refusal Fallback\)$/),
     ).toBeInTheDocument();
+  });
+
+  it("shows a call that a stopped turn left without a result as not run, not as running", () => {
+    const call = { id: "toolu_1", name: "run_command", input: {} };
+    const message: ChatMessage = {
+      id: "77777777-8888-4999-8aaa-bbbbbbbbbbbb",
+      role: "assistant",
+      content: "",
+      timestamp: "2026-11-04T09:30:00.000Z",
+      toolCalls: [call],
+      notice: { tone: "info", text: "Cancelled" },
+    };
+    useMessageHistoryStore.setState({
+      threads: new Map([[W, { ...EMPTY_THREAD, messages: [message] }]]),
+    });
+    render(<AIChat workerId={W} />);
+    expect(screen.getByLabelText("Tool Call: run_command, Not Run")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Executing/)).toBeNull();
   });
 
   it("spells the invisible characters of thinking, a notice and the thread's error", () => {

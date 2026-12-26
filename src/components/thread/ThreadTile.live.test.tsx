@@ -137,8 +137,8 @@ describe("the tile while its thread lives", () => {
       workers: new Map([[W, { id: W, state: "running", startedAt: "2026-12-24T12:00:00Z" }]]),
     });
     chat().setSession(W, session, 0);
-    vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue(undefined);
-    vi.mocked(agentSendTurn).mockReset().mockResolvedValue(undefined);
+    vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue({ applied: true });
+    vi.mocked(agentSendTurn).mockReset().mockResolvedValue({ requestId: "r", seq: 1 });
   });
 
   it("keeps the running turn's line on it, and calls the message behind it queued", () => {

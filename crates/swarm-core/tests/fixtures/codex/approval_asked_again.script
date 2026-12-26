@@ -1,0 +1,13 @@
+# Asks, and asks another thing under the same request id (7) before anyone
+# answered: the first question is gone, the second is answered.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-0000000000e1
+{"id":7,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"@THREAD","turnId":"@TURN","itemId":"cmd-1","startedAtMs":1790201250000,"environmentId":null,"reason":"needs network","command":"curl example.com","cwd":"/work"}}
+{"id":7,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"@THREAD","turnId":"@TURN","itemId":"cmd-2","startedAtMs":1790201250000,"environmentId":null,"reason":"needs network","command":"rm -rf build","cwd":"/work"}}
+#DIRECTIVE EXPECT_RESPONSE 7
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":700}}}

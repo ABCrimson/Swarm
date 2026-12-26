@@ -1,0 +1,16 @@
+# A resumed thread whose goal runs a turn by itself: with no turn before it in
+# this process, its rootTurnId is its own id (measured, 0.181.0-alpha.18). It
+# starts and ends while the message waits for its acknowledgement. The
+# message's own turn starts before its acknowledgement comes, too.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/resume
+#DIRECTIVE RESPOND_THREAD_RESUME
+#DIRECTIVE EXPECT_REQUEST turn/start
+{"method":"turn/started","params":{"threadId":"@THREAD","turn":{"id":"019a7c00-0000-7000-8000-000000000012","rootTurnId":"019a7c00-0000-7000-8000-000000000012","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1790201250,"completedAt":null,"durationMs":null}}}
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"019a7c00-0000-7000-8000-000000000012","rootTurnId":"019a7c00-0000-7000-8000-000000000012","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":5}}}
+{"method":"turn/started","params":{"threadId":"@THREAD","turn":{"id":"019a7c00-0000-7000-8000-000000000013","rootTurnId":"019a7c00-0000-7000-8000-000000000013","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1790201250,"completedAt":null,"durationMs":null}}}
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-000000000013
+{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m","text":"the answer","phase":null},"threadId":"@THREAD","turnId":"@TURN","completedAtMs":1}}
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","rootTurnId":"@TURN","items":[],"itemsView":"notLoaded","status":"failed","error":{"message":"boom","codexErrorInfo":null,"additionalDetails":null},"startedAt":1790201250,"completedAt":1790201252,"durationMs":5}}}
