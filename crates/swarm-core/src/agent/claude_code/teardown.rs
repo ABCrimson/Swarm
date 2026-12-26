@@ -1,5 +1,6 @@
 //! Session teardown: runs exactly once, in its own task.
 
+use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -8,6 +9,7 @@ use super::SHUTDOWN_GRACE;
 use super::process::{kill_tree_and_reap, reap_after_stop};
 use super::state::{Shared, Stop};
 use crate::agent::adapter::{AgentTurnStatus, ExitSummary};
+use crate::agent::snapshot::End;
 use crate::agent::{
     PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, drained_stderr_snippet, signal_name,
 };
@@ -48,25 +50,25 @@ pub(super) async fn teardown(shared: &Arc<Shared>, stop: Stop) -> ExitSummary {
         })
 }
 
-/// Claims the in-flight turn and the child in one critical section,
-/// stops the child and its process tree and reaps the child in one
-/// blocking task ([`stop_tree`]: an idle CLI gets its stdin EOF and a
+/// Claims the in-flight turn, the open asks and the child in one critical
+/// section, stops the child and its process tree and reaps the child in
+/// one blocking task ([`stop_tree`]: an idle CLI gets its stdin EOF and a
 /// grace to exit, a busy one is killed before its stdin closes; then
-/// [`reap_after_stop`]), synthesizes Condition B's settlement for a turn
-/// that never got its receipt, emits `agent_session_exited`, and
-/// publishes the exit summary. A stop that panics is logged and the child's
+/// [`reap_after_stop`]), ends the asks ([`End::Closed`]), synthesizes
+/// Condition B's settlement for a turn that never got its receipt, emits
+/// `agent_session_exited`, and publishes the exit summary. A stop that panics is logged and the child's
 /// tree is still killed and the child reaped ([`kill_tree_and_reap`]); a
 /// reap whose task panics is logged and the teardown goes on with no exit
 /// status.
 async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
-    let (in_flight, child) = {
+    let (in_flight, asks, child) = {
         let mut inner = shared.state.lock();
         inner.closing = true;
-        inner.asks.clear();
+        let asks = mem::take(&mut inner.asks);
         inner.control_waiters.clear();
         let turn = inner.turn.take();
         shared.publish_in_flight(None);
-        (turn, inner.child.take())
+        (turn, asks, inner.child.take())
     };
     // An idle CLI ends its session at stdin EOF; a busy one is killed at
     // once (a zero grace kills before stdin closes, so the CLI cannot exit
@@ -133,6 +135,14 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
         exit_code: status.and_then(|status| status.code()),
         signal: status.as_ref().and_then(signal_name),
     };
+
+    // The child is gone, so no write can still succeed: one that has not
+    // ended counts as never sent, and its command answers the same.
+    for ask in asks.into_values() {
+        if let Some((event, from)) = ask.open.end(End::Closed) {
+            shared.sink.emit_with(event, from);
+        }
+    }
 
     if let Some(turn) = in_flight {
         let detail = match shared.teardown_cause.get() {

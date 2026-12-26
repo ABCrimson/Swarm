@@ -22,6 +22,7 @@ use super::*;
 use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::CancelGranularity;
 use crate::agent::adapter::{AgentSessionSnapshot, TrustTier};
+use crate::agent::honesty::question_faults;
 use crate::agent::strip_ansi;
 use crate::orchestration::{EventLog, OrchestrationEngine};
 use crate::test_support::wait_for;
@@ -174,7 +175,14 @@ impl Harness {
 }
 
 impl Drop for Harness {
+    /// Whatever the test was about, its log must be honest.
     fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert_eq!(
+                question_faults(&self.recorder.0.lock()),
+                Vec::<String>::new()
+            );
+        }
         if let Some(path) = &self.db_path {
             for suffix in ["", "-wal", "-shm"] {
                 std::fs::remove_file(format!("{}{suffix}", path.display())).ok();
@@ -665,6 +673,26 @@ fn write_result(events: &Recorder) -> Value {
         .expect("the Write tool result")
 }
 
+fn resolved(events: &Recorder) -> Vec<Value> {
+    events.payloads("agent_permission_resolved")
+}
+
+async fn answer(
+    session: &dyn AgentSession,
+    ask: &Value,
+    decision: PermissionDecision,
+    note: Option<&str>,
+) -> bool {
+    session
+        .respond_permission(
+            ask["requestId"].as_str().expect("an id").to_owned(),
+            decision,
+            note.map(str::to_owned),
+        )
+        .await
+        .expect("respond")
+}
+
 #[tokio::test]
 async fn interactive_permission_allow_round_trips_to_the_cli() {
     let harness = Harness::new();
@@ -678,11 +706,13 @@ async fn interactive_permission_allow_round_trips_to_the_cli() {
         "the live Write ask has no decision_reason or title: its description is the message"
     );
 
+    let listed = snapshot(session.as_ref()).open_permissions.remove(0);
+    assert_eq!(ask["expiresAtMs"], json!(listed.expires_at_ms));
+    assert!(ask["expiresAtMs"].is_i64(), "the event names the deadline");
+
     let request_id = ask["requestId"].as_str().expect("request id").to_owned();
-    session
-        .respond_permission(request_id.clone(), PermissionDecision::Allow, None)
-        .await
-        .expect("respond");
+    let allowed = answer(session.as_ref(), &ask, PermissionDecision::Allow, None).await;
+    assert!(allowed, "the first answer counts");
     harness.recorder.wait_for("agent_turn_settled", 1).await;
 
     let echoed: Value = serde_json::from_str(
@@ -699,10 +729,8 @@ async fn interactive_permission_allow_round_trips_to_the_cli() {
     assert_eq!(settled_for(&harness.recorder, &turn)[0]["status"], "ok");
 
     // A second answer to the same ask is a no-op, not an error.
-    session
-        .respond_permission(request_id, PermissionDecision::Deny, None)
-        .await
-        .expect("a stale answer is a no-op");
+    let denied = answer(session.as_ref(), &ask, PermissionDecision::Deny, None).await;
+    assert!(!denied, "a stale answer does not count");
     session.shutdown().await.expect("shutdown");
 }
 
@@ -748,6 +776,207 @@ async fn an_unanswered_ask_is_denied_after_the_decision_timeout() {
         PERMISSION_TIMED_OUT
     );
     assert_eq!(settled_for(&harness.recorder, &turn)[0]["status"], "ok");
+}
+
+#[tokio::test]
+async fn two_answers_to_one_question_count_once() {
+    let harness = Harness::new();
+    let session = harness.spawn("interactive_permission.mjs").await;
+    let turn = send(session.as_ref(), "Write probe1.txt").await;
+    let ask = pending_ask(&harness.recorder).await;
+    let (allow, deny) = tokio::join!(
+        answer(session.as_ref(), &ask, PermissionDecision::Allow, None),
+        answer(session.as_ref(), &ask, PermissionDecision::Deny, None),
+    );
+    harness.recorder.wait_for("agent_turn_settled", 1).await;
+    assert_ne!(allow, deny, "exactly one is applied");
+    let [row] = &resolved(&harness.recorder)[..] else {
+        panic!("one row")
+    };
+    assert_eq!((&row["by"], &row["turnId"]), (&json!("user"), &json!(turn)));
+    assert_eq!(row["decision"], if allow { "allow" } else { "deny" });
+    assert_eq!(
+        write_result(&harness.recorder)["isError"],
+        !allow,
+        "the CLI got the same one"
+    );
+    session.shutdown().await.expect("shutdown");
+}
+
+/// The CLI repeats a note in its tool result, which is logged.
+#[tokio::test]
+async fn a_note_is_redacted_before_the_cli_and_the_log_get_it() {
+    let harness = Harness::new();
+    let session = harness.spawn("interactive_permission.mjs").await;
+    send(session.as_ref(), "Write probe1.txt").await;
+    let ask = pending_ask(&harness.recorder).await;
+    let secret = format!("ghp_{}", "a".repeat(36));
+    let note = format!("Use {secret} Instead");
+    assert!(
+        answer(
+            session.as_ref(),
+            &ask,
+            PermissionDecision::Deny,
+            Some(&note)
+        )
+        .await
+    );
+    harness.recorder.wait_for("agent_turn_settled", 1).await;
+    assert_eq!(
+        write_result(&harness.recorder)["content"],
+        format!("{DENIED_BY_USER}: Use [REDACTED] Instead")
+    );
+    assert_eq!(
+        resolved(&harness.recorder)[0]["note"],
+        "Use [REDACTED] Instead"
+    );
+    session.shutdown().await.expect("shutdown");
+    let log = serde_json::to_string(&*harness.recorder.0.lock()).expect("json");
+    assert!(!log.contains(&secret), "{log}");
+}
+
+/// Each way a question ends without an answer, by the scenario that brings it.
+#[tokio::test]
+async fn a_question_nobody_answers_names_what_ended_it() {
+    for (scenario, by) in [
+        ("interactive_permission.mjs", "timeout"),
+        ("ask_withdrawn.mjs", "provider"),
+        ("ask_left_open.mjs", "turn_ended"),
+        ("ask_then_crash.mjs", "session_closed"),
+    ] {
+        let harness = Harness::new();
+        let session = harness.spawn(scenario).await;
+        send(session.as_ref(), "Write probe1.txt").await;
+        harness.recorder.wait_for("agent_turn_settled", 1).await;
+        session.shutdown().await.expect("shutdown");
+        let [row] = &resolved(&harness.recorder)[..] else {
+            panic!("{scenario}: one row")
+        };
+        assert_eq!(row["by"], by, "{scenario}");
+        assert!(row["decision"].is_null(), "{scenario}");
+    }
+}
+
+/// A second ask under an open id: the first one ends, and the answer goes to
+/// the second.
+#[tokio::test]
+async fn an_ask_that_takes_an_open_id_ends_the_question_before_it() {
+    let harness = Harness::new();
+    let session = harness.spawn("ask_reused_id.mjs").await;
+    send(session.as_ref(), "Write twice").await;
+    harness
+        .recorder
+        .wait_for("agent_permission_request", 2)
+        .await;
+    let second = harness
+        .recorder
+        .payloads("agent_permission_request")
+        .remove(1);
+    assert!(answer(session.as_ref(), &second, PermissionDecision::Allow, None).await);
+    harness.recorder.wait_for("agent_turn_settled", 1).await;
+    session.shutdown().await.expect("shutdown");
+
+    let by: Vec<Value> = resolved(&harness.recorder)
+        .iter()
+        .map(|row| row["by"].clone())
+        .collect();
+    assert_eq!(by, ["provider", "user"]);
+    assert_eq!(
+        harness.recorder.payloads("agent_tool_result")[0]["toolUseId"],
+        "toolu_01Reused_second"
+    );
+}
+
+#[tokio::test]
+async fn a_stopped_session_closes_its_question() {
+    let harness = Harness::new();
+    let session = harness.spawn("interactive_permission.mjs").await;
+    let turn = send(session.as_ref(), "Write probe1.txt").await;
+    let ask = pending_ask(&harness.recorder).await;
+    session.shutdown().await.expect("shutdown");
+    let [row] = &resolved(&harness.recorder)[..] else {
+        panic!("one row")
+    };
+    assert_eq!(
+        (&row["by"], &row["requestId"], &row["turnId"]),
+        (&json!("session_closed"), &ask["requestId"], &json!(turn))
+    );
+    let late = answer(session.as_ref(), &ask, PermissionDecision::Allow, None).await;
+    assert!(!late, "nothing is open any more");
+}
+
+/// An answer half written when its question ends. A CLI that finished the turn
+/// acted on it; one that was killed did not have it. The reply agrees.
+#[tokio::test]
+async fn an_answer_being_written_counts_when_the_turn_ends_and_not_when_the_cli_is_gone() {
+    for (prompt, by, counts) in [("end", "user", true), ("hold", "session_closed", false)] {
+        let harness = Harness::new();
+        let session: Arc<dyn AgentSession> = harness.spawn("ask_half_read.mjs").await.into();
+        send(session.as_ref(), prompt).await;
+        let ask = pending_ask(&harness.recorder).await;
+        let reply = tokio::spawn({
+            let session = session.clone();
+            async move { answer(session.as_ref(), &ask, PermissionDecision::Allow, None).await }
+        });
+        let half = if counts {
+            "agent_turn_settled"
+        } else {
+            "agent_block"
+        };
+        harness.recorder.wait_for(half, 1).await;
+        assert!(!reply.is_finished(), "{prompt}: the write has not ended");
+        assert_eq!(
+            snapshot(session.as_ref()).open_permissions,
+            Vec::new(),
+            "{prompt}: nobody else can answer it"
+        );
+        session.shutdown().await.expect("shutdown");
+        assert_eq!(reply.await.expect("the reply"), counts, "{prompt}");
+        let [row] = &resolved(&harness.recorder)[..] else {
+            panic!("{prompt}: one row")
+        };
+        assert_eq!(row["by"], by, "{prompt}");
+    }
+}
+
+/// The answer and the end of the turn in the same instant, many times: the
+/// row says what the reply said.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_is_told_the_same_way_by_the_log_and_the_reply() {
+    for round in 0..40 {
+        let harness = Harness::new();
+        let session: Arc<dyn AgentSession> =
+            harness.spawn("interactive_permission.mjs").await.into();
+        let turn = send(session.as_ref(), "Write probe1.txt").await;
+        let ask = pending_ask(&harness.recorder).await;
+        let ender = tokio::spawn({
+            let (session, turn) = (session.clone(), turn.clone());
+            async move {
+                // Each pair of rounds a little later, so the end falls before,
+                // into and after the write.
+                let begun = Instant::now();
+                while begun.elapsed() < Duration::from_micros(round / 2 * 4) {
+                    std::hint::spin_loop();
+                }
+                if round % 2 == 0 {
+                    session.cancel(turn).await
+                } else {
+                    session.shutdown().await.map(drop)
+                }
+            }
+        });
+        let applied = answer(session.as_ref(), &ask, PermissionDecision::Allow, None).await;
+        ender.await.unwrap().unwrap();
+        session.shutdown().await.expect("shutdown");
+        let rows = resolved(&harness.recorder);
+        assert_eq!(rows.len(), 1, "round {round}");
+        assert_eq!(
+            rows[0]["by"] == "user",
+            applied,
+            "round {round}: {}",
+            rows[0]
+        );
+    }
 }
 
 /// An ask whose approval card is the input surface is denied at once
@@ -903,6 +1132,10 @@ async fn cancel_denies_the_open_ask_with_interrupt() {
     assert_eq!(answer["response"]["interrupt"], true);
     assert_eq!(answer["response"]["message"], TURN_CANCELLED);
 
+    let [row] = &resolved(&harness.recorder)[..] else {
+        panic!("one row")
+    };
+    assert_eq!(row["by"], "turn_cancelled");
     let settled = settled_for(&harness.recorder, &turn);
     assert_eq!(settled.len(), 1);
     assert_eq!(settled[0]["error"], TURN_CANCELLED);

@@ -18,7 +18,7 @@ use crate::agent::adapter::AgentSession;
 use super::process::{LeasedChild, StdinWriter};
 use super::wire::ControlResponse;
 use crate::agent::adapter::{ExitSummary, PermissionId, TurnId};
-use crate::agent::snapshot::{OpenAsk, SessionFacts};
+use crate::agent::snapshot::{End, OpenAsk, SessionFacts};
 use crate::clock;
 use crate::events::EventSink;
 use crate::worker::proc::StderrTail;
@@ -81,10 +81,11 @@ impl TurnState {
 
 /// A `can_use_tool` ask waiting for [`AgentSession::respond_permission`].
 pub(super) struct PendingAsk {
-    pub(super) turn_id: TurnId,
     pub(super) tool_use_id: String,
-    pub(super) input: Value,
-    /// The question as the session list shows it.
+    /// What an allow hands back unchanged. Shared, so that taking it under
+    /// the lock copies nothing.
+    pub(super) input: Arc<Value>,
+    /// The question, its answer on the way, and how it ends.
     pub(super) open: OpenAsk,
 }
 
@@ -104,7 +105,11 @@ pub(super) struct Inner {
     /// The model a session-wide fallback left; `None` while the announced
     /// one answers.
     pub(super) model_now: Option<String>,
-    /// Open `can_use_tool` asks by control request id.
+    /// Open `can_use_tool` asks by control request id. Each leaves the map
+    /// in the critical section that emits its one
+    /// `agent_permission_resolved` ([`Self::end_asks`], or the answer that
+    /// was written); teardown takes the whole map and emits theirs before the
+    /// settle. An ask whose answer is on its way stays until it is written.
     pub(super) asks: HashMap<PermissionId, PendingAsk>,
     /// Host-initiated control requests awaiting their `control_response`.
     pub(super) control_waiters: HashMap<String, oneshot::Sender<ControlResponse>>,
@@ -114,6 +119,31 @@ pub(super) struct Inner {
     /// and `child`: `send_turn` checks it under the same lock, so no turn
     /// can be accepted once teardown has claimed the session.
     pub(super) closing: bool,
+}
+
+impl Inner {
+    /// Ends the asks `which` picks and returns those it ended. One whose
+    /// answer is being written or was written can stay open
+    /// ([`OpenAsk::end`]): that answer ends it.
+    pub(super) fn end_asks(
+        &mut self,
+        sink: &EventSink,
+        end: End,
+        which: impl Fn(&str, &PendingAsk) -> bool,
+    ) -> Vec<(PermissionId, PendingAsk)> {
+        self.asks
+            .extract_if(|id, ask| {
+                if !which(id, ask) {
+                    return false;
+                }
+                let Some((event, from)) = ask.open.end(end) else {
+                    return false;
+                };
+                sink.emit_with(event, from);
+                true
+            })
+            .collect()
+    }
 }
 
 /// What waiters watch: the in-flight turn (settled once it changes) and,

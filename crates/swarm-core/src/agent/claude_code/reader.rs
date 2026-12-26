@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tokio::sync::{Notify, mpsc};
+use uuid::Uuid;
 
 #[cfg(doc)]
 use crate::agent::adapter::AgentSession;
@@ -21,15 +22,15 @@ use super::{
     TURN_ENDED_WITHOUT_RESULT, UNSUPPORTED_REQUEST,
 };
 use crate::agent::adapter::{
-    AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnId,
+    AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnId, TurnOrigin,
 };
-use crate::agent::snapshot::{OpenAsk, bounded_input, bounded_message};
+use crate::agent::snapshot::{End, OpenAsk, bounded_input, bounded_message};
 use crate::clock;
 use crate::error::AppError;
 use crate::events::{
     AgentBlockPayload, AgentModelChangedPayload, AgentPermissionRequestPayload,
     AgentToolCallPayload, AgentToolResultPayload, AgentTurnDeltaPayload, AgentTurnSettledPayload,
-    ModelChangeScope, Provenance, SwarmEvent,
+    ModelChangeScope, Provenance, ResolvedBy, SwarmEvent,
 };
 
 /// Best-effort classification of a CLI-decided denial into the three
@@ -65,11 +66,7 @@ pub(super) fn settlement_error(result: &ResultLine, cancelled: bool) -> Option<S
     if !result.failed() {
         return None;
     }
-    let aborted = matches!(
-        result.terminal_reason.as_deref(),
-        Some("aborted_streaming" | "aborted_tools")
-    );
-    if cancelled || aborted {
+    if cancelled || result.aborted() {
         return Some(TURN_CANCELLED.to_owned());
     }
     let headline = result
@@ -168,7 +165,12 @@ fn dispatch(shared: &Arc<Shared>, frame: Inbound) {
             }
         }
         Inbound::ControlCancelRequest(cancel) => {
-            shared.state.lock().asks.remove(&cancel.request_id);
+            shared
+                .state
+                .lock()
+                .end_asks(&shared.sink, End::Withdrawn, |id, _| {
+                    id == cancel.request_id
+                });
         }
         Inbound::CommandLifecycle(lifecycle) => handle_lifecycle(shared, &lifecycle),
         Inbound::System(System::Other) | Inbound::Other => {}
@@ -513,47 +515,19 @@ fn handle_control_request(shared: &Arc<Shared>, request: ControlRequestLine) {
 /// through unanswered); the latter is still reported, as a denial.
 fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanUseTool) {
     let asked_at_ms = clock::unix_millis();
-    // Before the lock: a large input takes a while to serialize.
+    let expires_at_ms = i64::try_from(PERMISSION_DECISION_TIMEOUT.as_millis())
+        .ok()
+        .map(|allowed| asked_at_ms.saturating_add(allowed));
+    // Before the lock: a large input takes a while to serialize and copy.
     let (listed_input, input_cut) = bounded_input(&ask.input);
     let message = ask.message();
     let (listed_message, message_cut) = bounded_message(message.as_deref());
-    let turn_id = {
-        let mut guard = shared.state.lock();
-        let inner = &mut *guard;
-        match inner.turn.as_mut().filter(|turn| turn.running) {
-            Some(turn) => {
-                turn.surfaced.insert(ask.tool_use_id.clone());
-                if !ask.requires_user_interaction {
-                    inner.asks.insert(
-                        request_id.clone(),
-                        PendingAsk {
-                            turn_id: turn.id.clone(),
-                            tool_use_id: ask.tool_use_id.clone(),
-                            input: ask.input.clone(),
-                            open: OpenAsk::new(OpenPermission {
-                                request_id: request_id.clone(),
-                                seq: None,
-                                turn_id: turn.id.clone(),
-                                tool: ask.tool_name.clone(),
-                                input: listed_input,
-                                input_truncated: input_cut || message_cut,
-                                message: listed_message,
-                                asked_at_ms,
-                                expires_at_ms: i64::try_from(
-                                    PERMISSION_DECISION_TIMEOUT.as_millis(),
-                                )
-                                .ok()
-                                .map(|allowed| asked_at_ms.saturating_add(allowed)),
-                            }),
-                        },
-                    );
-                }
-                Some(turn.id.clone())
-            }
-            None => None,
-        }
-    };
-    let Some(turn_id) = turn_id else {
+    let input = Arc::new(ask.input.clone());
+
+    let mut guard = shared.state.lock();
+    let inner = &mut *guard;
+    let Some(turn) = inner.turn.as_mut().filter(|turn| turn.running) else {
+        drop(guard);
         tracing::info!(worker_id = %shared.worker_id, tool = %ask.tool_name, "claude code: denying a permission ask raised outside a SWARM turn");
         shared.stdin.send(wire::permission_deny(
             &request_id,
@@ -563,10 +537,15 @@ fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanU
         ));
         return;
     };
+    turn.surfaced.insert(ask.tool_use_id.clone());
+    let turn_id = turn.id.clone();
+    // The CLI uses the id for this ask now, so it waits on no older one.
+    inner.end_asks(&shared.sink, End::Withdrawn, |id, _| id == request_id);
     if let Some(agent_id) = &ask.agent_id {
         tracing::debug!(worker_id = %shared.worker_id, %agent_id, tool = %ask.tool_name, "claude code: subagent permission ask");
     }
     if ask.requires_user_interaction {
+        drop(guard);
         tracing::info!(worker_id = %shared.worker_id, tool = %ask.tool_name, "claude code: denying an ask that needs the CLI's own dialog");
         shared.stdin.send(wire::permission_deny(
             &request_id,
@@ -591,6 +570,20 @@ fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanU
         ));
         return;
     }
+    let listed = OpenPermission {
+        request_id: request_id.clone(),
+        seq: None,
+        turn_id: turn_id.clone(),
+        tool: ask.tool_name.clone(),
+        input: listed_input,
+        input_truncated: input_cut || message_cut,
+        message: listed_message,
+        asked_at_ms,
+        expires_at_ms,
+    };
+    let mut open = OpenAsk::new(shared.worker_id, TurnOrigin::default(), listed);
+    // Still under the lock: nothing can end the question before its event,
+    // and no list is read between the two.
     let written = shared.sink.emit_awaiting_seq(
         SwarmEvent::AgentPermissionRequest(AgentPermissionRequestPayload {
             worker_id: shared.worker_id,
@@ -602,28 +595,37 @@ fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanU
             // Pending: the human decides.
             suggested_decision: None,
             denial_subclass: None,
-            expires_at_ms: None,
+            expires_at_ms,
         }),
         Provenance::default(),
     );
-    // The answer can come before this line runs; then nobody needs the seq.
-    if let Some(ask) = shared.state.lock().asks.get_mut(&request_id) {
-        ask.open.written_as(written);
-    }
-    expire_ask(shared, request_id);
+    open.written_as(written);
+    let id = open.id();
+    let pending = PendingAsk {
+        tool_use_id: ask.tool_use_id,
+        input,
+        open,
+    };
+    inner.asks.insert(request_id.clone(), pending);
+    drop(guard);
+    expire_ask(shared, request_id, id);
 }
 
-/// Denies the ask `request_id` if it is still open after
-/// [`PERMISSION_DECISION_TIMEOUT`].
-fn expire_ask(shared: &Arc<Shared>, request_id: PermissionId) {
+/// Denies the ask `request_id` if it is still open and unanswered after
+/// [`PERMISSION_DECISION_TIMEOUT`]. `id` is its [`OpenAsk::id`]: a later ask
+/// under the same request id has a deadline of its own.
+fn expire_ask(shared: &Arc<Shared>, request_id: PermissionId, id: Uuid) {
     let session = Arc::downgrade(shared);
     tokio::spawn(async move {
         tokio::time::sleep(PERMISSION_DECISION_TIMEOUT).await;
         let Some(shared) = session.upgrade() else {
             return;
         };
-        let expired = shared.state.lock().asks.remove(&request_id);
-        if let Some(ask) = expired {
+        let expired = shared
+            .state
+            .lock()
+            .end_asks(&shared.sink, End::Timeout, |_, ask| ask.open.id() == id);
+        for (_, ask) in expired {
             tracing::info!(worker_id = %shared.worker_id, %request_id, "claude code: permission ask timed out; denying");
             shared.stdin.send(wire::permission_deny(
                 &request_id,
@@ -653,7 +655,14 @@ fn handle_result(shared: &Arc<Shared>, result: ResultLine) {
         let Some(turn) = inner.turn.take() else {
             return;
         };
-        inner.asks.retain(|_, ask| ask.turn_id != turn.id);
+        let ended = if turn.cancelling || result.aborted() {
+            ResolvedBy::TurnCancelled
+        } else {
+            ResolvedBy::TurnEnded
+        };
+        inner.end_asks(&shared.sink, End::Settled(ended), |_, ask| {
+            ask.open.turn_id() == turn.id
+        });
         shared.publish_in_flight(None);
         (turn, cost_usd)
     };

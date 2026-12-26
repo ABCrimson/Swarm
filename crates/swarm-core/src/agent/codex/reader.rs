@@ -22,7 +22,7 @@ use super::teardown::{teardown, teardown_on_drop};
 use super::{RECENTLY_SETTLED, TURN_FAILED, TURN_INTERRUPTED};
 
 use crate::agent::adapter::{
-    AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnId,
+    AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnId, TurnOrigin,
 };
 use crate::agent::snapshot::{OpenAsk, bounded_input};
 use crate::clock;
@@ -651,7 +651,7 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
         _ => ApprovalKind::Command,
     };
     let request_id = permission_id(&id);
-    let mut open = OpenAsk::new(OpenPermission {
+    let listed = OpenPermission {
         request_id: request_id.clone(),
         seq: None,
         turn_id: request.turn_id.clone(),
@@ -662,7 +662,8 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
         asked_at_ms,
         // Codex sets no deadline for an answer.
         expires_at_ms: None,
-    });
+    };
+    let mut open = OpenAsk::new(shared.worker_id, TurnOrigin::default(), listed);
     // Still under the lock: no list is read between the event and its
     // question.
     let written = shared.sink.emit_awaiting_seq(

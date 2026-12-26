@@ -650,7 +650,7 @@ impl AgentSession for CodexSession {
         let open = inner
             .approvals
             .values_mut()
-            .map(|approval| approval.open.listed())
+            .filter_map(|approval| approval.open.listed())
             .collect();
         self.shared
             .facts

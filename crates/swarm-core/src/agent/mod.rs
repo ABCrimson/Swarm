@@ -53,6 +53,8 @@ pub(crate) mod child_leases;
 pub mod claude_code;
 pub mod codex;
 mod delivery;
+#[cfg(test)]
+mod honesty;
 pub mod registry;
 pub mod scheduler;
 mod snapshot;

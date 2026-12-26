@@ -45,8 +45,7 @@ impl Delivery {
     }
 }
 
-/// The questions of the two that end a question.
-#[cfg_attr(not(test), expect(dead_code, reason = "Task 5 is their first user"))]
+/// What those who end a question, or send its answer, ask of the line.
 impl Delivery {
     /// The provider has the line.
     pub(super) fn is_written(&self) -> bool {

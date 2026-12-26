@@ -323,6 +323,14 @@ impl ResultLine {
         self.is_error || self.subtype != "success"
     }
 
+    /// The CLI says an interrupt ended the turn.
+    pub fn aborted(&self) -> bool {
+        matches!(
+            self.terminal_reason.as_deref(),
+            Some("aborted_streaming" | "aborted_tools")
+        )
+    }
+
     /// The provider's own explanation of a failure: its `errors[]`
     /// (minus internal `[ede_diagnostic]` breadcrumbs), else the
     /// `result` text.

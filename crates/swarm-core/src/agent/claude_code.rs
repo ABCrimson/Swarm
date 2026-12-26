@@ -87,6 +87,9 @@
 //! each one as a pending `agent_permission_request` (no suggested
 //! decision) and answers it from [`AgentSession::respond_permission`];
 //! an ask nobody answers is denied after `PERMISSION_DECISION_TIMEOUT`.
+//! Every ask leaves one `agent_permission_resolved` that names who or what
+//! ended it, before its turn settles. An answer counts once it is written,
+//! and the reply to whoever gave it says what that row says.
 //! An ask flagged `requires_user_interaction` (the tool's approval card
 //! is where the user answers, e.g. `AskUserQuestion`) is denied at once
 //! and reported as a denial: a one-tap Allow would pass it through
@@ -123,6 +126,7 @@ mod wire;
 mod tests;
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::ffi::OsString;
 use std::mem::DropGuard;
 use std::path::{Path, PathBuf};
@@ -149,7 +153,7 @@ use crate::agent::adapter::{
 };
 use crate::agent::child_leases::ChildLeases;
 use crate::agent::delivery::Delivery;
-use crate::agent::snapshot::SessionFacts;
+use crate::agent::snapshot::{End, SessionFacts};
 use crate::clock;
 use crate::error::AppError;
 use crate::events::{EventSink, SwarmEvent};
@@ -842,10 +846,10 @@ impl ClaudeCodeSession {
                 return;
             };
             current.cancelling = true;
-            let asks = inner
-                .asks
-                .extract_if(|_, ask| ask.turn_id == turn)
-                .collect::<Vec<_>>();
+            // One whose answer is already being written is not denied too.
+            let asks = inner.end_asks(&shared.sink, End::Cancelled, |_, ask| {
+                ask.open.turn_id() == turn
+            });
             let request_id = format!("swarm-interrupt-{}", Uuid::new_v4());
             let (waiter, acknowledged) = oneshot::channel();
             inner.control_waiters.insert(request_id.clone(), waiter);
@@ -877,6 +881,62 @@ impl ClaudeCodeSession {
     }
 }
 
+/// Writes one answer to the ask `req` and emits the row that tells of it.
+/// `true` exactly when that row names this answer.
+async fn answer(
+    shared: Arc<Shared>,
+    req: PermissionId,
+    decision: PermissionDecision,
+    note: Option<String>,
+) -> Result<bool, AppError> {
+    // One text for the CLI and for the row: the CLI repeats it in its tool
+    // result, which is logged too. An allow has no field for it.
+    let note = note
+        .filter(|_| decision == PermissionDecision::Deny)
+        .map(|note| crate::redact::redact(&note));
+    let (id, tool_use_id, input, delivery) = {
+        let mut inner = shared.state.lock();
+        let Some(ask) = inner.asks.get_mut(&req) else {
+            return Ok(false);
+        };
+        let Some(delivery) = ask.open.answer(decision, note.clone()) else {
+            return Ok(false);
+        };
+        let input = Arc::clone(&ask.input);
+        (ask.open.id(), ask.tool_use_id.clone(), input, delivery)
+    };
+    let line = match (decision, note) {
+        (PermissionDecision::Allow, _) => wire::permission_allow(&req, &tool_use_id, &input),
+        (PermissionDecision::Deny, None) => {
+            wire::permission_deny(&req, &tool_use_id, DENIED_BY_USER, false)
+        }
+        (PermissionDecision::Deny, Some(note)) => {
+            let message = format!("{DENIED_BY_USER}: {note}");
+            wire::permission_deny(&req, &tool_use_id, &message, false)
+        }
+    };
+    let written = shared.stdin.write(line, &delivery).await;
+    let mut inner = shared.state.lock();
+    match inner.asks.entry(req) {
+        Entry::Occupied(mut ask) if ask.get().open.id() == id => match written {
+            Ok(()) => {
+                let (event, from) = ask.remove().open.answered();
+                shared.sink.emit_with(event, from);
+                Ok(true)
+            }
+            Err(error) => {
+                ask.get_mut().open.reopen();
+                Err(AppError::Ipc(format!(
+                    "Failed To Send The Permission Decision To Claude Code: {error}"
+                )))
+            }
+        },
+        // Something else ended the ask meanwhile, and asked the same
+        // delivery whether this answer counts.
+        _ => Ok(delivery.is_written()),
+    }
+}
+
 impl AgentSession for ClaudeCodeSession {
     fn session_key(&self) -> &SessionKey {
         &self.shared.facts.session_key
@@ -895,7 +955,7 @@ impl AgentSession for ClaudeCodeSession {
         let open = inner
             .asks
             .values_mut()
-            .map(|ask| ask.open.listed())
+            .filter_map(|ask| ask.open.listed())
             .collect();
         Some(
             self.shared
@@ -967,40 +1027,24 @@ impl AgentSession for ClaudeCodeSession {
         })
     }
 
-    /// Answers a pending `can_use_tool` ask. An id with no open ask — a
-    /// report-only denial, an ask already answered, withdrawn by the CLI,
-    /// or timed out — answers `false`, so a double click cannot fail.
+    /// Answers a pending `can_use_tool` ask, whose question stays open until
+    /// the answer is written. `true` exactly when the log says that this
+    /// answer ended it; an id with no open ask (a report-only denial, an ask
+    /// answered, withdrawn or timed out) is `false`, so a double click cannot
+    /// fail.
     fn respond_permission(
         &self,
         req: PermissionId,
         decision: PermissionDecision,
         note: Option<String>,
     ) -> BoxFuture<'_, Result<bool, AppError>> {
-        let _ = note;
+        let shared = Arc::clone(&self.shared);
         Box::pin(async move {
-            let ask = self.shared.state.lock().asks.remove(&req);
-            let Some(ask) = ask else {
-                return Ok(false);
-            };
-            let answer = match decision {
-                PermissionDecision::Allow => {
-                    wire::permission_allow(&req, &ask.tool_use_id, &ask.input)
-                }
-                PermissionDecision::Deny => {
-                    wire::permission_deny(&req, &ask.tool_use_id, DENIED_BY_USER, false)
-                }
-            };
-            let delivery = Arc::new(Delivery::default());
-            self.shared
-                .stdin
-                .write(answer, &delivery)
+            // A task of its own: a caller that leaves cannot stop it between
+            // the write and the row that tells of it.
+            tokio::spawn(answer(shared, req, decision, note))
                 .await
-                .map_err(|error| {
-                    AppError::Ipc(format!(
-                        "Failed To Send The Permission Decision To Claude Code: {error}"
-                    ))
-                })?;
-            Ok(true)
+                .map_err(|error| AppError::Ipc(error.to_string()))?
         })
     }
 
