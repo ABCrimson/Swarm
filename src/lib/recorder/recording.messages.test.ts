@@ -218,7 +218,12 @@ describe("a message", () => {
   });
 
   it("whose settle tells of work ran, though the log lost the rest of its turn", () => {
-    for (const more of [{}, { status: "error", durationMs: 7 }, { status: "error", costUsd: 0 }]) {
+    for (const more of [
+      {},
+      { status: "error", durationMs: 7 },
+      { status: "error", costUsd: 0 },
+      { status: "error", numTurns: 1 },
+    ]) {
       const { prompts, turns } = foldLog(log(sent("a"), settled("t", "a", 1, more)));
       expect(prompts.get(1)).toMatchObject({ state: "started", turn: "t" });
       expect(turns.get("t")).toMatchObject({ prompt: 1 });

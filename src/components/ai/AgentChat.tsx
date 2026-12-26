@@ -634,9 +634,13 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
     const text = String(formData.get("message") ?? "").trim();
     if (!text) return;
     const bubbleId = crypto.randomUUID();
-    useAgentSessionStore.getState().addUserTurn(workerId, bubbleId, text);
+    const { addUserTurn, recordSend } = useAgentSessionStore.getState();
+    addUserTurn(workerId, bubbleId, text);
     setDraftEmpty(true);
-    agentSendTurn(workerId, text, bubbleId).catch((err: unknown) => {
+    const replied = agentSendTurn(workerId, text, bubbleId).then((reply) => {
+      if (reply) recordSend(workerId, bubbleId, reply);
+    });
+    replied.catch((err: unknown) => {
       // Refused (e.g. the scheduler queue is full) is not the same as a lost
       // reply: then the message may be recorded and run, and only the log can
       // say. The store lets what the log says win over both.

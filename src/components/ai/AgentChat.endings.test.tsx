@@ -308,6 +308,30 @@ describe("a message", () => {
     expect(agentCancel).toHaveBeenCalledWith(W, "t3");
   });
 
+  it.each([
+    ["crashed", { error: STDERR, cancelled: undefined }, `Turn Failed: ${STDERR}, 0ms`],
+    ["was stopped", { error: STDERR }, "Turn Stopped"],
+  ])("whose session %s was sent, though a page opened meanwhile lists none", (_, more, words) => {
+    render(<Harness />);
+    const turns = { limit: 3, running: 1, queued: 0 };
+    act(() => useAgentSessionStore.getState().hydrate({ asOfSeq: seq, turns, sessions: [] }));
+    settled({ requestId: "rX", durationMs: 0, ...more });
+    expect(line(words)).toBeInTheDocument();
+  });
+
+  it("whose row never came is ended by its turn's settle, because the send's reply named it", async () => {
+    render(<Harness />);
+    start();
+    const requestId = "r-lost";
+    vi.mocked(agentSendTurn).mockResolvedValueOnce({ requestId, seq: ++seq });
+    const bubble = await say("first");
+    fire("agent_turn_dispatched", { turnId: "t1", requestId });
+    settled({ requestId, status: "ok", error: null, cancelled: undefined });
+    expect(screen.queryByText("Working…")).toBeNull();
+    fire("agent_session_exited", { exitCode: 0, signal: null });
+    expect(within(bubble).queryByText(/Not Sent|Unknown/)).toBeNull();
+  });
+
   it("whose session exited while it ran has an outcome that nobody knows", async () => {
     render(<Harness />);
     start();

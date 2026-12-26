@@ -266,9 +266,6 @@ describe("a message and its turn", () => {
     store().addUserTurn(W, "second", "b");
     play(requested(1, R1, "first"), requested(2, R2, "second"));
     play(started(3, "t1", R1), wrote(4, "t1"));
-    // A turn of Codex's own can run beside a message's, and says nothing of it.
-    play(started(5, "g"), settled(6, "g"));
-    expect(chat().pendingTurns).toBe(2);
     play(started(8, "t2", R2));
     expect(failures()).toEqual([
       ["first", "unknown"],
@@ -283,6 +280,97 @@ describe("a message and its turn", () => {
       ["first", null],
       ["second", null],
     ]);
+  });
+
+  // A session runs one turn at a time, one that Codex runs by itself included.
+  it.each([
+    ["its start", [started(6, "g")]],
+    ["a word, its start lost", [wrote(6, "g")]],
+    ["its settle, all else lost", [settled(6, "g")]],
+  ])("a turn of Codex's own ends what ran before it and has no ending, by %s", (_, begins) => {
+    store().addUserTurn(W, "first", "a");
+    store().addUserTurn(W, "second", "b");
+    play(requested(1, R1, "first"), requested(2, R2, "second"));
+    play(started(3, "t1", R1), wrote(4, "t1"), asked(5));
+    play(...begins);
+    expect(failures()).toEqual([
+      ["first", "unknown"],
+      ["second", null],
+    ]);
+    expect(questions()).toEqual([["ls", "gone"]]);
+    expect(chat()).toMatchObject({ openBubbles: ["second"], waitingApprovals: 0 });
+    expect([...chat().streaming.values()].filter(({ turnId }) => turnId === "t1")).toEqual([]);
+    // What the log says of it later stands.
+    play(finished(9, "t1", R1));
+    expect(failures()[0]).toEqual(["first", null]);
+  });
+
+  it("a question of a turn whose ending the log lost waits no more once the next message's begins", () => {
+    play(requested(1, R1), requested(2, R2), started(3, "t1", R1), asked(4));
+    play(started(5, "t2", R2));
+    expect(questions()).toEqual([["ls", "gone"]]);
+    expect(chat().waitingApprovals).toBe(0);
+  });
+
+  it("a turn of Codex's own that is read after the list ends the one before it, not the one that runs", () => {
+    store().addUserTurn(W, "first", "a");
+    store().addUserTurn(W, "mine", "b");
+    play(requested(1, R1, "first"), requested(2, R2, "mine"));
+    store().hydrate(list(9, { seq: 8, command: "ls" }));
+    play(started(3, "t0", R1), started(4, "g"), started(7, "t1", R2), wrote(10, "t1"));
+    expect(failures()).toEqual([
+      ["first", "unknown"],
+      ["mine", null],
+    ]);
+    expect(questions()).toEqual([["ls", "pending"]]);
+    play(started(5, "h"));
+    expect(chat()).toMatchObject({ openBubbles: ["mine"], currentTurnId: "t1" });
+    expect(chat().streaming.size).toBe(1);
+  });
+
+  describe("whose row never came here, but whose send was answered", () => {
+    const sent = () => store().recordSend(W, "first", { requestId: R1, seq: 1 });
+
+    it("is ended by its settle, and by a later turn", () => {
+      for (const end of [finished(4, "t1", R1), started(4, "t2", R2)]) {
+        useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+        store().addUserTurn(W, "first", "a");
+        sent();
+        play(requested(2, R2), started(3, "t1", R1), end);
+        expect(chat()).toMatchObject({ pendingTurns: 0, unmappedBubbles: [] });
+        expect(failures()).toEqual([
+          ["first", end.type === "agent_turn_settled" ? null : "unknown"],
+        ]);
+      }
+    });
+
+    it("has an outcome that nobody knows once its session has exited, before the answer or after", () => {
+      store().addUserTurn(W, "first", "a");
+      sent();
+      store().endSession(W, 5);
+      expect(failures()).toEqual([["first", "unknown"]]);
+      useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+      store().addUserTurn(W, "first", "a");
+      store().endSession(W, 5);
+      sent();
+      expect(failures()).toEqual([["first", "unknown"]]);
+      expect(chat().pendingTurns).toBe(0);
+    });
+
+    it("is not opened again by an answer that comes after its ending", () => {
+      store().addUserTurn(W, "first", "a");
+      play(requested(1, R1, "first"), started(2, "t1", R1), finished(3, "t1", R1));
+      sent();
+      expect(chat()).toMatchObject({ pendingTurns: 0, requestBubbles: new Map() });
+      expect(failures()).toEqual([["first", null]]);
+    });
+  });
+
+  it("a message that ran in a log without ids is not called unsent when its session ends", () => {
+    store().addUserTurn(W, "first", "a");
+    play(wrote(3, "t1"));
+    store().endSession(W, 4);
+    expect(failures()).toEqual([["first", "unknown"]]);
   });
 
   // What the log can lose of a message recorded before one whose turn begins, and
@@ -383,6 +471,19 @@ describe("a message and its turn", () => {
     play(settled(10, "fresh", R2), settled(11, "t1", R1), settled(4, "older", R2));
     // The list has "t1" running, and does not reach back to the last one.
     expect(unsent()).toEqual(["fresh"]);
+  });
+
+  it("the ending of a turn whose session closes is no unsent message, though the list leaves it out", () => {
+    const unsent = () => chat().items.some((item) => item.kind === "settled" && item.unsent);
+    // The list was read while the process of "t1" was being ended.
+    store().hydrate(list(4));
+    play(settled(5, "t1", R1));
+    expect(unsent()).toBe(false);
+    // Nor does an older list with the session in it say what the newest does not.
+    store().hydrate(list(9, { seq: 8, command: "ls" }));
+    store().hydrate(list(12));
+    play(settled(13, "t2", R2));
+    expect(unsent()).toBe(false);
   });
 
   it("a turn that only the list told of ran, though its settle tells of no work", () => {

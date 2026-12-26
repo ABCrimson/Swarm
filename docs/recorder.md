@@ -26,8 +26,9 @@ inferred one.
   says (`startKnown`). A turn that Codex runs by itself has a start and a settlement as well, which name no
   message; one that was steered into it adds a second start, and the settlement ends both.
 - **A message is not a turn.** `agent_turn_requested` is on disk before the message is queued, and
-  `agent_turn_settled` with its `requestId` ends it whether or not a turn began. Without a start, that
-  settlement is the message's end (`unsent`), unless the start may lie in a part that is not loaded. The row
+  `agent_turn_settled` with its `requestId` ends it whether or not a turn began. Without any other row of a turn, a
+  settlement that tells of no work (an error with no cost, number of turns or duration) is the message's end
+  (`unsent`), unless the start may lie in a part that is not loaded. Any other settlement is its turn's. The row
   holds the message's text, redacted and cut at 256 KiB; a row written before the log kept it has none, and there
   the details say "Not Recorded".
 - **An answer can be cut.** An `agent_block` with `partial` holds what the agent had written when its turn ended.
@@ -55,8 +56,9 @@ inferred one.
   brief says no more than "Nothing Is Known To Be Waiting On You", and the counts "None Known"
   (`SwarmAt.unanswered`).
 - **A crash records nothing.** A worker unheard for 15 minutes in the middle of a turn is drawn as silent,
-  not as working or failed. A worker runs one turn at a time, so a turn still open when its next one begins
-  has lost its end (`lost`): it is neither silent nor running.
+  not as working or failed. A worker runs one turn at a time, one that Codex runs by itself included, so a turn
+  still open when its next one begins has lost its end (`lost`): it is neither silent nor running, and its
+  requests wait no more.
 - **The log cannot say which workers exist now.** The page passes the ids of the worker store as `live`,
   and `null` until the backend's list has arrived. With `null` every request without a recorded end
   counts as waiting, so one left behind by a crash can be announced until the list is in; with the list, a

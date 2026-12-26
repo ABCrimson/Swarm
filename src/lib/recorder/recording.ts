@@ -35,8 +35,8 @@
 // - A worker's shell can exit while its agent runs on: `worker_state` ends the
 //   shell, `agent_session_exited` the agent, and the worker is gone with the
 //   second of the two.
-// - A worker runs one turn at a time, so a turn still open when the next one
-//   begins has lost its end.
+// - A worker runs one turn at a time, one that Codex runs by itself included, so
+//   a turn still open when the next one begins has lost its end.
 // - A command that Codex leaves running can outlive the turn that began it, by
 //   any number of turns. Its result ends the call and opens no turn.
 // - Seqs are shared with events that are never persisted, so a hole in the

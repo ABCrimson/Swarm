@@ -571,10 +571,11 @@ over its whole process tree.
 
 ### Errors
 
-`AppError` (`thiserror`, serialised as its display string) has 18 variants: `WorkerNotFound`, `WorkerClosing`,
-`PtySpawn`, `Ipc`, `Ai`, `Io`, `PermissionDenied`, `RegistryFull`, `Serialization`, `SessionNotFound`,
+`AppError` (`thiserror`, serialised as its display string) has these variants: `WorkerNotFound`,
+`WorkerClosing`, `PtySpawn`, `Ipc`, `Ai`, `Io`, `PermissionDenied`, `RegistryFull`, `Serialization`, `SessionNotFound`,
 `ChannelClosed`, `EventLog`, `QueueFull`, `Config`, `Git`, `GitTimeout`, `AgentSessionBusy`,
-`LineTooLong`. Registry handlers return `Result<Value, Value>`; the error value is usually a string.
+`AgentSessionStopped`, `LineTooLong`. Registry handlers return `Result<Value, Value>`; the error value is
+usually a string.
 The ship commands reject with a `ShipError` object, `{ kind, message, remedy, output }`
 ([ADR-0010](adr/0010-typed-ship-errors.md)), which the frontend wraps in `ShipCommandError`, and `agent_spawn` with `{ workerId, message }` once
 its arguments parse. Both shells return the registry's value untouched, so desktop and daemon
@@ -760,19 +761,25 @@ reads the list again once that has passed.
 The chat gives each message an id (`clientRequestId`), and the log joins the rest: `agent_turn_requested`
 repeats it beside the server's `requestId`, which the turn's start and its settle carry, and every other event of
 the turn has the message's row as its `causeSeq`. The event writer drops a row that it cannot append and goes on,
-so any of them can be missing: whichever comes first joins the turn to its message. The messages of a session run
-one after another, in the order the log recorded them, so once a turn is known to have begun, every message
-recorded before its own that has no ending shows Outcome Unknown and waits no more. The ending of a message that
-never became a turn proves nothing of an earlier one, because it can be cancelled while that one runs. A session
-that ends leaves Outcome Unknown to every recorded message without an ending, and a row that still comes for one
-corrects it. The Recorder follows the same rules. What nobody can know stays open: while a session lives and no
+so any of them can be missing: whichever comes first joins the turn to its message. The reply to the send names the
+message too, for a row of its own that this page never gets. A session runs one turn at a time, one that Codex
+runs by itself included, and answers its messages in the order the log recorded them. So once a turn is known to
+have begun, whatever ran before it is over: a turn without an ending waits for no answer to its questions, and its
+message, like every one recorded before the message that the new turn answers, shows Outcome Unknown and waits no
+more. The ending of a message that never became a turn proves nothing of an earlier one, because it can be
+cancelled while that one runs. A session that ends leaves Outcome Unknown to every recorded message without an
+ending, and a row that still comes for one corrects it. After a crash that row can take a while: a message that
+waits in the scheduler's queue stays there until a slot is free, and only then ends as Not Sent. The Recorder
+follows the same rules. What nobody can know stays open: while a session lives and no
 later turn begins, a message whose ending the log lost still shows as working. Order decides only where
 the client or a daemon gives no ids: the oldest message that waits here and that no recorded one names takes the
 next unknown `turnId`, and a turn that finds none waiting is another client's. What the log says of a message
 stands above what became of its send: one marked Not Sent, or Outcome Unknown after a lost reply, runs again on
 screen as soon as the log has it, and a refusal that comes later changes nothing. When the list has no session for
-a worker, nothing at or below its `asOfSeq` still runs there, so a recorded message without an ending shows
-Outcome Unknown until the log ends it. A question is known by its request id, its turn and its seq, because a
+a worker, nothing there takes a message or an answer any more, so a recorded message without an ending shows
+Outcome Unknown until the log ends it. The list also leaves out a session that is closing, whose turn still writes
+rows and its settle until its process is dead. So only a list that names the session tells that a settle with no
+other row of its turn here ended a message that was never sent. A question is known by its request id, its turn and its seq, because a
 provider can ask again under the same id in the same turn.
 
 `useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
