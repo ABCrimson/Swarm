@@ -500,7 +500,8 @@
     display: flex;
     flex: 1 1 0;
     flex-direction: column-reverse;
-    min-height: 0;
+    /* About four lines stay in sight, whatever the dock holds. */
+    min-height: 100px;
     overflow: hidden auto;
     /* A row that a key reached stands clear of the fade. */
     scroll-padding-block: 24px;
@@ -970,14 +971,21 @@
   }
 
   /* Under the transcript and never in it: what a person answers does not scroll away. In a window
-     too low for the whole of it, it scrolls by itself. */
+     too low for the whole of it the command gives way, which scrolls, and then the card scrolls
+     under its buttons. */
   .dock {
+    display: flex;
     flex: 0 1 auto;
+    flex-direction: column;
     width: calc(var(--axis) + var(--col) + 16px);
     max-width: calc(100% - 12px);
     min-height: 0;
     padding: 8px 0 4px calc(var(--axis) - 16px);
     overflow: hidden auto;
+
+    > * {
+      flex: none;
+    }
   }
 
   .tile-note {
@@ -1106,8 +1114,11 @@
 
   /* ── A question ────────────────────────────────── */
   .ask {
+    display: flex;
+    flex-direction: column;
     margin-bottom: 8px;
     padding: 14px 16px 6px;
+    overflow: hidden auto;
     border-radius: 12px;
     background: var(--color-surface-2);
 
@@ -1115,11 +1126,25 @@
     &:focus {
       outline: 0;
     }
+
+    .dock > & {
+      flex: 0 1 auto;
+      min-height: 0;
+    }
+
+    > :not(.exact) {
+      flex: none;
+    }
   }
 
+  /* Where the card scrolls, its buttons stay at its foot, and nothing shows below them. */
   .ask-acts {
+    position: sticky;
+    inset-block-end: 0;
     justify-content: flex-end;
     margin-top: 12px;
+    background: var(--color-surface-2);
+    box-shadow: 0 8px 0 var(--color-surface-2);
   }
 
   .ask-head {
@@ -1163,6 +1188,8 @@
 
   /* All of what would run. Part of a line at its foot says that there is more. */
   .exact {
+    /* It gives way down to its first line. */
+    min-height: 37px;
     max-height: min(226px, 27dvh);
     margin-top: 10px;
     padding: 8px 12px 8px 8px;
@@ -1801,8 +1828,8 @@
     }
   }
 
-  /* A low window with a question: the card gives way, so that about 100 px of the thread stay above
-     it and its buttons stay inside the window. A phone that is held upright has its own rules. */
+  /* A low window with a question: all that stands around the command is close together, so that the
+     command keeps some lines. A phone that is held upright has its own rules. */
   @media (height < 700px) and (width >= 560px) {
     .dock:has(.ask) {
       padding-top: 4px;
@@ -1827,25 +1854,35 @@
     }
 
     .exact {
-      max-height: clamp(66px, 45dvh - 134px, 226px);
       margin-top: 6px;
     }
 
-    /* All on one row, and where it runs breaks first. */
+    /* Each name beside its value, and as many of them on a row as fit. A tool's name or a path that
+       is longer than a row breaks on a row of its own. */
     .ask-facts {
       display: flex;
+      flex-wrap: wrap;
       gap: 0 20px;
       margin-top: 6px;
 
       > div {
-        display: block;
-        flex: 0 1 auto;
+        display: flex;
+        gap: 8px;
         min-width: 0;
-
-        &:not(:has(.path-name)) {
-          flex: none;
-        }
       }
+
+      dt {
+        flex: none;
+      }
+
+      dd {
+        min-width: 0;
+      }
+    }
+
+    /* A draft of more lines scrolls: it would push the answers out of the window. */
+    .dock:has(.ask) .composer > textarea {
+      max-height: 72px;
     }
 
     .ask-acts {

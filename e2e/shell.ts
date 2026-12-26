@@ -54,7 +54,16 @@ export interface Shell {
 /** The desktop bundle with the design's threads behind it, and Threads on screen. */
 export async function openShell(
   page: Page,
-  { replies = {} }: { readonly replies?: Readonly<Record<string, unknown>> } = {},
+  {
+    replies = {},
+    asks,
+  }: {
+    readonly replies?: Readonly<Record<string, unknown>>;
+    /** What the question asks for in place of the fixture's command. */
+    readonly asks?:
+      | { readonly tool: string; readonly input: Readonly<Record<string, unknown>> }
+      | undefined;
+  } = {},
 ): Promise<Shell> {
   const log = threadLog();
   const ids = new Map(
@@ -85,8 +94,23 @@ export async function openShell(
   };
   const started = last("agent_session_started");
   const asked = last("agent_permission_request");
+  const lastSeq = (log.at(-1)?.seq ?? 0) + 2;
+  // The server lists the session as it is before it asks, and with its trust tier, which no event says.
+  const { turnId } = asked.payload;
+  const session = {
+    ...started.payload,
+    trustTier: "standard",
+    startedAtMs: started.ts,
+    turn: { turnId, startedAtMs: asked.ts, cancelling: false },
+    openPermissions: [],
+  };
+  const sessions = {
+    asOfSeq: lastSeq - 1,
+    turns: { limit: 3, running: 1, queued: 0 },
+    sessions: [session],
+  };
   await installTauriIpc(page, {
-    replies: { list_workers: workers, ...replies },
+    replies: { list_workers: workers, list_agent_sessions: sessions, ...replies },
     log: log.filter((event) => event !== asked),
   });
   const app = new SwarmApp(page);
@@ -97,10 +121,9 @@ export async function openShell(
   await expect
     .poll(() => ipcCalls(page, "plugin:event|listen"))
     .toContainEqual(expect.objectContaining({ event: "swarm://events" }));
-  const lastSeq = (log.at(-1)?.seq ?? 0) + 2;
   await emitEvents(page, [
     { ...started, seq: lastSeq - 1, ts: Date.now() },
-    { ...asked, seq: lastSeq, ts: Date.now() },
+    { ...asked, seq: lastSeq, ts: Date.now(), payload: { ...asked.payload, ...asks } },
   ]);
   const rail = page.getByRole("navigation", { name: "Threads" });
   const tile = page.locator("[data-tile]");

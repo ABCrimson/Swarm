@@ -413,7 +413,11 @@ test.describe("Measures of Threads", () => {
     expect(median).toBeLessThan(100);
   });
 
-  for (const [width, height] of [
+  const TOOL = {
+    tool: "mcp__linear-server__create_issue",
+    input: { title: "Tide Off By Six Minutes", team: "Harbor" },
+  };
+  for (const [width, height, asks] of [
     [390, 844],
     [1024, 900],
     [1440, 900],
@@ -423,9 +427,21 @@ test.describe("Measures of Threads", () => {
     [800, 500],
     [960, 600],
     [1024, 700],
+    // A tool that no question names in words has its own name among the facts.
+    [390, 844, TOOL],
+    [320, 568, TOOL],
+    [720, 450, TOOL],
+    [760, 500, TOOL],
+    [800, 500, TOOL],
+    [900, 550, TOOL],
+    [1024, 600, TOOL],
+    [1440, 690, TOOL],
   ] as const) {
-    test(`nothing is cut, too small or out of reach at ${width} x ${height}`, async ({ page }) => {
-      const { open, tile } = await openShell(page);
+    const of = asks === undefined ? "a command" : "a tool";
+    test(`nothing is cut, too small or out of reach at ${width} x ${height}, with ${of}`, async ({
+      page,
+    }) => {
+      const { open, tile } = await openShell(page, { asks });
       await page.setViewportSize({ width, height });
       const wrongIn = () =>
         page.evaluate(
@@ -463,6 +479,20 @@ test.describe("Measures of Threads", () => {
       expect(thread?.height).toBeGreaterThanOrEqual(100);
       for (const name of ["Deny", "Allow Once"]) {
         await expect(tile.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+      }
+      // Each fact can be read: it has the width of its own words, or of a dozen letters of them.
+      await expect(tile.getByText("Trust Tier Standard")).toBeVisible();
+      const facts = await tile.locator(".ask-facts dd").evaluateAll((all) =>
+        all.map((fact) => {
+          const words = document.createRange();
+          words.selectNodeContents(fact);
+          const { width: drawn } = words.getBoundingClientRect();
+          return { said: fact.textContent, room: fact.clientWidth, drawn, over: fact.scrollWidth };
+        }),
+      );
+      for (const { said, room, drawn, over } of facts) {
+        expect(over, said).toBeLessThanOrEqual(room);
+        expect(drawn, said).toBeGreaterThanOrEqual(Math.min(72, said.length * 5));
       }
     });
   }

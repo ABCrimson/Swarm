@@ -128,9 +128,10 @@ their stylesheet are a chunk of their own that loads with the first visit.
   which has its own alerts.
 - **A transcript keeps a reader's place while the window lives:** the turn at its top edge and how far away it was,
   not a scroll offset, because what is above and below may have grown (`Scroller` in `ThreadTile.tsx`).
-- **In a window under 700 px of height an open question gives way,** and the message box rests at one line: about
-  100 px of the thread stay above the card, and both answers stay inside the window. The command well takes the loss,
-  since it scrolls.
+- **A question leaves 100 px of its thread in sight, and both answers inside the window.** The dock gives way to the
+  transcript's least height. In the card only the command shrinks, since it scrolls, down to its first line; after that
+  the card scrolls under its buttons. Under 700 px of height the parts of the card also stand closer together, each
+  fact's name beside its value, and the message box rests at one line.
 
 ## Colours
 
