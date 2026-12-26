@@ -4314,6 +4314,84 @@ async fn a_message_on_its_way_when_the_log_closes_is_given_back() {
     assert_eq!(rows.try_iter().count(), 0);
 }
 
+/// A session with a message on its way: the send, and what stands for Codex's
+/// stdin.
+async fn a_message_on_its_way() -> (
+    Arc<CodexSession>,
+    tokio::task::JoinHandle<Result<TurnId, AppError>>,
+    WriteJob,
+) {
+    let (tx, _) = std::sync::mpsc::channel();
+    let shared = shared_for_test(EventSink::new(tx));
+    let (writer, mut lines) = tokio::sync::mpsc::unbounded_channel();
+    {
+        let mut inner = shared.state.lock();
+        inner.announced = true;
+        inner.writer = Some(writer);
+    }
+    let session = Arc::new(CodexSession {
+        shared,
+        thread_id: THREAD.to_owned(),
+    });
+    let sent = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.send_turn(go()).await }
+    });
+    let message = lines.recv().await.expect("the message");
+    (session, sent, message)
+}
+
+/// Codex refuses a message, and a person stops the session: before that, or
+/// before the sender's task has seen the refusal. Only a stop that came first is
+/// why the message was not taken.
+#[tokio::test(start_paused = true)]
+async fn a_message_codex_refused_before_the_stop_was_not_stopped() {
+    for stopped_first in [false, true] {
+        let (session, sent, message) = a_message_on_its_way().await;
+        let done = message.done.expect("somebody waits for the write");
+        done.send(Ok(())).expect("written");
+        tokio::task::yield_now().await;
+        let stop = || session.shared.state.lock().close_for_a_person();
+        if stopped_first {
+            stop();
+        }
+        let error = json!({ "code": -1, "message": "no such model" });
+        line(&session.shared, json!({ "id": 1, "error": error }));
+        stop();
+        let refused = sent.await.expect("join").expect_err("refused");
+        assert!(refused.to_string().contains("no such model"), "{refused}");
+        let stopped = matches!(refused, AppError::AgentSessionStopped(_));
+        assert_eq!(stopped, stopped_first, "{refused:?}");
+    }
+}
+
+/// Codex reads nothing, so the write of a message hangs until a person stops the
+/// session and Codex is killed: that stop is why it failed.
+#[tokio::test(start_paused = true)]
+async fn a_write_that_a_stop_cut_off_was_stopped() {
+    let (session, sent, message) = a_message_on_its_way().await;
+    session.shared.state.lock().close_for_a_person();
+    let done = message.done.expect("somebody waits for the write");
+    done.send(Err("broken pipe".to_owned())).expect("cut off");
+    let refused = sent.await.expect("join").expect_err("refused");
+    assert_matches!(&refused, AppError::AgentSessionStopped(_));
+    assert!(refused.to_string().contains("broken pipe"), "{refused}");
+}
+
+/// Codex's stdin has gone, so the message was refused before anybody came. A
+/// person who stops the session while its last words are awaited did not stop
+/// that message.
+#[tokio::test(start_paused = true)]
+async fn a_message_without_a_way_to_codex_is_not_stopped_by_who_comes_later() {
+    let (session, sent, message) = a_message_on_its_way().await;
+    drop(message);
+    tokio::task::yield_now().await;
+    assert!(!sent.is_finished(), "it waits for what Codex left to say");
+    session.shared.state.lock().close_for_a_person();
+    let refused = sent.await.expect("join").expect_err("refused");
+    assert_matches!(&refused, AppError::Ipc(m) if m.contains("closed before acknowledging"));
+}
+
 /// Nobody can say what Codex does with a message that it never acknowledged, or
 /// whose acknowledgement cannot be read, so the session is torn down for it. The
 /// app closes its log while that kill still runs: the message goes back to its
@@ -4692,8 +4770,10 @@ fn a_command_that_outlives_its_turn_has_its_result_and_starts_nothing() {
     }
 }
 
-/// A turn of Codex's own can run beside the message's. The end of one writes its
-/// own words and leaves the other's open.
+/// Codex completes a turn before it begins the next, and the adapter need not
+/// lean on that for a message's turn. Should one of Codex's own begin first, the
+/// message is still ended by its own completion, and the end of either turn
+/// writes its own words and leaves the other's open.
 #[test]
 fn a_turn_that_ends_leaves_the_words_of_the_one_that_runs() {
     let (shared, rows) = waiting_session();
@@ -4758,6 +4838,27 @@ async fn an_item_that_completes_late_is_written_once() {
     complete(&shared, "t", "m", "Half a sentence.");
     let rows = wire_rows(&rows);
     assert_eq!(rows.len(), 4, "start, delta, block, settle: {rows:?}");
+
+    // Nor is a second completion one, of words or of a call.
+    let (shared, rows) = waiting_session();
+    for _ in 0..2 {
+        complete(&shared, "t", "m", "Whole");
+        let item = json!({
+            "type": "commandExecution", "id": "c", "command": "ls", "cwd": "/w",
+            "status": "completed",
+        });
+        let params = json!({ "threadId": THREAD, "turnId": "t", "item": item });
+        line(
+            &shared,
+            json!({ "method": "item/completed", "params": params }),
+        );
+    }
+    let rows = wire_rows(&rows);
+    let kinds: Vec<_> = rows.iter().map(|row| &row["type"]).collect();
+    assert_eq!(
+        kinds,
+        ["agent_turn_dispatched", "agent_block", "agent_tool_result"]
+    );
 
     // What still streams for an item that has completed is no second block.
     let (shared, rows) = waiting_session();

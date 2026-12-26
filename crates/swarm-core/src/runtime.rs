@@ -345,8 +345,8 @@ impl Runtime {
             }
             self.scheduler.wait_idle().await;
         };
-        // Pinned here: dropped, it would abort the tasks, and with them the
-        // registry's hold on the sessions they are stopping.
+        // Pinned here: dropped, it would abort the tasks, and nobody would stop a
+        // session that an attach still under way registers.
         let mut drain = std::pin::pin!(drain);
         if tokio::time::timeout(session_timeout, &mut drain)
             .await
@@ -532,7 +532,7 @@ mod tests {
     use crate::commands::Ctx;
     use crate::commands::agent::{SESSION_STOPPED, agent_send_turn, agent_shutdown};
     use crate::commands::test_support::{GatedAgent, attach_gated};
-    use crate::commands::worker::spawn_worker;
+    use crate::commands::worker::{kill_worker, spawn_worker};
     use crate::events::Provenance;
     use crate::test_support::{temp_dir, wait_for};
     use crate::worker::lifecycle::do_kill_worker;
@@ -1089,6 +1089,28 @@ mod tests {
                 "{attaching}"
             );
         }
+    }
+
+    /// `swarmd` gives its kills up after a while and drops them, then closes the
+    /// runtime. The stop that such a kill began goes on, so the message of a Codex
+    /// that does not go has its ending in the log.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_a_close_after_an_abandoned_kill_ends_the_message() {
+        let (dir, _cleanup) = temp_dir("runtime-abandoned-kill");
+        let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+        let (ctx, id, adapter, running) = hung_codex(&runtime, &dir).await;
+        let kill = kill_worker(ctx.clone(), json!({ "id": id }));
+        // Less than the 1 s a Codex has to go before it is killed.
+        let given_up = tokio::time::timeout(Duration::from_millis(100), kill).await;
+        assert!(given_up.is_err(), "the Codex went at once: {given_up:?}");
+
+        runtime.shutdown(Duration::from_millis(100)).await.unwrap();
+
+        let ended = endings(&dir, &running);
+        adapter.wait_worker_children(id).await;
+        end_shell(&runtime, id);
+        let closed = json!("The App Closed Before This Turn Ended");
+        assert_eq!(ended, [(closed, json!(true))]);
     }
 
     /// Codex never acknowledged the message, so its session is being torn down

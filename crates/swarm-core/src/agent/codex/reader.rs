@@ -17,7 +17,9 @@ use super::protocol::{
     RpcError, ServerRequestResolved, TokenUsageNotification, Turn, TurnError, TurnNotification,
     TurnStartResponse, TurnStatus, encode_line, method,
 };
-use super::state::{ApprovalKind, BlockStream, Inner, PendingApproval, Shared, TurnSlot};
+use super::state::{
+    ApprovalKind, BlockStream, Inner, PendingApproval, Rejection, Shared, TurnSlot,
+};
 use super::teardown::{teardown, teardown_on_drop};
 use super::{TURN_FAILED, TURN_INTERRUPTED};
 
@@ -131,7 +133,7 @@ pub(super) fn handle_line(shared: &Shared, line: &str) {
 /// requester is woken — so every line after it already sees the running
 /// turn.
 fn handle_response(shared: &Shared, id: i64, outcome: Result<Value, RpcError>) {
-    let pending = {
+    let (pending, stopped) = {
         let mut inner = shared.state.lock();
         let Some(pending) = inner.pending.remove(&id) else {
             tracing::debug!(id, "codex adapter: response to a request nobody awaits");
@@ -143,8 +145,9 @@ fn handle_response(shared: &Shared, id: i64, outcome: Result<Value, RpcError>) {
         {
             promote(shared, &mut inner, &response.turn.id);
         }
-        pending
+        (pending, inner.stopped)
     };
+    let outcome = outcome.map_err(|error| Rejection { error, stopped });
     // The requester may have timed out and gone.
     let _ = pending.reply.send(outcome);
 }
@@ -411,8 +414,9 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
 /// `item/completed`: text items become `agent_block` (closing their delta
 /// stream), tool-like items `agent_tool_result`, other kinds a verbatim
 /// `agent_block` named after the item type. The user's own message echo
-/// is dropped, and so is an item of a turn that is over ([`is_over`]): what it
-/// had streamed by then is in the log. The end of a call that is in the log is
+/// is dropped, and so is an item that has completed before, which is in the log
+/// once, and one of a turn that is over ([`is_over`]): what it had streamed by
+/// then is in the log. The end of a call that is in the log is
 /// written all the same: a turn can leave a command running, and what became of
 /// it is told nowhere else.
 fn on_item_completed(shared: &Shared, notification: ItemNotification) {
@@ -440,11 +444,16 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
         }
         return;
     }
-    if let Some(id) = raw.get("id").and_then(Value::as_str) {
+    let id = raw.get("id").and_then(Value::as_str);
+    if id.is_some_and(|id| inner.blocks.completed.contains(id)) {
+        tracing::warn!(worker_id = %shared.worker_id, %turn_id, "codex adapter: an item completed again, dropped");
+        return;
+    }
+    if let Some(id) = id {
         inner.forget_streamed(&turn_id, id);
     }
     heard_item(shared, &mut inner, &turn_id, &item);
-    if let Some(id) = raw.get("id").and_then(Value::as_str) {
+    if let Some(id) = id {
         inner.blocks.completed.insert(id.to_owned());
     }
     let block = |inner: &mut Inner, item_id: &str, stream, kind: &str, content: Value| {

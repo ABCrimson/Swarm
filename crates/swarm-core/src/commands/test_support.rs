@@ -131,8 +131,9 @@ pub(crate) struct GatedAgent {
     worker_id: Uuid,
     engine: OrchestrationEngine,
     sent: parking_lot::Mutex<Vec<Sent>>,
-    /// Set by `shutdown`. From then on every message is refused, as an
-    /// adapter refuses one, so none runs that nobody would end.
+    /// Set by `shutdown`. From then on every message is refused as one that a
+    /// person stopped, as an adapter refuses it, so none runs that nobody would
+    /// end.
     stopped: parking_lot::Mutex<bool>,
     running: watch::Sender<Option<(TurnId, TurnOrigin)>>,
 }
@@ -201,7 +202,8 @@ impl AgentSession for GatedAgent {
             let (origin, turn_id) = (turn.origin(), Uuid::new_v4().to_string());
             let stopped = self.stopped.lock();
             if *stopped {
-                return Err(AppError::ChannelClosed("the session is stopped".to_owned()));
+                let refused = AppError::ChannelClosed("the session is stopped".to_owned());
+                return Err(refused.of_a_session_stopped(true));
             }
             let head = self.engine.head_seq();
             self.sent.lock().push(Sent {

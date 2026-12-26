@@ -58,7 +58,7 @@ pub(super) struct BlockIndex {
     /// Streams that have emitted at least one delta.
     pub(super) streamed: HashSet<(String, BlockStream)>,
     /// The items Codex completed. A block is written once, so what still streams
-    /// for one of them is dropped.
+    /// for one of them is dropped, and so is a second completion.
     pub(super) completed: HashSet<String>,
     /// Last reasoning part index seen per stream (parts are joined with a
     /// blank line, as the completed item's parts are).
@@ -118,14 +118,22 @@ pub(super) struct PendingApproval {
 /// One of this session's requests awaiting its response.
 pub(super) struct PendingRequest {
     pub(super) method: &'static str,
-    pub(super) reply: oneshot::Sender<Result<Value, RpcError>>,
+    pub(super) reply: oneshot::Sender<Result<Value, Rejection>>,
+}
+
+/// The error the server answered a request with.
+#[derive(Debug)]
+pub(super) struct Rejection {
+    pub(super) error: RpcError,
+    /// [`Inner::stopped`] when the answer came.
+    pub(super) stopped: bool,
 }
 
 /// Why a request produced no result.
 #[derive(Debug)]
 pub(super) enum RequestFailure {
     /// The server answered with an error.
-    Rejected(RpcError),
+    Rejected(Rejection),
     /// Writing the request failed.
     Write(String),
     /// The session closed before the response arrived.
@@ -135,7 +143,9 @@ pub(super) enum RequestFailure {
 impl RequestFailure {
     pub(super) fn into_app_error(self, what: &str) -> AppError {
         match self {
-            Self::Rejected(error) => AppError::Ai(format!("codex rejected {what}: {error}")),
+            Self::Rejected(Rejection { error, .. }) => {
+                AppError::Ai(format!("codex rejected {what}: {error}"))
+            }
             Self::Write(error) => {
                 AppError::Ipc(format!("failed to write {what} to codex stdin: {error}"))
             }
@@ -545,7 +555,7 @@ impl Shared {
         };
         let answered = |response| match response {
             Ok(Ok(result)) => Ok(result),
-            Ok(Err(error)) => Err(RequestFailure::Rejected(error)),
+            Ok(Err(rejection)) => Err(RequestFailure::Rejected(rejection)),
             Err(_) => Err(RequestFailure::Closed),
         };
         let write_failure = tokio::select! {

@@ -40,7 +40,7 @@ use dashmap::mapref::entry::Entry;
 use tokio::sync::{OwnedMutexGuard, watch};
 use uuid::Uuid;
 
-use super::adapter::{AgentSession, AgentSessionSnapshot};
+use super::adapter::{AgentSession, AgentSessionSnapshot, ExitSummary};
 use crate::error::AppError;
 #[cfg(doc)]
 use crate::events::EventSink;
@@ -104,14 +104,29 @@ fn shut_down_replaced(stop: SessionStop) {
 }
 
 /// A session taken out of the registry to be shut down, from
-/// [`AgentSessionRegistry::take_session`]. It derefs to the session; until
-/// it drops, [`AgentSessionRegistry::wait_stopped`] waits, so drop it
-/// once `shutdown()` has finished.
+/// [`AgentSessionRegistry::take_session`], with [`Self::shutdown`]. It derefs to
+/// the session; until it drops, [`AgentSessionRegistry::wait_stopped`] waits.
 #[must_use = "a session stop fences the worker only while it is held"]
 pub struct SessionStop {
     session: Arc<dyn AgentSession>,
     registry: AgentSessionRegistry,
     worker_id: Uuid,
+}
+
+impl SessionStop {
+    /// Shuts the session down ([`AgentSession::shutdown`]), then releases the stop.
+    /// In a task of its own: a caller that leaves cannot drop the stop before the
+    /// session is down, so whoever closes the log meanwhile still finds the session
+    /// ([`AgentSessionRegistry::end_all_in_log`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of the session's shutdown, or [`AppError::Ipc`] when it panicked.
+    pub async fn shutdown(self) -> Result<ExitSummary, AppError> {
+        tokio::spawn(async move { self.session.shutdown().await })
+            .await
+            .map_err(|error| AppError::Ipc(error.to_string()))?
+    }
 }
 
 impl Deref for SessionStop {
@@ -591,7 +606,7 @@ impl AgentSessionRegistry {
 
     /// Removes `worker_id`'s session, if any, closing or not, and returns
     /// it as a [`SessionStop`]. The caller is responsible for calling
-    /// `shutdown()` on it and then dropping the stop (this registry never
+    /// [`SessionStop::shutdown`] on it (this registry never
     /// tears a removed session down on its own, matching
     /// [`crate::worker::registry::WorkerRegistry::remove_worker`]'s
     /// "caller cleans up" contract). The worker's turn lock goes with it.
@@ -663,7 +678,7 @@ mod tests {
 
     use super::*;
     use crate::agent::adapter::{
-        BoxFuture, ExitSummary, PermissionDecision, PermissionId, SessionKey, TurnId, TurnInput,
+        BoxFuture, PermissionDecision, PermissionId, SessionKey, TurnId, TurnInput,
     };
     use crate::agent::scheduler::{
         AgentScheduler, AgentSchedulerConfig, AgentTurnRequest, TurnPriority,

@@ -126,14 +126,17 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 
 /// JSON Web Tokens: header, payload and signature, of which the header is JSON
 /// in base64url and so starts `eyJ`. A name can hold those letters too
-/// (`MoneyJournalEntry`), so inside a word the payload must start with
-/// them as well, as every JSON object does. A pattern of its own, because a
+/// (`MoneyJournalEntry`), so inside a word the payload must begin as a JSON object
+/// does too: a brace, then the quote of its first name (`eyA`, `eyI`, `eyJ` or
+/// `eyL`, by what the name begins with), or a space, a tab or a line break (`eyA`,
+/// `ewk`, `ewo` or `ew0`). An encrypted token has no such payload, and is known
+/// only where a word can begin. A pattern of its own, because a
 /// header with no dot behind it lives to the end of its run (see [`TOKEN`]). It
 /// goes before that one, whose shapes the letters of a token can spell.
 static JWT: LazyLock<Regex> = LazyLock::new(|| {
     let start = START.concat();
     let shape = [
-        r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{10,}",
+        r"eyJ[A-Za-z0-9_-]{10,}\.e(?:y[AIJL]|w[0ko])[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{10,}",
         "|(?:",
         &start,
         "|(_))",
@@ -417,6 +420,47 @@ mod tests {
                 format!("{before}[REDACTED]")
             );
         }
+    }
+
+    /// The claims are JSON as their issuer spells it: a member may stand behind
+    /// white space, and its name may begin with any character.
+    #[test]
+    fn test_redacts_a_json_web_token_in_a_word_whatever_its_claims_begin_with() {
+        let claims = [
+            r#"{"sub":"1234567890"}"#,
+            r#"{"1":"1234567890"}"#,
+            r#"{"é":"1234567890"}"#,
+            r#"{ "sub" : "1234567890" }"#,
+            "{\t\"sub\": \"1234567890\" }",
+            "{\n  \"sub\": \"1234567890\"\n}",
+            "{\r\n  \"sub\": \"1234567890\"\r\n}",
+        ];
+        for claims in claims {
+            let payload = base64_url(claims.as_bytes());
+            let jwt = format!("eyJhbGciOiJIUzI1NiJ9.{payload}.dBjftJeZ4CVPmB92K27uhbUJU1p1r");
+            for before in ["token", "9", " "] {
+                assert_eq!(
+                    redact(&format!("{before}{jwt};")),
+                    format!("{before}[REDACTED];"),
+                    "{claims:?}"
+                );
+            }
+        }
+    }
+
+    /// `bytes` in base64url without padding.
+    fn base64_url(bytes: &[u8]) -> String {
+        const DIGITS: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        bytes
+            .chunks(3)
+            .flat_map(|chunk| {
+                let bits = (0..3).fold(0_usize, |bits, at| {
+                    bits << 8 | usize::from(chunk.get(at).copied().unwrap_or(0))
+                });
+                (0..=chunk.len()).map(move |at| char::from(DIGITS[bits >> (18 - 6 * at) & 63]))
+            })
+            .collect()
     }
 
     #[test]
