@@ -265,6 +265,7 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - **The dock and launcher badge drops a question when the log says it ended**, also when it was answered in a browser. (macOS and Linux)
 - **Two Codex calls that share an id keep their own results and questions**, in the event log, the chat and the Recorder, where a result could land on the wrong call. The changes beside Allow are never those of a call that began after the question.
 - **The words of a request that Claude Code makes again are not shown twice.** The chat drops what the first try had streamed.
+- **The status bar no longer shows an "AI Spend" of $0.00 while Claude Code or Codex costs money.** The figure has always counted the Anthropic API chat alone. It is now called API Chat Spend and appears once that chat has used tokens. What Claude Code reports as the cost of a turn still stands at the end of that turn; Codex reports none.
 
 ### Security
 
