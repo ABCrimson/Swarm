@@ -12,7 +12,7 @@ import { CODEX_ASKS, type PermissionRequest, type Recording } from "#lib/recorde
 export type Evidence = Readonly<Record<string, unknown>>;
 
 /** The tools whose `command` is a shell's. Another tool's field of that name means what that tool says. */
-const SHELLS = new Set(["Bash", "PowerShell", "commandExecution"]);
+export const SHELLS: ReadonlySet<string> = new Set(["Bash", "PowerShell", "commandExecution"]);
 /** Codex's request for a patch. It names only an item: what it would write is in that item's own call. */
 const PATCH = "fileChange";
 

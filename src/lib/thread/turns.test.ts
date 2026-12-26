@@ -1,0 +1,400 @@
+import { describe, expect, it } from "vitest";
+import type { AgentBlockPayload } from "#lib/agent-events";
+import type { DomainEvent } from "#lib/event-bus";
+import { foldLog, LogFold, type Recording } from "#lib/recorder/recording";
+import {
+  contextOf,
+  type LiveTail,
+  receiptLine,
+  stepKind,
+  type ThreadTurn,
+  turnsOf,
+} from "#lib/thread/turns";
+import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
+
+const recording = threadRecording();
+const all = Object.values(THREADS).flatMap(({ id }) => turnsOf(recording, id, null));
+
+function turnOf(id: string): ThreadTurn {
+  const turn = all.find((one) => one.id === id);
+  if (turn === undefined) throw new Error(`The fixture has no turn ${id}`);
+  return turn;
+}
+
+const { id: TIDES } = THREADS.tides;
+const OPEN = "e85f9766-dea2-413b-b0ad-0c88b21800f9";
+
+function tail(more: Partial<LiveTail>): LiveTail {
+  return { items: [], streaming: new Map(), ...more };
+}
+
+function block(seq: number, text: string, turnId = OPEN): DomainEvent {
+  const payload = {
+    workerId: TIDES,
+    turnId,
+    blockIndex: 0,
+    kind: "text",
+    content: { type: "text", text },
+  };
+  return { seq, ts: NOW + seq, type: "agent_block", payload };
+}
+
+describe("receiptLine", () => {
+  // The design's own lines, without the time and the price it puts in the same string. Two are
+  // corrected: it counts a file printed with sed, and Claude Code's own rg, as commands.
+  it.each([
+    ["5bb84be1-ff54-4df2-a88e-8d79f710b209", "Read 1 File, Edited 1, Ran The Tests"],
+    [
+      "47021cf2-3b7e-7e4c-a457-3085433dbf49",
+      "Read 3 Files, Edited 1, Ran The Tests, Ran 8 Commands",
+    ],
+    [
+      "608e4509-2599-4b28-bf4f-e3a7fe870a97",
+      "Read 1 File, Searched 5 Times, Edited 2, Ran 5 Commands",
+    ],
+    ["90958fcb-1bba-418c-9a6d-59af338ff0e7", "Ran 2 Commands"],
+    ["b70535d1-261c-4102-a650-65187aee2581", "Read 4 Files, Searched Twice"],
+    ["d1f2cd46-44fa-7f64-a680-516a786fdf13", "Read 2 Files, Searched Twice, Ran 1 Command"],
+    ["12a98cec-98b9-7c68-9baa-9027c0893c31", "Edited 3 Files, Ran The Tests, Ran 1 Command"],
+    ["36e2bfb8-ec00-47ad-9534-02d4cd738a99", "Searched, Ran 2 Commands"],
+    [
+      "6df7318b-9570-4cf6-ba40-43e06d80c855",
+      "Read 3 Files, Searched 5 Times, Edited 4, Ran 10 Commands",
+    ],
+    [
+      "2b2b4a27-35e8-4d9e-a856-f1269898112d",
+      "Read 2 Files, Searched 4 Times, Edited 4, Ran The Tests 3 Times, Ran 8 Commands",
+    ],
+    [
+      "693e3a7e-6e0a-4224-b466-1091f6bdd3f7",
+      "Read 2 Files, Edited 3, Ran The Tests, Ran 2 Commands",
+    ],
+    ["3375496e-5e57-467d-b531-42bbcaf0e869", "Ran 1 Command"],
+    ["a46bcb30-7c91-474f-a834-40e5e68ac555", "Ran 1 Command"],
+    ["3956089c-2184-43a1-bba2-04e33ceb1779", "Ran 1 Command"],
+    ["39f5148a-8dde-4b22-a157-3e7555c7afdb", "Read 1 File, Edited 1"],
+    ["9f4f32cb-d3bc-4ff4-b9d3-27d766262fb2", "Read 1 File, Edited 1, Ran 1 Command"],
+    ["3bf06ee5-e2f3-4a09-b530-73a51afdbde9", "Ran 2 Commands"],
+    [
+      "633a1493-0192-49ac-81d3-1cbf9da18e96",
+      "Read 1 File, Searched, Edited 4, Ran The Tests, Ran 5 Commands",
+    ],
+    ["29d35af4-a316-7096-8c49-acde3886774a", "Read 1 File, Edited 1, Ran The Tests"],
+  ])("counts what turn %s did", (id, line) => {
+    expect(receiptLine(turnOf(id).receipt)).toBe(line);
+  });
+
+  it("does not count what was denied", () => {
+    const { items, receipt } = turnOf("d50210f3-efb5-492a-b2db-f11ebdfe5a10");
+    expect(items.some((item) => item.kind === "step" && !item.ran)).toBe(true);
+    expect(receiptLine(receipt)).toBe("Read 2 Files, Edited 4, Ran 1 Command");
+  });
+
+  it("says nothing for a turn that only spoke", () => {
+    const { receipt } = turnOf(OPEN);
+    const none = { read: 0, edited: 0, searches: 0, tests: 0, commands: 0, subagents: 0 };
+    expect(receiptLine({ ...receipt, ...none })).toBe("");
+  });
+});
+
+/** The events of one turn of a thread of its own, a second apart; the first is its spawn. */
+const LONE = "5f0c9f0e-6d0b-4b1e-9a59-0d5f0a1f6d11";
+function lone(...events: readonly (readonly [string, Record<string, unknown>])[]): DomainEvent[] {
+  const spawn = ["worker_spawned", { name: "Lone", pid: 1, isolation: "none" }] as const;
+  return [spawn, ...events].map(([type, payload], index) => ({
+    seq: index + 1,
+    ts: NOW + index * 1000,
+    type,
+    payload: { workerId: LONE, turnId: "t1", ...payload },
+  }));
+}
+const call = (toolUseId: string, name: string, input: unknown) =>
+  ["agent_tool_call", { toolUseId, name, input }] as const;
+const result = (toolUseId: string, isError = false) =>
+  ["agent_tool_result", { toolUseId, isError, content: "" }] as const;
+const settled = ["agent_turn_settled", { status: "ok", durationMs: 1000 }] as const;
+const edit = (path: string) => ({ file_path: path, old_string: "a", new_string: "b" });
+
+describe("a receipt", () => {
+  it("counts a file only when a result says that it was read or written", () => {
+    const events = lone(
+      call("1", "Read", { file_path: "/w/a.ts" }),
+      result("1", true),
+      call("2", "Edit", edit("/w/b.ts")),
+      result("2", true),
+      call("3", "Edit", edit("/w/c.ts")),
+      result("3"),
+      call("4", "Edit", edit("/w/d.ts")),
+      settled,
+    );
+    const [turn] = turnsOf(foldLog(events, NOW), LONE, null);
+    expect(turn && receiptLine(turn.receipt)).toBe("Edited 1 File");
+    expect(turn?.files).toEqual(["/w/c.ts"]);
+  });
+
+  it("does not count a call that the provider refused by itself", () => {
+    const input = { command: "curl https://example.com" };
+    const refusal = { requestId: "1", tool: "Bash", input, suggestedDecision: "deny" };
+    const events = lone(
+      call("1", "Bash", input),
+      ["agent_permission_request", { ...refusal, message: "Not Allowed In This Mode" }],
+      result("1", true),
+      settled,
+    );
+    const [turn] = turnsOf(foldLog(events, NOW), LONE, null);
+    expect(turn?.items).toMatchObject([
+      { kind: "step", ran: false },
+      { kind: "refused", tool: "Bash", reason: "Not Allowed In This Mode" },
+    ]);
+    expect(turn && receiptLine(turn.receipt)).toBe("");
+  });
+});
+
+describe("stepKind", () => {
+  it.each([
+    ["Read", { file_path: "/w/a.ts" }, "read"],
+    ["commandExecution", { command: "/bin/bash -lc 'sed -n \"1,80p\" src/a.ts'" }, "read"],
+    ["commandExecution", { command: "/bin/bash -lc 'rg -n needle src'" }, "search"],
+    ["Grep", { pattern: "needle" }, "search"],
+    ["Edit", { file_path: "/w/a.ts", old_string: "a", new_string: "b" }, "edit"],
+    ["Bash", { command: "pnpm test src/a.test.ts" }, "test"],
+    ["Bash", { command: "cargo test -p swarm-core" }, "test"],
+    ["Bash", { command: "pnpm build" }, "command"],
+    ["Agent", { description: "Read The Docs" }, "subagent"],
+    ["mcp__swarm__spawn_worker", { name: "Docs" }, "thread"],
+    ["TodoWrite", { todos: [] }, "tasks"],
+    ["WebFetch", { url: "https://example.com" }, "tool"],
+    ["Bash", undefined, "tool"],
+    // Named in a command, not run by it.
+    ["Bash", { command: 'git commit -m "test: vitest runs in WebKit"' }, "command"],
+    ["Bash", { command: "cat vitest.config.ts" }, "command"],
+    ["Bash", { command: "pnpm add -D vitest" }, "command"],
+    ["Bash", { command: "cd web && CI=1 pnpm exec vitest run" }, "test"],
+    ["Bash", { command: "pnpm --filter web test" }, "test"],
+    // Another server's words are its own: this deletes.
+    ["mcp__db__run", { query: "DELETE FROM tides" }, "tool"],
+    ["mcp__ci__start", { command: "deploy" }, "tool"],
+  ])("%s %j is a %s step", (name, input, kind) => {
+    expect(stepKind(name, input)).toBe(kind);
+  });
+});
+
+describe("turnsOf", () => {
+  it("numbers the turns only when the first of them is loaded", () => {
+    const numbers = (log: Recording) => turnsOf(log, TIDES, null).map(({ number }) => number);
+    expect(numbers(recording)).toEqual([1, 2]);
+    // The first page of a long log begins after the spawn.
+    const page = threadEvents.filter(({ type }) => type !== "worker_spawned");
+    expect(numbers(foldLog(page, NOW))).toEqual([null, null]);
+  });
+
+  it("does not number a turn that comes after a part that could not be read", () => {
+    const events = lone(["agent_block", { kind: "text", content: "One." }], settled, [
+      "agent_block",
+      { turnId: "t2", kind: "text", content: "Later." },
+    ]);
+    const fold = new LogFold();
+    fold.append(events.slice(0, 3));
+    fold.append(events.slice(3), true);
+    const numbers = (log: Recording, live: LiveTail | null = null) =>
+      turnsOf(log, LONE, live).map(({ number }) => number);
+    expect(numbers(fold.snapshot(NOW))).toEqual([1, null]);
+    // Nor one that begins while the newest part is missing.
+    const typed = tail({ items: [{ kind: "user", id: "mine", text: "Next", failure: null }] });
+    expect(numbers(foldLog(events.slice(0, 3), NOW), typed)).toEqual([1, 2]);
+    const torn = new LogFold();
+    torn.append(events.slice(0, 3));
+    expect(numbers(torn.snapshot(NOW, { torn: true }), typed)).toEqual([1, null]);
+  });
+
+  it("gives an end and a length only to a turn that the log ends", () => {
+    const ends = new Set(
+      threadEvents.flatMap(({ type, payload }) =>
+        type === "agent_turn_settled" ? [(payload as { turnId: string }).turnId] : [],
+      ),
+    );
+    const open = all.filter(({ id }) => !ends.has(id));
+    expect(open.length).toBeGreaterThan(5);
+    for (const { turn, receipt } of open) {
+      expect(["open", "unrecorded"]).toContain(turn.outcome);
+      expect(turn.end).toBeNull();
+      expect(receipt).toMatchObject({ durationMs: null, dollars: null, tokens: null });
+    }
+    // This window heard the end first: the turn is over once the log says so.
+    const payload = { workerId: TIDES, turnId: OPEN, status: "ok", durationMs: 1 } as const;
+    const heard = tail({ items: [{ kind: "settled", id: `${NOW}`, payload }] });
+    expect(turnsOf(recording, TIDES, heard).at(-1)?.turn.outcome).toBe("open");
+  });
+
+  it("does not list the call that a question holds up: the question stands for it", () => {
+    const { items } = turnsOf(recording, THREADS.backfill.id, null).at(-1) ?? { items: [] };
+    const last = items.at(-1);
+    expect(last).toMatchObject({ kind: "ask", request: { seq: 494_568, outcome: "waiting" } });
+    const held = last?.kind === "ask" ? last.request.call : null;
+    expect(held).not.toBeNull();
+    expect(items.some((item) => item.kind === "step" && item.call.id === held)).toBe(false);
+  });
+
+  it("keeps every turn that did not change, and the list when none did", () => {
+    const before = turnsOf(recording, TIDES, null);
+    expect(turnsOf(recording, TIDES, null, before)).toBe(before);
+    const seq = recording.log.seqAt(Number.POSITIVE_INFINITY) + 1;
+    const fold = new LogFold();
+    fold.append(threadEvents);
+    const first = turnsOf(fold.snapshot(NOW), TIDES, null);
+    fold.append([block(seq, "One Moment.")]);
+    const next = turnsOf(fold.snapshot(NOW + 1000), TIDES, null, first);
+    expect(next).not.toBe(first);
+    expect(next[0]).toBe(first[0]);
+    expect(next[1]).not.toBe(first[1]);
+  });
+
+  it("keeps a block's words on screen while the recording takes them over", () => {
+    const { log } = recording;
+    const words = "The table now reads the station's own offset.";
+    const seq = log.seqAt(Number.POSITIVE_INFINITY) + 1;
+    const event = block(seq, words);
+    const key = `${OPEN}:0`;
+    const said = (turns: readonly ThreadTurn[]) =>
+      turns.at(-1)?.items.flatMap((item) => (item.kind === "say" ? [item.text] : [])) ?? [];
+    const before = said(turnsOf(recording, TIDES, null));
+
+    // Streaming, then the block itself, then the recording that holds it: the words are there once, always.
+    const streaming = tail({
+      streaming: new Map([[key, { turnId: OPEN, kind: "text", text: words }]]),
+    });
+    const settled = tail({
+      items: [{ kind: "block", id: `${seq}`, payload: event.payload as AgentBlockPayload }],
+    });
+    expect(said(turnsOf(recording, TIDES, streaming))).toEqual([...before, words]);
+    expect(said(turnsOf(recording, TIDES, settled))).toEqual([...before, words]);
+    expect(said(turnsOf(threadRecording([event]), TIDES, settled))).toEqual([...before, words]);
+  });
+
+  it("puts what was typed here above its turn, and at the end until the turn begins", () => {
+    const asked = { kind: "user", id: "mine", text: "And the moon?", failure: null } as const;
+    const early = turnsOf(recording, TIDES, tail({ items: [asked] }));
+    expect(early.at(-1)).toMatchObject({
+      id: "mine",
+      number: 3,
+      prompt: { text: "And the moon?", seq: null },
+      items: [],
+    });
+    const seq = recording.log.seqAt(Number.POSITIVE_INFINITY) + 1;
+    const payload = block(seq, "It Is Full.", "next").payload as AgentBlockPayload;
+    const later = turnsOf(
+      recording,
+      TIDES,
+      tail({ items: [asked, { kind: "block", id: `${seq}`, payload }] }),
+    );
+    expect(later).toHaveLength(early.length);
+    expect(later.at(-1)).toMatchObject({ id: "next", prompt: { text: "And the moon?" } });
+  });
+
+  it("keeps a waiting message as it is until something is heard of its turn", () => {
+    const live = tail({ items: [{ kind: "user", id: "mine", text: "And Mars?", failure: null }] });
+    const first = turnsOf(recording, TIDES, live);
+    expect(turnsOf(threadRecording([], NOW + 60_000), TIDES, live, first).at(-1)).toBe(
+      first.at(-1),
+    );
+  });
+
+  it("does not put a message above a turn that began before it was sent", () => {
+    // The page came while the turn ran, so the first thing it heard of it is this block.
+    const newest = recording.log.seqAt(Number.POSITIVE_INFINITY);
+    const items: LiveTail["items"] = [
+      { kind: "user", id: "mine", text: "And the moon?", failure: null, sentAfter: newest },
+      {
+        kind: "block",
+        id: `${newest + 1}`,
+        payload: block(newest + 1, "Still At It.").payload as AgentBlockPayload,
+      },
+    ];
+    const turns = turnsOf(recording, TIDES, tail({ items }));
+    expect(turns.find(({ id }) => id === OPEN)?.prompt).toBeNull();
+    expect(turns.at(-1)).toMatchObject({ id: "mine", prompt: { text: "And the moon?" } });
+    // The store knows it too, for a turn the log has no event of yet.
+    const next = items.map((row) =>
+      row.kind === "block" ? { ...row, payload: { ...row.payload, turnId: "next" } } : row,
+    );
+    const theirs = tail({ items: next, turnBubbles: new Map([["next", ""]]) });
+    expect(turnsOf(recording, TIDES, theirs).at(-2)).toMatchObject({ id: "next", prompt: null });
+  });
+
+  it("puts a message above its turn when the turn begins with a question", () => {
+    const { id } = THREADS.backfill;
+    const turn = turnsOf(recording, id, null).at(-1);
+    const payload = {
+      workerId: id,
+      turnId: turn?.id ?? "",
+      requestId: "1",
+      tool: "Bash",
+      input: {},
+    };
+    const items: LiveTail["items"] = [
+      { kind: "user", id: "mine", text: "Go On", failure: null },
+      { kind: "permission", id: "494568", payload, state: "pending" },
+    ];
+    const turns = turnsOf(recording, id, tail({ items }));
+    expect(turns.at(-1)).toMatchObject({ id: turn?.id, prompt: { text: "Go On" } });
+  });
+
+  it("does not draw a turn of an earlier page as the newest one", () => {
+    const events = lone(["agent_block", { turnId: "t2", kind: "text", content: "Now." }], settled);
+    const page = foldLog(events.slice(1), NOW);
+    const payload = block(1, "Then.", "old").payload as AgentBlockPayload;
+    const items: LiveTail["items"] = [
+      { kind: "user", id: "mine", text: "Long Ago", failure: null },
+      { kind: "block", id: "1", payload },
+    ];
+    expect(turnsOf(page, LONE, tail({ items })).map(({ id }) => id)).not.toContain("old");
+  });
+
+  it("does not list a call again when only its result was heard here", () => {
+    const events = lone(call("1", "Bash", { command: "pnpm build" }));
+    const row = {
+      kind: "tool_call",
+      id: "3",
+      payload: { workerId: LONE, turnId: "t1", toolUseId: "1", name: "Unknown Tool", input: {} },
+      result: { workerId: LONE, turnId: "t1", toolUseId: "1", isError: false, content: "Done" },
+    } as const;
+    const [turn] = turnsOf(foldLog(events, NOW), LONE, tail({ items: [row] }));
+    expect(turn?.items).toHaveLength(1);
+    expect(turn?.items[0]).toMatchObject({ kind: "step", call: { name: "Bash" } });
+  });
+
+  it("lists a thought in its place, and nothing for words that are only spaces", () => {
+    const events = lone(
+      ["agent_block", { kind: "thinking", content: { type: "thinking", thinking: "Hm." } }],
+      ["agent_block", { kind: "thinking", content: { type: "thinking", thinking: "" } }],
+      ["agent_block", { kind: "text", content: { type: "text", text: "\n" } }],
+      ["agent_block", { kind: "text", content: { type: "text", text: "Yes." } }],
+    );
+    const [turn] = turnsOf(foldLog(events, NOW), LONE, null);
+    expect(turn?.items).toMatchObject([
+      { kind: "think", seq: 2, text: "Hm." },
+      { kind: "say", seq: 5, text: "Yes." },
+    ]);
+  });
+
+  it("draws no turn for a message that never reached the agent", () => {
+    const unsent = { kind: "user", id: "mine", text: "Lost", failure: "unsent" } as const;
+    const turns = turnsOf(recording, TIDES, tail({ items: [unsent] }));
+    expect(turns.map(({ id }) => id)).not.toContain("mine");
+  });
+
+  it("reads a step's result from the log only when it is asked for", () => {
+    const item = all
+      .flatMap(({ items }) => items)
+      .find((one) => one.kind === "step" && one.call.endSeq !== null);
+    expect(item?.kind === "step" ? item.result() : undefined).toBeDefined();
+  });
+});
+
+describe("contextOf", () => {
+  it("is what Codex reported last, and nothing for Claude Code", () => {
+    const { id } = THREADS.harmonics;
+    expect(contextOf(recording, id)).toEqual({ used: 24_354, window: 400_000 });
+    expect(contextOf(recording, TIDES)).toBeNull();
+  });
+});

@@ -47,6 +47,9 @@ interface Payload {
   readonly durationMs?: unknown;
   readonly total?: unknown;
   readonly totalTokens?: unknown;
+  readonly last?: unknown;
+  readonly modelContextWindow?: unknown;
+  readonly thinking?: unknown;
   readonly input_tokens?: unknown;
   readonly cache_creation_input_tokens?: unknown;
   readonly cache_read_input_tokens?: unknown;
@@ -111,7 +114,7 @@ export function wordsOf(content: unknown): string | null {
 const LOGIN_SHELL = /^(?:\/usr)?\/bin\/(?:ba|z)?sh -l?c '([\s\S]*)'$/;
 
 /** The command a person would recognise: Codex wraps each one in a login shell. */
-function bareCommand(command: string): string {
+export function bareCommand(command: string): string {
   return LOGIN_SHELL.exec(command)?.[1] ?? command;
 }
 

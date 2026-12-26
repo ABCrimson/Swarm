@@ -424,6 +424,15 @@ class LogView implements Iterable<DomainEvent> {
     return this.#rows[upTo - 1]?.seq ?? -1;
   }
 
+  /** The events from the seq `first` to the seq `last`, both included. */
+  *between(first: number, last: number): Generator<DomainEvent, void> {
+    const end = this.#upTo(last);
+    for (let i = this.#upTo(first - 1); i < end; i++) {
+      const row = this.#rows[i];
+      if (row !== undefined) yield row;
+    }
+  }
+
   *[Symbol.iterator](): Generator<DomainEvent, void> {
     for (let i = 0; i < this.length; i++) {
       const row = this.#rows[i];
