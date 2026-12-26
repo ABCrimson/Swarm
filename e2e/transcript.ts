@@ -51,7 +51,13 @@ export async function answerRequest(request: Locator, answer: "Allow" | "Deny"):
   // At the lower edge, where the last line of the arguments has room over it: Allow answers only beside that line.
   await button.evaluate((element) => element.scrollIntoView({ block: "end" }));
   await page.waitForTimeout(READ_MS);
-  await button.click();
+  await expect(button).toBeEnabled();
+  // A bare press: `click()` centers the button first in WebKit, and a row that has just moved answers nothing.
+  const { x, y, width, height } = await button.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return { x: box.x, y: box.y, width: box.width, height: box.height };
+  });
+  await page.mouse.click(x + width / 2, y + height / 2);
 }
 
 /** Scrolls the head of `request`, and then the end of its arguments, into view, and stays at each. */
