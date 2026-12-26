@@ -79,6 +79,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::AppError;
+use crate::events::Provenance;
 
 /// A future boxed for storage behind a trait object — the hand-written
 /// equivalent of what `#[async_trait]` generates. The crate's one boxed
@@ -368,6 +369,36 @@ pub struct TurnInput {
     /// The seq of its `agent_turn_requested`.
     #[serde(default)]
     pub cause_seq: Option<u64>,
+}
+
+impl TurnInput {
+    /// Where this turn came from, which outlives the prompt a provider takes.
+    pub(crate) fn origin(&self) -> TurnOrigin {
+        TurnOrigin {
+            request_id: self.request_id,
+            cause_seq: self.cause_seq,
+        }
+    }
+}
+
+/// What a turn's events say of where it came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct TurnOrigin {
+    /// The recorded request the turn answers.
+    pub(crate) request_id: Option<Uuid>,
+    /// The seq of its `agent_turn_requested`.
+    pub(crate) cause_seq: Option<u64>,
+}
+
+impl TurnOrigin {
+    /// The attribution of an event of this turn: caused by its request, and
+    /// by no other worker.
+    pub(crate) fn provenance(self) -> Provenance {
+        Provenance {
+            origin_worker: None,
+            cause_seq: self.cause_seq,
+        }
+    }
 }
 
 impl From<&str> for TurnInput {

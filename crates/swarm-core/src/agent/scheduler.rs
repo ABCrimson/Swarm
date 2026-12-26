@@ -31,9 +31,20 @@
 //!   a `Critical` request still waits for a running turn to finish, and a
 //!   lowered cap takes effect as running turns finish.
 //!
-//! Backpressure is on the number of requests waiting to be dispatched:
-//! [`AgentScheduler::enqueue`] returns [`AppError::QueueFull`] once
-//! [`AGENT_TURN_QUEUE_CAPACITY`] requests are queued.
+//! Backpressure is on the number of places taken in the queue: one per
+//! request waiting to be dispatched and one per [`Reservation`] not used
+//! yet. [`AgentScheduler::try_reserve`] (and so [`AgentScheduler::enqueue`])
+//! returns [`AppError::QueueFull`] once [`AGENT_TURN_QUEUE_CAPACITY`] are
+//! taken. A caller that writes a message down before it queues it reserves
+//! first, so a full queue refuses the message while nothing is written.
+//!
+//! ## Leaving the queue
+//!
+//! A request leaves it by being dispatched or by
+//! [`AgentScheduler::withdraw`], which hands a worker's waiting requests to
+//! a closure that ends them; it never touches the running turn.
+//! [`AgentScheduler::wait_idle`] resolves once every place is free and no
+//! turn runs.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -41,17 +52,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use super::AgentTurnStatus;
-use super::adapter::TurnInput;
+use super::adapter::{TurnInput, TurnOrigin};
 use super::registry::AgentSessionRegistry;
 use crate::error::AppError;
 use crate::events::{AgentTurnSettledPayload, EventSink, SwarmEvent};
 
-/// Maximum number of turns that may wait for dispatch at once.
+/// Maximum number of turns that may wait for dispatch at once, places
+/// reserved for one included.
 pub const AGENT_TURN_QUEUE_CAPACITY: usize = 256;
 
 /// Lowest accepted live agent-turn concurrency limit
@@ -125,8 +137,87 @@ pub struct TurnSlots {
     pub limit: usize,
     /// Turns holding a slot.
     pub running: usize,
-    /// Turns waiting for one, or for their worker's running turn.
+    /// Turns waiting for one, or for their worker's running turn, and
+    /// places held for a turn on its way into the queue.
     pub queued: usize,
+}
+
+/// The two counts behind [`TurnSlots`], shared by the scheduler, its
+/// dispatch loop and every [`Reservation`].
+#[derive(Debug, Default)]
+struct Slots {
+    /// Places taken in the queue. Only [`Slots::reserve`] raises it and
+    /// only a dropped [`Reservation`] lowers it.
+    queued: AtomicUsize,
+    /// Turns holding a slot; only the dispatch loop writes it.
+    running: AtomicUsize,
+    /// Notified after either count went down, for
+    /// [`AgentScheduler::wait_idle`].
+    changed: watch::Sender<()>,
+}
+
+impl Slots {
+    /// Takes one place in the queue, if one is free.
+    fn reserve(self: &Arc<Self>) -> Result<Reservation, AppError> {
+        self.queued
+            .try_update(AtomicOrdering::SeqCst, AtomicOrdering::SeqCst, |n| {
+                (n < AGENT_TURN_QUEUE_CAPACITY).then_some(n + 1)
+            })
+            .map_err(|_| AppError::QueueFull {
+                capacity: AGENT_TURN_QUEUE_CAPACITY,
+            })?;
+        Ok(Reservation {
+            slots: Arc::clone(self),
+        })
+    }
+
+    /// Lowers one of the two counts, then wakes who waits for quiet.
+    fn lower(&self, count: &AtomicUsize) {
+        count.fetch_sub(1, AtomicOrdering::SeqCst);
+        self.changed.send_replace(());
+    }
+
+    /// `(queued, running)`. A turn on its way from the queue to a slot is
+    /// raised in `running` before its place drops, and this reads the two in
+    /// the opposite order, so it is counted in both for an instant, never in
+    /// neither.
+    fn counts(&self) -> (usize, usize) {
+        let queued = self.queued.load(AtomicOrdering::SeqCst);
+        let running = self.running.load(AtomicOrdering::SeqCst);
+        (queued, running)
+    }
+}
+
+/// A place in the queue, from [`AgentScheduler::try_reserve`]. Dropped
+/// unused, it is free again. [`AgentScheduler::enqueue_reserved`] gives it to
+/// a request, which holds it until it is dispatched or withdrawn.
+#[derive(Debug)]
+#[must_use = "a reserved place counts against the queue only while it is held"]
+pub struct Reservation {
+    slots: Arc<Slots>,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.slots.lower(&self.slots.queued);
+    }
+}
+
+/// What travels to the dispatch loop. One channel for both, so a withdrawal
+/// sees every request queued before it.
+enum Intake {
+    /// A request to run, in the place it was given.
+    Turn {
+        request: AgentTurnRequest,
+        place: Reservation,
+    },
+    /// [`AgentScheduler::withdraw`].
+    Withdraw {
+        worker_id: Uuid,
+        end: Box<dyn FnMut(AgentTurnRequest) + Send>,
+        /// Told how many requests `end` was given.
+        done: oneshot::Sender<usize>,
+    },
 }
 
 /// Clamps a requested concurrency limit into the accepted range — a
@@ -141,19 +232,24 @@ fn clamp_limit(limit: usize) -> usize {
 /// Priority queue + concurrency gate for agent turns.
 ///
 /// ```text
-/// enqueue() ──intake channel──> dispatch loop ──> JoinSet::spawn(executor(request))
-///                                 │  pending queue (priority, FIFO)
-///                                 │  busy workers (one turn each)
-///                                 └  running turns < cap (watch channel)
+/// try_reserve() ──Reservation──> enqueue_reserved()
+///                                   │ intake channel
+///                                   v
+///         withdraw() ──intake──> dispatch loop ──> JoinSet::spawn(executor(request))
+///                                   │  pending queue (priority, FIFO) ──> end(request)
+///                                   │  busy workers (one turn each)
+///                                   └  running turns < cap (watch channel)
 /// ```
+///
+/// [`Self::enqueue`] is the first two steps in one call.
 pub struct AgentScheduler {
-    /// Intake for new requests. Unbounded: the bound is `queued`.
-    sender: mpsc::UnboundedSender<AgentTurnRequest>,
-    /// Requests accepted by [`Self::enqueue`] and not yet dispatched —
-    /// the backpressure counter behind [`AppError::QueueFull`].
-    queued: Arc<AtomicUsize>,
-    /// Turns holding a slot; the dispatch loop writes it.
-    running: Arc<AtomicUsize>,
+    /// Intake for new requests and withdrawals. Unbounded: a request comes
+    /// with the place it holds in `slots`, and a withdrawal is one message
+    /// for each stop of a worker.
+    sender: mpsc::UnboundedSender<Intake>,
+    /// The places taken in the queue (the backpressure counter behind
+    /// [`AppError::QueueFull`]) and the turns that run.
+    slots: Arc<Slots>,
     /// The concurrency cap in force. The dispatch loop holds the
     /// receiver: it starts a turn only while fewer than this many run, and
     /// a new value wakes it.
@@ -172,9 +268,9 @@ impl AgentScheduler {
     /// `executor` owns everything provider-specific: looking up the
     /// target [`crate::agent::adapter::AgentSession`], calling
     /// `send_turn`, and emitting the resulting `agent_*` events
-    /// (including a terminal `agent_turn_settled` when dispatch itself
-    /// fails). Its future **must not resolve before the turn has
-    /// settled** — i.e. it must await
+    /// (including a terminal `agent_turn_settled`, under the request's own
+    /// id, when dispatch itself fails). Its future **must not resolve before
+    /// the turn has settled** — i.e. it must await
     /// [`crate::agent::adapter::AgentSession::await_turn_completion`].
     /// A turn counts against the concurrency cap (and holds the worker's
     /// one-turn slot) from its spawn until the dispatch loop reaps it
@@ -194,22 +290,19 @@ impl AgentScheduler {
         Fut: Future<Output = ()> + Send + 'static,
     {
         let (sender, receiver) = mpsc::unbounded_channel();
-        let queued = Arc::new(AtomicUsize::new(0));
-        let running = Arc::new(AtomicUsize::new(0));
+        let slots = Arc::new(Slots::default());
         let (limit, limit_receiver) = watch::channel(clamp_limit(config.concurrent_limit));
 
         tokio::spawn(dispatch_loop(
             receiver,
-            queued.clone(),
-            running.clone(),
+            Arc::clone(&slots),
             limit_receiver,
             executor,
         ));
 
         Self {
             sender,
-            queued,
-            running,
+            slots,
             limit,
             concurrency_setting: tokio::sync::Mutex::new(()),
         }
@@ -252,12 +345,9 @@ impl AgentScheduler {
     }
 
     /// The turn slots now. A turn on its way from the queue to a slot may be
-    /// counted in both for an instant, never in neither: the dispatch loop
-    /// adds it to `running` before it takes it out of `queued`, and this
-    /// reads the two in the opposite order.
+    /// counted in both for an instant, never in neither.
     pub fn slots(&self) -> TurnSlots {
-        let queued = self.queued.load(AtomicOrdering::SeqCst);
-        let running = self.running.load(AtomicOrdering::SeqCst);
+        let (queued, running) = self.slots.counts();
         TurnSlots {
             limit: self.concurrency(),
             running,
@@ -265,33 +355,100 @@ impl AgentScheduler {
         }
     }
 
-    /// Queues an agent turn for dispatch. Non-blocking.
+    /// Holds a place in the queue for a request that is not ready yet, so
+    /// that a caller learns the queue is full before it writes anything
+    /// down. Non-blocking.
     ///
     /// # Errors
     ///
-    /// * [`AppError::QueueFull`] — [`AGENT_TURN_QUEUE_CAPACITY`]
-    ///   requests are already waiting for dispatch.
+    /// [`AppError::QueueFull`] — [`AGENT_TURN_QUEUE_CAPACITY`] places are
+    /// taken.
+    pub fn try_reserve(&self) -> Result<Reservation, AppError> {
+        self.slots.reserve()
+    }
+
+    /// Queues an agent turn for dispatch in a `place` that
+    /// [`Self::try_reserve`] gave. Non-blocking.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::ChannelClosed`] — the dispatch loop is gone (its runtime
+    /// shut down). The request will not run and the place is free again.
+    pub fn enqueue_reserved(
+        &self,
+        place: Reservation,
+        request: AgentTurnRequest,
+    ) -> Result<(), AppError> {
+        self.sender
+            .send(Intake::Turn { request, place })
+            .map_err(|_| AppError::ChannelClosed("agent turn queue channel closed".to_owned()))
+    }
+
+    /// Queues an agent turn for dispatch: [`Self::try_reserve`] and
+    /// [`Self::enqueue_reserved`] in one call. Non-blocking.
+    ///
+    /// # Errors
+    ///
+    /// * [`AppError::QueueFull`] — [`AGENT_TURN_QUEUE_CAPACITY`] places are
+    ///   taken.
     /// * [`AppError::ChannelClosed`] — the dispatch loop is gone (its
     ///   runtime shut down).
     pub fn enqueue(&self, request: AgentTurnRequest) -> Result<(), AppError> {
-        self.queued
-            .try_update(AtomicOrdering::SeqCst, AtomicOrdering::SeqCst, |n| {
-                (n < AGENT_TURN_QUEUE_CAPACITY).then_some(n + 1)
-            })
-            .map_err(|_| AppError::QueueFull {
-                capacity: AGENT_TURN_QUEUE_CAPACITY,
-            })?;
-        self.sender.send(request).map_err(|_| {
-            self.queued.fetch_sub(1, AtomicOrdering::SeqCst);
-            AppError::ChannelClosed("agent turn queue channel closed".to_string())
-        })
+        self.enqueue_reserved(self.try_reserve()?, request)
+    }
+
+    /// Takes `worker_id`'s waiting requests out of the queue, hands each to
+    /// `end` in the order they arrived, and returns how many there were. It
+    /// covers every request queued before this future's first poll that the
+    /// dispatch loop has not started by the time it takes the withdrawal in;
+    /// the worker's running turn and other workers' requests are untouched.
+    ///
+    /// `end` runs in the dispatch loop, not here, so a caller that is dropped
+    /// after the first poll loses nothing: each request it took is still
+    /// ended. That also means `end` must neither block nor panic, because no
+    /// turn starts while it runs and none ever would after a panic; it emits
+    /// the request's ending. The request's place is freed after `end`
+    /// returned, so once [`Self::wait_idle`] resolves that ending is emitted.
+    ///
+    /// Once the dispatch loop is gone nothing waits, and this returns 0.
+    pub async fn withdraw(
+        &self,
+        worker_id: Uuid,
+        end: impl FnMut(AgentTurnRequest) + Send + 'static,
+    ) -> usize {
+        let (done, count) = oneshot::channel();
+        let withdraw = Intake::Withdraw {
+            worker_id,
+            end: Box::new(end),
+            done,
+        };
+        if self.sender.send(withdraw).is_err() {
+            return 0;
+        }
+        count.await.unwrap_or(0)
+    }
+
+    /// Resolves when nothing waits and nothing runs: every request queued
+    /// before the call has then been dispatched and has finished, or was
+    /// withdrawn, and no place is reserved. It does not keep new requests
+    /// out.
+    pub async fn wait_idle(&self) {
+        // Subscribed before the counts are read, so a count that goes down in
+        // between is read again rather than missed.
+        let mut changed = self.slots.changed.subscribe();
+        // `Err` means the sender is gone, and `self` holds it.
+        let _idle = changed
+            .wait_for(|()| self.slots.counts() == (0, 0))
+            .await
+            .is_ok();
     }
 }
 
-/// A queued request plus its arrival order.
+/// A queued request, the place it holds and its arrival order.
 #[derive(Debug)]
 struct Pending {
     request: AgentTurnRequest,
+    place: Reservation,
     sequence: u64,
 }
 
@@ -315,23 +472,56 @@ fn next_admissible(pending: &[Pending], busy: &HashSet<Uuid>) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
+/// Takes one intake message into `pending`, which stays in arrival order: a
+/// request joins it, a withdrawal removes its worker's requests and ends each
+/// before its place is free.
+fn take_in(intake: Intake, pending: &mut Vec<Pending>, next_sequence: &mut u64) {
+    match intake {
+        Intake::Turn { request, place } => {
+            pending.push(Pending {
+                request,
+                place,
+                sequence: *next_sequence,
+            });
+            *next_sequence += 1;
+        }
+        Intake::Withdraw {
+            worker_id,
+            mut end,
+            done,
+        } => {
+            let mut count = 0;
+            for Pending { request, place, .. } in
+                pending.extract_if(.., |waiting| waiting.request.worker_id == worker_id)
+            {
+                end(request);
+                drop(place);
+                count += 1;
+            }
+            // A caller that went away does not need the count.
+            let _ = done.send(count);
+        }
+    }
+}
+
 /// The scheduler's single dispatch task: drains the intake channel into
-/// the pending queue, starts admissible requests while fewer turns run
-/// than the cap in `limit`, and reaps finished turns (freeing their
-/// worker's slot — also when an executor panicked). Exits once the
-/// intake channel has closed and every queued and running turn is done.
+/// the pending queue (or out of it, for a withdrawal), starts admissible
+/// requests while fewer turns run than the cap in `limit`, and reaps
+/// finished turns (freeing their worker's slot — also when an executor
+/// panicked). Exits once the intake channel has closed and every queued and
+/// running turn is done.
 ///
 /// This loop is the only place that starts or reaps a turn, so its
 /// `running` set is the running count: a turn counts from its spawn
-/// until it is reaped. `running_turns` tells [`AgentScheduler::slots`]
-/// that count; nothing here reads it. The cap is one value read once per pass, so a
-/// change from another thread applies whole on the next pass: there is
-/// no half-applied resize for a dispatch to slip through.
+/// until it is reaped. `slots` tells [`AgentScheduler::slots`] and
+/// [`AgentScheduler::wait_idle`] that count; nothing here reads it. The cap
+/// is one value read once per pass, so a change from another thread applies
+/// whole on the next pass: there is no half-applied resize for a dispatch to
+/// slip through.
 #[tracing::instrument(skip_all, fields(initial_limit = *limit.borrow()))]
 async fn dispatch_loop<F, Fut>(
-    mut receiver: mpsc::UnboundedReceiver<AgentTurnRequest>,
-    queued: Arc<AtomicUsize>,
-    running_turns: Arc<AtomicUsize>,
+    mut receiver: mpsc::UnboundedReceiver<Intake>,
+    slots: Arc<Slots>,
     mut limit: watch::Receiver<usize>,
     executor: F,
 ) where
@@ -355,25 +545,22 @@ async fn dispatch_loop<F, Fut>(
             break;
         }
 
-        // Wake on a new request, a finished turn or a new cap. Once the
-        // `AgentScheduler` is gone, `changed` returns `Err` and that
+        // Wake on a new intake message, a finished turn or a new cap. Once
+        // the `AgentScheduler` is gone, `changed` returns `Err` and that
         // branch is disabled; the intake closes at the same moment, since
         // the scheduler owns both senders. `biased` only fixes the polling
         // order; dispatch order comes from the queue below.
         tokio::select! {
             biased;
-            request = receiver.recv(), if intake_open => match request {
-                Some(request) => {
-                    pending.push(Pending { request, sequence: next_sequence });
-                    next_sequence += 1;
-                }
+            intake = receiver.recv(), if intake_open => match intake {
+                Some(intake) => take_in(intake, &mut pending, &mut next_sequence),
                 None => {
                     tracing::info!("agent turn queue channel closed; draining queued and running turns");
                     intake_open = false;
                 }
             },
             Some(joined) = running.join_next_with_id(), if !running.is_empty() => {
-                running_turns.fetch_sub(1, AtomicOrdering::SeqCst);
+                slots.lower(&slots.running);
                 let (id, failure) = match joined {
                     Ok((id, ())) => (id, None),
                     Err(e) => (e.id(), Some(e)),
@@ -398,26 +585,27 @@ async fn dispatch_loop<F, Fut>(
             else => break,
         }
 
-        // Every request already in the intake channel joins the queue
-        // before anything starts — that is what makes dispatch order
-        // follow priority rather than arrival order. The intake cannot
-        // starve dispatch: `enqueue` stops accepting at
-        // `AGENT_TURN_QUEUE_CAPACITY`.
-        while let Ok(request) = receiver.try_recv() {
-            pending.push(Pending {
-                request,
-                sequence: next_sequence,
-            });
-            next_sequence += 1;
+        // Every message already in the intake channel is taken in before
+        // anything starts: that is what makes dispatch order follow
+        // priority rather than arrival order, and a request whose
+        // withdrawal is found here does not start. The intake cannot
+        // starve dispatch: `try_reserve` gives no place beyond
+        // `AGENT_TURN_QUEUE_CAPACITY`, and only a stop of a worker
+        // withdraws.
+        while let Ok(intake) = receiver.try_recv() {
+            take_in(intake, &mut pending, &mut next_sequence);
         }
 
         let cap = *limit.borrow();
         while running.len() < cap
             && let Some(index) = next_admissible(&pending, &busy)
         {
-            let Pending { request, .. } = pending.swap_remove(index);
-            running_turns.fetch_add(1, AtomicOrdering::SeqCst);
-            queued.fetch_sub(1, AtomicOrdering::SeqCst);
+            // `remove`, not `swap_remove`: a withdrawal takes the queue in
+            // the order it stands in.
+            let Pending { request, place, .. } = pending.remove(index);
+            // Raised before the place drops; see `Slots::counts`.
+            slots.running.fetch_add(1, AtomicOrdering::SeqCst);
+            drop(place);
             let worker_id = request.worker_id;
             busy.insert(worker_id);
             let handle = running.spawn(executor(request));
@@ -433,8 +621,17 @@ async fn dispatch_loop<F, Fut>(
 /// the lock is never contended; it keeps this function correct on its
 /// own, so a caller that runs it outside the scheduler serializes behind
 /// a running turn instead of racing into [`AppError::AgentSessionBusy`].
-/// A turn that cannot start (no session, or rejected) still gets its
-/// terminal `agent_turn_settled` receipt, synthesized here.
+///
+/// A turn that cannot start still gets its one `agent_turn_settled`, written
+/// here under the request's own id ([`settle_unsent`]), since a session writes
+/// nothing for a turn it refused:
+///
+/// - `No Live Session For This Worker: …`, always `cancelled`: a message waits
+///   for a session, so none here reads as one that a kill or a stop took
+///   meanwhile, or as a worker that a kill is closing.
+/// - `Turn Rejected: …`, `cancelled` only when the session that refused is no
+///   longer the worker's registered one, because it was stopped or replaced
+///   while it was asked. One that is still registered refused by itself.
 pub(crate) async fn execute_turn(
     sessions: AgentSessionRegistry,
     sink: EventSink,
@@ -443,7 +640,8 @@ pub(crate) async fn execute_turn(
     let turn_lock = sessions.turn_lock(&request.worker_id);
     let _guard = turn_lock.lock().await;
 
-    let dispatch_error = match sessions.get(&request.worker_id) {
+    let origin = request.turn.origin();
+    let refused = match sessions.get(&request.worker_id) {
         Ok(session) => match session.send_turn(request.turn).await {
             Ok(turn_id) => {
                 if let Err(e) = session.await_turn_completion(turn_id).await {
@@ -455,15 +653,35 @@ pub(crate) async fn execute_turn(
                 }
                 None
             }
-            Err(e) => Some(format!("Turn Rejected: {e}")),
+            Err(e) => {
+                let stopped = !sessions
+                    .get(&request.worker_id)
+                    .is_ok_and(|now| Arc::ptr_eq(&now, &session));
+                Some((format!("Turn Rejected: {e}"), stopped))
+            }
         },
-        Err(e) => Some(format!("No Live Session For This Worker: {e}")),
+        Err(e) => Some((format!("No Live Session For This Worker: {e}"), true)),
     };
 
-    if let Some(error) = dispatch_error {
-        tracing::warn!(worker_id = %request.worker_id, %error, "agent turn dispatch failed; synthesizing a terminal receipt");
-        sink.emit(SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
-            worker_id: request.worker_id,
+    if let Some((error, cancelled)) = refused {
+        tracing::warn!(worker_id = %request.worker_id, %error, cancelled, "agent turn dispatch failed; synthesizing a terminal receipt");
+        settle_unsent(&sink, request.worker_id, origin, error, cancelled);
+    }
+}
+
+/// Ends a request that never became a turn of its session: one error settle
+/// that names the request, under a fresh turn id that no other row has.
+/// `cancelled` says that a person stopped it (Stop, Kill or closing the app).
+pub(crate) fn settle_unsent(
+    sink: &EventSink,
+    worker_id: Uuid,
+    origin: TurnOrigin,
+    error: String,
+    cancelled: bool,
+) {
+    sink.emit_with(
+        SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
+            worker_id,
             turn_id: Uuid::new_v4().to_string(),
             status: AgentTurnStatus::Error,
             error: Some(error),
@@ -471,10 +689,11 @@ pub(crate) async fn execute_turn(
             usage: None,
             duration_ms: 0,
             num_turns: None,
-            cancelled: None,
-            request_id: None,
-        }));
-    }
+            cancelled: cancelled.then_some(true),
+            request_id: origin.request_id,
+        }),
+        origin.provenance(),
+    );
 }
 
 #[cfg(test)]
@@ -559,7 +778,7 @@ mod tests {
         /// Releases turns until none is running and the queue is empty.
         async fn drain(&self) {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-            while self.in_flight() > 0 || self.scheduler.queued.load(AtomicOrdering::SeqCst) > 0 {
+            while self.in_flight() > 0 || self.scheduler.slots().queued > 0 {
                 assert!(
                     tokio::time::Instant::now() < deadline,
                     "turns never drained"
@@ -568,6 +787,23 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         }
+
+        /// Releases turns until `idle` resolves.
+        async fn release_until_idle(&self, idle: impl Future<Output = ()>) {
+            let mut idle = std::pin::pin!(idle);
+            let released = async {
+                loop {
+                    self.release.notify_waiters();
+                    tokio::select! {
+                        () = &mut idle => return,
+                        () = tokio::time::sleep(Duration::from_millis(5)) => {}
+                    }
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(5), released)
+                .await
+                .expect("the scheduler never went idle");
+        }
     }
 
     // ── Admission: priority, FIFO, per-worker exclusivity ─────────────
@@ -575,20 +811,20 @@ mod tests {
     #[test]
     fn test_next_admissible_prefers_priority_then_fifo_and_skips_busy_workers() {
         let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-        let pending = vec![
-            Pending {
-                request: make_request(a, TurnPriority::Normal),
-                sequence: 0,
-            },
-            Pending {
-                request: make_request(b, TurnPriority::High),
-                sequence: 1,
-            },
-            Pending {
-                request: make_request(c, TurnPriority::High),
-                sequence: 2,
-            },
-        ];
+        let slots = Arc::new(Slots::default());
+        let pending: Vec<_> = [
+            (a, TurnPriority::Normal),
+            (b, TurnPriority::High),
+            (c, TurnPriority::High),
+        ]
+        .into_iter()
+        .zip(0..)
+        .map(|((worker, priority), sequence)| Pending {
+            request: make_request(worker, priority),
+            place: slots.reserve().unwrap(),
+            sequence,
+        })
+        .collect();
         let mut busy = HashSet::new();
         assert_eq!(
             next_admissible(&pending, &busy),
@@ -784,10 +1020,111 @@ mod tests {
         let result = scheduler.enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal));
         assert_matches!(result, Err(AppError::ChannelClosed(_)), "got {result:?}");
         assert_eq!(
-            scheduler.queued.load(AtomicOrdering::SeqCst),
+            scheduler.slots().queued,
             0,
             "a rejected request must not leak queue capacity"
         );
+    }
+
+    #[tokio::test]
+    async fn test_a_reserved_place_counts_and_is_free_again_when_dropped() {
+        let gated = gated_scheduler(1);
+        let places: Vec<_> = (0..AGENT_TURN_QUEUE_CAPACITY)
+            .map(|_| gated.scheduler.try_reserve().unwrap())
+            .collect();
+        assert_matches!(
+            gated.scheduler.try_reserve().err(),
+            Some(AppError::QueueFull { .. })
+        );
+        assert_eq!(gated.scheduler.slots().queued, AGENT_TURN_QUEUE_CAPACITY);
+        drop(places);
+        assert_eq!(gated.scheduler.slots().queued, 0);
+    }
+
+    // ── Withdrawal and quiet ──────────────────────────────────────────
+
+    /// Only the killed worker's waiting requests come back, in their order; its
+    /// running turn and everybody else's requests are untouched.
+    #[tokio::test]
+    async fn test_withdraw_takes_one_workers_waiting_requests_and_no_other() {
+        let gated = gated_scheduler(1);
+        let (killed, other) = (Uuid::new_v4(), Uuid::new_v4());
+        for (worker, label) in [(killed, "a"), (killed, "b"), (other, "x"), (killed, "c")] {
+            gated
+                .scheduler
+                .enqueue(make_labeled(worker, TurnPriority::Normal, label))
+                .unwrap();
+        }
+        wait_for("the first turn", || (gated.in_flight() == 1).then_some(())).await;
+        let taken = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let count = gated
+            .scheduler
+            .withdraw(killed, {
+                let taken = taken.clone();
+                move |request| taken.lock().push(request.turn.prompt)
+            })
+            .await;
+        assert_eq!(
+            (count, taken.lock().clone()),
+            (2, vec!["b".to_owned(), "c".to_owned()])
+        );
+        assert_eq!(gated.scheduler.slots().queued, 1);
+        gated.drain().await;
+        assert_eq!(gated.started(), ["a", "x"]);
+    }
+
+    /// A kill whose caller went away still ends what it withdrew.
+    #[tokio::test]
+    async fn test_a_dropped_withdraw_still_ends_the_requests() {
+        let gated = gated_scheduler(1);
+        let worker = Uuid::new_v4();
+        for label in ["a", "b"] {
+            gated
+                .scheduler
+                .enqueue(make_labeled(worker, TurnPriority::Normal, label))
+                .unwrap();
+        }
+        wait_for("the first turn", || (gated.in_flight() == 1).then_some(())).await;
+        let (ended, end) = std::sync::mpsc::channel();
+        {
+            let mut withdraw = std::pin::pin!(gated.scheduler.withdraw(worker, move |r| {
+                let _ = ended.send(r.turn.prompt);
+            }));
+            tokio::select! { biased; _ = &mut withdraw => {}, () = std::future::ready(()) => {} }
+        }
+        wait_for("the ending", || end.try_recv().ok()).await;
+        gated.drain().await;
+        assert_eq!(gated.started(), ["a"]);
+    }
+
+    #[tokio::test]
+    async fn test_wait_idle_waits_for_the_running_the_waiting_and_the_reserved() {
+        let gated = gated_scheduler(1);
+        gated.scheduler.wait_idle().await;
+        let place = gated.scheduler.try_reserve().unwrap();
+        gated
+            .scheduler
+            .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
+            .unwrap();
+        let mut idle = std::pin::pin!(gated.scheduler.wait_idle());
+        tokio::select! {
+            biased;
+            () = &mut idle => panic!("a turn runs"),
+            () = tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+        drop(place);
+        gated.release_until_idle(idle).await;
+
+        // A place alone is not quiet either, and giving it back wakes the wait.
+        let place = gated.scheduler.try_reserve().unwrap();
+        let mut idle = std::pin::pin!(gated.scheduler.wait_idle());
+        tokio::select! {
+            biased;
+            () = &mut idle => panic!("a place is held"),
+            () = tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+        drop(place);
+        gated.release_until_idle(idle).await;
     }
 
     // ── Executor failure ──────────────────────────────────────────────
@@ -1130,21 +1467,31 @@ mod execute_turn_tests {
         AgentSession, AgentSessionSnapshot, BoxFuture, ExitSummary, PermissionDecision,
         PermissionId, SessionKey, TurnId,
     };
+    use crate::events::WriterMsg;
+
+    /// What a [`StubSession`] does with a turn.
+    enum Answer {
+        Accept,
+        Refuse,
+        /// Refuses after this worker's session was taken out of the registry,
+        /// as a kill or a stop does while the session is asked.
+        RefuseOnceStopped(AgentSessionRegistry, Uuid),
+    }
 
     /// An `AgentSession` whose `send_turn` accepts or rejects on demand
     /// and which records that its turn was awaited.
     struct StubSession {
         key: SessionKey,
-        reject: bool,
+        answer: Answer,
         completed: Arc<std::sync::atomic::AtomicBool>,
     }
 
     impl StubSession {
-        fn new(reject: bool) -> (Arc<Self>, Arc<std::sync::atomic::AtomicBool>) {
+        fn new(answer: Answer) -> (Arc<Self>, Arc<std::sync::atomic::AtomicBool>) {
             let completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let session = Arc::new(Self {
                 key: "stub".to_owned(),
-                reject,
+                answer,
                 completed: Arc::clone(&completed),
             });
             (session, completed)
@@ -1161,12 +1508,14 @@ mod execute_turn_tests {
         }
 
         fn send_turn(&self, _turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
-            let reject = self.reject;
             Box::pin(async move {
-                if reject {
-                    Err(AppError::AgentSessionBusy)
-                } else {
-                    Ok("t".to_owned())
+                match &self.answer {
+                    Answer::Accept => Ok("t".to_owned()),
+                    Answer::Refuse => Err(AppError::AgentSessionBusy),
+                    Answer::RefuseOnceStopped(sessions, worker_id) => {
+                        drop(sessions.take_session(worker_id).expect("registered"));
+                        Err(AppError::AgentSessionBusy)
+                    }
                 }
             })
         }
@@ -1195,35 +1544,51 @@ mod execute_turn_tests {
         }
     }
 
-    fn request(worker_id: Uuid) -> AgentTurnRequest {
+    /// A turn that answers the recorded request `id`, whose row has seq 7.
+    fn request(worker_id: Uuid, id: Uuid) -> AgentTurnRequest {
         AgentTurnRequest {
             worker_id,
-            turn: TurnInput::from("p"),
+            turn: TurnInput {
+                prompt: "p".to_owned(),
+                request_id: Some(id),
+                cause_seq: Some(7),
+            },
             priority: TurnPriority::Normal,
         }
     }
 
-    /// The terminal receipt `execute_turn` synthesized, if any.
-    fn synthesized_receipt(
-        rx: &std::sync::mpsc::Receiver<crate::events::WriterMsg>,
-    ) -> AgentTurnSettledPayload {
-        let SwarmEvent::AgentTurnSettled(payload) = rx.try_recv().unwrap().event else {
+    /// The one event `execute_turn` wrote.
+    fn synthesized_receipt(rx: &std::sync::mpsc::Receiver<WriterMsg>) -> WriterMsg {
+        let receipt = rx.try_recv().unwrap();
+        assert!(rx.try_recv().is_err(), "one ending for one request");
+        receipt
+    }
+
+    /// The settle that ends the request `id`: an error of no length that names
+    /// the request, caused by its row.
+    fn ending_of(id: Uuid, receipt: WriterMsg) -> AgentTurnSettledPayload {
+        assert_eq!(receipt.provenance.cause_seq, Some(7));
+        let SwarmEvent::AgentTurnSettled(receipt) = receipt.event else {
             panic!("expected an agent_turn_settled receipt");
         };
-        payload
+        assert_eq!(receipt.request_id, Some(id));
+        assert_eq!(receipt.status, AgentTurnStatus::Error);
+        receipt
     }
 
     #[tokio::test]
     async fn test_execute_turn_without_a_live_session_synthesizes_an_error_receipt() {
         let (tx, rx) = std::sync::mpsc::channel();
+        let id = Uuid::new_v4();
         execute_turn(
             AgentSessionRegistry::new(),
             EventSink::new(tx),
-            request(Uuid::new_v4()),
+            request(Uuid::new_v4(), id),
         )
         .await;
-        let receipt = synthesized_receipt(&rx);
-        assert_eq!(receipt.status, AgentTurnStatus::Error);
+        let receipt = ending_of(id, synthesized_receipt(&rx));
+        // No session at dispatch reads as one stopped while the message waited.
+        assert_eq!(receipt.cancelled, Some(true));
         assert!(
             receipt
                 .error
@@ -1236,16 +1601,39 @@ mod execute_turn_tests {
     async fn test_execute_turn_rejected_by_the_session_synthesizes_an_error_receipt() {
         let worker_id = Uuid::new_v4();
         let sessions = AgentSessionRegistry::new();
-        let (session, completed) = StubSession::new(true);
+        let (session, completed) = StubSession::new(Answer::Refuse);
         sessions
             .begin_attach(worker_id)
             .unwrap()
             .insert(session)
             .unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        execute_turn(sessions, EventSink::new(tx), request(worker_id)).await;
-        let receipt = synthesized_receipt(&rx);
-        assert_eq!(receipt.status, AgentTurnStatus::Error);
+        let id = Uuid::new_v4();
+        execute_turn(sessions, EventSink::new(tx), request(worker_id, id)).await;
+        let receipt = ending_of(id, synthesized_receipt(&rx));
+        assert_eq!(receipt.cancelled, None);
+        assert!(receipt.error.unwrap().starts_with("Turn Rejected"));
+        assert!(!completed.load(AtomicOrdering::SeqCst));
+    }
+
+    /// A session that is gone when it refuses was stopped by a person while it
+    /// was asked, and the ending says so.
+    #[tokio::test]
+    async fn test_execute_turn_refused_by_a_stopped_session_is_cancelled() {
+        let worker_id = Uuid::new_v4();
+        let sessions = AgentSessionRegistry::new();
+        let (session, completed) =
+            StubSession::new(Answer::RefuseOnceStopped(sessions.clone(), worker_id));
+        sessions
+            .begin_attach(worker_id)
+            .unwrap()
+            .insert(session)
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let id = Uuid::new_v4();
+        execute_turn(sessions, EventSink::new(tx), request(worker_id, id)).await;
+        let receipt = ending_of(id, synthesized_receipt(&rx));
+        assert_eq!(receipt.cancelled, Some(true));
         assert!(receipt.error.unwrap().starts_with("Turn Rejected"));
         assert!(!completed.load(AtomicOrdering::SeqCst));
     }
@@ -1254,14 +1642,15 @@ mod execute_turn_tests {
     async fn test_execute_turn_accepted_by_the_session_awaits_it_and_emits_no_receipt() {
         let worker_id = Uuid::new_v4();
         let sessions = AgentSessionRegistry::new();
-        let (session, completed) = StubSession::new(false);
+        let (session, completed) = StubSession::new(Answer::Accept);
         sessions
             .begin_attach(worker_id)
             .unwrap()
             .insert(session)
             .unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        execute_turn(sessions, EventSink::new(tx), request(worker_id)).await;
+        let turn = request(worker_id, Uuid::new_v4());
+        execute_turn(sessions, EventSink::new(tx), turn).await;
         assert!(completed.load(AtomicOrdering::SeqCst));
         assert!(rx.try_recv().is_err());
     }
@@ -1273,7 +1662,7 @@ mod execute_turn_tests {
     async fn test_execute_turn_for_a_closing_worker_synthesizes_an_error_receipt() {
         let worker_id = Uuid::new_v4();
         let sessions = AgentSessionRegistry::new();
-        let (session, completed) = StubSession::new(false);
+        let (session, completed) = StubSession::new(Answer::Accept);
         sessions
             .begin_attach(worker_id)
             .unwrap()
@@ -1281,9 +1670,10 @@ mod execute_turn_tests {
             .unwrap();
         let _closing = sessions.begin_close(worker_id).await;
         let (tx, rx) = std::sync::mpsc::channel();
-        execute_turn(sessions, EventSink::new(tx), request(worker_id)).await;
-        let receipt = synthesized_receipt(&rx);
-        assert_eq!(receipt.status, AgentTurnStatus::Error);
+        let id = Uuid::new_v4();
+        execute_turn(sessions, EventSink::new(tx), request(worker_id, id)).await;
+        let receipt = ending_of(id, synthesized_receipt(&rx));
+        assert_eq!(receipt.cancelled, Some(true));
         assert_eq!(
             receipt.error.unwrap(),
             format!(
