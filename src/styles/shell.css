@@ -1801,6 +1801,82 @@
 
     .quiet {
       border: 0;
+  /* A low window with a question: the card gives way, so that about 100 px of the thread stay above
+     it and its buttons stay inside the window. A phone that is held upright has its own rules. */
+  @media (height < 700px) and (width >= 560px) {
+    .dock:has(.ask) {
+      padding-top: 4px;
+
+      > .under {
+        display: none;
+      }
+    }
+
+    /* As in one column: at one line until it is used (Dock, ThreadTile.tsx). */
+    .dock:not([data-held]):has(.ask) .composer:not([data-typed]) > .composer-acts {
+      display: none;
+    }
+
+    .ask {
+      margin-bottom: 4px;
+      padding: 8px 16px;
+    }
+
+    .ask-words {
+      max-height: 30px;
+    }
+
+    .exact {
+      max-height: clamp(66px, 45dvh - 134px, 226px);
+      margin-top: 6px;
+    }
+
+    /* All on one row, and where it runs breaks first. */
+    .ask-facts {
+      display: flex;
+      gap: 0 20px;
+      margin-top: 6px;
+
+      > div {
+        display: block;
+        flex: 0 1 auto;
+        min-width: 0;
+
+        &:not(:has(.path-name)) {
+          flex: none;
+        }
+      }
+    }
+
+    .ask-acts {
+      width: fit-content;
+      margin: 6px 0 0 auto;
+
+      > .button {
+        flex: none;
+      }
+    }
+
+    /* In the row of the buttons, whose place it does not take. */
+    .ask-hold {
+      justify-content: flex-start;
+      width: calc(100% - 220px);
+      min-height: 28px;
+      margin-top: -28px;
+    }
+  }
+
+  @media (height < 700px) and (560px <= width < 760px) {
+    .dock {
+      padding-bottom: max(4px, env(safe-area-inset-bottom));
+    }
+
+    .ask-hold {
+      min-height: 44px;
+      margin-top: -44px;
+    }
+  }
+
     }
 
     .ask,

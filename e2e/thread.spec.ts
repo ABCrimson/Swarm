@@ -403,10 +403,20 @@ test.describe("Measures of Threads", () => {
     expect(median).toBeLessThan(100);
   });
 
-  for (const width of [390, 1024, 1440, 1920]) {
-    test(`nothing is cut, too small or out of reach at ${width} px`, async ({ page }) => {
-      const { open } = await openShell(page);
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+  for (const [width, height] of [
+    [390, 844],
+    [1024, 900],
+    [1440, 900],
+    [1920, 900],
+    // Low, where the question and the thread it is asked in share the height.
+    [720, 450],
+    [800, 500],
+    [960, 600],
+    [1024, 700],
+  ] as const) {
+    test(`nothing is cut, too small or out of reach at ${width} x ${height}`, async ({ page }) => {
+      const { open, tile } = await openShell(page);
+      await page.setViewportSize({ width, height });
       const wrongIn = () =>
         page.evaluate(
           async (least) => {
@@ -438,6 +448,12 @@ test.describe("Measures of Threads", () => {
       if (width < 760) expect(await wrongIn()).toEqual([]);
       await open(ASKING);
       expect(await wrongIn()).toEqual([]);
+      // What led to the question stays in sight above it, and both answers below it.
+      const thread = await tile.getByRole("log").boundingBox();
+      expect(thread?.height).toBeGreaterThanOrEqual(100);
+      for (const name of ["Deny", "Allow Once"]) {
+        await expect(tile.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+      }
     });
   }
 });
