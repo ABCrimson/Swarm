@@ -6,7 +6,7 @@ import { Pill, type PillTone } from "#components/ui/Pill";
 import { useArmed } from "#hooks/useArmed";
 import { useWholeRequest, type WholeRequest } from "#hooks/useWholeRequest";
 import { changesOf, readAfterDeadline, readSessionList } from "#lib/agent-attach";
-import type { PermissionDecision } from "#lib/agent-events";
+import type { PermissionDecision, ResolvedBy } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
@@ -28,6 +28,7 @@ import {
   useApprovalReview,
 } from "./ApprovalArgs.tsx";
 import { Composer } from "./Composer.tsx";
+import { type Endings, endingsOf, rememberRequest, useSentRequests } from "./endings.ts";
 import { ToolCallDisplay } from "./ToolCallDisplay.tsx";
 
 interface AgentChatProps {
@@ -43,20 +44,28 @@ const DENIAL_SUBCLASS_LABELS: Readonly<Record<string, string>> = {
   redirection_guard: "Redirection Blocked",
 };
 
-/** What a failed message says of itself. */
+/** What ended a question that nobody answered. */
+const ENDED_LABELS: Readonly<Record<Exclude<ResolvedBy, "user">, string>> = {
+  timeout: "Nobody Answered In Time",
+  provider: "Withdrawn By The Agent",
+  turn_cancelled: "Stopped With Its Turn",
+  turn_ended: "Ended With Its Turn",
+  session_closed: "Ended With Its Session",
+};
+
+/** What a message without a good ending says of itself. */
 const FAILURE_LABELS = {
   unsent: "Not Sent",
   turn: "Turn Failed",
   unknown: "Outcome Unknown",
 } as const;
 
-/** What the log says ended a question comes first; the state alone covers the rest. */
+/** What the log says ended a question comes first; the state alone covers the rest, and a log that does not say. */
 function permissionLabel(
   { state, by }: Pick<PermissionItem, "state" | "by">,
   subclass: string | null | undefined,
 ): string {
-  if (by === "timeout") return "Nobody Answered In Time";
-  if (by === "provider") return "Withdrawn By The Agent";
+  if (by !== undefined && by !== "user") return ENDED_LABELS[by];
   switch (state) {
     case "report":
       return (subclass && DENIAL_SUBCLASS_LABELS[subclass]) || "Permission Denied";
@@ -166,6 +175,9 @@ const USER_BUBBLE = `${BUBBLE_BASE} max-w-[85%] self-end whitespace-pre-wrap`;
 const USER_BUBBLE_OK = `${USER_BUBBLE} bg-plasma/15 text-[oklch(0.92_0.03_205)]`;
 const USER_BUBBLE_FAILED = `${USER_BUBBLE} border border-[oklch(0.45_0.18_25)] bg-[oklch(0.16_0.08_25/0.35)] text-[oklch(0.92_0.03_205)]`;
 
+/** A message that did not run its course, though nothing failed: a person stopped it, or nobody knows. */
+const USER_BUBBLE_QUIET = `${USER_BUBBLE} border border-border bg-surface-2/60 text-fg`;
+
 const STREAM_WRAP = "w-full max-w-[90%] self-start";
 
 const THINKING_BLOCK = `${BUBBLE_BASE} max-w-[90%] self-start whitespace-pre-wrap bg-transparent text-fg-dim italic`;
@@ -194,7 +206,7 @@ const PERMISSION_TOOL = "font-mono text-(length:--text-xs) text-[oklch(0.85_0.12
 const PERMISSION_MESSAGE =
   "font-mono text-[12px] leading-[1.4] wrap-anywhere whitespace-pre-wrap text-[oklch(0.88_0.06_60)]";
 
-/** Status lines are words in the text face; only their numbers are mono (`SETTLED_NUMBER`). */
+/** Status lines are words in the text face; only their numbers are mono (`SETTLED_NUMBER`). Red is for a failure. */
 const SETTLED = "self-center font-sans text-(length:--text-xs) text-fg-dim";
 const SETTLED_ERROR = "self-center font-sans text-(length:--text-xs) text-[oklch(0.72_0.20_25)]";
 const SETTLED_NUMBER = "font-mono tabular-nums";
@@ -477,22 +489,31 @@ function PermissionRow({
 function TranscriptRow({
   workerId,
   item,
+  endings,
   inputRef,
 }: {
   readonly workerId: string;
+  readonly endings: Endings;
   readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly item: AgentTranscriptItem;
 }): React.ReactNode {
   switch (item.kind) {
     case "user":
-      // The red tint is not the only sign of a failure: the words tell a refused send, a turn that ran and failed, and a message nobody can speak for.
-      return item.failure !== null ? (
-        <div className={`${USER_BUBBLE_FAILED} ${ROW}`}>
-          <span className="sr-only">You: </span>
-          {item.text}
-          <div className={SETTLED_ERROR}>{FAILURE_LABELS[item.failure]}</div>
-        </div>
-      ) : (
+      if (item.failure !== null) {
+        // The red tint is not the only sign of a failure: the words tell a refused send, a turn that ran and failed, and a message nobody can speak for.
+        const stopped = endings.stopped.has(item.id);
+        const quiet = stopped || item.failure === "unknown";
+        return (
+          <div className={`${quiet ? USER_BUBBLE_QUIET : USER_BUBBLE_FAILED} ${ROW}`}>
+            <span className="sr-only">You: </span>
+            {item.text}
+            <div className={quiet ? SETTLED : SETTLED_ERROR}>
+              {stopped && item.failure === "turn" ? "Turn Stopped" : FAILURE_LABELS[item.failure]}
+            </div>
+          </div>
+        );
+      }
+      return (
         <div className={`${USER_BUBBLE_OK} ${ROW}`}>
           <span className="sr-only">You: </span>
           {item.text}
@@ -526,21 +547,35 @@ function TranscriptRow({
             name={item.payload.name}
             input={toRecord(item.payload.input)}
             result={item.result ? toResultString(item.result.content) : undefined}
-            status={item.result ? (item.result.isError ? "error" : "complete") : "executing"}
+            status={
+              endings.calls.get(item.id) ??
+              (item.result ? (item.result.isError ? "error" : "complete") : "executing")
+            }
           />
         </div>
       );
     case "permission":
       return <PermissionRow workerId={workerId} item={item} inputRef={inputRef} />;
     case "settled": {
-      const { status, error, durationMs, numTurns, costUsd } = item.payload;
+      const { turnId, status, error, cancelled, durationMs, numTurns, costUsd } = item.payload;
+      if (endings.neverSent.has(turnId)) {
+        return <div className={`${SETTLED} ${ROW}`}>Message Stopped Before It Was Sent</div>;
+      }
       return (
-        <div className={`${status === "ok" ? SETTLED : SETTLED_ERROR} ${ROW}`}>
-          {status === "ok"
-            ? "Turn Complete"
-            : `Turn Failed${error ? `: ${escapeForDisplay(error)}` : ""}`}
-          {", "}
-          <span className={SETTLED_NUMBER}>{formatDurationMs(durationMs)}</span>
+        <div className={`${cancelled || status === "ok" ? SETTLED : SETTLED_ERROR} ${ROW}`}>
+          {/* What the provider says of a stop is how its process went, and no reason: a person was the reason. */}
+          {cancelled
+            ? "Turn Stopped"
+            : status === "ok"
+              ? "Turn Complete"
+              : `Turn Failed${error ? `: ${escapeForDisplay(error)}` : ""}`}
+          {/* A stop that ended the process has no length: its settle says 0. */}
+          {!(cancelled && durationMs === 0) && (
+            <>
+              {", "}
+              <span className={SETTLED_NUMBER}>{formatDurationMs(durationMs)}</span>
+            </>
+          )}
           {numTurns != null && (
             <>
               {", "}
@@ -580,6 +615,9 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const transcript = useAgentTranscript(workerId);
   const session = useAgentSessionStore((s) => s.sessions.get(workerId));
   const ended = useAgentSessionStore((s) => s.ended.get(workerId));
+  const requests = useSentRequests((s) => s.requests);
+  const { items, currentTurnId } = transcript;
+  const endings = endingsOf(items, currentTurnId, ended !== undefined, requests);
   const [draftEmpty, setDraftEmpty] = useState(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -598,7 +636,10 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
     const bubbleId = crypto.randomUUID();
     useAgentSessionStore.getState().addUserTurn(workerId, bubbleId, text);
     setDraftEmpty(true);
-    agentSendTurn(workerId, text, bubbleId).catch((err: unknown) => {
+    const taken = (reply: Awaited<ReturnType<typeof agentSendTurn>>) => {
+      if (reply !== null) rememberRequest(bubbleId, reply.requestId);
+    };
+    agentSendTurn(workerId, text, bubbleId).then(taken, (err: unknown) => {
       // Refused (e.g. the scheduler queue is full) is not the same as a lost
       // reply: then the message may be recorded and run, and only the log can
       // say. The store lets what the log says win over both.
@@ -639,7 +680,13 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
             <div className={`${SETTLED} mt-6`}>No Messages Yet — Say Something Below</div>
           )}
           {transcript.items.map((item) => (
-            <TranscriptRow key={item.id} workerId={workerId} item={item} inputRef={inputRef} />
+            <TranscriptRow
+              key={item.id}
+              workerId={workerId}
+              item={item}
+              endings={endings}
+              inputRef={inputRef}
+            />
           ))}
           {streaming.map(([key, block]) =>
             block.kind === "thinking" ? (

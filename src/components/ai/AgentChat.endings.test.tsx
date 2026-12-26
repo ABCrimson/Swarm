@@ -1,0 +1,347 @@
+// How the chat tells an ending, from what the log says of it: what a person
+// stopped is calm and quotes no error, a failure is red and keeps its text, and
+// an outcome that nobody knows is said to be unknown.
+
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentChat } from "#components/ai/AgentChat";
+import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
+import { agentSendTurn } from "#lib/tauri";
+import { RpcTimeoutError } from "#lib/transport";
+import { useAgentSessionStore } from "#store/agent-sessions";
+import type { LooseHandler } from "#test/mock-types";
+
+type Handler = LooseHandler<{ seq: number; payload: unknown }>;
+
+const registered = new Map<string, Handler>();
+
+vi.mock(import("#lib/event-bus"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  onAttached: vi.fn(() => () => {}),
+  onEvent: vi.fn((type: string, handler: Handler) => {
+    registered.set(type, handler);
+    return () => registered.delete(type);
+  }),
+}));
+
+vi.mock(import("#lib/tauri"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  agentSendTurn: vi.fn(),
+}));
+
+const W = "11111111-2222-4333-8444-555555555555";
+const RED = /oklch\(0\.(?:45_0\.18|72_0\.20)_25\)/;
+const STDERR = "Process Exited Without A Receipt (Stderr: close time.busy=5.50µs)";
+
+let seq = 0;
+function fire(type: string, payload: Record<string, unknown>): void {
+  act(() => registered.get(type)?.({ seq: ++seq, payload: { workerId: W, ...payload } }));
+}
+
+const start = (provider: "claude_code" | "codex" = "claude_code") =>
+  fire("agent_session_started", {
+    provider,
+    sessionKey: W,
+    model: "m",
+    cwd: "/repo",
+    capabilities: {
+      partialDeltas: true,
+      resume: true,
+      nativeCost: true,
+      permissionModes: [],
+      cancelGranularity: "graceful",
+      interruptMidturn: false,
+      worktreeAware: true,
+      interactivePermissions: true,
+    },
+  });
+const call = (toolUseId: string, turnId = "t1", input: object = { command: "ls" }) =>
+  fire("agent_tool_call", { turnId, toolUseId, name: "Bash", input });
+const result = (toolUseId: string, content: unknown, turnId = "t1") =>
+  fire("agent_tool_result", { turnId, toolUseId, isError: true, content });
+const ask = (requestId: string, turnId = "t1", input: object = { command: "ls" }) =>
+  fire("agent_permission_request", { turnId, requestId, tool: "Bash", input });
+const resolved = (requestId: string, by: string, more: object = {}) =>
+  fire("agent_permission_resolved", { turnId: "t1", requestId, by, ...more });
+const settled = (more: object = {}) =>
+  fire("agent_turn_settled", {
+    turnId: "t1",
+    status: "error",
+    error: "Turn Cancelled",
+    cancelled: true,
+    durationMs: 788,
+    ...more,
+  });
+
+function Harness(): React.ReactElement {
+  useAgentSessionEvents();
+  return <AgentChat workerId={W} />;
+}
+
+/** The line a settle leaves, found by its words. */
+const line = (words: string) =>
+  screen.getByText((_, el) => el?.parentElement !== null && el?.textContent === words, {
+    selector: "div.self-center",
+  });
+const row = (status: string) => screen.getByLabelText(`Tool Call: Bash, ${status}`);
+
+/** Sends `text`, which the log records under the `requestId` that the send's reply gave: "r1", "r2", … */
+async function say(text: string): Promise<HTMLElement> {
+  const user = userEvent.setup();
+  const box = screen.getByRole("textbox", { name: /^Message / });
+  // React resets the form, which user-event's own idea of the box does not see.
+  await user.clear(box);
+  await user.type(box, text);
+  await user.click(screen.getByRole("button", { name: /^(Send|Queue Next Turn)$/ }));
+  const [, , clientRequestId] = vi.mocked(agentSendTurn).mock.lastCall ?? [];
+  if (sent > 0) fire("agent_turn_requested", { requestId: `r${sent}`, clientRequestId });
+  return screen.getByText(text);
+}
+
+/** Whether anything in the chat is drawn in red. */
+const red = () =>
+  [...screen.getByRole("log").querySelectorAll("[class]")].some((el) =>
+    RED.test(el.getAttribute("class") ?? ""),
+  );
+
+let sent = 0;
+beforeEach(() => {
+  registered.clear();
+  useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+  sent = 0;
+  vi.mocked(agentSendTurn)
+    .mockReset()
+    .mockImplementation(async () => {
+      sent += 1;
+      return { requestId: `r${sent}`, seq: sent };
+    });
+});
+
+describe("a turn", () => {
+  it("that a person stopped is told calmly, without its error", () => {
+    render(<Harness />);
+    settled({ costUsd: 0.0002, numTurns: 3 });
+    expect(line("Turn Stopped, 788ms, 3 Turns, $0.0002")).toBeInTheDocument();
+    expect(red()).toBe(false);
+  });
+
+  it("that ended with a stopped session quotes no stderr and claims no length", () => {
+    render(<Harness />);
+    settled({ error: STDERR, durationMs: 0 });
+    expect(line("Turn Stopped")).toBeInTheDocument();
+    expect(screen.queryByText(/Receipt|Stderr/)).toBeNull();
+    expect(red()).toBe(false);
+  });
+
+  it.each([
+    ["Boom", 5, "Turn Failed: Boom, 5ms"],
+    // A crash, and a stop as an older build records it.
+    [STDERR, 0, `Turn Failed: ${STDERR}, 0ms`],
+    ["Turn Cancelled", 5, "Turn Failed: Turn Cancelled, 5ms"],
+  ])(
+    "that the log does not call stopped keeps its text, in red: %s",
+    (error, durationMs, words) => {
+      render(<Harness />);
+      settled({ error, durationMs, cancelled: undefined });
+      expect(line(words).className).toMatch(RED);
+    },
+  );
+
+  it("marks the message it answers as stopped, and only that one", async () => {
+    render(<Harness />);
+    const first = await say("first");
+    const second = await say("second");
+    for (const n of [1, 2]) {
+      fire("agent_turn_dispatched", { turnId: `t${n}`, requestId: `r${n}` });
+      if (n === 1) settled({ requestId: "r1" });
+      else settled({ turnId: "t2", requestId: "r2", error: "Boom", cancelled: undefined });
+    }
+    expect(within(first).getByText("Turn Stopped")).toBeInTheDocument();
+    expect(first.className).not.toMatch(RED);
+    expect(within(second).getByText("Turn Failed")).toBeInTheDocument();
+    expect(second.className).toMatch(RED);
+  });
+
+  it("marks its message as stopped also when the reply to the send was lost", async () => {
+    vi.mocked(agentSendTurn).mockRejectedValueOnce(new RpcTimeoutError("agent_send_turn", 9000));
+    render(<Harness />);
+    const bubble = await say("first");
+    await within(bubble).findByText("Outcome Unknown");
+    const clientRequestId = vi.mocked(agentSendTurn).mock.calls[0]?.[2];
+    fire("agent_turn_requested", { requestId: "r9", clientRequestId });
+    fire("agent_turn_dispatched", { turnId: "t1", requestId: "r9" });
+    settled({ requestId: "r9" });
+    expect(within(bubble).getByText("Turn Stopped")).toBeInTheDocument();
+  });
+});
+
+describe("a message", () => {
+  it.each([
+    "The Session Was Stopped Before This Message Was Sent",
+    "Turn Rejected: The Session Is Closing",
+  ])("that a person stopped before it was sent is no failure: %s", async (error) => {
+    render(<Harness />);
+    const bubble = await say("first");
+    settled({ turnId: "fresh", requestId: "r1", error, durationMs: 0 });
+    expect(within(bubble).getByText("Not Sent")).toBeInTheDocument();
+    expect(line("Message Stopped Before It Was Sent")).toBeInTheDocument();
+    expect(red()).toBe(false);
+  });
+
+  it("that the log could not take is one, with its reason", async () => {
+    render(<Harness />);
+    const bubble = await say("first");
+    const error = "The Log Took Too Long, So The Message Was Not Sent";
+    settled({ turnId: "fresh", requestId: "r1", error, durationMs: 0, cancelled: undefined });
+    expect(within(bubble).getByText("Not Sent")).toBeInTheDocument();
+    expect(bubble.className).toMatch(RED);
+    expect(line(`Turn Failed: ${error}, 0ms`).className).toMatch(RED);
+  });
+
+  it("whose outcome nobody knows says so, and is not drawn as a failure", async () => {
+    vi.mocked(agentSendTurn).mockRejectedValueOnce(new RpcTimeoutError("agent_send_turn", 9000));
+    render(<Harness />);
+    const bubble = await say("first");
+    expect(await within(bubble).findByText("Outcome Unknown")).toBeInTheDocument();
+    expect(red()).toBe(false);
+  });
+});
+
+describe("a question", () => {
+  it.each([
+    ["turn_cancelled", "Stopped With Its Turn"],
+    ["session_closed", "Ended With Its Session"],
+    ["turn_ended", "Ended With Its Turn"],
+    ["provider", "Withdrawn By The Agent"],
+    ["timeout", "Nobody Answered In Time"],
+  ])("says what ended it: %s", (by, words) => {
+    render(<Harness />);
+    start();
+    ask("q");
+    resolved("q", by);
+    settled();
+    const question = screen.getByRole("group", { name: "Permission Request: Bash" });
+    expect(within(question).getByText(words)).toBeInTheDocument();
+    expect(screen.queryByText("Expired Unanswered")).toBeNull();
+    expect(red()).toBe(false);
+  });
+});
+
+describe("a tool call", () => {
+  it("runs while its turn does, and is stopped with it", () => {
+    render(<Harness />);
+    start();
+    call("c");
+    expect(row("Executing")).toBeInTheDocument();
+    settled();
+    expect(row("Stopped")).toHaveTextContent("Stopped");
+    expect(screen.queryByLabelText(/Executing/)).toBeNull();
+  });
+
+  it("without a result has an outcome nobody knows once its turn failed or its session is gone", () => {
+    render(<Harness />);
+    start();
+    call("c");
+    settled({ error: "Boom", cancelled: undefined });
+    expect(row("Outcome Unknown")).toHaveTextContent("Outcome Unknown");
+    call("d", "t2");
+    expect(row("Executing")).toBeInTheDocument();
+    fire("agent_session_exited", { exitCode: 1 });
+    expect(screen.getAllByLabelText("Tool Call: Bash, Outcome Unknown")).toHaveLength(2);
+  });
+
+  it("without a result does not run on when the worker went on to another turn", () => {
+    render(<Harness />);
+    start();
+    call("c");
+    fire("agent_turn_dispatched", { turnId: "t2" });
+    expect(row("Outcome Unknown")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["turn_cancelled", {}],
+    ["session_closed", {}],
+    ["timeout", {}],
+    ["user", { decision: "deny" }],
+  ])("that was never allowed did not run, and that is no error: %s", (by, more) => {
+    render(<Harness />);
+    start();
+    call("c");
+    ask("q");
+    resolved("q", by, more);
+    if (by !== "session_closed")
+      result("c", "The user doesn't want to proceed with this tool use.");
+    settled();
+    expect(row("Not Run")).toHaveTextContent("Not Run");
+  });
+
+  it("is known by the id that a Codex question names", () => {
+    render(<Harness />);
+    start("codex");
+    const input = { command: "ls", cwd: "/repo" };
+    fire("agent_tool_call", { turnId: "t1", toolUseId: "a", name: "commandExecution", input });
+    fire("agent_tool_call", { turnId: "t1", toolUseId: "b", name: "commandExecution", input });
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "0",
+      tool: "commandExecution",
+      input: { itemId: "b", command: "ls", threadId: W },
+    });
+    // Codex reports the item as declined before the question's own ending.
+    result("b", { status: "declined", exitCode: null });
+    resolved("0", "turn_cancelled");
+    result("a", { status: "failed", exitCode: 2 });
+    settled({ error: "Turn Interrupted" });
+    const names = screen.getAllByLabelText(/^Tool Call/).map((el) => el.getAttribute("aria-label"));
+    expect(names).toEqual([
+      "Tool Call: commandExecution, Error",
+      "Tool Call: commandExecution, Not Run",
+    ]);
+  });
+
+  it("that was allowed and failed is an error, also in a turn that was stopped later", () => {
+    render(<Harness />);
+    start();
+    for (const id of ["a", "b"]) call(id);
+    for (const id of ["qa", "qb"]) ask(id);
+    resolved("qa", "user", { decision: "allow" });
+    resolved("qb", "user", { decision: "deny" });
+    result("a", "Exit code 1");
+    result("b", "Denied By The User");
+    settled();
+    const names = screen.getAllByLabelText(/^Tool Call/).map((el) => el.getAttribute("aria-label"));
+    expect(names).toEqual(["Tool Call: Bash, Error", "Tool Call: Bash, Not Run"]);
+  });
+
+  it("asked about again after the agent withdrew its question goes by the later one", () => {
+    render(<Harness />);
+    start();
+    call("c");
+    ask("q1");
+    resolved("q1", "provider");
+    ask("q2");
+    resolved("q2", "user", { decision: "deny" });
+    result("c", "Denied By The User");
+    expect(row("Not Run")).toBeInTheDocument();
+  });
+});
+
+describe("a session", () => {
+  it("that a person stopped leaves nothing red and nothing running", async () => {
+    render(<Harness />);
+    start("codex");
+    const bubble = await say("first");
+    fire("agent_turn_dispatched", { turnId: "t1", requestId: "r1" });
+    call("c");
+    ask("q");
+    resolved("q", "session_closed");
+    settled({ requestId: "r1", error: STDERR, durationMs: 0 });
+    fire("agent_session_exited", { exitCode: 0 });
+    await waitFor(() => expect(within(bubble).getByText("Turn Stopped")).toBeInTheDocument());
+    expect(screen.getByText("Ended With Its Session")).toBeInTheDocument();
+    expect(row("Not Run")).toBeInTheDocument();
+    expect(red()).toBe(false);
+    expect(screen.getByText(/^This Agent Session Has Ended\./)).toBeInTheDocument();
+  });
+});
