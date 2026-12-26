@@ -432,6 +432,7 @@ fn denial_report(
             .as_deref()
             .and_then(|message| classify_denial(decision_reason_type, message)),
         message,
+        expires_at_ms: None,
     })
 }
 
@@ -585,6 +586,7 @@ fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanU
                 suggested_decision: Some(PermissionDecision::Deny),
                 denial_subclass: None,
                 message: Some(UNSUPPORTED_REQUEST.to_owned()),
+                expires_at_ms: None,
             },
         ));
         return;
@@ -600,6 +602,7 @@ fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanU
             // Pending: the human decides.
             suggested_decision: None,
             denial_subclass: None,
+            expires_at_ms: None,
         }),
         Provenance::default(),
     );
@@ -691,6 +694,8 @@ fn handle_result(shared: &Arc<Shared>, result: ResultLine) {
             // reads as 0 rather than failing the receipt.
             duration_ms: result.duration_ms as u64,
             num_turns: result.num_turns.and_then(|n| u32::try_from(n).ok()),
+            cancelled: None,
+            request_id: None,
         }));
 }
 

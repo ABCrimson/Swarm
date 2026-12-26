@@ -197,6 +197,8 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
                 usage: None,
                 duration_ms: 0,
                 num_turns: None,
+                cancelled: None,
+                request_id: None,
             }));
         }
         let persisted = shared.sink.emit_awaiting_seq(

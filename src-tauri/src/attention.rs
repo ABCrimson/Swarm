@@ -198,6 +198,7 @@ mod tests {
             suggested_decision: None,
             denial_subclass: None,
             message: None,
+            expires_at_ms: None,
         })
     }
 
@@ -211,6 +212,8 @@ mod tests {
             usage: None,
             duration_ms: 1,
             num_turns: None,
+            cancelled: None,
+            request_id: None,
         })
     }
 

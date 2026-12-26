@@ -32,11 +32,14 @@
 //! | `agent_turn_started`| [`AgentTurnStartedPayload`]| An AI/agent turn started (causal root) |
 //! | `file_written`      | [`FileWrittenPayload`]     | A file was written via `write_file` |
 //! | `agent_session_started` | [`AgentSessionStartedPayload`] | A provider-adapter session started |
+//! | `agent_turn_requested` | [`AgentTurnRequestedPayload`] | A person's message was recorded, before it is queued |
+//! | `agent_turn_dispatched` | [`AgentTurnDispatchedPayload`] | The provider has the message; the turn has an id |
 //! | `agent_turn_delta`  | [`AgentTurnDeltaPayload`]  | One streamed sub-message chunk (EPHEMERAL) |
 //! | `agent_block`       | [`AgentBlockPayload`]      | One complete content block within a turn |
 //! | `agent_tool_call`    | [`AgentToolCallPayload`]   | A provider-agent tool call |
 //! | `agent_tool_result`  | [`AgentToolResultPayload`] | The result of a provider-agent tool call |
 //! | `agent_permission_request` | [`AgentPermissionRequestPayload`] | A tool call awaits approval, or was denied |
+//! | `agent_permission_resolved` | [`AgentPermissionResolvedPayload`] | A question ended: answered, timed out, withdrawn or cut off |
 //! | `agent_turn_settled` | [`AgentTurnSettledPayload`] | Terminal receipt for one provider-adapter turn |
 //! | `agent_model_changed` | [`AgentModelChangedPayload`] | The provider moved a session or one turn to another model |
 //! | `agent_session_exited` | [`AgentSessionExitedPayload`] | A provider-adapter session's process exited |
@@ -55,13 +58,15 @@ pub mod emitter;
 
 pub use emitter::{
     AgentBlockPayload, AgentModelChangedPayload, AgentPermissionRequestPayload,
-    AgentSessionExitedPayload, AgentSessionStartedPayload, AgentToolCallPayload,
-    AgentToolResultPayload, AgentTurnDeltaPayload, AgentTurnSettledPayload,
+    AgentPermissionResolvedPayload, AgentSessionExitedPayload, AgentSessionStartedPayload,
+    AgentToolCallPayload, AgentToolResultPayload, AgentTurnDeltaPayload,
+    AgentTurnDispatchedPayload, AgentTurnRequestedPayload, AgentTurnSettledPayload,
     AgentTurnStartedPayload, BusMessagePayload, CommitCreatedPayload, EventSink,
-    FileWrittenPayload, InputSource, ModelChangeScope, Provenance, SessionCreatedPayload,
-    SessionDeletedPayload, SessionWorkerAddedPayload, SessionWorkerRemovedPayload,
-    ShipProgressPayload, ShipSettledPayload, ShipStepStatus, SwarmEvent, SystemLogPayload,
-    SystemMetricsPayload, WorkerInputPayload, WorkerKilledPayload, WorkerOutputPayload,
-    WorkerSpawnedPayload, WorkerStatePayload, WorktreeCreatedPayload, WorktreeRemovedPayload,
+    FileWrittenPayload, InputSource, ModelChangeScope, Provenance, ResolvedBy,
+    SessionCreatedPayload, SessionDeletedPayload, SessionWorkerAddedPayload,
+    SessionWorkerRemovedPayload, ShipProgressPayload, ShipSettledPayload, ShipStepStatus,
+    SwarmEvent, SystemLogPayload, SystemMetricsPayload, WorkerInputPayload, WorkerKilledPayload,
+    WorkerOutputPayload, WorkerSpawnedPayload, WorkerStatePayload, WorktreeCreatedPayload,
+    WorktreeRemovedPayload,
 };
 pub(crate) use emitter::{Backlog, WriterCmd, WriterMsg};

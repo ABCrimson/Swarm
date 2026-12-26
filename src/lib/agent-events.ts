@@ -52,6 +52,17 @@ export type PermissionDecision = z.infer<typeof PermissionDecisionSchema>;
 /** Mirrors Rust's `AgentTurnStatus`. */
 export const AgentTurnStatusSchema = z.enum(["ok", "error"]);
 
+/** Mirrors Rust's `ResolvedBy`: what ended a question. */
+export const ResolvedBySchema = z.enum([
+  "user",
+  "timeout",
+  "turn_cancelled",
+  "provider",
+  "turn_ended",
+  "session_closed",
+]);
+export type ResolvedBy = z.infer<typeof ResolvedBySchema>;
+
 /**
  * The spawn-time trust dial, mirroring Rust's `TrustTier`
  * (`agent/adapter.rs`). Each adapter maps the three tokens onto its
@@ -107,8 +118,35 @@ export const AgentSessionStartedPayloadSchema = z.object({
   model: z.string(),
   cwd: z.string(),
   capabilities: CapabilitiesSchema,
+  /** Absent on rows of older builds. */
+  trustTier: TrustTierSchema.nullish(),
+  /** `true` when the session continues an earlier conversation. */
+  resumed: z.boolean().nullish(),
 });
 export type AgentSessionStartedPayload = z.infer<typeof AgentSessionStartedPayloadSchema>;
+
+/**
+ * `agent_turn_requested`: a person's message, on disk before it was queued.
+ * `prompt` is absent where the text was not recorded; `truncated` says it is
+ * only the start.
+ */
+export const AgentTurnRequestedPayloadSchema = z.object({
+  workerId: z.uuid(),
+  requestId: z.uuid(),
+  clientRequestId: z.string().nullish(),
+  prompt: z.string().nullish(),
+  promptBytes: z.int().nonnegative().nullish(),
+  truncated: z.boolean().nullish(),
+});
+export type AgentTurnRequestedPayload = z.infer<typeof AgentTurnRequestedPayloadSchema>;
+
+/** `agent_turn_dispatched`: the provider has the message; the turn's first event. */
+export const AgentTurnDispatchedPayloadSchema = z.object({
+  workerId: z.uuid(),
+  turnId: z.string(),
+  requestId: z.uuid().nullish(),
+});
+export type AgentTurnDispatchedPayload = z.infer<typeof AgentTurnDispatchedPayloadSchema>;
 
 /**
  * `agent_turn_delta` — ephemeral: never persisted or replayed, so a
@@ -187,8 +225,21 @@ export const AgentPermissionRequestPayloadSchema = z.object({
    * dialog text of a pending request.
    */
   message: z.string().nullish(),
+  /** When SWARM denies an unanswered question, Unix ms; absent when nothing does (Codex), and on a report. */
+  expiresAtMs: z.int().nullish(),
 });
 export type AgentPermissionRequestPayload = z.infer<typeof AgentPermissionRequestPayloadSchema>;
+
+/** `agent_permission_resolved`: a question's one ending. `decision` comes with `by: "user"` alone. */
+export const AgentPermissionResolvedPayloadSchema = z.object({
+  workerId: z.uuid(),
+  turnId: z.string(),
+  requestId: z.string(),
+  decision: PermissionDecisionSchema.nullish(),
+  by: ResolvedBySchema,
+  note: z.string().nullish(),
+});
+export type AgentPermissionResolvedPayload = z.infer<typeof AgentPermissionResolvedPayloadSchema>;
 
 /**
  * `agent_turn_settled` — exactly once per turn, on success and on an
@@ -204,6 +255,10 @@ export const AgentTurnSettledPayloadSchema = z.object({
   usage: z.unknown().nullish(),
   durationMs: z.int().nonnegative(),
   numTurns: z.int().nonnegative().nullish(),
+  /** `true` when a person stopped the turn: Stop, a kill, the app closing. A crash is not one. */
+  cancelled: z.boolean().nullish(),
+  /** The `requestId` of the `agent_turn_requested` this ends. */
+  requestId: z.uuid().nullish(),
 });
 export type AgentTurnSettledPayload = z.infer<typeof AgentTurnSettledPayloadSchema>;
 
@@ -274,7 +329,9 @@ export const OpenPermissionSchema = z.object({
 export type OpenPermission = z.infer<typeof OpenPermissionSchema>;
 
 /** Mirrors Rust's `AgentSessionSnapshot`: one live session, as the server holds it. */
-export const AgentSessionSnapshotSchema = AgentSessionStartedPayloadSchema.extend({
+export const AgentSessionSnapshotSchema = AgentSessionStartedPayloadSchema.omit({
+  resumed: true,
+}).extend({
   trustTier: TrustTierSchema,
   startedAtMs: z.int(),
   turn: OpenTurnSchema.nullish(),

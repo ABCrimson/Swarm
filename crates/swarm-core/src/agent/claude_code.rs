@@ -745,7 +745,7 @@ impl ClaudeCodeAdapter {
         // dismissing the guard here leaves no window in which a dropped
         // future could leak it.
         let child = DropGuard::dismiss(child);
-        let fresh = spec.resume.is_none();
+        let resumed = spec.resume.is_some();
         let facts = SessionFacts {
             worker_id: spec.worker_id,
             provider: ProviderId::ClaudeCode,
@@ -758,6 +758,7 @@ impl ClaudeCodeAdapter {
             cwd: spec.cwd,
             capabilities: claude_code_capabilities(),
             started_at_ms: clock::unix_millis(),
+            resumed,
         };
         let announced = facts.started();
         let shared = Arc::new(Shared {
@@ -767,7 +768,7 @@ impl ClaudeCodeAdapter {
             state: parking_lot::Mutex::new(Inner {
                 turn: None,
                 lifecycle: None,
-                cost_baseline: fresh.then_some(0.0),
+                cost_baseline: (!resumed).then_some(0.0),
                 model_now: None,
                 asks: HashMap::new(),
                 control_waiters: HashMap::new(),

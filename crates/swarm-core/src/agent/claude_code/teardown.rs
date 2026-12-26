@@ -150,6 +150,8 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
                 usage: None,
                 duration_ms: 0,
                 num_turns: None,
+                cancelled: None,
+                request_id: None,
             }));
     }
 

@@ -240,7 +240,7 @@ export type AgentTranscriptEvent =
 
 /** A live session: what its start announced, and what the server's list adds. */
 interface StoredSession extends AgentSessionStartedPayload {
-  readonly trustTier?: TrustTier | undefined;
+  readonly trustTier?: TrustTier | null | undefined;
   readonly startedAtMs?: number | undefined;
   /** `undefined`: nobody has said; `null`: no turn runs. */
   readonly turn?: OpenTurn | null | undefined;

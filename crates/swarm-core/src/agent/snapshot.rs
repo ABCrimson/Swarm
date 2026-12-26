@@ -33,6 +33,8 @@ pub(super) struct SessionFacts {
     pub(super) cwd: String,
     pub(super) capabilities: Capabilities,
     pub(super) started_at_ms: i64,
+    /// The session continues an earlier conversation.
+    pub(super) resumed: bool,
 }
 
 impl SessionFacts {
@@ -45,6 +47,8 @@ impl SessionFacts {
             model: self.model.clone(),
             cwd: self.cwd.clone(),
             capabilities: self.capabilities.clone(),
+            trust_tier: Some(self.trust_tier),
+            resumed: self.resumed.then_some(true),
         }
     }
 
@@ -209,6 +213,7 @@ pub(crate) fn listed_session(worker_id: Uuid, started_at_ms: i64) -> AgentSessio
             interactive_permissions: true,
         },
         started_at_ms,
+        resumed: false,
     }
     .snapshot(None, None, Vec::new())
 }
@@ -317,6 +322,7 @@ mod tests {
             cwd: "/work".to_owned(),
             capabilities: listed_session(id, 5).capabilities,
             started_at_ms: 5,
+            resumed: false,
         };
         let listed = facts.snapshot(
             Some("model-b"),
@@ -332,6 +338,16 @@ mod tests {
             (ids, listed.model.as_str()),
             (vec!["c", "a", "b"], "model-b")
         );
-        assert_eq!(facts.started().model, "model-a");
+        let started = facts.started();
+        assert_eq!(started.model, "model-a");
+        assert_eq!(
+            (started.trust_tier, started.resumed),
+            (Some(TrustTier::Restricted), None)
+        );
+        let resumed = SessionFacts {
+            resumed: true,
+            ..facts
+        };
+        assert_eq!(resumed.started().resumed, Some(true));
     }
 }

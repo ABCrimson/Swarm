@@ -602,6 +602,7 @@ impl AgentAdapter for CodexAdapter {
                     cwd: spec.cwd,
                     capabilities: codex_capabilities(),
                     started_at_ms: clock::unix_millis(),
+                    resumed: spec.resume.is_some(),
                 });
                 shared.emit(SwarmEvent::AgentSessionStarted(facts.started()));
             }

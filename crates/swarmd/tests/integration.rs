@@ -1166,6 +1166,7 @@ async fn test_a_client_that_attaches_late_lists_and_answers_an_open_question() {
         suggested_decision: None,
         denial_subclass: None,
         message: None,
+        expires_at_ms: None,
     };
     let seq = server
         .runtime

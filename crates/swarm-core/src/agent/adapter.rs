@@ -657,6 +657,8 @@ mod tests {
                         .unwrap_or_else(|| "mock-model".to_string()),
                     cwd: spec.cwd.clone(),
                     capabilities: self.capabilities(),
+                    trust_tier: None,
+                    resumed: None,
                 },
             ));
             Ok(Box::new(MockAgentSession::new(
@@ -754,6 +756,8 @@ mod tests {
                         usage: None,
                         duration_ms: 12,
                         num_turns: Some(1),
+                        cancelled: None,
+                        request_id: None,
                     },
                 ));
 

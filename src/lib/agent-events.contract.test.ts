@@ -12,6 +12,7 @@ import {
   AgentBlockPayloadSchema,
   AgentModelChangedPayloadSchema,
   AgentPermissionRequestPayloadSchema,
+  AgentPermissionResolvedPayloadSchema,
   AgentSessionExitedPayloadSchema,
   AgentSessionListSchema,
   AgentSessionSnapshotSchema,
@@ -19,6 +20,8 @@ import {
   AgentToolCallPayloadSchema,
   AgentToolResultPayloadSchema,
   AgentTurnDeltaPayloadSchema,
+  AgentTurnDispatchedPayloadSchema,
+  AgentTurnRequestedPayloadSchema,
   AgentTurnSettledPayloadSchema,
   AgentTurnStatusSchema,
   CancelGranularitySchema,
@@ -29,6 +32,7 @@ import {
   PermissionDecisionSchema,
   ProbeReportSchema,
   ProviderIdSchema,
+  ResolvedBySchema,
   TrustTierSchema,
   TurnSlotsSchema,
 } from "#lib/agent-events";
@@ -39,11 +43,14 @@ const adapter = source("agent/adapter.rs");
 
 const STRUCTS: readonly [string, string, z.ZodObject][] = [
   [emitter, "AgentSessionStartedPayload", AgentSessionStartedPayloadSchema],
+  [emitter, "AgentTurnRequestedPayload", AgentTurnRequestedPayloadSchema],
+  [emitter, "AgentTurnDispatchedPayload", AgentTurnDispatchedPayloadSchema],
   [emitter, "AgentTurnDeltaPayload", AgentTurnDeltaPayloadSchema],
   [emitter, "AgentBlockPayload", AgentBlockPayloadSchema],
   [emitter, "AgentToolCallPayload", AgentToolCallPayloadSchema],
   [emitter, "AgentToolResultPayload", AgentToolResultPayloadSchema],
   [emitter, "AgentPermissionRequestPayload", AgentPermissionRequestPayloadSchema],
+  [emitter, "AgentPermissionResolvedPayload", AgentPermissionResolvedPayloadSchema],
   [emitter, "AgentTurnSettledPayload", AgentTurnSettledPayloadSchema],
   [emitter, "AgentModelChangedPayload", AgentModelChangedPayloadSchema],
   [emitter, "AgentSessionExitedPayload", AgentSessionExitedPayloadSchema],
@@ -61,6 +68,7 @@ const ENUMS: readonly [string, string, z.ZodEnum][] = [
   [adapter, "CancelGranularity", CancelGranularitySchema],
   [adapter, "PermissionDecision", PermissionDecisionSchema],
   [adapter, "AgentTurnStatus", AgentTurnStatusSchema],
+  [emitter, "ResolvedBy", ResolvedBySchema],
   [emitter, "ModelChangeScope", ModelChangeScopeSchema],
   [adapter, "TrustTier", TrustTierSchema],
 ];

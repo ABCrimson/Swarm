@@ -809,6 +809,8 @@ async fn handshake_is_initialize_then_initialized_then_thread_start_with_the_tie
         assert_eq!(started.provider, ProviderId::Codex);
         assert_eq!(started.model, "gpt-6-astra", "the model the server reports");
         assert_eq!(started.capabilities, codex_capabilities());
+        assert_eq!(json!(started.trust_tier), tier.unwrap_or("standard"));
+        assert_eq!(started.resumed, None, "a new conversation");
         assert!(is_exit(&events[1]));
     }
 }
@@ -851,6 +853,11 @@ async fn resume_opens_the_thread_with_thread_resume() {
     assert_eq!(params["approvalPolicy"], "untrusted");
     assert_eq!(params["approvalsReviewer"], "user");
     assert_eq!(params["excludeTurns"], true);
+    h.flush().await;
+    assert_matches!(
+        &h.events()[0],
+        SwarmEvent::AgentSessionStarted(started) if started.resumed == Some(true)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

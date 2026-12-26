@@ -519,6 +519,8 @@ fn settle(shared: &Shared, turn: Turn) {
             .and_then(|ms| u64::try_from(ms).ok())
             .unwrap_or(0),
         num_turns: None,
+        cancelled: None,
+        request_id: None,
     }));
     shared.settled.send_modify(|settled| {
         settled.recent.push_back(turn.id);
@@ -673,6 +675,7 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
             suggested_decision: None,
             denial_subclass: None,
             message: None,
+            expires_at_ms: None,
         }),
         Provenance::default(),
     );

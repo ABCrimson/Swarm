@@ -880,6 +880,8 @@ mod tests {
                     worktree_aware: true,
                     interactive_permissions: false,
                 },
+                trust_tier: None,
+                resumed: None,
             }),
             SwarmEvent::AgentBlock(AgentBlockPayload {
                 worker_id,
@@ -911,6 +913,7 @@ mod tests {
                 suggested_decision: Some(PermissionDecision::Deny),
                 denial_subclass: None,
                 message: None,
+                expires_at_ms: None,
             }),
             SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
                 worker_id,
@@ -921,6 +924,8 @@ mod tests {
                 usage: None,
                 duration_ms: 10,
                 num_turns: Some(1),
+                cancelled: None,
+                request_id: None,
             }),
             SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
                 worker_id,

@@ -294,7 +294,10 @@ async fn two_turns_share_one_process_and_report_per_turn_cost() {
     assert_ne!(first, second);
     session.shutdown().await.expect("shutdown");
 
-    assert_eq!(harness.recorder.count("agent_session_started"), 1);
+    let started = harness.recorder.payloads("agent_session_started");
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0]["trustTier"], "standard");
+    assert!(started[0].get("resumed").is_none(), "a new conversation");
     let first = settled_for(&harness.recorder, &first);
     let second = settled_for(&harness.recorder, &second);
     assert_eq!((first.len(), second.len()), (1, 1));
@@ -325,10 +328,9 @@ async fn resumed_session_keeps_its_key_and_withholds_the_unknowable_first_cost()
     let settled = settled_for(&harness.recorder, &turn);
     assert_eq!(settled[0]["status"], "ok");
     assert!(settled[0]["costUsd"].is_null());
-    assert_eq!(
-        harness.recorder.payloads("agent_session_started")[0]["sessionKey"],
-        key
-    );
+    let started = &harness.recorder.payloads("agent_session_started")[0];
+    assert_eq!(started["sessionKey"], key);
+    assert_eq!(started["resumed"], true);
 }
 
 /// Every call pairs with its result by id, and no delta is empty (the

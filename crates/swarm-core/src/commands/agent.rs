@@ -1389,6 +1389,8 @@ mod tests {
                         model: "m".to_owned(),
                         cwd: cwd.display().to_string(),
                         capabilities: ctx.codex_adapter.capabilities(),
+                        trust_tier: None,
+                        resumed: None,
                     },
                 ));
                 let session: Box<dyn AgentSession> = Box::new(AnnouncedSession {
