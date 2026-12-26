@@ -90,8 +90,8 @@ A command happens exactly once or visibly fails, survives a crash or restart, an
 - A session snapshot on attach: the read-only `list_agent_sessions` command gives a client that connects late each agent's provider, model, trust tier, running turn and open questions with their deadline. Without it a reload hides Allow while Claude Code counts down to its own denial. (M)
 - A rail of threads by who needs you, with every request answerable in place under one arming rule; one to four thread tiles; Home, which says what happened while you were away. The Dashboard and Workers pages, the sidebar, the top bar and the status bar go; Metrics and Logs become Diagnostics; the Flight Recorder, Sessions, Tools, Workspace, Settings and the swarm graph are full views.
 - The spine: each thread's own log beside its transcript, one mark an event, with the recorded cause of any step one key away.
-- The honest log: `agent_turn_requested`, `agent_turn_dispatched` and `agent_permission_resolved` events, a cancelled turn told from a failed one, the trust tier on the session, and the cause on every agent event. Whether the log also keeps the text of the messages you type is still the owner's decision.
-- Reads for one thread: `worker_events` newest first within a byte budget, and a read-only diff of a worktree against its base commit. Whether the browser build shows that diff too is still the owner's decision. (Forward from 0.18.0. W3.4 in part.)
+- The honest log: `agent_turn_requested`, `agent_turn_dispatched` and `agent_permission_resolved` events, a cancelled turn told from a failed one, the trust tier on the session, and the cause on every agent event. The log also keeps the text of the messages you type, with recognized credentials masked, for as long as it keeps anything.
+- Reads for one thread: `worker_events` newest first within a byte budget, and a read-only diff of a worktree against its base commit. The browser build shows it too. (Forward from 0.18.0. W3.4 in part.)
 - Complete Markdown in answers, through one renderer for untrusted text. (Forward from 1.2.0. W4.4.)
 - Semantic color tokens with a dark and a light theme and an answer to `prefers-contrast`. (Forward from 0.19.0. W4.8, but for the Windows overlay icon.)
 - Needs You, Working, Finished and Quiet as sections, a count in the title of every client, and desktop notifications for a question, an end and a failure. (Forward from 0.19.0. W4.2 in part.)
@@ -145,8 +145,8 @@ Wave 2 design acceptance A1-A9, condensed:
 - Q12: Tauri 3 alpha bumps land in their own commit at the release open.
 - Unnumbered owner decision: CI runs or a WSL toolchain to prove Windows and macOS behavior in-release.
 - Risk: the projection fold adds latency to every event; the writer bench measures it before and after.
-- Open owner decision: whether the log keeps the text of typed messages. If it does, they rest there for its whole retention, with recognized credentials masked; masking knows patterns, not meaning.
-- Open owner decision: whether the browser build shows a worktree's diff, which sends file text to a remote client.
+- Risk: typed messages rest in the log for its whole retention (decided 2026-12-25). Recognized credentials are masked, and masking knows patterns, not meaning.
+- Risk: the browser build shows a worktree's diff (decided 2026-12-25), which sends file text to a remote client. What Ship would refuse is named and never sent.
 - Risk: the front half's `agent_send_turn` is rewritten once by the command-identity work of the back half; its events keep their shape.
 
 ---
