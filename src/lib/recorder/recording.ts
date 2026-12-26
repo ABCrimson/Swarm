@@ -47,6 +47,7 @@
 // - Codex reports no price, and its token usage is a running total over the
 //   thread.
 
+import { mayBeUnsent } from "#lib/agent-events";
 import type { DomainEvent } from "#lib/event-bus";
 import {
   count,
@@ -995,7 +996,7 @@ class Folding {
   #unsent({ type, payload }: DomainEvent): Prompt | null {
     if (type !== "agent_turn_settled") return null;
     const { turnId, requestId } = fields(payload);
-    if (this.#turns.has(text(turnId) ?? "")) return null;
+    if (this.#turns.has(text(turnId) ?? "") || !mayBeUnsent(fields(payload))) return null;
     const prompt = this.#prompts.get(this.#sent.get(text(requestId) ?? "") ?? -1);
     if (prompt === undefined || prompt.state === "started") return null;
     // Its turn may have begun in what could not be read.
@@ -1032,16 +1033,15 @@ class Folding {
     data.startKnown = true;
     lane.recordsEnds = true;
     const seq = this.#sent.get(text(fields(payload).requestId) ?? "") ?? causeSeq;
-    if (seq === undefined) return;
-    // A worker takes its messages in order.
-    this.#lose(lane, seq);
-    this.#answers(turn, seq);
+    if (seq !== undefined) this.#answers(turn, seq);
   }
 
   /** The first cause that a turn's events name is the message it answers. */
   #answers({ data, lane }: TurnDraft, seq: number): void {
     if (data.prompt !== null) return;
     data.prompt = seq;
+    // A worker takes its messages in the order the log has them.
+    this.#lose(lane, seq);
     const prompt = this.#prompts.get(seq);
     if (prompt === undefined) return;
     this.#prompts.set(seq, { ...prompt, state: "started", turn: data.id });

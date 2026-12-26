@@ -32,10 +32,11 @@ const started = (seq: number, turnId: string, requestId?: string): AgentTranscri
   seq,
   payload: { workerId: W, turnId, requestId },
 });
+/** Tells of no work, as the ending of a message that never became a turn does. */
 const settled = (seq: number, turnId: string, requestId?: string): AgentTranscriptEvent => ({
   type: "agent_turn_settled",
   seq,
-  payload: { workerId: W, turnId, requestId, status: "error", error: "Boom", durationMs: 1 },
+  payload: { workerId: W, turnId, requestId, status: "error", error: "Boom", durationMs: 0 },
 });
 const finished = (seq: number, turnId: string, requestId: string): AgentTranscriptEvent => ({
   type: "agent_turn_settled",
@@ -125,11 +126,12 @@ describe("a message and its turn", () => {
     store().addUserTurn(W, "second", "b");
     play(requested(1, R1, "first"), requested(2, R2, "second"));
     play(started(3, "t2", R2), settled(4, "t2", R2));
+    // The first was recorded before, so its turn came first: the log lost what became of it.
     expect(failures()).toEqual([
-      ["first", null],
+      ["first", "unknown"],
       ["second", "turn"],
     ]);
-    expect(chat().pendingTurns).toBe(1);
+    expect(chat().pendingTurns).toBe(0);
   });
 
   it("are running as soon as the log says so, and a Cancel that waited finds its turn", () => {
@@ -283,6 +285,111 @@ describe("a message and its turn", () => {
     ]);
   });
 
+  // What the log can lose of a message recorded before one whose turn begins, and
+  // which row first tells of the later turn.
+  it.each([
+    ["its ending", [started(3, "t1", R1), wrote(4, "t1")]],
+    ["every row but its own", []],
+  ])(
+    "a message of which the log lost %s waits no more once a later one's turn begins",
+    (_, had) => {
+      for (const begins of [started(8, "t2", R2), wrote(8, "t2", 2), finished(8, "t2", R2)]) {
+        useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+        store().addUserTurn(W, "first", "a");
+        store().addUserTurn(W, "second", "b");
+        play(requested(1, R1, "first"), requested(2, R2, "second"), ...had);
+        expect(chat().pendingTurns).toBe(2);
+        play(begins);
+        expect(failures()).toEqual([
+          ["first", "unknown"],
+          ["second", null],
+        ]);
+        expect(chat().openBubbles).toEqual(begins.type === "agent_turn_settled" ? [] : ["second"]);
+        expect(chat().unmappedBubbles).toEqual([]);
+        expect([...chat().streaming.values()].filter(({ turnId }) => turnId === "t1")).toEqual([]);
+        expect(chat().currentTurnId).toBe(begins.type === "agent_turn_settled" ? null : "t2");
+      }
+    },
+  );
+
+  it("an older turn that is read after the list leaves the words of the running one alone", () => {
+    store().hydrate(list(9, { seq: 8, command: "ls" }));
+    play(wrote(10, "t1"), requested(1, R1), started(2, "t0", R1), finished(3, "t0", R1));
+    expect(chat().streaming.size).toBe(1);
+    expect(chat().currentTurnId).toBe("t1");
+  });
+
+  it("a message recorded after its session had exited waits for nothing", () => {
+    store().addUserTurn(W, "first", "a");
+    store().endSession(W, 1);
+    store().addUserTurn(W, "second", "b");
+    play(requested(2, R2, "second"));
+    expect(failures()[1]).toEqual(["second", "unknown"]);
+    expect(chat()).toMatchObject({ pendingTurns: 0, unmappedBubbles: [] });
+    play(settled(3, "fresh", R2));
+    expect(failures()[1]).toEqual(["second", "unsent"]);
+  });
+
+  it("a Cancel pressed for a message whose ending the log lost does not hold up the next one", () => {
+    store().addUserTurn(W, "first", "a");
+    store().addUserTurn(W, "second", "b");
+    play(requested(1, R1, "first"), requested(2, R2, "second"));
+    store().requestCancel(W);
+    expect(chat().cancelRequestedFor).toBe("first");
+    play(started(3, "t2", R2));
+    // The button is free, and nobody asked to stop this turn.
+    expect(chat().cancelRequestedFor).toBeNull();
+    expect(store().takeCancelRequest(W)).toBeNull();
+  });
+
+  it("the ending of a message that never became a turn says nothing of an earlier one", () => {
+    store().addUserTurn(W, "first", "a");
+    store().addUserTurn(W, "second", "b");
+    play(requested(1, R1, "first"), requested(2, R2, "second"), wrote(3, "t1", 1));
+    // Cancelled while it waited.
+    play(settled(4, "fresh", R2));
+    expect(failures()).toEqual([
+      ["first", null],
+      ["second", "unsent"],
+    ]);
+    expect(chat()).toMatchObject({ openBubbles: ["first"], currentTurnId: "t1" });
+    expect(chat().streaming.size).toBe(1);
+  });
+
+  it("a cause whose message this window never saw recorded is no message of its own", () => {
+    store().addUserTurn(W, "mine", "a");
+    play(wrote(3, "t1", 1));
+    expect(chat()).toMatchObject({ openBubbles: ["mine"], unmappedBubbles: ["mine"] });
+  });
+
+  it.each([
+    ["that never became a turn", [], true],
+    ["whose turn began", [started(2, "t1", R1)], undefined],
+  ])("the ending of another window's message %s is told for what it is", (_, had, unsent) => {
+    play(requested(1, R1, "elsewhere"), ...had, settled(3, "t1", R1));
+    const row = chat().items.at(-1);
+    expect(row?.kind === "settled" && row.unsent).toBe(unsent);
+  });
+
+  it("nobody can say what became of a recorded message whose session ended, and its late ending can", () => {
+    store().addUserTurn(W, "ran", "a");
+    store().addUserTurn(W, "queued", "b");
+    play(requested(1, R1, "ran"), requested(2, R2, "queued"), started(3, "t1", R1), wrote(4, "t1"));
+    store().addUserTurn(W, "sending", "c");
+    store().endSession(W, 5);
+    expect(failures()).toEqual([
+      ["ran", "unknown"],
+      ["queued", "unknown"],
+      ["sending", "unsent"],
+    ]);
+    expect(chat()).toMatchObject({ pendingTurns: 0, unmappedBubbles: [], currentTurnId: null });
+    play(finished(6, "t1", R1), settled(7, "fresh", R2));
+    expect(failures().slice(0, 2)).toEqual([
+      ["ran", null],
+      ["queued", "unsent"],
+    ]);
+  });
+
   it("a message that ended without a start was never sent, also after its session ended", () => {
     store().addUserTurn(W, "first", "a");
     store().addUserTurn(W, "second", "b");
@@ -333,7 +440,7 @@ describe("a message and its turn", () => {
     store().addUserTurn(W, "first", "a");
     play(requested(1, R1, "first"));
     store().endSession(W, 2);
-    expect(failures()).toEqual([["first", "unsent"]]);
+    expect(failures()).toEqual([["first", "unknown"]]);
     play(started(3, "t1", R1));
     expect(failures()).toEqual([["first", null]]);
     expect(chat().pendingTurns).toBe(1);

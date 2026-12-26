@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentChat } from "#components/ai/AgentChat";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
-import { agentSendTurn } from "#lib/tauri";
+import { agentCancel, agentSendTurn } from "#lib/tauri";
 import { RpcTimeoutError } from "#lib/transport";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import type { LooseHandler } from "#test/mock-types";
@@ -28,6 +28,7 @@ vi.mock(import("#lib/event-bus"), async (importOriginal) => ({
 vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   ...(await importOriginal()),
   agentSendTurn: vi.fn(),
+  agentCancel: vi.fn(async () => {}),
 }));
 
 const W = "11111111-2222-4333-8444-555555555555";
@@ -276,7 +277,44 @@ describe("a message", () => {
     settled({ turnId: "fresh", requestId: "r1", error, durationMs: 0, cancelled: undefined });
     expect(within(bubble).getByText("Not Sent")).toBeInTheDocument();
     expect(bubble.className).toMatch(RED);
-    expect(line(`Turn Failed: ${error}, 0ms`).className).toMatch(RED);
+    expect(line(`Message Not Sent: ${error}`).className).toMatch(RED);
+  });
+
+  it.each([
+    ["Turn Rejected: Session Closed", true, "Message Stopped Before It Was Sent"],
+    ["Channel Closed", undefined, "Message Not Sent: Channel Closed"],
+  ])("of another window that was never sent was no turn: %s", (error, cancelled, words) => {
+    render(<Harness />);
+    start();
+    fire("agent_turn_requested", { requestId: "rX", clientRequestId: "elsewhere" });
+    settled({ turnId: "fresh", requestId: "rX", error, cancelled, durationMs: 0 });
+    expect(line(words)).toBeInTheDocument();
+    expect(red()).toBe(cancelled !== true);
+  });
+
+  it("whose ending the log lost is over once the next one runs, and Cancel stops the one after", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    start();
+    const first = await say("first");
+    await say("second");
+    fire("agent_turn_dispatched", { turnId: "t2", requestId: "r2" });
+    expect(within(first).getByText("Outcome Unknown")).toBeInTheDocument();
+    settled({ turnId: "t2", requestId: "r2", status: "ok", error: null, cancelled: undefined });
+    expect(screen.queryByText("Working…")).toBeNull();
+    await say("third");
+    fire("agent_turn_dispatched", { turnId: "t3", requestId: "r3" });
+    await user.click(screen.getByRole("button", { name: "Cancel Turn" }));
+    expect(agentCancel).toHaveBeenCalledWith(W, "t3");
+  });
+
+  it("whose session exited while it ran has an outcome that nobody knows", async () => {
+    render(<Harness />);
+    start();
+    const first = await say("first");
+    fire("agent_turn_dispatched", { turnId: "t1", requestId: "r1" });
+    fire("agent_session_exited", { exitCode: 1, signal: null });
+    expect(within(first).getByText("Outcome Unknown")).toBeInTheDocument();
   });
 
   it("whose outcome nobody knows says so, and is not drawn as a failure", async () => {

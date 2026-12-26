@@ -20,12 +20,7 @@ export interface Endings {
   readonly calls: ReadonlyMap<string, CallEnding>;
   /** The ids of the user bubbles whose failure is that a person stopped them. */
   readonly stopped: ReadonlySet<string>;
-  /** The turn ids of the stopped settles that ended a message before it was sent. */
-  readonly neverSent: ReadonlySet<string>;
 }
-
-/** How the backend's own words for a message that a kill, a stop or a close overtook end. */
-const OVERTAKEN = /Before (?:This Message|It) Was Sent$/;
 
 /** Whether a question ended without anybody allowing what it asked. One the provider withdrew may have been settled elsewhere. */
 function neverAllowed({ by, state }: PermissionItem): boolean {
@@ -66,13 +61,11 @@ export function endingsOf(
 ): Endings {
   const settles = new Map<string, AgentTurnSettledPayload>();
   const byRequest = new Map<string, AgentTurnSettledPayload>();
-  const neverSent = new Set<string>();
   for (const item of items) {
     if (item.kind !== "settled") continue;
     const { payload } = item;
     settles.set(payload.turnId, payload);
     if (payload.requestId != null) byRequest.set(payload.requestId, payload);
-    if (payload.cancelled && OVERTAKEN.test(payload.error ?? "")) neverSent.add(payload.turnId);
   }
 
   const calls = new Map<string, CallEnding>();
@@ -105,10 +98,9 @@ export function endingsOf(
     // One the backend refused is not in the log and has no ending there: whatever else was stopped, it failed.
     if (item.kind !== "user" || item.requestId === undefined) continue;
     const settle = byRequest.get(item.requestId);
-    if (!settle?.cancelled || (item.failure !== "turn" && item.failure !== "unsent")) continue;
-    stopped.add(item.id);
-    // The store says `unsent` of a recorded message whose turn nothing named before its settle.
-    if (item.failure === "unsent") neverSent.add(settle.turnId);
+    if (settle?.cancelled && (item.failure === "turn" || item.failure === "unsent")) {
+      stopped.add(item.id);
+    }
   }
-  return { calls, stopped, neverSent };
+  return { calls, stopped };
 }

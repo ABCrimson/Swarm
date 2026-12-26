@@ -205,6 +205,30 @@ describe("a message", () => {
     // An agent takes its messages in order, so one it passed over has lost its end.
     const { prompts } = foldLog(log(sent("a"), sent("b"), began("t", "b", 2)));
     expect([...prompts.values()].map(({ state }) => state)).toEqual(["lost", "started"]);
+    // Whichever row first names the later one, and not the ending of one that never ran.
+    const no = { status: "error", error: "No" };
+    for (const [row, states] of [
+      [call("c", 2), ["lost", "started"]],
+      [settled("t", "b", 2), ["lost", "started"]],
+      [settled("f", "b", 2, no), ["waiting", "unsent"]],
+    ] as const) {
+      const { prompts: read } = foldLog(log(sent("a"), sent("b"), row));
+      expect([...read.values()].map(({ state }) => state)).toEqual(states);
+    }
+  });
+
+  it("whose settle tells of work ran, though the log lost the rest of its turn", () => {
+    for (const more of [{}, { status: "error", durationMs: 7 }, { status: "error", costUsd: 0 }]) {
+      const { prompts, turns } = foldLog(log(sent("a"), settled("t", "a", 1, more)));
+      expect(prompts.get(1)).toMatchObject({ state: "started", turn: "t" });
+      expect(turns.get("t")).toMatchObject({ prompt: 1 });
+    }
+  });
+
+  it("has an agent that runs on where the shell exited, though only a result says so", () => {
+    const shell: Row = ["worker_state", { state: "error" }];
+    expect(foldLog(log(shell)).lanes.get(A)?.ends).toHaveLength(1);
+    expect(foldLog(log(shell, result("c", 1))).lanes.get(A)?.ends).toEqual([]);
   });
 
   it("waits no more once a part of the log after it is not loaded, until its turn is heard of", () => {

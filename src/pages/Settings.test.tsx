@@ -112,7 +112,7 @@ describe("Settings — what the log keeps", () => {
     const label = within(section).getByText("What The Log Keeps");
     expect(
       within(section).getByText(
-        `Each Message You Send Is Kept In The Event Log ${where}, With Known Secrets Removed, Up To 256 KiB. Nothing Deletes It Yet.`,
+        `Each Message You Send To An Agent Session Is Kept In The Event Log ${where}, With Known Secrets Removed, Up To 256 KiB. Nothing Deletes It Yet.`,
       ),
     ).toBeInTheDocument();
     const next = within(section).getByText("Auto-Snapshot Interval");

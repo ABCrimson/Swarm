@@ -868,7 +868,7 @@ export function Settings(): React.ReactElement {
             <SettingRow
               id="log-keeps"
               label="What The Log Keeps"
-              description={`Each Message You Send Is Kept In The Event Log ${isTauri() ? "On This Computer" : "On The Computer That Runs The Daemon"}, With Known Secrets Removed, Up To 256 KiB. Nothing Deletes It Yet.`}
+              description={`Each Message You Send To An Agent Session Is Kept In The Event Log ${isTauri() ? "On This Computer" : "On The Computer That Runs The Daemon"}, With Known Secrets Removed, Up To 256 KiB. Nothing Deletes It Yet.`}
             />
             <NumberField
               label="Auto-Snapshot Interval"

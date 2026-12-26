@@ -274,6 +274,26 @@ export const AgentTurnSettledPayloadSchema = z.object({
 });
 export type AgentTurnSettledPayload = z.infer<typeof AgentTurnSettledPayloadSchema>;
 
+/**
+ * Whether a settle has the shape of one that ends a message which never became
+ * a turn: an error that names its message and tells of no work. It is one unless
+ * its turn has another event. `may_be_unsent` in `git/causal.rs` is its twin.
+ */
+export function mayBeUnsent(
+  settle: {
+    readonly [field in keyof AgentTurnSettledPayload]?: unknown;
+  },
+): boolean {
+  const { requestId, status, costUsd, numTurns, durationMs } = settle;
+  return (
+    requestId != null &&
+    status === "error" &&
+    costUsd == null &&
+    numTurns == null &&
+    (durationMs ?? 0) === 0
+  );
+}
+
 /** Mirrors Rust's `ModelChangeScope`. */
 export const ModelChangeScopeSchema = z.enum(["session", "turn"]);
 

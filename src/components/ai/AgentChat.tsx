@@ -557,18 +557,19 @@ function TranscriptRow({
     case "permission":
       return <PermissionRow workerId={workerId} item={item} inputRef={inputRef} />;
     case "settled": {
-      const { turnId, status, error, cancelled, durationMs, numTurns, costUsd } = item.payload;
-      if (endings.neverSent.has(turnId)) {
-        return <div className={`${SETTLED} ${ROW}`}>Message Stopped Before It Was Sent</div>;
+      const { status, error, cancelled, durationMs, numTurns, costUsd } = item.payload;
+      const why = error ? `: ${escapeForDisplay(error)}` : "";
+      if (item.unsent) {
+        return (
+          <div className={`${cancelled ? SETTLED : SETTLED_ERROR} ${ROW}`}>
+            {cancelled ? "Message Stopped Before It Was Sent" : `Message Not Sent${why}`}
+          </div>
+        );
       }
       return (
         <div className={`${cancelled || status === "ok" ? SETTLED : SETTLED_ERROR} ${ROW}`}>
           {/* What the provider says of a stop is how its process went, and no reason: a person was the reason. */}
-          {cancelled
-            ? "Turn Stopped"
-            : status === "ok"
-              ? "Turn Complete"
-              : `Turn Failed${error ? `: ${escapeForDisplay(error)}` : ""}`}
+          {cancelled ? "Turn Stopped" : status === "ok" ? "Turn Complete" : `Turn Failed${why}`}
           {/* A stop that ended the process has no length: its settle says 0. */}
           {!(cancelled && durationMs === 0) && (
             <>

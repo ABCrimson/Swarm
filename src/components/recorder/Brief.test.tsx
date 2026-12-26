@@ -52,7 +52,14 @@ const settled = (more: object = {}): Row => [
 /** A message that was taken back before its turn. */
 const unsent = (id: string): readonly Row[] => [
   ["a", "agent_turn_requested", { requestId: id }],
-  settled({ requestId: id, turnId: id, status: "error", cancelled: true, costUsd: null }),
+  settled({
+    requestId: id,
+    turnId: id,
+    status: "error",
+    cancelled: true,
+    costUsd: null,
+    durationMs: 0,
+  }),
 ];
 const died = settled({
   status: "error",

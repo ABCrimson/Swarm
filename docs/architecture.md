@@ -760,8 +760,13 @@ reads the list again once that has passed.
 The chat gives each message an id (`clientRequestId`), and the log joins the rest: `agent_turn_requested`
 repeats it beside the server's `requestId`, which the turn's start and its settle carry, and every other event of
 the turn has the message's row as its `causeSeq`. The event writer drops a row that it cannot append and goes on,
-so any one of them can be missing: whichever comes first joins the turn to its message, and a message whose
-settle is missing shows Outcome Unknown once the turn of the next one starts. Order decides only where
+so any of them can be missing: whichever comes first joins the turn to its message. The messages of a session run
+one after another, in the order the log recorded them, so once a turn is known to have begun, every message
+recorded before its own that has no ending shows Outcome Unknown and waits no more. The ending of a message that
+never became a turn proves nothing of an earlier one, because it can be cancelled while that one runs. A session
+that ends leaves Outcome Unknown to every recorded message without an ending, and a row that still comes for one
+corrects it. The Recorder follows the same rules. What nobody can know stays open: while a session lives and no
+later turn begins, a message whose ending the log lost still shows as working. Order decides only where
 the client or a daemon gives no ids: the oldest message that waits here and that no recorded one names takes the
 next unknown `turnId`, and a turn that finds none waiting is another client's. What the log says of a message
 stands above what became of its send: one marked Not Sent, or Outcome Unknown after a lost reply, runs again on
