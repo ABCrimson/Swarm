@@ -19,10 +19,10 @@ use super::protocol::{
 };
 use super::state::{ApprovalKind, BlockStream, Inner, PendingApproval, Shared, TurnSlot};
 use super::teardown::{teardown, teardown_on_drop};
-use super::{RECENTLY_SETTLED, TURN_FAILED, TURN_INTERRUPTED};
+use super::{TURN_FAILED, TURN_INTERRUPTED};
 
 use crate::agent::adapter::{
-    AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnId, TurnOrigin,
+    AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnId,
 };
 use crate::agent::snapshot::{OpenAsk, bounded_input};
 use crate::clock;
@@ -30,7 +30,7 @@ use crate::error::AppError;
 use crate::events::{
     AgentBlockPayload, AgentModelChangedPayload, AgentPermissionRequestPayload,
     AgentToolCallPayload, AgentToolResultPayload, AgentTurnDeltaPayload, AgentTurnSettledPayload,
-    ModelChangeScope, Provenance, SwarmEvent,
+    ModelChangeScope, SwarmEvent,
 };
 
 /// Drains the child's framed stdout for the session's lifetime, then runs
@@ -93,7 +93,7 @@ fn record_framer_error(shared: &Shared, error: &AppError) {
 /// Classifies one line by the JSON-RPC discriminators and dispatches it.
 /// The line is parsed once: `params` stay its own bytes until the
 /// method's handler deserializes them into that method's type.
-fn handle_line(shared: &Shared, line: &str) {
+pub(super) fn handle_line(shared: &Shared, line: &str) {
     let message: Incoming<'_> = match serde_json::from_str(line) {
         Ok(message) => message,
         Err(error) => {
@@ -124,9 +124,9 @@ fn handle_line(shared: &Shared, line: &str) {
 }
 
 /// Resolves one of this session's requests. A `turn/start`
-/// acknowledgement promotes the turn slot here, in the reader, before the
-/// requester is woken — so every line after it already sees the
-/// promoted turn.
+/// acknowledgement starts the message here, in the reader, before the
+/// requester is woken — so every line after it already sees the running
+/// turn.
 fn handle_response(shared: &Shared, id: i64, outcome: Result<Value, RpcError>) {
     let pending = {
         let mut inner = shared.state.lock();
@@ -138,7 +138,7 @@ fn handle_response(shared: &Shared, id: i64, outcome: Result<Value, RpcError>) {
             && let Ok(result) = &outcome
             && let Ok(response) = TurnStartResponse::deserialize(result)
         {
-            promote(shared, &mut inner, response.turn.id);
+            promote(shared, &mut inner, &response.turn.id);
         }
         pending
     };
@@ -146,17 +146,44 @@ fn handle_response(shared: &Shared, id: i64, outcome: Result<Value, RpcError>) {
     let _ = pending.reply.send(outcome);
 }
 
-/// Promotes a `Starting` slot to the acknowledged turn — or straight back
-/// to idle when that turn already settled (its `turn/completed` overtook
-/// the acknowledgement).
-fn promote(shared: &Shared, inner: &mut Inner, turn_id: TurnId) {
-    if inner.turn == TurnSlot::Starting {
-        inner.turn = if shared.was_settled(&turn_id) {
-            TurnSlot::Idle
-        } else {
-            TurnSlot::Running(turn_id)
-        };
+/// The turn `turn_id` of this thread runs: the message in the slot has
+/// started.
+fn promote(shared: &Shared, inner: &mut Inner, turn_id: &TurnId) {
+    if inner.closing || inner.turn != TurnSlot::Starting {
+        return;
     }
+    if inner.begun.get().is_some() {
+        // This message's completion overtook this line.
+        inner.turn = TurnSlot::Idle;
+        return;
+    }
+    // A late line of an earlier message's turn says nothing about this one.
+    if shared.was_settled(turn_id) {
+        return;
+    }
+    inner.begin(shared, turn_id);
+    inner.turn = TurnSlot::Running(turn_id.clone());
+}
+
+/// A line about the turn `turn_id` of this thread came. It starts the message
+/// in the slot, unless Codex runs that turn by itself: only the
+/// acknowledgement can say that the message went into such a turn.
+fn heard_of(shared: &Shared, inner: &mut Inner, turn_id: &TurnId) {
+    if inner.unasked.as_ref() != Some(turn_id) {
+        promote(shared, inner, turn_id);
+    }
+}
+
+/// `turn/started` on this thread. A turn that no message waits for, or that
+/// carries on an earlier one, is one Codex runs by itself.
+fn on_turn_started(shared: &Shared, turn: &Turn) {
+    let mut inner = shared.state.lock();
+    let known = inner.begun.get() == Some(&turn.id) || shared.was_settled(&turn.id);
+    if !known && (inner.turn != TurnSlot::Starting || turn.continues_another()) {
+        inner.unasked = Some(turn.id.clone());
+        return;
+    }
+    promote(shared, &mut inner, &turn.id);
 }
 
 /// Deserializes notification `params`, logging (not failing) on a shape
@@ -205,7 +232,7 @@ fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
             if let Some(TurnNotification { thread_id, turn }) = parse(method, params)
                 && shared.is_own_thread(&thread_id)
             {
-                promote(shared, &mut shared.state.lock(), turn.id);
+                on_turn_started(shared, &turn);
             }
         }
         // A completion that cannot be read still settles the turn: skipping it
@@ -223,7 +250,7 @@ fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
                     %error,
                     "codex adapter: notification does not match the verified codex schema, settling the turn as an error"
                 );
-                // Only this path builds a tree, to read the two ids loosely.
+                // Only this path builds a tree, to read the ids loosely.
                 let params: Value = serde_json::from_str(params.get()).unwrap_or_default();
                 let Some(turn_id) = params.pointer("/turn/id").and_then(Value::as_str) else {
                     return;
@@ -237,6 +264,10 @@ fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
                         Turn {
                             id: turn_id.to_owned(),
                             status: TurnStatus::Unknown,
+                            root_turn_id: params
+                                .pointer("/turn/rootTurnId")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
                             error: Some(TurnError {
                                 message: "Codex Sent A Turn Completion That Could Not Be Read"
                                     .to_owned(),
@@ -291,41 +322,48 @@ fn on_model_rerouted(shared: &Shared, notification: ModelReroutedNotification) {
     if !shared.is_own_thread(&notification.thread_id) {
         return;
     }
-    let inner = shared.state.lock();
+    let mut inner = shared.state.lock();
     if inner.closing {
         return;
     }
-    shared.emit(SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
+    let turn_id = notification.turn_id;
+    heard_of(shared, &mut inner, &turn_id);
+    let changed = SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
         worker_id: shared.worker_id,
-        turn_id: Some(notification.turn_id),
+        turn_id: Some(turn_id.clone()),
         from: notification.from_model,
         to: notification.to_model,
         scope: ModelChangeScope::Turn,
         reason: notification.reason,
-    }));
+    });
+    shared.emit_of(&inner, &turn_id, changed);
 }
 
 /// `item/started`: tool-like items become `agent_tool_call`; text items
-/// only stream (their block is emitted on completion).
+/// only stream (their block is emitted on completion). Either starts the
+/// message that waits for its turn.
 fn on_item_started(shared: &Shared, notification: ItemNotification) {
     if !shared.is_own_thread(&notification.thread_id) {
         return;
     }
-    let item = typed_item(&notification.item);
-    let Some((tool_use_id, name, input)) = tool_call(&item) else {
-        return;
-    };
-    let inner = shared.state.lock();
+    let call = tool_call(&typed_item(&notification.item));
+    let turn_id = notification.turn_id;
+    let mut inner = shared.state.lock();
     if inner.closing {
         return;
     }
-    shared.emit(SwarmEvent::AgentToolCall(AgentToolCallPayload {
+    heard_of(shared, &mut inner, &turn_id);
+    let Some((tool_use_id, name, input)) = call else {
+        return;
+    };
+    let event = SwarmEvent::AgentToolCall(AgentToolCallPayload {
         worker_id: shared.worker_id,
-        turn_id: notification.turn_id,
+        turn_id: turn_id.clone(),
         tool_use_id,
         name,
         input,
-    }));
+    });
+    shared.emit_of(&inner, &turn_id, event);
 }
 
 /// `item/completed`: text items become `agent_block` (closing their delta
@@ -344,6 +382,7 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     if inner.closing {
         return;
     }
+    heard_of(shared, &mut inner, &turn_id);
     let block = |inner: &mut Inner, item_id: &str, stream, kind: &str, content: Value| {
         SwarmEvent::AgentBlock(AgentBlockPayload {
             worker_id: shared.worker_id,
@@ -363,7 +402,7 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
                 "text",
                 json!({ "text": text }),
             );
-            shared.emit(event);
+            shared.emit_of(&inner, &turn_id, event);
         }
         Item::Reasoning {
             id,
@@ -385,20 +424,21 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
                     "thinking",
                     json!({ "thinking": thinking }),
                 );
-                shared.emit(event);
+                shared.emit_of(&inner, &turn_id, event);
             }
         }
         Item::CommandExecution { id, .. }
         | Item::FileChange { id, .. }
         | Item::McpToolCall { id, .. }
         | Item::DynamicToolCall { id, .. } => {
-            shared.emit(SwarmEvent::AgentToolResult(AgentToolResultPayload {
+            let result = SwarmEvent::AgentToolResult(AgentToolResultPayload {
                 worker_id: shared.worker_id,
                 turn_id: turn_id.clone(),
                 tool_use_id: id.clone(),
                 is_error: tool_failed(&item),
                 content: raw,
-            }));
+            });
+            shared.emit_of(&inner, &turn_id, result);
         }
         Item::Other => {
             let Some(item_id) = raw.get("id").and_then(Value::as_str).map(str::to_owned) else {
@@ -416,7 +456,7 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
                 .unwrap_or("unknown")
                 .to_owned();
             let event = block(&mut inner, &item_id, BlockStream::Main, &kind, raw);
-            shared.emit(event);
+            shared.emit_of(&inner, &turn_id, event);
         }
     }
 }
@@ -432,6 +472,7 @@ fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: Block
     if inner.closing {
         return;
     }
+    heard_of(shared, &mut inner, &delta.turn_id);
     let mut text = delta.delta;
     if let Some(part) = delta.part_index {
         let previous = inner
@@ -444,13 +485,14 @@ fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: Block
     }
     let block_index = inner.blocks.index(&delta.item_id, stream);
     inner.blocks.streamed.insert((delta.item_id, stream));
-    shared.emit(SwarmEvent::AgentTurnDelta(AgentTurnDeltaPayload {
+    let event = SwarmEvent::AgentTurnDelta(AgentTurnDeltaPayload {
         worker_id: shared.worker_id,
-        turn_id: delta.turn_id,
+        turn_id: delta.turn_id.clone(),
         block_index,
         kind: kind.to_string(),
         text,
-    }));
+    });
+    shared.emit_of(&inner, &delta.turn_id, event);
 }
 
 /// Drops the unanswered questions of a turn that completed, on whichever
@@ -465,21 +507,34 @@ fn end_questions(shared: &Shared, turn_id: &str) {
 }
 
 /// Settles a turn from its `turn/completed`. A completion that overtook
-/// the `turn/start` acknowledgement (slot still `Starting`) settles now
-/// and leaves the slot for the acknowledgement to clear; a duplicate or a
-/// completion for a turn this session is not running is ignored.
+/// the `turn/start` acknowledgement (slot still `Starting`) starts and settles
+/// the turn now and leaves the slot for the acknowledgement to clear. A
+/// duplicate, and the completion of a turn that is not the message's, settles
+/// nothing.
 fn settle(shared: &Shared, turn: Turn) {
     let mut inner = shared.state.lock();
     if inner.closing || shared.was_settled(&turn.id) {
         return;
     }
-    match &inner.turn {
-        TurnSlot::Running(id) if *id == turn.id => inner.turn = TurnSlot::Idle,
-        TurnSlot::Starting => {}
-        TurnSlot::Running(_) | TurnSlot::Idle => {
-            tracing::warn!(turn_id = %turn.id, "codex adapter: completion for a turn this session is not running, ignored");
-            return;
+    let starting = inner.turn == TurnSlot::Starting;
+    let own = match &inner.turn {
+        TurnSlot::Running(id) => *id == turn.id,
+        TurnSlot::Starting => {
+            let unasked = inner.unasked.as_ref() == Some(&turn.id) || turn.continues_another();
+            inner.begun.get().is_none() && !unasked
         }
+        TurnSlot::Idle => false,
+    };
+    if !own {
+        tracing::warn!(turn_id = %turn.id, "codex adapter: completion for a turn this session is not running, ignored");
+        // Over all the same: a late line of it starts no later message.
+        shared.mark_settled(turn.id);
+        return;
+    }
+    if starting {
+        inner.begin(shared, &turn.id);
+    } else {
+        inner.turn = TurnSlot::Idle;
     }
 
     let reported = turn.error.as_ref().map(TurnError::describe);
@@ -507,7 +562,8 @@ fn settle(shared: &Shared, turn: Turn) {
         .take_if(|(id, _)| *id == turn.id)
         .map(|(_, usage)| usage);
 
-    shared.emit(SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
+    let stopped = inner.cancelling || turn.status == TurnStatus::Interrupted;
+    let settled = SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
         worker_id: shared.worker_id,
         turn_id: turn.id.clone(),
         status,
@@ -519,15 +575,11 @@ fn settle(shared: &Shared, turn: Turn) {
             .and_then(|ms| u64::try_from(ms).ok())
             .unwrap_or(0),
         num_turns: None,
-        cancelled: None,
-        request_id: None,
-    }));
-    shared.settled.send_modify(|settled| {
-        settled.recent.push_back(turn.id);
-        if settled.recent.len() > RECENTLY_SETTLED {
-            settled.recent.pop_front();
-        }
+        cancelled: (status == AgentTurnStatus::Error && stopped).then_some(true),
+        request_id: inner.origin.request_id,
     });
+    shared.emit_of(&inner, &turn.id, settled);
+    shared.mark_settled(turn.id);
 }
 
 /// Typed view of a raw item; an item whose known kind does not match the
@@ -650,6 +702,15 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
         },
         _ => ApprovalKind::Command,
     };
+    // A sub-agent of the turn before may ask while a message waits.
+    let on_own_thread = request
+        .thread_id
+        .as_deref()
+        .is_some_and(|thread| shared.is_own_thread(thread));
+    if on_own_thread {
+        heard_of(shared, &mut inner, &request.turn_id);
+    }
+    let origin = inner.origin_of(&request.turn_id);
     let request_id = permission_id(&id);
     let listed = OpenPermission {
         request_id: request_id.clone(),
@@ -663,7 +724,7 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
         // Codex sets no deadline for an answer.
         expires_at_ms: None,
     };
-    let mut open = OpenAsk::new(shared.worker_id, TurnOrigin::default(), listed);
+    let mut open = OpenAsk::new(shared.worker_id, origin, listed);
     // Still under the lock: no list is read between the event and its
     // question.
     let written = shared.sink.emit_awaiting_seq(
@@ -678,7 +739,7 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
             message: None,
             expires_at_ms: None,
         }),
-        Provenance::default(),
+        origin.provenance(),
     );
     open.written_as(written);
     inner

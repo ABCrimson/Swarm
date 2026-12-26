@@ -1,0 +1,23 @@
+# Codex runs turns of its own on the session's thread, as it does for a thread
+# goal: their rootTurnId names an earlier turn. One runs, asks (id 21) and ends
+# while the second message waits for its acknowledgement, and is not that
+# message's turn. The third message is steered into another one, which the
+# acknowledgement says, so that one is its turn.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-000000000011
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","rootTurnId":"019a7c00-0000-7000-8000-000000000011","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":5}}}
+#DIRECTIVE EXPECT_REQUEST turn/start
+{"method":"turn/started","params":{"threadId":"@THREAD","turn":{"id":"019a7c00-0000-7000-8000-000000000012","rootTurnId":"019a7c00-0000-7000-8000-000000000011","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1790201250,"completedAt":null,"durationMs":null}}}
+{"id":21,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"@THREAD","turnId":"019a7c00-0000-7000-8000-000000000012","itemId":"cmd-2","startedAtMs":1790201250100,"environmentId":null,"command":"cargo bench","cwd":"/work"}}
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"019a7c00-0000-7000-8000-000000000012","rootTurnId":"019a7c00-0000-7000-8000-000000000011","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":5}}}
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-000000000013
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","rootTurnId":"019a7c00-0000-7000-8000-000000000013","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":5}}}
+{"method":"turn/started","params":{"threadId":"@THREAD","turn":{"id":"019a7c00-0000-7000-8000-000000000014","rootTurnId":"019a7c00-0000-7000-8000-000000000011","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1790201250,"completedAt":null,"durationMs":null}}}
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-000000000014
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","rootTurnId":"019a7c00-0000-7000-8000-000000000011","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":5}}}

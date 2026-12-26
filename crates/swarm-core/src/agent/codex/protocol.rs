@@ -485,12 +485,26 @@ pub struct Turn {
     pub id: String,
     /// Lifecycle status.
     pub status: TurnStatus,
+    /// The first turn of the chain of work that led to this one.
+    #[serde(default)]
+    pub root_turn_id: Option<String>,
     /// Populated when `status` is `failed` (and sometimes `interrupted`).
     #[serde(default)]
     pub error: Option<TurnError>,
     /// Wall-clock duration, once known (signed on the wire).
     #[serde(default)]
     pub duration_ms: Option<i64>,
+}
+
+impl Turn {
+    /// The turn carries on an earlier one, as those Codex runs by itself for a
+    /// thread goal do. A `turn/start` that names no root, as this adapter's,
+    /// begins a turn that is its own root.
+    pub fn continues_another(&self) -> bool {
+        self.root_turn_id
+            .as_ref()
+            .is_some_and(|root| *root != self.id)
+    }
 }
 
 /// A turn's lifecycle status.
@@ -749,6 +763,9 @@ impl ItemStatus {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalRequest {
+    /// The thread that asks: this session's, or a sub-agent's.
+    #[serde(default)]
+    pub thread_id: Option<String>,
     /// The turn the gated item belongs to.
     pub turn_id: String,
     /// `item/permissions/requestApproval` only: the requested profile.

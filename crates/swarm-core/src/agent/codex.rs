@@ -62,6 +62,15 @@
 //!    `item/started` / deltas / `item/completed`; `turn/completed` carries
 //!    the terminal `status` (`completed` settles `ok`; `failed` and
 //!    `interrupted` settle `error` with the turn's error message).
+//!    A message begins, once, with the acknowledgement or with whichever
+//!    line about its turn overtakes it, and that writes its
+//!    `agent_turn_dispatched`. Three kinds of line that can come while a
+//!    message waits are not about its turn: a late one of a turn that has
+//!    settled, a sub-agent's (another thread), and one of a turn Codex runs
+//!    by itself on this thread, as it does for a thread goal
+//!    (`turn/started` names an earlier turn as its `rootTurnId`; measured on
+//!    0.181.0-alpha.18, 2026-12-25). A message sent while such a turn runs is
+//!    steered into it, and the acknowledgement names that turn.
 //! 4. **Approvals.** The server asks through its own requests
 //!    (`item/commandExecution/requestApproval`,
 //!    `item/fileChange/requestApproval`,
@@ -87,12 +96,11 @@
 //!
 //! ## Condition B
 //!
-//! Exactly one `agent_turn_settled` per turn that was ever acknowledged
-//! with a [`TurnId`]: from `turn/completed`, or synthesized by
-//! `teardown` when the process ends first. A turn whose `turn/start`
-//! was never acknowledged has no id to settle — its
-//! [`CodexSession::send_turn`] fails instead, so the caller is never left
-//! waiting. Once teardown began, nothing but teardown's own settlement and
+//! Exactly one `agent_turn_settled` per message that began a turn: from
+//! `turn/completed`, or synthesized by `teardown` when the process ends
+//! first, also when the acknowledgement never came. A message that began none
+//! has no turn to settle — its [`CodexSession::send_turn`] fails instead, and
+//! the caller ends the request. Once teardown began, nothing but teardown's own settlement and
 //! `agent_session_exited` is emitted for the session — lines the child
 //! still writes are dropped — so no event ever follows the exit.
 //!
@@ -115,7 +123,6 @@ mod teardown;
 mod tests;
 mod tier;
 
-use std::collections::HashMap;
 use std::mem::DropGuard;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -521,22 +528,7 @@ impl AgentAdapter for CodexAdapter {
             timeouts,
             thread_id: OnceLock::new(),
             facts: OnceLock::new(),
-            state: parking_lot::Mutex::new(Inner {
-                turn: TurnSlot::Idle,
-                turn_started_at_ms: 0,
-                cancelling: false,
-                blocks: BlockIndex::default(),
-                usage: None,
-                turn_error: None,
-                approvals: HashMap::new(),
-                pending: HashMap::new(),
-                next_request_id: 1,
-                writer: None,
-                child: Some(child),
-                home_lease: Some(home_lease),
-                announced: false,
-                closing: false,
-            }),
+            state: parking_lot::Mutex::new(Inner::new(Some(child), Some(home_lease))),
             settled: watch::Sender::new(Settled::default()),
             exit: tokio::sync::OnceCell::new(),
             stderr_tail,
@@ -605,7 +597,9 @@ impl AgentAdapter for CodexAdapter {
                     started_at_ms: clock::unix_millis(),
                     resumed: spec.resume.is_some(),
                 });
-                shared.emit(SwarmEvent::AgentSessionStarted(facts.started()));
+                shared
+                    .sink
+                    .emit(SwarmEvent::AgentSessionStarted(facts.started()));
             }
             open
         };
@@ -658,14 +652,19 @@ impl AgentSession for CodexSession {
             .map(|facts| facts.snapshot(None, turn, open))
     }
 
-    /// Sends `turn/start` and returns the acknowledged turn's id. The slot
-    /// is held as `Starting` until then, so a second turn is rejected as
-    /// busy. If the acknowledgement does not arrive in time (30 s in
+    /// Sends `turn/start` and returns the id of the turn the message became.
+    /// The slot is held as `Starting` until the acknowledgement, or a line
+    /// that overtakes it, says which turn that is, so a second message is
+    /// rejected as busy. If no acknowledgement arrives in time (30 s in
     /// production) the turn may be running untracked, so the
     /// session is shut down rather than left in an unknown state.
+    ///
+    /// Whatever fails after the request was sent, a message whose turn had
+    /// begun by then is `Ok`: the session has settled that turn, or will.
     fn send_turn(&self, turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
         let shared = Arc::clone(&self.shared);
         Box::pin(async move {
+            let begun = Arc::new(OnceLock::new());
             {
                 let mut inner = shared.state.lock();
                 if inner.closing {
@@ -675,6 +674,8 @@ impl AgentSession for CodexSession {
                     return Err(AppError::AgentSessionBusy);
                 }
                 inner.turn = TurnSlot::Starting;
+                inner.origin = turn.origin();
+                inner.begun = Arc::clone(&begun);
                 inner.turn_started_at_ms = clock::unix_millis();
                 inner.cancelling = false;
                 inner.blocks = BlockIndex::default();
@@ -689,39 +690,54 @@ impl AgentSession for CodexSession {
                     text_elements: [],
                 }],
             };
-            let failure = match tokio::time::timeout(
+            let acknowledged = tokio::time::timeout(
                 shared.timeouts.turn_ack,
                 shared.request(method::TURN_START, params),
             )
-            .await
-            {
+            .await;
+            // `Err` when nobody can say what the server does with the message.
+            let refused = match acknowledged {
                 Ok(Ok(result)) => match serde_json::from_value::<TurnStartResponse>(result) {
-                    Ok(response) => return Ok(response.turn.id),
-                    Err(error) => format!("codex acknowledged turn/start without a turn: {error}"),
+                    // The reader began the turn with this very answer, unless a
+                    // line before it had.
+                    Ok(response) => match begun.get() {
+                        Some(turn_id) => return Ok(turn_id.clone()),
+                        None => Err(format!(
+                            "codex acknowledged turn/start with a turn that had ended ({})",
+                            response.turn.id
+                        )),
+                    },
+                    Err(error) => Err(format!(
+                        "codex acknowledged turn/start without a turn: {error}"
+                    )),
                 },
-                Ok(Err(RequestFailure::Closed)) => {
-                    // An unacknowledged turn gets no `agent_turn_settled`, so
-                    // this error is the only place the cause can surface; the
-                    // write-once `teardown_cause` is never consumed, so it is
-                    // still there when teardown has already run.
-                    let detail = shared.close_detail().await;
-                    return Err(AppError::Ipc(format!(
-                        "codex session closed before acknowledging the turn ({detail})"
-                    )));
-                }
-                Ok(Err(failure)) => {
-                    shared.release_start();
-                    return Err(failure.into_app_error(method::TURN_START));
-                }
-                Err(_) => format!(
+                Ok(Err(failure)) => Ok(failure),
+                Err(_) => Err(format!(
                     "codex did not acknowledge turn/start within {:?}",
                     shared.timeouts.turn_ack
-                ),
+                )),
             };
-            teardown(&shared).await;
-            Err(AppError::Ai(format!(
-                "{failure}; the session was shut down"
-            )))
+            if refused.is_err() {
+                teardown(&shared).await;
+            }
+            if let Some(turn_id) = shared.release_start(&begun) {
+                return Ok(turn_id);
+            }
+            Err(match refused {
+                Ok(RequestFailure::Closed) => {
+                    // A message that never began gets no `agent_turn_settled`
+                    // from the session, so this error is the only place the
+                    // cause can surface; the write-once `teardown_cause` is
+                    // never consumed, so it is still there when teardown has
+                    // already run.
+                    let detail = shared.close_detail().await;
+                    AppError::Ipc(format!(
+                        "codex session closed before acknowledging the turn ({detail})"
+                    ))
+                }
+                Ok(failure) => failure.into_app_error(method::TURN_START),
+                Err(failure) => AppError::Ai(format!("{failure}; the session was shut down")),
+            })
         })
     }
 
@@ -832,8 +848,19 @@ impl AgentSession for CodexSession {
         })
     }
 
+    /// Whoever asks for this stops the turn in the slot, so it settles as
+    /// cancelled. A teardown that began first (the server died) is nobody's
+    /// stop, and a later call changes nothing of it.
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
         let shared = Arc::clone(&self.shared);
-        Box::pin(async move { Ok(teardown(&shared).await) })
+        Box::pin(async move {
+            {
+                let mut inner = shared.state.lock();
+                if !inner.closing && inner.turn != TurnSlot::Idle {
+                    inner.cancelling = true;
+                }
+            }
+            Ok(teardown(&shared).await)
+        })
     }
 }

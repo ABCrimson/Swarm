@@ -117,7 +117,7 @@ async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
 /// reaped; a reap whose task panics is logged and the teardown goes on
 /// with no exit status.
 async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
-    let (running, child, home_lease, writer, announced) = {
+    let (running, origin, cancelling, child, home_lease, writer, announced) = {
         let mut inner = shared.state.lock();
         inner.closing = true;
         let running = match std::mem::replace(&mut inner.turn, TurnSlot::Idle) {
@@ -128,6 +128,8 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
         inner.approvals.clear();
         (
             running,
+            inner.origin,
+            inner.cancelling,
             inner.child.take(),
             inner.home_lease.take(),
             inner.writer.take(),
@@ -188,7 +190,7 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
     if announced {
         if let Some(turn_id) = &running {
             let detail = shared.close_detail().await;
-            shared.emit(SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
+            let settled = AgentTurnSettledPayload {
                 worker_id: shared.worker_id,
                 turn_id: turn_id.clone(),
                 status: AgentTurnStatus::Error,
@@ -197,9 +199,12 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
                 usage: None,
                 duration_ms: 0,
                 num_turns: None,
-                cancelled: None,
-                request_id: None,
-            }));
+                cancelled: cancelling.then_some(true),
+                request_id: origin.request_id,
+            };
+            shared
+                .sink
+                .emit_with(SwarmEvent::AgentTurnSettled(settled), origin.provenance());
         }
         let persisted = shared.sink.emit_awaiting_seq(
             SwarmEvent::AgentSessionExited(AgentSessionExitedPayload {

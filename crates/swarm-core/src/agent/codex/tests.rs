@@ -8,6 +8,7 @@
 //! [`OrchestrationEngine`] and are captured in emission order.
 
 use std::assert_matches;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -20,15 +21,18 @@ use super::protocol::{
     ApprovalsReviewer, AskForApproval, Incoming, METHOD_NOT_FOUND, OPTED_OUT_NOTIFICATIONS,
     RequestId, SandboxMode, ThreadOpened, ThreadStartParams, VERIFIED_CODEX_VERSION,
 };
-use super::reader::permission_id;
+use super::reader::{handle_line, permission_id};
 use super::state::ApprovalKind;
 use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
 use super::*;
+use crate::agent::AgentSessionRegistry;
 use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::{AgentTurnStatus, CancelGranularity, TrustTier};
+use crate::agent::honesty::turn_faults;
+use crate::agent::scheduler::{AgentTurnRequest, TurnPriority, execute_turn};
 use crate::events::{
     AgentBlockPayload, AgentPermissionRequestPayload, AgentSessionExitedPayload,
-    AgentTurnDeltaPayload, AgentTurnSettledPayload, Provenance,
+    AgentTurnDeltaPayload, AgentTurnSettledPayload, Provenance, WriterMsg,
 };
 use crate::orchestration::{EventLog, OrchestrationEngine};
 use crate::test_support::wait_for;
@@ -100,6 +104,9 @@ fn worker_of(event: &SwarmEvent) -> Option<Uuid> {
         SwarmEvent::AgentTurnSettled(p) => p.worker_id,
         SwarmEvent::AgentModelChanged(p) => p.worker_id,
         SwarmEvent::AgentSessionExited(p) => p.worker_id,
+        SwarmEvent::AgentTurnRequested(p) => p.worker_id,
+        SwarmEvent::AgentTurnDispatched(p) => p.worker_id,
+        SwarmEvent::AgentPermissionResolved(p) => p.worker_id,
         _ => return None,
     })
 }
@@ -108,6 +115,8 @@ struct Harness {
     engine: OrchestrationEngine,
     sink: EventSink,
     events: watch::Receiver<Vec<SwarmEvent>>,
+    /// The same events as they are on the wire.
+    log: Arc<parking_lot::Mutex<Vec<Value>>>,
     adapter: CodexAdapter,
     worker_id: Uuid,
     scratch: Scratch,
@@ -161,8 +170,12 @@ impl Harness {
 
     fn build(binary: &str, prefix_args: Vec<String>, timeouts: Timeouts, scratch: Scratch) -> Self {
         let (events_tx, events) = watch::channel(Vec::new());
-        let log = EventLog::open_in_memory().expect("open an in-memory event log");
-        let engine = OrchestrationEngine::start(log, None, move |envelope| {
+        let log = Arc::<parking_lot::Mutex<Vec<Value>>>::default();
+        let wire = Arc::clone(&log);
+        let store = EventLog::open_in_memory().expect("open an in-memory event log");
+        let engine = OrchestrationEngine::start(store, None, move |envelope| {
+            wire.lock()
+                .push(serde_json::to_value(envelope).expect("an envelope is JSON"));
             events_tx.send_modify(|events| events.push(envelope.event.clone()));
         });
         let sink = engine.sink();
@@ -173,6 +186,7 @@ impl Harness {
             engine,
             sink,
             events,
+            log,
             adapter,
             worker_id: Uuid::new_v4(),
             scratch,
@@ -252,6 +266,11 @@ impl Harness {
             .collect()
     }
 
+    /// Everything captured so far, as it is on the wire.
+    fn envelopes(&self) -> Vec<Value> {
+        self.log.lock().clone()
+    }
+
     /// Waits until this worker's events satisfy `done`, then returns them.
     async fn wait_until(
         &self,
@@ -278,6 +297,15 @@ impl Harness {
             self.events()
         );
         self.events()
+    }
+}
+
+impl Drop for Harness {
+    /// Whatever the test was about, its log must be honest.
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert_eq!(turn_faults(&self.envelopes()), Vec::<String>::new());
+        }
     }
 }
 
@@ -2193,6 +2221,332 @@ async fn a_completion_before_turn_started_and_the_ack_settles_from_starting() {
     session.shutdown().await.expect("shutdown");
 }
 
+/// `prompt` as the answer to a request the log holds as row `seq`.
+fn asked(prompt: &str, seq: u64) -> TurnInput {
+    TurnInput {
+        prompt: prompt.to_owned(),
+        request_id: Some(Uuid::new_v4()),
+        cause_seq: Some(seq),
+    }
+}
+
+/// (starts, settles) that name each request.
+fn told(events: &[SwarmEvent], inputs: &[&TurnInput]) -> Vec<(usize, usize)> {
+    let count = |id, settles: bool| {
+        events
+            .iter()
+            .filter(|event| match event {
+                SwarmEvent::AgentTurnDispatched(p) => !settles && p.request_id == id,
+                SwarmEvent::AgentTurnSettled(p) => settles && p.request_id == id,
+                _ => false,
+            })
+            .count()
+    };
+    inputs
+        .iter()
+        .map(|input| {
+            (
+                count(input.request_id, false),
+                count(input.request_id, true),
+            )
+        })
+        .collect()
+}
+
+/// The turn of each start, in order.
+fn started(events: &[SwarmEvent]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            SwarmEvent::AgentTurnDispatched(p) => Some(p.turn_id.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Sends `turn` the way the scheduler does, which ends what the session
+/// refuses.
+async fn run_through_executor(h: &Harness, turn: TurnInput) {
+    let sessions = AgentSessionRegistry::default();
+    let session: Arc<dyn AgentSession> = Arc::from(h.spawn().await);
+    sessions
+        .begin_attach(h.worker_id)
+        .expect("attachable")
+        .insert(session)
+        .expect("registered");
+    let request = AgentTurnRequest {
+        worker_id: h.worker_id,
+        turn,
+        priority: TurnPriority::Normal,
+    };
+    execute_turn(sessions, h.sink.clone(), request).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_completion_that_overtakes_everything_still_has_a_start_before_it() {
+    for script in [
+        "completion_before_ack.script",
+        "completion_before_started.script",
+        "late_start_of_settled_turn.script",
+        "rejected_after_start.script",
+    ] {
+        let h = Harness::new(script);
+        let session = h.spawn().await;
+        let (a, b) = (asked("a", 5), asked("b", 9));
+        for input in [&a, &b] {
+            let turn = session.send_turn(input.clone()).await.expect("turn");
+            session.await_turn_completion(turn).await.expect("await");
+        }
+        session.shutdown().await.expect("shutdown");
+        h.flush().await;
+        assert_eq!(told(&h.events(), &[&a, &b]), [(1, 1), (1, 1)], "{script}");
+    }
+}
+
+/// A sub-agent of the turn before may ask while the message waits: that is
+/// not the message's start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sub_agents_question_does_not_start_the_message() {
+    let h = Harness::new("sub_agent_asks_before_ack.script");
+    let session = h.spawn().await;
+    let input = asked("a", 5);
+    let turn = session.send_turn(input.clone()).await.expect("turn");
+    assert_eq!(turn, "019a7c00-0000-7000-8000-0000000000e3");
+    session
+        .await_turn_completion(turn.clone())
+        .await
+        .expect("await");
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+    let events = h.events();
+    assert_eq!(told(&events, &[&input]), [(1, 1)]);
+    assert_eq!(started(&events), [turn]);
+}
+
+/// Codex runs turns of its own on the thread. Nothing of one starts or ends
+/// the message that waits meanwhile, unless the acknowledgement says that the
+/// message went into it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_codex_started_itself_is_not_the_messages_unless_the_ack_says_so() {
+    let h = Harness::new("own_turns_of_codex.script");
+    let session = h.spawn().await;
+    let inputs = [asked("a", 5), asked("b", 9), asked("c", 13)];
+    let mut turns = Vec::new();
+    for input in &inputs {
+        let turn = session.send_turn(input.clone()).await.expect("turn");
+        tokio::time::timeout(WAIT, session.await_turn_completion(turn.clone()))
+            .await
+            .unwrap_or_else(|_| panic!("{turn} never settled"))
+            .expect("await");
+        turns.push(turn);
+    }
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+
+    let events = h.events();
+    assert_eq!(
+        turns,
+        ["11", "13", "14"].map(|end| format!("019a7c00-0000-7000-8000-0000000000{end}"))
+    );
+    assert_eq!(started(&events), turns);
+    assert_eq!(told(&events, &inputs.each_ref()), [(1, 1); 3]);
+    let statuses: Vec<_> = settlements(&events).iter().map(|s| s.status).collect();
+    assert_eq!(statuses, [AgentTurnStatus::Ok; 3]);
+    let question = h
+        .envelopes()
+        .into_iter()
+        .find(|event| event["type"] == "agent_permission_request")
+        .expect("Codex's own turn asked");
+    assert!(question.get("causeSeq").is_none(), "{question}");
+}
+
+/// Through the scheduler's executor, which ends what the session refuses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_started_and_was_never_acknowledged_is_ended_once() {
+    let h = Harness::with_timeouts(
+        "turn_started_never_acknowledged.script",
+        Timeouts {
+            turn_ack: Duration::from_millis(1500),
+            graceful_exit: Duration::from_millis(200),
+            ..test_timeouts()
+        },
+    );
+    let input = asked("a", 5);
+    run_through_executor(&h, input.clone()).await;
+    h.flush().await;
+    let events = h.events();
+    assert_eq!(told(&events, &[&input]), [(1, 1)]);
+    let settled = settlements(&events);
+    assert_eq!(
+        (settled.len(), settled[0].worker_id, settled[0].cancelled),
+        (1, h.worker_id, None),
+        "nobody stopped it"
+    );
+}
+
+/// A message is not told to be the turn of another one, which nothing would
+/// end a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_acknowledged_with_an_ended_turn_is_refused() {
+    let h = Harness::new("ack_of_ended_turn.script");
+    let session = h.spawn().await;
+    let (a, b) = (asked("a", 5), asked("b", 9));
+    let turn = session.send_turn(a.clone()).await.expect("turn");
+    session.await_turn_completion(turn).await.expect("await");
+    let error = session.send_turn(b.clone()).await.expect_err("no turn");
+    assert_matches!(&error, AppError::Ai(m) if m.contains("a turn that had ended"));
+    h.flush().await;
+    assert_eq!(told(&h.events(), &[&a, &b]), [(1, 1), (0, 0)]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_codex_never_acknowledged_or_started_is_ended_once_without_a_start() {
+    let h = Harness::with_timeouts(
+        "turn_ack_hang.script",
+        Timeouts {
+            turn_ack: Duration::from_millis(1500),
+            graceful_exit: Duration::from_millis(200),
+            ..test_timeouts()
+        },
+    );
+    let input = asked("a", 5);
+    run_through_executor(&h, input.clone()).await;
+    h.flush().await;
+    assert_eq!(told(&h.events(), &[&input]), [(0, 1)]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_codex_turn_is_cancelled_and_a_dead_one_is_not() {
+    enum Act {
+        Cancel,
+        Shutdown,
+        Wait,
+    }
+    for (script, act, cancelled) in [
+        ("interrupt.script", Act::Cancel, Some(true)),
+        ("turn_silent_after_ack.script", Act::Shutdown, Some(true)),
+        ("death_mid_turn.script", Act::Wait, None),
+        ("failed_turns.script", Act::Wait, None),
+    ] {
+        let h = Harness::with_timeouts(
+            script,
+            Timeouts {
+                graceful_exit: Duration::from_millis(200),
+                ..test_timeouts()
+            },
+        );
+        let session = h.spawn().await;
+        let turn = session.send_turn(asked("go", 5)).await.expect("turn");
+        match act {
+            Act::Cancel => session.cancel(turn).await.expect("cancel"),
+            Act::Shutdown => {
+                session.shutdown().await.expect("shutdown");
+            }
+            Act::Wait => session.await_turn_completion(turn).await.expect("await"),
+        }
+        let events = h
+            .wait_until("the settle", |events| !settlements(events).is_empty())
+            .await;
+        assert_eq!(settlements(&events)[0].cancelled, cancelled, "{script}");
+        session.shutdown().await.expect("shutdown");
+    }
+}
+
+/// A session that waits for the acknowledgement of a message, and the rows it
+/// writes.
+fn waiting_session() -> (Arc<Shared>, std::sync::mpsc::Receiver<WriterMsg>) {
+    let (tx, rows) = std::sync::mpsc::channel();
+    let shared = shared_for_test(EventSink::new(tx));
+    let mut inner = shared.state.lock();
+    inner.turn = TurnSlot::Starting;
+    inner.origin = asked("a", 5).origin();
+    drop(inner);
+    (shared, rows)
+}
+
+/// Has the reader handle the notification `method` about `turn` of the
+/// session's own thread.
+fn tell(shared: &Shared, method: &str, turn: &str) {
+    let params = json!({ "threadId": THREAD, "turn": { "id": turn, "status": "completed" } });
+    let line = json!({ "method": method, "params": params });
+    handle_line(shared, &line.to_string());
+}
+
+/// Every event of the message's own turn names the row the message is in, and
+/// each kind of line Codex can send first starts it.
+#[test]
+fn whatever_line_of_the_turn_comes_first_starts_it() {
+    let first_lines = [
+        (
+            "item/started",
+            json!({ "item": { "type": "userMessage", "id": "u" } }),
+        ),
+        (
+            "item/completed",
+            json!({ "item": { "type": "agentMessage", "id": "m", "text": "x" } }),
+        ),
+        (
+            "item/agentMessage/delta",
+            json!({ "itemId": "m", "delta": "x" }),
+        ),
+        (
+            "model/rerouted",
+            json!({ "fromModel": "a", "toModel": "b", "reason": "r" }),
+        ),
+        (
+            "item/commandExecution/requestApproval",
+            json!({ "command": "ls" }),
+        ),
+    ];
+    for (method, params) in first_lines {
+        let (shared, rows) = waiting_session();
+        let mut line = json!({ "method": method, "params": params });
+        line["params"]["threadId"] = json!(THREAD);
+        line["params"]["turnId"] = json!("t");
+        if method.ends_with("requestApproval") {
+            line["id"] = json!(3);
+        }
+        handle_line(&shared, &line.to_string());
+
+        let origin = shared.state.lock().origin;
+        let rows: Vec<_> = rows.try_iter().collect();
+        let SwarmEvent::AgentTurnDispatched(start) = &rows[0].event else {
+            panic!("{method}: no start first");
+        };
+        assert_eq!(
+            (start.turn_id.as_str(), start.request_id),
+            ("t", origin.request_id)
+        );
+        for row in &rows {
+            assert_eq!(row.provenance, origin.provenance(), "{method}");
+        }
+    }
+}
+
+/// Nothing ends a message twice, and no turn that is over starts one.
+#[test]
+fn a_waiting_message_has_one_turn_and_never_one_that_is_over() {
+    let (shared, rows) = waiting_session();
+    tell(&shared, "turn/completed", "t");
+    tell(&shared, "turn/completed", "another");
+    let rows: Vec<_> = rows.try_iter().map(|row| row.event).collect();
+    assert_eq!(started(&rows), ["t"]);
+    let ends: Vec<_> = settlements(&rows).iter().map(|s| &s.turn_id).collect();
+    assert_eq!(ends, ["t"]);
+
+    let (shared, rows) = waiting_session();
+    shared.state.lock().turn = TurnSlot::Idle;
+    // Two turns of Codex's own, the first of which is over.
+    tell(&shared, "turn/started", "own-1");
+    tell(&shared, "turn/completed", "own-1");
+    tell(&shared, "turn/started", "own-2");
+    shared.state.lock().turn = TurnSlot::Starting;
+    tell(&shared, "turn/started", "own-1");
+    tell(&shared, "turn/completed", "own-2");
+    assert_eq!(rows.try_iter().count(), 0);
+    assert_eq!(shared.state.lock().turn, TurnSlot::Starting);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_turn_while_one_is_running_is_busy() {
     let h = Harness::with_timeouts(
@@ -2403,7 +2757,7 @@ async fn an_input_too_long_for_the_list_is_flagged_and_whole_in_its_event() {
 async fn a_sub_agents_question_ends_with_the_sub_agents_turn() {
     let h = Harness::new("sub_agents_settle.script");
     let session = h.spawn().await;
-    let turn = session.send_turn(go()).await.expect("turn");
+    let turn = session.send_turn(asked("go", 5)).await.expect("turn");
     let events = h
         .wait_until("the message after both completions", |events| {
             events
@@ -2427,8 +2781,17 @@ async fn a_sub_agents_question_ends_with_the_sub_agents_turn() {
         .respond_permission("11".to_string(), PermissionDecision::Deny, None)
         .await
         .expect("answered");
-    session.await_turn_completion(turn).await.expect("await");
+    session
+        .await_turn_completion(turn.clone())
+        .await
+        .expect("await");
     session.shutdown().await.expect("shutdown");
+
+    h.flush().await;
+    for row in h.envelopes() {
+        let of_the_turn = row["payload"]["turnId"] == turn;
+        assert_eq!(row["causeSeq"] == 5, of_the_turn, "{row}");
+    }
 }
 
 /// A settled turn takes its own open question along; a sub-agent's, whose
@@ -2764,39 +3127,29 @@ async fn a_framer_error_followed_by_the_server_exiting_settles_with_its_cause() 
     );
 }
 
+/// The state of an idle session whose thread is [`THREAD`], without a child.
+fn shared_for_test(sink: EventSink) -> Arc<Shared> {
+    Arc::new(Shared {
+        worker_id: Uuid::new_v4(),
+        sink,
+        timeouts: test_timeouts(),
+        thread_id: OnceLock::from(THREAD.to_owned()),
+        facts: OnceLock::new(),
+        state: parking_lot::Mutex::new(Inner::new(None, None)),
+        settled: watch::Sender::new(Settled::default()),
+        exit: tokio::sync::OnceCell::new(),
+        stderr_tail: Arc::default(),
+        teardown_cause: OnceLock::new(),
+    })
+}
+
 /// The framer thread sends its error and then, at end of stream, drops
 /// `lines`: a reader that finds both pending at its first poll still
 /// records the error as the teardown cause.
 #[tokio::test]
 async fn a_framer_error_raised_just_before_stdout_ends_is_still_the_cause() {
     let (tx, _events) = std::sync::mpsc::channel();
-    let shared = Arc::new(Shared {
-        worker_id: Uuid::new_v4(),
-        sink: EventSink::new(tx),
-        timeouts: test_timeouts(),
-        thread_id: OnceLock::new(),
-        facts: OnceLock::new(),
-        state: parking_lot::Mutex::new(Inner {
-            turn: TurnSlot::Idle,
-            turn_started_at_ms: 0,
-            cancelling: false,
-            blocks: BlockIndex::default(),
-            usage: None,
-            turn_error: None,
-            approvals: HashMap::new(),
-            pending: HashMap::new(),
-            next_request_id: 1,
-            writer: None,
-            child: None,
-            home_lease: None,
-            announced: false,
-            closing: false,
-        }),
-        settled: watch::Sender::new(Settled::default()),
-        exit: tokio::sync::OnceCell::new(),
-        stderr_tail: Arc::default(),
-        teardown_cause: OnceLock::new(),
-    });
+    let shared = shared_for_test(EventSink::new(tx));
     let (line_tx, lines) = tokio::sync::mpsc::channel(1);
     let (error_tx, framer_errors) = tokio::sync::mpsc::unbounded_channel();
     error_tx

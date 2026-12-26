@@ -8,17 +8,17 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
-use super::Timeouts;
 use super::process::WriteJob;
 use super::protocol::{Notification, Request, RequestId, RpcError, encode_line};
+use super::{RECENTLY_SETTLED, Timeouts};
 
-use crate::agent::adapter::{ExitSummary, PermissionId, TurnId};
+use crate::agent::adapter::{ExitSummary, PermissionId, TurnId, TurnOrigin};
 use crate::agent::child_leases::ChildLease;
 use crate::agent::delivery::Delivery;
 use crate::agent::drained_stderr_snippet;
 use crate::agent::snapshot::{OpenAsk, SessionFacts};
 use crate::error::AppError;
-use crate::events::{EventSink, SwarmEvent};
+use crate::events::{AgentTurnDispatchedPayload, EventSink, SwarmEvent};
 use crate::worker::proc::StderrTail;
 
 /// Where the session's single turn slot stands.
@@ -26,9 +26,10 @@ use crate::worker::proc::StderrTail;
 pub(super) enum TurnSlot {
     /// No turn.
     Idle,
-    /// `turn/start` sent, not yet acknowledged — no [`TurnId`] exists.
+    /// `turn/start` sent, not yet acknowledged. Its turn may have come and
+    /// gone already ([`Inner::begun`]).
     Starting,
-    /// Acknowledged and running.
+    /// The message has begun and its turn runs.
     Running(TurnId),
 }
 
@@ -126,7 +127,8 @@ impl RequestFailure {
 pub(super) struct Settled {
     /// The session is torn down: nothing else will settle.
     pub(super) closed: bool,
-    /// The most recent settled turn ids, oldest first.
+    /// The most recent turn ids that ended, oldest first: those that settled,
+    /// and those Codex ran for no message.
     pub(super) recent: VecDeque<TurnId>,
 }
 
@@ -136,9 +138,21 @@ pub(super) struct Settled {
 /// or not at all.
 pub(super) struct Inner {
     pub(super) turn: TurnSlot,
+    /// The message `send_turn` took last.
+    pub(super) origin: TurnOrigin,
+    /// The turn that message became, once anything proved that Codex works on
+    /// it ([`Self::begin`]): that turn is the message's own from then on, also
+    /// after it settled. Set at most once, and `send_turn` keeps its own
+    /// handle, which no later message changes.
+    pub(super) begun: Arc<OnceLock<TurnId>>,
+    /// The latest turn Codex began on this thread for no message, as it does
+    /// for a thread goal. A message sent meanwhile belongs to it only if the
+    /// acknowledgement says so (Codex steers it in then).
+    pub(super) unasked: Option<TurnId>,
     /// When `send_turn` took the slot, Unix ms.
     pub(super) turn_started_at_ms: i64,
-    /// [`super::CodexSession::cancel`] was called for the running turn.
+    /// A person stopped the turn in the slot: with
+    /// [`super::CodexSession::cancel`], or with a shutdown that found it.
     pub(super) cancelling: bool,
     pub(super) blocks: BlockIndex,
     /// Latest `thread/tokenUsage/updated` payload and its turn.
@@ -165,6 +179,57 @@ pub(super) struct Inner {
 }
 
 impl Inner {
+    /// An idle session that holds `child` and is not announced yet.
+    pub(super) fn new(child: Option<std::process::Child>, home_lease: Option<ChildLease>) -> Self {
+        Self {
+            turn: TurnSlot::Idle,
+            origin: TurnOrigin::default(),
+            begun: Arc::default(),
+            unasked: None,
+            turn_started_at_ms: 0,
+            cancelling: false,
+            blocks: BlockIndex::default(),
+            usage: None,
+            turn_error: None,
+            approvals: HashMap::new(),
+            pending: HashMap::new(),
+            next_request_id: 1,
+            writer: None,
+            child,
+            home_lease,
+            announced: false,
+            closing: false,
+        }
+    }
+
+    /// `turn_id` is the turn of the message `send_turn` took last. Writes its
+    /// start, once: whoever first has proof that Codex works on the message
+    /// calls it, so the start stands before everything else of the turn.
+    pub(super) fn begin(&self, shared: &Shared, turn_id: &TurnId) {
+        if self.closing || self.begun.set(turn_id.clone()).is_err() {
+            return;
+        }
+        shared.sink.emit_with(
+            SwarmEvent::AgentTurnDispatched(AgentTurnDispatchedPayload {
+                worker_id: shared.worker_id,
+                turn_id: turn_id.clone(),
+                request_id: self.origin.request_id,
+            }),
+            self.origin.provenance(),
+        );
+    }
+
+    /// The message `turn_id` answers. A turn that is not the message's own (a
+    /// sub-agent's, one Codex runs by itself, an earlier message's) answers
+    /// none that is known here.
+    pub(super) fn origin_of(&self, turn_id: &str) -> TurnOrigin {
+        if self.begun.get().is_some_and(|begun| begun == turn_id) {
+            self.origin
+        } else {
+            TurnOrigin::default()
+        }
+    }
+
     /// Queues `line` for stdin; `false` once the writer is gone.
     pub(super) fn enqueue(
         &self,
@@ -292,13 +357,25 @@ impl Shared {
         }
     }
 
-    /// Puts the turn slot back to idle after an unacknowledged
-    /// `turn/start` failed.
-    pub(super) fn release_start(&self) {
+    /// Gives back the turn slot after the `turn/start` of the message whose
+    /// turn `begun` holds failed: that message begins no turn after this.
+    /// Returns the turn it has become already, which this session ends.
+    pub(super) fn release_start(&self, begun: &Arc<OnceLock<TurnId>>) -> Option<TurnId> {
         let mut inner = self.state.lock();
-        if inner.turn == TurnSlot::Starting {
+        if inner.turn == TurnSlot::Starting && Arc::ptr_eq(&inner.begun, begun) {
             inner.turn = TurnSlot::Idle;
         }
+        begun.get().cloned()
+    }
+
+    /// Remembers that `turn_id` is over, which wakes whoever waits for it.
+    pub(super) fn mark_settled(&self, turn_id: TurnId) {
+        self.settled.send_modify(|settled| {
+            settled.recent.push_back(turn_id);
+            if settled.recent.len() > RECENTLY_SETTLED {
+                settled.recent.pop_front();
+            }
+        });
     }
 
     /// Why the session closed, for an error message: the cause SWARM knows,
@@ -310,8 +387,11 @@ impl Shared {
         }
     }
 
-    pub(super) fn emit(&self, event: SwarmEvent) {
-        self.sink.emit(event);
+    /// Records an event of the turn `turn_id`, which names the row of the
+    /// message it answers.
+    pub(super) fn emit_of(&self, inner: &Inner, turn_id: &str, event: SwarmEvent) {
+        self.sink
+            .emit_with(event, inner.origin_of(turn_id).provenance());
     }
 }
 

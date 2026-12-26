@@ -1,0 +1,13 @@
+# A sub-agent of the turn before asks (id 12, its own thread and turn) while
+# the message waits for its acknowledgement: that is not the message's start.
+# The sub-agent's turn then completes, and after it the message's own.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+{"id":12,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"019a7c00-0000-7000-8000-00000000fff1","turnId":"sub-turn-1","itemId":"cmd-2","startedAtMs":1790201250100,"environmentId":null,"command":"cargo bench","cwd":"/work"}}
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-0000000000e3
+{"method":"turn/completed","params":{"threadId":"019a7c00-0000-7000-8000-00000000fff1","turn":{"id":"sub-turn-1","items":[],"itemsView":"notLoaded","status":"interrupted","error":null,"startedAt":1790201250,"completedAt":1790201251,"durationMs":300}}}
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":5}}}
