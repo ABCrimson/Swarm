@@ -791,12 +791,14 @@ reply to its send, only a list that names the session tells that a settle with n
 ended a message that was never sent. A question is known by its request id, its turn and its seq, because a
 provider can ask again under the same id in the same turn. A tool call is not known by its `toolUseId` either: a
 model service can give one id to several calls, also in one turn. A result belongs to the newest call of its own
-turn that has the id, has no result yet and names no other command (a Codex result names its own), else to a call
-that is not here. A question belongs to the call it names among those that had begun: one that still waited
-when it was asked before one that was over, then one with the command it names, then the newest. A Codex question
-is never about a later call; Claude Code can ask before its call is in the log. The threads, the Recorder and the
-read of a patch from the log join them in the same way (`namedCall` and `openCall` in `src/lib/recorder/payload.ts`,
-`callOfResult` in the store).
+turn that has the id, has no result yet and names no other command and no other files (a Codex result names its own),
+else to a call that is not here. A question belongs to the call it names among those that had begun: one that still
+waited when it was asked before one that was over, then one with the command it names, then one that no earlier
+question was about (a retry outside the sandbox asks about the same one again), then the newest. A Codex question is
+never about a later call; Claude Code can ask before its call is in the log, so there a call that comes later stands
+before one that was over. The threads, the Recorder and the chat join them in the same way (`namedCall` and `openCall`
+in `src/lib/recorder/payload.ts`, `callOfResult` in the store). The patch beside Allow is never the newest of
+several: `patchCall` finds the one that alone can be meant, or Allow is held and says so.
 
 `useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
 `store.sub` (a settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,

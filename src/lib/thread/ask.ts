@@ -4,8 +4,13 @@
 // the reader that is passed in.
 
 import { type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
-import { askedIn, fields, text } from "#lib/recorder/payload";
-import { CODEX_ASKS, type PermissionRequest, type Recording } from "#lib/recorder/recording";
+import { fields, patchCall, patchIn, SEVERAL_PATCHES, text } from "#lib/recorder/payload";
+import {
+  CODEX_ASKS,
+  type PermissionRequest,
+  partlyLoaded,
+  type Recording,
+} from "#lib/recorder/recording";
 
 /** The whole input; Codex's patch joins it as `changes`. */
 export type Evidence = Readonly<Record<string, unknown>>;
@@ -72,14 +77,17 @@ export function recordedEvidence(
   // A question made from the server's list may be cut at 64 KiB.
   const known = recording?.requests.get(request.seq);
   if (recording === null || known === undefined) return null;
-  const { tool, input, turn, callSeq } = known;
+  const { tool, input, call: id } = known;
   if (tool !== PATCH) return evidence(input);
-  const call = recording.turns.get(turn ?? "")?.calls.find(({ seq }) => seq === callSeq);
-  // In a part between them that is not loaded, the id may stand for a newer call.
-  const torn = recording.tears.some(
-    (tear) => tear.fromSeq < known.seq && tear.toSeq > (callSeq ?? 0),
-  );
-  return torn ? null : patchEvidence(input, call?.input);
+  const turn = recording.turns.get(known.turn ?? "");
+  // In a part of the turn that is not loaded, the id may stand for another call.
+  if (turn === undefined || id === null || partlyLoaded(recording, turn)) return null;
+  const asks = turn.requests
+    .map((seq) => recording.requests.get(seq))
+    .filter((one) => one !== undefined)
+    .filter((one) => one.call === id && one.seq <= known.seq);
+  const call = patchCall(turn.calls, id, asks);
+  return call === undefined || call === "several" ? null : patchEvidence(input, call.input);
 }
 
 /** The evidence read from the log. Rejects, in words a person can read, when any part is not there. */
@@ -101,7 +109,8 @@ export async function readEvidence(
   if (asked.tool !== PATCH) return evidence(asked.input);
   const call = text(fields(asked.input).itemId);
   const { events } = await read(Math.max(0, seq - 1 - PAGE_EVENTS), PAGE_EVENTS);
-  const patch = askedIn(events, { seq, worker, turn: asked.turnId, call });
+  const patch = patchIn(events, { seq, worker, turn: asked.turnId, call, input: asked.input });
+  if (patch === "several") throw new Error(SEVERAL_PATCHES);
   const whole = patchEvidence(asked.input, fields(patch?.payload).input);
   if (whole === null) throw new Error("The Log Does Not Hold The Patch");
   return whole;

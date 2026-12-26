@@ -121,11 +121,15 @@ const HELD_BACK =
   /^This (?:call was not run\. Claude Code (?:could not|tried)|tool call was refused and did not run: the permission answer for it could not be matched)\b/;
 /** How it begins for a call whose tool looked at its input and did nothing with it. A tool that threw, and one that was cancelled, may have acted. */
 const LOOKED_ONLY = /^<tool_use_error>(?!Error calling tool|Error: Streaming fallback|Cancelled\b)/;
-/** What such a result goes on to say of a call that ran: its opening words are wrong then. */
-const STOPPED_RUNNING = /\bstopped while running\b/;
-/** What it says of a call that was given up, with its task, its session or its turn, whether it had begun or not. */
+/**
+ * How its result for a call begins that it stopped while it ran, or what it goes on to say after the words of
+ * a rejection, which are wrong then. What a tool found or printed may hold the same words anywhere else.
+ */
+const STOPPED_RUNNING =
+  /^(?:\[Tool call stopped while running:|The user doesn't want to proceed with this tool use\. The tool use was rejected\b[\s\S]*?\bCorrection\b[^:]*: this call was stopped while running\b)/;
+/** How it begins for a call that was given up, with its task, its session or its turn, whether it had begun or not. */
 const LEAVES_OPEN =
-  /\bmay have run in part or in full\b|\bsome of its effects may have happened\b|\bso its outcome is unknown\b/;
+  /^(?:\[Tool call not completed: [^\]]*\bmay have run in part or in full\b|\[Tool call interrupted: [^\]]*\bso its outcome is unknown\b|[^.\n]*, so this tool call was cancelled\. If it had already started, some of its effects may have happened\b)/;
 /** The scheduler's words for a message that no session ran to its end (`agent/scheduler.rs`). */
 const RECEIPT = /^(?:No Live Session For This Worker|Turn Rejected)(?::|$)/;
 /** What follows them where Codex had been given the message and did not say which turn it began (`send_turn`, `agent/codex.rs`). */
@@ -279,7 +283,7 @@ export interface PermissionRequest {
   readonly answeredAt: number | null;
   /** What ended it, by its own row; null while it is open and where `outcome` is inferred. */
   readonly by: EndedBy | null;
-  /** What a person wrote to the agent with a denial. */
+  /** What a person wrote to the agent with a denial; with `provider`, why Swarm declined it by itself. */
   readonly note: string | null;
 }
 
@@ -1570,9 +1574,12 @@ class Folding {
     if (named !== null) this.#about.set(seq, named);
     // Codex records each call that it asks about. Claude Code does not record a sub-agent's, and a row
     // that names none is tied only by asking for the same tool with the same input (`sameInput`).
+    // Claude Code can ask before it lists a call, so one that is over is not it (`#adopt`).
+    const calls = turn?.calls.filter(({ end }) => end === null || CODEX_ASKS.has(tool)) ?? [];
+    const taken = new Set(turn?.requests.map((one) => this.#requests.get(one)?.callSeq ?? -1));
     const held =
       named !== null
-        ? namedCall(turn?.calls ?? [], named, seq, p.input)
+        ? namedCall(calls, named, { seq, input: p.input }, taken)
         : turn?.calls.find(
             (called) =>
               called.end === null &&

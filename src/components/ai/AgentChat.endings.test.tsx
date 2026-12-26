@@ -409,6 +409,18 @@ describe("a question", () => {
   });
 });
 
+it("a question that Swarm declined by itself says so, and why", () => {
+  const why = "Two Calls Share One Id, So An Answer Could Reach The Wrong One";
+  render(<Harness />);
+  start("codex");
+  ask("q");
+  resolved("q", "provider", { note: why });
+  const question = screen.getByRole("group", { name: "Permission Request: Bash" });
+  expect(within(question).getByText("Declined By Swarm")).toBeInTheDocument();
+  expect(within(question).getByText(why)).toBeInTheDocument();
+  expect(within(question).queryByText("Withdrawn By The Agent")).toBeNull();
+});
+
 describe("a tool call", () => {
   it("runs while its turn does, and is stopped with it", () => {
     render(<Harness />);

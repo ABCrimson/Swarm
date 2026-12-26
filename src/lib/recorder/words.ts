@@ -450,7 +450,8 @@ const ENDED: Readonly<Record<EndedBy, (request: PermissionRequest, took: string)
     `You ${outcome === "denied" ? "Denied" : "Allowed"} It After ${took}`,
   timeout: (_, took) => `Nobody Answered, So It Was Denied After ${took}`,
   turn_cancelled: () => "The Turn Was Stopped Before Anybody Answered",
-  provider: (_, took) => `The Agent Withdrew It After ${took}`,
+  provider: ({ note }, took) =>
+    note === null ? `The Agent Withdrew It After ${took}` : "Swarm Declined It",
   turn_ended: () => "The Turn Ended Before Anybody Answered",
   session_closed: () => "The Agent's Process Ended Before Anybody Answered",
 };

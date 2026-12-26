@@ -52,6 +52,10 @@ describe("endedWords", () => {
     ],
     [{ by: "timeout", outcome: "timedOut" }, "Nobody Answered. Codex Denied It At 07:05"],
     [{ by: "provider", outcome: "abandoned" }, "Withdrawn By Codex At 07:05"],
+    [
+      { by: "provider", outcome: "abandoned", note: "Two Calls Share One Id" },
+      "Declined By Swarm At 07:05: Two Calls Share One Id",
+    ],
     [{ by: "turn_cancelled", outcome: "abandoned" }, "The Turn Was Stopped Before An Answer"],
     [{ by: "turn_ended", outcome: "abandoned" }, "The Turn Ended Before An Answer"],
     [{ by: "session_closed", outcome: "abandoned" }, "The Agent's Process Ended Before An Answer"],

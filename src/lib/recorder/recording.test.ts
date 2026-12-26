@@ -555,6 +555,26 @@ describe("permission requests", () => {
     expect(ends(run("b"), came("a"), came("b"))).toEqual([3]);
   });
 
+  it("gives each of two file changes under one id its own result, whichever came first", () => {
+    const files = (path: string) => ({ changes: [{ path, kind: { type: "add" }, diff: "x" }] });
+    const back = (path: string, failed: boolean) =>
+      result("c", { ...files(path), status: failed ? "failed" : "completed" }, failed);
+    const { turns, files: written } = foldLog(
+      log(
+        call("c", "fileChange", files("/w/a")),
+        call("c", "fileChange", files("/w/b")),
+        back("/w/a", false),
+        back("/w/b", true),
+      ),
+    );
+    const calls = turns.get("t")?.calls.map(({ endSeq, failed }) => [endSeq, failed]);
+    expect(calls).toEqual([
+      [3, false],
+      [4, true],
+    ]);
+    expect(written.map(({ path }) => path)).toEqual(["/w/a"]);
+  });
+
   it("does not close a request by the result of another call that has its call's id", () => {
     const asked = ask({ itemId: "c" }, { tool: "commandExecution" });
     const first = foldLog(log(call("c", "Bash"), asked, call("c", "Bash"), result("c")));

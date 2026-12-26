@@ -249,7 +249,10 @@ export const AgentPermissionRequestPayloadSchema = z.object({
 });
 export type AgentPermissionRequestPayload = z.infer<typeof AgentPermissionRequestPayloadSchema>;
 
-/** `agent_permission_resolved`: a question's one ending. `decision` comes with `by: "user"` alone. */
+/**
+ * `agent_permission_resolved`: a question's one ending. `decision` comes with `by: "user"` alone; a `note` with
+ * `by: "provider"` says why SWARM declined it by itself.
+ */
 export const AgentPermissionResolvedPayloadSchema = z.object({
   workerId: z.uuid(),
   turnId: z.string(),
@@ -391,15 +394,23 @@ export const AgentSessionListSchema = z.object({
 });
 export type AgentSessionList = z.infer<typeof AgentSessionListSchema>;
 
-/** The command that a call, or the result of one, names. Only Codex's results name it. */
-function commandOf(value: unknown): unknown {
-  return typeof value === "object" && value !== null && "command" in value
-    ? value.command
-    : undefined;
+/** The fields that say what a call does. */
+interface Deed {
+  readonly command?: unknown;
+  readonly changes?: unknown;
+  readonly path?: unknown;
+}
+const isDeed = (value: unknown): value is Deed => typeof value === "object" && value !== null;
+
+/** What a call, or the result of one, says that it does: its command, or the files that it changes. Only Codex's results say it. */
+function deedOf(value: unknown): unknown {
+  const { command, changes } = isDeed(value) ? value : {};
+  if (command !== undefined || !Array.isArray(changes) || changes.length === 0) return command;
+  return JSON.stringify(changes.map((change) => (isDeed(change) ? change.path : change)));
 }
 
-/** Whether the result `content` can be that of a call with `input`: false when both name a command and not the same. */
+/** Whether the result `content` can be that of a call with `input`: false when both name a command, or the files they change, and not the same. */
 export function mayBeResultOf(input: unknown, content: unknown): boolean {
-  const [asked, ran] = [commandOf(input), commandOf(content)];
+  const [asked, ran] = [deedOf(input), deedOf(content)];
   return asked === undefined || ran === undefined || asked === ran;
 }

@@ -122,6 +122,36 @@ describe("what became of a call that has a result", () => {
     expect(claude(call("WebFetch", null, back))).toEqual(["ran"]);
   });
 
+  // What a tool found or printed can hold the words with which Claude Code tells of a stop.
+  it.each([
+    "Exit code 1\nworker-3 stopped while running migration 12",
+    "<tool_use_error>String to replace not found in file.\nString: so its outcome is unknown</tool_use_error>",
+    "Exit code 1\nThe call may have run in part or in full",
+    "Exit code 1\nIf it had already started, some of its effects may have happened.",
+    `Exit code 1\n${STOPPED}`,
+    `Exit code 1\n${MONITOR}`,
+    `Exit code 1\n${GIVEN_UP}`,
+    `Exit code 1\n${INTERRUPTED}`,
+  ])("one ran and failed that only quotes such words: %s", (back) => {
+    expect(claude(call("Bash", null, back))).toEqual(["ran"]);
+  });
+
+  it("one that was cut off by an error or an image may have begun", () => {
+    for (const what of ["The turn ended on an error", "An image in this turn could not be sent"]) {
+      const back = `${what}, so this tool call was cancelled. If it had already started, some of its effects may have happened.`;
+      expect(claude(call("Bash", null, back))).toEqual(["requested"]);
+    }
+  });
+
+  // Codex gives its answer to one of two calls with one id to the other one, and says so.
+  it("one of Codex's that came back as declined did not run, whatever was answered", () => {
+    for (const asked of [null, "allowed", "begun", "denied", "untold"] as const) {
+      const known = call("commandExecution", asked, "");
+      const back = (status: string) => () => ({ status, exitCode: null });
+      expect(callStates([{ ...known, result: back("declined") }], "codex")).toEqual(["notRun"]);
+    }
+  });
+
   it("one that did not fail ran, also where what came back speaks of a stop", () => {
     const { result, call: known } = call("Bash", null, "The worker was stopped while running.");
     const fine = { result, asked: null, call: { ...known, failed: false } };
@@ -233,6 +263,53 @@ describe("what the log says of the calls of a turn", () => {
     expect(states([...again, ends(6, "r", "deny")])).toEqual(["began"]);
     expect(states([...again, ends(6, "r", "deny"), back(7, "a")])).toEqual(["ran"]);
   });
+
+  it("ties a question or a refusal under an id that came back to the call that is listed after it", () => {
+    const RM = { name: "Bash", input: { command: "rm -rf old" } };
+    const before = [
+      row(1, "agent_turn_dispatched", {}),
+      row(2, "agent_tool_call", { toolUseId: "x", name: "Bash", input: { command: "make" } }),
+      row(3, "agent_tool_result", { toolUseId: "x", isError: false, content: "ok" }),
+    ];
+    const about = { requestId: "q", toolUseId: "x", tool: "Bash", input: RM.input };
+    const listed = row(5, "agent_tool_call", { toolUseId: "x", ...RM });
+    const denied = row(6, "agent_permission_resolved", {
+      requestId: "q",
+      by: "user",
+      decision: "deny",
+    });
+    const rows = [...before, row(4, "agent_permission_request", about), listed];
+    expect(states(rows)).toEqual(["ran", "held"]);
+    expect(states([...rows, denied])).toEqual(["ran", "notRun"]);
+    const refused = { ...about, requestId: "x", suggestedDecision: "deny" };
+    const reported = [...before, row(4, "agent_permission_request", refused), listed];
+    expect(states(reported)).toEqual(["ran", "notRun"]);
+    // The question names a call that came back, and no later one is here.
+    expect(states(rows.slice(0, 4))).toEqual(["ran"]);
+  });
+
+  it("does not tie a second question of Codex's to the call that the first one was alone with", () => {
+    const files = (path: string) => ({ changes: [{ path, kind: { type: "add" }, diff: "x" }] });
+    const patch = (seq: number, path: string) =>
+      row(seq, "agent_tool_call", { toolUseId: "x", name: "fileChange", input: files(path) });
+    const asks = (seq: number, requestId: string, reason: string | null = null) =>
+      row(seq, "agent_permission_request", {
+        requestId,
+        tool: "fileChange",
+        input: { itemId: "x", reason },
+      });
+    const ends = (seq: number, requestId: string, decision: string) =>
+      row(seq, "agent_permission_resolved", { requestId, by: "user", decision });
+    const rows = [patch(1, "/a"), asks(2, "q"), ends(3, "q", "allow"), patch(4, "/b")];
+    const said = (...more: readonly DomainEvent[]) => {
+      const fold = new LogFold();
+      fold.append([row(0, "agent_turn_dispatched", {}), ...rows, ...more]);
+      return [...fold.snapshot(10_000).requests.values()].map(({ callSeq }) => callSeq);
+    };
+    expect(said(asks(5, "r"))).toEqual([1, 4]);
+    // A patch that failed in its sandbox is asked about again, with the reason.
+    expect(said(asks(5, "r", "Retry Without Sandbox?"))).toEqual([1, 1]);
+  });
 });
 
 describe("what a chat holds of two calls that are alike", () => {
@@ -323,6 +400,21 @@ describe("what a chat holds of two calls that are alike", () => {
       const later = { ...row(3), payload: { ...row(3).payload, toolUseId: "c" } };
       expect(says(asked(2, "a"), later)).toEqual([null]);
     });
+  });
+
+  it("ties a question under an id that came back to the call that the chat heard after it", () => {
+    const x = (seq: number, back: string | null) => ({
+      ...row(seq, back),
+      payload: { ...row(seq).payload, toolUseId: "x" },
+    });
+    const over = { ...x(1, "Exit code 1"), resultSeq: 2 };
+    const question = { ...ask("q", "deny", { toolUseId: "x" }), id: "3" };
+    expect(states(over, question, x(4, null))).toEqual(["ran", "notRun"]);
+  });
+
+  it("knows that nobody allowed what Swarm declined by itself", () => {
+    const over = { ...ask("q", "gone"), by: "provider", why: "Two Calls Share One Id" };
+    expect(states(row(1, "Denied"), over)).toEqual(["notRun"]);
   });
 
   it("waits for an answer that is on its way as for one that is not", () => {

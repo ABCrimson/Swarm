@@ -382,8 +382,16 @@ describe("a turn's own", () => {
       "denied, with what came back",
       { by: "user", decision: "deny" },
       "deny",
-      { status: "declined", exitCode: null },
+      { status: "failed", exitCode: 1, aggregatedOutput: "Command denied by sandbox" },
       [true, true],
+    ],
+    // Codex says so of a call that never began: the answers were another one's.
+    [
+      "denied, and the result says that it did not",
+      { by: "user", decision: "deny" },
+      "deny",
+      { status: "declined", exitCode: null },
+      [false, true],
     ],
     ["timed out", { by: "timeout" }, "timeout", null, [true, false]],
     ["gone with its session", { by: "session_closed" }, "session_closed", null, [true, false]],

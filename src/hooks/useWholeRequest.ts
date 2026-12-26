@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { pause, RETRY_WAITS_MS, readSessionList } from "#lib/agent-attach";
+import { SEVERAL_PATCHES } from "#lib/recorder/payload";
 import { readPatchCall, readWholeRequest } from "#lib/whole-request";
 import { askSeq, type PermissionItem, useAgentSessionStore } from "#store/agent-sessions";
 
@@ -13,10 +14,12 @@ export type WholeRequest =
   | { readonly kind: "loading"; readonly retrying: boolean }
   | { readonly kind: "failed"; readonly reason: string; readonly retry: () => void };
 
-/** What a fetch came to. `absent`: it was looked for and is not there; `unread`: nobody could look. */
-type Fetched = "found" | "absent" | "unread";
+/** What a fetch came to. `absent`: it was looked for and is not there; `unread`: nobody could look; `several`: nothing tells which it is. */
+type Fetched = "found" | "absent" | "unread" | "several";
 
-const REASONS: Readonly<Record<Need, Readonly<Record<Exclude<Fetched, "found">, string>>>> = {
+const REASONS: Readonly<
+  Record<Need, Readonly<Record<Exclude<Fetched, "found" | "several">, string>>>
+> = {
   seq: {
     absent: "This Request Is Not In The Log Yet, So It Cannot Be Allowed.",
     unread: "The Session List Could Not Be Read, So This Request Cannot Be Allowed.",
@@ -84,6 +87,7 @@ async function fetchNeed(need: Need, item: PermissionItem, signal: AbortSignal):
     typeof input === "object" && input !== null && "itemId" in input ? input.itemId : undefined;
   const call = typeof itemId === "string" ? await readPatchCall(seq, item.payload, itemId) : null;
   if (call === null) return "absent";
+  if (call === "several") return call;
   addPatchCall(call.seq, call.payload);
   return "found";
 }
@@ -113,7 +117,8 @@ export function useWholeRequest(item: PermissionItem, patchMissing: boolean): Wh
       })
       .then((fetched) => {
         if (fetched === "found" || stop.signal.aborted) return;
-        setFailed({ need, reason: REASONS[need][fetched] });
+        const reason = fetched === "several" ? `${SEVERAL_PATCHES}.` : REASONS[need][fetched];
+        setFailed({ need, reason });
       });
     return () => stop.abort();
   }, [workerId, requestId, turnId, need, tries]);

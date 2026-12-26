@@ -1011,12 +1011,37 @@ describe("the tile while its thread lives", () => {
         hear([spawned, ...twice, denied]);
         const { rerender } = render(<Thread />);
         expect(turns()[0]?.steps).toEqual(["Running touch a", "Allowed touch a", "Denied touch a"]);
-        const declined = { status: "declined", exitCode: null, aggregatedOutput: null };
-        hear([back(8, "c3", declined), settles(9, "A", { status: "error", error: "No" })]);
+        // As Codex 0.181 sends it: the result is that of the run in the sandbox.
+        const output = "Command denied by sandbox";
+        const failed = { status: "failed", exitCode: 1, aggregatedOutput: output };
+        hear([back(8, "c3", failed), settles(9, "A", { status: "error", error: "No" })]);
         rerender(<Thread />);
         fireEvent.click(screen.getByRole("button", { name: /^Ran 1 Command/ }));
         expect(turns()[0]?.steps?.[0]).toBe("Ran touch a");
         expect(document.querySelector(".ending p")).toHaveTextContent(NO_EDITS);
+      });
+
+      it("did not run where its result says that it was declined", () => {
+        const denied = ends(7, "r", { by: "user", decision: "deny" });
+        const declined = { status: "declined", exitCode: null, aggregatedOutput: null };
+        hear([spawned, ...twice, denied, back(8, "c3", declined), settles(9, "A", {})]);
+        render(<Thread />);
+        fireEvent.click(screen.getByRole("button", { name: /^1 Step/ }));
+        expect(turns()[0]?.steps?.[0]).toBe("Not Run touch a");
+      });
+
+      it("says that Swarm declined it by itself, and why", () => {
+        const why = "Two Calls Share One Id, So An Answer Could Reach The Wrong One";
+        const alone = twice.slice(0, 3);
+        hear([spawned, ...alone, ends(5, "q", { by: "provider", note: why }), settles(6, "A", {})]);
+        render(<Thread />);
+        fireEvent.click(screen.getByRole("button", { name: /^1 Step/ }));
+        expect(turns()[0]?.steps).toEqual(["Not Run touch a", "Declined touch a"]);
+        expect(screen.getByText(why)).toBeVisible();
+        const row = screen.getByText("Declined").closest("button");
+        if (row === null) throw new Error("No row");
+        fireEvent.click(row);
+        expect(screen.getByText(new RegExp(`^Declined By Swarm At .*: ${why}$`))).toBeVisible();
       });
 
       it.each([

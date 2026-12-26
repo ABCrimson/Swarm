@@ -348,7 +348,7 @@ describe("the evidence", () => {
       seq,
       payload: { ...(call.payload as object), turnId, input },
     });
-    const came = (seq: number): DomainEvent => ({
+    const came = (seq: number, path = "/w/b"): DomainEvent => ({
       ...at(seq, {}),
       type: "agent_tool_result",
       payload: {
@@ -356,16 +356,43 @@ describe("the evidence", () => {
         turnId: TURN,
         toolUseId: "call_patch",
         isError: false,
-        content: { status: "completed", ...written("/w/any") },
+        content: { status: "completed", ...written(path) },
       },
     });
-    const asks = (seq: number): DomainEvent => ({ ...asksToPatch, seq });
+    const asks = (seq: number, more: object = {}): DomainEvent => {
+      const { input, ...rest } = asksToPatch.payload as { readonly input: object };
+      return { ...asksToPatch, seq, payload: { ...rest, input: { ...input, ...more } } };
+    };
+    const again = { reason: "Retry Without Sandbox?" };
 
     it.each<[string, readonly DomainEvent[], string | null]>([
       ["one that came later", [at(1, written("/w/a")), asks(2), at(3, written("/w/b"))], "/w/a"],
       ["the only one, that came later", [asks(2), at(3, written("/w/b"))], null],
-      ["an earlier one", [at(0, written("/w/a")), at(1, written("/w/b")), asks(2)], "/w/b"],
-      ["an earlier one that says more", [at(0, written("/w/a")), at(1, {}), asks(2)], null],
+      [
+        "an earlier one that is over",
+        [at(-1, written("/w/a")), came(0, "/w/a"), at(1, written("/w/b")), asks(2)],
+        "/w/b",
+      ],
+      // The question does not say which of the two it is about, and no result says it afterwards.
+      ["one that waits as well", [at(0, written("/w/a")), at(1, written("/w/b")), asks(2)], null],
+      [
+        "one that waited as well",
+        [at(0, written("/w/a")), at(1, written("/w/b")), asks(2), came(3)],
+        null,
+      ],
+      ["one that waits and says more", [at(0, written("/w/a")), at(1, {}), asks(2)], null],
+      [
+        "one that an earlier question was alone with",
+        [at(-1, written("/w/a")), asks(0), at(1, written("/w/b")), asks(2)],
+        "/w/b",
+      ],
+      // It asks again about a patch that failed in its sandbox, which may be either of them.
+      [
+        "one that it may ask about again",
+        [at(-1, written("/w/a")), asks(0), at(1, written("/w/b")), asks(2, again)],
+        null,
+      ],
+      ["another one, asked about again", [at(0, written("/w/a")), asks(1), asks(2, again)], "/w/a"],
       ["one of another turn", [at(1, written("/w/a"), "turn-before"), asks(2)], null],
       // The newest of them is done, so the other one asks.
       [
@@ -385,10 +412,25 @@ describe("the evidence", () => {
       }
     });
 
-    it("is read from the log where a part between the two is not loaded", async () => {
+    it("says so where several could be meant", async () => {
       const log = [at(600_010, written("/w/a")), at(600_011, written("/w/b")), asks(600_012)];
+      const request = threadRecording(log, NOW + 1).requests.get(600_012);
+      if (request === undefined) throw new Error("The request was not recorded");
+      await expect(readEvidence(request, reader(log))).rejects.toThrow(
+        "Several File Changes Share One Id, So Nobody Can Say Which This Is",
+      );
+    });
+
+    it("is read from the log where a part between the two is not loaded", async () => {
+      const log = [
+        at(600_009, written("/w/a")),
+        came(600_010, "/w/a"),
+        at(600_011, written("/w/b")),
+        asks(600_012),
+      ];
       const fold = new LogFold();
-      const [first, , last] = log;
+      const [first] = log;
+      const last = log.at(-1);
       if (first === undefined || last === undefined) throw new Error("No rows");
       fold.append([first]);
       fold.append([last], true);

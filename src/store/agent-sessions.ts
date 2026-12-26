@@ -133,6 +133,8 @@ export type AgentTranscriptItem =
       readonly expiresAtMs?: number | null;
       /** What ended it, as the log says; absent while it is open, and where no event said. */
       readonly by?: ResolvedBy;
+      /** Why Swarm declined it by itself; absent where it did not. */
+      readonly why?: string;
     }
   | {
       readonly id: string;
@@ -713,7 +715,7 @@ function endWaiting(
 /**
  * The call that a result read at `seq` belongs to. A model service can give one
  * id to several calls, also in one turn: it is the newest of the result's own
- * turn that has none yet and names no other command.
+ * turn that has none yet and names no other command and no other files.
  */
 function callOfResult(
   t: TranscriptDraft,
@@ -943,7 +945,7 @@ function reduce(
       return;
     }
     case "agent_permission_resolved": {
-      const { requestId, turnId, by } = event.payload;
+      const { requestId, turnId, by, note } = event.payload;
       // The log can lack every other row that joins its turn to the message.
       if (event.causeSeq !== undefined) runs(turnId);
       // One with a `by` has its ending. One the list opened without a seq is
@@ -957,6 +959,7 @@ function reduce(
       if (!row) return;
       row.state = endedState(event.payload);
       row.by = by;
+      if (by === "provider" && note != null) row.why = note;
       recordAsk(t, row, event.ts);
       recountWaiting(t);
       return;

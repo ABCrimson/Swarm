@@ -13,7 +13,7 @@ import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { errorMessage } from "#lib/is-error";
-import { askedRow } from "#lib/recorder/evidence";
+import { patchRow } from "#lib/recorder/evidence";
 import { isUnacknowledged } from "#lib/recorder/recording";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { isUnsaid } from "#lib/thread/ask";
@@ -70,9 +70,10 @@ const FAILURE_LABELS = {
 
 /** What the log says ended a question comes first; the state alone covers the rest, and a log that does not say. */
 function permissionLabel(
-  { state, by }: Pick<PermissionItem, "state" | "by">,
+  { state, by, why }: Pick<PermissionItem, "state" | "by" | "why">,
   subclass: string | null | undefined,
 ): string {
+  if (why !== undefined) return "Declined By Swarm";
   if (by !== undefined && by !== "user") return ENDED_LABELS[by];
   switch (state) {
     case "report":
@@ -420,7 +421,7 @@ function PermissionRow({
   // A result whose call is not here makes a row without the changes.
   const isPatch = payload.tool === "fileChange";
   const request = toRecord(payload.input);
-  const changes = isPatch ? changesOf(askedRow(items, item)?.payload.input) : null;
+  const changes = isPatch ? changesOf(patchRow(items, item)?.payload.input) : null;
   // The exact arguments are what the user approves; the provider's message
   // is only prose beside them (Codex sends none).
   const review = useApprovalReview(
@@ -555,6 +556,9 @@ function PermissionRow({
       {/* Prose of the provider's, of any length: between the arguments and Allow it would push their last line off the glass. */}
       {payload.message && (
         <span className={PERMISSION_MESSAGE}>{escapeForDisplay(payload.message)}</span>
+      )}
+      {item.why !== undefined && (
+        <span className={PERMISSION_MESSAGE}>{escapeForDisplay(item.why)}</span>
       )}
       {hasArgs && <ApprovalArgList review={review} endRef={waiting ? tailRef : undefined} />}
       {waiting && whole.kind !== "whole" && (

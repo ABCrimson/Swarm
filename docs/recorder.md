@@ -31,7 +31,8 @@ inferred one.
   (`unsent`), unless the start may lie in a part that is not loaded. Any other settlement is its turn's. The row
   holds the message's text, redacted and cut at 256 KiB; a row written before the log kept it has none, and there
   the details say "Not Recorded".
-- **An answer can be cut.** An `agent_block` with `partial` holds what the agent had written when its turn ended.
+- **An answer can be cut.** An `agent_block` with `partial` holds what the agent had written when its turn ended,
+  or when Codex went on to another item under the same id.
   Text is among the turn's words (`said`, with the same mark), and the details call it "Cut Off". Thinking, cut or
   whole, is not among them.
 - **A crash of Swarm leaves a message without an ending,** and nothing writes it later. The fold calls a message
@@ -96,7 +97,8 @@ inferred one.
   in `causeSeq` (rows of 0.14.1 and older name none), which does not say what led to what inside the turn. So
   a link in the details is either the log's own `causeSeq` or a join on an id both events carry (tool call,
   turn, ship), and it always says which. An inferred link must never be drawn like a recorded one. Several
-  calls of a turn can share an id, so only the fold joins by it (`openCall` and `namedCall` in `payload.ts`).
+  calls of a turn can share an id, so only three functions in `payload.ts` join by it: `openCall` for a result, `namedCall`
+  for a question or a refusal, and `patchCall` for the patch that a question is about.
   Everything after it goes by the call's seq (`PermissionRequest.callSeq`, `callAt`).
 - **Codex reports no price,** and its token usage is a running total over the thread. Take the last value;
   never sum it.

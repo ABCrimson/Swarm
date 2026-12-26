@@ -171,15 +171,20 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
     the worker is killed or the process dies.
 - **A question and its call are one thing.** They are tied by the call's id (`toolUseId`, or Codex's `itemId`), and from
   there on by its seq (`callSeq`): a model service can give one id to several calls of a turn, and a question of Codex's
-  is never about one that began after it (`namedCall` in `payload.ts`). A log without the id ties them by the tool and
-  the same input (`sameInput` in `payload.ts`), where a path is compared whole: Claude Code asks with the full path of a
-  file that its call names as it was typed, from the worker's folder or with `~/`. No log names the home folder, so any
-  whole path that ends as such a one does is the same file. A call that had its result before the question came is not
-  the one that is asked about. While the question is open it alone stands there, and also where neither an answer nor a
-  result was recorded.
+  is never about one that began after it (`namedCall` in `payload.ts`). A question about a patch does not say which.
+  Where more than one call could be meant, no patch is shown and Allow is held, with the reason (`patchCall`). A log
+  without the id ties them by the tool and the same input (`sameInput` in `payload.ts`), where a path is compared whole:
+  Claude Code asks with the full path of a file that its call names as it was typed, from the worker's folder or with
+  `~/`. No log names the home folder, so any whole path that ends as such a one does is the same file. There, a call
+  that had its result before the question came is not the one that is asked about. While the question is open it alone
+  stands there, and also where neither an answer nor a result was recorded.
 - **A call that is asked about again has begun, and no answer takes that back** (`askedAgain` in `evidence.ts`). Codex
   runs an allowed command in its sandbox and, when that fails, asks for the same call without one. Whatever became of
-  the second question, "Not Run" and "Nothing Was Changed." would be lies. Each question keeps its own row.
+  the second question, "Not Run" and "Nothing Was Changed." would be lies. Each question keeps its own row. Only a
+  result that says `declined` is "Not Run": Codex gives it to a call that never began, and a command that failed in its
+  sandbox ends as `failed`.
+- **Swarm declines a question by itself where Codex could give its answer to another one.** Its row reads "Declined"
+  with the reason, "Declined By Swarm" once it is open, and never "Withdrawn", which is what a provider does.
 - **A question that no turn holds stands under the turn before it,** as "Asked After This Turn" (`later` of a
   `ThreadTurn`). A sub-agent of Codex outlives the turn that began it and asks on. While such a question waits, it
   belongs to the last turn, where the card is.

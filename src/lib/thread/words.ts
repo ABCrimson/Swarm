@@ -30,7 +30,7 @@ export function took(ms: number): string {
 /**
  * How a question ended, in a line of its turn; null while it is open, and where
  * the log does not say who or what ended it. "You" is whoever answers in this
- * Swarm, in any window.
+ * Swarm, in any window; "Swarm" is the app itself, which then says why.
  */
 export function endedWords(
   { by, outcome, end, note }: PermissionRequest,
@@ -46,7 +46,9 @@ export function endedWords(
     case "timeout":
       return `Nobody Answered. ${name} Denied It${at}`;
     case "provider":
-      return `Withdrawn By ${name}${at}`;
+      return note === null
+        ? `Withdrawn By ${name}${at}`
+        : `Declined By Swarm${at}: ${escapeForDisplay(note)}`;
     case "turn_cancelled":
       return "The Turn Was Stopped Before An Answer";
     case "turn_ended":

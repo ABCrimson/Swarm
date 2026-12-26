@@ -4,7 +4,7 @@
 // run only where that follows from what was recorded. Pure.
 
 import { mayBeResultOf, type PermissionDecision } from "#lib/agent-events";
-import { askedCall, fields, namedCall, sameInput, text } from "#lib/recorder/payload";
+import { askedCall, fields, namedCall, patchCall, sameInput, text } from "#lib/recorder/payload";
 import {
   CODEX_ASKS,
   isHeldBack,
@@ -62,7 +62,9 @@ export function askedOf(
   request: PermissionRequest,
   answer: PermissionDecision | null,
 ): QuestionState | null {
-  const { by, outcome } = request;
+  const { by, outcome, note } = request;
+  // Swarm says why where it declined by itself.
+  if (by === "provider" && note !== null) return "denied";
   const sent = answerFor(request, answer);
   if (outcome === "allowed" || sent === "allow") return "allowed";
   if (outcome === "denied" || outcome === "timedOut" || sent === "deny") return "denied";
@@ -100,6 +102,8 @@ const OF_A_SERVER = "mcp__";
  */
 function resulted({ call, result, asked }: KnownCall): CallState {
   const back = result();
+  // Codex says so itself, whatever was answered: it gives an answer to another call where two share an id.
+  if (fields(back).status === "declined") return "notRun";
   const outcome = requestOutcome(call.failed, back);
   if (outcome === "allowed") return call.failed && isStoppedRunning(back) ? "stopped" : "ran";
   if (asked === "denied") return "notRun";
@@ -166,13 +170,22 @@ export function refusalsIn({ log }: Recording, turn: Turn): Refusal[] {
   return refusals;
 }
 
-/** The one of `calls` that Claude Code names by `id` at the event `seq`: it can ask about a call before it lists it. */
-const calledSo = <T extends Parameters<typeof namedCall>[0][number]>(
+/**
+ * The one of `calls` that Claude Code names by `id` in `ask`, by {@link namedCall}. It can ask about a call before it
+ * lists it, so one that came later stands before one that was over.
+ */
+function calledSo<T extends Parameters<typeof namedCall>[0][number]>(
   calls: readonly T[],
   id: string,
-  seq: number,
-  input?: unknown,
-): T | undefined => namedCall(calls, id, seq, input) ?? calls.find((call) => call.id === id);
+  ask: Parameters<typeof namedCall>[2],
+  taken: ReadonlySet<number>,
+): T | undefined {
+  const named = namedCall(calls, id, ask, taken);
+  const waits = named !== undefined && (named.endSeq === null || named.endSeq > ask.seq);
+  return waits ? named : (calls.find((call) => call.id === id && call.seq > ask.seq) ?? named);
+}
+
+const NONE_TAKEN: ReadonlySet<number> = new Set();
 
 /** What a chat says of the questions about calls that a recording holds, by the seq of the call. */
 export type HeardAsks = ReadonlyMap<number, QuestionState>;
@@ -188,7 +201,10 @@ export function recordedCalls(
 ): KnownCall[] {
   const { log, requests } = recording;
   const refused = new Set(
-    refusals.map(({ call, seq }) => call && calledSo(turn.calls, call, seq)?.seq),
+    refusals.map(
+      ({ call, seq }) =>
+        call && calledSo(turn.calls, call, { seq, input: undefined }, NONE_TAKEN)?.seq,
+    ),
   );
   const asked = new Map<number, QuestionState | null>();
   for (const seq of turn.requests) {
@@ -221,8 +237,8 @@ type CallRow = Extract<AgentTranscriptItem, { kind: "tool_call" }>;
 
 /** What a chat, or an answer of this window that it may not have, says of a question. */
 function heardAsked(row: PermissionItem, answers: Answers): QuestionState {
-  const { state, by, payload } = row;
-  if (payload.suggestedDecision === "deny") return "denied";
+  const { state, by, payload, why } = row;
+  if (payload.suggestedDecision === "deny" || why !== undefined) return "denied";
   const sent = by === undefined ? answers.get(askSeq(row) ?? -1) : undefined;
   const now = sent ?? state;
   if (now === "allow") return "allowed";
@@ -231,34 +247,52 @@ function heardAsked(row: PermissionItem, answers: Answers): QuestionState {
   return by === undefined || by === "provider" ? "untold" : "denied";
 }
 
-/** The row of the call that the question `ask` names by `named`, among `rows`, which are those of its turn. */
-function namedRow(
-  rows: readonly CallRow[],
-  ask: PermissionItem,
-  named: string,
-): CallRow | undefined {
-  const { tool, input } = ask.payload;
-  const asked = askSeq(ask) ?? Number.POSITIVE_INFINITY;
-  const calls = rows.flatMap((row) => {
+/** Those of `rows`, which are the calls of a turn, that have the id `named`, as the log would hold them. */
+const callsSo = (rows: readonly CallRow[], named: string) =>
+  rows.flatMap((row) => {
     if (row.isResultOnly || row.payload.toolUseId !== named) return [];
     const { payload, result, resultSeq = Number.POSITIVE_INFINITY } = row;
     const endSeq = result === null ? null : resultSeq;
     return { row, id: named, seq: Number(row.id), endSeq, input: payload.input };
   });
-  const find = CODEX_ASKS.has(tool) ? namedCall : calledSo;
-  return find(calls, named, asked, input)?.row;
+
+/** A question of a chat, as it names its call. One that the log has not acknowledged is the newest. */
+const naming = (ask: PermissionItem) => ({
+  seq: askSeq(ask) ?? Number.POSITIVE_INFINITY,
+  input: ask.payload.input,
+});
+
+/** The row of the call that the question `ask` names by `named`, among `rows`, which are those of its turn; earlier questions were about those of `asked`. */
+function namedRow(
+  rows: readonly CallRow[],
+  ask: PermissionItem,
+  named: string,
+  asked: ReadonlyMap<CallRow, unknown>,
+): CallRow | undefined {
+  const taken = new Set(rows.filter((row) => asked.has(row)).map(({ id }) => Number(id)));
+  const find = CODEX_ASKS.has(ask.payload.tool) ? namedCall : calledSo;
+  return find(callsSo(rows, named), named, naming(ask), taken)?.row;
 }
 
-/** The row of the call that a question of Codex's names. What it would do is what Allow allows. */
-export function askedRow(
+/** The row of the call whose patch a question of Codex's is about: that is what Allow allows. Undefined, too, where several may be meant. */
+export function patchRow(
   items: readonly AgentTranscriptItem[],
   ask: PermissionItem,
 ): CallRow | undefined {
   const named = askedCall(ask.payload);
+  if (named === null) return undefined;
+  const { turnId } = ask.payload;
   const rows = items
     .filter((row) => row.kind === "tool_call")
-    .filter(({ payload }) => payload.turnId === ask.payload.turnId);
-  return named === null ? undefined : namedRow(rows, ask, named);
+    .filter(({ payload }) => payload.turnId === turnId);
+  const { seq } = naming(ask);
+  const asks = items
+    .filter((row) => row.kind === "permission")
+    .filter(({ payload }) => payload.turnId === turnId && askedCall(payload) === named)
+    .map(naming)
+    .filter((one) => one.seq < seq);
+  const call = patchCall(callsSo(rows, named), named, [...asks, naming(ask)]);
+  return call === "several" ? undefined : call?.row;
 }
 
 /** What a chat says of a call: the row that tells it, too. */
@@ -312,7 +346,7 @@ export function heardCalls(
     const row =
       named === null
         ? rows.find(alike)
-        : (namedRow(rows, ask, named) ??
+        : (namedRow(rows, ask, named, asked) ??
           rows.find(
             (one) => standsFor(one) && !asked.has(one) && mayBeResultOf(input, one.result?.content),
           ));

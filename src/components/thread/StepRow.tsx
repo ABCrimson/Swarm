@@ -134,7 +134,9 @@ function askWords({
   untold,
 }: Extract<TurnItem, { kind: "ask" }>): readonly [verb: string, note: string | null] {
   const { by, outcome, note } = request;
-  if (by !== null) return OVER[by] ?? [ANSWERS[outcome], note && escapeForDisplay(note)];
+  const says = note && escapeForDisplay(note);
+  if (by === "provider" && says) return ["Declined", says];
+  if (by !== null) return OVER[by] ?? [ANSWERS[outcome], says];
   if (untold) return ["No Answer Recorded", null];
   // An older log says it with the result of the call, or never; this window knows what it sent.
   const sent = answerFor(request, answer);

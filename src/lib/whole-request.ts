@@ -14,7 +14,7 @@ import {
   AgentToolCallPayloadSchema,
 } from "#lib/agent-events";
 import { type DomainEvent, DomainEventSchema } from "#lib/event-bus";
-import { askedIn } from "#lib/recorder/payload";
+import { patchIn } from "#lib/recorder/payload";
 import { invoke } from "#lib/tauri";
 
 /** How far before a request its file change's call is looked for: one server page. */
@@ -53,16 +53,18 @@ export function changesOf(input: unknown): readonly unknown[] | null {
 
 /**
  * The call that the file change asked for at `seq` names by `toolUseId`, among the
- * events before it (`askedIn`); `null` when none is there or it names no changes:
- * another one with its id is another call.
+ * events before it (`patchIn`); `null` when none is there or it names no changes:
+ * another one with its id is another call. `several` when nothing tells which.
  */
 export async function readPatchCall(
   seq: number,
-  { workerId, turnId }: Pick<AgentToolCallPayload, "workerId" | "turnId">,
+  { workerId, turnId, input }: Pick<AgentPermissionRequestPayload, "workerId" | "turnId" | "input">,
   toolUseId: string,
-): Promise<{ readonly seq: number; readonly payload: AgentToolCallPayload } | null> {
+): Promise<{ readonly seq: number; readonly payload: AgentToolCallPayload } | "several" | null> {
   const events = await eventsSince(Math.max(0, seq - PATCH_WINDOW), PATCH_WINDOW);
-  const call = askedIn(events, { seq, worker: workerId, turn: turnId, call: toolUseId });
+  const ask = { seq, worker: workerId, turn: turnId, call: toolUseId, input };
+  const call = patchIn(events, ask);
+  if (call === "several") return call;
   const payload = AgentToolCallPayloadSchema.safeParse(call?.payload);
   if (call === undefined || !payload.success || changesOf(payload.data.input) === null) return null;
   return { seq: call.seq, payload: payload.data };
