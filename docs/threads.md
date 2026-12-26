@@ -92,6 +92,9 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   or has no answer, in the log or from this window, did not run and is not counted.
 - **A shell line is "Read" or "Searched" only in a form that cannot do harm** (`PRINTS_LINES`, `SEARCHES_FILES`).
   Everything else is a command, because the line of a reading step names a file and not the whole command.
+- **The shell that Codex wraps a command in is left out of the row, never out of the details.** `unwrapped`
+  (`payload.ts`) knows a POSIX login shell, and on Windows `pwsh.exe`, `powershell.exe` and `cmd.exe`. What stands in
+  a shell of Windows is no POSIX line, so none of these forms can read it: it is always a command.
 - **A call counts as tests only when a shell would run a test runner there.** `spokenLine` leaves out what stands in
   quotes, comments and here-documents, and stops where it cannot be sure: tests that ran and are called a command are
   a loss, and a search for the word "vitest" that is called tests is a lie.

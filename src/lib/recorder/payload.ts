@@ -112,25 +112,52 @@ export function wordsOf(content: unknown): string | null {
 }
 
 const LOGIN_SHELL = /^(?:\/usr)?\/bin\/(?:ba|z)?sh -l?c (?=\S)/;
+/** A shell of Windows, by the path it is started from, and how each takes a command (Codex's `derive_exec_args`). */
+const WINDOWS_SHELL = /(?:^|\\)(?:(cmd)|pwsh|powershell)\.exe$/i;
+const TAKES_COMMAND = { cmd: / \/c (?=\S)/y, powershell: / (?:-NoProfile )?-Command (?=\S)/y };
 /** The pieces that Rust's shlex writes one word in, and the `\'` that a shell's own quoting has. */
 const PIECE = /'([^']*)'|"([^"$`\\]*(?:\\["$`\\][^"$`\\]*)*)"|\\(')|([\w+./:@\]-]+)/gy;
 
-/**
- * What `tool` ran, as a person would recognise it: Codex runs each command in a login shell and records
- * the whole line, with the command as its last word. Another tool's line is the one that was typed. A quote that ends early hands the rest to the outer shell, so a line
- * that is not wholly that one word stays as it is.
- */
-export function bareCommand(tool: string, command: string): string {
-  const shell = tool === "commandExecution" ? LOGIN_SHELL.exec(command)?.[0] : undefined;
-  if (shell === undefined) return command;
-  let bare = "";
-  let read = shell.length;
-  for (const [piece, single, double, quote, plain] of command.slice(read).matchAll(PIECE)) {
-    bare += single ?? double?.replaceAll(/\\(.)/g, "$1") ?? quote ?? plain ?? "";
-    read += piece.length;
+/** The word of `line` that begins at `start`, without its quotes, and where it ends. */
+function wordAt(line: string, start: number): { readonly word: string; readonly end: number } {
+  let word = "";
+  let end = start;
+  for (const [piece, single, double, quote, plain] of line.slice(start).matchAll(PIECE)) {
+    word += single ?? double?.replaceAll(/\\(.)/g, "$1") ?? quote ?? plain ?? "";
+    end += piece.length;
   }
-  return read === command.length ? bare : command;
+  return { word, end };
 }
+
+/**
+ * The command that Codex put in a shell, and whether a POSIX shell reads it; null for any other line.
+ * Codex records the whole line, joined by the POSIX rule on Windows too, with the command as its last
+ * word. A quote that ends early hands the rest to the outer shell, so a line that is not wholly that
+ * one word says no command.
+ */
+export function unwrapped(
+  tool: string,
+  line: string,
+): { readonly command: string; readonly posix: boolean } | null {
+  if (tool !== "commandExecution") return null;
+  let start = LOGIN_SHELL.exec(line)?.[0].length ?? 0;
+  const posix = start > 0;
+  if (!posix) {
+    const { word, end } = wordAt(line, 0);
+    const shell = WINDOWS_SHELL.exec(word);
+    if (shell === null) return null;
+    const takes = TAKES_COMMAND[shell[1] === undefined ? "powershell" : "cmd"];
+    takes.lastIndex = end;
+    if (!takes.test(line)) return null;
+    start = takes.lastIndex;
+  }
+  const { word, end } = wordAt(line, start);
+  return end === line.length ? { command: word, posix } : null;
+}
+
+/** What `tool` ran, as a person would recognise it: another tool's line is the one that was typed. */
+export const bareCommand = (tool: string, line: string): string =>
+  unwrapped(tool, line)?.command ?? line;
 
 const WORKTREE = /^.*?[\\/]\.swarm[\\/]worktrees[\\/][^\\/]+[\\/][^\\/]+[\\/]/;
 

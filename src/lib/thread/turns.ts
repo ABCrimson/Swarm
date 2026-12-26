@@ -6,12 +6,12 @@ import type { PermissionDecision } from "#lib/agent-events";
 import { pluralize } from "#lib/format";
 import { momentOf } from "#lib/recorder/as-of";
 import {
-  bareCommand,
   count,
   fields,
   relativePath,
   SUBAGENT_TOOLS,
   text,
+  unwrapped,
   wordsOf,
   writtenBy,
 } from "#lib/recorder/payload";
@@ -251,8 +251,9 @@ const SEARCHES_FILES =
 
 /** The line that a POSIX shell reads: Claude Code's Bash, or what Codex put in its login shell. */
 function posixLine(name: string, typed: string): string | null {
-  const bare = bareCommand(name, typed);
-  return name === "Bash" || bare !== typed ? bare.trim() : null;
+  if (name === "Bash") return typed.trim();
+  const inner = unwrapped(name, typed);
+  return inner?.posix === true ? inner.command.trim() : null;
 }
 
 export function stepKind(name: string, input: unknown): StepKind {
@@ -267,7 +268,8 @@ export function stepKind(name: string, input: unknown): StepKind {
     const line = posixLine(name, typed);
     if (line !== null && PRINTS_LINES.test(line)) return "read";
     if (line !== null && SEARCHES_FILES.test(line)) return "search";
-    // Codex names no shell where it wrote no wrapper: then both must read a test runner there.
+    // Codex names no shell where it wrote no wrapper: then both must read a test runner there. In a
+    // shell of Windows neither does: the line begins with that shell's name.
     const tests =
       line !== null
         ? runsTests(line, true)
@@ -281,8 +283,7 @@ export function stepKind(name: string, input: unknown): StepKind {
 export function readTarget({ name, input }: ToolCall): string {
   const { file_path, command } = fields(input);
   const typed = text(command);
-  const printed =
-    typed === null ? undefined : PRINTS_LINES.exec(bareCommand(name, typed).trim())?.[1];
+  const printed = typed === null ? undefined : PRINTS_LINES.exec(posixLine(name, typed) ?? "")?.[1];
   return text(file_path) ?? printed ?? JSON.stringify(input);
 }
 

@@ -73,6 +73,9 @@ describe("fields", () => {
   });
 });
 
+/** What Codex records for PowerShell on Windows. */
+const PWSH = String.raw`"C:\\Program Files\\PowerShell\\7\\pwsh.exe"`;
+
 describe("bareCommand", () => {
   it.each([
     ["/bin/bash -lc 'pnpm test'", "pnpm test"],
@@ -83,6 +86,14 @@ describe("bareCommand", () => {
     [`/bin/bash -lc 'echo $HOME '"'a'"`, "echo $HOME 'a'"],
     [String.raw`/bin/bash -lc 'rg '\''a b'\'' src'`, "rg 'a b' src"],
     ["ls -la", "ls -la"],
+    // Codex joins the arguments of a Windows shell by the same rule, and doubles the backslashes of its path.
+    [`${PWSH} -Command 'node -p 6*7'`, "node -p 6*7"],
+    [`${PWSH} -NoProfile -Command ls`, "ls"],
+    [
+      String.raw`"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "echo 'a' \$b"`,
+      "echo 'a' $b",
+    ],
+    [`cmd.exe /c 'dir /b'`, "dir /b"],
   ])("reads the command out of %s", (line, command) => {
     expect(bareCommand("commandExecution", line)).toBe(command);
   });
@@ -91,17 +102,30 @@ describe("bareCommand", () => {
     "/bin/bash -lc 'rg a' ; rm -r 'src'",
     `/bin/bash -lc "rg $(rm -r src)"`,
     "/bin/bash -lc 'rg a' b",
+    `${PWSH} -Command 'ls' ; rm -r src`,
+    `${PWSH} -Command ls -la`,
+    `${PWSH} -File 'a.ps1'`,
+    `${PWSH} /c 'ls'`,
+    `cmd.exe -Command 'ls'`,
+    `"C:\\\\tools\\\\notpwsh.exe" -Command 'ls'`,
+    `node.exe -Command 'ls'`,
   ])("leaves a line whole that says more than one command to its shell: %s", (line) => {
     expect(bareCommand("commandExecution", line)).toBe(line);
   });
 
-  it.each(["a", "''", '""', "\\'", '"a"'])(
+  it.each(["a", "''", '""', "\\'", '"a"', '"', "\\", "\\\\", "pwsh.exe"])(
     "reads a line of many %s that ends as no word does without stalling the page",
     (piece) => {
-      const line = `/bin/bash -lc ${piece.repeat(20_000)};`;
-      const began = performance.now();
-      expect(bareCommand("commandExecution", line)).toBe(line);
-      expect(performance.now() - began).toBeLessThan(250);
+      const many = piece.repeat(200_000 / piece.length);
+      for (const line of [`/bin/bash -lc ${many};`, `${PWSH} -Command ${many};`, `${many};`]) {
+        const began = performance.now();
+        expect(bareCommand("commandExecution", line)).toBe(line);
+        expect(performance.now() - began).toBeLessThan(250);
+      }
     },
   );
+
+  it("leaves the line of another tool as it was typed", () => {
+    expect(bareCommand("PowerShell", "cmd.exe /c 'dir'")).toBe("cmd.exe /c 'dir'");
+  });
 });

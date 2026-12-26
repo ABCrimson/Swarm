@@ -344,6 +344,14 @@ describe("stepKind", () => {
     ["PowerShell", { command: "echo @'\n'; pnpm test\n'@" }, "command"],
     ["commandExecution", { command: "pnpm test" }, "test"],
     ["commandExecution", { command: "/bin/bash -lc 'pnpm test'" }, "test"],
+    // What Codex put in a shell of Windows is no POSIX line: nothing says that it only reads.
+    [
+      "commandExecution",
+      { command: `"C:\\\\x\\\\pwsh.exe" -Command 'rg -n needle src'` },
+      "command",
+    ],
+    ["commandExecution", { command: `cmd.exe /c "sed -n '1,80p' src/a.ts"` }, "command"],
+    ["commandExecution", { command: "cmd.exe /c 'pnpm test'" }, "command"],
     // A line of a shell is a reading or a search only where nothing else can hide in it.
     ["Bash", { command: "sed -n 1,80p src/a.ts" }, "read"],
     ["Bash", { command: "sed -n '5,$p' src/a.ts" }, "read"],
