@@ -81,9 +81,10 @@ const LOG_ROTATE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// How long shutdown waits for workers to stop. A kill abandons an agent
 /// attach's handshake at once and waits only for session teardowns and
-/// reaps. Its worst case, all kills running at once (ADR-0040), is 26 s:
-/// up to two idle-session stdin-EOF graces of 3 s each (`SHUTDOWN_GRACE`
-/// in `claude_code.rs`, `graceful_exit` in `codex.rs`), one for an attach
+/// reaps. Its worst case, all kills running at once (ADR-0040), is under 26 s:
+/// up to two idle-session stdin-EOF graces of at most 3 s each
+/// (`SHUTDOWN_GRACE` in `claude_code.rs`; `graceful_exit` in `codex.rs` is
+/// 1 s), one for an attach
 /// whose handshake finished as the close began (`begin_close` waits for
 /// its shutdown) and one for the session registered before it
 /// (`take_session` then `shutdown`), each plus the process-tree kill; then
@@ -775,8 +776,9 @@ mod tests {
     }
 
     /// A kill waits for session teardowns, never for a handshake (ADR-0040):
-    /// up to two of an adapter's 3 s stdin-EOF graces (`SHUTDOWN_GRACE` in
-    /// `claude_code.rs`, `graceful_exit` in `codex.rs`, neither public),
+    /// up to two of an adapter's stdin-EOF graces, at most 3 s each
+    /// (`SHUTDOWN_GRACE` in `claude_code.rs`, `graceful_exit` in `codex.rs`,
+    /// neither public),
     /// one for an attach whose handshake finished as the close began
     /// (`AgentSessionRegistry::begin_close` waits for it) and one for the
     /// session registered before (`kill_worker`'s `take_session` and

@@ -491,6 +491,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+    use crate::agent::adapter::{AgentAdapter, AgentSpawnSpec};
     use crate::commands::Ctx;
     use crate::commands::agent::agent_send_turn;
     use crate::commands::test_support::{GatedAgent, attach_gated};
@@ -915,6 +916,50 @@ mod tests {
         let closed = json!("The App Closed Before This Message Was Sent");
         assert_eq!(endings(&dir, &waiting), [(closed, json!(true))]);
         end_shell(&runtime, id);
+    }
+
+    /// A Codex that does not go when its stdin closes is killed within the
+    /// 2.5 s both shells give a close, so its message still gets an ending.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_a_close_ends_the_message_of_a_codex_that_hangs() {
+        let (dir, _cleanup) = temp_dir("runtime-close-codex");
+        let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+        let ctx = Ctx::from_runtime(&runtime);
+        let config = json!({ "config": { "name": "Hangs", "cwd": dir } });
+        let worker = spawn_worker(ctx.clone(), config).await.unwrap();
+        let id: Uuid = worker.as_str().unwrap().parse().unwrap();
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/codex");
+        let adapter = runtime.codex_adapter.driving_fake_for_test(vec![
+            format!("{fixtures}/fake_codex_app_server.mjs"),
+            "--script".to_owned(),
+            format!("{fixtures}/turn_silent_after_ack.script"),
+        ]);
+        let spec = AgentSpawnSpec {
+            worker_id: id,
+            cwd: dir.display().to_string(),
+            model: None,
+            resume: None,
+            permission_mode: None,
+        };
+        let session = Arc::from(adapter.spawn(spec).await.unwrap());
+        ctx.agent_session_registry
+            .begin_attach(id)
+            .unwrap()
+            .insert(session)
+            .unwrap();
+        let running = send(&ctx, id, "a").await;
+        wait_for("the turn", || {
+            let session = ctx.agent_session_registry.get(&id).ok()?;
+            session.snapshot()?.turn
+        })
+        .await;
+
+        runtime.shutdown(Duration::from_millis(2500)).await.unwrap();
+
+        let ended = endings(&dir, &running);
+        end_shell(&runtime, id);
+        let died = json!("Process Exited Without A Receipt (No Stderr Output)");
+        assert_eq!(ended, [(died, json!(true))]);
     }
 
     /// A message that left the queue, but not yet for its session, is ended by

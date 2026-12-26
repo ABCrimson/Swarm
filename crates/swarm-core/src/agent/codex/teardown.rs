@@ -104,8 +104,9 @@ async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
 
 /// How long teardown waits for the reader to handle Codex's last lines once
 /// Codex is dead. They are in the pipe by then, so this is reached only when
-/// a process that escaped the tree kill holds the pipe open.
-const OUTPUT_DRAIN_LIMIT: Duration = Duration::from_secs(1);
+/// a process that escaped the tree kill holds the pipe open. Short, because an
+/// app close waits for it ([`super::Timeouts::graceful_exit`]).
+const OUTPUT_DRAIN_LIMIT: Duration = Duration::from_millis(500);
 
 /// The body of [`teardown`].
 ///

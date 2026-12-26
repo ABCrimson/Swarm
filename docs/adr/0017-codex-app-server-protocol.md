@@ -46,7 +46,9 @@ against a live 0.156.1 server (no model turns):
   Capabilities say so. `native_cost` is `false`: usage is token counts, never a dollar figure.
 - Shutdown closes stdin, which app-server treats as a request to exit; the child is killed only after a
   grace period. Bounds: handshake 30 s, turn acknowledgement 30 s, other requests 10 s, interrupt
-  settle 10 s, graceful exit 3 s, probe 5 s per subprocess.
+  settle 10 s, graceful exit 1 s, probe 5 s per subprocess. Both shells give an app close 2.5 s, and
+  the grace leaves room in that for the kill, the last output and the settle of a Codex that hangs;
+  0.181.0-alpha.18 exits within 0.62 s of its stdin closing (2026-12-25).
 - On Windows the `codex.cmd` npm shim is resolved through `PATHEXT`.
 
 ## Consequences
@@ -58,7 +60,7 @@ against a live 0.156.1 server (no model turns):
   server's `no rollout found`.
 - A turn whose `turn/start` is never acknowledged has no id to settle, so its `send_turn` fails instead
   of hanging. Codex works on while it is being stopped, so teardown keeps the turn open until the child
-  is reaped and the reader has handled what it still wrote (at most 1 s more), then settles what Codex
+  is reaped and the reader has handled what it still wrote (at most 0.5 s more), then settles what Codex
   did not, and emits `agent_session_exited`: a command Codex ran during the stop is in the log, its own
   `turn/completed` counts, and no event of the session follows the exit. An approval request that
   comes meanwhile leaves no row, because nobody can answer it. Claude Code's teardown does the same

@@ -110,7 +110,7 @@
 //! has no turn to settle — its [`CodexSession::send_turn`] fails instead, and
 //! the caller ends the request. Codex works on while it is being stopped, so
 //! `teardown` leaves the turn open until the child is reaped and the reader has
-//! handled its last lines (at most 1 s more): what Codex still did is in the
+//! handled its last lines (at most 0.5 s more): what Codex still did is in the
 //! log, and its own `turn/completed` counts. Only then does `teardown` end what
 //! is left and emit `agent_session_exited`, and no event of the session follows
 //! that. A request that comes meanwhile is dropped without a row, because
@@ -188,7 +188,7 @@ const CLAUDE_MODEL_ALIASES: [&str; 5] = ["sonnet", "opus", "haiku", "fable", "my
 
 /// How long [`CodexAdapter::remove_worker_home`] waits for the worker's
 /// Codex children to be reaped. A child still being stopped needs at most
-/// [`Timeouts::graceful_exit`] (3 s) plus its process-tree kill.
+/// [`Timeouts::graceful_exit`] (1 s) plus its process-tree kill.
 const HOME_RELEASE_WAIT: Duration = Duration::from_secs(10);
 
 /// The bounds this adapter puts on waiting for the child's handshake,
@@ -206,7 +206,9 @@ struct Timeouts {
     /// before the session is shut down instead.
     interrupt_settle: Duration,
     /// How long the child gets to exit after its stdin closes before it
-    /// is killed.
+    /// is killed. An app close gives a session 2.5 s in all, and a Codex that
+    /// hangs must be dead, its output read (`OUTPUT_DRAIN_LIMIT` in
+    /// `teardown`) and its turn settled within that.
     graceful_exit: Duration,
     /// Each [`CodexAdapter::probe`] subprocess.
     probe: Duration,
@@ -218,7 +220,10 @@ impl Timeouts {
         turn_ack: Duration::from_secs(30),
         request: Duration::from_secs(10),
         interrupt_settle: Duration::from_secs(10),
-        graceful_exit: Duration::from_secs(3),
+        // 0.181.0-alpha.18 is gone 0.06 to 0.62 s after its stdin closes
+        // (2026-12-25), and `taskkill` takes 0.7 to 1.3 s on a busy Windows
+        // host (2026-12-26).
+        graceful_exit: Duration::from_secs(1),
         probe: Duration::from_secs(5),
     };
 }
