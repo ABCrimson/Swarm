@@ -35,7 +35,7 @@ export async function openWorkerChat(app: SwarmApp, workerName: string): Promise
 }
 
 /** Longer than a request takes to count as read, and its buttons to arm (`ARMING_DELAY_MS`, 500 ms). */
-const READ_MS = 700;
+export const READ_MS = 700;
 
 /**
  * Answers a permission request of the agent chat as a person does: the pane is

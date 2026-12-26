@@ -8,6 +8,7 @@ import {
   CHAT_WORKER_NAME,
   EventLog,
   openWorkerChat,
+  READ_MS,
   readRequest,
   sendChatMessages,
 } from "./transcript.ts";
@@ -184,6 +185,8 @@ test.describe("Long transcripts", () => {
     await expect(allow).toBeEnabled();
     await page.keyboard.press("Shift+Tab");
     await expect(allow).toBeFocused();
+    // The focus can scroll the row, and its half second then begins again.
+    await page.waitForTimeout(READ_MS);
     await expect(allow).toBeEnabled();
     await expect(approval).toBeInViewport();
     await expect(approval).toBeVisible();
