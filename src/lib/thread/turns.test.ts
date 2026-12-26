@@ -471,6 +471,41 @@ describe("a turn's own", () => {
     expect(turn?.items).toMatchObject([{ kind: "step", ran: true }]);
   });
 
+  it.each([
+    // The server of a tool writes its result, and may have done the work before it wrote these words.
+    ["mcp__files__delete", "Denied By The User", null],
+    ["mcp__files__delete", "No Decision Arrived In Time; Denied Automatically", null],
+    [
+      "mcp__files__delete",
+      "The user doesn't want to proceed with this tool use. The tool use was rejected.",
+      null,
+    ],
+    ["mcp__files__delete", "Row 4: Denied By The User", true],
+    ["WebFetch", "The Page Says: Denied By The User", true],
+    ["Write", "Denied By The User", false],
+  ])(
+    "result of %s that no question explains is no proof of a refusal: %s",
+    (name, content, ran) => {
+      const events = lone(call("1", name, {}), [
+        "agent_tool_result",
+        { toolUseId: "1", isError: true, content },
+      ]);
+      const [turn] = turnsOf(foldLog(events, NOW), LONE, null);
+      expect(turn?.items).toMatchObject([{ kind: "step", ran }]);
+    },
+  );
+
+  it("call of a server's tool that was denied was not run", () => {
+    const name = "mcp__files__delete";
+    const events = lone(
+      call("1", name, {}),
+      ["agent_permission_request", { requestId: "0", tool: name, input: {}, toolUseId: "1" }],
+      ["agent_tool_result", { toolUseId: "1", isError: true, content: "Denied By The User" }],
+    );
+    const [turn] = turnsOf(foldLog(events, NOW), LONE, null);
+    expect(turn?.items).toContainEqual(expect.objectContaining({ kind: "step", ran: false }));
+  });
+
   it("call of Codex's runs beside one that waits for an answer", () => {
     const events = lone(
       call("1", "commandExecution", { command: "ls" }),

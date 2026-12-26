@@ -124,6 +124,9 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
     out, or of a call that was given up while it waited mean "Not Run". A call that was stopped while it ran says
     "Stopped" and may have written, though its result opens with the same words. Every other call ran. A known Allow
     stands above such words, because an older Claude Code writes them for a call that it has begun, too.
+    The words of a denial and of a time that ran out count only as Swarm's adapter writes them, whole and first. The
+    server of an `mcp__` tool writes its own results: where no question about such a call is known, words like these
+    prove nothing, and the call is "Requested".
   - **Without a result, it has begun only where that follows:** no question about it is open, and it is the first call
     of its turn that has no result; or it and all before it that have none are Read, Glob, Grep, WebFetch or WebSearch,
     and none of them waits for an answer; or it is Codex's, which reports each call as it starts. Then it is "Running",

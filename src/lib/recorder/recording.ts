@@ -94,9 +94,12 @@ const INTERRUPTED = new Set(["Turn Cancelled", "Turn Interrupted"]);
  * adapter wrote, for a process that died or for one still running when the app closed its log.
  */
 const CUT_OFF = ["Process Exited Without A Receipt", "The App Closed Before This Turn Ended"];
-/** `PERMISSION_TIMED_OUT` and `DENIED_BY_USER` (`agent/claude_code.rs`), as the tool result quotes them. */
-const TIMED_OUT = "No Decision Arrived In Time";
-const DENIED_BY_USER = "Denied By The User";
+/**
+ * `PERMISSION_TIMED_OUT` and `DENIED_BY_USER` (`agent/claude_code.rs`), the latter with the note that
+ * may follow it: all that the result says then. Within other words they are a call's own.
+ */
+const TIMED_OUT = /^No Decision Arrived In Time(?:; Denied Automatically)?$/;
+const DENIED_BY_USER = /^Denied By The User(?:: |$)/;
 /** How Claude Code's result for a call begins whose turn was stopped, whether the call still waited or ran. */
 const REJECTED =
   /^The user doesn't want to proceed with this tool use\. The tool use was rejected\b/;
@@ -835,8 +838,8 @@ export function requestOutcome(failed: boolean, content: unknown): RequestOutcom
   const words = wordsOf(content) ?? "";
   // Claude Code opens a failed command's result with its exit code. What follows is the command's own.
   if (/^Exit code \d+/i.test(words)) return "allowed";
-  if (words.includes(TIMED_OUT)) return "timedOut";
-  if (words.includes(DENIED_BY_USER)) return "denied";
+  if (TIMED_OUT.test(words)) return "timedOut";
+  if (DENIED_BY_USER.test(words)) return "denied";
   if (isStoppedRunning(content)) return "allowed";
   return isNeverAnswered(content) ? "abandoned" : "unclear";
 }

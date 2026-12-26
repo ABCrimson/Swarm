@@ -28,7 +28,7 @@ export interface KnownCall {
 
 /**
  * What became of a call. `ran` has a result, and `began` has none. `requested`: nobody knows whether
- * it began. `held`: its question is open, and stands for it.
+ * it began, with a result or without one. `held`: its question is open, and stands for it.
  */
 export type CallState = "ran" | "notRun" | "began" | "requested" | "held";
 
@@ -63,13 +63,19 @@ export function askedOf(
 /** The tools of Claude Code that only read. It runs those side by side. */
 const ONLY_READS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "WebFetch", "WebSearch"]);
 
+/** How Claude Code names a tool of an MCP server, which writes its own results. */
+const OF_A_SERVER = "mcp__";
+
 /** What the result of a call says of it. Its question decides only where the words of a failure do not. */
 function resulted({ call, result, asked }: KnownCall): CallState {
   const outcome = requestOutcome(call.failed, result());
   if (outcome === "allowed") return "ran";
   // An older Claude Code writes the words of a refusal for a call that it stopped while it ran, too.
   if (asked === "allowed") return "ran";
-  return outcome === "unclear" && asked !== "denied" ? "ran" : "notRun";
+  if (asked === "denied") return "notRun";
+  if (outcome === "unclear") return "ran";
+  // A server can write the words of a refusal after it did the work: without a question they prove nothing.
+  return asked === null && call.name.startsWith(OF_A_SERVER) ? "requested" : "notRun";
 }
 
 /**

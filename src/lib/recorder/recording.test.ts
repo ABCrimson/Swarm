@@ -510,6 +510,11 @@ describe("permission requests", () => {
     ["Denied By The User", "denied"],
     ["No Decision Arrived In Time; Denied Automatically", "timedOut"],
     [[{ type: "text", text: "Denied By The User" }], "denied"],
+    ["Denied By The User: Not Now", "denied"],
+    // Only the adapter's own words say it: what a call found or was told may hold them too.
+    ["The File Says: Denied By The User", "unclear"],
+    ["Denied By The Users Table", "unclear"],
+    ["Upstream: No Decision Arrived In Time; Denied Automatically", "unclear"],
     [{ status: "declined", exitCode: null }, "denied"],
     [{ status: "failed", exitCode: 2 }, "allowed"],
     ["Exit code 1\nboom", "allowed"],
