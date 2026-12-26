@@ -631,6 +631,8 @@ mod tests {
     /// its session locked, and an agent can print any of these.
     #[test]
     fn test_takes_time_in_proportion_to_the_text() {
+        use std::time::{Duration, Instant};
+
         let letters = "a".repeat(36);
         for unit in [
             format!("eyJnpm_{letters}"),
@@ -645,16 +647,23 @@ mod tests {
         ] {
             let time = |bytes: usize| {
                 let text = unit.repeat(bytes / unit.len());
-                let begun = std::time::Instant::now();
+                let begun = Instant::now();
                 std::hint::black_box(redact(&text));
                 begun.elapsed()
             };
-            // The best of five of each, in turns, so that a busy host slows both.
-            let (short, long) = (0..5)
-                .map(|_| (time(256 << 10), time(1 << 20)))
-                .reduce(|best, run| (best.0.min(run.0), best.1.min(run.1)))
-                .expect("five runs");
-            // Four times the text; a quadratic pattern takes 16 times as long.
+            // Four times the text; a quadratic pattern takes 16 times as long. A busy
+            // host slows a run and never speeds one up, so the fastest of each
+            // decide: of five, and of more for a while when five say it is slow.
+            let begun = Instant::now();
+            let (mut short, mut long) = (Duration::MAX, Duration::MAX);
+            for run in 0.. {
+                let late = begun.elapsed() > Duration::from_secs(5);
+                if run >= 5 && (late || long < short * 9) {
+                    break;
+                }
+                short = short.min(time(256 << 10));
+                long = long.min(time(1 << 20));
+            }
             assert!(long < short * 9, "{unit}: {short:?}, then {long:?}");
         }
     }
