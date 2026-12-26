@@ -74,6 +74,9 @@ static URL_USERINFO: LazyLock<Regex> = LazyLock::new(|| {
 /// before it is still a token. Only the generic `sk-` form, the AWS key
 /// ids and the short `ya29.`, `xox?-`, `xapp-` and `hf_` prefixes must
 /// begin at a [`START`], so `task-…`, `risk-…` or `shelf_…` never match.
+/// Right after an underscore, which is no word boundary, they are known too
+/// (`OPENAI_sk-proj-…`), but `sk-` and `xox?-` only where the rest cannot be
+/// words with hyphens between them: a language file is `messages_sk-…`.
 ///
 /// A token that a line wrap breaks in two is not recognised: neither half
 /// has the shape.
@@ -88,6 +91,16 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         // Google OAuth access tokens.
         r"|ya29\.[0-9A-Za-z_-]{20,}",
         r"|xox[a-z]-[A-Za-z0-9-]{10,}",
+        r"|xapp-[0-9]-[A-Za-z0-9-]{10,}",
+        r"|hf_[A-Za-z0-9]{30,}",
+        ")",
+        // Glued to a name by an underscore.
+        "|(_)(?:",
+        r"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}",
+        r"|sk-(?:[a-z0-9]+-){0,3}[A-Za-z0-9]{32,}[A-Za-z0-9_-]*",
+        r"|A[KS]IA[0-9A-Z]{16}\b",
+        r"|ya29\.[0-9A-Za-z_-]{20,}",
+        r"|xox[a-z]-[0-9][A-Za-z0-9-]{9,}",
         r"|xapp-[0-9]-[A-Za-z0-9-]{10,}",
         r"|hf_[A-Za-z0-9]{30,}",
         ")",
@@ -155,7 +168,7 @@ pub fn redact(input: &str) -> String {
             format!("{}{REDACTED}@", &caps[1])
         }
     });
-    let without_tokens = TOKEN.replace_all(&without_userinfo, format!("${{1}}{REDACTED}"));
+    let without_tokens = TOKEN.replace_all(&without_userinfo, format!("${{1}}${{2}}{REDACTED}"));
     let keep_scheme = format!("${{1}}${{2}}{REDACTED}");
     let without_bearer = BEARER.replace_all(&without_tokens, &keep_scheme);
     BASIC
@@ -495,6 +508,50 @@ mod tests {
             );
             let user = format!("ssh:{slashes}git@h.com");
             assert_eq!(redact(&user), user);
+        }
+    }
+
+    /// `NAME_token` has no word boundary before the token.
+    #[test]
+    fn test_redacts_a_token_glued_to_a_name_by_an_underscore() {
+        let tokens = [
+            format!("sk-proj-{}", "dE4_-".repeat(8)),
+            format!("sk-svcacct-{}", "dE4_-".repeat(8)),
+            format!("sk-{}", "e".repeat(48)),
+            format!("sk-or-v1-{}", "0a1b".repeat(16)),
+            "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789".to_owned(),
+            concat!("AKIA", "IOSFODNN7EXAMPLE").to_owned(),
+            concat!("ASIA", "IOSFODNN7EXAMPLE").to_owned(),
+            format!("ya29.{}", "a0Af_-".repeat(10)),
+            format!("xoxb-{}", "123456789012-".repeat(3)),
+            format!("xapp-1-{}", "A0123456789-".repeat(3)),
+            format!("hf_{}", "aB".repeat(17)),
+            format!("ghp_{}", "a".repeat(36)),
+            format!("github_pat_{}", "B1_".repeat(25)),
+            format!("glpat-{}", "c".repeat(20)),
+            format!("AIza{}", "Sy-_9".repeat(7)),
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r"
+                .to_owned(),
+            format!("npm_{}", "a1B2".repeat(9)),
+            format!("pypi-AgE{}", "Ic-_".repeat(20)),
+        ];
+        for name in ["OPENAI_", "KEY__", "_"] {
+            for token in &tokens {
+                assert_eq!(
+                    redact(&format!("set {name}{token} now")),
+                    format!("set {name}[REDACTED] now")
+                );
+            }
+        }
+        // Names that hold a prefix after an underscore.
+        for clean in [
+            "messages_sk-translations-for-the-settings-page.json",
+            "swarm/fix_sk-abcdefghij-klmnopqrst-uvwxyz0123",
+            "card_xoxo-hugs-and-kisses-to-you",
+            concat!("BUILD_AKIA", "IOSFODNN7EXAMPLES"),
+            "shelf_hf_model_weights_and_their_checksums_v2",
+        ] {
+            assert_eq!(redact(clean), clean);
         }
     }
 
