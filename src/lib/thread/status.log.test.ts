@@ -121,6 +121,16 @@ const lists = (...openPermissions: OpenPermission[]) => ({
   session: { ...session, openPermissions },
 });
 
+describe("a turn that a person stopped", () => {
+  it.each([["Turn Cancelled"], ["Process Exited Without A Receipt"]])(
+    "rests as stopped and did not fail: %s",
+    (error) => {
+      const stop = settled({ status: "error", error, cancelled: true });
+      expect(status([spawned, started, call, stop]).kind).toBe("stopped");
+    },
+  );
+});
+
 describe("a question", () => {
   const own = [spawned, started, call, asks("own", "T1")];
 

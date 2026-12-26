@@ -7,12 +7,12 @@ import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clockSeconds } from "#lib/recorder/clock";
 import { count, fields, text } from "#lib/recorder/payload";
-import type { PermissionRequest, ToolCall } from "#lib/recorder/recording";
+import type { EndedBy, PermissionRequest, ToolCall } from "#lib/recorder/recording";
 import { callLine } from "#lib/recorder/words";
 import { exactOf } from "#lib/thread/ask";
 import { holdLine } from "#lib/thread/hold";
 import { answerFor, readTarget, type StepKind, type TurnItem } from "#lib/thread/turns";
-import { took } from "#lib/thread/words";
+import { endedWords, took } from "#lib/thread/words";
 
 /** One step as a line: every word of it is safe to show. */
 interface Words {
@@ -91,7 +91,7 @@ function callWords(
   return { verb, ...objectOf(call, step, root) };
 }
 
-/** How a request ended. One whose answer the log does not name was only asked. */
+/** How a request ended, or, where the log does not say it, what that looks like. One of which nothing says it was only asked. */
 const ANSWERS: Readonly<Record<PermissionRequest["outcome"], string>> = {
   allowed: "Allowed",
   denied: "Denied",
@@ -107,6 +107,31 @@ const DECIDED: Readonly<Record<PermissionDecision, string>> = {
   deny: ANSWERS.denied,
 };
 
+/** What ended a question that nobody answered. */
+const OVER: Partial<Record<EndedBy, readonly [verb: string, note: string | null]>> = {
+  provider: ["Withdrawn", null],
+  turn_cancelled: [ANSWERS.abandoned, "The Turn Was Stopped"],
+  turn_ended: [ANSWERS.abandoned, "The Turn Ended"],
+  session_closed: [ANSWERS.abandoned, "The Agent's Process Ended"],
+};
+
+/** The verb of a question, and what its line says beside it. */
+function askWords({
+  answer,
+  request,
+  untold,
+}: Extract<TurnItem, { kind: "ask" }>): readonly [verb: string, note: string | null] {
+  const { by, outcome, note } = request;
+  if (by !== null) return OVER[by] ?? [ANSWERS[outcome], note && escapeForDisplay(note)];
+  if (untold) return ["No Answer Recorded", null];
+  // An older log says it with the result of the call, or never; this window knows what it sent.
+  const sent = answerFor(request, answer);
+  return [sent ? DECIDED[sent] : ANSWERS[outcome], null];
+}
+
+/** Of a thought that was stopped in the middle. */
+const CUT_OFF = "Cut Off";
+
 /** As much of a text as one line can hold. The rest is there when the step is opened. */
 const LINE_LETTERS = 240;
 const begin = (line: string): string => line.slice(0, LINE_LETTERS).toWellFormed();
@@ -119,13 +144,10 @@ function wordsOf(item: TurnItem, root: string | null, live: boolean): Words {
     case "step":
       return callWords(item, root, live);
     case "ask": {
-      const { answer, request, untold } = item;
-      const { tool, input, outcome } = request;
+      const { tool, input } = item.request;
       const { quote } = callLine(tool, input, root);
-      // The log says it with the result of the call, or never; this window knows what it sent.
-      const sent = answerFor(request, answer);
-      const verb = untold ? "No Answer Recorded" : sent ? DECIDED[sent] : ANSWERS[outcome];
-      return { verb, ...code(quote ?? escapeForDisplay(tool)) };
+      const [verb, note] = askWords(item);
+      return { verb, ...code(quote ?? escapeForDisplay(tool), note) };
     }
     case "refused": {
       const { tool, reason } = item;
@@ -136,7 +158,8 @@ function wordsOf(item: TurnItem, root: string | null, live: boolean): Words {
     }
     default: {
       const line = begin(item.text.trim().replaceAll(/\s+/g, " "));
-      return { verb: "Thought", ...prose(escapeForDisplay(unmarked(line))) };
+      const note = item.cut === true ? CUT_OFF : null;
+      return { verb: "Thought", ...prose(escapeForDisplay(unmarked(line)), note) };
     }
   }
 }
@@ -195,20 +218,41 @@ function CallDetail({
   );
 }
 
+/** What was asked for, and who or what ended the question. */
+function AskDetail({
+  request,
+  provider,
+}: {
+  readonly request: PermissionRequest;
+  readonly provider: string | null;
+}): React.ReactElement {
+  const words = endedWords(request, provider);
+  return (
+    <>
+      <Output name="What Was Asked For" value={given(request.input, request.tool)} />
+      {words !== null && (
+        <p className="said" dir="auto">
+          {words}
+        </p>
+      )}
+    </>
+  );
+}
+
 function Detail({
   item,
   live,
+  provider,
 }: {
   readonly item: TurnItem;
   readonly live: boolean;
+  readonly provider: string | null;
 }): React.ReactElement {
   switch (item.kind) {
     case "step":
       return <CallDetail item={item} live={live} />;
     case "ask":
-      return (
-        <Output name="What Was Asked For" value={given(item.request.input, item.request.tool)} />
-      );
+      return <AskDetail request={item.request} provider={provider} />;
     case "refused":
       return <Prose text={item.reason ?? "The Provider Gave No Reason"} />;
     default:
@@ -223,6 +267,7 @@ function Detail({
 export function StepRow({
   item,
   root,
+  provider = null,
   live = false,
   wasOpen = false,
   onOpen,
@@ -230,6 +275,8 @@ export function StepRow({
   readonly item: TurnItem;
   /** The worktree that paths are shown from. */
   readonly root: string | null;
+  /** What runs its thread. */
+  readonly provider?: string | null;
   /** Whether its turn runs, so that a call without a result still does. */
   readonly live?: boolean;
   /** Whether it was open where it stood before: a step moves into its turn's fold. */
@@ -274,7 +321,7 @@ export function StepRow({
       </button>
       {open && (
         <div className="detail">
-          <Detail item={item} live={live} />
+          <Detail item={item} live={live} provider={provider} />
         </div>
       )}
     </div>

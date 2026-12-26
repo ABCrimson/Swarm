@@ -4,7 +4,8 @@
 // loaded, whichever frame is on screen, because a hidden frame runs no effects.
 
 import { create } from "zustand";
-import { type HeardTurns, type LiveTail, pairTurns } from "#lib/thread/turns";
+import { pairTurns } from "#lib/thread/messages";
+import type { HeardTurns, LiveTail } from "#lib/thread/turns";
 import { type AgentTranscript, useAgentSessionStore } from "#store/agent-sessions";
 
 type UserRow = Extract<AgentTranscript["items"][number], { kind: "user" }>;

@@ -153,6 +153,67 @@ describe("the tile while its thread lives", () => {
     expect(screen.getAllByRole("img", { name: "Queued" })).toHaveLength(1);
   });
 
+  const requested = (seq: number, requestId: string, more: object = {}) =>
+    event(seq, "agent_turn_requested", { requestId, clientRequestId: `own-${requestId}`, ...more });
+  const starts = (seq: number, turnId: string, requestId: string) =>
+    event(seq, "agent_turn_dispatched", { turnId, requestId });
+
+  it("shows after a reload, and in a second window, what was typed", () => {
+    hear([
+      spawned,
+      requested(2, "a", { prompt: "Fix The Tides", promptBytes: 13 }),
+      starts(3, "A", "a"),
+      requested(4, "b", { prompt: "And The Moon", promptBytes: 12 }),
+    ]);
+    const { rerender } = render(<Thread />);
+    expect(turns()).toMatchObject([
+      { asked: "Fix The Tides", now: "Working 57 s" },
+      { asked: "And The Moon", now: "Queued" },
+    ]);
+    expect(state()).toBe("working");
+    // The other window takes it back.
+    const error = "The Session Was Stopped Before This Message Was Sent";
+    const taken = { requestId: "b", status: "error", durationMs: 0, error, cancelled: true };
+    hear([event(5, "agent_turn_settled", { turnId: "x", ...taken })]);
+    rerender(<Thread />);
+    expect(turns()).toMatchObject([
+      { asked: "Fix The Tides", now: "Working 57 s" },
+      { asked: "And The Moon", now: null },
+    ]);
+    expect(document.querySelector(".ending")).toHaveTextContent(`${error}.`);
+  });
+
+  it("shows a message once, from the send to the end of its turn", () => {
+    hear([spawned]);
+    const { rerender } = render(<Thread />);
+    type("own-a", "Fix It");
+    const asked = () => {
+      rerender(<Thread />);
+      return turns().map(({ asked: words, now }) => [words, now]);
+    };
+    expect(asked()).toEqual([["Fix It", "Queued"]]);
+    hear([requested(2, "a")]);
+    expect(asked()).toEqual([["Fix It", "Queued"]]);
+    // The chat hears of the start before the recording is made anew.
+    hear([starts(3, "A", "a")], false);
+    expect(asked()).toEqual([["Fix It", "Working 57 s"]]);
+    log.push(starts(3, "A", "a"));
+    hear([settles(4, "A", { requestId: "a" })]);
+    expect(asked()).toEqual([["Fix It", null]]);
+    expect(state()).toBe("finished");
+  });
+
+  it("says that nobody knows of a message whether it was sent", () => {
+    hear([spawned]);
+    render(<Thread />);
+    type("own-a", "Deploy It");
+    act(() => chat().failUserTurn(W, "own-a", "unknown"));
+    expect(turns()).toMatchObject([{ asked: "Deploy It", now: null }]);
+    expect(document.querySelector(".ending")).toHaveTextContent(
+      "Outcome Unknown. Whether This Message Was Sent Was Not Recorded.",
+    );
+  });
+
   it("asks a question once, in the dock, while a message is queued", () => {
     hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
     render(<Thread />);
@@ -521,7 +582,7 @@ describe("the tile while its thread lives", () => {
     const box = screen.getByRole("textbox", { name: "Message" });
     fireEvent.change(box, { target: { value: "Hello There" } });
     fireEvent.keyDown(box, { key: "Enter" });
-    expect(agentSendTurn).toHaveBeenCalledWith(W, "Hello There");
+    expect(agentSendTurn).toHaveBeenCalledWith(W, "Hello There", expect.any(String));
     vi.setSystemTime(NOW + 5000);
     hear([says(65, "A", "The Answer.")], false);
     expect(turns()).toMatchObject([{ asked: "Hello There" }]);

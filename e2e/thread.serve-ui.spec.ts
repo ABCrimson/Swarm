@@ -60,7 +60,11 @@ test("a question from the daemon is read to its end, answered once, and the thre
     .toEqual([
       {
         cmd: "agent_send_turn",
-        args: { workerId: AGENT_WORKER, prompt: "Then the release notes" },
+        args: {
+          workerId: AGENT_WORKER,
+          prompt: "Then the release notes",
+          clientRequestId: expect.any(String),
+        },
       },
     ]);
 });

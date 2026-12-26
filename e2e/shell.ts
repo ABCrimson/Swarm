@@ -124,11 +124,11 @@ export async function openShell(
   const started = last("agent_session_started");
   const asked = last("agent_permission_request");
   const lastSeq = (log.at(-1)?.seq ?? 0) + 2;
-  // The server lists the session as it is before it asks, and with its trust tier, which no event says.
+  // The server lists the session as it is before it asks.
   const { turnId } = asked.payload;
+  const start = { ...started.payload, trustTier: "standard" };
   const session = {
-    ...started.payload,
-    trustTier: "standard",
+    ...start,
     startedAtMs: started.ts,
     turn: { turnId, startedAtMs: asked.ts, cancelling: false },
     openPermissions: [],
@@ -151,7 +151,7 @@ export async function openShell(
     .poll(() => ipcCalls(page, "plugin:event|listen"))
     .toContainEqual(expect.objectContaining({ event: "swarm://events" }));
   await emitEvents(page, [
-    { ...started, seq: lastSeq - 1, ts: Date.now() },
+    { ...started, seq: lastSeq - 1, ts: Date.now(), payload: start },
     { ...asked, seq: lastSeq, ts: Date.now(), payload: { ...asked.payload, ...asks } },
   ]);
   const rail = page.getByRole("navigation", { name: "Threads" });

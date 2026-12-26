@@ -451,6 +451,69 @@ test.describe("The message box", () => {
     ]);
   });
 
+  test("a message stands once from the press to the end of its turn, and says who stopped it", async ({
+    page,
+  }) => {
+    const { idOf, lastSeq, open, tile } = await openShell(page);
+    const name = "New Thread";
+    await open(name);
+    const box = tile.getByRole("textbox", { name: "Message" });
+    await box.fill("Draw the tide curve");
+    await box.press("Enter");
+    const [sent] = await ipcCalls(page, "agent_send_turn");
+    let seq = lastSeq;
+    const event = (type: string, more: Record<string, unknown>): DomainEventFrame => {
+      seq += 1;
+      return { seq, ts: Date.now(), type, payload: { workerId: idOf(name), ...more } };
+    };
+    const asked = tile.getByRole("heading", { level: 2 });
+    await expect(asked).toHaveText(["Draw the tide curve"]);
+    const a = { requestId: "a", turnId: "turn-a" };
+    await emitEvents(page, [
+      event("agent_turn_requested", {
+        requestId: "a",
+        clientRequestId: Reflect.get(sent ?? {}, "clientRequestId"),
+        prompt: "Draw the tide curve",
+        promptBytes: 19,
+      }),
+      event("agent_turn_dispatched", a),
+      // Typed in another window.
+      event("agent_turn_requested", {
+        requestId: "b",
+        clientRequestId: "theirs",
+        prompt: "Then the moon",
+        promptBytes: 13,
+      }),
+    ]);
+    await expect(asked).toHaveText(["Draw the tide curve", "Then the moon"]);
+    await expect(tile.getByText("Queued", { exact: true })).toHaveCount(1);
+    const words = { turnId: "turn-a", blockIndex: 0, kind: "text" };
+    await emitEvents(page, [event("agent_turn_delta", { ...words, text: "The curve ri" })]);
+    await expect(tile.getByText("The curve ri")).toHaveCount(1);
+    const stop = { status: "error", durationMs: 0, cancelled: true };
+    await emitEvents(page, [
+      event("agent_block", {
+        ...words,
+        content: { type: "text", text: "The curve ri" },
+        partial: true,
+      }),
+      event("agent_turn_settled", { ...a, ...stop, durationMs: 900, error: "Turn Cancelled" }),
+      event("agent_turn_settled", {
+        ...stop,
+        requestId: "b",
+        turnId: "no-turn",
+        error: "The Session Was Stopped Before This Message Was Sent",
+      }),
+    ]);
+    await expect(tile.getByText("Cut Off Here")).toHaveCount(1);
+    await expect(tile.getByText("The curve ri")).toHaveCount(1);
+    await expect(tile.getByText(/^Stopped By You At \d\d:\d\d\.$/)).toBeVisible();
+    await expect(
+      tile.getByText("The Session Was Stopped Before This Message Was Sent."),
+    ).toBeVisible();
+    await expect(asked).toHaveText(["Draw the tide curve", "Then the moon"]);
+  });
+
   test("a refused message is back in its box after the classic view", async ({ page }) => {
     const { enter, leave, open, tile } = await openShell(page);
     await open(FINISHED);

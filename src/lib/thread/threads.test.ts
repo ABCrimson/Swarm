@@ -148,6 +148,40 @@ describe("threadsOf", () => {
     expect(unknown).toMatchObject({ kind: "agent", open: true });
   });
 
+  it("knows from the log what an agent may do unasked, before a list names its session", () => {
+    const { id } = THREADS.fresh;
+    const started = (seq: number, trustTier?: string) => ({
+      seq,
+      ts: NOW,
+      type: "agent_session_started",
+      payload: { ...sessionOf(id), trustTier },
+    });
+    const tier = (...events: readonly DomainEvent[]) =>
+      threadsOf({ ...sources, recording: threadRecording(events) }).get(id)?.tier;
+    expect(tier(started(1_000_001, "restricted"))).toBe("restricted");
+    // An older build started the last one, and did not say.
+    expect(tier(started(1_000_001, "restricted"), started(1_000_002))).toBeNull();
+  });
+
+  it("counts the messages that wait, also those of another window", () => {
+    const { id } = THREADS.fresh;
+    const sent = (seq: number) => ({
+      seq,
+      ts: NOW + seq - 1_000_000,
+      type: "agent_turn_requested",
+      payload: { workerId: id, requestId: `r${seq}` },
+    });
+    const logged = threadRecording([sent(1_000_001), sent(1_000_002)]);
+    const status = (more: Partial<ThreadSources>) =>
+      threadsOf({ ...sources, recording: logged, ...more }).get(id)?.status;
+    expect(status({})).toEqual({ kind: "queued", count: 2, since: NOW + 1 });
+    // One was sent here, and is not in what is read yet.
+    const queued = new Map([[id, { count: 3, since: NOW + 2 }]]);
+    expect(status({ queued })).toEqual({ kind: "queued", count: 3, since: NOW + 1 });
+    // A daemon that died left no ending.
+    expect(status({ workers: new Map() })?.kind).not.toBe("queued");
+  });
+
   it("hears what the log does not: the text on its way, an answer, a message that waits", () => {
     const kind = (id: string, more: Partial<ThreadSources>) =>
       threadsOf({ ...sources, ...more }).get(id)?.status.kind;

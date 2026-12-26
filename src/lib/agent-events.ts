@@ -248,6 +248,9 @@ export const AgentPermissionRequestPayloadSchema = z.object({
 });
 export type AgentPermissionRequestPayload = z.infer<typeof AgentPermissionRequestPayloadSchema>;
 
+/** What the agent chat calls a call that it heard only the result of. */
+export const UNKNOWN_TOOL = "Unknown Tool";
+
 /** `agent_permission_resolved`: a question's one ending. `decision` comes with `by: "user"` alone. */
 export const AgentPermissionResolvedPayloadSchema = z.object({
   workerId: z.uuid(),

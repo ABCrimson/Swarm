@@ -45,6 +45,42 @@ const words = (item: TurnItem, live = false) => {
   );
 };
 
+describe("a question that the log ends", () => {
+  const end = new Date(2026, 11, 24, 7, 5).getTime();
+  const ended = (by: PermissionRequest["by"], outcome: PermissionRequest["outcome"], note = "") => {
+    const item = ask(outcome);
+    const request = { ...item.request, by, end, note: note === "" ? null : note };
+    return { ...item, request, untold: by === "provider" };
+  };
+  it.each([
+    [ended("user", "allowed"), ["Allowed", "ls -la"], "Allowed By You At 07:05"],
+    [
+      ended("user", "denied", "Not\u202E Now"),
+      ["Denied", "ls -la", "Not\\u202E Now"],
+      "Denied By You At 07:05: Not\\u202E Now",
+    ],
+    [
+      ended("timeout", "timedOut"),
+      ["Auto-Denied", "ls -la"],
+      "Nobody Answered. Claude Code Denied It At 07:05",
+    ],
+    [ended("provider", "abandoned"), ["Withdrawn", "ls -la"], "Withdrawn By Claude Code At 07:05"],
+    [
+      ended("turn_cancelled", "abandoned"),
+      ["Not Answered", "ls -la", "The Turn Was Stopped"],
+      "The Turn Was Stopped Before An Answer",
+    ],
+  ] as const)("says who or what ended it, whatever this window sent", async (item, line, whole) => {
+    // This window's answer came too late, or was the other one.
+    render(<StepRow item={{ ...item, answer: "allow" }} root={null} provider="claude_code" />);
+    const button = screen.getByRole("button");
+    const parts = [...button.querySelectorAll(".verb, .target, .note")];
+    expect(parts.map((part) => part.textContent)).toEqual(line);
+    await userEvent.setup().click(button);
+    expect(screen.getByText(whole)).toBeVisible();
+  });
+});
+
 describe("StepRow", () => {
   it.for<readonly [item: TurnItem, line: readonly string[]]>([
     [step("Read", { file_path: "/srv/app/src/a.ts" }, "read"), ["Read", "src/a.ts", "4 s"]],

@@ -1,8 +1,10 @@
-// The design's fixture, cut to what this version records: 25 threads of three
+// The design's fixture, cut to what it needs: 25 threads of three
 // invented projects, seen on 24 December 2026 at 07:01 in UTC-6. The rows are
 // envelopes as the log keeps them, in seq order (`threads-fixture.ndjson`, one
 // per line). Left out are most of the old turns; the spawns stay, so a thread
-// numbers its turns from the first one that is here.
+// numbers its turns from the first one that is here. It is the log of an older
+// build, which recorded no message, no start of a turn and no end of a question:
+// a suite about those writes its own rows.
 
 import type { DomainEvent } from "#lib/event-bus";
 import { foldLog, type Recording } from "#lib/recorder/recording";

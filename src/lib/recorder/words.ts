@@ -61,7 +61,11 @@ function sizeOf(bytes: number): string {
 }
 
 /** How much of a message the log holds, "The First 256 KiB Of 1.2 MiB"; null when that is all of it, or nothing. */
-export function cutWords({ text, truncated, bytes }: Prompt): string | null {
+export function cutWords({
+  text,
+  truncated,
+  bytes,
+}: Pick<Prompt, "text" | "truncated" | "bytes">): string | null {
   if (text === null || !truncated) return null;
   const kept = `The First ${sizeOf(new TextEncoder().encode(text).length)}`;
   return bytes === null ? `${kept} Only` : `${kept} Of ${sizeOf(bytes)}`;

@@ -9,6 +9,7 @@ import { agentCancel, agentSendTurn } from "#lib/tauri";
 import { toLatest } from "#lib/thread/hold";
 import type { ThreadStatus } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
+import { isOutcomeUnknown } from "#lib/transport";
 import {
   type AgentTranscript,
   useAgentSessionStore,
@@ -73,8 +74,11 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
     // The turn begins at the end of the transcript, wherever its reader is.
     toLatest(boxRef.current);
     if (document.activeElement !== boxRef.current) focusTile(boxRef.current);
-    agentSendTurn(id, text).catch((error: unknown) => {
-      useAgentSessionStore.getState().failUserTurn(id, bubble);
+    agentSendTurn(id, text, bubble).catch((error: unknown) => {
+      // With its reply lost it may be recorded and run: it stays where it stands, and what the log says wins.
+      const lost = isOutcomeUnknown(error);
+      useAgentSessionStore.getState().failUserTurn(id, bubble, lost ? "unknown" : "unsent");
+      if (lost) return;
       const box = boxRef.current;
       const { selectionStart = 0, selectionEnd = 0, value = "" } = box ?? {};
       // At once: a letter typed into a box that does not hold the text yet would write over it.
@@ -176,20 +180,25 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
 /**
  * What stands in the place of the message box once the thread has ended. What
  * was typed and never ran is still there to be copied: the draft, and the
- * messages that waited for their turn when the session went. One whose receipt
- * has come stands in the transcript.
+ * messages that waited for their turn when the session went. One that the
+ * transcript shows stands there, with what became of it.
  */
-function Ended({ id }: { readonly id: string }): React.ReactElement {
+function Ended({
+  id,
+  standing,
+}: {
+  readonly id: string;
+  readonly standing: ReadonlySet<string>;
+}): React.ReactElement {
   const ref = useRef<HTMLDivElement>(null);
   const draft = useAtomValue(draftsAtom).get(id) ?? "";
   const returned = useAtomValue(refusalsAtom).get(id)?.bubbles;
   const { items } = useAgentTranscript(id);
-  const { prompts, left, kept = [] } = useHeardThread(id) ?? {};
-  const told = new Set(prompts?.values());
+  const { left, kept = [] } = useHeardThread(id) ?? {};
   const waited = [...kept, ...items].flatMap((item) =>
     item.kind === "user" &&
     (item.failure === "unsent" || left?.includes(item.id)) &&
-    !told.has(item.id) &&
+    !standing.has(item.id) &&
     !returned?.has(item.id)
       ? [item.text]
       : [],
@@ -221,6 +230,8 @@ function Ended({ id }: { readonly id: string }): React.ReactElement {
   );
 }
 
+const NOTHING: ReadonlySet<string> = new Set();
+
 /**
  * Where a thread is written to, and what it cost, whatever is typed. The key
  * gives every thread a box of its own, whose undo knows no other's words.
@@ -228,14 +239,21 @@ function Ended({ id }: { readonly id: string }): React.ReactElement {
 export function ThreadComposer({
   thread,
   cost,
+  standing = NOTHING,
 }: {
   readonly thread: ThreadRow;
   readonly cost: string;
+  /** The messages of this window that the transcript shows, by their bubbles. */
+  readonly standing?: ReadonlySet<string>;
 }): React.ReactElement {
   const { id, open } = thread;
   return (
     <>
-      {open === false ? <Ended key={id} id={id} /> : <MessageBox key={id} thread={thread} />}
+      {open === false ? (
+        <Ended key={id} id={id} standing={standing} />
+      ) : (
+        <MessageBox key={id} thread={thread} />
+      )}
       <div className="under">{cost}</div>
     </>
   );

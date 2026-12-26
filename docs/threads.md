@@ -27,17 +27,22 @@ stopped, new, idle, ended. A new state needs a place in both.
 - **Nothing is called ended before `list_workers` has answered.** `alive` is `null` until then.
 - **Only the provider's words say that a limit was reached.** No event does, so `LIMIT_WORDS` reads the error
   text. A full context, a full disk and a busy server are other failures and must not match.
-- **A turn is in the log only from its first recorded block.** What streams before that is heard by the session of
-  this window alone, so `threadStatus` takes its turn as `running`; without it a thread would say "Queued" while its
-  answer is being written.
-- **A clock never runs back, and claims no start that nobody knows.** The recorded start of an open turn is its first
-  event, which is later than the first word this window heard. The earlier of the two stands. Without either a
-  settlement or a live session to tell it, the thread is "Working", with no time.
+- **The live session is ahead of the log.** The recording lags behind it, and the log of an older build holds nothing of
+  a turn before its first whole block. So `threadStatus` takes the turn of the session as `running`; without it a thread
+  would say "Queued" while its answer is being written.
+- **A clock never runs back, and claims no start that nobody knows.** A turn begins with its `agent_turn_dispatched`. In
+  a log without that row its start is its first event, which is later than the first word this window heard: the earlier
+  of the two stands, and without either the thread is "Working", with no time.
+- **The queue holds the messages of every window** (`queueOf` in `threads.ts`): those that the log leaves waiting, and
+  what this window sent that the log does not hold yet.
+- **A turn that a person stopped is "Stopped", also when its process had to be ended for that.** `cancelled` on its
+  settlement says so. Only without it is a process that ended in the middle of a turn a failure.
 - **The state is said at the turn it speaks of,** which is not always the last one: a message that waits stands behind
   the turn that runs, and says "Queued" (`spokenOf` in `ThreadTile.tsx`).
-- **An answer is no event.** `status.ts` takes the answers of this window from `answeredHere`; without them a
-  thread would go on asking until the result of the held call is recorded, which can take an hour. For the same
-  reason an allowed call reads "Running", and the answer "Allowed" or "Denied", from what this window sent.
+- **An answer that was sent here closes its question at once.** `status.ts` takes it from `answeredHere`, because
+  `agent_permission_resolved` comes a moment later, and from an older daemon never: there the thread would go on asking
+  until the result of the held call is recorded, which can take an hour. An answer that came too late, to which the
+  daemon replies `applied: false`, closes the question too, and decides nothing.
 
 ## When A Question May Be Answered
 
@@ -86,41 +91,57 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 
 - **The live tail and the recording overlap.** The recording is published at most every 250 ms, and the agent
   chat's transcript is ahead of it. `turnsOf` joins the two: `tailTurns` drops every row whose `seq` the recording
-  has, and text that still streams, which has no `seq`, stands last. Nothing else may add the two up, or words
-  appear twice or vanish for a moment.
-- **No event holds the message that a person typed.** The tail has this window's own copy. Without it the turn says
-  "The Message For This Turn Was Not Saved", and that is the truth, not an error.
-- **A message belongs to the turn that began after it was sent.** The agent chat forgets which one that was when the
-  turn settles, so `heard-turns.ts` keeps it, for as long as the window lives. A turn that ran before a message was
-  typed never gets it: a wrong question above an answer is worse than none.
-- **A message that never ran is said to be not sent, once, with its text.** The scheduler settles what no session took
-  with a receipt that is the whole turn (`onlyReceipt`): it cuts no turn and is no sign that an agent lives. The chat of
-  a killed worker goes with it, so `heard-turns.ts` keeps what was typed. A message stands above its receipt, and until
-  that comes in the box "Not Sent". A server that dies takes its queue with it and says no end: there a newer list of
-  sessions that leaves the worker out is the end (`isGone`).
-- **A message that Codex had and never acknowledged may be running.** Its receipt begins like the others
-  (`mayHaveRun`), and nobody knows whether the message was taken: whoever reads "Not Sent" would send it again, and work
-  would be done twice.
+  has, and text that still streams, which has no `seq`, stands last. What streamed for a turn that the recording has
+  ended is dropped as well: its last block is there, whole or cut. Nothing else may add the two up, or words appear
+  twice or vanish for a moment.
+- **The log names the message of every turn, and its row holds the text** (`messages.ts`). So a reload and a second
+  window show what was typed. This window's own copy comes first where it has one, found by the id it sent with the
+  message (`clientRequestId`): the log keeps the first 256 KiB, with secrets taken out. A cut one says how much of it
+  is there.
+- **Order decides only where the log names nothing.** A log from before messages were recorded, or a turn that the
+  recording does not have yet, goes to the oldest message that waits. Such a pairing is kept in `heard-turns.ts` for as
+  long as the window lives, because the agent chat forgets it when the turn settles. A turn that ran before a message
+  was typed never gets it: a wrong question above an answer is worse than none.
+- **A turn without words says why.** "The Message For This Turn Was Not Saved" is true of an old log only. "Is Not
+  Loaded" is a message on an earlier page, and "No Message Began This Turn" one that Codex began by itself.
+- **A message that no turn answers is a row and not a turn** (`unstarted`). While it waits it stands last. One that was
+  not sent stands where it was sent, with the reason and without a number, and says nothing about files. One whose
+  end nobody recorded, because a reply was lost or Swarm died, says "Outcome Unknown.": whoever reads "Not Sent" would
+  send it again, and work would be done twice. The same holds for a message that Codex had and never acknowledged
+  (`isUnacknowledged`).
+- **What was typed for a worker that is gone is shown once.** Its chat goes with it, so `heard-turns.ts` keeps the text.
+  It stands in the box "Not Sent" unless the transcript has it. An older log ends such a message with a receipt that is
+  a whole turn and names nobody (`onlyReceipt`), so `unheardReceipts` gives those out in order. A server that dies says
+  no end at all: there a newer list of sessions that leaves the worker out is the end (`isGone`).
+- **Words that a stop cut short stand once, as "Cut Off Here".** `agent_block.partial` marks them. Claude Code can write
+  an interrupted answer as a block without that mark; then only the end of the turn says that it was stopped.
 - **Only a call with a result is said to be done.** In a turn that is over, one without it "Began" and has "No Result
   Recorded": nothing says how far it came. So too in a thread that has ended with its turn open, as when the app was
   closed: its process is gone, and nothing runs there.
-- **What this window answered stands wherever the log names no answer** (`answerFor`). The log says what was answered
-  only with the call's result, so a process that dies after an Allow leaves a request that looks unanswered. The call
-  began all the same, may have written, and is counted.
+- **What ended a question is read from its own row and never guessed** (`by` of `agent_permission_resolved`). It decides
+  whether the call was to run (`mayRun`), above every word of the call's result, and it says who answered. "You" is
+  whoever uses this Swarm, in any window. Only of a question that the provider withdrew does the row not tell what came
+  of its call: there the call's result does, or nothing.
+- **In a log without that row, what this window answered stands** (`answerFor`). Such a log says what was answered only
+  with the call's result, so a process that dies after an Allow leaves a request that looks unanswered. The call began
+  all the same, may have written, and is counted.
 - **Where neither the log nor this window knows an answer, none is denied.** Another window may have allowed the call
   before it was cut. Its question says "No Answer Recorded", and its turn "No File Edits Were Recorded.".
 - **A call that had not begun when the turn was stopped is another matter.** Claude Code then writes a result that is an
   error, in words of its own (`isNeverAnswered` in `recording.ts`): the call was "Not Run", and did not fail, whether
   its question was open or nobody was asked about it yet. The result of a call that was stopped while it ran opens
   with the same words and takes them back further on (`isStoppedRunning`): that call ran, and may have written. An
-  Allow sent from this window stands above either.
+  Allow stands above either.
 - **No call of Claude Code's begins before the one that it asked about has a result** (`goesFirst` in `turns.ts`). It
   names all the calls of a message at once, asks about the first and lets the others wait. So a later one is not
   drawn as "Running" while the first is open or runs, and is "Not Run" where the turn ends there. Only what reads or
   searches may run beside it, and Codex may run commands side by side.
-- **A turn that a kill ended was "Stopped", in ink.** Its process ended all the same, and says so in "What It Reported".
-  A process that ended by itself is a fault, also when its worker is killed later: `killedTurn` takes the turn that the
-  Recorder's fold gives to the kill.
+- **A turn that a person stopped was "Stopped By You", in ink.** `cancelled` says it for a Stop, a kill and a closing
+  app. Its process can have ended with it, which the line then says. In a log without `cancelled` the turn that a kill
+  ended is found by `killedTurn` and was "Stopped", as is one whose worker another worker killed. A process that ended
+  by itself is a fault, also when its worker is killed later.
+- **A result can come after the end of its turn.** Codex leaves commands running. It is added to its step and opens no
+  turn, and one whose call this window never heard is left to the log (`isNoTurns`).
 - **While the log cannot be read, what this window hears still stands,** under the words that say so, with no numbers.
 - **A turn has a number only when every turn before it is loaded** (`isWhole`).
 - **A receipt counts what was done, not what was asked for.** Files read and edited are different files, each with a

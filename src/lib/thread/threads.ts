@@ -121,6 +121,20 @@ function unheardOf(lane: Lane | null, streamedAt: number | null, sources: Thread
     : tornAfter(recording, lane.heard.at(-1) ?? -1);
 }
 
+/**
+ * The messages that wait for their turn: the log holds those of every window,
+ * and `own`, what this window sent, may be ahead of it.
+ */
+function queueOf(lane: Lane | null, own: StatusInput["queued"]): StatusInput["queued"] {
+  const logged = lane?.prompts.filter(({ state }) => state === "waiting") ?? [];
+  const [oldest] = logged;
+  if (oldest === undefined) return own;
+  return {
+    count: Math.max(logged.length, own?.count ?? 0),
+    since: Math.min(oldest.at, own?.since ?? oldest.at),
+  };
+}
+
 function rowOf(id: string, sources: ThreadSources): ThreadRow {
   const lane = sources.recording?.lanes.get(id) ?? null;
   const worker = sources.workers.get(id);
@@ -135,7 +149,7 @@ function rowOf(id: string, sources: ThreadSources): ThreadRow {
     answered: sources.answered,
     openInChat: sources.openInChats,
     streamedAt,
-    queued: sources.queued.get(id) ?? null,
+    queued: queueOf(lane, sources.queued.get(id) ?? null),
     running: sources.running.get(id) ?? null,
     seenSeq: facts.seenSeq,
     waitingOn: NOBODY,
@@ -165,7 +179,7 @@ function rowOf(id: string, sources: ThreadSources): ThreadRow {
     baseCommit: lane?.baseCommit ?? null,
     provider: session?.provider ?? lane?.provider ?? null,
     model: session?.model ?? (lane === null ? null : modelAt(lane, Number.POSITIVE_INFINITY, turn)),
-    tier: session?.trustTier ?? null,
+    tier: session?.trustTier ?? lane?.tier ?? null,
     // A server that died says no end of a session, but its list of workers has none of it.
     open: alive !== false && session !== undefined ? true : gone ? false : null,
     lastSeq: Math.max(lane?.heard.at(-1) ?? 0, lane?.spawn ?? 0),

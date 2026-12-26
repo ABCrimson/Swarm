@@ -86,11 +86,14 @@ describe("useAgentSessionEvents", () => {
         model: "claude-sonnet-5",
         cwd: "/repo",
         capabilities: CAPABILITIES,
+        trustTier: "restricted",
       },
     });
 
     const session = useAgentSessionStore.getState().sessions.get(workerId);
     expect(session?.provider).toBe("claude_code");
+    // At once: the server's list, which names it too, is read at the next attach.
+    expect(session?.trustTier).toBe("restricted");
     expect(session?.model).toBe("claude-sonnet-5");
   });
 

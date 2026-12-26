@@ -54,7 +54,7 @@ import type {
   TrustTier,
   TurnSlots,
 } from "#lib/agent-events";
-import { mayBeUnsent } from "#lib/agent-events";
+import { mayBeUnsent, UNKNOWN_TOOL } from "#lib/agent-events";
 
 // Required for immer producers that mutate native Map instances (below).
 enableMapSet();
@@ -782,7 +782,7 @@ function reduce(
           workerId: result.workerId,
           turnId: result.turnId,
           toolUseId: result.toolUseId,
-          name: "Unknown Tool",
+          name: UNKNOWN_TOOL,
           input: {},
         };
         place(t, { id, kind: "tool_call", payload, result }, late);

@@ -78,7 +78,7 @@ export interface StatusInput {
   readonly openInChat: ReadonlySet<number>;
   /** When text last streamed in: the fold does not hear deltas. */
   readonly streamedAt: number | null;
-  /** The messages of this window that wait for their turn, and since when the oldest does. */
+  /** The messages that wait for their turn, and since when the oldest does. */
   readonly queued: { readonly count: number; readonly since: number } | null;
   /** The turn that the live session runs. The log holds it once something of it is recorded, which streamed text is not. */
   readonly running: { readonly turn: string; readonly since: number } | null;
@@ -196,7 +196,8 @@ export function threadStatus(input: StatusInput): ThreadStatus {
   }
   if (turn !== null && end?.how !== "killed") {
     const { outcome, error, endSeq, lastSeq } = turn;
-    if (outcome === "failed" || outcome === "cut") {
+    // A person stopped it, and its process had to be ended for that: nothing failed.
+    if (outcome === "failed" || (outcome === "cut" && !turn.cancelled)) {
       const since = turn.end ?? turn.last;
       const unseen = (endSeq ?? lastSeq) > seenSeq;
       // It stays until the next turn, which a thread that is over does not have.
@@ -228,7 +229,7 @@ export function threadStatus(input: StatusInput): ThreadStatus {
     return { kind: "finished", since: turn.end ?? turn.last, turn };
   }
   if (end?.how === "killed") return { kind: "stopped", since: end.at, by: end.by };
-  if (turn?.outcome === "interrupted") {
+  if (turn?.outcome === "interrupted" || (turn?.outcome === "cut" && turn.cancelled)) {
     return { kind: "stopped", since: turn.end ?? turn.last, by: null };
   }
   const since = turn?.end ?? turn?.last ?? lane?.last ?? now;

@@ -382,6 +382,8 @@ export interface Lane {
   readonly provider: string | null;
   /** In log order; read it through {@link modelAt}. */
   readonly models: readonly ModelUse[];
+  /** What its agent may do unasked, by its last start; null where no start that says so is loaded. */
+  readonly tier: string | null;
   /** Whether its provider reports a price; null when its session start is not loaded. */
   readonly priced: boolean | null;
   /** Its worktree. */
@@ -685,6 +687,7 @@ class LaneDraft {
   name: string | null = null;
   spawn: number | null = null;
   provider: string | null = null;
+  tier: string | null = null;
   priced: boolean | null = null;
   root: string | null = null;
   branch: string | null = null;
@@ -759,6 +762,7 @@ class LaneDraft {
       kind: this.#kind(torn),
       provider: this.provider,
       models: this.models.slice(),
+      tier: this.tier,
       priced: this.priced,
       root: this.root,
       branch: this.branch,
@@ -848,6 +852,9 @@ export const isNeverAnswered = (content: unknown): boolean => {
 /** Whether `error` of a settlement is the scheduler's own: no agent reported anything of the turn. */
 export const isReceipt = (error: string | null | undefined): boolean => RECEIPT.test(error ?? "");
 
+/** Whether `error`, the end of a message that never became a turn, leaves open whether an agent began it. */
+export const isUnacknowledged = (error: string | null): boolean => UNACKNOWLEDGED.test(error ?? "");
+
 type Settled = Pick<Turn, "seq" | "endSeq" | "error">;
 
 /** Whether a turn is only the receipt for a message: its worker had no session any more, or did not take it. */
@@ -856,7 +863,7 @@ export const onlyReceipt = ({ seq, endSeq, error }: Settled): boolean =>
 
 /** Whether a turn is such a receipt and leaves open whether an agent began the message. */
 export const mayHaveRun = (turn: Settled): boolean =>
-  onlyReceipt(turn) && UNACKNOWLEDGED.test(turn.error ?? "");
+  onlyReceipt(turn) && isUnacknowledged(turn.error);
 
 /** Whether a turn is such a receipt and says that no agent began the message. */
 export const neverRan = (turn: Settled): boolean => onlyReceipt(turn) && !mayHaveRun(turn);
@@ -1276,6 +1283,7 @@ class Folding {
       case "agent_session_started": {
         lane.runs();
         lane.provider = text(p.provider);
+        lane.tier = text(p.trustTier);
         const model = text(p.model);
         if (model !== null) lane.models.push({ seq, model, turn: null });
         lane.root ??= text(p.cwd);

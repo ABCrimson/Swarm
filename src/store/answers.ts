@@ -1,5 +1,6 @@
-// One answer per request, whichever surface gives it. An answer is no event, so
-// what this window sent is kept here until the log shows what became of it.
+// One answer per request, whichever surface gives it. What this window sent is
+// kept here until the log says what became of it, which a daemon of an older
+// build never does in so many words.
 
 import { create } from "zustand";
 import type { PermissionDecision } from "#lib/agent-events";
@@ -20,6 +21,8 @@ export type AnswerState =
   | { readonly state: "sending"; readonly decision: PermissionDecision }
   /** `at`: when the provider had it. */
   | { readonly state: "sent"; readonly decision: PermissionDecision; readonly at: number }
+  /** The question was over before this answer reached it: it counted for nothing. */
+  | { readonly state: "late"; readonly at: number }
   | { readonly state: "failed"; readonly message: string };
 
 const isQuestion = (item: AgentTranscriptItem): item is PermissionItem =>
@@ -58,7 +61,9 @@ function moveChatRow(
     .get(worker)
     ?.items.filter(isQuestion)
     .findLast(({ payload }) => payload.requestId === requestId);
-  if (row === undefined || row.state === "expired" || !isAsk(nameOf(row), request)) return;
+  // The log has said how one with `by` ended.
+  if (row === undefined || row.state === "expired" || row.by !== undefined) return;
+  if (!isAsk(nameOf(row), request)) return;
   setPermissionState(worker, requestId, state, from);
 }
 
@@ -130,9 +135,12 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
       put(seq, { state: "sending", decision });
       moveChatRow(request, "answering");
       try {
-        await agentPermissionRespond(worker, requestId, decision);
-        put(seq, { state: "sent", decision, at: Date.now() });
-        moveChatRow(request, decision);
+        const reply = await agentPermissionRespond(worker, requestId, decision);
+        // A daemon that answers nothing took it.
+        const applied = reply?.applied !== false;
+        const at = Date.now();
+        put(seq, applied ? { state: "sent", decision, at } : { state: "late", at });
+        moveChatRow(request, applied ? decision : "gone");
       } catch (error) {
         put(seq, { state: "failed", message: errorMessage(error) });
         // Only a row that this answer holds: the chat may have sent one of its own since.
@@ -168,7 +176,8 @@ export function decisionsIn(
     if (seq !== null) decisions.set(seq, item.state);
   }
   for (const [seq, answer] of answers) {
-    if (answer.state !== "failed") decisions.set(seq, answer.decision);
+    if (answer.state === "late") decisions.delete(seq);
+    else if (answer.state !== "failed") decisions.set(seq, answer.decision);
   }
   return decisions;
 }
@@ -197,7 +206,7 @@ export function askedInChats(
   return known;
 }
 
-/** When each request was answered from this window, by its seq: in the shell, and in the agent chats. */
+/** When each request was answered from this window, by its seq: in the shell, and in the agent chats. One that was over by then is as closed. */
 export function answeredHere(
   answers: ReadonlyMap<number, AnswerState>,
   inChats: ReadonlyMap<number, number | null>,
@@ -205,7 +214,7 @@ export function answeredHere(
   const times = new Map<number, number>();
   for (const [seq, at] of inChats) if (at !== null) times.set(seq, at);
   for (const [seq, answer] of answers) {
-    if (answer.state === "sent") times.set(seq, answer.at);
+    if (answer.state === "sent" || answer.state === "late") times.set(seq, answer.at);
     else if (answer.state === "sending") times.set(seq, ON_ITS_WAY);
   }
   return times;

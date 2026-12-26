@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadComposer } from "#components/thread/ThreadComposer";
 import { agentCancel, agentSendTurn } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
+import { RpcConnectionLostError } from "#lib/transport";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { THREADS, threadRecording } from "#test/threads-fixture";
 
@@ -65,7 +66,12 @@ describe("ThreadComposer", () => {
     const user = userEvent.setup();
     render(view());
     await user.type(box(), "First{Shift>}{Enter}{/Shift}Second{Enter}");
-    expect(vi.mocked(agentSendTurn).mock.calls).toEqual([[ID, "First\nSecond"]]);
+    expect(vi.mocked(agentSendTurn).mock.calls).toEqual([
+      [ID, "First\nSecond", expect.any(String)],
+    ]);
+    // The log names this window's own copy by the id that went with it.
+    const [row] = useAgentSessionStore.getState().transcripts.get(ID)?.items ?? [];
+    expect(vi.mocked(agentSendTurn).mock.lastCall?.[2]).toBe(row?.id);
     expect(box()).toHaveValue("");
     expect(bubbles()).toEqual([["First\nSecond", null]]);
   });
@@ -94,6 +100,16 @@ describe("ThreadComposer", () => {
     expect(box()).toHaveValue("First\n\nSecond");
     expect(box()).toHaveAccessibleDescription("Not Sent. No Such Session");
     expect(bubbles()).toEqual([["First", "unsent"]]);
+  });
+
+  it("does not say that a message was not sent whose reply was lost, nor give it back", async () => {
+    vi.mocked(agentSendTurn).mockRejectedValueOnce(new RpcConnectionLostError("agent_send_turn"));
+    const user = userEvent.setup();
+    render(view());
+    await user.type(box(), "First{Enter}");
+    expect(bubbles()).toEqual([["First", "unknown"]]);
+    expect(box()).toHaveValue("");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps one draft for each thread, for as long as the window lives", async () => {
@@ -263,8 +279,8 @@ describe("ThreadComposer", () => {
     await user.click(screen.getByRole("button", { name: "Send" }));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(vi.mocked(agentSendTurn).mock.calls).toEqual([
-      [ID, "First"],
-      [ID, "First"],
+      [ID, "First", expect.any(String)],
+      [ID, "First", expect.any(String)],
     ]);
     // A press on the button leaves the hands on the box.
     expect(box()).toHaveFocus();

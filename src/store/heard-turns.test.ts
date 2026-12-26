@@ -67,7 +67,10 @@ const shown = (): string[] =>
     foldLog(log, NOW),
     W,
     tailOf({ items: [], streaming: new Map(), ...chat().transcripts.get(W) }, heard()),
-  ).map(({ id, prompt, queued }) => `${id}: ${prompt?.text ?? "-"}${queued ? ", Queued" : ""}`);
+  ).map(
+    ({ id, prompt, unstarted }) =>
+      `${id}: ${prompt?.text ?? "-"}${unstarted === "waiting" ? ", Queued" : ""}`,
+  );
 
 describe("the turns that this window heard", () => {
   beforeEach(() => {
@@ -172,7 +175,7 @@ describe("the turns that this window heard", () => {
       for (const [, happens] of all.toSorted(([a], [b]) => a - b)) happens();
       log.sort((a, b) => a.seq - b.seq);
       expect(shown()).toEqual(["A: One", "B: Two", "C: Three"]);
-      expect(heard()).toMatchObject({ running: null, waiting: [], left: [] });
+      expect(heard()).toMatchObject({ running: null, waiting: [] });
     },
   );
 
@@ -181,9 +184,11 @@ describe("the turns that this window heard", () => {
     kill(102);
     expect(shown()).toEqual(["A: One"]);
     expect(heard()).toMatchObject({ running: null, waiting: [], left: ["two", "three"] });
+    // Its chat is gone, so only the log hears of the receipts.
     receipt(103, "B");
     expect(shown()).toEqual(["A: One", "B: Two"]);
-    expect(heard()?.left).toEqual(["three"]);
+    receipt(104, "C");
+    expect(shown()).toEqual(["A: One", "B: Two", "C: Three"]);
   });
 
   it("give a message that waited when the session exited to the receipt that comes for it", () => {

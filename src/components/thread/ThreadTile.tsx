@@ -130,7 +130,9 @@ function spokenOf(status: ThreadStatus, turns: readonly ThreadTurn[]): string | 
         ? (status.turn?.id ?? null)
         : null;
   const turn =
-    turns.findLast(({ id }) => id === named) ?? turns.findLast(({ queued }) => !queued) ?? null;
+    turns.findLast(({ id }) => id === named) ??
+    turns.findLast(({ unstarted }) => unstarted === null) ??
+    null;
   return turn?.id ?? null;
 }
 
@@ -216,8 +218,10 @@ function Page({
   status,
   killed,
   unsent,
+  foreign,
   ended,
   root,
+  provider,
 }: {
   readonly page: TurnPage;
   /** The turn of this page that `status` speaks of; both are null on every other page. */
@@ -227,8 +231,11 @@ function Page({
   readonly killed: string | null;
   /** Whether what never ran waited for a worker that was killed. */
   readonly unsent: boolean;
+  /** Whether another worker killed it, and no person. */
+  readonly foreign: boolean;
   readonly ended: boolean;
   readonly root: string | null;
+  readonly provider: string | null;
 }): React.ReactElement {
   return (
     // The key makes it a node of React's own, at which it turns back when the page is the same;
@@ -240,8 +247,10 @@ function Page({
           {...one}
           status={one.turn.id === spoken ? status : null}
           killed={one.turn.id === killed || (unsent && neverRan(one.turn.turn))}
+          foreign={foreign}
           ended={ended}
           root={root}
+          provider={provider}
         />
       ))}
     </Fragment>
@@ -257,7 +266,7 @@ interface Paged {
 
 /** What the thread did, turn by turn. */
 function Transcript({
-  thread: { id, kind, status, open },
+  thread: { id, kind, status, open, provider },
   recording,
   log,
 }: {
@@ -275,7 +284,8 @@ function Transcript({
   const { pages } = current;
   const lane = recording?.lanes.get(id);
   const root = lane?.root ?? null;
-  const over = lane?.ends.at(-1)?.how === "killed";
+  const end = lane?.ends.at(-1);
+  const over = end?.how === "killed";
   const hollow = kind in ELSEWHERE ? null : hollowWords(log);
   const spoken = spokenOf(status, turns);
   const killed = recording === null ? null : killedTurn(recording, id);
@@ -293,8 +303,10 @@ function Transcript({
             status={here ? status : null}
             killed={killed}
             unsent={over}
+            foreign={over && end.by !== null}
             ended={open === false}
             root={root}
+            provider={provider}
           />
         );
       })}
@@ -335,7 +347,7 @@ function Dock({ children }: { readonly children: React.ReactNode }): React.React
 function answeredIn(
   turns: readonly ThreadTurn[],
 ): { readonly seq: number; readonly decision: PermissionDecision } | null {
-  const last = turns.findLast(({ queued }) => !queued);
+  const last = turns.findLast(({ unstarted }) => unstarted === null);
   const ask = last?.items.findLast((item) => item.kind === "ask");
   return ask?.kind === "ask" && ask.answer !== null && ask.request.outcome === "waiting"
     ? { seq: ask.seq, decision: ask.answer }
@@ -365,6 +377,8 @@ export function ThreadTile({
   const { recording } = useRecorderFeed(appLog).state;
   const log = useThreadTurns(id);
   const answered = request === null ? answeredIn(log.turns) : null;
+  /** This window's own messages that stand in the transcript. */
+  const standing = new Set(log.turns.flatMap(({ prompt }) => prompt?.own ?? []));
   // Until the log is read nobody knows what the thread cost.
   const cost =
     recording === null
@@ -416,7 +430,7 @@ export function ThreadTile({
       ) : (
         <Dock key={`dock-${id}`}>
           {request !== null && <RequestCard key={request.seq} thread={thread} request={request} />}
-          <ThreadComposer thread={thread} cost={cost} />
+          <ThreadComposer thread={thread} cost={cost} standing={standing} />
         </Dock>
       )}
     </main>

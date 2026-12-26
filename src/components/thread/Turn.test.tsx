@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { Turn, type TurnProps } from "#components/thread/Turn";
 import type { ThreadStatus } from "#lib/thread/status";
-import { type StepKind, type ThreadTurn, turnsOf } from "#lib/thread/turns";
+import { receiptOf, type StepKind, type ThreadTurn, turnsOf } from "#lib/thread/turns";
 import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -119,6 +119,86 @@ describe("Turn", () => {
     expect(ending).toHaveTextContent("No File Edits Were Recorded.");
   });
 
+  it.each([
+    [{ outcome: "interrupted", cancelled: true }, {}, /^Stopped By You At \d\d:\d\d\. No /],
+    [{ outcome: "interrupted", cancelled: false }, {}, /^Stopped At \d\d:\d\d\./],
+    [
+      { outcome: "cut", cancelled: true },
+      {},
+      /^Stopped By You At \d\d:\d\d\. The Agent's Process Was Ended\./,
+    ],
+    [
+      { outcome: "cut", cancelled: true },
+      { killed: true, foreign: true },
+      /^Stopped At \d\d:\d\d\. The Agent's Process Was Ended\./,
+    ],
+    [
+      { outcome: "cut", cancelled: false },
+      {},
+      /^The Agent's Process Ended In The Middle Of This Turn\./,
+    ],
+  ] as const)("says who ended it: %j %j", (more, props, words) => {
+    const turn = { ...done.turn, ...more, end: NOW };
+    const { container } = show({ ...done, files: [], turn }, props);
+    const ending = container.querySelector(".ending");
+    expect(ending?.textContent).toMatch(words);
+    expect(ending?.hasAttribute("data-tone")).toBe(words.source.includes("In The Middle"));
+  });
+
+  const KILLED = "The Worker Was Killed Before This Message Was Sent";
+  const LOST = "Outcome Unknown. Whether This Message Was Sent Was Not Recorded.";
+  const REJECTED = "Turn Rejected: Boom\u202E";
+  const HAD_IT =
+    "Turn Rejected: AI Error: codex did not acknowledge turn/start within 30s; the session was shut down";
+  it.each([
+    ["waiting", true, null, LOST],
+    ["lost", false, null, LOST],
+    ["unsent", true, KILLED, `${KILLED}.`],
+    ["unsent", false, REJECTED, "This Message Was Not Sent. What It Reported"],
+    ["unsent", false, HAD_IT, "It Is Not Known Whether This Message Was Taken. What It Reported"],
+  ] as const)("says what became of a message with no turn: %s, %s, %s", (...one) => {
+    const [unstarted, ended, error, words] = one;
+    const turn = { ...done.turn, outcome: "open" as const, end: null, error };
+    const row = { ...done, unstarted, items: [], files: [], turn, receipt: receiptOf(turn, []) };
+    const { container } = show(row, { ended });
+    expect(container.querySelector(".ending")).toHaveTextContent(words);
+    expect(container).not.toHaveTextContent("Nothing Was Changed.");
+    expect(container.querySelector(".fold")).toBeNull();
+    expect(screen.queryByText(/^Working|^Queued/)).toBeNull();
+  });
+
+  it("calls a message queued that waits", () => {
+    const turn = { ...done.turn, outcome: "open" as const, end: null };
+    const { container } = show({ ...done, unstarted: "waiting", items: [], files: [], turn });
+    expect(screen.getByText("Queued")).toBeVisible();
+    expect(container.querySelector(".ending")).toBeNull();
+  });
+
+  it("says when only the start of a message was kept", () => {
+    const text = "a".repeat(256 * 1024);
+    show({ ...done, prompt: { text, seq: 1, cutFrom: 300_000, own: null } });
+    expect(screen.getByText("The First 256 KiB Of 293 KiB")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Show All That Was Saved" })).toBeVisible();
+  });
+
+  it("says where words were cut off by a stop", () => {
+    const [first] = done.items;
+    if (first === undefined) throw new Error("No item");
+    const { seq, at } = first;
+    show({ ...done, items: [{ kind: "say", seq, at, text: "The Tab", cut: true }] });
+    expect(screen.getByText("The Tab")).toBeVisible();
+    expect(screen.getByText("Cut Off Here")).toBeVisible();
+  });
+
+  it.each([
+    ["unsaved", "The Message For This Turn Was Not Saved"],
+    ["unloaded", "The Message For This Turn Is Not Loaded"],
+    ["nobody", "No Message Began This Turn"],
+  ] as const)("says why no message stands over it: %s", (wordless, words) => {
+    show({ ...done, prompt: null, wordless });
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(words);
+  });
+
   it("says that nothing was changed only when nothing that ran could have changed a file", () => {
     const as = (step: StepKind, end: number | null = NOW) => {
       const [first] = done.items.filter((item) => item.kind === "step");
@@ -196,7 +276,7 @@ describe("Turn", () => {
 
   it("cuts a long request until all of it is asked for", async () => {
     const text = "word ".repeat(200);
-    show({ ...done, prompt: { text, seq: 1 } });
+    show({ ...done, prompt: { text, seq: 1, cutFrom: null, own: null } });
     const heading = screen.getByRole("heading", { level: 2 });
     expect(heading).toHaveAttribute("data-cut");
     await userEvent.setup().click(screen.getByRole("button", { name: "Show All Of It" }));

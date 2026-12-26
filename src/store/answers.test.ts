@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { type AgentTranscript, useAgentSessionStore } from "#store/agent-sessions";
-import { answeredHere, askedInChats, openInChats, useAnswers } from "#store/answers";
+import { answeredHere, askedInChats, decisionsIn, openInChats, useAnswers } from "#store/answers";
 
 vi.mock("#lib/tauri", async (original) => ({
   ...(await original<typeof import("#lib/tauri")>()),
@@ -170,6 +170,39 @@ describe("useAnswers", () => {
   it("answers a sub-agent's request that outlived its worker's turn", async () => {
     await answer({ ...REQUEST, outcome: "unanswered", end: 1, endSeq: 41, outlived: true });
     expect(respond).toHaveBeenCalledTimes(1);
+  });
+
+  it("says of an answer that came too late that it counted for nothing", async () => {
+    vi.useFakeTimers({ now: 1000 });
+    chatAsks(40);
+    respond.mockResolvedValueOnce({ applied: false });
+    await answer();
+    expect(known()).toEqual({ state: "late", at: 1000 });
+    expect(rowState(40)).toBe("gone");
+    const { answers } = useAnswers.getState();
+    // The question is over, whoever ended it, and nobody here decided it.
+    expect(answeredHere(answers, new Map())).toEqual(new Map([[40, 1000]]));
+    expect(decisionsIn(answers, chat()?.items ?? [])).toEqual(new Map());
+    await answer();
+    expect(respond).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes a daemon that answers nothing for one that counted it", async () => {
+    respond.mockResolvedValueOnce(null);
+    await answer();
+    expect(known()).toMatchObject({ state: "sent", decision: "allow" });
+  });
+
+  it("leaves a row that the log has closed while the answer was on its way", async () => {
+    chatAsks(40);
+    const sent = answer();
+    useAgentSessionStore.getState().applyEvent({
+      type: "agent_permission_resolved",
+      seq: 41,
+      payload: { workerId: WORKER, turnId: "t-1", requestId: "0", by: "user", decision: "deny" },
+    });
+    await sent;
+    expect(rowState(40)).toBe("deny");
   });
 
   it("can answer again after a failure, and says why it failed", async () => {
