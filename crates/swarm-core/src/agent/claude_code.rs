@@ -52,14 +52,15 @@
 //! it (`command_lifecycle` `started`, or an echoing frame; on a CLI
 //! without `msg_lifecycle_v1`, its `system/init`), and only a started
 //! turn receives deltas, blocks, tool calls and permission requests. A
-//! `result` settles the in-flight turn when it echoes that turn's id, or
+//! frame that names another message never belongs to it. A `result` settles the in-flight turn when it echoes that turn's id, or
 //! when it echoes nothing while the turn is running (a zeroed crash
 //! result); anything else belongs to work SWARM did not start and is
 //! dropped. The log says that a turn started (`agent_turn_dispatched`) once
 //! the CLI is shown to have its message: the write of the message ended, a
 //! frame named it or belongs to the running turn, or teardown finds it
-//! written. Every event of the turn carries the seq of the message as its
-//! cause. What would start a later turn is switched off for the child:
+//! written. The write proves only that the pipe took a short message, so for
+//! a CLI that hangs the start says "written to the CLI", not "read by it".
+//! Every event of the turn carries the seq of the message as its cause. What would start a later turn is switched off for the child:
 //! background tasks (`DISABLE_BACKGROUND_TASKS_ENV`) and scheduled
 //! prompts (`DISABLE_CRON_ENV`) by environment, `Monitor` and
 //! `ScheduleWakeup` by the deny list, and workflows and messages from
@@ -115,10 +116,13 @@
 //! `INTERRUPT_GRACE` after accepting it, is the process killed. Teardown
 //! runs exactly once, in its own task: an idle session closes stdin and
 //! lets the CLI exit (it saves the session's totals on the way out), a
-//! busy one is killed, and a turn still in flight gets a synthesized
-//! settlement (Condition B, [`AgentSession::shutdown`]). A turn that a person
-//! stopped, by cancel or shutdown, settles with `cancelled`; one whose CLI
-//! died does not.
+//! busy one is killed. The CLI works on until it is dead, so teardown then
+//! reads its output to the end: what it still did is in the log, and a
+//! `result` it still wrote settles the turn. Only a turn that has none by
+//! then gets a synthesized settlement (Condition B,
+//! [`AgentSession::shutdown`]). A turn that a person stopped, by cancel or
+//! shutdown, settles with `cancelled`; one whose CLI died does not, and
+//! neither does one that ended well before the stop took hold.
 
 mod instructions;
 mod process;
@@ -141,6 +145,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tokio::sync::{Notify, oneshot, watch};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use self::process::{HandshakeError, Process, handshake, resolve_program};
@@ -784,10 +789,12 @@ impl ClaudeCodeAdapter {
                 control_waiters: HashMap::new(),
                 child: Some(child),
                 closing: false,
+                over: false,
             }),
             stdin,
             status: watch::Sender::new(Status::default()),
             teardown_started: AtomicBool::new(false),
+            output_ended: CancellationToken::new(),
             stderr_tail,
             teardown_cause: OnceLock::new(),
         });
@@ -846,8 +853,10 @@ impl ClaudeCodeSession {
                 .turn
                 .as_mut()
                 .filter(|current| current.id == turn && !current.cancelling)
+                .filter(|_| !shared.teardown_started.load(Ordering::Acquire))
             else {
-                // Stale, already settled, or already being cancelled.
+                // Stale, already settled, already being cancelled, or ending
+                // with its CLI, which nobody stopped.
                 return;
             };
             current.cancelling = true;
@@ -901,6 +910,9 @@ async fn answer(
         .map(|note| crate::redact::redact(&note));
     let (id, tool_use_id, input, delivery) = {
         let mut inner = shared.state.lock();
+        if inner.closing {
+            return Ok(false);
+        }
         let Some(ask) = inner.asks.get_mut(&req) else {
             return Ok(false);
         };
@@ -922,6 +934,7 @@ async fn answer(
     };
     let written = shared.stdin.write(line, &delivery).await;
     let mut inner = shared.state.lock();
+    let closing = inner.closing;
     match inner.asks.entry(req) {
         Entry::Occupied(mut ask) if ask.get().open.id() == id => match written {
             Ok(()) => {
@@ -929,6 +942,8 @@ async fn answer(
                 shared.sink.emit_with(event, from);
                 Ok(true)
             }
+            // Teardown ends the question, and nobody can answer it again.
+            Err(_) if closing => Ok(false),
             Err(error) => {
                 ask.get_mut().open.reopen();
                 Err(AppError::Ipc(format!(
@@ -952,7 +967,10 @@ impl AgentSession for ClaudeCodeSession {
         if inner.closing {
             return None;
         }
-        let turn = inner.turn.as_ref().map(|turn| OpenTurn {
+        // One without a start is not listed: its write can still fail, and then
+        // no event ever names it.
+        let begun = inner.turn.as_ref().filter(|turn| turn.has_begun());
+        let turn = begun.map(|turn| OpenTurn {
             turn_id: turn.id.clone(),
             started_at_ms: turn.started_at_ms,
             cancelling: turn.cancelling,
@@ -993,14 +1011,16 @@ impl AgentSession for ClaudeCodeSession {
                 .write(wire::user_turn(&turn.prompt, &turn_id), &delivery)
                 .await;
             let mut inner = shared.state.lock();
-            // A turn that is gone settled while this task slept, or teardown
-            // has claimed it and settles it: the settle carries this id.
+            // A turn that is gone settled while this task slept: the settle
+            // carries this id.
             if let Some(current) = inner.turn.as_mut().filter(|turn| turn.id == turn_id) {
                 match written {
                     Ok(()) => current.begin(shared),
                     // The CLI works on what it read of the message, and the
                     // log says so: the session ends this turn itself.
                     Err(_) if current.has_begun() => {}
+                    // So does the teardown that broke the write.
+                    Err(_) if inner.closing => {}
                     Err(error) => {
                         inner.turn = None;
                         shared.publish_in_flight(None);

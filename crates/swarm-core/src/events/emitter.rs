@@ -113,7 +113,7 @@ pub enum SwarmEvent {
     AgentSessionStarted(AgentSessionStartedPayload),
     /// A person's message, on disk before it enters the scheduler's queue.
     AgentTurnRequested(AgentTurnRequestedPayload),
-    /// The provider has the message; the first event of its turn.
+    /// The message is handed to the provider; the first event of its turn.
     AgentTurnDispatched(AgentTurnDispatchedPayload),
     /// One sub-message delta within a turn. EPHEMERAL — see
     /// [`crate::orchestration::is_persistent`]'s `AgentTurnDelta`
@@ -684,8 +684,12 @@ pub struct AgentTurnRequestedPayload {
     pub truncated: Option<bool>,
 }
 
-/// Payload for the `agent_turn_dispatched` event: the provider has the
-/// message, and the turn has an id.
+/// Payload for the `agent_turn_dispatched` event: the message is handed to
+/// the provider, and the turn has an id.
+///
+/// Codex acknowledged it. Claude Code acknowledges nothing, so there the
+/// message is written to the CLI, or the CLI's own output shows it: a CLI that
+/// hangs can have a short message in its pipe and never read it.
 ///
 /// Persisted. At most one per turn, before every other event of the turn. A
 /// turn without one never verifiably reached the provider.

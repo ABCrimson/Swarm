@@ -426,7 +426,7 @@ impl AgentSessionRegistry {
     /// by a [`SessionStop`], which [`Self::wait_stopped`] waits for. Every
     /// message that was written down for the worker has reached the
     /// scheduler, or was given up, is not sent and gets its ending with its row
-    /// ([`EventSink::emit_awaiting_seq_or`]).
+    /// (`EventSink::emit_awaiting_seq_or`).
     pub async fn begin_close(&self, worker_id: Uuid) -> ClosingGuard {
         let guard = self.mark_closing(worker_id);
         self.wait_in_flight(worker_id).await;

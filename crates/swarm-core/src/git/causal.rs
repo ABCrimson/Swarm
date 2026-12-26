@@ -41,10 +41,12 @@
 //!
 //! **An ending is not a turn.** A message that never reached its provider
 //! (withdrawn, or refused at dispatch) is ended by an `agent_turn_settled`
-//! too, under a `turnId` that no other row names. Such a settle carries the
-//! message's `requestId`, so a settle with one makes no turn unless another
-//! row of its turn is in range. A settle without one, as older builds wrote
-//! it, still does.
+//! too, under a `turnId` that no other row names. Such a settle is an error,
+//! carries the message's `requestId`, and knows no cost, number of turns or
+//! duration. One of that shape makes no turn unless another row of its turn
+//! is in range: an agent that crashed in a turn of which nothing else is in
+//! range ends it with the same shape, and is left out with them. Every other
+//! settle is the end of a turn.
 //!
 //! **Known scope boundary:** `AIChat.tsx`'s tool-driven side effects
 //! (correlated via the envelope `causeSeq`, not a payload `turnId`) are
@@ -176,6 +178,21 @@ pub struct CausalCommit {
     pub seq_from: u64,
     /// Inclusive end of that range.
     pub seq_to: u64,
+}
+
+/// Whether a settle has the shape of one that ends a message which never
+/// became a turn (see the module doc).
+fn may_be_unsent(settle: &serde_json::Value) -> bool {
+    let known = |field| settle.get(field).is_some_and(|value| !value.is_null());
+    payload_str(settle, "requestId").is_some()
+        && payload_str(settle, "status") == Some("error")
+        && !known("costUsd")
+        && !known("numTurns")
+        && settle
+            .get("durationMs")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+            == 0
 }
 
 /// The full causal record for one worker's `(seqFrom, seqTo]` range — the
@@ -357,9 +374,7 @@ pub fn build_ship_context(
             }
             "agent_turn_settled" => {
                 if let Some(turn_id) = payload_str(payload, "turnId") {
-                    // The ending of a message that never became a turn (see
-                    // the module doc).
-                    if payload_str(payload, "requestId").is_some() && !turns.has_run(turn_id) {
+                    if may_be_unsent(payload) && !turns.has_run(turn_id) {
                         continue;
                     }
                     let turn = turns.turn(turn_id);
@@ -825,6 +840,33 @@ mod tests {
         assert_eq!(ctx.turns[0].turn_id, "t1");
         assert_eq!(ctx.turns[0].status.as_deref(), Some("ok"));
         assert_eq!(ctx.turns[0].tool_calls, []);
+    }
+
+    /// A settle that tells of work is the end of a turn, though the range holds
+    /// nothing else of it. One that tells of none may be a message never sent.
+    #[test]
+    fn test_an_ending_alone_is_a_turn_when_it_tells_of_work() {
+        let me = Uuid::new_v4();
+        for (more, turns) in [
+            (serde_json::json!({ "status": "ok", "durationMs": 0 }), 1),
+            (serde_json::json!({ "costUsd": 0.5 }), 1),
+            (serde_json::json!({ "numTurns": 3 }), 1),
+            (serde_json::json!({ "durationMs": 7 }), 1),
+            (serde_json::json!({ "requestId": null }), 1),
+            (serde_json::json!({}), 0),
+        ] {
+            let mut settle = serde_json::json!({
+                "workerId": me, "turnId": "t1", "requestId": Uuid::nil(), "status": "error",
+                "costUsd": null, "numTurns": null, "durationMs": 0,
+            });
+            settle
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            let events = vec![ev(5, "agent_turn_settled", settle)];
+            let ctx = build_ship_context(events, me, 3, 9, false);
+            assert_eq!(ctx.turns.len(), turns, "{more}");
+        }
     }
 
     /// A turn that has only begun is a turn.

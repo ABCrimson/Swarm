@@ -417,7 +417,8 @@ page's title comes from it.
 reporting truncation), and `git::causal::build_ship_context` groups `agent_turn_dispatched`, `agent_block`,
 `agent_tool_call`, `agent_tool_result` and `agent_turn_settled` rows by `turnId` into turns with their tool
 calls, plus the range's `commit_created` rows. A message that was never sent is ended by a settle too, and is
-no turn: a settle with a `requestId` counts only beside another row of its turn. At most 200 turns are kept
+no turn: a settle that can be one (an error with a `requestId` and no cost, number of turns or duration) counts
+only beside another row of its turn. At most 200 turns are kept
 (`omittedTurnCount` counts the rest). A tool call's target comes from an allowlist of input keys (`path`, `file_path`, `filePath`, `command`, `cmd`,
 `pattern`, `url`, `query`, `name`), cut at 200 characters, never file contents.
 
@@ -445,7 +446,7 @@ session reach its `Arc<dyn AgentSession>` through the
 | Permissions | `can_use_tool` over `--permission-prompt-tool stdio`; an unanswered ask is denied after 10 min | server requests `…/requestApproval`, answered by `respond_permission`; any other server request is answered `-32601` |
 | Cancel (**Graceful**) | `interrupt` control request; kill fallback after 5 s without an ack or a further 10 s without a result | `turn/interrupt`; the thread survives |
 | Capabilities | partial deltas, resume, native cost, worktree aware, interactive permissions; no mid-turn steering | the same, except no native cost (token counts only) |
-| Teardown | idle: close stdin, 3 s grace, then a process-tree kill if it still runs; busy: a process-tree kill at once, then stdin closed | close stdin, 3 s grace, then a process-tree kill |
+| Teardown | idle: close stdin, 3 s grace, then a process-tree kill if it still runs; busy: a process-tree kill at once, then stdin closed. The turn stays open until the reader has handled what the CLI wrote before it died (at most 1 s more), so that work is logged and a `result` in it settles the turn | close stdin, 3 s grace, then a process-tree kill |
 
 - **Trust tiers** `restricted`, `standard` (default) and `write_enabled` are the only accepted
   `permissionMode` values ([ADR-0015](adr/0015-trust-tiers-closed-vocabulary.md)); `bypassPermissions`,
@@ -461,9 +462,10 @@ session reach its `Arc<dyn AgentSession>` through the
   means that the session has written neither a start nor a settle and never will, so the caller ends the
   message (`settle_unsent`). `send_turn` on a busy session is `AgentSessionBusy`.
 - **A turn starts once in the log.** The adapter writes `agent_turn_dispatched` when it first has proof that the
-  provider has the message (the write to Claude Code finished, Codex acknowledged `turn/start`, or the
+  message is with the provider (the write to Claude Code finished, Codex acknowledged `turn/start`, or the
   provider's own output shows it), before any other event of the turn. A settle without a start is a
-  message that never verifiably reached the provider.
+  message that never verifiably reached the provider. For Claude Code, which acknowledges nothing, a finished
+  write means that the message is in the CLI's stdin, not that the CLI read it.
 - **Exactly one `agent_permission_resolved` for each question**, before the settle of the turn it names. An
   answer in flight does not close its question: `Delivery` (`agent/delivery.rs`) says how far the line to the
   provider got, and both the row and the reply of `agent_permission_respond` follow it, so they agree when an

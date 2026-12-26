@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 use tokio::sync::{oneshot, watch};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[cfg(doc)]
@@ -84,16 +85,20 @@ impl TurnState {
     }
 
     /// Whether a frame belongs to this turn, which proves that the CLI has
-    /// its message. A frame that names the turn (`answers`) starts it, and any
-    /// other belongs to the turn that runs. Without lifecycle frames a turn
-    /// counts as running from the moment it is sent, so a frame that comes
-    /// while the message still waits for the stdin thread is not its own.
+    /// its message. A frame that names the turn (`answers`) starts it, one that
+    /// names another message is never its own, and one that names none belongs
+    /// to the turn that runs. Without lifecycle frames a turn counts as running
+    /// from the moment it is sent, so a frame that comes while the message still
+    /// waits for the stdin thread is not its own.
     pub(super) fn takes(&mut self, answers: Option<bool>) -> bool {
-        if answers == Some(true) {
-            self.running = true;
-            return true;
+        match answers {
+            Some(true) => {
+                self.running = true;
+                true
+            }
+            Some(false) => false,
+            None => self.running && (self.begun || self.delivery.credit()),
         }
-        self.running && (self.begun || self.delivery.credit())
     }
 
     /// Writes the turn's start, once. Whoever first has proof that the CLI has
@@ -133,8 +138,9 @@ pub(super) struct PendingAsk {
 /// task, behind one `parking_lot::Mutex` that is never held across an
 /// `.await` (the trait's concurrency contract).
 pub(super) struct Inner {
-    /// Whichever of "the turn's `result` arrives" and "teardown runs"
-    /// takes this first owns emitting the turn's ONE `agent_turn_settled`.
+    /// Whichever of "the turn's `result` arrives" and "teardown has read the
+    /// CLI's last line" takes this first owns emitting the turn's ONE
+    /// `agent_turn_settled`.
     pub(super) turn: Option<TurnState>,
     /// Whether the CLI emits `command_lifecycle` frames; `None` until the
     /// first frame that tells.
@@ -148,17 +154,22 @@ pub(super) struct Inner {
     /// Open `can_use_tool` asks by control request id. Each leaves the map
     /// in the critical section that emits its one
     /// `agent_permission_resolved` ([`Self::end_asks`], or the answer that
-    /// was written); teardown takes the whole map and emits theirs before the
-    /// settle. An ask whose answer is on its way stays until it is written.
+    /// was written); teardown takes what the CLI left in the map and emits
+    /// theirs before the settle. An ask whose answer is on its way stays until
+    /// it is written.
     pub(super) asks: HashMap<PermissionId, PendingAsk>,
     /// Host-initiated control requests awaiting their `control_response`.
     pub(super) control_waiters: HashMap<String, oneshot::Sender<ControlResponse>>,
     /// The child and its lease. Taken exactly once, by teardown.
     pub(super) child: Option<LeasedChild>,
-    /// Set by teardown in the same critical section that takes `turn`
-    /// and `child`: `send_turn` checks it under the same lock, so no turn
-    /// can be accepted once teardown has claimed the session.
+    /// Set by teardown in the same critical section that takes `child`:
+    /// `send_turn` checks it under the same lock, so no turn can be accepted
+    /// once teardown has claimed the session. The turn in flight stays, since
+    /// the CLI can still work on it, and end it, until it is dead.
     pub(super) closing: bool,
+    /// Teardown has ended what the CLI left open: whatever is still read
+    /// comes too late for the log.
+    pub(super) over: bool,
 }
 
 impl Inner {
@@ -232,6 +243,8 @@ pub(super) struct Shared {
     pub(super) stdin: StdinWriter,
     pub(super) status: watch::Sender<Status>,
     pub(super) teardown_started: AtomicBool,
+    /// Cancelled by the reader once it has handled the CLI's last line.
+    pub(super) output_ended: CancellationToken,
     /// The child's stderr tail, appended to a synthesized settlement error
     /// when no better cause is known.
     pub(super) stderr_tail: Arc<StderrTail>,

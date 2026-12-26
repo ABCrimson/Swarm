@@ -650,8 +650,9 @@ pub trait AgentSession: Send + Sync {
     /// would otherwise wait forever for an
     /// `agent_turn_settled` that never arrives. Every implementation of
     /// this method MUST itself emit a synthesized `agent_turn_settled`
-    /// (`status: `[`AgentTurnStatus::Error`]`) for any turn still in
-    /// flight at the moment `shutdown` runs. **Killed turns lose cost
+    /// (`status: `[`AgentTurnStatus::Error`]`) for a turn in flight that
+    /// the child has not ended with a receipt of its own by the time it is
+    /// dead. **Killed turns lose cost
     /// data** (no `result` line to read `total_cost_usd` from) — the
     /// synthesized settlement's `costUsd`/`usage` are `None`, honestly,
     /// not a fabricated estimate. See the trait's concurrency contract

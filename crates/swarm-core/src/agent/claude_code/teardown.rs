@@ -50,32 +50,35 @@ pub(super) async fn teardown(shared: &Arc<Shared>, stop: Stop) -> ExitSummary {
         })
 }
 
-/// Claims the in-flight turn, the open asks and the child in one critical
-/// section, stops the child and its process tree and reaps the child in
+/// How long teardown waits for the reader to handle the CLI's last lines once
+/// the CLI is dead. They are in the pipe by then, so this is reached only when
+/// a process that escaped the tree kill holds the pipe open.
+const OUTPUT_DRAIN_LIMIT: Duration = Duration::from_secs(1);
+
+/// Claims the child, stops it and its process tree and reaps the child in
 /// one blocking task ([`stop_tree`]: an idle CLI gets its stdin EOF and a
 /// grace to exit, a busy one is killed before its stdin closes; then
-/// [`reap_after_stop`]), writes the start of a turn whose message was written
-/// and that has none yet, ends the asks ([`End::Closed`]), synthesizes
-/// Condition B's settlement for a turn that never got its receipt, emits
-/// `agent_session_exited`, and publishes the exit summary. A stop that panics
+/// [`reap_after_stop`]), and waits until the reader has handled what the CLI
+/// wrote up to its death ([`OUTPUT_DRAIN_LIMIT`]). Until then the turn stays
+/// in flight: a CLI works on while it is being killed, so a tool call it still
+/// made is in the log, and a `result` it still wrote settles the turn as the
+/// CLI said. [`end_what_is_left`] then ends the rest, and this emits
+/// `agent_session_exited` and publishes the exit summary. A stop that panics
 /// is logged and the child's tree is still killed and the child reaped
 /// ([`kill_tree_and_reap`]); a reap whose task panics is logged and the
 /// teardown goes on with no exit status.
 async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
-    let (mut in_flight, asks, child) = {
+    let (busy, child) = {
         let mut inner = shared.state.lock();
         inner.closing = true;
-        let asks = mem::take(&mut inner.asks);
         inner.control_waiters.clear();
-        let turn = inner.turn.take();
-        shared.publish_in_flight(None);
-        (turn, asks, inner.child.take())
+        (inner.turn.is_some(), inner.child.take())
     };
     // An idle CLI ends its session at stdin EOF; a busy one is killed at
     // once (a zero grace kills before stdin closes, so the CLI cannot exit
     // on its EOF first). Either way the tree goes too: a Bash tool call's
     // processes run under the CLI.
-    let grace = if stop == Stop::Graceful && in_flight.is_none() {
+    let grace = if stop == Stop::Graceful && !busy {
         SHUTDOWN_GRACE
     } else {
         Duration::ZERO
@@ -137,44 +140,13 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
         signal: status.as_ref().and_then(signal_name),
     };
 
-    // The child is gone, so no write can still succeed: a message or an
-    // answer that is not written by now counts as never sent.
-    if let Some(turn) = &mut in_flight
-        && !turn.delivery.void_unfinished()
+    if tokio::time::timeout(OUTPUT_DRAIN_LIMIT, shared.output_ended.cancelled())
+        .await
+        .is_err()
     {
-        // The CLI has the message, though nothing it did said so.
-        turn.begin(&shared);
+        tracing::warn!(worker_id = %shared.worker_id, "claude code: something holds the dead CLI's stdout open; what it still writes is not read");
     }
-
-    // The command that gave an answer replies what this row says.
-    for ask in asks.into_values() {
-        if let Some((event, from)) = ask.open.end(End::Closed) {
-            shared.sink.emit_with(event, from);
-        }
-    }
-
-    if let Some(turn) = in_flight {
-        let detail = match shared.teardown_cause.get() {
-            Some(cause) => cause.clone(),
-            None => drained_stderr_snippet(&shared.stderr_tail).await,
-        };
-        let settled = AgentTurnSettledPayload {
-            worker_id: shared.worker_id,
-            turn_id: turn.id,
-            status: AgentTurnStatus::Error,
-            error: Some(format!("{PROCESS_EXITED_WITHOUT_RECEIPT} ({detail})")),
-            cost_usd: None,
-            usage: None,
-            duration_ms: 0,
-            num_turns: None,
-            cancelled: turn.cancelling.then_some(true),
-            request_id: turn.origin.request_id,
-        };
-        shared.sink.emit_with(
-            SwarmEvent::AgentTurnSettled(settled),
-            turn.origin.provenance(),
-        );
-    }
+    end_what_is_left(&shared).await;
 
     // Awaiting the ack orders the settlement above (if any) and this row
     // on disk before any caller learns the session is gone.
@@ -194,6 +166,62 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
     shared
         .status
         .send_modify(|status| status.exit = Some(summary));
+}
+
+/// Ends what the dead CLI left open, in one critical section: writes the start
+/// of a turn whose message was written and that has none yet, ends the asks
+/// ([`End::Closed`]) and synthesizes Condition B's settlement for a turn that
+/// never got its receipt. Nothing the reader still handles is logged after it.
+async fn end_what_is_left(shared: &Shared) {
+    // Read before the lock, for the turn that needs it.
+    let detail = match shared.teardown_cause.get() {
+        Some(cause) => cause.clone(),
+        None if shared.state.lock().turn.is_some() => {
+            drained_stderr_snippet(&shared.stderr_tail).await
+        }
+        None => String::new(),
+    };
+    let mut guard = shared.state.lock();
+    let inner = &mut *guard;
+    inner.over = true;
+    let in_flight = inner.turn.take();
+
+    // The child is gone, so no write can still succeed: a message or an
+    // answer that is not written by now counts as never sent.
+    let in_flight = in_flight.map(|mut turn| {
+        if !turn.delivery.void_unfinished() {
+            // The CLI has the message, though nothing it did said so.
+            turn.begin(shared);
+        }
+        turn
+    });
+
+    // The command that gave an answer replies what this row says.
+    for ask in mem::take(&mut inner.asks).into_values() {
+        if let Some((event, from)) = ask.open.end(End::Closed) {
+            shared.sink.emit_with(event, from);
+        }
+    }
+
+    if let Some(turn) = in_flight {
+        let settled = AgentTurnSettledPayload {
+            worker_id: shared.worker_id,
+            turn_id: turn.id,
+            status: AgentTurnStatus::Error,
+            error: Some(format!("{PROCESS_EXITED_WITHOUT_RECEIPT} ({detail})")),
+            cost_usd: None,
+            usage: None,
+            duration_ms: 0,
+            num_turns: None,
+            cancelled: turn.cancelling.then_some(true),
+            request_id: turn.origin.request_id,
+        };
+        shared.sink.emit_with(
+            SwarmEvent::AgentTurnSettled(settled),
+            turn.origin.provenance(),
+        );
+    }
+    shared.publish_in_flight(None);
 }
 
 /// Logs that teardown `step` failed with `error` (its task's

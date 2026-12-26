@@ -718,7 +718,7 @@ async fn a_message_only_the_teardown_knows_was_written_has_its_start() {
 /// message already: then the session wrote its start and ends it itself.
 #[tokio::test]
 async fn a_failed_write_ends_the_turn_only_when_the_cli_never_took_it() {
-    for (word, taken) in [("Work", true), ("Wait", false)] {
+    for (word, taken) in [("Work", true), ("Wait", false), ("Other", false)] {
         let harness = Harness::new();
         let session = harness.spawn("message_half_read.mjs").await;
         let input = requested(format!("{word} {}", "x".repeat(1 << 20)), 41);
@@ -766,6 +766,170 @@ fn no_frame_belongs_to_a_message_still_in_the_queue() {
     assert!(!named.takes(None), "queued behind the CLI's own work");
     assert!(!named.takes(Some(false)));
     assert!(named.takes(Some(true)), "a frame that names it is proof");
+    assert!(named.delivery.begin());
+    assert!(named.takes(None));
+    assert!(
+        !named.takes(Some(false)),
+        "a running turn has no part in another message"
+    );
+
+    let mut half_written = turn();
+    assert!(half_written.delivery.begin());
+    assert!(!half_written.takes(Some(false)));
+    assert!(
+        !half_written.delivery.is_written(),
+        "nor is a frame of another message proof of this one"
+    );
+}
+
+/// What the CLI still says of the turn before, once the next one runs, is not
+/// logged as the next one's: a block, a result, and a result nobody can read.
+#[tokio::test]
+async fn late_frames_of_the_turn_before_are_not_the_next_turns() {
+    let harness = Harness::new();
+    let session = harness.spawn("late_frames.mjs").await;
+    send(session.as_ref(), "a").await;
+    harness.recorder.wait_for("agent_turn_settled", 1).await;
+    let turn = send(session.as_ref(), "b").await;
+    harness.recorder.wait_for("agent_turn_settled", 2).await;
+    session.shutdown().await.expect("shutdown");
+
+    let texts: Vec<Value> = harness
+        .recorder
+        .payloads("agent_block")
+        .iter()
+        .map(|block| block["content"]["text"].clone())
+        .collect();
+    assert_eq!(texts, ["OF THIS TURN"]);
+    let settle = settled_for(&harness.recorder, &turn).remove(0);
+    assert_eq!(settle["status"], "ok", "{settle}");
+    assert_close(&settle["costUsd"], 0.2);
+}
+
+/// Even `queued` names the message, so the CLI has it: the start does not wait
+/// for a write that nobody reports.
+#[tokio::test]
+async fn a_queued_frame_starts_the_turn_it_names() {
+    let harness = Harness::new();
+    let session = harness
+        .adapter("message_queued.mjs")
+        .spawn_session(harness.spec())
+        .await
+        .expect("spawn");
+    let input = requested("go", 41);
+    // What `send_turn` does up to the write, for a caller that then leaves.
+    let shared = &session.shared;
+    let turn = TurnState::new("t".to_owned(), false, input.origin());
+    let line = wire::user_turn(&input.prompt, &turn.id);
+    let written = shared.stdin.write(line, &turn.delivery);
+    shared.publish_in_flight(Some(&turn));
+    shared.state.lock().turn = Some(turn);
+    written.await.expect("the CLI reads it");
+    harness.recorder.wait_for("agent_turn_dispatched", 1).await;
+    session.shutdown().await.expect("shutdown");
+}
+
+/// The CLI works on until the kill lands. What it did and told until then is in
+/// the log, and a turn that it ended well by then was not cut off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_the_cli_did_before_it_was_killed_is_in_the_log() {
+    for (prompt, calls) in [("go", 1), ("go", 1), ("go", 1), ("burst", 3000)] {
+        let harness = Harness::new();
+        let session = harness.spawn("finishes_while_killed.mjs").await;
+        let turn = send(session.as_ref(), prompt).await;
+        harness.recorder.wait_for("agent_turn_dispatched", 1).await;
+        let told = harness.cwd.join("told.txt");
+        if prompt == "burst" {
+            wait_for("the last line in the pipe", || told.exists().then_some(())).await;
+        }
+        session.shutdown().await.expect("shutdown");
+
+        let settle = settled_for(&harness.recorder, &turn).remove(0);
+        if told.exists() {
+            assert_eq!(harness.recorder.count("agent_tool_call"), calls);
+            assert_eq!(harness.recorder.count("agent_tool_result"), calls);
+            assert_eq!(settle["status"], "ok", "{settle}");
+            assert_eq!(settle.get("cancelled"), None, "{settle}");
+            assert_close(&settle["costUsd"], 0.5);
+        } else {
+            // The kill was faster, as a signal on Unix is.
+            assert_eq!(settle["cancelled"], true, "{settle}");
+        }
+        assert_eq!(
+            harness.recorder.kinds().last().map(String::as_str),
+            Some("agent_session_exited")
+        );
+    }
+}
+
+/// The host gives the CLI up for a line it cannot take, and while that teardown
+/// runs somebody cancels the turn and stops the session: neither ended it.
+#[tokio::test]
+async fn a_stop_during_a_teardown_nobody_asked_for_is_no_stop() {
+    let harness = Harness::new();
+    let session = harness.spawn("oversized_line.mjs").await;
+    let turn = send(session.as_ref(), "go").await;
+    wait_for("the teardown", || {
+        session.snapshot().is_none().then_some(())
+    })
+    .await;
+    session.cancel(turn.clone()).await.expect("cancel");
+    session.shutdown().await.expect("shutdown");
+    let settle = settled_for(&harness.recorder, &turn).remove(0);
+    assert_eq!(settle["status"], "error");
+    assert_eq!(settle.get("cancelled"), None, "{settle}");
+}
+
+/// A stop that comes too late stopped nothing, and one that this host never
+/// sent is a stop all the same. The question says what the settle says.
+#[tokio::test]
+async fn a_turn_is_cancelled_when_its_receipt_says_so() {
+    for (scenario, cancel, cancelled) in [
+        ("ends_well_when_interrupted.mjs", true, false),
+        ("aborts_by_itself.mjs", false, true),
+    ] {
+        let harness = Harness::new();
+        let session = harness.spawn(scenario).await;
+        let turn = send(session.as_ref(), "go").await;
+        if cancel {
+            session.cancel(turn.clone()).await.expect("cancel");
+        }
+        harness.recorder.wait_for("agent_turn_settled", 1).await;
+        session.shutdown().await.expect("shutdown");
+        let settle = settled_for(&harness.recorder, &turn).remove(0);
+        assert_eq!(settle["cancelled"] == true, cancelled, "{settle}");
+        assert_eq!(settle["status"] == "ok", !cancelled, "{settle}");
+        for question in resolved(&harness.recorder) {
+            assert_eq!(question["by"], "turn_cancelled");
+        }
+        assert_eq!(resolved(&harness.recorder).len(), usize::from(cancelled));
+    }
+}
+
+/// The write of a message can still fail, and then no event ever names its
+/// turn. A client that attaches meanwhile must not see it run.
+#[tokio::test]
+async fn a_turn_is_listed_once_the_log_has_its_start() {
+    let harness = Harness::new();
+    let session = harness.spawn("message_half_read.mjs").await;
+    let input = requested(format!("Wait {}", "x".repeat(1 << 20)), 41);
+    let mut sent = session.send_turn(input);
+    // The pipe is full long before, and nobody empties it.
+    tokio::time::timeout(Duration::from_millis(300), &mut sent)
+        .await
+        .expect_err("the write is under way");
+    let listed = snapshot(session.as_ref()).turn;
+    std::fs::write(harness.cwd.join("swarm-fake-claude.release"), "").expect("release");
+    sent.await.expect_err("the CLI is gone");
+    // Last: a CLI left waiting keeps a failed test from ending.
+    assert_eq!(listed, None);
+    session.shutdown().await.expect("shutdown");
+
+    let session = harness.spawn("hang_mid_turn.mjs").await;
+    let turn = send(session.as_ref(), "go").await;
+    let listed = snapshot(session.as_ref()).turn.map(|turn| turn.turn_id);
+    assert_eq!(listed, Some(turn));
+    session.shutdown().await.expect("shutdown");
 }
 
 /// On a CLI without `command_lifecycle` frames the turn starts with its
@@ -1191,6 +1355,59 @@ async fn an_answer_being_written_counts_when_the_turn_ends_and_not_when_the_cli_
         };
         assert_eq!(row["by"], by, "{prompt}");
     }
+}
+
+/// The CLI asks something else under the id while the answer is half written.
+/// That answer ends neither question, and the second one stays open.
+#[tokio::test]
+async fn an_answer_to_a_replaced_question_does_not_end_the_one_after_it() {
+    let harness = Harness::new();
+    let session = harness.spawn("ask_half_read.mjs").await;
+    send(session.as_ref(), "again").await;
+    let ask = pending_ask(&harness.recorder).await;
+    let applied = answer(session.as_ref(), &ask, PermissionDecision::Allow, None).await;
+    assert!(!applied, "the CLI took the question back");
+    let [open] = &snapshot(session.as_ref()).open_permissions[..] else {
+        panic!("the second question is open")
+    };
+    assert_eq!(open.tool, "Bash");
+    session.shutdown().await.expect("shutdown");
+    let by: Vec<Value> = resolved(&harness.recorder)
+        .iter()
+        .map(|row| row["by"].clone())
+        .collect();
+    assert_eq!(by, ["provider", "session_closed"]);
+}
+
+/// Whoever answered went away at once: the answer is still written, and the log
+/// still says who gave it.
+#[tokio::test]
+async fn an_answer_whose_caller_left_has_its_row() {
+    let harness = Harness::new();
+    let session = harness.spawn("ask_half_read.mjs").await;
+    send(session.as_ref(), "take").await;
+    let ask = pending_ask(&harness.recorder).await;
+    {
+        let id = ask["requestId"].as_str().expect("an id").to_owned();
+        let mut answer = session.respond_permission(id, PermissionDecision::Allow, None);
+        tokio::select! {
+            biased;
+            _ = &mut answer => unreachable!("the answer is not written yet"),
+            () = std::future::ready(()) => {}
+        }
+    }
+    harness
+        .recorder
+        .wait_for("agent_permission_resolved", 1)
+        .await;
+    session.shutdown().await.expect("shutdown");
+    let [row] = &resolved(&harness.recorder)[..] else {
+        panic!("one row")
+    };
+    assert_eq!(
+        (&row["by"], &row["decision"]),
+        (&json!("user"), &json!("allow"))
+    );
 }
 
 /// The answer and the end of the turn in the same instant, many times: the

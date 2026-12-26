@@ -1,6 +1,7 @@
 // A CLI without `command_lifecycle` frames that reads a long message only in
 // part. One that begins with "Work" gets a block at once, as if it were
-// whole. Once `swarm-fake-claude.release` exists in its working directory the
+// whole; for one that begins with "Other", that block names another message.
+// Once `swarm-fake-claude.release` exists in its working directory the
 // CLI exits, which fails the host's write, and leaves a process that holds
 // its stdout, so the host sees no end of the session. That process ends with
 // the working directory. Synthetic: no capture.
@@ -24,8 +25,9 @@ export default async function messageHalfRead(cli) {
   await chunk();
   const part = String(await chunk());
   process.stdin.pause();
-  if (part.includes('"text":"Work')) {
-    cli.emit(f.init(), f.status(), f.messageStart(), f.textBlock(0, "HALF"));
+  const of = part.includes('"text":"Other') ? { turn: { uuid: "another-message" } } : undefined;
+  if (of || part.includes('"text":"Work')) {
+    cli.emit(f.init(), f.status(), f.messageStart(of), f.textBlock(0, "HALF", of));
   }
   const poll = setInterval(() => {
     if (!existsSync("swarm-fake-claude.release")) return;

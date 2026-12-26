@@ -71,6 +71,9 @@ pub(crate) fn turn_faults(events: &[Value]) -> Vec<String> {
                 if !started.contains(turn) {
                     faults.push(format!("{kind} of turn {turn} before its start"));
                 }
+                if settled.contains(turn) {
+                    faults.push(format!("{kind} of turn {turn} after its end"));
+                }
             }
             "agent_turn_settled" => {
                 if !settled.insert(turn) {
@@ -218,6 +221,10 @@ mod tests {
             (
                 vec![of("agent_turn_delta")],
                 "agent_turn_delta of turn t before its start",
+            ),
+            (
+                vec![start(), settled("t"), of("agent_block")],
+                "agent_block of turn t after its end",
             ),
             (vec![settled("t"), settled("t")], "turn t settled twice"),
             (vec![ended("t"), ended("u")], "request r ended twice"),
