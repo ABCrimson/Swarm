@@ -90,6 +90,7 @@ interface Payload {
   readonly diff?: unknown;
   readonly type?: unknown;
   readonly move_path?: unknown;
+  readonly networkApprovalContext?: unknown;
 }
 
 const NOTHING: Payload = {};

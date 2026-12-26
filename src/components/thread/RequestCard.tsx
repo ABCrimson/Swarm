@@ -27,6 +27,7 @@ import {
   type CardSays,
   type Evidence,
   exactOf,
+  isUnsaid,
   readEvidence,
   recordedEvidence,
   SHELLS,
@@ -425,7 +426,8 @@ function PathText({ path }: { readonly path: string }): React.ReactNode {
  * there when the press begins and when it ends. The first line, which names the
  * tool or begins the command, must have been there for as long once. A press on
  * a held Allow reads on instead, from the first row that was not shown yet.
- * Whoever scrolls past lines may allow, and is told how many. Deny waits only
+ * Whoever scrolls past lines may allow, and is told how many. A request that
+ * does not say what it would run can only be denied (`isUnsaid`). Deny waits only
  * for the card to stand still, because refusing what nobody has read is safe.
  * Key it by the request's `seq`: another question is another card.
  */
@@ -508,6 +510,7 @@ export function RequestCard({
   });
 
   const seen = evidence !== null && begun && shown;
+  const unsaid = evidence !== null && isUnsaid(request.tool, evidence);
   const note = (): void => {
     const deny = armedNow.current && !rest.pausedNow.current;
     const allow = deny && !held.pausedNow.current && seen && readable();
@@ -573,6 +576,7 @@ export function RequestCard({
     // Every press that comes too early begins the pause again, so no run of quick presses gets through.
     const early = !fair || held.pausedNow.current;
     const read = seen && readable();
+    if (unsaid) return;
     if (!early && read && allow) {
       send("allow");
       return;
@@ -590,15 +594,17 @@ export function RequestCard({
   // One short line, whose room is always kept: the buttons beside it must not move for it.
   const hold =
     evidence !== null
-      ? !known
-        ? ""
-        : seen
-          ? pastOf(rows.passed)
-          : stuck !== null
-            ? holdOf(what, stuck, "End")
-            : shown
-              ? holdOf(what, start.at, "Start")
-              : holdOf(what, at, "End")
+      ? unsaid
+        ? "It Does Not Say What It Would Run"
+        : !known
+          ? ""
+          : seen
+            ? pastOf(rows.passed)
+            : stuck !== null
+              ? holdOf(what, stuck, "End")
+              : shown
+                ? holdOf(what, start.at, "Start")
+                : holdOf(what, at, "End")
       : unread !== null
         ? ""
         : isLogged(request)
@@ -662,7 +668,7 @@ export function RequestCard({
         <dl className="ask-facts">
           {thread.tier !== null && <Fact name="Why It Asks">Trust Tier {titled(thread.tier)}</Fact>}
           {place !== null && (
-            <Fact name={runsIn == null ? "Worktree" : "Runs In"}>
+            <Fact name="Worktree">
               <code dir="ltr">
                 <PathText path={place} />
               </code>
@@ -715,7 +721,7 @@ export function RequestCard({
           <button
             type="button"
             className="button main"
-            aria-disabled={!denies || held.paused || !seen}
+            aria-disabled={!denies || held.paused || !seen || unsaid}
             aria-describedby={unread === null ? holdId : faultId}
             onClick={onAllow}
           >

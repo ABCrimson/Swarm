@@ -16,8 +16,23 @@ export const SHELLS: ReadonlySet<string> = new Set(["Bash", "PowerShell", "comma
 /** Codex's request for a patch. It names only an item: what it would write is in that item's own call. */
 const PATCH = "fileChange";
 
+/** The command of an input; null where it is missing or blank, which would be drawn as nothing. */
+function commandOf(input: unknown): string | null {
+  const typed = text(fields(input).command);
+  return typed?.trim() ? typed : null;
+}
+
 const runsCommand = (tool: string, input: unknown): boolean =>
-  SHELLS.has(tool) && text(fields(input).command) !== null;
+  SHELLS.has(tool) && commandOf(input) !== null;
+
+/**
+ * Whether a request of Codex's to run something does not say what. Codex may leave the command out, which
+ * is right only for one that names a host to reach instead. Nobody may allow what is not said.
+ */
+export const isUnsaid = (tool: string, input: unknown): boolean =>
+  tool === "commandExecution" &&
+  commandOf(input) === null &&
+  fields(input).networkApprovalContext == null;
 
 /** What is asked for, in the shell's words. */
 export function askedFor({ tool, input }: PermissionRequest): string {
@@ -162,8 +177,8 @@ const NOTHING: CardSays = new Set();
  * `card` the lines stand alone, beside a name of the tool.
  */
 export function exactOf(all: Evidence, tool: string, card?: CardSays): Exact {
-  const { command, changes } = fields(all);
-  const typed = text(command);
+  const { changes } = fields(all);
+  const typed = commandOf(all);
   const patch = tool === PATCH && isPatch(changes) ? changes : null;
   const first = typed !== null ? "command" : patch !== null ? "changes" : null;
   const folds = typed !== null && tool === "commandExecution" && card !== undefined;
@@ -171,7 +186,9 @@ export function exactOf(all: Evidence, tool: string, card?: CardSays): Exact {
   const rest: string[] = [];
   const folded: string[][] = [];
   for (const [field, value] of Object.entries(all)) {
-    if (value == null || field === first) continue;
+    // Codex writes null for a field that it leaves out. To any other tool null is what it is given.
+    if (value === undefined || (value === null && CODEX_ASKS.has(tool)) || field === first)
+      continue;
     if (first !== null && saidElsewhere(field, value, tool, card ?? NOTHING)) continue;
     const lines = linesOf(`${field}: ${shown(value)}`);
     if (folds && isForPrograms(field, value)) folded.push(lines);

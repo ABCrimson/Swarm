@@ -78,10 +78,14 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   tool that the title does not name is the first of them, bare as no field is, and a directory that is not the thread's
   own worktree is one too. The card leaves out of the lines only what it says itself (`CardSays`): beside a shell's
   command its directory and its description, which is a remark of the agent's, and beside a request of Codex's the
-  reason. To every other tool a description is input to act on, so all of its fields are lines.
-- **The card says "Runs In" only when the request names the place.** Claude Code's names none, and its shell stays where
-  the command before it went: after `cd sub` the next one runs in `sub`. There the fact is "Worktree", which says no
-  more than whose thread it is.
+  reason. To every other tool a description is input to act on, so all of its fields are lines, those that are null
+  too. Codex alone writes null for what it leaves out.
+- **What a request does not say cannot be allowed** (`isUnsaid`, for the card and the classic chat). Codex may leave the
+  command out, or blank, which is right only where it names a host to reach instead. Such a card asks "For Permission",
+  Allow is held for good, and Deny works.
+- **The card names the thread's worktree, and claims no more of the place.** Claude Code's requests name none, and its
+  shell stays where the command before it went: after `cd sub` the next one runs in `sub`. A place that a request names
+  and that is another is a line, so where there is none the command runs in that worktree or the request does not say.
 - **The card opens at its top, always.** WebKit scrolls to what was focused a moment later, and to whatever has the
   focus by then, so a thread that is opened by two quick keys would show its question without who asks, the deadline and
   the reason. For the first 500 ms only a person scrolls what is asked (`useOpensAtTop`).

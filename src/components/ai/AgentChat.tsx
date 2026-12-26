@@ -12,6 +12,7 @@ import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/
 import { errorMessage } from "#lib/is-error";
 import { isUnacknowledged } from "#lib/recorder/recording";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
+import { isUnsaid } from "#lib/thread/ask";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { isOutcomeUnknown } from "#lib/transport";
 import {
@@ -377,7 +378,7 @@ function PermissionRow({
   // Codex's fileChange request names only its item: the paths and diff being approved are on that item's own tool call (same id, sent first).
   const isPatch = payload.tool === "fileChange";
   const request = toRecord(payload.input);
-  const { itemId, command, networkApprovalContext } = request;
+  const { itemId } = request;
   const patch = isPatch
     ? items.findLast(
         (row): row is Extract<AgentTranscriptItem, { kind: "tool_call" }> =>
@@ -401,13 +402,7 @@ function PermissionRow({
 
   const whole = useWholeRequest(item, isPatch && patch === undefined);
   const missingId = useId();
-  // Codex may leave the command out, which is right only for a request that names a host to reach instead.
-  const unnamed =
-    waiting &&
-    whole.kind === "whole" &&
-    payload.tool === "commandExecution" &&
-    networkApprovalContext == null &&
-    !(typeof command === "string" && command.trim() !== "");
+  const unnamed = waiting && whole.kind === "whole" && isUnsaid(payload.tool, payload.input);
   const unnamedId = useId();
   const { expiresAtMs } = item;
   useEffect(() => {

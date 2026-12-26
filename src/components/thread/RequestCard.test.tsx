@@ -141,7 +141,7 @@ describe("RequestCard", () => {
       const request = { ...long, seq: 1, input: { command: "ls", cwd } };
       feed.recording = { ...recording, requests: new Map([[1, request]]) };
       render(<RequestCard thread={{ ...rowFor(request), worktreePath: cwd }} request={request} />);
-      const place = screen.getByText("Runs In").nextElementSibling?.querySelector("code");
+      const place = screen.getByText("Worktree").nextElementSibling?.querySelector("code");
       expect([...(place?.children ?? [])].map((name) => name.textContent)).toEqual(parts);
       expect([...(place?.querySelectorAll("bdi") ?? [])].map((run) => run.textContent)).toEqual(
         parts.flatMap((part) => part.match(/[\u05D0-\u05EA]+/g) ?? []),
@@ -626,7 +626,7 @@ describe("RequestCard", () => {
   it("says where it would run, and puts a place that is not the thread's own among the lines", () => {
     const own = "/home/dev/.swarm/worktrees/harbor-5c1e90fa/w-963cca9c";
     const codex = requestAt(492_542);
-    const place = () => screen.queryByText("Runs In")?.nextElementSibling?.textContent;
+    const place = () => screen.queryByText("Worktree")?.nextElementSibling?.textContent;
     const lines = () =>
       [...document.querySelectorAll(".exact-line")].map((line) => line.textContent?.trimEnd());
     const first = render(
@@ -694,6 +694,50 @@ describe("RequestCard", () => {
     expect(well).toHaveTextContent(`mcp__harbor__deploy wipe cwd: ${cwd}`);
     expect(screen.queryByText("Runs In")).toBeNull();
     expect(screen.getByText("Worktree")).toBeVisible();
+  });
+
+  it("shows a field that a tool of Claude Code was given as null", () => {
+    const input = { database: "prod", where: null };
+    const request = { ...long, seq: 1, tool: "mcp__db__delete_rows", input };
+    feed.recording = { ...recording, requests: new Map([[1, request]]) };
+    show(request);
+    expect(screen.getByRole("region", { name: "The Exact Request, 3 Lines" })).toHaveTextContent(
+      "mcp__db__delete_rows database: prod where: null",
+    );
+  });
+
+  it.each([
+    ["null", { command: null, kind: "command" }],
+    ["blank", { command: " \n", kind: "command" }],
+    ["absent", { kind: "command" }],
+    ["absent from what types into a terminal", { command: null, kind: "writeStdin" }],
+  ])("never allows a request of Codex's whose command is %s", async (_, input) => {
+    installIntersectionObserver({ intersecting: true });
+    const asked = { ...requestAt(492_542), seq: 1, input };
+    feed.recording = { ...recording, requests: new Map([[1, asked]]) };
+    show(asked);
+    expect(screen.getByText("Codex Asks For Permission")).toBeVisible();
+    await wait(5000);
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Allow Once")).toHaveAccessibleDescription("It Does Not Say What It Would Run");
+    press("Allow Once");
+    await wait(1000);
+    press("Allow Once");
+    expect(answers()).toEqual([]);
+    press("Deny");
+    expect(answers()).toEqual(["deny"]);
+  });
+
+  it("allows a request of Codex's without a command that names a host to reach", async () => {
+    const networkApprovalContext = { host: "crates.io", protocol: "https" };
+    const input = { command: null, kind: "command", networkApprovalContext };
+    installIntersectionObserver({ intersecting: true });
+    const asked = { ...requestAt(492_542), seq: 1, input };
+    feed.recording = { ...recording, requests: new Map([[1, asked]]) };
+    show(asked);
+    await wait(5000);
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
   });
 
   it("says a shell's description beside its lines", () => {

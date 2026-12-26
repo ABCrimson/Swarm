@@ -118,6 +118,14 @@ describe("exactOf", () => {
     expect(onCard(input, "commandExecution").lines).toEqual(["ls"]);
     expect(exactOf(input, "commandExecution", new Set()).lines).toEqual(["ls", ...rest]);
     expect(exactOf(input, "commandExecution").lines).toEqual(["ls", ...rest]);
+    // Codex writes null for what it leaves out. To another tool null is what it was given.
+    const none = { command: "ls", where: null, more: undefined };
+    expect(exactOf(none, "commandExecution").lines).toEqual(["ls"]);
+    expect(exactOf(none, "Bash").lines).toEqual(["ls", "where: null"]);
+    expect(exactOf({ limit: null }, "mcp__db__wipe", new Set()).lines).toEqual([
+      "mcp__db__wipe",
+      "limit: null",
+    ]);
   });
 
   it("says when Codex asks for something else than to run the command", () => {
