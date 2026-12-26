@@ -40,7 +40,8 @@
 //! directory refuses to spawn rather than fall back to the operator's
 //! home. `kill_worker` deletes a worker's home
 //! (`CodexAdapter::remove_worker_home`) once the worker is gone and every
-//! child started in that home has been reaped.
+//! child started in that home has been reaped, and the next start of SWARM
+//! deletes what is left (`CodexAdapter::sweep_homes`).
 //!
 //! ## Session lifecycle
 //!
@@ -303,12 +304,14 @@ impl CodexAdapter {
     /// every Codex child started in the home has been reaped: a spawn a kill
     /// abandoned mid-handshake is stopped in the background. A missing
     /// home, or an adapter without a data directory, has nothing to remove.
-    /// The file I/O runs on the blocking pool.
+    /// The file I/O runs on the blocking pool, and is tried again for a few
+    /// seconds while something holds the home (`PrivateHomes::remove`).
     ///
     /// # Errors
     ///
     /// [`AppError::Ai`] when a child still runs after the wait (the home is
-    /// kept) or the removal fails.
+    /// kept), [`AppError::Io`] when the removal fails to the end. Either way
+    /// [`Self::sweep_homes`] deletes the home at the next start.
     pub(crate) async fn remove_worker_home(&self, worker_id: Uuid) -> Result<(), AppError> {
         let Some(homes) = self.homes.clone() else {
             return Ok(());
@@ -326,6 +329,39 @@ impl CodexAdapter {
             .await
             .map_err(|e| AppError::Ai(format!("the codex home removal task failed: {e}")))??;
         Ok(())
+    }
+
+    /// Deletes the homes of an earlier run: those whose removal failed, and
+    /// those of workers that ended with SWARM itself. No worker outlives the
+    /// run it belongs to, so before the first one is spawned every home there
+    /// is has no owner, and that is when to call this. It lists them at once
+    /// and deletes them on a thread of its own, so a home made later is safe
+    /// and nobody waits. One that cannot be deleted is logged and left to the
+    /// start after.
+    pub(crate) fn sweep_homes(&self) {
+        let Some(homes) = self.homes.clone() else {
+            return;
+        };
+        let gone = homes.owners();
+        if gone.is_empty() {
+            return;
+        }
+        let sweep = move || {
+            for worker_id in gone {
+                match homes.remove(worker_id) {
+                    Ok(()) => {
+                        tracing::info!(%worker_id, "deleted the Codex home of a worker that is gone")
+                    }
+                    Err(error) => {
+                        tracing::warn!(%worker_id, %error, "could not delete the Codex home of a worker that is gone; the next start tries again")
+                    }
+                }
+            }
+        };
+        let thread = std::thread::Builder::new().name("codex-home-sweep".to_owned());
+        if let Err(error) = thread.spawn(sweep) {
+            tracing::warn!(%error, "could not start the sweep of old Codex homes");
+        }
     }
 
     /// This adapter's sink, timeouts and private homes, driving

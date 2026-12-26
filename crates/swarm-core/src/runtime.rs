@@ -211,6 +211,8 @@ impl Runtime {
         let claude_adapter = Arc::new(ClaudeCodeAdapter::new(sink.clone()));
         let codex_adapter =
             Arc::new(CodexAdapter::new(sink.clone()).with_data_dir(&paths.data_dir));
+        // Under the data directory's lock, and before any worker exists.
+        codex_adapter.sweep_homes();
         let agent_session_registry = AgentSessionRegistry::new();
         let scheduler = Arc::new(AgentScheduler::new(AgentSchedulerConfig::default(), {
             let (sessions, sink) = (agent_session_registry.clone(), sink.clone());
@@ -916,6 +918,30 @@ mod tests {
         let closed = json!("The App Closed Before This Message Was Sent");
         assert_eq!(endings(&dir, &waiting), [(closed, json!(true))]);
         end_shell(&runtime, id);
+    }
+
+    /// Homes that an earlier run could not delete, or left at its end, go at
+    /// the next start. A worker's own stays, and so does what is no home.
+    #[tokio::test]
+    async fn test_start_deletes_the_codex_homes_whose_workers_are_gone() {
+        let (dir, _cleanup) = temp_dir("runtime-sweep");
+        let homes = dir.join(crate::agent::codex::home::HOMES_DIR);
+        let left = [Uuid::new_v4(), Uuid::new_v4()].map(|id| homes.join(id.to_string()));
+        for home in left.iter().chain([&homes.join("notes")]) {
+            std::fs::create_dir_all(home.join("sessions")).unwrap();
+            std::fs::write(home.join("sessions").join("rollout.jsonl"), "hello").unwrap();
+        }
+        let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+        let live = homes.join(Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&live).unwrap();
+
+        wait_for("the sweep", || {
+            left.iter().all(|home| !home.exists()).then_some(())
+        })
+        .await;
+        assert!(live.exists(), "a home made after the start has an owner");
+        assert!(homes.join("notes").join("sessions").exists());
+        runtime.shutdown(Duration::from_secs(1)).await.unwrap();
     }
 
     /// A Codex that does not go when its stdin closes is killed within the

@@ -1682,6 +1682,33 @@ fn removing_a_private_home_deletes_its_auth_copy_and_a_missing_home_is_ok() {
     );
 }
 
+/// Something can still hold a file in the home when its worker is gone. A file
+/// where the home should be stands for it: no directory can be deleted there.
+#[test]
+fn a_home_that_is_held_is_removed_once_it_is_free() {
+    let scratch = Scratch::new();
+    let homes = PrivateHomes::new(&scratch.data_dir(), None);
+    let worker = Uuid::new_v4();
+    let held = scratch.data_dir().join(HOMES_DIR).join(worker.to_string());
+    std::fs::create_dir_all(scratch.data_dir().join(HOMES_DIR)).expect("create the homes");
+    std::fs::write(&held, "held").expect("hold the home");
+
+    let limit = Duration::from_millis(300);
+    let started = Instant::now();
+    homes
+        .remove_within(worker, limit)
+        .expect_err("it is held to the end");
+    assert!(started.elapsed() >= limit, "it gave up early");
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(limit);
+            std::fs::remove_file(&held).expect("free the home");
+        });
+        homes.remove_within(worker, WAIT).expect("it is free");
+    });
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_adapter_removes_an_ended_workers_home() {
     let h = Harness::new("handshake.script");
@@ -1704,6 +1731,35 @@ async fn the_adapter_removes_an_ended_workers_home() {
         .remove_worker_home(h.worker_id)
         .await
         .expect("an adapter without a data directory has no home to remove");
+}
+
+/// Codex leaves the clone of its plugin catalog running when it exits. The
+/// stop ends that too, so the home, and every message in it, is deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_codex_leaves_running_ends_with_it_and_frees_the_home() {
+    for h in [
+        Harness::new("leaves_a_clone.script"),
+        Harness::through_npm_shim("../codex/leaves_a_clone.script", test_timeouts()),
+    ] {
+        let session = h.spawn().await;
+        let home = h
+            .scratch
+            .data_dir()
+            .join(HOMES_DIR)
+            .join(h.worker_id.to_string());
+        let clone: u32 = wait_for("the clone", || {
+            let pid = std::fs::read_to_string(home.join("clone.pid")).ok()?;
+            pid.parse().ok()
+        })
+        .await;
+        let exit = session.shutdown().await.expect("shutdown");
+        assert_eq!(exit.exit_code, Some(0), "Codex exits by itself");
+
+        let removed = h.adapter.remove_worker_home(h.worker_id).await;
+        assert!(removed.is_ok(), "{removed:?}");
+        assert!(!home.exists());
+        crate::test_support::assert_gone(clone, "the clone").await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

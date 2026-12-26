@@ -14,7 +14,7 @@ use crate::agent::adapter::{AgentTurnStatus, ExitSummary, TurnId, TurnOrigin};
 use crate::agent::snapshot::End;
 use crate::agent::{PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, signal_name};
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
-use crate::worker::proc::{ExitSequence, stop_tree};
+use crate::worker::proc::stop_tree_and_leftovers;
 
 /// The worker whose teardown stop panics before it stops anything: a
 /// test-only seam for a teardown step that fails.
@@ -112,9 +112,10 @@ const OUTPUT_DRAIN_LIMIT: Duration = Duration::from_millis(500);
 ///
 /// Under the state lock it marks the session closing: from then on nothing is
 /// sent, asked or answered. It then closes stdin, gives the child `grace` to
-/// exit, kills its process tree if it still runs, reaps it and only then
+/// exit, kills its process tree if it still runs and whatever it left running
+/// if it does not, reaps it and only then
 /// releases the child's [`crate::agent::child_leases::ChildLease`], all in one
-/// blocking task ([`stop_tree`], then [`reap`]), and waits until the reader has
+/// blocking task ([`stop_tree_and_leftovers`], then [`reap`]), and waits until the reader has
 /// handled what Codex wrote up to its death ([`OUTPUT_DRAIN_LIMIT`]). Until
 /// then the turns, the questions and an unacknowledged message stay open:
 /// Codex works on while it is being stopped, so a command it still ran is in
@@ -138,7 +139,8 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
 
     let status = match child {
         Some(mut child) => {
-            // The app-server ends its session at stdin EOF. Through npm's
+            // The app-server ends its session at stdin EOF, but not the `git`
+            // that clones its plugin catalog into the home. Through npm's
             // `codex.cmd` the child is `cmd.exe`, so only the tree kill
             // reaches the `node` and `codex` beneath it. Closing the writer's
             // queue ends its thread, which drops stdin.
@@ -157,12 +159,7 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
                     if *PANIC_STOP_FOR.lock() == Some(worker_id) {
                         panic!("test: stop panicked");
                     }
-                    stop_tree(
-                        &mut child,
-                        || drop(writer),
-                        ExitSequence::CloseStdinThenWait,
-                        grace,
-                    );
+                    stop_tree_and_leftovers(&mut child, || drop(writer), grace);
                 });
                 let status = reap(child, stopped.is_err());
                 // Reaped: the child holds nothing in its home any more.

@@ -70,7 +70,7 @@ Pinned by `test_kill_worker_stops_the_provider_session_before_removing_the_workt
 - A kill waits for session teardowns, never for a handshake (the amendment of 2026-12-01), and at most 250 ms
   for a message that a slow log has not taken yet (the amendment of 2026-12-25): a Claude Code session gets a 3 s stdin-EOF grace before its CLI is
   killed, a Codex session 1 s plus its process-tree kill, and a kill of a Codex worker then waits up
-  to 10 s for the worker's home to be released. `swarmd`'s `STOP_WORKERS_TIMEOUT` (40 s) covers that; a daemon
+  to 10 s for the worker's home to be released and tries up to 5 s to delete it. `swarmd`'s `STOP_WORKERS_TIMEOUT` (40 s) covers that; a daemon
   stop that outlasts it gives up on the kill and leaves that worker and its worktree unreconciled.
 - A kill dropped mid-shutdown (its future cancelled, as a `swarmd` stop that times out does) releases
   its `SessionStop` at once, while the Claude Code teardown may still be reaping the process, so a

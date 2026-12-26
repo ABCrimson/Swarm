@@ -140,8 +140,9 @@ pub async fn resume_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
 /// 7. Once the worker is gone, deletes its private Codex home (its copy
 ///    of the operator's `auth.json` and its Codex threads; see
 ///    `CodexAdapter::remove_worker_home`), after every Codex child started
-///    in it, an abandoned attach's included, has been reaped. Best-effort:
-///    a failure is logged. A kill that failed with the worker still
+///    in it, an abandoned attach's included, has been reaped. A home that
+///    something still holds is tried again for a few seconds; giving up is
+///    logged, and the next start deletes the home. A kill that failed with the worker still
 ///    registered keeps the home, so its threads stay resumable.
 ///
 /// Once this returns, no session of the worker is registered, still
@@ -204,7 +205,7 @@ pub async fn kill_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
     if ctx.registry.get_worker(&uuid).is_err()
         && let Err(e) = ctx.codex_adapter.remove_worker_home(uuid).await
     {
-        tracing::warn!(worker_id = %uuid, error = %e, "could not delete the killed worker's Codex home");
+        tracing::warn!(worker_id = %uuid, error = %e, "could not delete the killed worker's Codex home; the next start does");
     }
 
     kill_result.map_err(|e| err_value(&e))?;

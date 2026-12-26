@@ -27,7 +27,7 @@ use crate::agent::child_leases::ChildLease;
 use crate::agent::delivery::{self, Delivery};
 use crate::agent::is_executable_file;
 use crate::error::AppError;
-use crate::worker::proc::{ExitSequence, PipedHandle, spawn_piped, stop_tree, write_to_piped};
+use crate::worker::proc::{PipedHandle, spawn_piped, stop_tree_and_leftovers, write_to_piped};
 
 /// `CREATE_NO_WINDOW`: keeps the probe's console subprocesses from
 /// flashing a window from the GUI app.
@@ -243,12 +243,7 @@ fn stop_unclaimed(started: (PipedHandle, ChildLease)) {
         let PipedHandle {
             stdin, mut child, ..
         } = piped;
-        stop_tree(
-            &mut child,
-            || drop(stdin),
-            ExitSequence::CloseStdinThenWait,
-            Duration::ZERO,
-        );
+        stop_tree_and_leftovers(&mut child, || drop(stdin), Duration::ZERO);
         reap(child, false);
         drop(lease);
     };
@@ -272,7 +267,7 @@ fn kill_unrun((mut piped, lease): (PipedHandle, ChildLease)) {
 }
 
 /// Collects `child`'s exit status, first killing it if it still runs.
-/// With `kill_tree` (after a [`crate::worker::proc::stop_tree`] that
+/// With `kill_tree` (after a [`stop_tree_and_leftovers`] that
 /// panicked) the kill takes the child's process tree
 /// ([`crate::worker::tree_kill::kill`]), or an app-server behind npm's
 /// `codex.cmd` shim would outlive the shim; the tree kill polls the child
