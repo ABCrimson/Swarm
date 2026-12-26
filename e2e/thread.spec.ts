@@ -339,6 +339,8 @@ test.describe("Measures of Threads", () => {
         const id = ids[i % 2];
         const row = document.querySelector<HTMLElement>(`[data-thread="${id}"]`);
         if (row === null) throw new Error(`The rail has no row for ${id}`);
+        // WebKit paints on after the frame, and a press in that time waits for the thread before it.
+        await new Promise((resolve) => setTimeout(resolve, 250));
         const from = performance.now();
         row.click();
         do {
