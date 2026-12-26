@@ -133,6 +133,15 @@ describe("a receipt", () => {
     expect(turn?.files).toEqual(["/w/c.ts"]);
   });
 
+  it("counts a subagent that was asked, though nothing came back from it yet", () => {
+    const task = call("1", "Task", { description: "Look", prompt: "Look" });
+    const events = lone(task, call("2", "Task", { description: "Look", prompt: "Look" }));
+    const [turn] = turnsOf(foldLog(events, NOW), LONE, null);
+    // Of the second nobody knows whether it began.
+    expect(turn?.receipt).toMatchObject({ subagents: 1, begun: 0 });
+    expect(turn && receiptLine(turn.receipt)).toBe("Asked 1 Subagent");
+  });
+
   it("does not count a call that the provider refused by itself", () => {
     const input = { command: "curl https://example.com" };
     const refusal = { requestId: "1", tool: "Bash", input, suggestedDecision: "deny" };
@@ -496,6 +505,26 @@ describe("a turn's own", () => {
     const [turn] = turnsOf(recorded, LONE, tail({ items }));
     expect(turn?.items).toMatchObject([{ ran: true }, { ran: null, call: { id: "2" } }]);
   });
+
+  it.each([
+    [false, true],
+    [true, null],
+  ])(
+    "first call that only the chat has began only where all before it is loaded: %s",
+    (earlier, ran) => {
+      const fold = new LogFold();
+      const said = { kind: "text", content: { type: "text", text: "Now." } };
+      const events = lone(["agent_turn_dispatched", {}], ["agent_block", said]);
+      fold.append(earlier ? events.slice(2) : events);
+      const recorded = fold.snapshot(NOW, { earlier });
+      const payload = { workerId: LONE, turnId: "t1", toolUseId: "9", name: "Bash", input: {} };
+      const items = [
+        { kind: "tool_call", id: "9", payload, result: null },
+      ] as unknown as LiveTail["items"];
+      const [turn] = turnsOf(recorded, LONE, tail({ items }));
+      expect(turn?.items).toMatchObject([{ kind: "say" }, { kind: "step", ran }]);
+    },
+  );
 
   it("call that the provider refused by itself was not run, by the chat alone too", () => {
     const input = { command: "curl https://example.com" };

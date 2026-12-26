@@ -9,6 +9,7 @@ import { foldLog } from "#lib/recorder/recording";
 import { momentAt } from "#lib/recorder/thread";
 import {
   answerWords,
+  callTold,
   costOf,
   cutWords,
   needLine,
@@ -87,6 +88,23 @@ describe("tell", () => {
       const { label } = markOf(recording, moment, present);
       expect(label.split(" ").length, label).toBeLessThanOrEqual(6);
     }
+  });
+});
+
+describe("callTold", () => {
+  it.each([
+    ["ran", "Ran ls", "Edited n.txt"],
+    ["stopped", "Stopped While Running ls", "Stopped While Editing n.txt"],
+    ["notRun", "Not Run ls", "Not Run, To Edit n.txt"],
+    ["began", "Began ls", "Began, To Edit n.txt"],
+    ["requested", "Requested ls", "Requested, To Edit n.txt"],
+    // Its question is open: nobody allowed it yet.
+    ["held", "Requested ls", "Requested, To Edit n.txt"],
+  ] as const)("says of a call that is %s: %s", (state, command, file) => {
+    const told = (name: string, input: object) =>
+      spoken(callTold({ name, input, failed: false }, state, "/w"));
+    expect(told("Bash", { command: "ls" })).toBe(command);
+    expect(told("Write", { file_path: "/w/n.txt", content: "x" })).toBe(file);
   });
 });
 

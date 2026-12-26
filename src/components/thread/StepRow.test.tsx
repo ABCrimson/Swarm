@@ -142,6 +142,10 @@ describe("StepRow", () => {
     ],
     [{ kind: "think", seq: 7, at: NOW, text: " One\n two " }, ["Thought", "One two"]],
     [
+      { kind: "think", seq: 7, at: NOW, text: "One tw", cut: true },
+      ["Thought", "One tw", "Cut Off"],
+    ],
+    [
       { kind: "think", seq: 7, at: NOW, text: "**Reading `fit.py`**\n\n2 ** 3 is 8" },
       ["Thought", "Reading fit.py 2 ** 3 is 8"],
     ],
