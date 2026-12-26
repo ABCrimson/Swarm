@@ -31,7 +31,7 @@ import {
 } from "#lib/thread/ask";
 import { directionRuns } from "#lib/thread/bidi";
 import { isLogged } from "#lib/thread/live";
-import { readFromStart, readOn, readToEnd } from "#lib/thread/read-on";
+import { isInView, readFromStart, readOn, readStart, readToEnd } from "#lib/thread/read-on";
 import type { ThreadRow } from "#lib/thread/threads";
 import { remaining } from "#lib/thread/words";
 import { useAnswers } from "#store/answers";
@@ -44,7 +44,7 @@ export function askTitle(thread: ThreadRow, request: PermissionRequest): string 
   return `${askerOf(thread)} Asks ${askedFor(request)}`;
 }
 
-/** The longest flag, with its value, that is kept on one line. */
+/** The longest flag, with its value, that is kept on one line, where the line has room for it. */
 const KEPT_LETTERS = 28;
 
 /** A stretch of one direction (bidi.ts). */
@@ -57,7 +57,7 @@ interface Part {
 
 interface Piece {
   readonly parts: readonly Part[];
-  /** `--apply` cut after its first dash would read as another command. */
+  /** `--apply` cut after its first dash would read as another command: a box of its own, which breaks only when it is longer than the line (shell.css). */
   readonly kept: boolean;
 }
 
@@ -81,7 +81,7 @@ function keptIn(line: string): { readonly start: number; readonly end: number }[
   });
 }
 
-/** `lines` with what is invisible spelled, each cut into the pieces that may not break and the rest. */
+/** `lines` with what is invisible spelled, each cut into the pieces that are kept whole and the rest. */
 function piecesOf(lines: readonly string[]): readonly (readonly Piece[])[] {
   let marks = MAX_MARKED_RUNS;
   return lines.map((line) => {
@@ -408,13 +408,23 @@ export function RequestCard({
   const watch = { revision: request.seq, dwell: ARMING_DELAY_MS, live: true, aroundRef: bodyRef };
   const start = useShownToEnd(wellRef, { ...watch, whole: evidence !== null && !begun });
   if (start.shown && !begun) setBegun(true);
-  const { shown, known, at, end, readable, again } = useShownToEnd(wellRef, {
+  const { shown, known, at, end, readable, inView, again } = useShownToEnd(wellRef, {
     ...watch,
     whole: evidence !== null,
   });
   /** Whether the last line was shown once: whoever has read on to it goes back there by one press. */
   const [readOnce, setReadOnce] = useState(false);
   if (shown && !readOnce) setReadOnce(true);
+  /** Why the last press did not read on: lines that it would have scrolled away cannot be read. */
+  const [stuck, setStuck] = useState<Exclude<typeof at, "glass"> | null>(null);
+  useEffect(() => {
+    if (stuck === null) return;
+    let frame = requestAnimationFrame(function look() {
+      if (inView() === "glass") setStuck(null);
+      else frame = requestAnimationFrame(look);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [stuck, inView]);
   /** After a press on a held Allow, or an early one: Allow alone waits. */
   const held = usePause();
   /** After an answer that failed: both wait. */
@@ -444,13 +454,27 @@ export function RequestCard({
   };
   /** What a press on a held Allow does. The half second of the last line begins again. */
   const readFurther = (): void => {
-    const [well, body, last] = [wellRef.current, bodyRef.current, end.current];
+    const [well, body, first, last] = [
+      wellRef.current,
+      bodyRef.current,
+      start.end.current,
+      end.current,
+    ];
     const words = well?.firstElementChild;
-    if (!well || !body || !last || !words) return;
+    if (!well || !body || !first || !last || !words) return;
+    // The half second of the first line runs, and nobody reads past it.
+    if (!begun && start.at === "glass") return;
     // Whoever jumped to the end has not seen what it is the end of.
-    if (shown && !begun) readFromStart(well, body);
-    else if (readOnce && begun) readToEnd(well, body, last);
-    else readOn(well, body, words, last);
+    if (!begun && (shown || !isInView(well, body, first))) readStart(well, body, first);
+    else {
+      const seenNow = inView();
+      if (seenNow !== "glass") {
+        setStuck(seenNow);
+        return;
+      }
+      if (readOnce && begun) readToEnd(well, body, last);
+      else readOn(well, body, words, last);
+    }
     again();
   };
   /** Home and End jump. WebKitGTK glides there, and stops on the way when the blocks that it passes are laid out and grow. */
@@ -491,7 +515,8 @@ export function RequestCard({
 
   const all = evidence ?? { ...fields(request.input) };
   const { cwd, description, reason } = fields(all);
-  // A thread is thought to work in its own worktree. Any other place is one of the lines, which have to be read.
+  // Any place but the thread's own worktree is one of the lines, which have to be read. A request that names none
+  // may run elsewhere: Claude Code's shell stays where the command before it went.
   const isOwn = cwd == null || cwd === thread.worktreePath;
   const place = evidence === null || !isOwn ? null : thread.worktreePath;
   const card: CardSays = new Set(["description", "reason", ...(isOwn ? (["cwd"] as const) : [])]);
@@ -511,9 +536,11 @@ export function RequestCard({
     evidence !== null
       ? !known || seen
         ? ""
-        : shown
-          ? holdOf(what, start.at, "Start")
-          : holdOf(what, at, "End")
+        : stuck !== null
+          ? holdOf(what, stuck, "End")
+          : shown
+            ? holdOf(what, start.at, "Start")
+            : holdOf(what, at, "End")
       : unread !== null
         ? ""
         : isLogged(request)
@@ -577,7 +604,7 @@ export function RequestCard({
         <dl className="ask-facts">
           {thread.tier !== null && <Fact name="Why It Asks">Trust Tier {titled(thread.tier)}</Fact>}
           {place !== null && (
-            <Fact name="Runs In">
+            <Fact name={cwd == null ? "Worktree" : "Runs In"}>
               <code dir="ltr">
                 <PathText path={place} />
               </code>

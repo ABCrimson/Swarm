@@ -48,6 +48,22 @@ function showWell(well: Element, body: Element): void {
   }
 }
 
+/** What of the text can be seen: the well, as far as it stands in the view of `body`. */
+function viewOf(well: Element, body: Element): Edges {
+  const [inner, outer] = [well, body].map((element) => element.getBoundingClientRect());
+  return {
+    top: Math.max(inner?.top ?? 0, outer?.top ?? 0),
+    bottom: Math.min(inner?.bottom ?? 0, outer?.bottom ?? 0),
+  };
+}
+
+/** Whether all of `row` stands in the view. */
+export function isInView(well: Element, body: Element, row: Element): boolean {
+  const view = viewOf(well, body);
+  const { top, bottom } = row.getBoundingClientRect();
+  return top >= view.top - SLACK_PX && bottom <= view.bottom + SLACK_PX;
+}
+
 /** One press: brings the lines that follow what is read into sight. `end` lies over the last line of `text`. */
 export function readOn(well: Element, body: Element, text: Element, end: Element): void {
   showWell(well, body);
@@ -71,4 +87,11 @@ export function readToEnd(well: Element, body: Element, end: Element): void {
 /** Back to the first line, and to all that stands above it. */
 export function readFromStart(well: Element, body: Element): void {
   for (const scroller of [well, body]) by(scroller, -scroller.scrollHeight);
+}
+
+/** Back to the first rows of the text, which `start` lies over. What stands above them goes where it leaves no room for all of them. */
+export function readStart(well: Element, body: Element, start: Element): void {
+  readFromStart(well, body);
+  if (isInView(well, body, start)) return;
+  by(body, start.getBoundingClientRect().top - body.getBoundingClientRect().top);
 }

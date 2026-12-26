@@ -58,15 +58,18 @@ function rowFor(request: PermissionRequest): ThreadRow {
 function layOut(well: HTMLElement): void {
   const [text, end] = well.children;
   const body = well.closest(".ask-body");
-  if (!text || !end || !body) throw new Error("No command");
+  const start = well.querySelector(".exact-start");
+  if (!text || !end || !body || !start) throw new Error("No command");
   for (const [element, top, height] of [
     [body, 0, 400],
     [well, 100, 226],
     [text, 108, 17 * 21],
+    [start, 108, 21],
     [end, 108 + 16 * 21, 21],
   ] as const) {
     vi.spyOn(element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, top, 600, height));
   }
+  vi.spyOn(document, "elementFromPoint").mockReturnValue(well);
   well.style.overflowY = "auto";
   vi.spyOn(well, "clientHeight", "get").mockReturnValue(226);
   vi.spyOn(well, "scrollHeight", "get").mockReturnValue(17 * 21 + 16);
@@ -552,8 +555,15 @@ describe("RequestCard", () => {
     expect(place()).toBeUndefined();
     expect(lines().at(-1)).toBe(`cwd: ${own}`);
     second.unmount();
+  });
+
+  it("does not say where a command runs when the request does not", () => {
+    // Claude Code's shell stays where an earlier command went, and its requests name no directory.
     show();
-    expect(place()).toBe("/home/dev/.swarm/worktrees/tern/w-1");
+    expect(screen.queryByText("Runs In")).toBeNull();
+    expect(screen.getByText("Worktree").nextElementSibling).toHaveTextContent(
+      "/home/dev/.swarm/worktrees/tern/w-1",
+    );
   });
 
   it("says why Codex asks, also for a question that only the server's list names", async () => {

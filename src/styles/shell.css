@@ -1389,10 +1389,6 @@
     }
   }
 
-  .exact-kept {
-    white-space: pre;
-  }
-
   /* Over the last line on screen, so that it adds nothing to scroll. Its two corners stand in the
      last row of pixels (useShownToEnd). */
   .exact-end {
@@ -1466,8 +1462,9 @@
   }
 
   /* It moves to the next line whole, where a hyphen in it would break it: only one that is
-     longer than the line breaks. */
-  .path-name {
+     longer than the line breaks. Both stand in code, whose letters may be of any width. */
+  .path-name,
+  .exact-kept {
     display: inline-block;
     max-width: 100%;
   }

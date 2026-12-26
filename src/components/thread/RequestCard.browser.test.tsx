@@ -365,6 +365,85 @@ describe("RequestCard in a browser", () => {
     await expect.element(allow).toHaveAttribute("aria-disabled", live);
   });
 
+  it.for([
+    [320, 300],
+    [640, 270],
+    [844, 220],
+    [1366, 225],
+  ] as const)(
+    "is read and allowed by presses at one place where the first line has two rows, at %s x %s",
+    { timeout: 30_000 },
+    async ([width, height]) => {
+      await page.viewport(width, height);
+      const input = {
+        command:
+          "docker run --rm -it --privileged --network host --pid=host -v /:/host:rw --security-opt seccomp=no ubuntu:26.10 chroot /host /bin/bash -c 'systemctl disable --now firewalld'",
+      };
+      const fields = { owner: "harbor", repo: "tern" };
+      const asked = [
+        asking(input),
+        { ...asking(fields), tool: "mcp__plugin_cloudflare_cloudflare__delete_repository" },
+      ];
+      const presses: number[] = [];
+      for (const one of asked) {
+        log = { ...recording, requests: new Map([[one.seq, one]]) };
+        drawShell(one);
+        const button = allow.element();
+        let count = 0;
+        await expect.element(deny).toHaveAttribute("aria-disabled", live);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        while (button.getAttribute("aria-disabled") !== live && count < 9) {
+          if (button instanceof HTMLElement) button.click();
+          count += 1;
+          await new Promise((resolve) => setTimeout(resolve, 900));
+        }
+        presses.push(count);
+        root.unmount();
+        host.remove();
+      }
+      expect(Math.max(...presses)).toBeLessThan(6);
+      expect(answers()).toEqual([]);
+      drawShell(request);
+    },
+  );
+
+  it.for([
+    [375, 400],
+    [1280, 800],
+  ] as const)(
+    "does not read on past a line that a toast lies over, at %s x %s",
+    async ([width, height]) => {
+      await page.viewport(width, height);
+      const command = Array.from({ length: 30 }, (_, line) => `echo ${line + 1}`).join("\n");
+      drawShell(asking({ command }));
+      const lines = [...host.querySelectorAll(".exact-line")];
+      const body = host.querySelector(".ask-body");
+      const box = host.querySelector(".exact");
+      if (body === null || box === null) throw new Error("No card");
+      const places = () => [body.scrollTop, box.scrollTop];
+      await expect.element(deny).toHaveAttribute("aria-disabled", live);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const at = lines[1]?.getBoundingClientRect();
+      if (at === undefined) throw new Error("No second line");
+      const before = places();
+      const toast = document.createElement("div");
+      toast.style.cssText = `position: fixed; inset-block-start: ${at.top}px; inset-inline-start: 0; inline-size: 100vw; block-size: 19px`;
+      document.body.append(toast);
+      try {
+        await allow.click({ force: true });
+        await expect.element(allow).toHaveAccessibleDescription("Part Of The Command Is Hidden");
+        expect(places()).toEqual(before);
+      } finally {
+        toast.remove();
+      }
+      await expect.element(allow).toHaveAccessibleDescription("Scroll To The End To Allow");
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await allow.click({ force: true });
+      expect(places()).not.toEqual(before);
+      expect(answers()).toEqual([]);
+    },
+  );
+
   it("holds Allow again when its last line is scrolled away, and one press goes back to it", async () => {
     mount();
     await toEnd();
@@ -403,6 +482,7 @@ describe("RequestCard in a browser", () => {
       await page.viewport(width, height);
       const command = Array.from({ length: 30 }, (_, line) => `echo step ${line + 1}`).join("\n");
       mount(height, asking({ command }));
+      host.style.maxInlineSize = "100vw";
       await expect.element(deny).toHaveAttribute("aria-disabled", live);
       const box = page.getByRole("region", { name: "The Exact Command, 30 Lines" }).element();
       const whole = new Set<number>();
@@ -507,6 +587,49 @@ describe("RequestCard in a browser", () => {
     const words = page.getByRole("region", { name: "What It Says" });
     await expect.element(deny).toHaveAttribute("aria-disabled", live);
     await expect.element(words).toHaveAttribute("tabindex", "-1");
+  });
+
+  it.for(
+    [
+      ["wide letters", `echo ok-${"\uFDFD".repeat(9)};sudo reboot`],
+      ["Japanese", "rm -rf バックアップ-二〇二六年十二月/本番データベース"],
+      ["a flag's value", "git push --force --to=ｍａｉｎ：ｐｒｏｄ"],
+      ["a flag between many spaces", `echo -a${" ".repeat(300)}-b --c${"\t".repeat(60)}d`],
+    ].flatMap(([name = "", command = ""]) =>
+      [264, 334, 640].map((width) => [name, width, command] as const),
+    ),
+  )("draws no letter past the edge of the command: %s, %s px wide", async ([, width, command]) => {
+    mount(700, asking({ command }));
+    host.style.inlineSize = `${width}px`;
+    const box = page.getByRole("region", { name: "The Exact Command, 1 Line" }).element();
+    const edge = box.getBoundingClientRect().left + box.clientWidth;
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    const beyond: string[] = [];
+    for (let node = walker.nextNode(); node instanceof Text; node = walker.nextNode()) {
+      for (const [index, letter] of node.data.split("").entries()) {
+        if (letter.trim() === "") continue;
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + 1);
+        if (range.getBoundingClientRect().right > edge + 0.5) beyond.push(letter);
+      }
+    }
+    expect(beyond).toEqual([]);
+    await expect.element(allow).toHaveAttribute("aria-disabled", live);
+  });
+
+  it("allows nothing while a letter is wider than the command's room", async () => {
+    mount(700, asking({ command: "ls" }));
+    const box = page.getByRole("region", { name: "The Exact Command, 1 Line" }).element();
+    if (!(box instanceof HTMLElement)) throw new Error("No command");
+    // Letters of 36 px, in a room of 16 px.
+    box.style.fontSize = "60px";
+    host.style.inlineSize = "100px";
+    await expect.element(deny).toHaveAttribute("aria-disabled", live);
+    await expect.element(allow).toHaveAccessibleDescription("Part Of The Command Is Hidden");
+    await expect.element(allow).toHaveAttribute("aria-disabled", "true");
+    host.style.inlineSize = "640px";
+    await expect.element(allow).toHaveAttribute("aria-disabled", live);
   });
 
   it("draws a command with words from right to left in the order in which it runs", () => {
