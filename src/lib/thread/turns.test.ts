@@ -240,6 +240,30 @@ describe("a turn's own", () => {
     expect(answered("deny")).toMatchObject([{ kind: "ask", answer: "deny" }]);
   });
 
+  it.each([
+    ["abandoned", "allow", true],
+    ["unanswered", "allow", true],
+    ["abandoned", "deny", false],
+    ["unanswered", "deny", false],
+    // The error of its result does not say why there is one.
+    ["unclear", "deny", false],
+    // The log's own word stands above what was sent: it can have come too late.
+    ["timedOut", "allow", false],
+    ["denied", "allow", false],
+    ["allowed", "deny", true],
+  ] as const)(
+    "call that the log calls %s and this window answered with %s ran: %s",
+    (outcome, answer, ran) => {
+      const answers = new Map([[3, answer]]);
+      const [turn] = turnsOf(endedAs(asked(), outcome), LONE, tail({ answers }));
+      expect(turn?.items).toMatchObject([
+        { kind: "step", ran },
+        { kind: "ask", answer },
+      ]);
+      expect(turn && receiptLine(turn.receipt)).toBe(ran ? "Ran 1 Command" : "");
+    },
+  );
+
   it("question is drawn again when it moved and nothing of its turn did", () => {
     const recorded = asked();
     const before = turnsOf(recorded, LONE, null);

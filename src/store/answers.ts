@@ -142,6 +142,20 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
   };
 });
 
+/** The chat of a worker goes when that is killed. What was answered in it stands: the turn that asked is still shown. */
+useAgentSessionStore.subscribe(({ transcripts, killed }, { transcripts: before }) => {
+  if (transcripts === before) return;
+  for (const [worker, { items, asks }] of before) {
+    if (transcripts.has(worker) || !killed.has(worker)) continue;
+    const { answers } = useAnswers.getState();
+    const kept = [...decisionsIn(new Map(), items)].flatMap(([seq, decision]) => {
+      const at = asks.get(seq);
+      return at == null ? [] : [[seq, { state: "sent", decision, at }] as const];
+    });
+    if (kept.length > 0) useAnswers.setState({ answers: new Map([...answers, ...kept]) });
+  }
+});
+
 /** What was answered from this window, in the shell or in the chat of `items`, by the seq of the request. */
 export function decisionsIn(
   answers: ReadonlyMap<number, AnswerState>,

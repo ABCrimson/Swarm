@@ -11,7 +11,7 @@ import type { PermissionRequest, ToolCall } from "#lib/recorder/recording";
 import { callLine } from "#lib/recorder/words";
 import { exactOf } from "#lib/thread/ask";
 import { holdLine } from "#lib/thread/hold";
-import { readTarget, type StepKind, type TurnItem } from "#lib/thread/turns";
+import { answerFor, readTarget, type StepKind, type TurnItem } from "#lib/thread/turns";
 import { took } from "#lib/thread/words";
 
 /** One step as a line: every word of it is safe to show. */
@@ -123,8 +123,8 @@ function wordsOf(item: TurnItem, root: string | null, live: boolean): Words {
       const { tool, input, outcome } = request;
       const { quote } = callLine(tool, input, root);
       // The log says it with the result of the call, or never; this window knows what it sent.
-      const open = outcome === "waiting" || outcome === "unclear";
-      const verb = open && answer !== null ? DECIDED[answer] : ANSWERS[outcome];
+      const sent = answerFor(request, answer);
+      const verb = sent === null ? ANSWERS[outcome] : DECIDED[sent];
       return { verb, ...code(quote ?? escapeForDisplay(tool)) };
     }
     case "refused": {

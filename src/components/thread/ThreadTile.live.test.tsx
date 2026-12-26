@@ -243,6 +243,59 @@ describe("the tile while its thread lives", () => {
     expect(screen.queryByText(/Yet$/)).toBeNull();
   });
 
+  const CUT = { status: "error", error: "Process Exited Without A Receipt" };
+  const NOT_WRITTEN = "No File Edits Were Recorded.";
+  it.each([
+    ["Allow Once", "cut", CUT, NOT_WRITTEN],
+    ["Allow Once", "interrupted", { status: "error", error: "Turn Cancelled" }, NOT_WRITTEN],
+    ["Allow Once", "finished", {}, null],
+    ["Deny", "cut", CUT, "Nothing Was Changed."],
+  ] as const)(
+    "keeps the word of %s when the turn is %s without a result",
+    async (name, _, more, end) => {
+      hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+      const { rerender } = render(<Thread />);
+      await act(() => vi.advanceTimersByTimeAsync(1100));
+      fireEvent.click(screen.getByRole("button", { name }));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      hear([settles(4, "A", more)]);
+      rerender(<Thread />);
+      const allowed = name === "Allow Once";
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: allowed ? /^Ran 1 Command/ : /^1 Step/,
+          expanded: false,
+        }),
+      );
+      expect(turns()[0]?.steps).toEqual(
+        allowed
+          ? ["Began rm -r build No Result Recorded", "Allowed rm -r build"]
+          : ["Not Run rm -r build", "Denied rm -r build"],
+      );
+      const ending = document.querySelector(".ending p");
+      if (end === null) expect(ending).toBeNull();
+      else expect(ending).toHaveTextContent(end);
+    },
+  );
+
+  it("keeps what the classic chat allowed when the worker is killed, and its chat goes with it", () => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    const { rerender } = render(<Thread />);
+    act(() => void chat().setPermissionState(W, "q3", "allow"));
+    hear([event(4, "worker_killed")]);
+    act(() => {
+      chat().removeSession(W, 4);
+      useWorkerStore.setState({ workers: new Map() });
+    });
+    rerender(<Thread />);
+    fireEvent.click(screen.getByRole("button", { name: /^Ran 1 Command/, expanded: false }));
+    expect(turns()[0]?.steps).toEqual([
+      "Began rm -r build No Result Recorded",
+      "Allowed rm -r build",
+    ]);
+    expect(document.querySelector(".ending p")).toHaveTextContent(NOT_WRITTEN);
+  });
+
   it("shows what this window hears while the log cannot be read, and that this is not all", async () => {
     hear([spawned]);
     const { rerender } = render(<Thread />);

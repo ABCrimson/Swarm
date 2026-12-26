@@ -77,11 +77,14 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   typed never gets it: a wrong question above an answer is worse than none.
 - **Only a call with a result is said to be done.** In a turn that is over, one without it "Began" and has "No Result
   Recorded": nothing says how far it came.
+- **What this window answered stands wherever the log names no answer** (`answerFor`). The log says what was answered
+  only with the call's result, so a process that dies after an Allow leaves a request that looks unanswered. The call
+  began all the same, may have written, and is counted.
 - **While the log cannot be read, what this window hears still stands,** under the words that say so, with no numbers.
 - **A turn has a number only when every turn before it is loaded** (`isWhole`).
 - **A receipt counts what was done, not what was asked for.** Files read and edited are different files, each with a
   result that is no error. Tests, searches and commands are counted by call. A call that was denied, ran out of time
-  or was never answered did not run and is not counted.
+  or has no answer, in the log or from this window, did not run and is not counted.
 - **A shell line is "Read" or "Searched" only in a form that cannot do harm** (`PRINTS_LINES`, `SEARCHES_FILES`).
   Everything else is a command, because the line of a reading step names a file and not the whole command.
 - **A call counts as tests only when a shell would run a test runner there.** `spokenLine` leaves out what stands in

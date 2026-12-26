@@ -34,7 +34,7 @@ export type TurnItem =
       readonly at: number;
       readonly step: StepKind;
       readonly call: ToolCall;
-      /** False when denied, expired or never answered: not run, and not counted. */
+      /** False when denied, expired or, as far as is known, never answered: not run, and not counted. */
       readonly ran: boolean;
       /** The raw result, read only when the step is opened. */
       readonly result: () => unknown;
@@ -346,9 +346,22 @@ export function receiptLine(receipt: Receipt): string {
     .join(", ");
 }
 
-/** How a request ended when the call it held up did not run. */
-const NOT_RUN: ReadonlySet<PermissionRequest["outcome"]> = new Set([
+/** The ends of a request that do not say what was answered. There the word of the window that answered stands. */
+const UNSAID: ReadonlySet<PermissionRequest["outcome"]> = new Set([
   "waiting",
+  "abandoned",
+  "unanswered",
+  "unclear",
+]);
+
+/** What `answer`, sent from this window, says of `request` where the log names none; null where it adds nothing. */
+export const answerFor = (
+  { outcome }: PermissionRequest,
+  answer: PermissionDecision | null,
+): PermissionDecision | null => (UNSAID.has(outcome) ? answer : null);
+
+/** How a request ended when the call it held up did not run, as far as the log says. */
+const NOT_RUN: ReadonlySet<PermissionRequest["outcome"]> = new Set([
   "denied",
   "timedOut",
   "abandoned",
@@ -395,14 +408,13 @@ function recordedItems(recording: Recording, turn: Turn, answers: Answers): Turn
   for (const call of turn.calls) {
     const held = holders.get(call.id);
     const outcome = held?.outcome;
-    // It runs from the moment it was allowed, which the log says only with the result.
-    const allowed =
-      held !== undefined && outcome === "waiting" && answers.get(held.seq) === "allow";
-    if (outcome === "waiting" && !allowed) continue;
+    // It runs from the moment it was allowed, which the log says only with the result, or never.
+    const answer = held === undefined ? null : answerFor(held, answers.get(held.seq) ?? null);
+    if (outcome === "waiting" && answer !== "allow") continue;
     const { seq, at, endSeq } = call;
     const step = stepKind(call.name, call.input);
-    const ran =
-      !refused.has(call.id) && (outcome === undefined || allowed || !NOT_RUN.has(outcome));
+    const allowed = answer === null ? !(outcome && NOT_RUN.has(outcome)) : answer === "allow";
+    const ran = allowed && !refused.has(call.id);
     const result = (): unknown =>
       endSeq === null ? undefined : fields(log.find(endSeq)?.payload).content;
     items.push({ kind: "step", seq, at, step, call, ran, result });
