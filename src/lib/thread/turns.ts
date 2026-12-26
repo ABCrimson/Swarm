@@ -124,7 +124,7 @@ export function stepKind(name: string, input: unknown): StepKind {
 }
 
 /** What a reading step read: the file, or the one that sed printed. */
-function readTarget({ input }: ToolCall): string {
+export function readTarget({ input }: ToolCall): string {
   const { file_path, command } = fields(input);
   const typed = text(command);
   const printed = typed === null ? undefined : PRINTS_LINES.exec(bareCommand(typed).trim())?.[1];
@@ -134,7 +134,8 @@ function readTarget({ input }: ToolCall): string {
 /** Whether a result says that the call did what it was for: a failed one read, wrote and started nothing. */
 const landed = ({ end, failed }: ToolCall): boolean => end !== null && !failed;
 
-function receiptOf(turn: Turn, items: readonly TurnItem[]): Receipt {
+/** What `items` of `turn` did, counted. */
+export function receiptOf(turn: Turn, items: readonly TurnItem[]): Receipt {
   const read = new Set<string>();
   const edited = new Set<string>();
   let started = 0;

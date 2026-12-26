@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { PAGE_TURNS, pagesOf, type TurnPage } from "#lib/thread/pages";
+import { type ThreadTurn, turnsOf } from "#lib/thread/turns";
+import { THREADS, threadRecording } from "#test/threads-fixture";
+
+const recording = threadRecording();
+const [first] = turnsOf(recording, THREADS.harmonics.id, null);
+const turnOf = (id: number): ThreadTurn => {
+  if (first === undefined) throw new Error("No turn");
+  return { ...first, id: `turn-${id}`, turn: { ...first.turn, id: `turn-${id}` } };
+};
+const all = Array.from({ length: 100 }, (_, id) => turnOf(id));
+const ids = (pages: readonly TurnPage[]) => pages.map((page) => page.map(({ turn }) => turn.id));
+
+describe("pagesOf", () => {
+  it("keeps every page but the one in which a turn changed", () => {
+    const before = pagesOf(all, recording);
+    expect(before.flat().map(({ turn }) => turn)).toEqual(all);
+    const after = pagesOf([...all.slice(0, -1), turnOf(99)], recording, before);
+    expect(after.slice(0, -1).every((page, index) => page === before[index])).toBe(true);
+    expect(after.at(-1)).not.toBe(before.at(-1));
+  });
+
+  it("leaves each turn on its page when turns come after them and are loaded before them", () => {
+    const middle = pagesOf(all.slice(40, 50), recording);
+    const longer = pagesOf(all.slice(40), recording, middle);
+    expect(ids(longer)[0]).toEqual(ids([all.slice(40, 40 + PAGE_TURNS).map(asPageTurn)])[0]);
+    const whole = pagesOf(all, recording, longer);
+    expect(ids(whole).slice(-ids(longer).length)).toEqual(ids(longer));
+    // Only the first of them has another turn before it now.
+    expect(whole.slice(1 - longer.length)).toEqual(longer.slice(1));
+    expect(whole.at(-1)).toBe(longer.at(-1));
+    expect(whole.flat().map(({ turn }) => turn)).toEqual(all);
+    expect(Math.max(...whole.map((page) => page.length))).toBeLessThanOrEqual(PAGE_TURNS);
+  });
+
+  it("says of the first turn only that it may go on before what is loaded", () => {
+    const lane = recording.lanes.get(THREADS.harmonics.id);
+    if (lane === undefined) throw new Error("No lane");
+    const cut = {
+      ...recording,
+      earlier: true,
+      lanes: new Map([[THREADS.harmonics.id, { ...lane, spawn: null }]]),
+    };
+    const turns = turnsOf(recording, THREADS.harmonics.id, null);
+    const partial = (log: typeof recording) =>
+      pagesOf(turns, log)
+        .flat()
+        .map((one) => one.partial);
+    expect(partial(cut)).toEqual(turns.map((_, index) => index === 0));
+    expect(partial(recording)).not.toContain(true);
+  });
+});
+
+const asPageTurn = (turn: ThreadTurn) => ({ turn, previous: null, partial: false });

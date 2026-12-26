@@ -1,0 +1,148 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { StepRow } from "#components/thread/StepRow";
+import type { PermissionRequest, ToolCall } from "#lib/recorder/recording";
+import { type StepKind, type TurnItem, turnsOf } from "#lib/thread/turns";
+import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
+
+const recording = threadRecording();
+const items = Object.values(THREADS).flatMap(({ id }) =>
+  turnsOf(recording, id, null).flatMap((turn) => turn.items),
+);
+type Step = Extract<TurnItem, { kind: "step" }>;
+type Ask = Extract<TurnItem, { kind: "ask" }>;
+const someStep = items.find((item): item is Step => item.kind === "step");
+const someAsk = items.find((item): item is Ask => item.kind === "ask");
+
+function step(
+  name: string,
+  input: unknown,
+  kind: StepKind,
+  {
+    ran = true,
+    result = null as unknown,
+    ...more
+  }: Partial<ToolCall> & { ran?: boolean; result?: unknown } = {},
+): Step {
+  if (someStep === undefined) throw new Error("No step");
+  const call = { ...someStep.call, name, input, at: NOW, end: NOW + 4200, failed: false, ...more };
+  return { ...someStep, seq: 7, at: NOW, step: kind, ran, call, result: () => result };
+}
+function ask(outcome: PermissionRequest["outcome"]): Ask {
+  if (someAsk === undefined) throw new Error("No request");
+  const request = { ...someAsk.request, tool: "Bash", input: { command: "ls -la" }, outcome };
+  return { ...someAsk, request };
+}
+const row = (item: TurnItem, live = false) => {
+  render(<StepRow item={item} root="/srv/app" live={live} />);
+  return screen.getByRole("button");
+};
+const words = (item: TurnItem, live = false) => {
+  const line = row(item, live);
+  return [...line.querySelectorAll(".verb, .target, .note, .failed, .lasted")].map(
+    (part) => part.textContent,
+  );
+};
+
+describe("StepRow", () => {
+  it.for<readonly [item: TurnItem, line: readonly string[]]>([
+    [step("Read", { file_path: "/srv/app/src/a.ts" }, "read"), ["Read", "src/a.ts", "4 s"]],
+    [step("Write", { file_path: "/srv/app/b.ts" }, "edit"), ["Wrote", "b.ts", "4 s"]],
+    [step("Bash", { command: "ls" }, "command", { failed: true }), ["Ran", "ls", "Failed", "4 s"]],
+    [step("Bash", { command: "ls" }, "command", { ran: false }), ["Not Run", "ls"]],
+    [
+      step("Task", { description: "Find it" }, "subagent", { end: NOW + 900 }),
+      ["Asked", "A Subagent", "Find it"],
+    ],
+    [step("spawn", { title: "Docs" }, "thread", { end: null }), ["Started", "Docs"]],
+    [step("spawn", {}, "thread", { end: null }), ["Started", "A Thread"]],
+    [
+      step(
+        "TodoWrite",
+        {
+          todos: [
+            { content: "One", status: "completed" },
+            { content: "Two", status: "in_progress" },
+          ],
+        },
+        "tasks",
+        { end: null },
+      ),
+      ["Planned", "1 Of 2 Tasks Done", "Two"],
+    ],
+    [step("TodoWrite", null, "tasks", { end: null }), ["Planned", "0 Of 0 Tasks Done"]],
+    [
+      step("WebFetch", { url: "https://example.com/a" }, "tool", { end: null }),
+      ["Fetched", "https://example.com/a"],
+    ],
+    [ask("allowed"), ["Allowed", "ls -la"]],
+    [ask("denied"), ["Denied", "ls -la"]],
+    [ask("timedOut"), ["Denied By Itself", "ls -la"]],
+    [
+      { kind: "refused", seq: 7, at: NOW, tool: "Bash", reason: "Not here" },
+      ["Refused", "Bash", "Not here"],
+    ],
+    [{ kind: "think", seq: 7, at: NOW, text: " One\n two " }, ["Thought", "One two"]],
+  ])("names a step in one line: %$", ([item, line]) => {
+    expect(words(item)).toEqual(line);
+  });
+
+  it("says what is being done only while its turn runs", () => {
+    const item = step("Read", { file_path: "/srv/app/a.ts" }, "read", { end: null });
+    expect(words(item, true)[0]).toBe("Reading");
+  });
+
+  it("spells what a provider hides in a name", () => {
+    const [, target] = words(step("evil\u202Etool", {}, "tool"));
+    expect(target).not.toContain("\u202E");
+  });
+
+  it.for<readonly [name: string, item: Step, back: string]>([
+    ["text", step("Bash", { command: "ls" }, "command", { result: "a\nb\n" }), "a\nb"],
+    [
+      "parts",
+      step("Bash", { command: "ls" }, "command", { result: [{ text: "a" }, { text: "b" }] }),
+      "a\nb",
+    ],
+    [
+      "a command with an exit code",
+      step("commandExecution", { command: "ls" }, "command", {
+        failed: true,
+        result: { aggregatedOutput: "no such file", exitCode: 2 },
+      }),
+      "no such file",
+    ],
+    ["fields", step("x", {}, "tool", { result: { ok: true } }), '{\n  "ok": true\n}'],
+  ])("opens to what came back as %s", async ([, item, back]) => {
+    await userEvent.setup().click(row(item));
+    const shown = [...document.querySelectorAll("pre")].map((pre) => pre.textContent);
+    expect(shown).toHaveLength(2);
+    expect(shown[1]).toBe(back);
+    if (item.call.failed) {
+      expect(screen.getByText(/Failed After 4 s, Exit Code 2$/)).toBeVisible();
+    }
+  });
+
+  it("says that nothing came back, and that nothing came back yet", async () => {
+    const user = userEvent.setup();
+    await user.click(row(step("Bash", { command: "ls" }, "command", { result: "" })));
+    expect(screen.getByText("No Output")).toBeVisible();
+    document.body.replaceChildren();
+    await user.click(row(step("Bash", { command: "ls" }, "command", { end: null }), true));
+    expect(screen.getByText("No Output Recorded Yet")).toBeVisible();
+  });
+
+  it("opens a request, a refusal and a thought to the whole of it", async () => {
+    const user = userEvent.setup();
+    await user.click(row(ask("denied")));
+    expect(document.querySelector("pre")).toHaveTextContent("ls -la");
+    document.body.replaceChildren();
+    await user.click(row({ kind: "refused", seq: 7, at: NOW, tool: "Bash", reason: null }));
+    expect(screen.getByText("The Provider Gave No Reason")).toBeVisible();
+    document.body.replaceChildren();
+    const text = "One.\n\nTwo.";
+    await user.click(row({ kind: "think", seq: 7, at: NOW, text }));
+    expect(document.querySelectorAll(".detail p")).toHaveLength(2);
+  });
+});

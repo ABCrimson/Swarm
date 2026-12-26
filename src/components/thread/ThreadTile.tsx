@@ -1,8 +1,20 @@
-import { useLayoutEffect, useRef } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { PassingButton } from "#components/thread/PassingButton";
 import { askTitle, RequestCard } from "#components/thread/RequestCard";
 import { ThreadHeader } from "#components/thread/ThreadHeader";
+import { Quiet, Turn, type TurnProps } from "#components/thread/Turn";
+import { useBeyond } from "#hooks/useBeyond";
 import { focusTile } from "#hooks/useHandOff";
+import { useRecorderFeed } from "#hooks/useRecorderFeed";
+import { type ThreadTurns, useThreadTurns } from "#hooks/useThreadTurns";
+import { escapeForDisplay } from "#lib/display-escape";
+import { day } from "#lib/recorder/clock";
+import { appLog } from "#lib/recorder/feed";
+import type { Recording } from "#lib/recorder/recording";
+import { pagesOf, type TurnPage } from "#lib/thread/pages";
+import type { ThreadStatus } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
+import type { ThreadTurn } from "#lib/thread/turns";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 
 /** Why nobody is written to here. A thread of any other kind can be. */
@@ -10,6 +22,147 @@ const ELSEWHERE: Partial<Record<ThreadRow["kind"], string>> = {
   chat: "This Is A Built-In Chat. The Log Holds Its Actions, Not Its Words.",
   terminal: "This Is A Plain Terminal.",
 };
+
+/** Why nothing stands in the transcript; null where it is said above it or below. */
+function hollowWords({ loading, error, earlier, torn }: ThreadTurns): string | null {
+  if (error !== null) return null;
+  if (loading) return "Reading The Log";
+  return earlier || torn ? "No Turn Is In What Is Loaded" : "Nothing Asked Yet";
+}
+
+/** What of the log is not here, and the way to it. */
+function Missing({ log }: { readonly log: ThreadTurns }): React.ReactElement | null {
+  const { turns, earlier, loadingEarlier, earlierError, error, torn } = log;
+  if (!earlier && !torn && error === null) return null;
+  return (
+    <div className="missing">
+      {(torn || error !== null) && (
+        <div className="acts">
+          <p role="alert">
+            {turns.length > 0 || error === null
+              ? "Part Of The Log Could Not Be Read. This Thread May Not Be Whole."
+              : `The Log Could Not Be Read. ${escapeForDisplay(error)}`}
+          </p>
+          <PassingButton className="button" onClick={log.retry}>
+            Read It Again
+          </PassingButton>
+        </div>
+      )}
+      {earlier && (
+        <div className="acts">
+          <PassingButton
+            className="button"
+            aria-busy={loadingEarlier}
+            onClick={() => log.loadEarlier()}
+          >
+            Load Earlier Turns
+          </PassingButton>
+          {earlierError !== null && (
+            <p role="alert">
+              {`Earlier Turns Could Not Be Read. ${escapeForDisplay(earlierError)}`}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** When the last event of `turn` was heard. */
+const lastOf = ({ turn }: ThreadTurn): number => turn.end ?? turn.last;
+
+/**
+ * One turn in the transcript, as wide as the tile: off the screen it is not
+ * drawn, and what such a box holds is cut at its edge, so it reaches past the
+ * column to what stands beside it.
+ */
+function TurnRow({
+  previous,
+  ...props
+}: Omit<TurnProps, "day" | "beside"> & {
+  readonly previous: ThreadTurn | null;
+}): React.ReactElement {
+  const { turn, partial } = props;
+  const { start } = turn.turn;
+  const at = day(start);
+  return (
+    <div className="turn-row">
+      {previous !== null && !partial && <Quiet from={lastOf(previous)} to={start} />}
+      <Turn
+        {...props}
+        day={previous !== null && day(previous.turn.start) === at ? null : at}
+        beside
+      />
+    </div>
+  );
+}
+
+/** Some of the turns that follow each other. Only the thread's last turn has a `status`. */
+function Page({
+  page,
+  status,
+  root,
+}: {
+  readonly page: TurnPage;
+  readonly status: ThreadStatus | null;
+  readonly root: string | null;
+}): React.ReactElement {
+  return (
+    // The key makes it a node of React's own, at which it turns back when the page is the same;
+    // without one it goes through every row to find that out.
+    <Fragment key="page">
+      {page.map((one, index) => (
+        <TurnRow
+          key={one.turn.id}
+          {...one}
+          status={index === page.length - 1 ? status : null}
+          root={root}
+        />
+      ))}
+    </Fragment>
+  );
+}
+
+/** What the pages are made of, and the pages. */
+interface Paged {
+  readonly turns: readonly ThreadTurn[];
+  readonly recording: Recording | null;
+  readonly pages: readonly TurnPage[];
+}
+
+/** What the thread did, turn by turn. */
+function Transcript({
+  thread: { id, kind, status },
+}: {
+  readonly thread: ThreadRow;
+}): React.ReactElement {
+  const { recording } = useRecorderFeed(appLog).state;
+  const log = useThreadTurns(id);
+  const { turns } = log;
+  const [known, setKnown] = useState<Paged>({ turns: [], recording: null, pages: [] });
+  const current =
+    known.turns === turns && known.recording === recording
+      ? known
+      : { turns, recording, pages: pagesOf(turns, recording, known.pages) };
+  if (current !== known) setKnown(current);
+  const { pages } = current;
+  const root = recording?.lanes.get(id)?.root ?? null;
+  const hollow = turns.length > 0 || kind in ELSEWHERE ? null : hollowWords(log);
+  return (
+    <div className="sheet">
+      <Missing log={log} />
+      {hollow !== null && <p className="hollow">{hollow}</p>}
+      {pages.map((page, index) => (
+        <Page
+          key={page[0]?.turn.id}
+          page={page}
+          status={index === pages.length - 1 ? status : null}
+          root={root}
+        />
+      ))}
+    </div>
+  );
+}
 
 /** One thread: what it is, what it did, and what it asks. */
 export function ThreadTile({
@@ -24,6 +177,8 @@ export function ThreadTile({
 }): React.ReactElement {
   const { id, kind, status } = thread;
   const tileRef = useRef<HTMLElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  useBeyond(scrollerRef, id);
   const elsewhere = ELSEWHERE[kind];
   const request = status.kind === "needs_you" && elsewhere === undefined ? status.request : null;
 
@@ -52,6 +207,7 @@ export function ThreadTile({
       {/* The key: another thread's transcript is not scrolled to where this one was. */}
       <div
         key={id}
+        ref={scrollerRef}
         className="scroller"
         role="log"
         aria-label="Transcript"
@@ -59,7 +215,9 @@ export function ThreadTile({
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroller must take the focus so that it scrolls without a mouse (WCAG 2.1.1)
         tabIndex={0}
         onKeyDown={onTranscriptKeyDown}
-      />
+      >
+        <Transcript thread={thread} />
+      </div>
       {elsewhere !== undefined ? (
         <div className="tile-note">
           <p>{elsewhere}</p>

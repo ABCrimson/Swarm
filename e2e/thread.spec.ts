@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures.ts";
 import { ASKING, allow, command, openShell, showEnd } from "./shell.ts";
-import { ipcCalls } from "./tauri-ipc.ts";
+import { type DomainEventFrame, emitEvents, ipcCalls } from "./tauri-ipc.ts";
 import { openWorkerChat } from "./transcript.ts";
 
 // The thread shell in the built desktop app, over the IPC stand-in with the
@@ -121,5 +121,103 @@ test.describe("A question in Threads", () => {
     await expect(box).toBeHidden();
     await leave();
     await expect(box).toHaveValue("Half a thought");
+  });
+});
+
+test.describe("A thread in Threads", () => {
+  test("words go from the stream into the record without a blink", async ({ page }) => {
+    const { idOf, lastSeq, open, tile } = await openShell(page);
+    await open("Offline Tide Tables");
+    const said = "High water at Gull Point is at 07:12.";
+    const event = (type: string, seq: number, more: Record<string, unknown>): DomainEventFrame => ({
+      seq,
+      ts: Date.now(),
+      type,
+      payload: {
+        workerId: idOf("Offline Tide Tables"),
+        turnId: "e85f9766-dea2-413b-b0ad-0c88b21800f9",
+        blockIndex: 9,
+        kind: "text",
+        ...more,
+      },
+    });
+    await emitEvents(page, [event("agent_turn_delta", lastSeq + 1, { text: said })]);
+    await expect(tile.getByText(said)).toBeVisible();
+    // Counted in every frame for a second: the block ends the stream, the record follows 250 ms later.
+    const counts = page.evaluate(async (words) => {
+      const seen = new Set<number>();
+      const end = performance.now() + 1000;
+      while (performance.now() < end) {
+        await new Promise(requestAnimationFrame);
+        const shown = document.querySelector("[data-tile]")?.textContent ?? "";
+        seen.add(shown.split(words).length - 1);
+      }
+      return [...seen];
+    }, said);
+    await emitEvents(page, [
+      event("agent_block", lastSeq + 2, { content: { type: "text", text: said } }),
+    ]);
+    expect(await counts).toEqual([1]);
+  });
+
+  test("a reader who scrolled up stays where they are while words stream, and the end is followed", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1000, height: 560 });
+    const { idOf, lastSeq, open, tile } = await openShell(page);
+    await open("Offline Tide Tables");
+    const log = tile.getByRole("log");
+    let seq = lastSeq;
+    const stream = async (words: string): Promise<void> => {
+      seq += 1;
+      const payload = {
+        workerId: idOf("Offline Tide Tables"),
+        turnId: "e85f9766-dea2-413b-b0ad-0c88b21800f9",
+        blockIndex: 9,
+        kind: "text",
+        text: words,
+      };
+      await emitEvents(page, [{ seq, ts: Date.now(), type: "agent_turn_delta", payload }]);
+    };
+    await stream("At the end. ");
+    await expect(tile.getByText("At the end.")).toBeInViewport();
+    // At the end it is followed.
+    await stream(`${"A line of the answer.\n\n".repeat(20)}The newest line.`);
+    await expect(tile.getByText("The newest line.")).toBeInViewport();
+    await expect(log).toHaveAttribute("data-above", "");
+    await expect(log).not.toHaveAttribute("data-below");
+
+    const mark = tile.getByText("The last line is the one I'd ask you to check.");
+    await mark.evaluate((line) => line.scrollIntoView({ block: "center", behavior: "instant" }));
+    await expect(log).toHaveAttribute("data-below", "");
+    const topOf = () => mark.evaluate((line) => line.getBoundingClientRect().top);
+    const before = await topOf();
+    const { height } = await log.evaluate((box) => ({ height: box.scrollHeight }));
+    for (let i = 0; i < 6; i++) await stream(`\n\nAnother paragraph ${i}, and it is a new line.`);
+    await expect(tile.getByText("Another paragraph 5")).toBeAttached();
+    expect(await log.evaluate((box) => box.scrollHeight)).toBeGreaterThan(height + 100);
+    expect(Math.abs((await topOf()) - before)).toBeLessThanOrEqual(1.5);
+  });
+
+  test("a step holds its own line while it opens under the pointer", async ({ page }) => {
+    const { open, tile } = await openShell(page);
+    await page.setViewportSize({ width: 1000, height: 500 });
+    await open("High Water Is Six Minutes Early At Gull Point");
+    const fold = tile.locator("button.fold").last();
+    for (const line of [fold, tile.locator(".step-line").last()]) {
+      await line.scrollIntoViewIfNeeded();
+      const moved = await line.evaluate(async (button) => {
+        const { top } = button.getBoundingClientRect();
+        if (button instanceof HTMLElement) button.click();
+        let most = 0;
+        for (let frame = 0; frame < 20; frame++) {
+          await new Promise(requestAnimationFrame);
+          most = Math.max(most, Math.abs(button.getBoundingClientRect().top - top));
+        }
+        return most;
+      });
+      expect(moved).toBeLessThanOrEqual(1.5);
+      await expect(line).toHaveAttribute("aria-expanded", "true");
+    }
   });
 });

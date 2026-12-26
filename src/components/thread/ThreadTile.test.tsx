@@ -3,10 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import type { FeedState } from "#lib/recorder/feed";
+import { foldLog } from "#lib/recorder/recording";
 import { type ThreadRow, threadsOf } from "#lib/thread/threads";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import { installIntersectionObserver } from "#test/intersection-observer";
-import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
+import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
 const ready: FeedState = {
@@ -127,6 +128,33 @@ describe("ThreadTile", () => {
     render(view(rowOf("backfill")));
     expect(dialog).toHaveFocus();
     dialog.remove();
+  });
+
+  it("says why earlier turns did not come, and can be asked again", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const page = threadEvents.filter(({ type }) => type !== "worker_spawned");
+    const earlier = { seq: 1, at: 0 };
+    feed.state = { ...ready, recording: foldLog(page, NOW), earlier, earlierError: "disk" };
+    render(view(rowOf("tides")));
+    expect(screen.getAllByRole("article").length).toBeGreaterThan(0);
+    expect(screen.getByText("Earlier Turns Could Not Be Read. disk")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Load Earlier Turns" }));
+    expect(feed.loadEarlier).toHaveBeenCalledOnce();
+  });
+
+  it("says that a part of the log is missing above what it shows, and keeps the focus when it reads again", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const tears = [{ from: 0, to: 1, fromSeq: 0, toSeq: Number.POSITIVE_INFINITY }];
+    feed.state = { ...ready, recording: { ...recording, tears } };
+    const { rerender } = render(view(rowOf("tides")));
+    expect(screen.getAllByRole("article").length).toBeGreaterThan(0);
+    expect(screen.getByText(/^Part Of The Log Could Not Be Read\./)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Read It Again" }));
+    expect(feed.retry).toHaveBeenCalledOnce();
+    feed.state = { ...ready, status: "loading", recording: null };
+    rerender(view({ ...rowOf("tides") }));
+    expect(screen.getByText("Reading The Log")).toBeVisible();
+    expect(screen.queryByRole("textbox") ?? screen.getByRole("log")).toHaveFocus();
   });
 
   it("says that a built-in chat is not written here, and leads to it", async () => {

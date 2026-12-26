@@ -1,0 +1,471 @@
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { Output } from "#components/thread/Output";
+import { PassingButton } from "#components/thread/PassingButton";
+import { Prose } from "#components/thread/Prose";
+import { StatusMark } from "#components/thread/StatusMark";
+import { StepRow } from "#components/thread/StepRow";
+import { CodeText } from "#components/ui/CodeText";
+import { focusTile } from "#hooks/useHandOff";
+import { useNow } from "#hooks/useNow";
+import { settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
+import { pluralize } from "#lib/format";
+import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
+import { dollars } from "#lib/recorder/words";
+import { holdLine } from "#lib/thread/hold";
+import type { ThreadStatus } from "#lib/thread/status";
+import { receiptLine, receiptOf, type ThreadTurn, type TurnItem } from "#lib/thread/turns";
+import { remaining, took } from "#lib/thread/words";
+
+export interface TurnProps {
+  readonly turn: ThreadTurn;
+  /** The thread's state, for its last turn; null for every other. */
+  readonly status: ThreadStatus | null;
+  /** The worktree that paths are shown from. */
+  readonly root: string | null;
+  /** The day, where it is another than the turn's before. */
+  readonly day: string | null;
+  /** Whether the tile may use the room beside the column. */
+  readonly beside: boolean;
+  /** Whether some of what the turn did may not be loaded. */
+  readonly partial: boolean;
+}
+
+/** Nothing recorded for longer than this is worth a line. */
+const QUIET_AFTER_MS = 5 * 60_000;
+
+/** How long nothing was recorded, where that was long. */
+export function Quiet({ from, to }: { readonly from: number; readonly to: number }) {
+  if (to - from <= QUIET_AFTER_MS) return null;
+  return <p className="hush">{`${elapsed(to - from)} Of Quiet`}</p>;
+}
+
+/** A step of a running turn stands in one of the last places, or folds. */
+const STANDING = 4;
+
+interface Entry {
+  readonly item: TurnItem;
+  /** Text keeps its key from its first letter to the recording, though its seq changes on the way. */
+  readonly key: string;
+  /** When everything before it was over. */
+  readonly after: number;
+}
+
+const isSaid = ({ item }: Entry): boolean => item.kind === "say";
+
+/** When `item` was over. */
+function endOf(item: TurnItem): number {
+  if (item.kind === "step") return item.call.end ?? item.at;
+  if (item.kind === "ask") return item.request.answeredAt ?? item.at;
+  return item.at;
+}
+
+/** Text that still streams, without a last letter that the next piece may change. */
+function settled(item: TurnItem): TurnItem {
+  return item.kind === "say" || item.kind === "think"
+    ? { ...item, text: settledStreamText(item.text) }
+    : item;
+}
+
+/** What stands in the transcript: not the question that is asked in the dock. */
+function entriesOf({ items, turn }: ThreadTurn, status: ThreadStatus | null): readonly Entry[] {
+  const asked = status?.kind === "needs_you" ? status.request.seq : null;
+  const streams = turn.outcome === "open" ? items.at(-1) : undefined;
+  const entries: Entry[] = [];
+  let said = 0;
+  let after = turn.start;
+  for (const one of items) {
+    const item = one === streams ? settled(one) : one;
+    if (item.kind === "ask" && asked !== null) {
+      if (item.seq === asked || item.request.outcome === "waiting") continue;
+    }
+    if (item.kind === "say") said += 1;
+    entries.push({ item, after, key: item.kind === "say" ? `say-${said}` : `${item.seq}` });
+    after = Math.max(after, endOf(item));
+  }
+  return entries;
+}
+
+/** The words at the end are the answer; what is before them is the work, of which some folds. */
+function partsOf(
+  entries: readonly Entry[],
+  running: boolean,
+  held: readonly number[],
+): {
+  readonly folded: readonly Entry[];
+  readonly standing: readonly Entry[];
+  readonly answer: readonly Entry[];
+} {
+  const end = entries.findLastIndex((entry) => !isSaid(entry)) + 1;
+  let cut = end;
+  if (running) {
+    cut = entries.length > STANDING + 1 ? Math.min(end, entries.length - STANDING) : 0;
+    const first = entries.findIndex(({ item: { seq } }) => held.includes(seq));
+    if (first >= 0) cut = Math.min(cut, first);
+  }
+  return {
+    folded: entries.slice(0, cut),
+    standing: entries.slice(cut, end),
+    answer: entries.slice(end),
+  };
+}
+
+const itemsOf = (entries: readonly Entry[]): TurnItem[] => entries.map(({ item }) => item);
+
+/** What a settled turn did, in one line; null when nothing of it was recorded. */
+function didLine({ receipt, items }: ThreadTurn): string | null {
+  const line = receiptLine(receipt);
+  if (line !== "") return line;
+  const steps = items.filter(({ kind }) => kind === "step").length;
+  if (steps > 0) return pluralize("Step", steps);
+  if (items.some(({ kind }) => kind === "think")) return "Thought";
+  return items.some(({ kind }) => kind === "say") ? "Answered" : null;
+}
+
+/** How long a settled turn took and what it cost, as far as each is known. */
+function costOf({ durationMs, dollars: price, tokens }: ThreadTurn["receipt"]): string[] {
+  return [
+    durationMs === null ? null : took(durationMs),
+    price !== null ? dollars(price) : tokens !== null ? "No Price Reported" : null,
+  ].filter((part) => part !== null);
+}
+
+/** What is left of what a turn wrote. With a part of it not loaded, nothing is said of the whole. */
+function filesLine({ length }: readonly string[], partial: boolean): string {
+  if (length === 0)
+    return partial ? "What It Changed Is Not Wholly Known." : "Nothing Was Changed.";
+  return `${partial ? "At Least " : ""}${pluralize("Changed File", length)} Kept In The Worktree.`;
+}
+
+/** How a turn ended that did not finish. */
+function endingOf({ outcome, end }: ThreadTurn["turn"]): string | null {
+  switch (outcome) {
+    case "interrupted":
+      return end === null ? "Stopped." : `Stopped At ${clock(end)}.`;
+    case "cut":
+      return "The Agent's Process Ended In The Middle Of This Turn.";
+    case "lost":
+      return "No End Was Recorded.";
+    case "failed":
+      return "The Turn Ended With An Error.";
+    default:
+      return null;
+  }
+}
+
+/** Over an hour the seconds say nothing. */
+const counted = (ms: number): string => (ms < 3_600_000 ? remaining(ms) : elapsed(ms));
+
+/** A component of its own: it alone renders every second. */
+function Since({
+  since,
+  words,
+  form,
+}: {
+  readonly since: number;
+  readonly words: string;
+  readonly form: (ms: number) => string;
+}): React.ReactElement {
+  const now = useNow(1000);
+  return <span>{`${words} ${form(now - since)}`}</span>;
+}
+
+/** What an open turn is doing, in the words of the thread's state. */
+function Now({ status }: { readonly status: ThreadStatus }): React.ReactElement | null {
+  const { kind, since } = status;
+  const words =
+    kind === "working" ? (
+      <Since since={since} words="Working" form={counted} />
+    ) : kind === "needs_you" ? (
+      <Since since={since} words="Waiting For Your Answer" form={elapsed} />
+    ) : kind === "waiting" ? (
+      <Since
+        since={since}
+        words={`Waiting On ${pluralize("Thread", status.on.length)}`}
+        form={elapsed}
+      />
+    ) : kind === "silent" ? (
+      <span>{`Last Heard ${clock(since)}, In The Middle Of This Turn.`}</span>
+    ) : null;
+  if (words === null) return null;
+  return (
+    <p className="now">
+      <StatusMark kind={kind} />
+      {words}
+    </p>
+  );
+}
+
+/** A request of more letters than this is cut until it is asked for. */
+const LONG_PROMPT = 700;
+
+function Prompt({ text }: { readonly text: string | null }): React.ReactElement {
+  const headRef = useRef<HTMLHeadingElement>(null);
+  const [whole, setWhole] = useState(false);
+  const cut = text !== null && text.length > LONG_PROMPT && !whole;
+  return (
+    <>
+      <h2
+        ref={headRef}
+        dir="auto"
+        className="prompt"
+        data-cut={cut ? "" : undefined}
+        data-none={text === null ? "" : undefined}
+      >
+        {text === null ? "Message Not Recorded" : <CodeText text={spellInvisibleInCode(text)} />}
+      </h2>
+      {cut && (
+        <PassingButton
+          className="more"
+          onClick={() => {
+            if (headRef.current) holdLine(headRef.current);
+            setWhole(true);
+          }}
+        >
+          Show All Of It
+        </PassingButton>
+      )}
+    </>
+  );
+}
+
+function Ending({
+  words,
+  limited,
+  error,
+  files,
+}: {
+  readonly words: string;
+  /** Of a failure: whether it is only a provider's limit, which waits and is not broken. */
+  readonly limited: boolean | null;
+  readonly error: string | null;
+  readonly files: string;
+}): React.ReactElement {
+  return (
+    <div className="ending" data-tone={limited === null ? undefined : limited ? "wait" : "fail"}>
+      <p>
+        <strong>{words}</strong> {files}
+      </p>
+      {error !== null && (
+        <details>
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: a summary is a button */}
+          <summary onClick={({ currentTarget }) => holdLine(currentTarget)}>
+            What It Reported
+          </summary>
+          <Output name="What It Reported" value={error} />
+        </details>
+      )}
+    </div>
+  );
+}
+
+/** One line that opens to the steps behind it. */
+function Fold({
+  words,
+  facts,
+  open,
+  moves,
+  onToggle,
+  children,
+}: {
+  readonly words: string;
+  readonly facts: readonly string[];
+  readonly open: boolean;
+  /** Whether it opens in sight, as after a press; one that was open where it stood before does not. */
+  readonly moves: boolean;
+  readonly onToggle: () => void;
+  readonly children: React.ReactNode;
+}): React.ReactElement {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  /** What closes is drawn until it has closed. */
+  const [drawn, setDrawn] = useState(open);
+  if (open && !drawn) setDrawn(true);
+  useLayoutEffect(() => {
+    if (open || !drawn) return;
+    const moving = bodyRef.current?.getAnimations?.() ?? [];
+    if (moving.length === 0) {
+      setDrawn(false);
+      return;
+    }
+    let late = false;
+    void Promise.allSettled(moving.map(({ finished }) => finished)).then(() => {
+      if (!late) setDrawn(false);
+    });
+    return () => {
+      late = true;
+    };
+  }, [open, drawn]);
+  return (
+    <>
+      <button
+        type="button"
+        className="fold"
+        aria-expanded={open}
+        onClick={({ currentTarget }) => {
+          holdLine(currentTarget);
+          onToggle();
+        }}
+      >
+        <FoldLine words={words} facts={facts} />
+      </button>
+      {drawn && (
+        <div
+          ref={bodyRef}
+          className="body"
+          data-open={open ? "" : undefined}
+          data-moves={moves ? "" : undefined}
+          inert={!open}
+        >
+          <div>{children}</div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function FoldLine({ words, facts }: { readonly words: string; readonly facts: readonly string[] }) {
+  return (
+    <>
+      <span className="did">{words}</span>
+      {facts.length > 0 && (
+        <span className="cost">
+          {facts.map((fact) => (
+            <span key={fact}>{fact}</span>
+          ))}
+        </span>
+      )}
+    </>
+  );
+}
+
+const NOTHING: ReadonlySet<number> = new Set();
+
+function changed(set: ReadonlySet<number>, seq: number, holds: boolean): ReadonlySet<number> {
+  const next = new Set(set);
+  if (holds) next.add(seq);
+  else next.delete(seq);
+  return next;
+}
+
+/** The seq of the step that `target` stands in. */
+function stepAt(target: EventTarget): number | null {
+  const step = target instanceof Element ? target.closest<HTMLElement>("[data-seq]") : null;
+  const { seq } = step?.dataset ?? {};
+  return seq === undefined ? null : Number(seq);
+}
+
+/**
+ * One turn: what was asked, what was done for it, what the agent said and how
+ * it ended. A settled one is a line and an answer; the steps are behind the
+ * line, and not in the document until it is opened.
+ */
+export function Turn({ turn, status, root, partial }: TurnProps): React.ReactElement {
+  const articleRef = useRef<HTMLElement>(null);
+  /** Whether the reader opened or closed the fold; null while it is as it came. */
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const [opened, setOpened] = useState(NOTHING);
+  /** The steps the reader opened while they stood: they do not fold away under the eyes. */
+  const [reading, setReading] = useState(NOTHING);
+  /** The standing step that has the focus. */
+  const [touched, setTouched] = useState<number | null>(null);
+
+  const { outcome, start, error } = turn.turn;
+  const live = outcome === "open";
+  const held = touched === null ? [...reading] : [...reading, touched];
+  const { folded, standing, answer } = partsOf(entriesOf(turn, status), live, held);
+  const open = chosen ?? (!live && reading.size > 0);
+
+  // When the turn settles its standing steps go behind the line, and the focus of one with them.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the turn settles, and then only
+  useLayoutEffect(() => {
+    if (live || touched === null || document.activeElement !== document.body) return;
+    const article = articleRef.current;
+    const step = article?.querySelector<HTMLElement>(`[data-seq="${touched}"] button`);
+    const line = step ?? article?.querySelector<HTMLElement>("button.fold");
+    if (line) line.focus({ preventScroll: true });
+    else focusTile(article);
+  }, [live]);
+
+  const ledger = (entries: readonly Entry[], stands: boolean): React.ReactNode =>
+    entries.map(({ item, key, after }) => (
+      <Fragment key={key}>
+        {!partial && <Quiet from={after} to={item.at} />}
+        {item.kind === "say" ? (
+          <div className="says" data-seq={item.seq} data-kind="say">
+            <Prose text={item.text} />
+          </div>
+        ) : (
+          <StepRow
+            item={item}
+            root={root}
+            live={live}
+            wasOpen={opened.has(item.seq)}
+            onOpen={(seq, isOpen) => {
+              setOpened((was) => changed(was, seq, isOpen));
+              if (stands) setReading((was) => changed(was, seq, isOpen));
+            }}
+          />
+        )}
+      </Fragment>
+    ));
+
+  const early = pluralize("Earlier Step", folded.length);
+  const did = live ? receiptLine(receiptOf(turn.turn, itemsOf(folded))) : (didLine(turn) ?? "");
+  const facts = live ? (did === "" ? [] : [early]) : costOf(turn.receipt);
+  const words = did === "" ? (live ? early : "No Step Recorded") : did;
+  const ending = endingOf(turn.turn);
+
+  return (
+    <article ref={articleRef} className="turn" data-turn={turn.id}>
+      <time className="at" dateTime={new Date(start).toISOString()} title={clockSeconds(start)}>
+        {clock(start)}
+      </time>
+      <Prompt text={turn.prompt?.text ?? null} />
+      {folded.length > 0 ? (
+        <Fold
+          words={words}
+          facts={facts}
+          open={open}
+          moves={chosen !== null}
+          onToggle={() => setChosen(!open)}
+        >
+          {ledger(folded, false)}
+        </Fold>
+      ) : (
+        !live &&
+        (did !== "" || facts.length > 0) && (
+          <p className="fold">
+            <FoldLine words={words} facts={facts} />
+          </p>
+        )
+      )}
+      {standing.length > 0 && (
+        // biome-ignore lint/a11y/noStaticElementInteractions: it only hears where the focus is
+        <div
+          className="late"
+          onFocus={({ target }) => setTouched(stepAt(target))}
+          onBlur={({ relatedTarget, currentTarget }) => {
+            if (!currentTarget.contains(relatedTarget)) setTouched(null);
+          }}
+        >
+          {ledger(standing, true)}
+        </div>
+      )}
+      {answer.length > 0 && (
+        <div className="answer">
+          {answer.map(({ item, key }) =>
+            item.kind === "say" ? <Prose key={key} text={item.text} /> : null,
+          )}
+        </div>
+      )}
+      {live && status !== null && <Now status={status} />}
+      {ending !== null && (
+        <Ending
+          words={ending}
+          limited={outcome === "failed" || outcome === "cut" ? status?.kind === "limited" : null}
+          error={outcome === "failed" || outcome === "cut" ? error : null}
+          files={filesLine(turn.files, partial)}
+        />
+      )}
+    </article>
+  );
+}
