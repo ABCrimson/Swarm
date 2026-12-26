@@ -100,6 +100,11 @@ export type AgentTranscriptItem =
        * below it is this message's. Absent when no list had been read.
        */
       readonly sentAfter?: number;
+      /**
+       * The id the log gave the message, which its ending names. Absent until
+       * the log has it, and for good when the backend refused it.
+       */
+      readonly requestId?: string;
     }
   | { readonly id: string; readonly kind: "block"; readonly payload: AgentBlockPayload }
   | {
@@ -621,12 +626,13 @@ function reduce(
   switch (event.type) {
     case "agent_turn_requested": {
       const { requestId, clientRequestId } = event.payload;
-      const mine = t.items.some((item) => item.kind === "user" && item.id === clientRequestId);
+      const mine = bubbleOf(t, clientRequestId);
       t.requestBubbles.set(
         requestId,
         clientRequestId == null ? null : mine ? clientRequestId : NO_BUBBLE,
       );
       if (mine && clientRequestId != null) {
+        mine.requestId = requestId;
         recorded(t, clientRequestId, gone);
         // A failed send took it out of those that wait for a turn.
         const waits = new Set([...t.unmappedBubbles, clientRequestId]);

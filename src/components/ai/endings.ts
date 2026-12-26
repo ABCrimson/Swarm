@@ -2,7 +2,6 @@
 // ended; a tool call and a message of this window have no ending of their own,
 // so theirs follows from it here.
 
-import { create } from "zustand";
 import type { AgentTurnSettledPayload } from "#lib/agent-events";
 import type { AgentTranscriptItem, PermissionItem } from "#store/agent-sessions";
 
@@ -23,21 +22,6 @@ export interface Endings {
   readonly stopped: ReadonlySet<string>;
   /** The turn ids of the stopped settles that ended a message before it was sent. */
   readonly neverSent: ReadonlySet<string>;
-}
-
-/**
- * The `requestId` the server gave each message this window sent, by the id of
- * its bubble. The store drops its own link once the message has ended, which is
- * when its bubble needs it. Two ids a message, kept until the window closes.
- */
-export const useSentRequests = create<{ readonly requests: ReadonlyMap<string, string> }>()(() => ({
-  requests: new Map(),
-}));
-
-export function rememberRequest(bubbleId: string, requestId: string): void {
-  useSentRequests.setState(({ requests }) => ({
-    requests: new Map(requests).set(bubbleId, requestId),
-  }));
 }
 
 /** How the backend's own words for a message that a kill, a stop or a close overtook end. */
@@ -74,12 +58,11 @@ function heldBy(
   return held;
 }
 
-/** `running` is the turn that runs now, `over` whether the session is, `requests` {@link useSentRequests}'s. */
+/** `running` is the turn that runs now, `over` whether the session is. */
 export function endingsOf(
   items: readonly AgentTranscriptItem[],
   running: string | null,
   over: boolean,
-  requests: ReadonlyMap<string, string>,
 ): Endings {
   const settles = new Map<string, AgentTurnSettledPayload>();
   const byRequest = new Map<string, AgentTurnSettledPayload>();
@@ -118,23 +101,14 @@ export function endingsOf(
   }
 
   const stopped = new Set<string>();
-  const claimed = new Set(requests.values());
-  for (const [i, item] of items.entries()) {
-    if (item.kind !== "user" || (item.failure !== "turn" && item.failure !== "unsent")) continue;
-    const requestId = requests.get(item.id);
-    // Without the reply to its send, only what every ending that can be its own agrees on is known.
-    const own =
-      requestId === undefined
-        ? items
-            .slice(i + 1)
-            .filter((later) => later.kind === "settled")
-            .map(({ payload }) => payload)
-            .filter((settle) => settle.status === "error" && !claimed.has(settle.requestId ?? ""))
-        : [byRequest.get(requestId)].filter((settle) => settle !== undefined);
-    if (own.length === 0 || own.some(({ cancelled }) => !cancelled)) continue;
+  for (const item of items) {
+    // One the backend refused is not in the log and has no ending there: whatever else was stopped, it failed.
+    if (item.kind !== "user" || item.requestId === undefined) continue;
+    const settle = byRequest.get(item.requestId);
+    if (!settle?.cancelled || (item.failure !== "turn" && item.failure !== "unsent")) continue;
     stopped.add(item.id);
-    const [only] = own;
-    if (item.failure === "unsent" && own.length === 1 && only) neverSent.add(only.turnId);
+    // The store says `unsent` of a recorded message whose turn nothing named before its settle.
+    if (item.failure === "unsent") neverSent.add(settle.turnId);
   }
   return { calls, stopped, neverSent };
 }

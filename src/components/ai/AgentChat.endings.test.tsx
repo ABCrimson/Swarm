@@ -208,6 +208,27 @@ describe("a message", () => {
   });
 });
 
+describe("a message that the backend refused", () => {
+  // Another window's message, and a turn that Codex began by itself.
+  it.each([["rX"], [undefined]])(
+    "keeps its failure when a turn that is not its own is stopped: %s",
+    async (requestId) => {
+      vi.mocked(agentSendTurn).mockRejectedValueOnce(new Error("The Agent Turn Queue Is Full"));
+      render(<Harness />);
+      start("codex");
+      fire("agent_turn_dispatched", { turnId: "t1", requestId });
+      call("c");
+      fire("agent_tool_result", { turnId: "t1", toolUseId: "c", isError: false, content: "done" });
+      const bubble = await say("mine");
+      expect(await within(bubble).findByText("Not Sent")).toBeInTheDocument();
+      settled({ requestId });
+      expect(bubble.className).toMatch(RED);
+      expect(line("Turn Stopped, 788ms")).toBeInTheDocument();
+      expect(screen.queryByText("Message Stopped Before It Was Sent")).toBeNull();
+    },
+  );
+});
+
 describe("a question", () => {
   it.each([
     ["turn_cancelled", "Stopped With Its Turn"],

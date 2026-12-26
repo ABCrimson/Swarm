@@ -28,7 +28,7 @@ import {
   useApprovalReview,
 } from "./ApprovalArgs.tsx";
 import { Composer } from "./Composer.tsx";
-import { type Endings, endingsOf, rememberRequest, useSentRequests } from "./endings.ts";
+import { type Endings, endingsOf } from "./endings.ts";
 import { ToolCallDisplay } from "./ToolCallDisplay.tsx";
 
 interface AgentChatProps {
@@ -615,9 +615,8 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
   const transcript = useAgentTranscript(workerId);
   const session = useAgentSessionStore((s) => s.sessions.get(workerId));
   const ended = useAgentSessionStore((s) => s.ended.get(workerId));
-  const requests = useSentRequests((s) => s.requests);
   const { items, currentTurnId } = transcript;
-  const endings = endingsOf(items, currentTurnId, ended !== undefined, requests);
+  const endings = endingsOf(items, currentTurnId, ended !== undefined);
   const [draftEmpty, setDraftEmpty] = useState(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -636,10 +635,7 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
     const bubbleId = crypto.randomUUID();
     useAgentSessionStore.getState().addUserTurn(workerId, bubbleId, text);
     setDraftEmpty(true);
-    const taken = (reply: Awaited<ReturnType<typeof agentSendTurn>>) => {
-      if (reply !== null) rememberRequest(bubbleId, reply.requestId);
-    };
-    agentSendTurn(workerId, text, bubbleId).then(taken, (err: unknown) => {
+    agentSendTurn(workerId, text, bubbleId).catch((err: unknown) => {
       // Refused (e.g. the scheduler queue is full) is not the same as a lost
       // reply: then the message may be recorded and run, and only the log can
       // say. The store lets what the log says win over both.
