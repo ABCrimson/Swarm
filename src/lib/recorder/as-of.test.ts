@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
 import { asOf, type LiveWorkers, momentOf } from "#lib/recorder/as-of";
+import { answered } from "#lib/recorder/digest";
 import { foldLog, SILENT_AFTER_MS } from "#lib/recorder/recording";
 import { type NightMoment, type NightWorker, nightTime, recordedNight } from "#test/recorded-night";
 
@@ -57,15 +58,57 @@ describe("asOf", () => {
     expect(worker("CSV Importer", "07:00:00").tokens).toBeGreaterThan(0);
   });
 
+  it("names the call that is known to have begun, and not one that may wait behind it", () => {
+    const event = (seq: number, type: string, payload: object): DomainEvent => ({
+      seq,
+      ts: seq * 1000,
+      type,
+      payload: { workerId: "a", turnId: "t", ...payload },
+    });
+    const calls = (seq: number, id: string, name: string, input: object) =>
+      event(seq, "agent_tool_call", { toolUseId: id, name, input });
+    const log = foldLog([
+      calls(1, "1", "Bash", { command: "sleep 8" }),
+      calls(2, "2", "Bash", { command: "rm -rf old" }),
+      event(3, "agent_tool_result", { toolUseId: "1", content: "" }),
+      calls(4, "3", "Read", { file_path: "a" }),
+    ]);
+    const calledAt = (seq: number) => {
+      const [lane] = asOf(log, { seq }).lanes;
+      return lane?.state === "working" ? lane.call?.id : null;
+    };
+    expect([1, 2, 3, 4].map(calledAt)).toEqual(["1", "1", "2", "2"]);
+  });
+
+  it("names a call until its question comes, and once that was answered", () => {
+    const event = (seq: number, type: string, payload: object): DomainEvent => ({
+      seq,
+      ts: seq * 1000,
+      type,
+      payload: { workerId: "a", turnId: "t", ...payload },
+    });
+    const input = { command: "rm -rf old" };
+    const log = foldLog([
+      event(1, "agent_tool_call", { toolUseId: "1", name: "Bash", input }),
+      event(2, "agent_permission_request", { requestId: "q", tool: "Bash", input }),
+    ]);
+    expect(asOf(log, { seq: 1 }).lanes[0]).toMatchObject({ state: "working", call: { id: "1" } });
+    expect(asOf(log, { seq: 2 }).lanes[0]?.state).toBe("waiting");
+    // A chat of this window answered it: the log does not say so yet.
+    const here = answered(log, [new Map([[2, 2000]])]);
+    expect(asOf(here, { seq: 2 }).lanes[0]).toMatchObject({ state: "working", call: { id: "1" } });
+  });
+
   it("tells apart events that share a time when asked by seq", () => {
     expect(worker("Rate Limiter", seqOf("killed") - 1).state).toBe("agentGone");
     expect(worker("Rate Limiter", seqOf("killed")).state).toBe("ended");
   });
 
   it("names the action in progress", () => {
+    // The first of three that were asked for at once: of the others nobody knows that they have begun.
     const found = worker("API Pagination", "22:49:32");
     expect(found.state === "working" && found.call?.input).toMatchObject({
-      description: "Check the cursor against deleted rows",
+      description: "Find callers that still pass an offset",
     });
   });
 

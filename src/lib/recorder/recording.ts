@@ -55,6 +55,7 @@ import {
   fields,
   relativePath,
   SUBAGENT_TOOLS,
+  sameInput,
   text,
   wordsOf,
   writtenBy,
@@ -825,16 +826,17 @@ export function reasonOf(input: unknown, message: string | null): string | null 
   return text(reason) ?? message ?? text(description);
 }
 
-function requestOutcome(failed: boolean, content: unknown): RequestOutcome {
+/** What the result of a call says of the question that held it up, or would have. */
+export function requestOutcome(failed: boolean, content: unknown): RequestOutcome {
   const result = fields(content);
   if (result.status === "declined") return "denied";
   // A failed command still ran, so it was allowed; Codex records its exit code.
   if (!failed || count(result.exitCode) !== null) return "allowed";
   const words = wordsOf(content) ?? "";
+  // Claude Code opens a failed command's result with its exit code. What follows is the command's own.
+  if (/^Exit code \d+/i.test(words)) return "allowed";
   if (words.includes(TIMED_OUT)) return "timedOut";
   if (words.includes(DENIED_BY_USER)) return "denied";
-  // Claude Code opens a failed command's result with its exit code.
-  if (/^Exit code \d+/i.test(words)) return "allowed";
   if (isStoppedRunning(content)) return "allowed";
   return isNeverAnswered(content) ? "abandoned" : "unclear";
 }
@@ -844,7 +846,7 @@ export const isStoppedRunning = (content: unknown): boolean =>
   STOPPED_RUNNING.test(wordsOf(content) ?? "");
 
 /** Whether a failed result says that its call still waited, for an answer or for its turn to run, when it was given up: it never ran. */
-export const isNeverAnswered = (content: unknown): boolean => {
+const isNeverAnswered = (content: unknown): boolean => {
   const words = wordsOf(content) ?? "";
   return (REJECTED.test(words) || LEFT_OUT.test(words)) && !isStoppedRunning(content);
 };
@@ -1509,11 +1511,14 @@ class Folding {
     const named = askedCall(p);
     if (named !== null) this.#about.set(seq, named);
     // Codex records each call that it asks about. Claude Code does not record a sub-agent's, and a row
-    // that names none is tied only by asking for the same tool with the same input.
+    // that names none is tied only by asking for the same tool with the same input (`sameInput`).
     const isCall = ({ id, end, name, input: called }: ToolCall): boolean =>
       named !== null
         ? id === named
-        : end === null && name === tool && !this.#heldUp.has(id) && sameValue(called, p.input);
+        : end === null &&
+          name === tool &&
+          !this.#heldUp.has(id) &&
+          sameInput(called, p.input, lane.root);
     const call = turn === null ? null : (text(input.itemId) ?? turn.calls.find(isCall)?.id ?? null);
     const known = lane.thread !== null || during !== null;
     this.#requests.set(seq, {
@@ -1586,7 +1591,7 @@ class Folding {
       const named = this.#about.get(seq);
       const same =
         named === undefined
-          ? request.tool === name && sameValue(request.input, input)
+          ? request.tool === name && sameInput(request.input, input, turn.lane.root)
           : named === call;
       if (!same) continue;
       this.#requests.set(seq, { ...request, call });
@@ -1852,9 +1857,4 @@ export function foldLog(events: Iterable<DomainEvent>, clock?: number): Recordin
 /** The id a chat turn is folded under: the log gives it none, only its start's seq. */
 function chatTurnId(seq: number): string {
   return `chat:${seq}`;
-}
-
-/** Deep equality of two JSON values. The log writes object keys sorted, so equal values print the same. */
-function sameValue(a: unknown, b: unknown): boolean {
-  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }

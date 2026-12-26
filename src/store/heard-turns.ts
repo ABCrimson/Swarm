@@ -4,7 +4,7 @@
 // loaded, whichever frame is on screen, because a hidden frame runs no effects.
 
 import { create } from "zustand";
-import { pairTurns } from "#lib/thread/messages";
+import { pairTurns, sentAfter } from "#lib/thread/messages";
 import type { HeardTurns, LiveTail } from "#lib/thread/turns";
 import { type AgentTranscript, useAgentSessionStore } from "#store/agent-sessions";
 
@@ -42,6 +42,7 @@ const NOTHING: Heard = {
   running: null,
   waiting: [],
   left: [],
+  unknown: [],
   kept: [],
 };
 
@@ -52,10 +53,10 @@ const messagesOf = ({ items }: AgentTranscript): UserRow[] =>
  * Whether `thread` has no session any more. A server that died says no end: the list it gives when it is
  * back leaves the worker out, and is newer than all that was heard of it.
  */
-function isGone({ ended, killed, listed, listSeq, sessions, heard }: Sessions, thread: string) {
+function isGone({ ended, killed, listSeq, sessions, heard }: Sessions, thread: string) {
   if (ended.has(thread) || killed.has(thread)) return true;
   const session = sessions.get(thread);
-  if (!listed || session === undefined) return false;
+  if (session === undefined) return false;
   const { asOfSeq, startedSeq = asOfSeq } = session;
   if (startedSeq === undefined || asOfSeq === listSeq) return false;
   return Math.max(startedSeq, heard.get(thread) ?? -1) <= listSeq;
@@ -67,6 +68,7 @@ function heardOf(transcript: AgentTranscript, thread: string, state: Sessions, w
   const gone = isGone(state, thread);
   const running = gone ? null : transcript.currentTurnId;
   const known = gone ? [...was.left, ...was.waiting] : was.left;
+  const unknown = gone ? maybeTaken(was) : was.unknown;
   const { prompts, waiting: rows } = pairTurns({
     ...transcript,
     prompts: was.prompts,
@@ -83,17 +85,31 @@ function heardOf(transcript: AgentTranscript, thread: string, state: Sessions, w
     const since = turn?.turnId === running ? turn.startedAtMs : Date.now();
     at.set(running, Math.min(since, at.get(running) ?? since));
   }
-  return { ...was, prompts, at, running, waiting, left };
+  return { ...was, prompts, at, running, waiting, left, unknown };
+}
+
+/**
+ * The messages that waited when the session went, and that no turn ran ahead of: they may have been taken,
+ * unless their own rows say that they were not sent.
+ */
+function maybeTaken({ running, waiting, unknown }: Heard): readonly string[] {
+  if (running !== null) return unknown;
+  return [...unknown, ...waiting];
 }
 
 /** What stays of a thread whose worker was killed, and whose chat was `last`. */
 function keptOf(last: AgentTranscript, was: Heard): Heard {
   const left = [...was.left, ...was.waiting];
-  const unsent = new Set(left);
-  const rows = messagesOf(last).map((row) =>
-    unsent.has(row.id) ? { ...row, failure: "unsent" as const } : row,
-  );
-  return { ...was, running: null, waiting: [], left, kept: [...was.kept, ...rows] };
+  const unknown = maybeTaken(was);
+  const over = new Set(left);
+  const sent = sentAfter(last.items);
+  const rows = messagesOf(last).map((row) => ({
+    ...row,
+    ...(over.has(row.id) && !unknown.includes(row.id) && { failure: "unsent" as const }),
+    // The rows that it stood among go with the chat.
+    sentAfter: sent.get(row.id) ?? -1,
+  }));
+  return { ...was, running: null, waiting: [], left, unknown, kept: [...was.kept, ...rows] };
 }
 
 /** What a chat that is heard for the first time says of the messages that no turn began for. */

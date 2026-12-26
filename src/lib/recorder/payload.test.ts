@@ -4,11 +4,37 @@ import {
   describeCall,
   fields,
   relativePath,
+  sameInput,
   wordsOf,
   writtenBy,
 } from "#lib/recorder/payload";
 
 const ROOT = "/home/dev/.swarm/worktrees/harbor-5c1e90fa/w-00000001";
+
+describe("sameInput", () => {
+  const at = (file_path: string, content = "x") => ({ file_path, content });
+  it.each([
+    ["n.txt", "C:\\w\\n.txt", "C:\\w", true],
+    ["C:/w/n.txt", "c:\\w\\n.txt", null, true],
+    ["./a/../n.txt", "/w/n.txt", "/w", true],
+    ["a/n.txt", "/w/n.txt", "/w", false],
+    ["N.txt", "/w/n.txt", "/w", false],
+    // On POSIX a backslash is a letter of a name.
+    ["a\\n.txt", "/w/a/n.txt", "/w", false],
+    // With the folder unknown, a path that was typed short is the end of the whole one.
+    ["a/n.txt", "/w/a/n.txt", null, true],
+    ["n.txt", "/w/an.txt", null, false],
+  ] as const)("compares %s with %s from %s: %s", (typed, asked, root, same) => {
+    expect(sameInput(at(typed), at(asked), root)).toBe(same);
+    expect(sameInput(at(typed), at(asked, "y"), root)).toBe(false);
+  });
+
+  it("compares every other input as it is", () => {
+    expect(sameInput({ command: "ls" }, { command: "ls" }, null)).toBe(true);
+    expect(sameInput({ command: "ls ./a" }, { command: "ls a" }, "/w")).toBe(false);
+    expect(sameInput(null, at("n.txt"), "/w")).toBe(false);
+  });
+});
 
 describe("describeCall", () => {
   it.each([

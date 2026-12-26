@@ -306,15 +306,22 @@ describe("a turn's own", () => {
     },
   );
 
-  // Claude Code 2.1.358 begins no call before the one that it asked about has a result.
   it.each([
-    ["still open", undefined, null, []],
-    ["allowed here", undefined, "allow", [["1", true]]],
+    ["still open", undefined, null, [["2", null]]],
+    [
+      "allowed here",
+      undefined,
+      "allow",
+      [
+        ["1", true],
+        ["2", null],
+      ],
+    ],
     [
       "open when the server went",
       { status: "error", error: "Process Exited Without A Receipt" },
       null,
-      [["2", false]],
+      [["2", null]],
     ],
     [
       "allowed here when the server went",
@@ -322,33 +329,146 @@ describe("a turn's own", () => {
       "allow",
       [
         ["1", true],
-        ["2", false],
+        ["2", null],
       ],
     ],
-  ] as const)("call behind one whose question is %s has not begun", (_, end, answer, steps) => {
-    const input = { command: "ls" };
-    const events = lone(
-      call("1", "Bash", input),
-      ["agent_permission_request", { requestId: "1", tool: "Bash", input }],
-      call("2", "Write", { file_path: "/w/a.ts", content: "" }),
-      ...(end === undefined ? [] : [["agent_turn_settled", end] as const]),
-    );
-    const stepsOf = (turns: readonly ThreadTurn[]) =>
-      turns.flatMap(({ items }) =>
-        items.flatMap((item) => (item.kind === "step" ? [[item.call.id, item.ran]] : [])),
+  ] as const)(
+    "call behind one whose question is %s may not have begun",
+    (_, end, answer, steps) => {
+      const input = { command: "ls" };
+      const events = lone(
+        call("1", "Bash", input),
+        ["agent_permission_request", { requestId: "1", tool: "Bash", input }],
+        call("2", "Write", { file_path: "/w/a.ts", content: "" }),
+        ...(end === undefined ? [] : [["agent_turn_settled", end] as const]),
       );
-    const answers = new Map(answer === null ? [] : [[3, answer]]);
-    expect(stepsOf(turnsOf(foldLog(events, NOW), LONE, tail({ answers })))).toEqual(steps);
-    if (end !== undefined) return;
-    // The same while the window alone has heard of it, as when the log cannot be read.
-    const items = events.slice(1).map(({ seq, type, payload }) => {
-      const row = { id: `${seq}`, payload };
-      return type === "agent_tool_call"
-        ? { ...row, kind: "tool_call", result: null }
-        : { ...row, kind: "permission", state: answer ?? "pending" };
-    }) as unknown as LiveTail["items"];
-    const early = foldLog(events.slice(0, 1), NOW);
-    expect(stepsOf(turnsOf(early, LONE, tail({ items, answers })))).toEqual(steps);
+      const stepsOf = (turns: readonly ThreadTurn[]) =>
+        turns.flatMap(({ items }) =>
+          items.flatMap((item) => (item.kind === "step" ? [[item.call.id, item.ran]] : [])),
+        );
+      const answers = new Map(answer === null ? [] : [[3, answer]]);
+      expect(stepsOf(turnsOf(foldLog(events, NOW), LONE, tail({ answers })))).toEqual(steps);
+      if (end !== undefined) return;
+      // The same while the window alone has heard of it, as when the log cannot be read.
+      const items = events.slice(1).map(({ seq, type, payload }) => {
+        const row = { id: `${seq}`, payload };
+        return type === "agent_tool_call"
+          ? { ...row, kind: "tool_call", result: null }
+          : { ...row, kind: "permission", state: answer ?? "pending" };
+      }) as unknown as LiveTail["items"];
+      const early = foldLog(events.slice(0, 1), NOW);
+      expect(stepsOf(turnsOf(early, LONE, tail({ items, answers })))).toEqual(steps);
+    },
+  );
+
+  // The question that comes back for the first of two calls says nothing of the second one's.
+  it.each([
+    [
+      "was denied",
+      "deny",
+      undefined,
+      [
+        ["1", false],
+        ["2", null],
+      ],
+    ],
+    [
+      "has a result",
+      "allow",
+      "a.txt",
+      [
+        ["1", true],
+        ["2", true],
+      ],
+    ],
+  ] as const)(
+    "chat alone knows of a call behind one whose question %s",
+    (_, state, back, steps) => {
+      const input = { command: "ls" };
+      const row = (seq: number, toolUseId: string, content?: string) => ({
+        kind: "tool_call",
+        id: `${seq}`,
+        payload: { workerId: LONE, turnId: "t1", toolUseId, name: "Bash", input },
+        result: content === undefined ? null : { toolUseId, isError: false, content },
+      });
+      const payload = { workerId: LONE, turnId: "t1", requestId: "q", tool: "Bash", input };
+      const items = [
+        row(2, "1", back),
+        { kind: "permission", id: "3", payload, state },
+        row(4, "2"),
+      ] as unknown as LiveTail["items"];
+      const [turn] = turnsOf(foldLog(lone(), NOW), LONE, tail({ items }));
+      expect(
+        turn?.items.flatMap((item) => (item.kind === "step" ? [[item.call.id, item.ran]] : [])),
+      ).toEqual(steps);
+    },
+  );
+
+  it("two calls with one input have a question each, by the chat alone too", () => {
+    const input = { command: "ls" };
+    const payload = { workerId: LONE, turnId: "t1", name: "Bash", input };
+    const asks = { workerId: LONE, turnId: "t1", tool: "Bash", input };
+    const back = { toolUseId: "1", isError: true, content: "No" };
+    const items = [
+      { kind: "tool_call", id: "2", payload: { ...payload, toolUseId: "1" }, result: back },
+      { kind: "tool_call", id: "3", payload: { ...payload, toolUseId: "2" }, result: null },
+      { kind: "permission", id: "4", payload: { ...asks, requestId: "q" }, state: "deny" },
+      { kind: "permission", id: "5", payload: { ...asks, requestId: "r" }, state: "gone" },
+    ] as unknown as LiveTail["items"];
+    const [turn] = turnsOf(foldLog(lone(), NOW), LONE, tail({ items }));
+    // Nothing says how the second question ended.
+    expect(turn?.items).toMatchObject([{ ran: false }, { ran: null, call: { id: "2" } }]);
+  });
+
+  it("call that is new to the log's reader waits behind one that only the log holds", () => {
+    const items = [
+      {
+        kind: "tool_call",
+        id: "9",
+        payload: {
+          workerId: LONE,
+          turnId: "t1",
+          toolUseId: "2",
+          name: "Write",
+          input: edit("/w/a"),
+        },
+        result: null,
+      },
+    ] as unknown as LiveTail["items"];
+    const recorded = foldLog(lone(call("1", "Bash", { command: "sleep 8" })), NOW);
+    const [turn] = turnsOf(recorded, LONE, tail({ items }));
+    expect(turn?.items).toMatchObject([{ ran: true }, { ran: null, call: { id: "2" } }]);
+  });
+
+  it("call that the provider refused by itself was not run, by the chat alone too", () => {
+    const input = { command: "curl https://example.com" };
+    const payload = { workerId: LONE, turnId: "t1", requestId: "1", tool: "Bash", input };
+    const items = [
+      {
+        kind: "tool_call",
+        id: "2",
+        payload: { workerId: LONE, turnId: "t1", toolUseId: "1", name: "Bash", input },
+        result: { toolUseId: "1", isError: true, content: "Not Allowed In This Mode" },
+      },
+      {
+        kind: "permission",
+        id: "3",
+        payload: { ...payload, suggestedDecision: "deny" },
+        state: "report",
+      },
+    ] as unknown as LiveTail["items"];
+    const [turn] = turnsOf(foldLog(lone(), NOW), LONE, tail({ items }));
+    expect(turn?.items).toMatchObject([{ kind: "step", ran: false }]);
+  });
+
+  it("command that failed ran, whatever it printed", () => {
+    const content = "Exit code 1\nDenied By The User";
+    const events = lone(call("1", "Bash", { command: "grep" }), [
+      "agent_tool_result",
+      { toolUseId: "1", isError: true, content },
+    ]);
+    const [turn] = turnsOf(foldLog(events, NOW), LONE, null);
+    expect(turn?.items).toMatchObject([{ kind: "step", ran: true }]);
   });
 
   it("call of Codex's runs beside one that waits for an answer", () => {
@@ -794,5 +914,16 @@ describe("contextOf", () => {
     const { id } = THREADS.harmonics;
     expect(contextOf(recording, id)).toEqual({ used: 24_354, window: 400_000 });
     expect(contextOf(recording, TIDES)).toBeNull();
+  });
+
+  it("is not lost to the receipt of a message that never ran", () => {
+    const usage = { last: { totalTokens: 24_354 }, modelContextWindow: 400_000 };
+    const error = "No Live Session For This Worker: gone";
+    const events = lone(
+      ["agent_block", { kind: "text", content: "Done." }],
+      ["agent_turn_settled", { status: "ok", durationMs: 1000, usage }],
+      ["agent_turn_settled", { turnId: "t2", status: "error", durationMs: 0, error }],
+    );
+    expect(contextOf(foldLog(events, NOW), LONE)).toEqual({ used: 24_354, window: 400_000 });
   });
 });

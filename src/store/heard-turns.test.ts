@@ -69,7 +69,7 @@ const shown = (): string[] =>
     tailOf({ items: [], streaming: new Map(), ...chat().transcripts.get(W) }, heard()),
   ).map(
     ({ id, prompt, unstarted }) =>
-      `${id}: ${prompt?.text ?? "-"}${unstarted === "waiting" ? ", Queued" : ""}`,
+      `${id}: ${prompt?.text ?? "-"}${unstarted === "waiting" ? ", Queued" : unstarted === "lost" ? ", Unknown" : ""}`,
   );
 
 describe("the turns that this window heard", () => {
@@ -234,7 +234,6 @@ describe("the turns that this window heard", () => {
 
     it("say that nothing runs or waits there, and what was not sent", () => {
       queue();
-      settles(102, "A");
       expect(heard()?.waiting).toEqual(["two", "three"]);
       // The daemon died with its queue, and came back.
       chat().hydrate(without(110));
@@ -244,6 +243,29 @@ describe("the turns that this window heard", () => {
       chat().setSession(W, listed, 120);
       says(121, "B", "Hello Again.");
       expect(shown()).toEqual(["A: One", "B: -"]);
+    });
+
+    it("do not know of a message that no turn ran ahead of whether it was taken", () => {
+      queue();
+      settles(102, "A");
+      chat().hydrate(without(110));
+      expect(heard()).toMatchObject({ running: null, waiting: [], left: ["two", "three"] });
+      expect(shown()).toEqual(["A: One", "two: Two, Unknown", "three: Three, Unknown"]);
+      // The receipt that comes for one says more.
+      receipt(111, "B");
+      expect(shown()).toEqual(["A: One", "B: Two", "three: Three, Unknown"]);
+    });
+
+    it("wait on while no list was read, and when something newer than it was heard", () => {
+      chat().setSession(W, listed, 100);
+      chat().addUserTurn(W, "one", "One");
+      expect(heard()?.waiting).toEqual(["one"]);
+      chat().hydrate(list(110, null));
+      says(120, "A", "At It.");
+      chat().addUserTurn(W, "two", "Two");
+      // Its head is behind what was heard.
+      chat().hydrate(without(115));
+      expect(heard()).toMatchObject({ running: "A", waiting: ["two"] });
     });
 
     it("go on when the session is newer than the list, or is on the next one", () => {

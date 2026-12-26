@@ -210,7 +210,7 @@ describe("the tile while its thread lives", () => {
     act(() => chat().failUserTurn(W, "own-a", "unknown"));
     expect(turns()).toMatchObject([{ asked: "Deploy It", now: null }]);
     expect(document.querySelector(".ending")).toHaveTextContent(
-      "Outcome Unknown. Whether This Message Was Sent Was Not Recorded.",
+      "It Is Not Known Whether This Message Was Taken.",
     );
   });
 
@@ -382,7 +382,7 @@ describe("the tile while its thread lives", () => {
       calls(4, "A", "Bash", { command: "git push origin main" }),
     ]);
     const { rerender } = render(<Thread />);
-    expect(turns()[0]?.steps).toEqual([]);
+    expect(turns()[0]?.steps).toEqual(["Requested git push origin main"]);
     hear([
       back(5, "c2"),
       back(6, "c4"),
@@ -448,17 +448,45 @@ describe("the tile while its thread lives", () => {
     const list = (asOfSeq: number, sessions: AgentSessionSnapshot[]) =>
       act(() => chat().hydrate({ asOfSeq, turns: { limit: 3, running: 0, queued: 0 }, sessions }));
     list(1, [session]);
-    hear([spawned, says(2, "A", "Done."), settles(3, "A")]);
+    // It waited behind a turn that ran, so nobody was given it.
+    hear([spawned, says(2, "A", "Now.")]);
     const { rerender } = render(<Thread />);
     type("two", "And Then This");
     expect(turns()).toMatchObject([{}, { asked: "And Then This", now: "Queued" }]);
     list(50, []);
     act(() => useWorkerStore.setState({ workers: new Map() }));
     rerender(<Thread />);
-    expect(turns()).toMatchObject([{ now: null }]);
+    expect(turns()).toHaveLength(1);
     expect(state()).not.toBe("queued");
     expect(screen.getByRole("textbox", { name: "Not Sent" })).toHaveValue("And Then This");
   });
+
+  it.each(["dies", "loses its worker"])(
+    "does not know what became of a message to a thread at rest whose server %s",
+    (how) => {
+      const list = (asOfSeq: number, sessions: AgentSessionSnapshot[]) =>
+        act(() =>
+          chat().hydrate({ asOfSeq, turns: { limit: 3, running: 0, queued: 0 }, sessions }),
+        );
+      list(1, [session]);
+      hear([spawned, says(2, "A", "Done."), settles(3, "A")]);
+      const { rerender } = render(<Thread />);
+      type("two", "Delete The Old Branch");
+      if (how === "dies") list(50, []);
+      else {
+        act(() => chat().removeSession(W, 50));
+        hear([event(50, "worker_killed")]);
+      }
+      act(() => useWorkerStore.setState({ workers: new Map() }));
+      rerender(<Thread />);
+      expect(turns()).toMatchObject([{}, { asked: "Delete The Old Branch", now: null }]);
+      expect(document.querySelector(".ending")).toHaveTextContent(
+        "It Is Not Known Whether This Message Was Taken.",
+      );
+      expect(screen.queryByText(/Not Sent/)).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "Not Sent" })).toBeNull();
+    },
+  );
 
   it("does not turn its clock back when the first block is recorded", () => {
     hear([spawned]);
@@ -609,5 +637,236 @@ describe("the tile while its thread lives", () => {
     expect(turns()[0]?.steps).toEqual([]);
     act(() => void chat().setPermissionState(W, "q10", "allow"));
     expect(turns()[0]?.steps).toEqual(["Running rm -r build"]);
+  });
+
+  // What Claude Code 2.1.358 did with these pairs, with the disk watched. In the first four the second
+  // call never began while the first was open; in the last it ran beside it, and nothing said so.
+  describe("a call without a result behind another", () => {
+    const REJECTED =
+      "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+    const PAGE = { url: "https://example.com/a", prompt: "x" };
+    const INI = "C:/Windows/win.ini";
+    const RM = { command: "rm -rf old" };
+    const SLEEP = { command: "sleep 8; ls" };
+    const NOTE = { file_path: "/w/n.txt", content: "x" };
+    type Pair = readonly [string, object, object | null, string, object, string];
+    const READ: Pair = [
+      "Read",
+      { file_path: INI },
+      { file_path: "C:\\Windows\\win.ini" },
+      "Write",
+      NOTE,
+      "Requested /w/n.txt",
+    ];
+    const CAT: Pair = [
+      "Bash",
+      { command: `cat ${INI}` },
+      { command: `cat ${INI}` },
+      "Bash",
+      SLEEP,
+      "Requested sleep 8; ls",
+    ];
+    const PAIRS: readonly Pair[] = [
+      ["WebFetch", PAGE, PAGE, "Bash", RM, "Requested rm -rf old"],
+      READ,
+      ["Glob", { pattern: "*.ini" }, { pattern: "*.ini" }, "Bash", RM, "Requested rm -rf old"],
+      ["Bash", SLEEP, null, "Bash", RM, "Requested rm -rf old"],
+      CAT,
+    ];
+    const asksFor = (seq: number, tool: string, input: object) =>
+      event(seq, "agent_permission_request", { turnId: "A", requestId: "q", tool, input });
+    const pair = ([tool, input, asked, next, then]: Pair) => [
+      calls(2, "A", tool, input),
+      ...(asked === null ? [] : [asksFor(3, tool, asked)]),
+      calls(4, "A", next, then),
+    ];
+    const unreadable = (): void => {
+      feed.state = { ...(feed.state as FeedState), status: "failed", error: "x", recording: null };
+    };
+    const open = (): void => {
+      for (const fold of screen.queryAllByRole("button", { expanded: false })) {
+        if (fold.matches(".fold")) fireEvent.click(fold);
+      }
+    };
+
+    it.each(PAIRS)("is said to be requested: %s %j, then %s", (...one) => {
+      const [, , asked, , , words] = one;
+      const live = asked === null ? ["Running sleep 8; ls", words] : [words];
+      hear([spawned, ...pair(one)]);
+      const { rerender } = render(<Thread />);
+      expect(turns()[0]?.steps).toEqual(live);
+      // The same from the chat alone.
+      unreadable();
+      rerender(<Thread />);
+      expect(turns()[0]?.steps).toEqual(live);
+    });
+
+    it.each(PAIRS)(
+      "is not counted, and nobody knows of it, after a kill: %s %j, then %s",
+      (...one) => {
+        const [, , asked, next, , words] = one;
+        hear([spawned, ...pair(one), settles(5, "A", CUT), event(6, "worker_killed")]);
+        useWorkerStore.setState({ workers: new Map() });
+        render(<Thread />);
+        expect(document.querySelector(".fold")).toHaveTextContent(
+          asked === null ? /^Ran 1 Command\d/ : /^2 Steps\d/,
+        );
+        open();
+        expect(turns()[0]?.steps).toEqual([
+          asked === null
+            ? "Began sleep 8; ls No Result Recorded"
+            : expect.stringMatching(/^No Answer Recorded /),
+          `${words} No Result Recorded`,
+        ]);
+        expect(document.querySelector(".ending p")).toHaveTextContent(
+          next === "Write" ? "What It Changed Is Not Wholly Known." : NOT_WRITTEN,
+        );
+      },
+    );
+
+    it("ran, or never did, as its result says after a stop", () => {
+      const back = (seq: number, id: string, content: string, isError = true) =>
+        event(seq, "agent_tool_result", { turnId: "A", toolUseId: id, isError, content });
+      hear([spawned, ...pair(CAT), calls(5, "A", "Bash", RM), back(6, "c4", "a.txt", false)]);
+      const { rerender } = render(<Thread />);
+      expect(turns()[0]?.steps).toEqual(["Ran sleep 8; ls", "Requested rm -rf old"]);
+      const stop = settles(9, "A", { status: "error", error: "Turn Cancelled" });
+      hear([back(7, "c2", REJECTED), back(8, "c5", REJECTED), stop]);
+      rerender(<Thread />);
+      open();
+      expect(turns()[0]?.steps).toEqual([
+        `Not Run cat ${INI}`,
+        `Not Answered cat ${INI}`,
+        "Ran sleep 8; ls",
+        "Not Run rm -rf old",
+      ]);
+      expect(document.querySelector(".fold")).toHaveTextContent(/^Ran 1 Command\d/);
+    });
+
+    it("says what a neutral word leaves out: which tool was to touch the file", () => {
+      hear([spawned, ...pair(READ)]);
+      render(<Thread />);
+      expect(document.querySelector(".step .note")).toHaveTextContent("Write");
+      expect(document.querySelector(".step .lost")).toBeNull();
+    });
+
+    it("runs beside others that only read, as long as none of them waits for an answer", () => {
+      const reads = [
+        calls(2, "A", "Read", { file_path: "/w/a.ts" }),
+        calls(3, "A", "Grep", { pattern: "tide" }),
+      ];
+      hear([
+        spawned,
+        ...reads,
+        calls(4, "A", "Write", NOTE),
+        calls(5, "A", "Glob", { pattern: "*" }),
+      ]);
+      const { rerender } = render(<Thread />);
+      const steps = ["Reading /w/a.ts", "Searching tide", "Requested /w/n.txt", "Requested *"];
+      expect(turns()[0]?.steps).toEqual(steps);
+      unreadable();
+      rerender(<Thread />);
+      expect(turns()[0]?.steps).toEqual(steps);
+    });
+
+    it("is not said to run behind a reading that waits for an answer", () => {
+      const ini = { file_path: INI };
+      const glob = calls(4, "A", "Glob", { pattern: "*" });
+      hear([spawned, calls(2, "A", "Read", ini), asksFor(3, "Read", ini), glob]);
+      render(<Thread />);
+      expect(turns()[0]?.steps).toEqual(["Requested *"]);
+    });
+
+    // relEdit and slashWrite: Claude Code asks with the full path where the call holds the typed one.
+    describe.each(["n.txt", "C:/w/n.txt", "./sub/../n.txt"])(
+      "whose path was typed as %s",
+      (typed) => {
+        const write = calls(3, "A", "Write", { file_path: typed, content: "x" });
+        const question = asksFor(4, "Write", { file_path: "C:\\w\\n.txt", content: "x" });
+        const place = event(2, "worktree_created", { worktreePath: "c:\\w" });
+        const back = (content: string) =>
+          event(5, "agent_tool_result", { turnId: "A", toolUseId: "c3", isError: true, content });
+        const over = settles(6, "A", { status: "error", error: "Turn Cancelled" });
+        const verbs = () => turns()[0]?.steps.map((step) => step.replace(/ [^ ]*n\.txt/, ""));
+
+        it("is one thing with its question, while that is open and when it was denied", async () => {
+          hear([spawned, place, write, question]);
+          const { rerender } = render(<Thread />);
+          expect(card()).not.toBeNull();
+          expect(turns()[0]?.steps).toEqual([]);
+          await act(() => vi.advanceTimersByTimeAsync(1100));
+          fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+          await act(() => vi.advanceTimersByTimeAsync(0));
+          expect(verbs()).toEqual(["Denied"]);
+          hear([back("Denied By The User"), over]);
+          rerender(<Thread />);
+          open();
+          expect(verbs()).toEqual(["Not Run", "Denied"]);
+          expect(screen.queryByText("Failed")).toBeNull();
+          expect(document.querySelector(".ending p")).toHaveTextContent("Nothing Was Changed.");
+        });
+
+        it.each([
+          ["stopped", [back(REJECTED), over], ["Not Run", "Not Answered"], "Nothing Was Changed."],
+          ["killed", [settles(6, "A", CUT)], ["No Answer Recorded"], NOT_WRITTEN],
+        ] as const)(
+          "is one thing with its question when its turn was %s",
+          (_, more, words, end) => {
+            hear([spawned, place, write, question, ...more]);
+            render(<Thread />);
+            open();
+            expect(verbs()).toEqual(words);
+            expect(document.querySelector(".ending p")).toHaveTextContent(end);
+          },
+        );
+
+        it("is one thing with its question in the chat alone", () => {
+          hear([spawned]);
+          unreadable();
+          render(<Thread />);
+          hear([write, question], false);
+          expect(document.querySelector(".step")).toBeNull();
+          act(() => void chat().setPermissionState(W, "q", "deny"));
+          hear([back("Denied By The User")], false);
+          expect(verbs()).toEqual(["Not Run"]);
+        });
+      },
+    );
+
+    it.each([
+      ["denied here", "Denied By The User", "deny"],
+      ["denied elsewhere, with a word", "Denied By The User: Not Now", null],
+      ["denied by the clock", "No Decision Arrived In Time; Denied Automatically", null],
+    ] as const)(
+      "did not run that was %s, by the chat alone and by the log",
+      (_, content, answer) => {
+        hear([spawned]);
+        unreadable();
+        const { rerender } = render(<Thread />);
+        const heard = [calls(2, "A", "Bash", COMMAND), asks(3, "A")];
+        hear(heard, false);
+        if (answer !== null) act(() => void chat().setPermissionState(W, "q3", answer));
+        const result = event(4, "agent_tool_result", {
+          turnId: "A",
+          toolUseId: "c2",
+          isError: true,
+          content,
+        });
+        hear([result, says(5, "A", "I Will Not.")], false);
+        expect(turns()[0]?.steps).toEqual(["Not Run rm -r build"]);
+        expect(screen.queryByText("Failed")).toBeNull();
+        log.push(...heard, result, says(5, "A", "I Will Not."));
+        hear([]);
+        rerender(<Thread />);
+        expect(turns()[0]?.steps[0]).toBe("Not Run rm -r build");
+      },
+    );
+  });
+
+  it("does not call a command failed that was stopped while it ran", () => {
+    const back = { turnId: "A", toolUseId: "c2", isError: true, content: STOPPED_RUNNING };
+    hear([spawned, calls(2, "A", "Bash", COMMAND), event(3, "agent_tool_result", back)]);
+    render(<Thread />);
+    expect(document.querySelector(".step-line")).toHaveTextContent(/^Ranrm -r buildStopped/);
   });
 });

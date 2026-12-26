@@ -486,6 +486,19 @@ describe("permission requests", () => {
     expect(requests.get(1)).toMatchObject({ call: "c", outcome: "allowed", end: 3000 });
   });
 
+  it("ties it to a call whose path was typed in another form, from the worker's folder", () => {
+    const place = { type: "worktree_created", payload: { workerId: A, worktreePath: "C:\\w" } };
+    const asked = ask({ file_path: "C:\\w\\n.txt", content: "x" }, { tool: "Write" });
+    const typed = (file_path: string) => call("c", "Write", { file_path, content: "x" });
+    for (const path of ["n.txt", "C:/w/n.txt", "c:/w/sub/../n.txt"]) {
+      const before = foldLog(log(place, typed(path), asked)).requests;
+      const after = foldLog(log(place, asked, typed(path))).requests;
+      expect([...before.values(), ...after.values()].map((one) => one.call)).toEqual(["c", "c"]);
+    }
+    const other = foldLog(log(place, typed("sub/n.txt"), asked)).requests;
+    expect([...other.values()].map((one) => one.call)).toEqual([null]);
+  });
+
   it("closes a Codex request whose call lies before the loaded log", () => {
     const { requests } = foldLog(
       log(ask({ itemId: "c" }, { tool: "commandExecution" }), result("c", { exitCode: 0 })),
@@ -504,6 +517,8 @@ describe("permission requests", () => {
     // Claude Code's words for a call whose question was open when its turn was stopped.
     [STOPPED_AT_THE_QUESTION, "abandoned"],
     [`Exit code 1\n${STOPPED_AT_THE_QUESTION}`, "allowed"],
+    // A command prints what it likes.
+    ["Exit code 1\nDenied By The User", "allowed"],
     // It opens with the same words, and ran.
     [STOPPED_WHILE_RUNNING, "allowed"],
     // What Claude Code writes where nobody stopped the turn.

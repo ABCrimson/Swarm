@@ -136,6 +136,28 @@ export function pairTurns(
   return { prompts, waiting: waiting.filter(({ failure }) => failure === null) };
 }
 
+/**
+ * After which event each message of this window was sent, by its id: the newest one that the chat had
+ * heard by then, or that `began` gives for a message before it, as the start of its turn.
+ */
+export function sentAfter(
+  items: LiveTail["items"],
+  began: ReadonlyMap<string | null, number> = new Map(),
+): ReadonlyMap<string, number> {
+  const sent = new Map<string, number>();
+  let after = -1;
+  for (const row of items) {
+    if (row.kind === "user") {
+      sent.set(row.id, Math.max(after, row.sentAfter ?? -1));
+      after = Math.max(after, began.get(row.id) ?? -1);
+    } else {
+      const seq = Number(row.id);
+      if (Number.isFinite(seq)) after = Math.max(after, seq);
+    }
+  }
+  return sent;
+}
+
 /** What this window's own copy says of a message that no turn answers; null where it stands in the box instead, or nowhere. */
 export function fateOf({ failure, requestId }: UserRow): Unstarted | null {
   if (failure === "unknown") return "lost";

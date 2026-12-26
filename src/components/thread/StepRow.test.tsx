@@ -23,7 +23,7 @@ function step(
     ran = true,
     result = null as unknown,
     ...more
-  }: Partial<ToolCall> & { ran?: boolean; result?: unknown } = {},
+  }: Partial<ToolCall> & { ran?: boolean | null; result?: unknown } = {},
 ): Step {
   if (someStep === undefined) throw new Error("No step");
   const call = { ...someStep.call, name, input, at: NOW, end: NOW + 4200, failed: false, ...more };
@@ -115,6 +115,14 @@ describe("StepRow", () => {
       step("Write", { file_path: "/srv/app/b.ts" }, "edit", { end: null }),
       ["Began", "b.ts", "No Result Recorded"],
     ],
+    [
+      step("Bash", { command: "rm -rf old" }, "command", { ran: null, end: null }),
+      ["Requested", "rm -rf old", "No Result Recorded"],
+    ],
+    [
+      step("Edit", { file_path: "/srv/app/b.ts" }, "edit", { ran: null, end: null }),
+      ["Requested", "b.ts", "Edit", "No Result Recorded"],
+    ],
     [ask("allowed"), ["Allowed", "ls -la"]],
     [ask("denied"), ["Denied", "ls -la"]],
     [ask("timedOut"), ["Auto-Denied", "ls -la"]],
@@ -144,6 +152,10 @@ describe("StepRow", () => {
   it("says what is being done only while its turn runs", () => {
     const item = step("Read", { file_path: "/srv/app/a.ts" }, "read", { end: null });
     expect(words(item, true)).toEqual(["Reading", "a.ts"]);
+    document.body.replaceChildren();
+    // Nobody knows whether this one has begun.
+    const next = step("Bash", { command: "rm -rf old" }, "command", { ran: null, end: null });
+    expect(words(next, true)).toEqual(["Requested", "rm -rf old"]);
   });
 
   it.each(["constructor", "toString", "__proto__"])("names a tool called %s", (name) => {

@@ -145,8 +145,25 @@ describe("Turn", () => {
     expect(ending?.hasAttribute("data-tone")).toBe(words.source.includes("In The Middle"));
   });
 
+  it.each([
+    ["finished", null],
+    ["failed", /^The Turn Ended With An Error\./],
+    ["cut", /^Stopped At /],
+  ] as const)(
+    "leaves a turn that was %s before its worker was killed its own end",
+    (outcome, words) => {
+      const { container } = show(
+        { ...done, turn: { ...done.turn, outcome, end: NOW } },
+        { killed: true },
+      );
+      const ending = container.querySelector(".ending");
+      if (words === null) expect(ending).toBeNull();
+      else expect(ending?.textContent).toMatch(words);
+    },
+  );
+
   const KILLED = "The Worker Was Killed Before This Message Was Sent";
-  const LOST = "Outcome Unknown. Whether This Message Was Sent Was Not Recorded.";
+  const LOST = "It Is Not Known Whether This Message Was Taken.";
   const REJECTED = "Turn Rejected: Boom\u202E";
   const HAD_IT =
     "Turn Rejected: AI Error: codex did not acknowledge turn/start within 30s; the session was shut down";
@@ -200,13 +217,13 @@ describe("Turn", () => {
   });
 
   it("says that nothing was changed only when nothing that ran could have changed a file", () => {
-    const as = (step: StepKind, end: number | null = NOW) => {
+    const as = (step: StepKind, end: number | null = NOW, ran: boolean | null = true) => {
       const [first] = done.items.filter((item) => item.kind === "step");
       if (first === undefined) throw new Error("No step");
       const item = {
         ...first,
         step,
-        ran: true,
+        ran,
         call: { ...first.call, end, failed: end !== null },
       };
       const turn = { ...done.turn, outcome: "failed" as const };
@@ -222,6 +239,11 @@ describe("Turn", () => {
       expect(as(step)).toContain("No File Edits Were Recorded.");
     }
     expect(as("edit", null)).toContain("What It Changed Is Not Wholly Known.");
+    // Of a call that was only requested nobody knows either; one that was not run changed nothing.
+    expect(as("edit", null, null)).toContain("What It Changed Is Not Wholly Known.");
+    expect(as("command", null, null)).toContain("No File Edits Were Recorded.");
+    expect(as("read", null, null)).toContain("Nothing Was Changed.");
+    expect(as("command", NOW, false)).toContain("Nothing Was Changed.");
   });
 
   it("does not say that nothing was changed when a part of the turn is not loaded", () => {

@@ -6,12 +6,18 @@ import type { PermissionDecision } from "#lib/agent-events";
 import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clockSeconds } from "#lib/recorder/clock";
+import { answerFor } from "#lib/recorder/evidence";
 import { count, fields, text } from "#lib/recorder/payload";
-import type { EndedBy, PermissionRequest, ToolCall } from "#lib/recorder/recording";
+import {
+  type EndedBy,
+  isStoppedRunning,
+  type PermissionRequest,
+  type ToolCall,
+} from "#lib/recorder/recording";
 import { callLine } from "#lib/recorder/words";
 import { exactOf } from "#lib/thread/ask";
 import { holdLine } from "#lib/thread/hold";
-import { answerFor, readTarget, type StepKind, type TurnItem } from "#lib/thread/turns";
+import { readTarget, type StepKind, type TurnItem } from "#lib/thread/turns";
 import { endedWords, took } from "#lib/thread/words";
 
 /** One step as a line: every word of it is safe to show. */
@@ -24,22 +30,24 @@ interface Words {
   readonly note: string | null;
 }
 
-/** What it does, and what it did. */
-const VERBS: Readonly<Record<StepKind, readonly [doing: string, done: string]>> = {
-  read: ["Reading", "Read"],
-  search: ["Searching", "Searched"],
-  edit: ["Editing", "Edited"],
+/** What it does, what it did, and what it is where the target alone does not tell. */
+type Verbs = readonly [doing: string, done: string, what?: string];
+
+const VERBS: Readonly<Record<StepKind, Verbs>> = {
+  read: ["Reading", "Read", "Read"],
+  search: ["Searching", "Searched", "Search"],
+  edit: ["Editing", "Edited", "Edit"],
   test: ["Running", "Ran"],
   command: ["Running", "Ran"],
   subagent: ["Asking", "Asked"],
-  thread: ["Starting", "Started"],
-  tasks: ["Planning", "Planned"],
+  thread: ["Starting", "Started", "New Thread"],
+  tasks: ["Planning", "Planned", "Plan"],
   tool: ["Using", "Used"],
 };
 /** Tools with a word of their own. */
-const NAMED: ReadonlyMap<string, readonly [doing: string, done: string]> = new Map([
-  ["Write", ["Writing", "Wrote"]],
-  ["WebFetch", ["Fetching", "Fetched"]],
+const NAMED: ReadonlyMap<string, Verbs> = new Map<string, Verbs>([
+  ["Write", ["Writing", "Wrote", "Write"]],
+  ["WebFetch", ["Fetching", "Fetched", "Fetch"]],
 ]);
 
 const code = (target: string, note: string | null = null) => ({ target, code: true, note });
@@ -86,9 +94,12 @@ function callWords(
   root: string | null,
   live: boolean,
 ): Words {
-  const [doing, done] = NAMED.get(call.name) ?? VERBS[step];
+  const [doing, done, what] = NAMED.get(call.name) ?? VERBS[step];
+  const words = objectOf(call, step, root);
+  // Nobody knows whether it has begun, so its verb says neither.
+  if (ran === null) return { verb: "Requested", ...words, note: what ?? words.note };
   const verb = !ran ? "Not Run" : call.end !== null ? done : live ? doing : "Began";
-  return { verb, ...objectOf(call, step, root) };
+  return { verb, ...words };
 }
 
 /** How a request ended, or, where the log does not say it, what that looks like. One of which nothing says it was only asked. */
@@ -277,7 +288,7 @@ export function StepRow({
   readonly root: string | null;
   /** What runs its thread. */
   readonly provider?: string | null;
-  /** Whether its turn runs, so that a call without a result still does. */
+  /** Whether its turn runs, so that a call that began and has no result still does. */
   readonly live?: boolean;
   /** Whether it was open where it stood before: a step moves into its turn's fold. */
   readonly wasOpen?: boolean;
@@ -287,8 +298,8 @@ export function StepRow({
   const { kind, seq, at } = item;
   const { verb, target, code: isCode, note } = wordsOf(item, root, live);
   // One that was not run neither failed nor took time.
-  const call = kind === "step" && item.ran ? item.call : null;
-  const failed = call?.failed === true;
+  const call = kind === "step" && item.ran !== false ? item.call : null;
+  const failed = kind === "step" && call?.failed === true;
   const lost = call?.end === null && !live;
   const lasted = call === null || call.end === null ? 0 : call.end - call.at;
   return (
@@ -313,7 +324,9 @@ export function StepRow({
               {begin(note)}
             </span>
           )}
-          {failed && <span className="failed">Failed</span>}
+          {failed && (
+            <span className="failed">{isStoppedRunning(item.result()) ? "Stopped" : "Failed"}</span>
+          )}
           {lost && <span className="lost">{NO_RESULT}</span>}
         </span>
         <time dateTime={new Date(at).toISOString()}>{clockSeconds(at)}</time>

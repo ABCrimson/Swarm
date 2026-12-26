@@ -105,37 +105,46 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **A turn without words says why.** "The Message For This Turn Was Not Saved" is true of an old log only. "Is Not
   Loaded" is a message on an earlier page, and "No Message Began This Turn" one that Codex began by itself.
 - **A message that no turn answers is a row and not a turn** (`unstarted`). While it waits it stands last. One that was
-  not sent stands where it was sent, with the reason and without a number, and says nothing about files. One whose
-  end nobody recorded, because a reply was lost or Swarm died, says "Outcome Unknown.": whoever reads "Not Sent" would
-  send it again, and work would be done twice. The same holds for a message that Codex had and never acknowledged
-  (`isUnacknowledged`).
+  not sent stands where it was sent, with the reason and without a number, and says nothing about files. "Not Sent"
+  needs proof: a receipt that says so, a send that was refused, or a turn that ran ahead of the message when the session
+  went. Of every other one the thread says "It Is Not Known Whether This Message Was Taken.": a reply was lost, Swarm
+  died, the server of an idle thread died before the first word (`unknown` in `heard-turns.ts`), or Codex never
+  acknowledged it (`isUnacknowledged`). Whoever reads "Not Sent" sends it again, and work would be done twice.
 - **What was typed for a worker that is gone is shown once.** Its chat goes with it, so `heard-turns.ts` keeps the text.
-  It stands in the box "Not Sent" unless the transcript has it. An older log ends such a message with a receipt that is
+  What is proven unsent stands in the box "Not Sent" unless the transcript has it. An older log ends such a message with a receipt that is
   a whole turn and names nobody (`onlyReceipt`), so `unheardReceipts` gives those out in order. A server that dies says
   no end at all: there a newer list of sessions that leaves the worker out is the end (`isGone`).
 - **Words that a stop cut short stand once, as "Cut Off Here".** `agent_block.partial` marks them. Claude Code can write
   an interrupted answer as a block without that mark; then only the end of the turn says that it was stopped.
-- **Only a call with a result is said to be done.** In a turn that is over, one without it "Began" and has "No Result
-  Recorded": nothing says how far it came. So too in a thread that has ended with its turn open, as when the app was
-  closed: its process is gone, and nothing runs there.
-- **What ended a question is read from its own row and never guessed** (`by` of `agent_permission_resolved`). It decides
-  whether the call was to run (`mayRun`), above every word of the call's result, and it says who answered. "You" is
-  whoever uses this Swarm, in any window. Only of a question that the provider withdrew does the row not tell what came
-  of its call: there the call's result does, or nothing.
+- **Of a call the thread says only what was recorded, or what follows from it.** A provider names all the calls of a
+  message at once, asks about some, and runs which it likes side by side: that order cannot be guessed. One function
+  gives the state of a call (`callStates` in `evidence.ts`). The log, the live tail and the Recorder's lanes all use it,
+  so they cannot say different things.
+  - **With a result, the result decides** (`requestOutcome` in `recording.ts`). Words of a denial, of a time that ran
+    out, or of a call that was given up while it waited mean "Not Run". A call that was stopped while it ran says
+    "Stopped" and may have written, though its result opens with the same words. Every other call ran. A known Allow
+    stands above such words, because an older Claude Code writes them for a call that it has begun, too.
+  - **Without a result, it has begun only where that follows:** no question about it is open, and it is the first call
+    of its turn that has no result; or it and all before it that have none are Read, Glob, Grep, WebFetch or WebSearch,
+    and none of them waits for an answer; or it is Codex's, which reports each call as it starts. Then it is "Running",
+    or, once its turn or its thread is over, "Began" with "No Result Recorded".
+  - **Every other call without a result is "Requested".** It may run already and it may never: the word claims neither.
+    It stands in its place with no mark that it runs, is not counted, and stays "Requested" when the turn is stopped,
+    the worker is killed or the process dies.
+- **A question and its call are one thing.** They are tied by the call's id (`toolUseId`). A log without it ties them by
+  the tool and the same input (`sameInput` in `payload.ts`), where a path is compared whole: Claude Code asks with the
+  full path of a file that its call names as it was typed. While the question is open it alone stands there, and also
+  where neither an answer nor a result was recorded.
+- **What ended a question is read from its own row and never guessed** (`by` of `agent_permission_resolved`), and it
+  says who answered. "You" is whoever uses this Swarm, in any window. Only of a question that the provider withdrew
+  does the row not tell what came of its call: there the call's result does, or nothing.
 - **In a log without that row, what this window answered stands** (`answerFor`). Such a log says what was answered only
-  with the call's result, so a process that dies after an Allow leaves a request that looks unanswered. The call began
-  all the same, may have written, and is counted.
+  with the call's result, so a process that dies after an Allow leaves a request that looks unanswered.
 - **Where neither the log nor this window knows an answer, none is denied.** Another window may have allowed the call
-  before it was cut. Its question says "No Answer Recorded", and its turn "No File Edits Were Recorded.".
-- **A call that had not begun when the turn was stopped is another matter.** Claude Code then writes a result that is an
-  error, in words of its own (`isNeverAnswered` in `recording.ts`): the call was "Not Run", and did not fail, whether
-  its question was open or nobody was asked about it yet. The result of a call that was stopped while it ran opens
-  with the same words and takes them back further on (`isStoppedRunning`): that call ran, and may have written. An
-  Allow stands above either.
-- **No call of Claude Code's begins before the one that it asked about has a result** (`goesFirst` in `turns.ts`). It
-  names all the calls of a message at once, asks about the first and lets the others wait. So a later one is not
-  drawn as "Running" while the first is open or runs, and is "Not Run" where the turn ends there. Only what reads or
-  searches may run beside it, and Codex may run commands side by side.
+  before it was cut. Its question says "No Answer Recorded".
+- **"Nothing Was Changed." needs proof for every call of the turn** (`filesLine`). A call that can write and began, or
+  may have, makes it "No File Edits Were Recorded.", and an edit without a result, or one that was stopped while it
+  ran, "What It Changed Is Not Wholly Known.".
 - **A turn that a person stopped was "Stopped By You", in ink.** `cancelled` says it for a Stop, a kill and a closing
   app. Its process can have ended with it, which the line then says. In a log without `cancelled` the turn that a kill
   ended is found by `killedTurn` and was "Stopped", as is one whose worker another worker killed. A process that ended
@@ -145,9 +154,8 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **While the log cannot be read, what this window hears still stands,** under the words that say so, with no numbers.
 - **A turn has a number only when every turn before it is loaded** (`isWhole`).
 - **A receipt counts what was done, not what was asked for.** Files read and edited are different files, each with a
-  result that is no error. Tests, searches and commands are counted by call. A call that was denied, ran out of time
-  or was stopped at its question did not run, and one of which no answer is known is not said to have: neither is
-  counted.
+  result that is no error. Tests, searches and commands are counted by call. One that did not run is not counted, nor
+  is one that was only requested.
 - **A shell line is "Read" or "Searched" only in a form that cannot do harm** (`PRINTS_LINES`, `SEARCHES_FILES`).
   Everything else is a command, because the line of a reading step names a file and not the whole command.
 - **The shell that Codex wraps a command in is left out of the row, never out of the details.** `unwrapped`

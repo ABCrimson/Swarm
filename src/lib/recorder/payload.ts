@@ -131,6 +131,49 @@ export const askedCall = (ask: {
   readonly input?: unknown;
 }): string | null => text(ask.toolUseId) ?? text(fields(ask.input).itemId);
 
+const WINDOWS_PATH = /^(?:[a-z]:|\\\\)/i;
+
+/** `path` from `root`, written in one way: Windows takes either slash, and either case of a drive. */
+function wholePath(path: string, root: string | null, windows: boolean): string {
+  const plain = (one: string): string => (windows ? one.replaceAll("\\", "/") : one);
+  const typed = plain(path);
+  const whole = /^(?:[a-z]:)?\//i.test(typed) || root === null ? typed : `${plain(root)}/${typed}`;
+  const parts: string[] = [];
+  for (const part of whole.split("/")) {
+    if (part === "..") parts.pop();
+    // What stands before the first slash of a whole path is empty, and tells it from a short one.
+    else if ((part !== "" || parts.length === 0) && part !== ".") parts.push(part);
+  }
+  const clean = parts.join("/");
+  return windows ? clean.replace(/^[a-z]:/i, (drive) => drive.toLowerCase()) : clean;
+}
+
+/** Whether both name one file, from the folder `root`; where that is not known, a short one is the end of the whole one. */
+function samePath(a: string, b: string, root: string | null): boolean {
+  const windows = [a, b, root ?? ""].some((path) => WINDOWS_PATH.test(path));
+  const one = wholePath(a, root, windows);
+  const other = wholePath(b, root, windows);
+  if (one === other) return true;
+  return root === null && (one.endsWith(`/${other}`) || other.endsWith(`/${one}`));
+}
+
+/** Whether two JSON values are equal. The log writes object keys sorted, so equal values print the same. */
+const sameValue = (a: unknown, b: unknown): boolean =>
+  a === b || JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Whether a question and a call of the same tool have the same input. Claude Code asks with the
+ * whole path of a file, where its call holds the path as it was typed in the worker's folder `root`.
+ */
+export function sameInput(a: unknown, b: unknown, root: string | null): boolean {
+  if (sameValue(a, b)) return true;
+  const { file_path: file, notebook_path: notebook, ...rest } = fields(a);
+  const { file_path: otherFile, notebook_path: otherNotebook, ...others } = fields(b);
+  const path = text(file) ?? text(notebook);
+  const other = text(otherFile) ?? text(otherNotebook);
+  return path !== null && other !== null && sameValue(rest, others) && samePath(path, other, root);
+}
+
 const LOGIN_SHELL = /^(?:\/usr)?\/bin\/(?:ba|z)?sh -l?c (?=\S)/;
 /** Where Windows and the installers of PowerShell put a shell. */
 const SHELL_PLACES = [

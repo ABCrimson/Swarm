@@ -579,6 +579,11 @@ describe("marks on one letter", () => {
     }
   });
 
+  it("of a script that has its own are spelled from the fifth on", () => {
+    const pile = char(0x05e9, 0x05c1, 0x05b8, 0x05bc, 0x0591, 0x05bd);
+    expect(escapeForDisplay(pile)).toBe(`${pile.slice(0, 5)}\\u05BD`);
+  });
+
   it("are counted over an invisible character that is one of them", () => {
     const pile = char(0x61, 0x0310, 0x034f, 0x0351, 0x0344, 0x0316);
     expect(escapeForDisplay(pile)).toBe(

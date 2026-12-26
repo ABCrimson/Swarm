@@ -112,6 +112,16 @@ describe("threadsOf", () => {
     } as const;
     const after = threadsOf({ ...sources, recording: threadRecording([over]) });
     expect(after.get(id)?.open).toBe(false);
+    // The receipt of a message that came too late is no life of it.
+    const error = "No Live Session For This Worker: gone";
+    const receipt = {
+      ...over,
+      seq: 500_001,
+      type: "agent_turn_settled",
+      payload: { workerId: id, turnId: "late", status: "error", durationMs: 0, error },
+    };
+    const late = threadsOf({ ...sources, recording: threadRecording([over, receipt]) });
+    expect(late.get(id)?.open).toBe(false);
     // Another agent in the same worker opens it again.
     const again = {
       ...over,

@@ -6,19 +6,25 @@ import type { PermissionDecision } from "#lib/agent-events";
 import { pluralize } from "#lib/format";
 import { momentOf } from "#lib/recorder/as-of";
 import {
+  askedOf,
+  type CallState,
+  callStates,
+  type KnownCall,
+  type QuestionState,
+} from "#lib/recorder/evidence";
+import {
   askedCall,
   count,
   fields,
   relativePath,
   SUBAGENT_TOOLS,
+  sameInput,
   text,
   unwrapped,
   wordsOf,
   writtenBy,
 } from "#lib/recorder/payload";
 import {
-  CODEX_ASKS,
-  isNeverAnswered,
   type Lane,
   onlyReceipt,
   type PermissionRequest,
@@ -36,12 +42,18 @@ import {
   pairTurns,
   recordedAnswers,
   sameWords,
+  sentAfter,
   type Unstarted,
   type Wordless,
   wordlessOf,
   wordsOfMessage,
 } from "#lib/thread/messages";
-import type { AgentTranscript, AgentTranscriptItem, PermissionItem } from "#store/agent-sessions";
+import {
+  type AgentTranscript,
+  type AgentTranscriptItem,
+  askSeq,
+  type PermissionItem,
+} from "#store/agent-sessions";
 
 export type StepKind =
   "read" | "search" | "edit" | "test" | "command" | "subagent" | "thread" | "tasks" | "tool";
@@ -61,8 +73,8 @@ export type TurnItem =
       readonly at: number;
       readonly step: StepKind;
       readonly call: ToolCall;
-      /** False when denied, expired or, as far as is known, never answered: not run, and not counted. */
-      readonly ran: boolean;
+      /** Whether it ran, or has begun. Null where nobody knows, and then it is not counted either (`callStates`). */
+      readonly ran: boolean | null;
       /** The raw result, read only when the step is opened. */
       readonly result: () => unknown;
     }
@@ -86,6 +98,8 @@ export type TurnItem =
       readonly tool: string;
       readonly reason: string | null;
     };
+
+type Step = Extract<TurnItem, { kind: "step" }>;
 
 export interface Receipt {
   /** Different files, each with a result that is no error. */
@@ -126,6 +140,8 @@ export interface HeardTurns {
   readonly at: ReadonlyMap<string, number>;
   /** The messages that waited when the session went and that no receipt was heard for, oldest first. No turn begins for one. */
   readonly left: readonly string[];
+  /** Those of them that no turn ran ahead of: nobody knows whether they were taken. */
+  readonly unknown: readonly string[];
 }
 
 /** What this client heard that the recording, published every 250 ms, does not hold yet. */
@@ -382,52 +398,34 @@ export function receiptLine(receipt: Receipt): string {
     .join(", ");
 }
 
-/** The ends of a request that do not say what was answered. There the word of the window that answered stands. */
-const UNSAID: ReadonlySet<PermissionRequest["outcome"]> = new Set([
-  "waiting",
-  "abandoned",
-  "unanswered",
-  "unclear",
-]);
+/** How a call reads in the thread: whether it ran, or null where nobody knows. */
+const RAN: Readonly<Record<CallState, boolean | null>> = {
+  ran: true,
+  began: true,
+  requested: null,
+  notRun: false,
+  held: null,
+};
 
-/** What `answer`, sent from this window, says of `request` where the log does not say how it ended; null where it adds nothing. */
-export const answerFor = (
-  { outcome, by }: PermissionRequest,
-  answer: PermissionDecision | null,
-): PermissionDecision | null => (by === null && UNSAID.has(outcome) ? answer : null);
+/** The steps of `calls`, which are those of one turn, from the seq after `newest` on. A question that is open stands for its call. */
+function stepsOf(calls: readonly KnownCall[], provider: string | null, newest = -1): Step[] {
+  const states = callStates(calls, provider);
+  return calls.flatMap(({ call, result }, index) => {
+    const state = states[index] ?? "requested";
+    const { seq, at, name, input } = call;
+    if (state === "held" || seq <= newest) return [];
+    return [{ kind: "step", seq, at, step: stepKind(name, input), call, ran: RAN[state], result }];
+  });
+}
 
-/** How a request ended when the call it held up did not run. */
-const NOT_RUN: ReadonlySet<PermissionRequest["outcome"]> = new Set(["denied", "timedOut"]);
-/** How one ended that the log gave up on: where nothing says by whom, its call may have run without a result. */
-const GIVEN_UP: ReadonlySet<PermissionRequest["outcome"]> = new Set(["abandoned", "unanswered"]);
-
-/** What Claude Code may run beside a call that waits for an answer. */
-const BESIDE_OTHERS: ReadonlySet<string> = new Set([
-  ...SEARCHES,
-  ...SUBAGENT_TOOLS,
-  "Read",
-  "WebFetch",
-]);
-/**
- * Whether no later call of the turn begins before the one of `tool` that was asked about has a result.
- * Claude Code runs its calls one after the other, and Codex may run some at once.
- */
-const goesFirst = (tool: string): boolean => !CODEX_ASKS.has(tool) && !BESIDE_OTHERS.has(tool);
-
-/** Whether the result of `call` is what ended `request`, whose turn was stopped before anybody answered. */
-const isRejected = (request: PermissionRequest, call: ToolCall | undefined): boolean =>
-  request.outcome === "abandoned" && call?.endSeq != null && call.endSeq === request.endSeq;
-
-/**
- * Whether the call that `request` held up was to run, by how it ended; null where only the call's own
- * result can tell: nobody knows an answer, or the provider withdrew the question.
- */
-function mayRun(request: PermissionRequest, answer: PermissionDecision | null): boolean | null {
-  const { by, outcome } = request;
-  if (by !== null) return by === "provider" ? null : outcome === "allowed";
-  const sent = answerFor(request, answer);
-  if (sent !== null) return sent === "allow";
-  return NOT_RUN.has(outcome) ? false : null;
+/** Of a question that is over: whether neither it nor its call says what was answered. */
+function isUntold(
+  request: PermissionRequest,
+  asked: QuestionState | null,
+  step: Step | undefined,
+): boolean {
+  if (asked !== "untold" || step?.ran === false) return false;
+  return request.by === null || step?.call.end == null;
 }
 
 /** The words of a thinking block: Claude Code names them `thinking`. */
@@ -444,14 +442,35 @@ const cutAt = (partial: unknown): { readonly cut?: true } =>
 type Answers = ReadonlyMap<number, PermissionDecision>;
 const NO_ANSWERS: Answers = new Map();
 
-/**
- * What the log holds of `turn`. A call whose question is still open is drawn by the question alone, and
- * so is one of which nothing says that it was answered, or what came of it.
- */
-function recordedItems(recording: Recording, turn: Turn, answers: Answers): TurnItem[] {
-  const { log, requests: all } = recording;
-  const requests = turn.requests.flatMap((seq) => all.get(seq) ?? []);
-  const holders = new Map(requests.map((request) => [request.call, request]));
+/** What the log holds of the calls of `turn`. `refused` are the calls that the provider refused by itself. */
+function recordedCalls(
+  { log, requests }: Recording,
+  turn: Turn,
+  answers: Answers,
+  refused: ReadonlySet<string> = new Set(),
+): KnownCall[] {
+  const asked = new Map(
+    turn.requests.flatMap((seq) => {
+      const request = requests.get(seq);
+      return request ? [[request.call, askedOf(request, answers.get(seq) ?? null)]] : [];
+    }),
+  );
+  return turn.calls.map((call) => ({
+    call,
+    result: () =>
+      call.endSeq === null ? undefined : fields(log.find(call.endSeq)?.payload).content,
+    asked: refused.has(call.id) ? "denied" : (asked.get(call.id) ?? null),
+  }));
+}
+
+/** What the log holds of `turn`. */
+function recordedItems(
+  recording: Recording,
+  turn: Turn,
+  answers: Answers,
+  provider: string | null,
+): TurnItem[] {
+  const { log } = recording;
   const items: TurnItem[] = [];
   /** The calls the provider refused by itself: its report bears the call's id. */
   const refused = new Set<string>();
@@ -476,39 +495,25 @@ function recordedItems(recording: Recording, turn: Turn, answers: Answers): Turn
     if (!isSaid(words)) continue;
     items.push({ kind: "say", seq, at: log.timeOf(seq), text: words, ...cutAt(partial) });
   }
-  const called = new Map(turn.calls.map((call) => [call.id, call]));
-  const callOf = ({ call }: PermissionRequest) => called.get(call ?? "");
-  const first = requests.find((one) => goesFirst(one.tool) && callOf(one)?.end === null);
-  const firstSeq = (first && callOf(first)?.seq) ?? Number.POSITIVE_INFINITY;
-  for (const call of turn.calls) {
-    const held = holders.get(call.id);
-    const outcome = held?.outcome;
-    // It runs from the moment it was allowed, which an older log says only with the result, or never.
-    const allowed = held === undefined ? null : mayRun(held, answers.get(held.seq) ?? null);
-    if (outcome === "waiting" && allowed !== true) continue;
-    if (outcome && GIVEN_UP.has(outcome) && allowed === null && call.end === null) continue;
-    const { seq, at, endSeq } = call;
-    const behind = call.end === null && seq > firstSeq;
-    // It has not begun, and is drawn when it does, or when it never will.
-    if (behind && (first?.outcome === "waiting" || turn.outcome === "open")) continue;
-    const step = stepKind(call.name, call.input);
-    const result = (): unknown =>
-      endSeq === null ? undefined : fields(log.find(endSeq)?.payload).content;
-    // An Allow stands above words that Claude Code also writes for a call it has begun.
-    const ran =
-      !behind && !refused.has(call.id) && (allowed ?? !(call.failed && isNeverAnswered(result())));
-    items.push({ kind: "step", seq, at, step, call, ran, result });
+  const steps = new Map(
+    stepsOf(recordedCalls(recording, turn, answers, refused), provider).map((one) => [
+      one.call.id,
+      one,
+    ]),
+  );
+  for (const seq of turn.requests) {
+    const request = recording.requests.get(seq);
+    if (request === undefined) continue;
+    const answer = answers.get(seq) ?? null;
+    const asked = askedOf(request, answer);
+    const step = steps.get(request.call ?? "");
+    const untold = isUntold(request, asked, step);
+    items.push({ kind: "ask", seq, at: request.at, request, answer, untold });
+    // While nothing came back, the question alone tells of a call that nobody is known to have allowed.
+    const tells = asked === "untold" || (asked === "denied" && request.outcome === "waiting");
+    if (step?.call.end === null && tells) steps.delete(step.call.id);
   }
-  for (const request of requests) {
-    const answer = answers.get(request.seq) ?? null;
-    const call = callOf(request);
-    const untold =
-      request.by === null
-        ? answer === null && GIVEN_UP.has(request.outcome) && !isRejected(request, call)
-        : request.by === "provider" && call?.end == null;
-    items.push({ kind: "ask", seq: request.seq, at: request.at, request, answer, untold });
-  }
-  return items.sort((a, b) => a.seq - b.seq);
+  return [...items, ...steps.values()].sort((a, b) => a.seq - b.seq);
 }
 
 /** One turn's part of the live tail. */
@@ -520,94 +525,75 @@ interface TailTurn {
   fresh: boolean;
 }
 
-/** A call as its question names it too: by its id, or, in an older build's, by the same tool and input. */
-const callKeys = (turn: string, id: string | null, tool: string, input: unknown): string[] => [
-  ...(id === null ? [] : [`${turn} ${id}`]),
-  JSON.stringify([turn, tool, input]),
-];
-/** The key of the call that a question is about. */
-const askedKey = ({ payload }: PermissionItem): string =>
-  callKeys(payload.turnId, askedCall(payload), payload.tool, payload.input)[0] ?? "";
-const keysOf = ({ payload }: CallRow): string[] =>
-  callKeys(payload.turnId, payload.toolUseId, payload.name, payload.input);
-
-/** Whether each call that was asked about was to run, where its question has ended. */
-function decidedCalls(items: LiveTail["items"]): ReadonlyMap<string, boolean> {
-  return new Map(
-    items.flatMap((row) => {
-      if (row.kind !== "permission") return [];
-      const { state, by } = row;
-      if (state === "allow" || state === "deny") return [[askedKey(row), state === "allow"]];
-      return by === undefined || by === "provider" ? [] : [[askedKey(row), false]];
-    }),
-  );
-}
-
-/** What `row` shows until the recording has it; null for what only the recording draws. */
-function tailItem(
-  row: AgentTranscriptItem,
-  at: number,
-  decided: ReturnType<typeof decidedCalls>,
-): TurnItem | null {
-  const seq = Number(row.id);
-  if (row.kind === "block") {
-    const { kind, content } = row.payload;
-    const words =
-      kind === "thinking" ? thoughtOf(content) : kind === "text" ? wordsOf(content) : null;
-    return isSaid(words)
-      ? {
-          kind: kind === "thinking" ? "think" : "say",
-          seq,
-          at,
-          text: words,
-          ...cutAt(row.payload.partial),
-        }
-      : null;
-  }
-  if (row.kind !== "tool_call") return null;
-  const { toolUseId: id, name, input } = row.payload;
-  const done = row.result === null ? null : at;
-  const failed = row.result?.isError ?? false;
-  const call = { id, seq, at, end: done, endSeq: null, name, input, failed };
-  const step = stepKind(name, input);
-  const known = keysOf(row).flatMap((key) => decided.get(key) ?? []);
-  // As in the log: how the question ended stands above the words of the result.
-  const ran = known[0] ?? !(failed && isNeverAnswered(row.result?.content));
-  return { kind: "step", seq, at, step, call, ran, result: () => row.result?.content };
-}
-
 type CallRow = Extract<AgentTranscriptItem, { kind: "tool_call" }>;
 
-/**
- * Whether a call of the chat has not begun: an open question holds it up, and stands for it, or it comes
- * after one that was asked about and has no result.
- */
-function heldCalls(items: LiveTail["items"]): (row: CallRow) => boolean {
-  const held = new Set<string>();
-  /** By turn, the seq after which none has begun. */
-  const since = new Map<string, number>();
-  for (const asked of items) {
-    if (asked.kind !== "permission") continue;
-    const { state, payload } = asked;
-    const { turnId, tool } = payload;
-    const key = askedKey(asked);
-    const waits = state === "pending" || state === "answering";
-    if (waits) held.add(askedCall(payload) === null ? `${turnId} ${tool}` : key);
-    if (!goesFirst(tool) || !(waits || state === "allow")) continue;
-    const first = items.find(
-      (row) => row.kind === "tool_call" && row.result === null && keysOf(row).includes(key),
-    );
-    if (first) since.set(turnId, Math.min(since.get(turnId) ?? Infinity, Number(first.id)));
+/** What the chat, or an answer of this window that it may not have, says of a question. */
+function heardAsked(row: PermissionItem, answers: Answers): QuestionState {
+  const { state, by, payload } = row;
+  if (payload.suggestedDecision === "deny") return "denied";
+  const sent = by === undefined ? answers.get(askSeq(row) ?? -1) : undefined;
+  const now = sent ?? state;
+  if (now === "allow") return "allowed";
+  if (now === "deny") return "denied";
+  if (now === "pending" || now === "answering") return "open";
+  return by === undefined || by === "provider" ? "untold" : "denied";
+}
+
+/** What the chat holds of the calls of each turn that has one newer than `newest`, tied to their questions as the log ties them. */
+function heardCalls(
+  { items, answers = NO_ANSWERS }: LiveTail,
+  newest: number,
+  root: string | null,
+  timeOf: (turn: string) => number,
+): ReadonlyMap<string, KnownCall[]> {
+  const all = items.filter((row) => row.kind === "tool_call");
+  const fresh = new Set(
+    all.flatMap((row) => (Number(row.id) > newest && !isNoTurns(row) ? row.payload.turnId : [])),
+  );
+  const rows = all.filter((row) => fresh.has(row.payload.turnId) && !isNoTurns(row));
+  const asked = new Map<CallRow, QuestionState>();
+  for (const ask of items) {
+    if (ask.kind !== "permission" || !fresh.has(ask.payload.turnId)) continue;
+    const { turnId, requestId, tool, input, suggestedDecision } = ask.payload;
+    const says = heardAsked(ask, answers);
+    const named = suggestedDecision === "deny" ? requestId : askedCall(ask.payload);
+    const row = rows.find((one) => {
+      const { payload, result } = one;
+      if (payload.turnId !== turnId) return false;
+      if (named !== null) return payload.toolUseId === named;
+      return (
+        payload.name === tool &&
+        !asked.has(one) &&
+        (says !== "open" || result === null) &&
+        sameInput(payload.input, input, root)
+      );
+    });
+    if (row !== undefined) asked.set(row, says);
   }
-  return (row) => {
-    const { turnId, toolUseId, name } = row.payload;
-    if (row.result !== null) return false;
-    return (
-      held.has(`${turnId} ${name}`) ||
-      held.has(`${turnId} ${toolUseId}`) ||
-      Number(row.id) > (since.get(turnId) ?? Infinity)
-    );
-  };
+  const known = rows.map((row): KnownCall & { readonly turn: string } => {
+    const { turnId: turn, toolUseId: id, name, input } = row.payload;
+    const at = timeOf(turn);
+    const end = row.result === null ? null : at;
+    const failed = row.result?.isError ?? false;
+    return {
+      turn,
+      call: { id, seq: Number(row.id), at, end, endSeq: null, name, input, failed },
+      result: () => row.result?.content,
+      asked: asked.get(row) ?? null,
+    };
+  });
+  return Map.groupBy(known, ({ turn }) => turn);
+}
+
+/** The words of `row` until the recording has them; null for what is no words. */
+function tailWords(row: AgentTranscriptItem, at: number): TurnItem | null {
+  if (row.kind !== "block") return null;
+  const { kind, content, partial } = row.payload;
+  const words =
+    kind === "thinking" ? thoughtOf(content) : kind === "text" ? wordsOf(content) : null;
+  if (!isSaid(words)) return null;
+  const seq = Number(row.id);
+  return { kind: kind === "thinking" ? "think" : "say", seq, at, text: words, ...cutAt(partial) };
 }
 
 /** A message of this window that no row of the log is loaded for. */
@@ -619,32 +605,22 @@ interface OwnMessage {
   readonly after: number;
 }
 
-/** The messages of the chat that are drawn from it: those that wait, and those that nobody can say more of. */
+/** The messages of the chat that are drawn from it: those that wait, and those that nobody can say more of. `began` has the first event of each turn, by its message. */
 function ownMessages(
-  items: LiveTail["items"],
+  { items, unknown = [] }: LiveTail,
   waiting: ReadonlySet<string>,
   named: ReadonlySet<string | null>,
-  taken: ReadonlySet<string | null>,
+  began: ReadonlyMap<string | null, number>,
 ): readonly OwnMessage[] {
-  const messages: OwnMessage[] = [];
-  let after = -1;
-  for (const row of items) {
-    if (row.kind !== "user") {
-      const seq = Number(row.id);
-      if (Number.isFinite(seq)) after = Math.max(after, seq);
-      continue;
-    }
-    if (named.has(row.id) || taken.has(row.id)) continue;
-    const unstarted = fateOf(row);
-    if (unstarted === null || (unstarted === "waiting" && !waiting.has(row.id))) continue;
-    messages.push({
-      id: row.id,
-      text: row.text,
-      unstarted,
-      after: Math.max(after, row.sentAfter ?? -1),
-    });
-  }
-  return messages;
+  const sent = sentAfter(items, began);
+  return items.flatMap((row) => {
+    if (row.kind !== "user" || named.has(row.id) || began.has(row.id)) return [];
+    const { id, text: words } = row;
+    const fate = fateOf(row);
+    const unstarted = fate === "waiting" && unknown.includes(id) ? "lost" : fate;
+    if (unstarted === null || (unstarted === "waiting" && !waiting.has(id))) return [];
+    return [{ id, text: words, unstarted, after: sent.get(id) ?? -1 }];
+  });
 }
 
 /**
@@ -688,10 +664,21 @@ function tailTurns(
   const paired = pairTurns(tail, recordedAnswers(recording, recorded, tail), named);
   const receipts = unheardReceipts(tail, lane, paired.prompts);
   const prompts = new Map([...paired.prompts, ...receipts]);
-  const isHeld = heldCalls(items);
-  const decided = decidedCalls(items);
   /** A chat keeps no times: what it heard is as late as the newest recording, or else as its turn. */
   const timeOf = (turnId: string): number => Math.max(recording.now, tail.at?.get(turnId) ?? 0);
+  const root = lane?.root ?? null;
+  const steps = new Map(
+    [...heardCalls(tail, newest, root, timeOf)].flatMap(([id, calls]) => {
+      const turn = recorded.get(id);
+      const here = new Set(calls.map(({ call }) => call.id));
+      // The chat may have come in the middle of the turn, and one that it missed can be open.
+      const before =
+        turn === undefined ? [] : recordedCalls(recording, turn, tail.answers ?? NO_ANSWERS);
+      const missed = before.filter(({ call }) => !here.has(call.id));
+      const known = [...missed, ...calls];
+      return stepsOf(known, lane?.provider ?? null, newest).map((step) => [step.seq, step]);
+    }),
+  );
   const turns = new Map<string, TailTurn>();
   const turnOf = (id: string): TailTurn => {
     let turn = turns.get(id);
@@ -710,8 +697,7 @@ function tailTurns(
     const turn = turnOf(turnId);
     if (row.kind === "permission" || Number(row.id) <= newest) continue;
     turn.fresh = true;
-    if (row.kind === "tool_call" && isHeld(row)) continue;
-    const item = tailItem(row, timeOf(turnId), decided);
+    const item = steps.get(Number(row.id)) ?? tailWords(row, timeOf(turnId));
     if (item !== null) turn.items.push(item);
   }
   // Of a chat that went with its worker only the messages are left.
@@ -733,7 +719,8 @@ function tailTurns(
     }
   }
   const waiting = new Set(paired.waiting.map(({ id }) => id));
-  const messages = ownMessages(items, waiting, named, new Set(prompts.values()));
+  const began = new Map([...prompts].map(([id, copy]) => [copy, recorded.get(id)?.seq ?? -1]));
+  const messages = ownMessages(tail, waiting, named, began);
   return { turns, messages };
 }
 
@@ -896,7 +883,8 @@ function draftsOf(
       known.get(id)?.turn ?? openTurn(id, thread, newest + 1, tail.at?.get(id) ?? recording.now);
     put(after, { turn, prompt: { text: words, seq: null, cutFrom: null, own: id }, unstarted });
   }
-  for (const { after, draft } of gone) {
+  // From the last one on, so that two that were sent after the same event keep their order.
+  for (const { after, draft } of gone.toReversed()) {
     const next = drafts.findIndex(({ turn }) => (turn.prompt ?? turn.seq) > after);
     drafts.splice(next === -1 ? drafts.length : next, 0, draft);
   }
@@ -944,7 +932,10 @@ export function turnsOf(
     ) {
       return old;
     }
-    const items = [...(isRecorded ? recordedItems(recording, turn, answers) : []), ...live];
+    const logged = isRecorded
+      ? recordedItems(recording, turn, answers, lane?.provider ?? null)
+      : [];
+    const items = [...logged, ...live];
     return {
       id,
       number,

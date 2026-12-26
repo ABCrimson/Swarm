@@ -152,14 +152,15 @@ function costOf({ durationMs, dollars: price, tokens }: ThreadTurn["receipt"]): 
 /** Steps that change no file. A command, another tool or a subagent may, and the log does not say so. */
 const CHANGES_NOTHING: ReadonlySet<StepKind> = new Set(["read", "search", "tasks"]);
 
-/** Whether nothing says how much of an edit was written: it has no result, or was stopped while it ran. */
+/** Whether nothing says how much of an edit was written: it has no result, and may never have begun, or was stopped while it ran. */
 const isHalfWritten = ({ step, call, result }: Extract<TurnItem, { kind: "step" }>): boolean =>
   step === "edit" && (call.end === null || (call.failed && isStoppedRunning(result())));
 
 /** What is left of what a turn wrote. With a part of it not loaded, nothing is said of the whole. */
 function filesLine({ files: { length }, items, turn }: ThreadTurn, partial: boolean): string {
   if (length === 0) {
-    const ran = items.flatMap((item) => (item.kind === "step" && item.ran ? [item] : []));
+    // Of a call that was only requested nobody knows that it did not run.
+    const ran = items.flatMap((item) => (item.kind === "step" && item.ran !== false ? [item] : []));
     if (partial || mayHaveRun(turn) || ran.some(isHalfWritten)) {
       return "What It Changed Is Not Wholly Known.";
     }
@@ -181,22 +182,20 @@ function stoppedWords({ end, outcome, cancelled }: ThreadTurn["turn"], foreign: 
 /** Swarm's own whole sentences for a message that was not sent. Any other reason stands behind the line. */
 const NOT_SENT = /(?:Before This Message Was Sent|This Message Was Not (?:Taken|Sent))$/;
 
+/** Of a message that nothing proves unsent. */
+const MAY_BE_TAKEN = "It Is Not Known Whether This Message Was Taken.";
+
 /** What became of a message that no turn answers; null while it waits. */
 function messageEnding(
   { unstarted, turn: { error } }: ThreadTurn,
   ended: boolean,
-): { readonly words: string; readonly more: string; readonly error: string | null } | null {
+): { readonly words: string; readonly error: string | null } | null {
   if (unstarted === "waiting" && !ended) return null;
-  if (unstarted !== "unsent") {
-    const more = "Whether This Message Was Sent Was Not Recorded.";
-    return { words: "Outcome Unknown.", more, error: null };
-  }
-  if (isUnacknowledged(error)) {
-    return { words: "It Is Not Known Whether This Message Was Taken.", more: "", error };
-  }
+  if (unstarted !== "unsent") return { words: MAY_BE_TAKEN, error: null };
+  if (isUnacknowledged(error)) return { words: MAY_BE_TAKEN, error };
   return error !== null && NOT_SENT.test(error)
-    ? { words: `${escapeForDisplay(error)}.`, more: "", error: null }
-    : { words: "This Message Was Not Sent.", more: "", error };
+    ? { words: `${escapeForDisplay(error)}.`, error: null }
+    : { words: "This Message Was Not Sent.", error };
 }
 
 /** How a turn ended that did not finish and that nobody stopped. */
@@ -334,7 +333,7 @@ function Ending({
   /** Of a failure: whether it is only a provider's limit, which waits and is not broken. */
   readonly limited: boolean | null;
   readonly error: string | null;
-  /** What is left of what the turn wrote, or what more is known of a message that no turn answers; may be empty. */
+  /** What is left of what the turn wrote; may be empty. */
   readonly files: string;
 }): React.ReactElement {
   return (
@@ -547,7 +546,7 @@ export function Turn({
     : never
       ? "This Message Was Not Sent."
       : mayHaveRun(turn.turn)
-        ? "It Is Not Known Whether This Message Was Taken."
+        ? MAY_BE_TAKEN
         : stopped
           ? stoppedWords(turn.turn, killed && foreign)
           : endingOf(outcome, limited);
@@ -605,7 +604,7 @@ export function Turn({
           words={ending}
           limited={failed && !stopped ? limited : null}
           error={message !== null ? message.error : failed ? error : null}
-          files={message !== null ? message.more : never ? "" : filesLine(turn, partial)}
+          files={message !== null || never ? "" : filesLine(turn, partial)}
         />
       )}
     </article>

@@ -3,6 +3,7 @@
 // turn's true start, how far a chat turn reached), and says which worker is
 // gone only as far as the caller knows.
 
+import { askedOf, callStates, type QuestionState } from "#lib/recorder/evidence";
 import {
   CLAUDE_ASK_EXPIRES_MS,
   countTo,
@@ -35,7 +36,7 @@ type LaneState =
       readonly state: "working";
       readonly since: number;
       readonly turn: Turn;
-      /** The newest unfinished tool call. */
+      /** The newest tool call that has begun, as far as is known, and has no result. */
       readonly call: ToolCall | null;
     }
   | {
@@ -108,6 +109,35 @@ export function turnStart(turn: Turn): Moment {
   return { kind: "running", turn: id, worker, seq, at, cause, by: null };
 }
 
+/** What was known at `seq` of the question `request`. A chat says when it answered, and not what: then it is over. */
+function askedAt(request: PermissionRequest | undefined, seq: number): QuestionState | null {
+  if (request === undefined || request.seq > seq) return null;
+  const { by, answeredAt } = request;
+  const asked = askedOf(request, null);
+  const isOver = by === null && answeredAt !== null && (asked === "open" || asked === "untold");
+  return isOver ? null : asked;
+}
+
+/** The newest call of `turn` that was known at `seq` to have begun and had no result. */
+function callAt(
+  { requests }: Recording,
+  { provider }: Lane,
+  turn: Turn,
+  seq: number,
+): ToolCall | null {
+  const held = new Map(turn.requests.map((one) => [requests.get(one)?.call, requests.get(one)]));
+  const open = turn.calls.filter((c) => c.seq <= seq && (c.endSeq === null || c.endSeq > seq));
+  const states = callStates(
+    open.map((call) => ({
+      call: { ...call, end: null },
+      result: () => null,
+      asked: askedAt(held.get(call.id), seq),
+    })),
+    provider,
+  );
+  return open[states.lastIndexOf("began")] ?? null;
+}
+
 function laneState(
   recording: Recording,
   lane: Lane,
@@ -164,9 +194,7 @@ function laneState(
       return { state: "working", since: turn.start, turn, call: null, explains };
     }
   } else if (turn !== undefined && (turn.endSeq === null || turn.endSeq > seq)) {
-    const call = torn
-      ? null
-      : (turn.calls.findLast((c) => c.seq <= seq && (c.endSeq === null || c.endSeq > seq)) ?? null);
+    const call = torn ? null : callAt(recording, lane, turn, seq);
     if (!quiet || torn) {
       return { state: "working", since: turn.start, turn, call, explains: turnStart(turn) };
     }
