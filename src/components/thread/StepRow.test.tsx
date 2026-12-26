@@ -84,6 +84,10 @@ describe("StepRow", () => {
       ["Refused", "Bash", "Not here"],
     ],
     [{ kind: "think", seq: 7, at: NOW, text: " One\n two " }, ["Thought", "One two"]],
+    [
+      { kind: "think", seq: 7, at: NOW, text: "**Reading `fit.py`**\n\n2 ** 3 is 8" },
+      ["Thought", "Reading fit.py 2 ** 3 is 8"],
+    ],
   ])("names a step in one line: %$", ([item, line]) => {
     expect(words(item)).toEqual(line);
   });
@@ -153,8 +157,9 @@ describe("StepRow", () => {
     await user.click(row({ kind: "refused", seq: 7, at: NOW, tool: "Bash", reason: null }));
     expect(screen.getByText("The Provider Gave No Reason")).toBeVisible();
     document.body.replaceChildren();
-    const text = "One.\n\nTwo.";
+    const text = "**One.**\n\nTwo.";
     await user.click(row({ kind: "think", seq: 7, at: NOW, text }));
     expect(document.querySelectorAll(".detail p")).toHaveLength(2);
+    expect(document.querySelector(".detail strong")).toHaveTextContent(/^One\.$/);
   });
 });

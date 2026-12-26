@@ -325,3 +325,75 @@ test.describe("The message box", () => {
     expect(await ipcCalls(page, "agent_send_turn")).toEqual([]);
   });
 });
+
+test.describe("Measures of Threads", () => {
+  test("a loaded thread is painted within 100 ms of the press, by the median of 20", async ({
+    page,
+  }, info) => {
+    const { idOf, open } = await openShell(page);
+    const names = ["Offline Tide Tables", "High Water Is Six Minutes Early At Gull Point"] as const;
+    for (const name of names) await open(name);
+    const times = await page.evaluate(async (ids) => {
+      const taken: number[] = [];
+      for (let i = 0; i < 20; i++) {
+        const id = ids[i % 2];
+        const row = document.querySelector<HTMLElement>(`[data-thread="${id}"]`);
+        if (row === null) throw new Error(`The rail has no row for ${id}`);
+        const from = performance.now();
+        row.click();
+        do {
+          await new Promise(requestAnimationFrame);
+          if (performance.now() - from > 5000) throw new Error(`No turn of ${id} after 5 s`);
+        } while (document.querySelector(`[data-tile="${id}"] [data-turn]`) === null);
+        // A task posted in a frame runs after that frame was painted.
+        await new Promise<void>((resolve) => setTimeout(resolve));
+        taken.push(performance.now() - from);
+      }
+      return taken.sort((a, b) => a - b);
+    }, names.map(idOf));
+    const [median = 0, worst = 0] = [times[10], times.at(-1)];
+    info.annotations.push({
+      type: "budget",
+      description: `median ${median.toFixed(1)} ms, worst ${worst.toFixed(1)} ms`,
+    });
+    expect(median).toBeLessThan(100);
+  });
+
+  for (const width of [390, 1024, 1440, 1920]) {
+    test(`nothing is cut, too small or out of reach at ${width} px`, async ({ page }) => {
+      const { open } = await openShell(page);
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      const wrongIn = () =>
+        page.evaluate(
+          async (least) => {
+            // Under reduced motion a changed length arrives one frame after the resize.
+            for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+            const root = document.documentElement;
+            const wrong: string[] = [];
+            if (root.scrollWidth > root.clientWidth) wrong.push("the page scrolls sideways");
+            const shown = [...document.querySelectorAll<HTMLElement>("[data-frame] *")].filter(
+              (el) => el.checkVisibility({ visibilityProperty: true }),
+            );
+            for (const el of shown) {
+              const name = el.getAttribute("aria-label") ?? el.textContent.slice(0, 40);
+              const own = [...el.childNodes].some(
+                (node) => node.nodeType === Node.TEXT_NODE && node.nodeValue?.trim(),
+              );
+              const size = Number.parseFloat(getComputedStyle(el).fontSize);
+              if (own && size < 11) wrong.push(`text of ${size} px: ${name}`);
+              if (!el.matches("button, summary, textarea")) continue;
+              const { height, width: across } = el.getBoundingClientRect();
+              if (Math.min(height, across) < least)
+                wrong.push(`${across}x${height} target: ${name}`);
+            }
+            return wrong;
+          },
+          width < 760 ? 44 : 24,
+        );
+      // One column shows the rail or the thread, so each is measured there.
+      if (width < 760) expect(await wrongIn()).toEqual([]);
+      await open(ASKING);
+      expect(await wrongIn()).toEqual([]);
+    });
+  }
+});

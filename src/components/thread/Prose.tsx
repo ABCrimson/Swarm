@@ -14,7 +14,7 @@ function Paragraph({ text, marks }: { readonly text: string; readonly marks: num
   );
 }
 
-/** What an agent thought or a provider reported: its own words and line breaks, with what is invisible spelled. */
+/** What a provider reported: its own words and line breaks, with what is invisible spelled. */
 export function Prose({ text }: { readonly text: string }): React.ReactElement {
   const paragraphs = text.trim().split(/\n(?:[ \t]*\n)+/);
   const marks = shareOfMarks(paragraphs.length);

@@ -29,6 +29,9 @@ const drawn = (element: Element | null): boolean =>
  * left, and back when its first place is drawn again. Chromium blurs a part
  * that is no longer drawn before it reports the new size, so who had the focus
  * is remembered here and not asked for then.
+ *
+ * WebKit gives a button that is pressed no focus, and drops the one there was.
+ * The tile catches it there; a button of the rail is given it here.
  */
 export function useKeptFocus(frameRef: RefObject<HTMLElement | null>): void {
   useEffect(() => {
@@ -38,6 +41,7 @@ export function useKeptFocus(frameRef: RefObject<HTMLElement | null>): void {
       target instanceof HTMLElement && frame.contains(target) ? target : null;
     let holder = inFrame(document.activeElement);
     let lent: { readonly from: HTMLElement; readonly to: HTMLElement } | null = null;
+    let pressed: HTMLElement | null = null;
     const onFocusIn = ({ target }: FocusEvent): void => {
       holder = inFrame(target);
     };
@@ -60,21 +64,33 @@ export function useKeptFocus(frameRef: RefObject<HTMLElement | null>): void {
     const onMouseDown = (event: MouseEvent): void => {
       const { target } = event;
       if (!(target instanceof Element)) return;
-      if (target.closest(CONTROL) !== null) return;
+      if (target.closest(CONTROL) !== null) {
+        pressed = target.closest<HTMLElement>(".rail button");
+        return;
+      }
       const blank =
         target.closest(BLANK) !== null ||
         (target.closest(".tile") !== null && !hitsWords(target, event.clientX, event.clientY));
       if (blank) event.preventDefault();
     };
+    // Before the click, which may take the focus elsewhere.
+    const onMouseUp = (): void => {
+      if (document.activeElement === document.body && drawn(pressed)) {
+        pressed?.focus({ preventScroll: true, focusVisible: false });
+      }
+      pressed = null;
+    };
     document.addEventListener("focusin", onFocusIn);
     document.addEventListener("focusout", onFocusOut);
     window.addEventListener("resize", onResize);
     frame.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("mouseup", onMouseUp);
     return () => {
       document.removeEventListener("focusin", onFocusIn);
       document.removeEventListener("focusout", onFocusOut);
       window.removeEventListener("resize", onResize);
       frame.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("mouseup", onMouseUp);
     };
   }, [frameRef]);
 }

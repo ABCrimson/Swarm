@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Markdown } from "#components/thread/Markdown";
 import { Output } from "#components/thread/Output";
 import { Prose } from "#components/thread/Prose";
 import { escapeForDisplay } from "#lib/display-escape";
@@ -103,6 +104,9 @@ const ANSWERS: Readonly<Record<PermissionRequest["outcome"], string>> = {
 /** As much of a text as one line can hold. The rest is there when the step is opened. */
 const LINE_LETTERS = 240;
 const begin = (line: string): string => line.slice(0, LINE_LETTERS).toWellFormed();
+/** A thought's line without the marks of its strong words and its code, which have no look on it. */
+const unmarked = (line: string): string =>
+  line.replaceAll(/\*\*(?=\S)([^*]+)(?<=\S)\*\*/g, "$1").replaceAll(/`([^`]+)`/g, "$1");
 
 function wordsOf(item: TurnItem, root: string | null, live: boolean): Words {
   switch (item.kind) {
@@ -122,7 +126,7 @@ function wordsOf(item: TurnItem, root: string | null, live: boolean): Words {
     }
     default: {
       const line = begin(item.text.trim().replaceAll(/\s+/g, " "));
-      return { verb: "Thought", ...prose(escapeForDisplay(line)) };
+      return { verb: "Thought", ...prose(escapeForDisplay(unmarked(line))) };
     }
   }
 }
@@ -182,7 +186,7 @@ function Detail({ item }: { readonly item: TurnItem }): React.ReactElement {
     case "refused":
       return <Prose text={item.reason ?? "The Provider Gave No Reason"} />;
     default:
-      return <Prose text={item.text} />;
+      return <Markdown text={item.text} />;
   }
 }
 

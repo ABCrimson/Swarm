@@ -96,3 +96,10 @@ it("stays where it is when a press hits nothing in the rail, the header or under
     await expect.element(box).toHaveFocus();
   }
 });
+
+it("gives the focus to a button of the rail that is pressed, without a ring", async () => {
+  await box.click();
+  await row.click();
+  await expect.element(row).toHaveFocus();
+  expect(row.element().matches(":focus-visible")).toBe(false);
+});

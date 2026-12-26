@@ -190,6 +190,7 @@ Also published at <https://abcrimson.github.io/Swarm/>.
 | [The Flight Recorder](docs/recorder.md) | What the Recorder page can and cannot know from the event log, and the traps in drawing and measuring it. |
 | [Performance Architecture](docs/performance.md) | Performance targets, budgets, and implementation details. |
 | [Roadmap](docs/roadmap.md) | The next ten major releases and the minor releases between them, as planned on 2026-10-13 and amended by the owner's decisions since. |
+| [Threads](docs/threads.md) | How the thread view decides what each agent is doing, when a question may be answered, and what a turn's receipt counts. |
 | [Updater Keys](docs/updater-keys.md) | How the in-app updater is signed: the Ed25519 keypair, the CI signing flow, signed-version enforcement, and how each Linux bundle would update. |
 
 Decision records are indexed in [docs/adr/README.md](docs/adr/README.md).

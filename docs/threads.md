@@ -1,0 +1,115 @@
+# Threads
+
+> What decides a thread's state, when a question may be answered, and what the thread view must not claim.
+
+---
+
+Threads shows every worker as one thread: a rail with all of them, and the one that is open with its turns,
+its open question and a message box. It reads the same event log as [the Recorder](recorder.md), whose list of
+what the log does not say holds here too.
+
+| Where | What it owns |
+| --- | --- |
+| `src/lib/thread/` | Everything that decides: a thread's state, its turns, its receipts, what a question asks for, the words for money. No React, and only `hold.ts` touches the browser. |
+| `src/components/thread/`, `shell/`, `home/` | What is on screen: the open thread, the frame with its rail, and what stands there while nothing is open. `shell.css` styles all three. |
+| `src/store/answers.ts` | The one place of this view that sends an answer to a provider. |
+
+## One State For Each Thread
+
+`threadStatus` (`status.ts`) returns the first of these that holds: a question that a person can answer; the last
+turn failed or reached a limit; a turn that is open, as working, waiting or silent; a message in the queue; a
+finished turn nobody has seen; stopped; ended; new or idle. `URGENCY` is another order, the one that sorts the
+rail and gives a family its one mark: needs you, failed, limited, working, waiting, queued, finished, silent,
+stopped, new, idle, ended. A new state needs a place in both.
+
+- **`Worker.state` is never asked.** It is the state of the worker's shell. A shell can exit while its agent
+  works on, and an agent can wait for an answer in a shell that calls itself running.
+- **Nothing is called ended before `list_workers` has answered.** `alive` is `null` until then.
+- **Only the provider's words say that a limit was reached.** No event does, so `LIMIT_WORDS` reads the error
+  text. A full context, a full disk and a busy server are other failures and must not match.
+- **An answer is no event.** `status.ts` takes the answers of this window from `answeredHere`; without them a
+  thread would go on asking until the result of the held call is recorded, which can take an hour.
+
+## When A Question May Be Answered
+
+An answer runs a command, and the buttons of a new question can appear under a pointer that is already on its way
+down. So `RequestCard` counts a press only when all that applies to it holds:
+
+| Rule | Where | What holds it |
+| --- | --- | --- |
+| The card stood still on screen for 500 ms. A card with an edge that moves more than 2 px starts again. | `useArmed` with `moving` | `useArmed.moving.test.tsx`; "starts the half second again when the card is pushed 3 px" (`RequestCard.browser.test.tsx`) |
+| The press began after that, and the card did not start again before it ended. | `note`, `press` and the `round` of `useArmed` | "never allows presses that began before the card was live, however many follow" (`RequestCard.test.tsx`); "answers nothing when the card moved under a Space that was down" (`RequestCard.browser.test.tsx`) |
+| Allow only: all of the request is there, and its last line was on screen for 500 ms. | `useEvidence`, `useShownToEnd` | "holds Allow while the log is read for a question it had not loaded" (`RequestCard.test.tsx`); "does not take a last line that a clip hides for one that was seen" (`RequestCard.browser.test.tsx`) |
+| A press on a held Allow scrolls on instead, by what the well shows less two lines, says why the first time, and holds Allow for 500 ms more. | `showMore`, `usePause` | "scrolls on when a held Allow is pressed, says why once, and starts the half second again" (`RequestCard.test.tsx`) |
+| Two presses 150 ms apart answer nothing, and a key that is held down is one press. | The rules above, `onKeyDownCapture` | "two presses of Allow 150 ms apart", by pointer and by Enter, and "an Enter that is held down on Allow is one press, however long" (`e2e/thread.spec.ts`) |
+| Deny waits for the first two rules alone: to refuse what nobody has read is safe. After an answer that could not be sent, both buttons wait 500 ms again. | `onDeny` | "can deny a command nobody has read, and not allow it" (`RequestCard.test.tsx`) |
+| One question gets one answer, whichever frame gives it and however often it is pressed. | `useAnswers` | "sends one command, whoever presses and however often" (`answers.test.ts`) |
+
+- **A held button is `aria-disabled`, never `disabled`.** A disabled button loses the focus and hears no press, and
+  a press on a held Allow has work to do.
+- **An answer belongs to the `seq` of the question's event.** The provider's request id does not name a question:
+  Codex counts its ids from 0 again in every process. An answer sent for a request that is over would reach the
+  newer one with the same id, so `whyOver` looks for a newer one before anything is sent.
+- **A session without `interactivePermissions` asks nothing.** What it reports was decided already, so its
+  requests are never offered.
+- **A time that has run out does not always close a question.** The clock runs on while the machine sleeps, and the
+  adapter's timer can stand still. While the chat of this window still offers a request, it can be answered.
+
+## What A Turn Shows
+
+- **The live tail and the recording overlap.** The recording is published at most every 250 ms, and the agent
+  chat's transcript is ahead of it. `turnsOf` joins the two: `tailTurns` drops every row whose `seq` the recording
+  has, and text that still streams, which has no `seq`, stands last. Nothing else may add the two up, or words
+  appear twice or vanish for a moment.
+- **No event holds the message that a person typed.** The tail has this window's own copy. Without it the turn says
+  "Message Not Recorded", and that is the truth, not an error.
+- **A turn has a number only when every turn before it is loaded** (`isWhole`).
+- **A receipt counts what was done, not what was asked for.** Files read and edited are different files, each with a
+  result that is no error. Tests, searches and commands are counted by call. A call that was denied, ran out of time
+  or was never answered did not run and is not counted.
+- **A shell line is "Read" or "Searched" only in a form that cannot do harm** (`PRINTS_LINES`, `SEARCHES_FILES`).
+  Everything else is a command, because the line of a reading step names a file and not the whole command.
+- **No price is said that no provider reported.** `costLine` adds only reported prices: "So Far" when the whole thread
+  is loaded, and "In What Is Loaded" when it is not. A settled turn without a price is "No Price Reported", and before
+  the first turn ends it is "Priced At The End".
+- **A link in an answer leads nowhere in the desktop app; a press copies its address.** The window's capability opens
+  compare pages and nothing else (`opener:allow-open-url` in `src-tauri/capabilities/default.json`), because a model
+  wrote the link. It is drawn there without an `href`, so that a middle click or a drag cannot take the window to the
+  page either. In a browser it opens a new tab. Words that do not say where a link leads are followed by its address.
+
+## Two Frames
+
+`App` holds the classic view and the threads as two frames, each in an `<Activity>`, and shows one. The threads and
+their stylesheet are a chunk of their own that loads with the first visit.
+
+- **A hidden frame keeps its state and its DOM, and runs no effects.** Its subscriptions, timers and observers stop,
+  and its cleanups run as if it were unmounted. So everything that must go on whichever frame is on screen stays in
+  `App`: the event bus, the worker and session events, the alerts, the settings, the toaster, the command palette.
+- **`useColorTheme` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** They stand on the
+  root because dialogs and toasts are drawn outside both frames and need the colours of the one on screen. A rule of
+  `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view.
+- **The focus must never rest on `<body>`,** where no key of the frame is heard. `useKeptFocus` gives it back after a
+  press on nothing and after a resize that hides what had it, `useHandOff` after a card that goes, and `ThreadShell`
+  after a row that moves. WebKit gives a pressed button no focus and takes it from the one that had it, so
+  `useKeptFocus` focuses a pressed button of the rail itself.
+
+## Colours
+
+The frame's tokens are in `src/styles/tokens.css`, under `:root[data-shell]` for dark and
+`:root[data-shell][data-theme="light"]` for light. This is the lowest contrast of each against the four grounds
+(`void`, `surface-0`, `surface-1`, `surface-2`), by WCAG 2:
+
+| Token | Used for | Dark | Light |
+| --- | --- | --- | --- |
+| `--color-fg-bright` | Titles, answers | 13.49 | 13.09 |
+| `--color-fg` | Text | 7.66 | 6.75 |
+| `--color-fg-muted` | Times, labels | 4.91 | 4.67 |
+| `--color-amber` | Needs you, a limit, a deadline | 8.84 | 4.90 |
+| `--color-rose` | Failed | 6.34 | 5.23 |
+| `--color-live` | Working | 9.30 | 4.83 |
+| `--color-border-control` | The outline of a control | 3.48 | 3.28 |
+| `--color-spine` | A link's underline | 3.05 | 3.04 |
+
+`shell.browser.test.tsx` holds 4.5:1 for words and 3:1 for marks and controls in both themes and both engines.
+`--color-fg-muted` on `surface-0` in light has the least room of the words: a darker ground there needs a darker token.
+`--color-spine-faint` is below 3:1 on every ground, so it may only repeat what something else says.
