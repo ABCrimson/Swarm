@@ -28,7 +28,7 @@ import {
   useApprovalReview,
 } from "./ApprovalArgs.tsx";
 import { Composer } from "./Composer.tsx";
-import { type Endings, endingsOf } from "./endings.ts";
+import { type Endings, endingsOf, namedCall } from "./endings.ts";
 import { ToolCallDisplay } from "./ToolCallDisplay.tsx";
 
 interface AgentChatProps {
@@ -364,18 +364,11 @@ function PermissionRow({
   const waiting = state === "pending" || state === "answering";
   const { items } = useAgentTranscript(workerId);
   // Codex's fileChange request names only its item: the paths and diff being approved are on that item's own tool call (same id, sent first).
+  // A result whose call is not here makes a row without the changes.
   const isPatch = payload.tool === "fileChange";
   const request = toRecord(payload.input);
-  const { itemId, command, networkApprovalContext } = request;
-  const patch = isPatch
-    ? items.findLast(
-        (row): row is Extract<AgentTranscriptItem, { kind: "tool_call" }> =>
-          row.kind === "tool_call" &&
-          row.payload.toolUseId === itemId &&
-          // A result whose call is not here makes a row without the changes.
-          changesOf(row.payload.input) !== null,
-      )
-    : undefined;
+  const { command, networkApprovalContext } = request;
+  const changes = isPatch ? changesOf(namedCall(items, item)?.payload.input) : null;
   // The exact arguments are what the user approves; the provider's message
   // is only prose beside them (Codex sends none).
   const review = useApprovalReview(
@@ -383,12 +376,12 @@ function PermissionRow({
     isPatch
       ? {
           ...request,
-          changes: patch ? changesOf(patch.payload.input) : "(Not Received Yet)",
+          changes: changes ?? "(Not Received Yet)",
         }
       : payload.input,
   );
 
-  const whole = useWholeRequest(item, isPatch && patch === undefined);
+  const whole = useWholeRequest(item, isPatch && changes === null);
   const missingId = useId();
   // Codex may leave the command out, which is right only for a request that names a host to reach instead.
   const unnamed =

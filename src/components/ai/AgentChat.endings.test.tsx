@@ -463,6 +463,42 @@ describe("a tool call", () => {
     ]);
   });
 
+  it.each([
+    ["in one turn", "t1"],
+    ["in a later turn", "t2"],
+  ])(
+    "that gets the id of an earlier one %s has its own result and its own question",
+    (_, turnId) => {
+      render(<Harness />);
+      start("codex");
+      const run = (command: string, turn: string, more: object) => {
+        const of = { turnId: turn, toolUseId: "c" };
+        fire("agent_tool_call", { ...of, name: "commandExecution", input: { command } });
+        const input = { itemId: "c", command, threadId: W };
+        const question = { turnId: turn, requestId: command, tool: "commandExecution" };
+        fire("agent_permission_request", { ...question, input });
+        return (decision: string) => {
+          fire("agent_permission_resolved", { ...question, by: "user", decision });
+          fire("agent_tool_result", { ...of, content: `${command} came to this`, ...more });
+        };
+      };
+      run("first", "t1", { isError: true })("allow");
+      if (turnId !== "t1") settled({ status: "ok", error: undefined, cancelled: undefined });
+      run("second", turnId, { isError: true })("deny");
+      run("third", turnId, { isError: false })("allow");
+      settled({ turnId, status: "ok", error: undefined, cancelled: undefined });
+      const rows = screen.getAllByLabelText(/^Tool Call/);
+      expect(rows.map((el) => el.getAttribute("aria-label")?.split(", ")[1])).toEqual([
+        "Error",
+        "Not Run",
+        "Complete",
+      ]);
+      for (const [i, command] of ["first", "second", "third"].entries()) {
+        expect(rows[i]?.closest("details")).toHaveTextContent(`${command} came to this`);
+      }
+    },
+  );
+
   it("that was allowed and failed is an error, also in a turn that was stopped later", () => {
     render(<Harness />);
     start();

@@ -774,7 +774,9 @@ while: a message that waits in the scheduler's queue stays there until a slot is
 Sent. The Recorder follows the same rules. What nobody can know stays open: while a session lives and no later
 turn begins, a message whose ending the log lost still shows as working. Order decides only where the client or
 a daemon gives no ids: the oldest message that waits here and that no recorded one names takes the next unknown
-`turnId`, and a turn that finds none waiting is another client's. What the log says of a message stands above
+`turnId`, and a turn that finds none waiting is another client's. The rows of a turn that Codex runs by itself name
+no message either, so order can give it one that is still on its way to the log: that message's own row, which
+comes after them, takes it back. What the log says of a message stands above
 what became of its send: one marked Not Sent, or Outcome Unknown after a lost reply, runs again on screen as
 soon as the log has it, and a refusal that comes later changes nothing. When the list has no session for a
 worker, nothing there takes a message or an answer any more, so a recorded message without an ending shows
@@ -782,7 +784,10 @@ Outcome Unknown until the log ends it. The list also leaves out a session that i
 writes rows and its settle until its process is dead. So where the message's own row is not here either, nor the
 reply to its send, only a list that names the session tells that a settle with no other row of its turn here
 ended a message that was never sent. A question is known by its request id, its turn and its seq, because a
-provider can ask again under the same id in the same turn.
+provider can ask again under the same id in the same turn. A tool call is not known by its `toolUseId` either: a
+model service can give one id to several calls, also in one turn. A result belongs to the newest call of its own
+turn that has the id and no result yet, or else to the newest that has the id, and a Codex question to the newest
+one when it was asked. The Recorder joins them in the same way.
 
 `useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
 `store.sub` (a settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,

@@ -157,6 +157,29 @@ describe("the card of a moment", () => {
     expect(card(named("failed")).field("Error")).toMatch(/\S/);
   });
 
+  it("lists both calls of a turn that share an id", () => {
+    const complaint = vi.spyOn(console, "error").mockImplementation(() => {});
+    const twice = foldLog(
+      ["first", "second"].map((command, i) => ({
+        seq: i + 1,
+        ts: START + i * 1000,
+        type: "agent_tool_call",
+        payload: { workerId: DESK, turnId: "t", toolUseId: "c", name: "Bash", input: { command } },
+      })),
+    );
+    const moment = momentAt(twice, 2);
+    if (moment === null) throw new Error("not loaded");
+    card(moment, { of: twice });
+    const inside = screen.getByRole("region", { name: /^Inside This Turn/ });
+    const rows = within(inside).getAllByRole("listitem");
+    expect(rows.map((item) => item.querySelector("code")?.textContent)).toEqual([
+      "first",
+      "second",
+    ]);
+    // React names two rows of one key here.
+    expect(complaint).not.toHaveBeenCalled();
+  });
+
   it("says which model answered at that moment, and what a change of it was", () => {
     const worker = { workerId: DESK };
     const rows = [

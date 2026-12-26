@@ -11,6 +11,7 @@ import type { Need, Needs } from "#lib/recorder/digest";
 import { titled } from "#lib/recorder/marks";
 import { type Action, describeCall } from "#lib/recorder/payload";
 import {
+  callAt,
   type EndedBy,
   type Lane,
   type Moment,
@@ -227,8 +228,7 @@ export function tell(recording: Recording, moment: Moment): Line {
       return line("Wrote", escapePathForDisplay(moment.path), true);
     case "called":
     case "result": {
-      const calls = recording.turns.get(moment.turn)?.calls;
-      const call = calls?.find(({ id }) => id === moment.call);
+      const call = callAt(recording, moment);
       if (call === undefined) return line("Used A Tool");
       const said = callLine(call.name, call.input, lane?.root ?? null);
       return moment.kind === "called" ? said : { ...said, words: `Done ${said.words}` };

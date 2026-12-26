@@ -405,6 +405,8 @@ describe("a message and its turn", () => {
         expect(failures()).toEqual([["first", failure]]);
         expect(chat()).toMatchObject({ pendingTurns: 0, unmappedBubbles: [] });
         expect(chat().requestBubbles.size).toBe(0);
+        // Its settle says by this id whether a person stopped it.
+        expect(chat().items.find(({ id }) => id === "first")).toMatchObject({ requestId: R1 });
         const row = chat().items.at(-1);
         expect(row?.kind === "settled" && row.unsent).toBe(unsent);
       }
@@ -417,6 +419,39 @@ describe("a message and its turn", () => {
       expect(chat()).toMatchObject({ pendingTurns: 0, requestBubbles: new Map() });
       expect(failures()).toEqual([["first", null]]);
     });
+  });
+
+  // A page that has just loaded hears of a turn that Codex runs by itself only by its rows.
+  it.each(["error", "ok"] as const)(
+    "a turn that began before the message was recorded is not the message's: %s",
+    (status) => {
+      store().addUserTurn(W, "mine", "a");
+      play(wrote(8, "own"));
+      play({
+        type: "agent_turn_settled",
+        seq: 9,
+        payload: { workerId: W, turnId: "own", status, durationMs: 5 },
+      });
+      play(requested(10, R1, "mine"));
+      expect(failures()).toEqual([["mine", null]]);
+      expect(chat()).toMatchObject({ pendingTurns: 1, unmappedBubbles: ["mine"] });
+      play(started(11, "t1", R1), wrote(12, "t1", 10), settled(13, "t1", R1));
+      expect(failures()).toEqual([["mine", "turn"]]);
+      expect(chat().pendingTurns).toBe(0);
+    },
+  );
+
+  it("a turn that runs while the message is recorded gives it back, and one that names it keeps it", () => {
+    store().addUserTurn(W, "mine", "a");
+    play(wrote(8, "own"));
+    store().requestCancel(W);
+    play(requested(10, R1, "mine"));
+    expect(chat()).toMatchObject({ currentTurnId: "own", unmappedBubbles: ["mine"] });
+    expect(chat().turnBubbles.get("own")).toBe("");
+    play(finished(11, "own", R2), started(12, "t1", R1));
+    // The row itself, after the reply to the send had told of it.
+    play(requested(10, R1, "mine"));
+    expect(chat().turnBubbles.get("t1")).toBe("mine");
   });
 
   it("a message that ran in a log without ids is not called unsent when its session ends", () => {
@@ -758,6 +793,21 @@ describe("a question that names its thread", () => {
     },
   });
 
+  it("is Claude Code's own, whatever keys its tool's input has", () => {
+    const { sessions, ...rest } = list(1, { seq: 1, command: "ls" });
+    const [listed] = sessions;
+    if (!listed) throw new Error("no session");
+    const session = {
+      ...listed,
+      provider: "claude_code" as const,
+      turn: null,
+      openPermissions: [],
+    };
+    store().hydrate({ ...rest, sessions: [session] });
+    play(asks(4, "t1", "a thread of its tool"));
+    expect(chat().currentTurnId).toBe("t1");
+  });
+
   // Before the first list, while the list cannot be read, and with a daemon that has none.
   describe("while the session is unknown", () => {
     it("ends neither the message that runs nor what its turn asks", () => {
@@ -801,6 +851,87 @@ describe("a question that names its thread", () => {
         ["sub", "pending"],
       ]);
     });
+  });
+});
+
+describe("the ending of a question", () => {
+  it("says whose its turn is, and that every turn before it is over", () => {
+    store().addUserTurn(W, "first", "a");
+    store().addUserTurn(W, "second", "b");
+    // The log lost the start of the second one's turn, and the ending of the first one's.
+    play(requested(1, R1, "first"), requested(2, R2, "second"), started(3, "t1", R1));
+    play({ ...resolved(5, "user", "allow", "t2"), causeSeq: 2 });
+    expect(failures()).toEqual([
+      ["first", "unknown"],
+      ["second", null],
+    ]);
+    expect(chat()).toMatchObject({ currentTurnId: "t2", pendingTurns: 1 });
+    expect(chat().turnBubbles.get("t2")).toBe("second");
+  });
+
+  it("starts no turn where it names no message, or its turn is over", () => {
+    play(resolved(5, "user", "allow", "child"));
+    expect(chat().currentTurnId).toBeNull();
+    play(finished(6, "t1", R1), { ...resolved(7, "provider"), causeSeq: 1 });
+    expect(chat().currentTurnId).toBeNull();
+  });
+});
+
+describe("a result", () => {
+  const of = (turnId: string) => ({ workerId: W, turnId, toolUseId: "c" });
+  const called = (seq: number, turnId = "t1"): AgentTranscriptEvent => ({
+    type: "agent_tool_call",
+    seq,
+    payload: { ...of(turnId), name: "Bash", input: {} },
+  });
+  const came = (seq: number, turnId = "t1"): AgentTranscriptEvent => ({
+    type: "agent_tool_result",
+    seq,
+    payload: { ...of(turnId), isError: false, content: seq },
+  });
+  /** What each call here came back with, by the call's seq. */
+  const results = () =>
+    chat().items.flatMap((item) =>
+      item.kind === "tool_call" ? [[item.id, item.result?.content ?? null]] : [],
+    );
+
+  it.each([
+    [
+      "the newest call that has none",
+      [called(1), called(2), came(3), came(4)],
+      [
+        [1, 4],
+        [2, 3],
+      ],
+    ],
+    ["the newest one where all have theirs", [called(1), came(2), came(3)], [[1, 3]]],
+    [
+      "its own turn's",
+      [called(1), called(2, "t2"), came(3)],
+      [
+        [1, 3],
+        [2, null],
+      ],
+    ],
+    [
+      "no other turn's",
+      [called(1), came(2, "t2")],
+      [
+        [1, null],
+        [2, 2],
+      ],
+    ],
+    [
+      "none that came after it",
+      [called(1), called(5), came(2)],
+      [
+        [1, 2],
+        [5, null],
+      ],
+    ],
+  ])("whose id names several calls is %s", (_, events, expected) => {
+    play(...events);
+    expect(results()).toEqual(expected.map(([seq, content]) => [`${seq}`, content]));
   });
 });
 

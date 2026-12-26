@@ -212,8 +212,10 @@ export interface PermissionRequest {
   readonly turn: string | null;
   /** The thread of the Codex sub-agent that asked; null when the worker itself did, as far as is known. */
   readonly subagent: string | null;
-  /** The tool call it held up; null when the log does not hold one. */
+  /** The id of the tool call it held up; null when the log does not hold one. */
   readonly call: string | null;
+  /** The seq of that call, whose id another can have as well; null when it is not loaded. */
+  readonly callSeq: number | null;
   readonly tool: string;
   readonly input: unknown;
   readonly reason: string | null;
@@ -280,7 +282,8 @@ type MomentDetail =
       readonly input: unknown;
       readonly reason: string | null;
     }
-  | { readonly kind: "subagents"; readonly turn: string; readonly calls: readonly string[] }
+  /** `calls` are the seqs of the tool calls that sent them out. */
+  | { readonly kind: "subagents"; readonly turn: string; readonly calls: readonly number[] }
   | {
       readonly kind: "commit";
       readonly ship: string | null;
@@ -314,7 +317,7 @@ type MomentDetail =
   | { readonly kind: "input"; readonly text: string | null }
   | { readonly kind: "file"; readonly path: string }
   | { readonly kind: "other"; readonly type: string }
-  | { readonly kind: "called" | "result"; readonly turn: string; readonly call: string };
+  | { readonly kind: "called" | "result"; readonly turn: string };
 
 export type Moment = MomentDetail & {
   readonly seq: number;
@@ -825,6 +828,11 @@ function askKey(worker: string, turnId: unknown, requestId: unknown): string {
   return JSON.stringify([worker, turnId, requestId]);
 }
 
+/** What tells a tool call apart: its seq, or, where it is not loaded, its turn and its id. */
+function callKey(seq: number | null, turnId: string | null, id: string): number | string {
+  return seq ?? JSON.stringify([turnId, id]);
+}
+
 /** What the feed knows to be missing around the loaded events. */
 interface Missing {
   /** Whether what followed the last loaded event could not be read. */
@@ -846,13 +854,11 @@ class Folding {
   #turns = new Map<string, TurnDraft>();
   /** Turns without a settlement. */
   #open = new Set<TurnDraft>();
-  /** Each tool call's turn and place in it. */
-  #calls = new Map<string, { readonly turn: TurnDraft; readonly index: number }>();
   #requests = new Map<number, PermissionRequest>();
   /** The seq of each request, by {@link askKey}. */
   #asked = new Map<string, number>();
-  /** The request each unfinished tool call is held up by. */
-  #heldUp = new Map<string, number>();
+  /** The request each unfinished tool call is held up by, by {@link callKey}. */
+  #heldUp = new Map<number | string, number>();
   #prompts = new Map<number, Prompt>();
   /** The seq of each message, by its id. */
   #sent = new Map<string, number>();
@@ -1299,7 +1305,6 @@ class Folding {
         const id = text(p.toolUseId);
         const name = text(p.name);
         if (id === null || name === null) return false;
-        this.#calls.set(id, { turn, index: turn.calls.length });
         turn.calls.push({
           id,
           seq,
@@ -1310,8 +1315,8 @@ class Folding {
           input: p.input,
           failed: false,
         });
-        if (SUBAGENT_TOOLS.has(name)) this.#fanOut(turn, event, at, id);
-        this.#adopt(turn, id, name, p.input);
+        if (SUBAGENT_TOOLS.has(name)) this.#fanOut(turn, event, at);
+        this.#adopt(turn, id, seq, name, p.input);
         return true;
       }
       case "agent_turn_settled":
@@ -1328,26 +1333,32 @@ class Folding {
     const id = text(p.toolUseId);
     if (id === null) return false;
     const failed = p.isError === true;
-    const place = this.#calls.get(id);
-    const call = place?.turn.calls[place.index];
-    if (place !== undefined && call !== undefined) {
-      place.turn.calls[place.index] = { ...call, end: at, endSeq: seq, failed };
+    const turnId = text(p.turnId);
+    const calls = this.#turns.get(turnId ?? "")?.calls ?? [];
+    // Several calls of a turn can share an id: it is the newest one's that has no result yet.
+    const open = calls.findLastIndex((call) => call.id === id && call.end === null);
+    const index = open === -1 ? calls.findLastIndex((call) => call.id === id) : open;
+    const call = calls[index];
+    if (call !== undefined) {
+      calls[index] = { ...call, end: at, endSeq: seq, failed };
       if (!failed) {
         for (const path of writtenBy(call.name, call.input)) {
           this.#wrote(path, relativePath(path, lane.root), lane.id, seq, at);
         }
       }
     }
-    const request = this.#heldUp.get(id);
+    const key = callKey(call?.seq ?? null, turnId, id);
+    const request = this.#heldUp.get(key);
     if (request !== undefined) {
-      this.#heldUp.delete(id);
+      this.#heldUp.delete(key);
       this.#answer(request, requestOutcome(failed, p.content), seq, at);
     }
     return true;
   }
 
   /** Subagents started while an earlier one of the same turn still runs are one fan-out. */
-  #fanOut(turn: TurnDraft, event: DomainEvent, at: number, call: string): void {
+  #fanOut(turn: TurnDraft, event: DomainEvent, at: number): void {
+    const call = event.seq;
     const index = this.#moments.findLastIndex(
       (moment) => moment.kind === "subagents" || moment.seq < turn.data.seq,
     );
@@ -1355,7 +1366,7 @@ class Folding {
     if (
       group?.kind === "subagents" &&
       group.turn === turn.data.id &&
-      turn.calls.some(({ id, end }) => end === null && group.calls.includes(id))
+      turn.calls.some(({ seq, end }) => end === null && group.calls.includes(seq))
     ) {
       this.#moments[index] = { ...group, calls: [...group.calls, call] };
       return;
@@ -1421,15 +1432,19 @@ class Folding {
     }
     // Codex names the tool call; a Claude Code request is tied to its call only
     // by asking for the same tool with the same input.
-    const call =
-      turn === null
-        ? null
-        : (text(input.itemId) ??
-          turn.calls.find(
-            ({ id, end, name, input: called }) =>
-              end === null && name === tool && !this.#heldUp.has(id) && sameValue(called, p.input),
-          )?.id ??
-          null);
+    const itemId = turn === null ? null : text(input.itemId);
+    const held =
+      itemId === null
+        ? turn?.calls.find(
+            (called) =>
+              called.end === null &&
+              called.name === tool &&
+              !this.#heldUp.has(called.seq) &&
+              sameValue(called.input, p.input),
+          )
+        : turn?.calls.findLast(({ id }) => id === itemId);
+    const call = itemId ?? held?.id ?? null;
+    const callSeq = held?.seq ?? null;
     const known = lane.thread !== null || during !== null;
     this.#requests.set(seq, {
       seq,
@@ -1438,6 +1453,7 @@ class Folding {
       turn: turnId,
       subagent: turn === null && known ? text(input.threadId) : null,
       call,
+      callSeq,
       tool,
       input: p.input,
       reason,
@@ -1455,7 +1471,7 @@ class Folding {
       note: null,
     });
     this.#asked.set(askKey(lane.id, p.turnId, p.requestId), seq);
-    if (call !== null) this.#heldUp.set(call, seq);
+    if (call !== null) this.#heldUp.set(callKey(callSeq, turnId, call), seq);
     if (turn === null) lane.loose.add(seq);
     lane.requests.push(seq);
     during?.requests.push(seq);
@@ -1492,14 +1508,18 @@ class Folding {
   }
 
   /** Ties a tool call to the request that was recorded before it. */
-  #adopt(turn: TurnDraft, call: string, name: string, input: unknown): void {
+  #adopt(turn: TurnDraft, call: string, callSeq: number, name: string, input: unknown): void {
     for (const seq of turn.requests) {
       const request = this.#requests.get(seq);
-      if (request?.outcome !== "waiting" || request.call !== null) continue;
+      if (request?.outcome !== "waiting" || request.callSeq !== null) continue;
       if (request.subagent !== null) continue;
-      if (request.tool !== name || !sameValue(request.input, input)) continue;
-      this.#requests.set(seq, { ...request, call });
-      this.#heldUp.set(call, seq);
+      const isIts =
+        request.call === null
+          ? request.tool === name && sameValue(request.input, input)
+          : request.call === call;
+      if (!isIts) continue;
+      this.#requests.set(seq, { ...request, call, callSeq });
+      this.#heldUp.set(callSeq, seq);
       return;
     }
   }
@@ -1685,6 +1705,14 @@ class Folding {
     this.#distinct.add(file);
     this.#files.push({ seq, at, worker, path, file, distinct: this.#distinct.size });
   }
+}
+
+/** The tool call that a `called` or a `result` moment is of. */
+export function callAt(
+  recording: Recording,
+  { turn, seq }: Extract<Moment, { kind: "called" | "result" }>,
+): ToolCall | undefined {
+  return recording.turns.get(turn)?.calls.find((call) => call.seq === seq || call.endSeq === seq);
 }
 
 /**

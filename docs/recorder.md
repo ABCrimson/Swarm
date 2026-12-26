@@ -95,7 +95,9 @@ inferred one.
 - **The adapters record one cause: the message.** Every event of a CLI turn names its `agent_turn_requested` in
   `causeSeq` (rows of 0.14.1 and older name none), which does not say what led to what inside the turn. So a
   link in the details is either the log's own `causeSeq` or a join on an id both events carry (tool call, turn,
-  ship), and it always says which. An inferred link must never be drawn like a recorded one.
+  ship), and it always says which. An inferred link must never be drawn like a recorded one. Several calls of a
+  turn can share an id, so only the fold joins by it (`#returned`, `#ask`). Everything after it goes by the call's
+  seq (`PermissionRequest.callSeq`, `callAt`).
 - **Codex reports no price,** and its token usage is a running total over the thread. Take the last value;
   never sum it.
 - **The model can change inside a session.** `agent_model_changed` moves one turn (a Codex reroute) or every

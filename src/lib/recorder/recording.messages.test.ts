@@ -643,6 +643,66 @@ describe("the thread of causes", () => {
     expect(chain(rows, 1).after).toEqual(["running by recordedCause"]);
   });
 
+  it("keeps two calls of one id apart: each has its own question, result and words", () => {
+    const asked = (command: string) =>
+      ask(1, { requestId: command, tool: "commandExecution", input: { itemId: "c", command } });
+    const twice = log(
+      sent("a"),
+      began("t", "a", 1),
+      call("c", 1, { command: "first" }),
+      asked("first"),
+      resolved("user", { requestId: "first", decision: "allow" }),
+      result("c", 1, "", true),
+      call("c", 1, { command: "second" }),
+      asked("second"),
+      resolved("user", { requestId: "second", decision: "allow" }),
+      result("c", 1),
+      settled("t", "a", 1),
+    );
+    const recording = foldLog(twice);
+    for (const [at, command] of [
+      [3, "first"],
+      [7, "second"],
+    ] as const) {
+      const moments = [at, at + 1, at + 3].map((seq) => momentAt(recording, seq));
+      const [called, question, came] = moments;
+      if (!called || !question || !came) throw new Error("not loaded");
+      expect(tell(recording, called).quote).toBe(command);
+      expect(tell(recording, came).quote).toBe(command);
+      const near = (moment: typeof called) => {
+        const { before, after } = thread(recording, moment);
+        return [...before, ...after].flatMap(({ link, moment: { seq } }) =>
+          link === "sameCall" ? [seq] : [],
+        );
+      };
+      expect(near(called)).toEqual([at + 3]);
+      expect(near(question)).toEqual([at, at + 3]);
+      expect(near(came)).toEqual([at]);
+    }
+  });
+
+  it("sends out no subagent by a later call that has its id", () => {
+    const agent = (id: string): Row => [
+      "agent_tool_call",
+      { turnId: "t", toolUseId: id, name: "Agent", input: {} },
+      1,
+    ];
+    const events = log(
+      sent("a"),
+      began("t", "a", 1),
+      agent("c"),
+      result("c", 1),
+      call("c", 1),
+      agent("d"),
+      result("c", 1),
+    );
+    const { moments } = foldLog(events);
+    expect(moments.filter(({ kind }) => kind === "subagents").map(({ seq }) => seq)).toEqual([
+      3, 6,
+    ]);
+    expect(chain(events, 3).after).toEqual(["result by sameCall"]);
+  });
+
   it("leads from a message that was never sent to its end, and back", () => {
     const refused = log(sent("a"), settled("f", "a", 1, { status: "error", error: "No" }));
     expect(chain(refused, 1).after).toEqual(["unsent by recordedCause"]);

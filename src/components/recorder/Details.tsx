@@ -415,7 +415,7 @@ export function InsideTurn({
           const { words, quote } = callLine(call.name, call.input, root);
           return (
             <li
-              key={call.id}
+              key={call.seq}
               data-failed={call.failed || undefined}
               title={spoken({ words, quote, code: true })}
             >

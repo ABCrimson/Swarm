@@ -3,7 +3,7 @@
 // so theirs follows from it here.
 
 import type { AgentTurnSettledPayload } from "#lib/agent-events";
-import type { AgentTranscriptItem, PermissionItem } from "#store/agent-sessions";
+import { type AgentTranscriptItem, askSeq, type PermissionItem } from "#store/agent-sessions";
 
 type CallItem = Extract<AgentTranscriptItem, { kind: "tool_call" }>;
 
@@ -28,13 +28,36 @@ function neverAllowed({ by, state }: PermissionItem): boolean {
   return by !== undefined && by !== "provider";
 }
 
-/** Whether `ask` is about `call`: Codex names it; a Claude Code question has the same tool and input. */
+/** The id of the call that a Codex question names; undefined for one of Claude Code. */
+function itemIdOf({ payload: { input } }: PermissionItem): unknown {
+  return typeof input === "object" && input !== null && "itemId" in input
+    ? input.itemId
+    : undefined;
+}
+
+/**
+ * The call that a Codex question names. A model service can give one id to
+ * several calls: it is the newest of the question's turn when it was asked, or,
+ * where that is not here, the first that came after.
+ */
+export function namedCall(
+  items: readonly AgentTranscriptItem[],
+  ask: PermissionItem,
+): CallItem | undefined {
+  const itemId = itemIdOf(ask);
+  const asked = askSeq(ask) ?? Number.POSITIVE_INFINITY;
+  const calls = items.filter(
+    (item): item is CallItem =>
+      item.kind === "tool_call" &&
+      item.payload.toolUseId === itemId &&
+      item.payload.turnId === ask.payload.turnId,
+  );
+  return calls.findLast(({ id }) => Number(id) < asked) ?? calls[0];
+}
+
+/** Whether a Claude Code question is about `call`: it has the same tool and input. */
 function isAbout({ payload: ask }: PermissionItem, { payload: call }: CallItem): boolean {
-  const { input } = ask;
-  if (typeof input === "object" && input !== null && "itemId" in input) {
-    return input.itemId === call.toolUseId;
-  }
-  return ask.tool === call.name && JSON.stringify(input) === JSON.stringify(call.input);
+  return ask.tool === call.name && JSON.stringify(ask.input) === JSON.stringify(call.input);
 }
 
 /** The question that held up each of the `calls` of one turn, by the call's row; the later one where the first was withdrawn. */
@@ -44,11 +67,15 @@ function heldBy(
 ): ReadonlyMap<string, PermissionItem> {
   const held = new Map<string, PermissionItem>();
   for (const ask of asks) {
-    const call = calls.find((row) => {
-      const before = held.get(row.id);
-      return (before === undefined || before.by === "provider") && isAbout(ask, row);
-    });
-    if (call !== undefined) held.set(call.id, ask);
+    const isFree = ({ id }: CallItem) => {
+      const before = held.get(id);
+      return before === undefined || before.by === "provider";
+    };
+    const call =
+      itemIdOf(ask) === undefined
+        ? calls.find((row) => isFree(row) && isAbout(ask, row))
+        : namedCall(calls, ask);
+    if (call !== undefined && isFree(call)) held.set(call.id, ask);
   }
   return held;
 }

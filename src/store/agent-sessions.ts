@@ -112,7 +112,7 @@ export type AgentTranscriptItem =
       readonly id: string;
       readonly kind: "tool_call";
       readonly payload: AgentToolCallPayload;
-      /** `null` until the matching `agent_tool_result` (same `toolUseId`) arrives. */
+      /** `null` until the matching `agent_tool_result` arrives (`callOfResult`). */
       readonly result: AgentToolResultPayload | null;
     }
   | {
@@ -200,8 +200,9 @@ export interface AgentTranscript {
    * The turn currently producing events — what Cancel targets.
    * A turn has no id before it starts; from then on the latest event's
    * `turnId` is the running one, because a session runs its turns strictly in
-   * order, unless a newer list says otherwise. A sub-agent's permission request
-   * never sets it (`isSubAgentRequest`).
+   * order, unless a newer list says otherwise. A permission request that may be
+   * a sub-agent's never sets it (`mayBeSubAgents`), which can be the session's
+   * own while the session is unknown.
    */
   readonly currentTurnId: string | null;
   /**
@@ -217,7 +218,8 @@ export interface AgentTranscript {
    * (`requestBubbles`). Where it names none, order does: turns run in
    * submission order, so the first event with an unmapped `turnId` belongs to
    * the oldest bubble here that no request names, unless a list newer than that
-   * event had been read when the bubble was sent.
+   * event had been read when the bubble was sent. The bubble's own row, when it
+   * comes after that, takes it back.
    */
   readonly unmappedBubbles: readonly string[];
   /**
@@ -511,7 +513,7 @@ function bubbleOf(t: TranscriptDraft, bubbleId: string | null | undefined) {
  */
 function recorded(t: TranscriptDraft, bubbleId: string | null | undefined, gone: boolean): void {
   const bubble = bubbleOf(t, bubbleId);
-  if (!bubble || bubble.failure === "turn") return;
+  if (!bubble) return;
   bubble.failure = gone ? "unknown" : null;
   setOpen(t, bubble.id, !gone);
 }
@@ -689,6 +691,28 @@ function endWaiting(
   recountWaiting(t);
 }
 
+/**
+ * The call that a result read at `seq` belongs to. A model service can give one
+ * id to several calls, also in one turn: it is the newest of the result's own
+ * turn that has none yet, or else the newest.
+ */
+function callOfResult(
+  t: TranscriptDraft,
+  { toolUseId, turnId }: AgentToolResultPayload,
+  seq: number,
+) {
+  const fits = (item: Draft<AgentTranscriptItem>) =>
+    item.kind === "tool_call" &&
+    item.payload.toolUseId === toolUseId &&
+    item.payload.turnId === turnId &&
+    // A call read back for its patch (`addPatchCall`) can be here before older rows are.
+    Number(item.id) < seq;
+  const call =
+    t.items.findLast((item) => fits(item) && item.kind === "tool_call" && item.result === null) ??
+    t.items.findLast(fits);
+  return call?.kind === "tool_call" ? call : undefined;
+}
+
 /** Adds a row. One that came late takes its place by seq, among the rows a seq orders. */
 function place(t: TranscriptDraft, row: Draft<AgentTranscriptItem>, late: boolean): void {
   const at = Number(row.id);
@@ -789,6 +813,12 @@ function reduce(
         bubbleId: clientRequestId == null ? null : mine ? clientRequestId : NO_BUBBLE,
       });
       if (mine && clientRequestId != null) {
+        // A turn that order gave it before its row began before it, so it is not its own.
+        if (mine.requestId === undefined) {
+          for (const [turnId, bubbleId] of t.turnBubbles) {
+            if (bubbleId === clientRequestId) t.turnBubbles.set(turnId, NO_BUBBLE);
+          }
+        }
         mine.requestId = requestId;
         recorded(t, clientRequestId, gone || over);
         if (!t.openBubbles.includes(clientRequestId)) return;
@@ -838,14 +868,12 @@ function reduce(
       return;
     case "agent_tool_result": {
       const result = event.payload;
-      const target = t.items.find(
-        (item) => item.kind === "tool_call" && item.payload.toolUseId === result.toolUseId,
-      );
-      if (target?.kind === "tool_call") {
+      const target = callOfResult(t, result, event.seq);
+      if (target) {
         target.result = result;
       } else {
-        // No matching call in this transcript (e.g. it predates the
-        // backfill window): show the result honestly under an unknown
+        // No such call of its turn in this transcript (e.g. it predates
+        // the backfill window): show the result honestly under an unknown
         // tool rather than dropping it or guessing a name.
         const payload = {
           workerId: result.workerId,
@@ -896,6 +924,8 @@ function reduce(
     }
     case "agent_permission_resolved": {
       const { requestId, turnId, by } = event.payload;
+      // The log can lack every other row that joins its turn to the message.
+      if (event.causeSeq !== undefined) runs(turnId);
       // One with a `by` has its ending. One the list opened without a seq is
       // newer than every ending the list covers.
       const row = requestRow(t, requestId, turnId, (item, seq) =>

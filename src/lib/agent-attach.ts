@@ -137,12 +137,13 @@ export function changesOf(input: unknown): readonly unknown[] | null {
 }
 
 /**
- * The newest call `toolUseId` of a worker that names its changes, among the
- * events before `seq`; `null` when none is there.
+ * The newest call `toolUseId` of a worker's turn among the events before `seq`;
+ * `null` when none is there or it names no changes: an older one with its id is
+ * another call.
  */
 export async function readPatchCall(
   seq: number,
-  workerId: string,
+  { workerId, turnId }: Pick<AgentToolCallPayload, "workerId" | "turnId">,
   toolUseId: string,
 ): Promise<{ readonly seq: number; readonly payload: AgentToolCallPayload } | null> {
   const events = await eventsSince(Math.max(0, seq - PATCH_WINDOW), PATCH_WINDOW);
@@ -150,9 +151,9 @@ export async function readPatchCall(
     if (event.type !== "agent_tool_call" || event.seq >= seq) continue;
     const payload = AgentToolCallPayloadSchema.safeParse(event.payload);
     if (!payload.success) continue;
-    const { workerId: owner, toolUseId: id, input } = payload.data;
-    if (owner === workerId && id === toolUseId && changesOf(input) !== null) {
-      return { seq: event.seq, payload: payload.data };
+    const { data } = payload;
+    if (data.workerId === workerId && data.turnId === turnId && data.toolUseId === toolUseId) {
+      return changesOf(data.input) === null ? null : { seq: event.seq, payload: data };
     }
   }
   return null;

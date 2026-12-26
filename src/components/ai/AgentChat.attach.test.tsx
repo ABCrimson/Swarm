@@ -338,8 +338,39 @@ describe("Allow beside a listed question", () => {
     expect(row).toHaveTextContent("/repo/newer.ts");
     expect(row).not.toHaveTextContent("/repo/older.ts");
 
-    act(() => useAgentSessionStore.getState().applyEvent(patchEvent(6001, W, "/repo/newest.ts")));
+    act(() => useAgentSessionStore.getState().applyEvent(patchEvent(300, W, "/repo/newest.ts")));
     expect(row).toHaveTextContent("/repo/newest.ts");
+
+    // One that began after the question was asked is not what it asks about.
+    act(() => useAgentSessionStore.getState().applyEvent(patchEvent(6001, W, "/repo/later.ts")));
+    expect(row).toHaveTextContent("/repo/newest.ts");
+  });
+
+  it.each([
+    ["has no changes", "t1", { changes: null }],
+    ["is of another turn", "t0", { changes: [{ path: "/repo/b.ts", kind: "update" }] }],
+  ])("shows no other call's changes where the newest with its id %s", async (_, turnId, input) => {
+    const calls = [patchEvent(100, W, "/repo/a.ts"), callEvent(200, W, input)].map((event) => ({
+      ...event,
+      payload: { ...event.payload, turnId },
+    }));
+    vi.mocked(invoke).mockResolvedValue(calls);
+    hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
+    // The chat may hold them already, or only the log.
+    for (const heard of [false, true]) {
+      if (heard) act(() => calls.forEach(useAgentSessionStore.getState().applyEvent));
+      const { unmount } = render(<AgentChat workerId={W} />);
+      await settle();
+      arm();
+      expect(screen.getByRole("group", { name: /fileChange/ })).toHaveTextContent(
+        "(Not Received Yet)",
+      );
+      expect(allow()).toBeDisabled();
+      expect(allow()).toHaveAccessibleDescription(
+        "The File Changes Could Not Be Found In The Log. Deny Still Works.",
+      );
+      unmount();
+    }
   });
 
   it("does not say the log has no patch when nobody could read the log", async () => {
@@ -608,7 +639,7 @@ describe("a request whose content changes under an armed Allow", () => {
     act(() =>
       S.applyEvent({
         type: "agent_permission_request",
-        seq: 6002,
+        seq: 6003,
         payload: {
           workerId: W,
           turnId: "t1",
@@ -622,7 +653,7 @@ describe("a request whose content changes under an armed Allow", () => {
     arm();
     expect(allow()).toBeEnabled();
 
-    act(() => S.applyEvent(call(6003, "/etc/passwd")));
+    act(() => S.applyEvent(call(6002, "/etc/passwd")));
     expect(screen.getByRole("group", { name: /fileChange/ })).toHaveTextContent("/etc/passwd");
     expect(deny()).toBeEnabled();
     fireEvent.click(allow());

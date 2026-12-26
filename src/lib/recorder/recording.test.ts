@@ -439,6 +439,40 @@ describe("permission requests", () => {
     expect(requests.get(1)).toMatchObject({ call: "c", outcome: "allowed", end: 3000 });
   });
 
+  it("gives a result to the newest call of its turn with its id that has none", () => {
+    const ends = (...rows: Parameters<typeof log>) =>
+      [...foldLog(log(...rows)).turns.values()].flatMap(({ calls }) =>
+        calls.map(({ seq, endSeq }) => [seq, endSeq]),
+      );
+    const c = (turnId?: string) => call("c", "Bash", {}, turnId);
+    const came = (turnId?: string) => result("c", "", false, turnId);
+    expect(ends(c(), c(), came(), came())).toEqual([
+      [1, 4],
+      [2, 3],
+    ]);
+    // A command that outlives its turn is still its own turn's.
+    expect(ends(c(), settled(), c("u"), came())).toEqual([
+      [1, 4],
+      [3, null],
+    ]);
+    expect(ends(c(), came(), came())).toEqual([[1, 3]]);
+    expect(ends(c(), came("u"))).toEqual([[1, null]]);
+  });
+
+  it("does not close a request by the result of another call that has its call's id", () => {
+    const asked = ask({ itemId: "c" }, { tool: "commandExecution" });
+    const first = foldLog(log(call("c", "Bash"), asked, call("c", "Bash"), result("c")));
+    expect(first.requests.get(2)).toMatchObject({ callSeq: 1, outcome: "waiting" });
+    const second = foldLog(log(call("c", "Bash"), call("c", "Bash"), asked, result("c")));
+    expect(second.requests.get(3)).toMatchObject({ callSeq: 2, outcome: "allowed" });
+  });
+
+  it("ties a Codex request to a call with its id that is recorded after it", () => {
+    const asked = ask({ itemId: "c" }, { tool: "commandExecution" });
+    const { requests } = foldLog(log(asked, call("other", "Bash"), call("c", "Bash"), result("c")));
+    expect(requests.get(1)).toMatchObject({ callSeq: 3, outcome: "allowed", endSeq: 4 });
+  });
+
   it("closes a Codex request whose call lies before the loaded log", () => {
     const { requests } = foldLog(
       log(ask({ itemId: "c" }, { tool: "commandExecution" }), result("c", { exitCode: 0 })),
