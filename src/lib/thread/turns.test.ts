@@ -212,7 +212,7 @@ describe("stepKind", () => {
     expect(stepKind(name, input)).toBe(kind);
   });
 
-  it.each([" -F", " -F a", " -w", " run", "\n", ";a="])(
+  it.each([" -F", " -F a", " -w", " run", "\n", ";a=", "<<A\n", "''", "=", "#", "[[", ">", "\\"])(
     "reads a hostile command that repeats %j without stalling the page",
     (part) => {
       const command = `pnpm${part.repeat(30_000)}`;
@@ -289,6 +289,37 @@ describe("turnsOf", () => {
     fold.append([block(seq, "One Moment.")]);
     const next = turnsOf(fold.snapshot(NOW + 1000), TIDES, null, first);
     expect(next).not.toBe(first);
+    // What a string, a comment or a here-document holds is not run.
+    ["Bash", { command: 'grep -E "jest|vitest|mocha" package.json' }, "command"],
+    ["Bash", { command: "grep -rnE '(vitest|jest)' src" }, "command"],
+    ["Bash", { command: 'git commit -m "fix: a; pnpm test passes"' }, "command"],
+    ["Bash", { command: "cat > ci.yml <<'EOF'\n  - run: |\n      pnpm test\nEOF" }, "command"],
+    ["Bash", { command: 'cat <<-A <<"B"\n\tx\n\tA\npnpm test\nB\nls' }, "command"],
+    ["Bash", { command: "cat <<EOF\n(vitest)" }, "command"],
+    ["Bash", { command: "pnpm exec biome check . # (vitest)" }, "command"],
+    ["Bash", { command: "echo a#b; pnpm test" }, "test"],
+    ["Bash", { command: 'echo \\"; pnpm test' }, "test"],
+    ["Bash", { command: "echo 'it' > log; pnpm test" }, "test"],
+    ["Bash", { command: "cat > a <<EOF\nx\nEOF\npnpm test" }, "test"],
+    ["Bash", { command: 'CI="1" pnpm test 2>&1 | tail -5' }, "test"],
+    ["Bash", { command: "echo log >& vitest" }, "command"],
+    ["Bash", { command: "echo log >| jest" }, "command"],
+    // From here on it cannot be read in one way, and what stands before it was read.
+    ["Bash", { command: "git commit -m \"$(cat <<'EOF'\n(vitest)\nEOF\n)\"" }, "command"],
+    ["Bash", { command: 'pnpm test && git commit -m "$(date)"' }, "test"],
+    ["Bash", { command: "echo $'it\\'s; pnpm test'" }, "command"],
+    ["Bash", { command: "[[ $x =~ (jest|vitest) ]]" }, "command"],
+    ["Bash", { command: "case $x in\n jest) ls ;;\nesac" }, "command"],
+    ["Bash", { command: "runners=(vitest jest)" }, "command"],
+    ["Bash", { command: "echo `date`; pnpm test" }, "command"],
+    // It ends inside a string: no shell runs it.
+    ["Bash", { command: "pnpm test; echo 'a" }, "command"],
+    ["PowerShell", { command: "cd C:\\app; pnpm test" }, "test"],
+    ["PowerShell", { command: 'Select-String "a\\"; pnpm test' }, "test"],
+    ["PowerShell", { command: "Select-String '(vitest|jest)' a.json" }, "command"],
+    ["PowerShell", { command: "echo @'\n'; pnpm test\n'@" }, "command"],
+    ["commandExecution", { command: "pnpm test" }, "test"],
+    ["commandExecution", { command: "/bin/bash -lc 'pnpm test'" }, "test"],
     expect(next[0]).toBe(first[0]);
     expect(next[1]).not.toBe(first[1]);
   });

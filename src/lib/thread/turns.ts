@@ -89,7 +89,7 @@ export type LiveTail = Pick<AgentTranscript, "items" | "streaming"> &
  * two ways: a run of `-F` that did would take twice as long with each one more.
  */
 const FLAG = String.raw`(?:--filter|--dir|-[FC])(?:=\S+|[ ][^\s-]\S*)|-(?![FC])\w`;
-/** The letters of a command in which a test runner is looked for. */
+/** The letters of a line in which a test runner is looked for. */
 const READ_FOR_TESTS = 4096;
 /** A test runner where a shell takes a command's name: a file or a message that names one is none. */
 const TESTS = new RegExp(
@@ -117,6 +117,122 @@ const SEARCHES_FILES =
   /^rg(?!.*\s--(?:pre|hostname-bin))(?:[ \t]+(?:[\p{L}\p{N}_./@+%=,:-]+|'(?!-)[^']*'|"(?!-)(?:[^"$`\\]|\\[^\n])*"))+$/su;
 
 /** The line that a POSIX shell reads: Claude Code's Bash, or what Codex put in its login shell. */
+/** Where a here-document begins, and the word that ends it. */
+const HEREDOC = /<<(-?)[ \t]*(?:'(\w+)'|"(\w+)"|(\w+))/y;
+/** Where a pattern, a list or a function stands in the place of a command. */
+const NO_COMMAND = /\[\[|case\s/y;
+/** What leads to a file, before its name. */
+const FILE = /[<>&|]+[ \t]*/y;
+
+/**
+ * `line` as far as a shell reads it in one way, without what it does not run:
+ * its strings, its comments and its here-documents. Null when it ends inside a
+ * string, which no shell runs. One pass, because an agent writes the line, and
+ * no further than `READ_FOR_TESTS`.
+ */
+function spokenLine(line: string, posix: boolean): string | null {
+  /** The words that end the here-documents that begin on this line. */
+  let documents: { readonly tabs: boolean; readonly word: string }[] = [];
+  let spoken = "";
+  let last = "";
+  let at = 0;
+  const say = (letters: string): void => {
+    spoken += letters;
+    last = letters.slice(-1);
+  };
+  while (at < line.length) {
+    const letter = line[at] ?? "";
+    const next = line[at + 1] ?? "";
+    const begins = last === "" || /[\s;&|()]/.test(last);
+    NO_COMMAND.lastIndex = at;
+    const unclear =
+      spoken.length >= READ_FOR_TESTS ||
+      letter === "`" ||
+      (letter === "$" && (next === "'" || next === '"')) ||
+      (letter === "=" && next === "(") ||
+      (begins && NO_COMMAND.test(line));
+    if (unclear) return `${spoken}_`;
+    if (letter === "\\" && posix) {
+      if (next !== "\n") say("_");
+      at += 2;
+    } else if (letter === "'" || letter === '"') {
+      const string = stringAt(line, at, posix);
+      if (string === null) return null;
+      say("_");
+      if (!string.plain) return spoken;
+      at = string.end;
+    } else if (letter === "#" && begins) {
+      const end = line.indexOf("\n", at);
+      at = end === -1 ? line.length : end;
+    } else if (letter === "<" && next === "<" && line[at + 2] !== "<") {
+      HEREDOC.lastIndex = at;
+      const found = posix ? HEREDOC.exec(line) : null;
+      if (found === null) return `${spoken}_`;
+      const [whole, tabs, ...words] = found;
+      documents.push({ tabs: tabs === "-", word: words.find((word) => word !== undefined) ?? "" });
+      say("_");
+      at += whole.length;
+    } else if (letter === ">" || letter === "<") {
+      // What stands behind it is a file, also behind `>&` and `>|`.
+      FILE.lastIndex = at;
+      at += FILE.exec(line)?.[0].length ?? 1;
+      say(" _");
+    } else if (letter === "\n" && documents.length > 0) {
+      const end = documentsEnd(line, at + 1, documents);
+      say("\n");
+      if (end === null) return spoken;
+      documents = [];
+      at = end;
+    } else {
+      say(letter);
+      at += 1;
+    }
+  }
+  return spoken;
+}
+
+/** The string that begins at `start`: where it ends, and whether nothing in it is run. Null when it has no end. */
+function stringAt(
+  line: string,
+  start: number,
+  posix: boolean,
+): { readonly end: number; readonly plain: boolean } | null {
+  const quote = line[start];
+  for (let at = start + 1; at < line.length; at += 1) {
+    const letter = line[at];
+    if (letter === quote) return { end: at + 1, plain: true };
+    if (quote === "'") continue;
+    // What a string runs may hold quotes of its own.
+    if (letter === "`" || (letter === "$" && line[at + 1] === "("))
+      return { end: at, plain: false };
+    if (letter === "\\" && posix) at += 1;
+  }
+  return null;
+}
+
+/** Where the line behind the last of `documents` begins; null when one of them has no end. */
+function documentsEnd(
+  line: string,
+  start: number,
+  documents: readonly { readonly tabs: boolean; readonly word: string }[],
+): number | null {
+  let at = start;
+  for (const { tabs, word } of documents) {
+    for (let ended = false; !ended; ) {
+      if (at >= line.length) return null;
+      const end = line.indexOf("\n", at);
+      const row = line.slice(at, end === -1 ? line.length : end);
+      ended = (tabs ? row.replace(/^\t+/, "") : row) === word;
+      at = end === -1 ? line.length : end + 1;
+    }
+  }
+  return at;
+}
+
+/** Whether a shell that reads `line` runs a test runner. */
+const runsTests = (line: string, posix: boolean): boolean =>
+  TESTS.test(spokenLine(line, posix) ?? "");
+
 function posixLine(name: string, typed: string): string | null {
   const bare = bareCommand(name, typed);
   return name === "Bash" || bare !== typed ? bare.trim() : null;
@@ -134,9 +250,12 @@ export function stepKind(name: string, input: unknown): StepKind {
     const line = posixLine(name, typed);
     if (line !== null && PRINTS_LINES.test(line)) return "read";
     if (line !== null && SEARCHES_FILES.test(line)) return "search";
-    return TESTS.test(bareCommand(name, typed).trim().slice(0, READ_FOR_TESTS))
-      ? "test"
-      : "command";
+    // Codex names no shell where it wrote no wrapper: then both must read a test runner there.
+    const tests =
+      line !== null
+        ? runsTests(line, true)
+        : runsTests(typed, false) && (name === "PowerShell" || runsTests(typed, true));
+    return tests ? "test" : "command";
   }
   return "tool";
 }

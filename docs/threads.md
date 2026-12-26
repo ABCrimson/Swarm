@@ -84,6 +84,12 @@ their stylesheet are a chunk of their own that loads with the first visit.
 
 - **A hidden frame keeps its state and its DOM, and runs no effects.** Its subscriptions, timers and observers stop,
   and its cleanups run as if it were unmounted. So everything that must go on whichever frame is on screen stays in
+- **A call counts as tests only when a shell would run a test runner there.** `spokenLine` leaves out what stands in
+  quotes, comments and here-documents, and stops where it cannot be sure: tests that ran and are called a command are
+  a loss, and a search for the word "vitest" that is called tests is a lie.
+- **An answer cannot hold the page.** A table with many more cells than letters, and names that would write long
+  addresses out again and again, stay as they were written (`Markdown.tsx`). Quotes, lists and emphasis stop at 16
+  levels.
   `App`: the event bus, the worker and session events, the alerts, the settings, the toaster, the command palette.
 - **`useColorTheme` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** They stand on the
   root because dialogs and toasts are drawn outside both frames and need the colours of the one on screen. A rule of
