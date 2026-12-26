@@ -8,6 +8,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
+import { Markdown } from "#components/thread/Markdown";
 import { Turn } from "#components/thread/Turn";
 import { turnsOf } from "#lib/thread/turns";
 import { THREADS, threadRecording } from "#test/threads-fixture";
@@ -72,5 +73,25 @@ it("keeps every line of text on a whole pixel", () => {
   for (const element of log.querySelectorAll(".prompt, .fold, .md p, .at")) {
     const { lineHeight } = getComputedStyle(element);
     expect(Number.parseFloat(lineHeight) % 1).toBe(0);
+  }
+});
+
+it("scrolls a wide block of code and a wide table inside themselves", () => {
+  const wide = "wide_".repeat(80);
+  flushSync(() =>
+    root.render(
+      <div className="answer" style={{ inlineSize: 600 }}>
+        <Markdown text={`\`\`\`\n${wide}\n\`\`\`\n\n| a |\n| - |\n| ${wide} |\n\n${wide}`} />
+      </div>,
+    ),
+  );
+  expect(host.scrollWidth).toBe(host.clientWidth);
+  const scrollers = host.querySelectorAll<HTMLElement>("[role='group']");
+  expect(scrollers).toHaveLength(2);
+  for (const scroller of scrollers) {
+    expect(scroller.clientWidth).toBe(600);
+    expect(scroller.scrollWidth).toBeGreaterThan(1000);
+    scroller.focus();
+    expect(document.activeElement).toBe(scroller);
   }
 });

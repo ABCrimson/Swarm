@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { Markdown } from "#components/thread/Markdown";
 import { Output } from "#components/thread/Output";
 import { PassingButton } from "#components/thread/PassingButton";
-import { Prose } from "#components/thread/Prose";
 import { StatusMark } from "#components/thread/StatusMark";
 import { StepRow } from "#components/thread/StepRow";
 import { CodeText } from "#components/ui/CodeText";
@@ -407,7 +407,7 @@ export function Turn({ turn, status, root, partial }: TurnProps): React.ReactEle
         {!partial && <Quiet from={after} to={item.at} />}
         {item.kind === "say" ? (
           <div className="says" data-seq={item.seq} data-kind="say">
-            <Prose text={item.text} />
+            <Markdown text={item.text} />
           </div>
         ) : (
           <StepRow
@@ -469,7 +469,7 @@ export function Turn({ turn, status, root, partial }: TurnProps): React.ReactEle
       {answer.length > 0 && (
         <div className="answer">
           {answer.map(({ item, key }) =>
-            item.kind === "say" ? <Prose key={key} text={item.text} /> : null,
+            item.kind === "say" ? <Markdown key={key} text={item.text} /> : null,
           )}
         </div>
       )}

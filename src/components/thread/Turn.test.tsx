@@ -53,6 +53,17 @@ describe("Turn", () => {
     expect(steps(container).length).toBeGreaterThan(0);
   });
 
+  it("shows what was said in the shape it was given", () => {
+    const [first] = done.items;
+    if (first === undefined) throw new Error("No item");
+    const { container } = show({
+      ...done,
+      items: [{ kind: "say", seq: first.seq, at: first.at, text: "- One\n- `two`" }],
+    });
+    expect(container.querySelectorAll(".answer li")).toHaveLength(2);
+    expect(container.querySelector(".answer li code")).toHaveTextContent("two");
+  });
+
   it("opens one step to the whole of what ran and what came back", async () => {
     const user = userEvent.setup();
     const { container } = show(done);
