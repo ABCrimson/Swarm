@@ -111,11 +111,25 @@ export function wordsOf(content: unknown): string | null {
   return text(content) ?? text(fields(content).text);
 }
 
-const LOGIN_SHELL = /^(?:\/usr)?\/bin\/(?:ba|z)?sh -l?c '([\s\S]*)'$/;
+const LOGIN_SHELL = /^(?:\/usr)?\/bin\/(?:ba|z)?sh -l?c (?=\S)/;
+/** The pieces that Rust's shlex writes one word in, and the `\'` that a shell's own quoting has. */
+const PIECE = /'([^']*)'|"([^"$`\\]*(?:\\["$`\\][^"$`\\]*)*)"|\\(')|([\w+./:@\]-]+)/gy;
 
-/** The command a person would recognise: Codex wraps each one in a login shell. */
+/**
+ * The command a person would recognise: Codex runs each one in a login shell and records the whole line,
+ * with the command as its last word. A quote that ends early hands the rest to the outer shell, so a line
+ * that is not wholly that one word stays as it is.
+ */
 export function bareCommand(command: string): string {
-  return LOGIN_SHELL.exec(command)?.[1] ?? command;
+  const shell = LOGIN_SHELL.exec(command)?.[0];
+  if (shell === undefined) return command;
+  let bare = "";
+  let read = shell.length;
+  for (const [piece, single, double, quote, plain] of command.slice(read).matchAll(PIECE)) {
+    bare += single ?? double?.replaceAll(/\\(.)/g, "$1") ?? quote ?? plain ?? "";
+    read += piece.length;
+  }
+  return read === command.length ? bare : command;
 }
 
 const WORKTREE = /^.*?[\\/]\.swarm[\\/]worktrees[\\/][^\\/]+[\\/][^\\/]+[\\/]/;

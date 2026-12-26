@@ -104,14 +104,23 @@ const TESTS = new RegExp(
 /** Another tool's `pattern` or `query` means what that tool says. */
 const SEARCHES = new Set(["Grep", "Glob", "WebSearch", "ToolSearch"]);
 /**
- * Codex has no reading tool: it prints lines with sed. Sed can also write and run, and a shell reads
- * more than a name in a word, so only a script of line numbers and a plain path are a reading.
+ * A line of a shell is a reading or a search only in a form that a POSIX shell can read in one way, and
+ * that way is harmless. Everything else is a command, and stands in the thread whole. So a bare word has
+ * no letter that a shell expands, and a quoted one is no flag.
+ *
+ * Codex has no reading tool: it prints lines with sed, which can also write and run.
  */
 const PRINTS_LINES =
-  /^sed -n (?:\d+(?:,\d+)?p|"\d+(?:,\d+)?p"|'\d+(?:,(?:\d+|\$))?p') ([^\s\-;&|<>$`(){}"'\\][^\s;&|<>$`(){}"'\\]*)$/;
-/** One ripgrep and nothing beside it: no second command, no redirection, no program of its own. */
+  /^sed -n (?:\d+(?:,\d+)?p|"\d+(?:,\d+)?p"|'\d+(?:,(?:\d+|\$))?p') ([\p{L}\p{N}_./@+%=,:][\p{L}\p{N}_./@+%=,:-]*)$/u;
+/** One ripgrep, without the two flags that make it run a program. */
 const SEARCHES_FILES =
-  /^rg(?!.*\s--(?:pre|hostname-bin)\b)(?:[ \t]+(?:[^\s;&|<>$`()"'\\]+|'[^']*'|"(?:[^"$`\\]|\\.)*"))+$/s;
+  /^rg(?!.*\s--(?:pre|hostname-bin))(?:[ \t]+(?:[\p{L}\p{N}_./@+%=,:-]+|'(?!-)[^']*'|"(?!-)(?:[^"$`\\]|\\[^\n])*"))+$/su;
+
+/** The line that a POSIX shell reads: Claude Code's Bash, or what Codex put in its login shell. */
+function posixLine(name: string, typed: string): string | null {
+  const bare = bareCommand(typed);
+  return name === "Bash" || bare !== typed ? bare.trim() : null;
+}
 
 export function stepKind(name: string, input: unknown): StepKind {
   if (writtenBy(name, input).length > 0) return "edit";
@@ -122,10 +131,10 @@ export function stepKind(name: string, input: unknown): StepKind {
   if (SEARCHES.has(name)) return "search";
   const typed = text(fields(input).command);
   if (typed !== null && SHELLS.has(name)) {
-    const bare = bareCommand(typed).trim();
-    if (PRINTS_LINES.test(bare)) return "read";
-    if (SEARCHES_FILES.test(bare)) return "search";
-    return TESTS.test(bare.slice(0, READ_FOR_TESTS)) ? "test" : "command";
+    const line = posixLine(name, typed);
+    if (line !== null && PRINTS_LINES.test(line)) return "read";
+    if (line !== null && SEARCHES_FILES.test(line)) return "search";
+    return TESTS.test(bareCommand(typed).trim().slice(0, READ_FOR_TESTS)) ? "test" : "command";
   }
   return "tool";
 }

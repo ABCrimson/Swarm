@@ -188,6 +188,18 @@ describe("stepKind", () => {
     ["Bash", { command: 'rg "$(rm -r src)"' }, "command"],
     ["Bash", { command: "rg needle > src/a.ts" }, "command"],
     ["Bash", { command: "rg --pre ./run.sh needle" }, "command"],
+    ["Bash", { command: 'rg "--pre=./run.sh" needle' }, "command"],
+    ["Bash", { command: "rg {--pre,./run.sh} needle" }, "command"],
+    ["Bash", { command: 'rg ""--pre=./run.sh needle' }, "command"],
+    ["Bash", { command: 'rg "\\\n--pre=./run.sh" needle' }, "command"],
+    ["Bash", { command: "sed -n 1p {-i,src/a.ts}" }, "command"],
+    // PowerShell ends a string at the quote that a backslash would hold in Bash.
+    ["PowerShell", { command: 'rg "a\\" ; Remove-Item src #"' }, "command"],
+    ["PowerShell", { command: "rg needle" }, "command"],
+    ["commandExecution", { command: "rg needle" }, "command"],
+    // The wrapper's quote ends early, and what follows is the outer shell's.
+    ["commandExecution", { command: "/bin/bash -lc 'rg a' ; rm -r 'src'" }, "command"],
+    ["commandExecution", { command: "/bin/bash -lc 'rg '\\''a b'\\'' src'" }, "search"],
     // The package is named test; nothing runs.
     ["Bash", { command: "pnpm -F test" }, "command"],
     // Another server's words are its own: this deletes.

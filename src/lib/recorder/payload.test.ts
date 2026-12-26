@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { describeCall, fields, relativePath, wordsOf, writtenBy } from "#lib/recorder/payload";
+import {
+  bareCommand,
+  describeCall,
+  fields,
+  relativePath,
+  wordsOf,
+  writtenBy,
+} from "#lib/recorder/payload";
 
 const ROOT = "/home/dev/.swarm/worktrees/harbor-5c1e90fa/w-00000001";
 
@@ -63,4 +70,37 @@ describe("fields", () => {
   it("reads nothing from what is not an object", () => {
     for (const value of [null, undefined, 3, "x"]) expect(fields(value).workerId).toBeUndefined();
   });
+});
+
+describe("bareCommand", () => {
+  it.each([
+    ["/bin/bash -lc 'pnpm test'", "pnpm test"],
+    ["/bin/bash -lc ls", "ls"],
+    [`/bin/zsh -lc "sed -n '1,20p' a.ts"`, "sed -n '1,20p' a.ts"],
+    [`/bin/bash -lc "echo 'a' \\"b\\" \\\\"`, `echo 'a' "b" \\`],
+    // Neither kind of quote can hold all of it, so shlex writes one word in two pieces.
+    [`/bin/bash -lc 'echo $HOME '"'a'"`, "echo $HOME 'a'"],
+    [String.raw`/bin/bash -lc 'rg '\''a b'\'' src'`, "rg 'a b' src"],
+    ["ls -la", "ls -la"],
+  ])("reads the command out of %s", (line, command) => {
+    expect(bareCommand(line)).toBe(command);
+  });
+
+  it.each([
+    "/bin/bash -lc 'rg a' ; rm -r 'src'",
+    `/bin/bash -lc "rg $(rm -r src)"`,
+    "/bin/bash -lc 'rg a' b",
+  ])("leaves a line whole that says more than one command to its shell: %s", (line) => {
+    expect(bareCommand(line)).toBe(line);
+  });
+
+  it.each(["a", "''", '""', "\\'", '"a"'])(
+    "reads a line of many %s that ends as no word does without stalling the page",
+    (piece) => {
+      const line = `/bin/bash -lc ${piece.repeat(20_000)};`;
+      const began = performance.now();
+      expect(bareCommand(line)).toBe(line);
+      expect(performance.now() - began).toBeLessThan(250);
+    },
+  );
 });
