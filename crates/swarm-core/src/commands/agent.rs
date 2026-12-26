@@ -47,6 +47,10 @@ const AGENT_TURN_REQUESTED_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 /// log keeps it with the message.
 const MAX_CLIENT_REQUEST_ID: usize = 128;
 
+/// The longest note that `agent_permission_respond` takes, in bytes: it goes
+/// to the provider and into the log.
+const MAX_NOTE_BYTES: usize = 4096;
+
 /// Why a message was not sent when the log acknowledged it too late.
 const LOG_TOOK_TOO_LONG: &str = "The Log Took Too Long, So The Message Was Not Sent";
 
@@ -553,27 +557,64 @@ struct AgentPermissionRespondArgs {
     worker_id: String,
     request_id: String,
     decision: PermissionDecision,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// What [`agent_permission_respond`] answers.
+#[derive(Serialize)]
+struct PermissionAnswer {
+    /// This answer is the one the log records.
+    applied: bool,
+}
+
+/// The note that goes with an answer: trimmed, and `None` when nothing is
+/// left of it.
+///
+/// # Errors
+///
+/// The Title Case refusal of a note that comes with an Allow, or that is
+/// longer than [`MAX_NOTE_BYTES`].
+fn note_for(decision: PermissionDecision, note: Option<String>) -> Result<Option<String>, String> {
+    let Some(note) = note
+        .as_deref()
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
+    else {
+        return Ok(None);
+    };
+    if decision != PermissionDecision::Deny {
+        return Err("A Note Goes With A Denial Only.".to_owned());
+    }
+    if note.len() > MAX_NOTE_BYTES {
+        return Err("The Note Is Longer Than 4,096 Bytes.".to_owned());
+    }
+    Ok(Some(note.to_owned()))
 }
 
 /// Answers a pending `agent_permission_request` on the worker's agent
-/// session (see
-/// [`crate::agent::adapter::AgentSession::respond_permission`]).
+/// session, and resolves to `{ applied }`: whether the log records this
+/// answer as the one that ended the question. It is `false`, and no error,
+/// when the question was no longer open. A denial can say why in a `note`
+/// (see [`crate::agent::adapter::AgentSession::respond_permission`]).
 pub async fn agent_permission_respond(ctx: Ctx, args: Value) -> Result<Value, Value> {
     let AgentPermissionRespondArgs {
         worker_id,
         request_id,
         decision,
+        note,
     } = parse_args(args)?;
     let uuid = parse_uuid(&worker_id)?;
+    let note = note_for(decision, note).map_err(Value::String)?;
     let session = ctx
         .agent_session_registry
         .get(&uuid)
         .map_err(|e| err_value(&e))?;
-    session
-        .respond_permission(request_id, decision, None)
+    let applied = session
+        .respond_permission(request_id, decision, note)
         .await
         .map_err(|e| err_value(&e))?;
-    ok_value(&())
+    ok_value(&PermissionAnswer { applied })
 }
 
 #[derive(Deserialize)]
@@ -970,18 +1011,69 @@ mod tests {
         assert_eq!(question["turnId"], session["turn"]["turnId"]);
         assert!(question["seq"].as_u64() <= Some(ctx.engine.head_seq()));
 
-        agent_permission_respond(
-            ctx.clone(),
-            json!({ "workerId": worker, "requestId": question["requestId"], "decision": "deny" }),
-        )
-        .await
-        .expect("answered");
+        let mut answer = json!({
+            "workerId": worker,
+            "requestId": question["requestId"],
+            "decision": "allow",
+            "note": "Go",
+        });
+        assert_eq!(
+            agent_permission_respond(ctx.clone(), answer.clone()).await,
+            Err(json!("A Note Goes With A Denial Only."))
+        );
+        assert_eq!(
+            list().await["sessions"][0]["openPermissions"],
+            session["openPermissions"],
+            "a refused answer leaves the question open"
+        );
+
+        answer["decision"] = json!("deny");
+        answer["note"] = json!(" Not Now ");
+        let mut events = ctx.engine.subscribe();
+        for applied in [true, false] {
+            assert_eq!(
+                agent_permission_respond(ctx.clone(), answer.clone()).await,
+                Ok(json!({ "applied": applied }))
+            );
+        }
+        let logged = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if let SwarmEvent::AgentPermissionResolved(row) =
+                    &events.recv().await.expect("an event").event
+                {
+                    break row.note.clone();
+                }
+            }
+        });
+        assert_eq!(logged.await.expect("a row").as_deref(), Some("Not Now"));
         assert_eq!(list().await["sessions"][0]["openPermissions"], json!([]));
 
         kill_worker(ctx.clone(), json!({ "id": worker }))
             .await
             .expect("killed");
         assert_eq!(list().await["sessions"], json!([]));
+    }
+
+    #[test]
+    fn test_a_note_is_trimmed_bounded_and_goes_with_a_denial_only() {
+        use PermissionDecision::{Allow, Deny};
+        let of = |decision, note: &str| note_for(decision, Some(note.to_owned()));
+        assert_eq!(note_for(Deny, None), Ok(None));
+        assert_eq!(of(Deny, "  \n"), Ok(None));
+        assert_eq!(of(Allow, " "), Ok(None));
+        assert_eq!(of(Deny, " Not Now "), Ok(Some("Not Now".to_owned())));
+        assert_eq!(
+            of(Allow, "Go"),
+            Err("A Note Goes With A Denial Only.".to_owned())
+        );
+        assert_eq!(
+            of(Deny, &"é".repeat(2048)).unwrap().unwrap().len(),
+            MAX_NOTE_BYTES
+        );
+        assert_eq!(
+            of(Deny, &"a".repeat(MAX_NOTE_BYTES + 1)),
+            Err("The Note Is Longer Than 4,096 Bytes.".to_owned())
+        );
     }
 
     /// A session that emits an event while it is asked where it stands, and

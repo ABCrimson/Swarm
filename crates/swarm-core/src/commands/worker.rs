@@ -31,7 +31,7 @@ struct SpawnArgs {
 
 /// Spawns a PTY worker and resolves to its id.
 ///
-/// Logs only the worker's name and how many environment variables it
+/// Logs only the worker's name, redacted, and how many environment variables it
 /// gets, never `config` itself: its `env` carries secrets such as API
 /// keys.
 pub async fn spawn_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
@@ -40,7 +40,7 @@ pub async fn spawn_worker(ctx: Ctx, args: Value) -> Result<Value, Value> {
         origin_worker,
         cause_seq,
     } = parse_args(args)?;
-    tracing::info!(name = %config.name, env_key_count = config.env.len(), "spawn_worker called");
+    tracing::info!(name = %crate::redact::redact(&config.name), env_key_count = config.env.len(), "spawn_worker called");
     let provenance = parse_provenance(origin_worker, cause_seq)?;
     let sink = ctx.sink.clone();
     let registry = ctx.registry.clone();
@@ -337,12 +337,12 @@ mod tests {
     use crate::commands::test_support::test_ctx;
     use crate::test_support::capture_logs;
 
-    /// `spawn_worker` is the first place a worker's `config` (and its
-    /// secret-bearing `env`) is logged on the command path. Drives the
-    /// real handler; an invalid `originWorker` makes it fail right after
-    /// its log line, so no process is spawned.
+    /// `spawn_worker` is the first place a worker's `config` (with a name
+    /// that may hold a token, and its secret-bearing `env`) is logged on the
+    /// command path. Drives the real handler; an invalid `originWorker` makes
+    /// it fail right after its log line, so no process is spawned.
     #[tokio::test]
-    async fn test_spawn_worker_never_logs_an_env_secret() {
+    async fn test_spawn_worker_never_logs_a_secret_of_its_config() {
         const SECRET: &str = "sk-ant-registry-handler-secret-should-never-be-logged";
         let capture = capture_logs(tracing::Level::TRACE, FmtSpan::NONE);
         let (ctx, _dir, _events) = test_ctx();
@@ -351,7 +351,7 @@ mod tests {
             ctx.clone(),
             json!({
                 "config": {
-                    "name": "Registry Handler Secret Bearer",
+                    "name": format!("Registry Handler {SECRET} Bearer"),
                     "env": {"ANTHROPIC_API_KEY": SECRET},
                 },
                 "originWorker": "not-a-uuid",
@@ -367,7 +367,7 @@ mod tests {
         let captured = capture.text();
         assert!(!captured.contains(SECRET), "leaked: {captured}");
         assert!(
-            captured.contains("Registry Handler Secret Bearer")
+            captured.contains("Registry Handler [REDACTED] Bearer")
                 && captured.contains("env_key_count=1"),
             "the handler's own log line must have been captured: {captured}"
         );

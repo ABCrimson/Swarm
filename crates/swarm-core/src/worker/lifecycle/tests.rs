@@ -1045,6 +1045,33 @@ fn test_spawn_at_capacity_creates_no_worktree_branch_or_shell() {
     assert_eq!(swarm_branches(repo.root()), [] as [&str; 0]);
 }
 
+/// The branch, the registry and the log see the same redacted name.
+#[test]
+fn test_a_secret_in_a_workers_name_reaches_neither_the_branch_nor_the_log() {
+    let repo = TempRepo::new("lifecycle");
+    let registry = registry_for(&repo);
+    let repo_locks = RepoLocks::new();
+    let (sink, rx) = test_sink();
+    let secret = "a".repeat(36);
+    let config = isolated_config(&repo, &format!("fix ghp_{secret}"));
+    let id = do_spawn_worker(&sink, &registry, &repo_locks, config, Provenance::default())
+        .expect("spawned");
+
+    let info = registry.get_worker(&id).unwrap();
+    assert_eq!(info.name, "fix [REDACTED]");
+    let shown = format!(
+        "{:?} {:?} {:?}",
+        info.branch,
+        swarm_branches(repo.root()),
+        queued_events(&rx)
+    );
+    assert!(
+        shown.contains("swarm/fix-redacted") && !shown.contains(&secret),
+        "{shown}"
+    );
+    do_kill_worker(&sink, &registry, &repo_locks, id, Provenance::default()).unwrap();
+}
+
 /// A shell that cannot start rolls back the worktree it was going to
 /// run in, including its branch, and gives the reserved slot back.
 #[test]
