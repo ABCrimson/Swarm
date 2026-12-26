@@ -4248,6 +4248,11 @@ async fn what_is_open_when_the_log_closes_ends_at_once() {
         .expect("await");
         tell(&session.shared, "turn/completed", "t");
         end.await.expect("join");
+        // A later message is refused, and stopped by that person only if the
+        // session had not failed first.
+        let refused = session.send_turn(go()).await.expect_err("closed");
+        let stopped = matches!(refused, AppError::AgentSessionStopped(_));
+        assert_eq!(stopped, !failed, "{refused:?}");
         drop(session);
 
         let events = told.join().expect("the log");
