@@ -1140,6 +1140,14 @@ describe("the tile while its thread lives", () => {
         ]);
       });
 
+      it("are both there where the chat came between them", () => {
+        hear([spawned, ...begun, called(4, "touch first")]);
+        act(() => useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true));
+        hear([called(5, "touch second")], false);
+        render(<Thread />);
+        expect(steps()).toEqual(["Running touch first", "Running touch second"]);
+      });
+
       it("give a result that names neither to no one", () => {
         const events = [called(4, "touch first"), came(5, "touch third", 0)];
         for (const way of ["live", "after a reload"] as const) {
