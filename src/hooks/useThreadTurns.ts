@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
 import { appLog } from "#lib/recorder/feed";
-import { type Recording, tornAfter } from "#lib/recorder/recording";
-import { type LiveTail, type ThreadTurn, turnsOf } from "#lib/thread/turns";
-import { useAgentTranscript } from "#store/agent-sessions";
+import { foldLog, type Recording, tornAfter } from "#lib/recorder/recording";
+import { type HeardTurns, type ThreadTurn, turnsOf } from "#lib/thread/turns";
+import { type AgentTranscript, useAgentTranscript } from "#store/agent-sessions";
+import { type AnswerState, decisionsIn, useAnswers } from "#store/answers";
+import { useHeardTurns } from "#store/heard-turns";
 
 export interface ThreadTurns {
   readonly turns: readonly ThreadTurn[];
@@ -26,17 +28,32 @@ export interface ThreadTurns {
 interface Built {
   readonly thread: string;
   readonly recording: Recording | null;
-  readonly tail: LiveTail;
+  readonly transcript: AgentTranscript;
+  readonly heard: HeardTurns | undefined;
+  readonly answers: ReadonlyMap<number, AnswerState>;
   readonly turns: readonly ThreadTurn[];
 }
 
 const NONE: readonly ThreadTurn[] = [];
 
+/** What stands for the log until it is read: nothing, since this module was loaded. */
+const NO_EVENTS = foldLog([], Date.now());
+
 function build(from: Omit<Built, "turns">, before?: Built): Built {
-  const { thread, recording, tail } = from;
+  const { thread, recording, transcript, heard, answers } = from;
   const known = before?.thread === thread ? before.turns : NONE;
-  return { ...from, turns: recording === null ? NONE : turnsOf(recording, thread, tail, known) };
+  const tail = { ...transcript, ...heard, answers: decisionsIn(answers, transcript.items) };
+  // Without the log there is still what this window heard, though nothing says how much came before.
+  return { ...from, turns: turnsOf(recording ?? NO_EVENTS, thread, tail, known) };
 }
+
+/** Whether `a` and `b` are made of the same parts. */
+const alike = (a: Built, b: Omit<Built, "turns">): boolean =>
+  a.thread === b.thread &&
+  a.recording === b.recording &&
+  a.transcript === b.transcript &&
+  a.heard === b.heard &&
+  a.answers === b.answers;
 
 /**
  * The turns of one thread, from the log and from what this window heard that
@@ -46,14 +63,17 @@ function build(from: Omit<Built, "turns">, before?: Built): Built {
 export function useThreadTurns(thread: string): ThreadTurns {
   const { state, retry, loadEarlier } = useRecorderFeed(appLog);
   const { recording } = state;
-  const tail = useAgentTranscript(thread);
-  const [known, setKnown] = useState(() => build({ thread, recording, tail }));
+  const from = {
+    thread,
+    recording,
+    transcript: useAgentTranscript(thread),
+    heard: useHeardTurns((s) => s.threads.get(thread)),
+    answers: useAnswers((s) => s.answers),
+  };
+  const [known, setKnown] = useState(() => build(from));
   // The inputs are compared and not the turns: a turn whose text streams is a new object each time
   // it is built, and a render that asked for another one on that account would never end.
-  const current =
-    known.thread === thread && known.recording === recording && known.tail === tail
-      ? known
-      : build({ thread, recording, tail }, known);
+  const current = alike(known, from) ? known : build(from, known);
   if (current !== known) setKnown(current);
 
   const spawn = recording?.lanes.get(thread)?.spawn ?? null;

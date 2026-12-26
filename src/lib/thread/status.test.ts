@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { OpenPermission } from "#lib/agent-events";
 import { type Lane, SILENT_AFTER_MS } from "#lib/recorder/recording";
-import type { LiveSession } from "#lib/thread/live";
+import { isLogged, type LiveSession } from "#lib/thread/live";
 import { mostUrgent, nextChange, type StatusInput, threadStatus } from "#lib/thread/status";
 import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 
@@ -22,6 +22,7 @@ function input(lane: Lane | null, more: Partial<StatusInput> = {}): StatusInput 
     openInChat: new Set(),
     streamedAt: null,
     queued: null,
+    running: null,
     seenSeq: 0,
     waitingOn: [],
     now: NOW,
@@ -107,9 +108,37 @@ describe("threadStatus", () => {
     }
     const answered = new Map([[1_000_000, NOW]]);
     expect(threadStatus(input(laneOf(id), { session: listed, answered })).kind).toBe("finished");
-    // The log has not acknowledged it: there is nothing to answer yet.
-    const early = session(id, [{ ...LISTED, seq: null }]);
-    expect(threadStatus(input(laneOf(id), { session: early })).kind).toBe("finished");
+  });
+
+  it("asks what the log has not acknowledged, under a name that stays and is no other question's", () => {
+    const { id } = THREADS.hebrew;
+    const seqOf = (more: Partial<OpenPermission> = {}): number => {
+      const is = threadStatus(
+        input(laneOf(id), { session: session(id, [{ ...LISTED, seq: null, ...more }]) }),
+      );
+      if (is.kind !== "needs_you") throw new Error("It asks nothing");
+      expect(isLogged(is.request)).toBe(false);
+      expect(Number.isSafeInteger(is.request.seq)).toBe(true);
+      return is.request.seq;
+    };
+    expect(seqOf()).toBe(seqOf());
+    expect(new Set([seqOf(), seqOf({ requestId: "8" }), seqOf({ turnId: "turn-8" })]).size).toBe(3);
+    expect(isLogged({ seq: LISTED.seq ?? 0 })).toBe(true);
+  });
+
+  it("works for a turn that only the live session runs, whatever the log ends with", () => {
+    const running = { turn: "next", since: NOW - 5000 };
+    const works = { kind: "working", since: NOW - 5000, sinceKnown: true, turn: null, call: null };
+    for (const name of ["hebrew", "harmonics", "loader", "stations", "fresh"] as const) {
+      expect(threadStatus(input(laneOf(THREADS[name].id), { running }))).toEqual(works);
+    }
+    expect(threadStatus(input(null, { running }))).toEqual(works);
+    // The log's own end of that turn is newer, a worker that is gone runs nothing, and a question comes first.
+    const lane = laneOf(THREADS.hebrew.id);
+    const over = { turn: lane.turns.at(-1)?.id ?? "", since: 0 };
+    expect(threadStatus(input(lane, { running: over })).kind).toBe("finished");
+    expect(threadStatus(input(lane, { running, alive: false })).kind).not.toBe("working");
+    expect(threadStatus(input(laneOf(THREADS.backfill.id), { running })).kind).toBe("needs_you");
   });
 
   it("asks nothing that the server's list does not hold", () => {

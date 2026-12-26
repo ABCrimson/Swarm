@@ -16,8 +16,8 @@ what the log does not say holds here too.
 
 ## One State For Each Thread
 
-`threadStatus` (`status.ts`) returns the first of these that holds: a question that a person can answer; the last
-turn failed or reached a limit; a turn that is open, as working, waiting or silent; a message in the queue; a
+`threadStatus` (`status.ts`) returns the first of these that holds: a question that a person can answer; a turn that
+runs here and is in no log yet, as working; the last turn failed or reached a limit; a turn that is open, as working, waiting or silent; a message in the queue; a
 finished turn nobody has seen; stopped; ended; new or idle. `URGENCY` is another order, the one that sorts the
 rail and gives a family its one mark: needs you, failed, limited, working, waiting, queued, finished, silent,
 stopped, new, idle, ended. A new state needs a place in both.
@@ -27,8 +27,14 @@ stopped, new, idle, ended. A new state needs a place in both.
 - **Nothing is called ended before `list_workers` has answered.** `alive` is `null` until then.
 - **Only the provider's words say that a limit was reached.** No event does, so `LIMIT_WORDS` reads the error
   text. A full context, a full disk and a busy server are other failures and must not match.
+- **A turn is in the log only from its first recorded block.** What streams before that is heard by the session of
+  this window alone, so `threadStatus` takes its turn as `running`; without it a thread would say "Queued" while its
+  answer is being written.
+- **The state is said at the turn it speaks of,** which is not always the last one: a message that waits stands behind
+  the turn that runs, and says "Queued" (`spokenOf` in `ThreadTile.tsx`).
 - **An answer is no event.** `status.ts` takes the answers of this window from `answeredHere`; without them a
-  thread would go on asking until the result of the held call is recorded, which can take an hour.
+  thread would go on asking until the result of the held call is recorded, which can take an hour. For the same
+  reason an allowed call reads "Running", and the answer "Allowed" or "Denied", from what this window sent.
 
 ## When A Question May Be Answered
 
@@ -50,6 +56,9 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **An answer belongs to the `seq` of the question's event.** The provider's request id does not name a question:
   Codex counts its ids from 0 again in every process. An answer sent for a request that is over would reach the
   newer one with the same id, so `whyOver` looks for a newer one before anything is sent.
+- **A question that the log does not hold yet is asked too,** under a number that stands for its `seq`
+  (`unloggedSeq`): the provider waits already, and some deny by themselves. Allow is held until the log has it,
+  because only the log can show all of what would run. Deny is not.
 - **A session without `interactivePermissions` asks nothing.** What it reports was decided already, so its
   requests are never offered.
 - **A time that has run out does not always close a question.** The clock runs on while the machine sleeps, and the
@@ -62,13 +71,25 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   has, and text that still streams, which has no `seq`, stands last. Nothing else may add the two up, or words
   appear twice or vanish for a moment.
 - **No event holds the message that a person typed.** The tail has this window's own copy. Without it the turn says
-  "Message Not Recorded", and that is the truth, not an error.
+  "The Message For This Turn Was Not Saved", and that is the truth, not an error.
+- **A message belongs to the turn that began after it was sent.** The agent chat forgets which one that was when the
+  turn settles, so `heard-turns.ts` keeps it, for as long as the window lives. A turn that ran before a message was
+  typed never gets it: a wrong question above an answer is worse than none.
+- **Only a call with a result is said to be done.** In a turn that is over, one without it "Began" and has "No Result
+  Recorded": nothing says how far it came.
+- **While the log cannot be read, what this window hears still stands,** under the words that say so, with no numbers.
 - **A turn has a number only when every turn before it is loaded** (`isWhole`).
 - **A receipt counts what was done, not what was asked for.** Files read and edited are different files, each with a
   result that is no error. Tests, searches and commands are counted by call. A call that was denied, ran out of time
   or was never answered did not run and is not counted.
 - **A shell line is "Read" or "Searched" only in a form that cannot do harm** (`PRINTS_LINES`, `SEARCHES_FILES`).
   Everything else is a command, because the line of a reading step names a file and not the whole command.
+- **A call counts as tests only when a shell would run a test runner there.** `spokenLine` leaves out what stands in
+  quotes, comments and here-documents, and stops where it cannot be sure: tests that ran and are called a command are
+  a loss, and a search for the word "vitest" that is called tests is a lie.
+- **An answer cannot hold the page.** A table with many more cells than letters, and names that would write long
+  addresses out again and again, stay as they were written (`Markdown.tsx`). Quotes, lists and emphasis stop at 16
+  levels.
 - **No price is said that no provider reported.** `costLine` adds only reported prices: "So Far" when the whole thread
   is loaded, and "In What Is Loaded" when it is not. A settled turn without a price is "No Price Reported", and before
   the first turn ends it is "Priced At The End".
@@ -84,12 +105,6 @@ their stylesheet are a chunk of their own that loads with the first visit.
 
 - **A hidden frame keeps its state and its DOM, and runs no effects.** Its subscriptions, timers and observers stop,
   and its cleanups run as if it were unmounted. So everything that must go on whichever frame is on screen stays in
-- **A call counts as tests only when a shell would run a test runner there.** `spokenLine` leaves out what stands in
-  quotes, comments and here-documents, and stops where it cannot be sure: tests that ran and are called a command are
-  a loss, and a search for the word "vitest" that is called tests is a lie.
-- **An answer cannot hold the page.** A table with many more cells than letters, and names that would write long
-  addresses out again and again, stay as they were written (`Markdown.tsx`). Quotes, lists and emphasis stop at 16
-  levels.
   `App`: the event bus, the worker and session events, the alerts, the settings, the toaster, the command palette.
 - **`useColorTheme` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** They stand on the
   root because dialogs and toasts are drawn outside both frames and need the colours of the one on screen. A rule of

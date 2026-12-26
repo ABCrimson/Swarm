@@ -151,6 +151,122 @@ describe("a receipt", () => {
   });
 });
 
+describe("a turn's own", () => {
+  const OTHER = "aaaaaaaa-6d0b-4b1e-9a59-0d5f0a1f6d11";
+  const thinks = (thinking: string, more: object = {}) =>
+    [
+      "agent_block",
+      { kind: "thinking", content: { type: "thinking", thinking }, ...more },
+    ] as const;
+  const refuses = (tool: string, more: object = {}) =>
+    [
+      "agent_permission_request",
+      { requestId: tool, tool, suggestedDecision: "deny", ...more },
+    ] as const;
+
+  it("thoughts and refusals stand in it, and nothing of a turn that ran beside it", () => {
+    const theirs = { workerId: OTHER, turnId: "o1" };
+    const recorded = foldLog(
+      lone(
+        ["worker_spawned", { ...theirs, name: "Other", pid: 2, isolation: "none" }],
+        thinks("Mine."),
+        thinks("Theirs.", theirs),
+        refuses("Bash"),
+        refuses("Write", theirs),
+        thinks("Of The Next.", { turnId: "t2" }),
+        thinks("Mine Too."),
+        thinks("Theirs Too.", theirs),
+        settled,
+        ["agent_turn_settled", { ...theirs, status: "ok", durationMs: 1000 }],
+      ),
+      NOW,
+    );
+    const words = (thread: string) =>
+      turnsOf(recorded, thread, null).map(({ id, items }) => [
+        id,
+        ...items.map((item) =>
+          item.kind === "think" ? item.text : item.kind === "refused" ? item.tool : item.kind,
+        ),
+      ]);
+    expect(words(LONE)).toEqual([
+      ["t1", "Mine.", "Bash", "Mine Too."],
+      ["t2", "Of The Next."],
+    ]);
+    expect(words(OTHER)).toEqual([["o1", "Theirs.", "Write", "Theirs Too."]]);
+  });
+
+  const asked = () =>
+    foldLog(
+      lone(call("1", "Bash", { command: "ls" }), [
+        "agent_permission_request",
+        { requestId: "1", tool: "Bash", input: { command: "ls" } },
+      ]),
+      NOW,
+    );
+  /** The same log, whose one request ended as `outcome`. */
+  const endedAs = (
+    log: Recording,
+    outcome: Recording["requests"] extends ReadonlyMap<number, infer R extends { outcome: string }>
+      ? R["outcome"]
+      : never,
+  ): Recording => ({
+    ...log,
+    requests: new Map([...log.requests].map(([seq, request]) => [seq, { ...request, outcome }])),
+  });
+
+  it.each([
+    ["denied", false],
+    ["timedOut", false],
+    ["abandoned", false],
+    ["unanswered", false],
+    ["allowed", true],
+    ["unclear", true],
+  ] as const)("call that was asked about and %s ran: %s", (outcome, ran) => {
+    const [turn] = turnsOf(endedAs(asked(), outcome), LONE, null);
+    expect(turn?.items).toMatchObject([{ kind: "step", ran }, { kind: "ask" }]);
+    expect(turn && receiptLine(turn.receipt)).toBe(ran ? "Ran 1 Command" : "");
+  });
+
+  it("call runs from the moment it was allowed here, before the log says so", () => {
+    const recorded = asked();
+    const before = turnsOf(recorded, LONE, tail({}));
+    expect(before[0]?.items).toMatchObject([{ kind: "ask", answer: null }]);
+    const answered = (answer: "allow" | "deny") =>
+      turnsOf(recorded, LONE, tail({ answers: new Map([[3, answer]]) }), before)[0]?.items;
+    expect(answered("allow")).toMatchObject([
+      { kind: "step", ran: true },
+      { kind: "ask", answer: "allow" },
+    ]);
+    expect(answered("deny")).toMatchObject([{ kind: "ask", answer: "deny" }]);
+  });
+
+  it("question is drawn again when it moved and nothing of its turn did", () => {
+    const recorded = asked();
+    const before = turnsOf(recorded, LONE, null);
+    const after = turnsOf(endedAs(recorded, "denied"), LONE, null, before);
+    expect(after[0]?.turn).toBe(before[0]?.turn);
+    expect(after[0]?.items.at(-1)).toMatchObject({ kind: "ask", request: { outcome: "denied" } });
+  });
+
+  it("number goes when a part before it turns out to be missing", () => {
+    const recorded = asked();
+    const before = turnsOf(recorded, LONE, null);
+    expect(before[0]?.number).toBe(1);
+    const tears = [{ from: 0, to: 1, fromSeq: 1, toSeq: 2 }];
+    expect(turnsOf({ ...recorded, tears }, LONE, null, before)[0]?.number).toBeNull();
+  });
+
+  it("length is not known when the log does not say when it began", () => {
+    const events = lone(call("1", "Bash", { command: "ls" }), [
+      "agent_turn_settled",
+      { status: "error", error: "Process Exited Without A Receipt" },
+    ]);
+    const [turn] = turnsOf(foldLog(events, NOW), LONE, null);
+    expect(turn?.turn).toMatchObject({ startKnown: false, end: expect.any(Number) });
+    expect(turn?.receipt.durationMs).toBeNull();
+  });
+});
+
 describe("stepKind", () => {
   it.each([
     ["Read", { file_path: "/w/a.ts" }, "read"],
@@ -173,6 +289,37 @@ describe("stepKind", () => {
     ["Bash", { command: "cd web && CI=1 pnpm exec vitest run" }, "test"],
     ["Bash", { command: "pnpm --filter web test" }, "test"],
     ["Bash", { command: "pnpm -w -F web run test:unit" }, "test"],
+    // What a string, a comment or a here-document holds is not run.
+    ["Bash", { command: 'grep -E "jest|vitest|mocha" package.json' }, "command"],
+    ["Bash", { command: "grep -rnE '(vitest|jest)' src" }, "command"],
+    ["Bash", { command: 'git commit -m "fix: a; pnpm test passes"' }, "command"],
+    ["Bash", { command: "cat > ci.yml <<'EOF'\n  - run: |\n      pnpm test\nEOF" }, "command"],
+    ["Bash", { command: 'cat <<-A <<"B"\n\tx\n\tA\npnpm test\nB\nls' }, "command"],
+    ["Bash", { command: "cat <<EOF\n(vitest)" }, "command"],
+    ["Bash", { command: "pnpm exec biome check . # (vitest)" }, "command"],
+    ["Bash", { command: "echo a#b; pnpm test" }, "test"],
+    ["Bash", { command: 'echo \\"; pnpm test' }, "test"],
+    ["Bash", { command: "echo 'it' > log; pnpm test" }, "test"],
+    ["Bash", { command: "cat > a <<EOF\nx\nEOF\npnpm test" }, "test"],
+    ["Bash", { command: 'CI="1" pnpm test 2>&1 | tail -5' }, "test"],
+    ["Bash", { command: "echo log >& vitest" }, "command"],
+    ["Bash", { command: "echo log >| jest" }, "command"],
+    // From here on it cannot be read in one way, and what stands before it was read.
+    ["Bash", { command: "git commit -m \"$(cat <<'EOF'\n(vitest)\nEOF\n)\"" }, "command"],
+    ["Bash", { command: 'pnpm test && git commit -m "$(date)"' }, "test"],
+    ["Bash", { command: "echo $'it\\'s; pnpm test'" }, "command"],
+    ["Bash", { command: "[[ $x =~ (jest|vitest) ]]" }, "command"],
+    ["Bash", { command: "case $x in\n jest) ls ;;\nesac" }, "command"],
+    ["Bash", { command: "runners=(vitest jest)" }, "command"],
+    ["Bash", { command: "echo `date`; pnpm test" }, "command"],
+    // It ends inside a string: no shell runs it.
+    ["Bash", { command: "pnpm test; echo 'a" }, "command"],
+    ["PowerShell", { command: "cd C:\\app; pnpm test" }, "test"],
+    ["PowerShell", { command: 'Select-String "a\\"; pnpm test' }, "test"],
+    ["PowerShell", { command: "Select-String '(vitest|jest)' a.json" }, "command"],
+    ["PowerShell", { command: "echo @'\n'; pnpm test\n'@" }, "command"],
+    ["commandExecution", { command: "pnpm test" }, "test"],
+    ["commandExecution", { command: "/bin/bash -lc 'pnpm test'" }, "test"],
     // A line of a shell is a reading or a search only where nothing else can hide in it.
     ["Bash", { command: "sed -n 1,80p src/a.ts" }, "read"],
     ["Bash", { command: "sed -n '5,$p' src/a.ts" }, "read"],
@@ -289,37 +436,6 @@ describe("turnsOf", () => {
     fold.append([block(seq, "One Moment.")]);
     const next = turnsOf(fold.snapshot(NOW + 1000), TIDES, null, first);
     expect(next).not.toBe(first);
-    // What a string, a comment or a here-document holds is not run.
-    ["Bash", { command: 'grep -E "jest|vitest|mocha" package.json' }, "command"],
-    ["Bash", { command: "grep -rnE '(vitest|jest)' src" }, "command"],
-    ["Bash", { command: 'git commit -m "fix: a; pnpm test passes"' }, "command"],
-    ["Bash", { command: "cat > ci.yml <<'EOF'\n  - run: |\n      pnpm test\nEOF" }, "command"],
-    ["Bash", { command: 'cat <<-A <<"B"\n\tx\n\tA\npnpm test\nB\nls' }, "command"],
-    ["Bash", { command: "cat <<EOF\n(vitest)" }, "command"],
-    ["Bash", { command: "pnpm exec biome check . # (vitest)" }, "command"],
-    ["Bash", { command: "echo a#b; pnpm test" }, "test"],
-    ["Bash", { command: 'echo \\"; pnpm test' }, "test"],
-    ["Bash", { command: "echo 'it' > log; pnpm test" }, "test"],
-    ["Bash", { command: "cat > a <<EOF\nx\nEOF\npnpm test" }, "test"],
-    ["Bash", { command: 'CI="1" pnpm test 2>&1 | tail -5' }, "test"],
-    ["Bash", { command: "echo log >& vitest" }, "command"],
-    ["Bash", { command: "echo log >| jest" }, "command"],
-    // From here on it cannot be read in one way, and what stands before it was read.
-    ["Bash", { command: "git commit -m \"$(cat <<'EOF'\n(vitest)\nEOF\n)\"" }, "command"],
-    ["Bash", { command: 'pnpm test && git commit -m "$(date)"' }, "test"],
-    ["Bash", { command: "echo $'it\\'s; pnpm test'" }, "command"],
-    ["Bash", { command: "[[ $x =~ (jest|vitest) ]]" }, "command"],
-    ["Bash", { command: "case $x in\n jest) ls ;;\nesac" }, "command"],
-    ["Bash", { command: "runners=(vitest jest)" }, "command"],
-    ["Bash", { command: "echo `date`; pnpm test" }, "command"],
-    // It ends inside a string: no shell runs it.
-    ["Bash", { command: "pnpm test; echo 'a" }, "command"],
-    ["PowerShell", { command: "cd C:\\app; pnpm test" }, "test"],
-    ["PowerShell", { command: 'Select-String "a\\"; pnpm test' }, "test"],
-    ["PowerShell", { command: "Select-String '(vitest|jest)' a.json" }, "command"],
-    ["PowerShell", { command: "echo @'\n'; pnpm test\n'@" }, "command"],
-    ["commandExecution", { command: "pnpm test" }, "test"],
-    ["commandExecution", { command: "/bin/bash -lc 'pnpm test'" }, "test"],
     expect(next[0]).toBe(first[0]);
     expect(next[1]).not.toBe(first[1]);
   });
@@ -436,6 +552,41 @@ describe("turnsOf", () => {
     const [turn] = turnsOf(foldLog(events, NOW), LONE, tail({ items: [row] }));
     expect(turn?.items).toHaveLength(1);
     expect(turn?.items[0]).toMatchObject({ kind: "step", call: { name: "Bash" } });
+  });
+
+  it("says of a call that failed that it did, before the log does", () => {
+    const items = [true, false].map((isError, index) => ({
+      kind: "tool_call" as const,
+      id: `${index + 10}`,
+      payload: {
+        workerId: LONE,
+        turnId: "t1",
+        toolUseId: `${index}`,
+        name: "Read",
+        input: { file_path: `/w/${index}.ts` },
+      },
+      result: { workerId: LONE, turnId: "t1", toolUseId: `${index}`, isError, content: "" },
+    }));
+    const [turn] = turnsOf(foldLog(lone(), NOW), LONE, tail({ items }));
+    expect(turn?.items).toMatchObject([{ call: { failed: true } }, { call: { failed: false } }]);
+    expect(turn?.receipt.read).toBe(1);
+  });
+
+  it("makes no turn of a sub-agent's question", () => {
+    const payload = {
+      workerId: LONE,
+      turnId: "of-a-sub-agent",
+      requestId: "0",
+      tool: "commandExecution",
+      input: {},
+    };
+    const items: LiveTail["items"] = [
+      { kind: "user", id: "mine", text: "Go On", failure: null },
+      { kind: "permission", id: "9", payload, state: "pending" },
+    ];
+    const events = lone(call("1", "Bash", { command: "ls" }), settled);
+    const turns = turnsOf(foldLog(events, NOW), LONE, tail({ items }));
+    expect(turns.map(({ id }) => id)).toEqual(["t1", "mine"]);
   });
 
   it("lists a thought in its place, and nothing for words that are only spaces", () => {

@@ -25,7 +25,7 @@ import { remaining, took } from "#lib/thread/words";
 
 export interface TurnProps {
   readonly turn: ThreadTurn;
-  /** The thread's state, for its last turn; null for every other. */
+  /** The thread's state, for the turn it speaks of; null for every other. */
   readonly status: ThreadStatus | null;
   /** The worktree that paths are shown from. */
   readonly root: string | null;
@@ -186,6 +186,14 @@ function Since({
   return <span>{`${words} ${form(now - since)}`}</span>;
 }
 
+/** Of a message that no turn has begun for. */
+const QUEUED = (
+  <p className="now">
+    <StatusMark kind="queued" />
+    <span>Queued</span>
+  </p>
+);
+
 /** What an open turn is doing, in the words of the thread's state. */
 function Now({ status }: { readonly status: ThreadStatus }): React.ReactElement | null {
   const { kind, since } = status;
@@ -228,7 +236,11 @@ function Prompt({ text }: { readonly text: string | null }): React.ReactElement 
         data-cut={cut ? "" : undefined}
         data-none={text === null ? "" : undefined}
       >
-        {text === null ? "Message Not Recorded" : <CodeText text={spellInvisibleInCode(text)} />}
+        {text === null ? (
+          "The Message For This Turn Was Not Saved"
+        ) : (
+          <CodeText text={spellInvisibleInCode(text)} />
+        )}
       </h2>
       {cut && (
         <PassingButton
@@ -475,7 +487,7 @@ export function Turn({ turn, status, root, day, beside, partial }: TurnProps): R
           )}
         </div>
       )}
-      {live && status !== null && <Now status={status} />}
+      {turn.queued ? QUEUED : live && status !== null && <Now status={status} />}
       {ending !== null && (
         <Ending
           words={ending}

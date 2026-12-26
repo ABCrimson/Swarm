@@ -9,7 +9,13 @@ import {
   tornAfter,
 } from "#lib/recorder/recording";
 import type { LiveSession } from "#lib/thread/live";
-import { type StatusKind, type ThreadStatus, threadStatus, URGENCY } from "#lib/thread/status";
+import {
+  type StatusInput,
+  type StatusKind,
+  type ThreadStatus,
+  threadStatus,
+  URGENCY,
+} from "#lib/thread/status";
 import type { Worker } from "#store/types";
 
 /** What a person did to a thread. */
@@ -81,7 +87,8 @@ export interface ThreadSources {
   /** Whether a list of the server's sessions has answered. */
   readonly sessionsListed: boolean;
   readonly facts: ReadonlyMap<string, ThreadFacts>;
-  readonly queued: ReadonlyMap<string, { readonly count: number; readonly since: number }>;
+  readonly queued: ReadonlyMap<string, NonNullable<StatusInput["queued"]>>;
+  readonly running: ReadonlyMap<string, NonNullable<StatusInput["running"]>>;
   readonly streamedAt: ReadonlyMap<string, number>;
   /** When each request was answered in this window, in either frame, by its seq. */
   readonly answered: ReadonlyMap<number, number>;
@@ -126,6 +133,7 @@ function rowOf(id: string, sources: ThreadSources): ThreadRow {
     openInChat: sources.openInChats,
     streamedAt,
     queued: sources.queued.get(id) ?? null,
+    running: sources.running.get(id) ?? null,
     seenSeq: facts.seenSeq,
     waitingOn: NOBODY,
     now: sources.now,
@@ -140,7 +148,11 @@ function rowOf(id: string, sources: ThreadSources): ThreadRow {
     titleFrom: facts.title !== null ? "person" : name !== null ? "worker" : "id",
     kind: session === undefined ? (lane?.kind ?? "unknown") : "agent",
     status,
-    unheard: NOW_KINDS.has(status.kind) && unheardOf(lane, streamedAt, sources),
+    // What the live session said last is not the log's to miss.
+    unheard:
+      NOW_KINDS.has(status.kind) &&
+      !sources.running.has(id) &&
+      unheardOf(lane, streamedAt, sources),
     family: status.kind,
     parent: null,
     children: NOBODY,

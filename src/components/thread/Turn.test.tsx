@@ -44,7 +44,7 @@ describe("Turn", () => {
   it("is a heading, a folded receipt and an answer; the steps are not in the document", async () => {
     const { container } = show(done);
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
-      done.prompt?.text.slice(0, 20) ?? "Message Not Recorded",
+      done.prompt?.text.slice(0, 20) ?? "The Message For This Turn Was Not Saved",
     );
     const fold = screen.getByRole("button", { expanded: false });
     expect(steps(container)).toHaveLength(0);
@@ -158,6 +158,20 @@ describe("Turn", () => {
     expect(container).toHaveTextContent("<b>API Error</b>\\u202E");
   });
 
+  it.each([
+    ["limited", "wait"],
+    ["failed", "fail"],
+  ] as const)("marks a failure of a thread that is %s", (kind, tone) => {
+    const turn = { ...done, turn: { ...done.turn, outcome: "failed" as const, error: "No" } };
+    const since = done.turn.last;
+    const status: ThreadStatus =
+      kind === "limited"
+        ? { kind, since, turn: turn.turn, resetsAt: null }
+        : { kind, since, turn: turn.turn };
+    const { container } = show(turn, { status });
+    expect(container.querySelector(".ending")).toHaveAttribute("data-tone", tone);
+  });
+
   it("says when it was last heard, and makes no claim that it still works", () => {
     const turn = { ...done, turn: { ...done.turn, outcome: "open" as const, end: null } };
     show(turn, { status: { kind: "silent", since: done.turn.last, turn: turn.turn } });
@@ -167,7 +181,9 @@ describe("Turn", () => {
 
   it("does not invent a message that was not recorded", () => {
     show({ ...done, prompt: null });
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Message Not Recorded");
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+      "The Message For This Turn Was Not Saved",
+    );
   });
 
   it.each([

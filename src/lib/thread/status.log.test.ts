@@ -11,7 +11,7 @@ import {
   type Recording,
   SILENT_AFTER_MS,
 } from "#lib/recorder/recording";
-import type { LiveSession } from "#lib/thread/live";
+import { isLogged, type LiveSession } from "#lib/thread/live";
 import { nextChange, type StatusInput, threadStatus } from "#lib/thread/status";
 
 const W = "00000000-0000-4000-8000-00000000000a";
@@ -91,6 +91,7 @@ function status(rows: readonly Row[], more: Partial<StatusInput> = {}) {
     openInChat: new Set(),
     streamedAt: null,
     queued: null,
+    running: null,
     seenSeq: 0,
     waitingOn: [],
     now,
@@ -101,6 +102,10 @@ function status(rows: readonly Row[], more: Partial<StatusInput> = {}) {
 /** The seq of the request a status waits on. */
 const askedSeq = (is: ReturnType<typeof threadStatus>): number | null =>
   is.kind === "needs_you" ? is.request.seq : null;
+
+/** The turn of the question a status waits on, when the log does not hold it yet. */
+const unlogged = (is: ReturnType<typeof threadStatus>): string | null =>
+  is.kind === "needs_you" && !isLogged(is.request) ? is.request.turn : null;
 
 const listed = (seq: number | null, more: Partial<OpenPermission> = {}): OpenPermission => ({
   requestId: "0",
@@ -144,19 +149,20 @@ describe("a question", () => {
 
   it("is listed by its id and its turn while the log has not acknowledged it", () => {
     expect(askedSeq(status(own, lists(listed(null, { turnId: "T1" }))))).toBe(4);
-    expect(status(own, lists(listed(null, { turnId: "T1", requestId: "9" }))).kind).toBe("working");
+    // Another one is asked as itself, and not as the one that the log holds.
+    expect(unlogged(status(own, lists(listed(null, { turnId: "T1", requestId: "9" }))))).toBe("T1");
     // A sub-agent's turn is not its worker's: the log has it only in the input.
     const child = [spawned, started, call, asks("child", "CT")];
     expect(askedSeq(status(child, lists(listed(null))))).toBe(4);
-    expect(status(child, lists(listed(null, { turnId: "T1" }))).kind).toBe("working");
+    expect(unlogged(status(child, lists(listed(null, { turnId: "T1" }))))).toBe("T1");
   });
 
   it("is over once the server lists its id for another turn, before that one has a seq", () => {
     // The '0' of a process that is gone, and the '0' of the one that runs.
     const next = listed(null, { turnId: "T9", input: { command: "rm -rf /" } });
-    expect(status(own, lists(next)).kind).toBe("working");
-    // Not even when the list still names the old one.
-    expect(status(own, lists(listed(4, { turnId: "T1" }), next)).kind).toBe("working");
+    expect(unlogged(status(own, lists(next)))).toBe("T9");
+    // Also when the list still names the old one.
+    expect(unlogged(status(own, lists(listed(4, { turnId: "T1" }), next)))).toBe("T9");
   });
 
   it("of a tool that is not Codex's is not told apart by a field of its input", () => {

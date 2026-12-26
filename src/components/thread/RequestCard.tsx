@@ -21,6 +21,7 @@ import type { PermissionRequest } from "#lib/recorder/recording";
 import { providerName } from "#lib/recorder/words";
 import { askedFor, type Evidence, exactOf, readEvidence, recordedEvidence } from "#lib/thread/ask";
 import { directionRuns } from "#lib/thread/bidi";
+import { isLogged } from "#lib/thread/live";
 import type { ThreadRow } from "#lib/thread/threads";
 import { remaining } from "#lib/thread/words";
 import { useAnswers } from "#store/answers";
@@ -244,7 +245,8 @@ function useEvidence(question: PermissionRequest): {
     const recorded = recordedEvidence(request, recording);
     if (recorded !== null) setEvidence(recorded);
   }
-  const missing = evidence === null;
+  // The log cannot give what it does not hold. Once it does, the question comes under the seq it has there.
+  const missing = evidence === null && isLogged(request);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` reads again
   useEffect(() => {
     if (!missing) return;
@@ -441,7 +443,9 @@ export function RequestCard({
   const place = evidence === null ? null : (text(cwd) ?? thread.worktreePath);
   const hold =
     evidence === null
-      ? escapeForDisplay(failure ?? "Reading The Whole Request")
+      ? isLogged(request)
+        ? escapeForDisplay(failure ?? "Reading The Whole Request")
+        : "Allow Waits Until The Log Holds This Request"
       : shown || !known || atEnd
         ? ""
         : "Scroll To The End To Allow";

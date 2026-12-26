@@ -33,6 +33,7 @@ const sources: ThreadSources = {
   sessionsListed: false,
   facts,
   queued: new Map(),
+  running: new Map(),
   streamedAt: new Map(),
   answered: new Map(),
   openInChats: new Set(),

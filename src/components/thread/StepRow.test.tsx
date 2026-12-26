@@ -29,10 +29,10 @@ function step(
   const call = { ...someStep.call, name, input, at: NOW, end: NOW + 4200, failed: false, ...more };
   return { ...someStep, seq: 7, at: NOW, step: kind, ran, call, result: () => result };
 }
-function ask(outcome: PermissionRequest["outcome"]): Ask {
+function ask(outcome: PermissionRequest["outcome"], answer: Ask["answer"] = null): Ask {
   if (someAsk === undefined) throw new Error("No request");
   const request = { ...someAsk.request, tool: "Bash", input: { command: "ls -la" }, outcome };
-  return { ...someAsk, request };
+  return { ...someAsk, request, answer };
 }
 const row = (item: TurnItem, live = false) => {
   render(<StepRow item={item} root="/srv/app" live={live} />);
@@ -40,7 +40,7 @@ const row = (item: TurnItem, live = false) => {
 };
 const words = (item: TurnItem, live = false) => {
   const line = row(item, live);
-  return [...line.querySelectorAll(".verb, .target, .note, .failed, .lasted")].map(
+  return [...line.querySelectorAll(".verb, .target, .note, .failed, .lost, .lasted")].map(
     (part) => part.textContent,
   );
 };
@@ -55,8 +55,8 @@ describe("StepRow", () => {
       step("Task", { description: "Find it" }, "subagent", { end: NOW + 900 }),
       ["Asked", "A Subagent", "Find it"],
     ],
-    [step("spawn", { title: "Docs" }, "thread", { end: null }), ["Started", "Docs"]],
-    [step("spawn", {}, "thread", { end: null }), ["Started", "A Thread"]],
+    [step("spawn", { title: "Docs" }, "thread"), ["Started", "Docs", "4 s"]],
+    [step("spawn", {}, "thread"), ["Started", "A Thread", "4 s"]],
     [
       step(
         "TodoWrite",
@@ -67,18 +67,27 @@ describe("StepRow", () => {
           ],
         },
         "tasks",
-        { end: null },
       ),
-      ["Planned", "1 Of 2 Tasks Done", "Two"],
+      ["Planned", "1 Of 2 Tasks Done", "Two", "4 s"],
     ],
-    [step("TodoWrite", null, "tasks", { end: null }), ["Planned", "0 Of 0 Tasks Done"]],
+    [step("TodoWrite", null, "tasks"), ["Planned", "0 Of 0 Tasks Done", "4 s"]],
     [
-      step("WebFetch", { url: "https://example.com/a" }, "tool", { end: null }),
-      ["Fetched", "https://example.com/a"],
+      step("WebFetch", { url: "https://example.com/a" }, "tool"),
+      ["Fetched", "https://example.com/a", "4 s"],
+    ],
+    [
+      step("Write", { file_path: "/srv/app/b.ts" }, "edit", { end: null }),
+      ["Began", "b.ts", "No Result Recorded"],
     ],
     [ask("allowed"), ["Allowed", "ls -la"]],
     [ask("denied"), ["Denied", "ls -la"]],
     [ask("timedOut"), ["Auto-Denied", "ls -la"]],
+    // The log does not say how these ended, and this window may know what it sent.
+    [ask("waiting", "allow"), ["Allowed", "ls -la"]],
+    [ask("unclear", "deny"), ["Denied", "ls -la"]],
+    [ask("unclear"), ["Asked", "ls -la"]],
+    // The log's own word stands above it.
+    [ask("timedOut", "allow"), ["Auto-Denied", "ls -la"]],
     [
       { kind: "refused", seq: 7, at: NOW, tool: "Bash", reason: "Not here" },
       ["Refused", "Bash", "Not here"],
@@ -94,11 +103,11 @@ describe("StepRow", () => {
 
   it("says what is being done only while its turn runs", () => {
     const item = step("Read", { file_path: "/srv/app/a.ts" }, "read", { end: null });
-    expect(words(item, true)[0]).toBe("Reading");
+    expect(words(item, true)).toEqual(["Reading", "a.ts"]);
   });
 
   it.each(["constructor", "toString", "__proto__"])("names a tool called %s", (name) => {
-    expect(words(step(name, {}, "tool", { end: null }))).toEqual(["Used", name]);
+    expect(words(step(name, {}, "tool"))).toEqual(["Used", name, "4 s"]);
   });
 
   it("opens to where a command ran, what it was said to be for and why it was asked", async () => {

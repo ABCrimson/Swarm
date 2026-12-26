@@ -28,6 +28,24 @@ export interface LiveSession extends AgentSessionStartedPayload {
 type AskName = Pick<AgentPermissionRequestPayload, "requestId" | "turnId"> &
   Pick<OpenPermission, "seq">;
 
+/** Above every seq of a log. */
+const UNLOGGED = 2 ** 52;
+
+/**
+ * What stands for the seq of a question that the log has not acknowledged: the
+ * same for each time the server names it, and another for another question.
+ */
+export function unloggedSeq({ requestId, turnId }: AskName, worker: string): number {
+  let hash = 0x811c9dc5;
+  for (const letter of `${worker} ${turnId} ${requestId}`) {
+    hash = Math.imul(hash ^ (letter.codePointAt(0) ?? 0), 0x01000193) >>> 0;
+  }
+  return UNLOGGED + hash;
+}
+
+/** Whether `request` has an event in the log, so that all of it can be read. */
+export const isLogged = ({ seq }: Pick<PermissionRequest, "seq">): boolean => seq < UNLOGGED;
+
 /** The turn that asked. A recorded request's `turn` is its worker's: a sub-agent's own stands in the input. */
 const askedIn = ({ tool, input, turn }: PermissionRequest): string | null =>
   (CODEX_ASKS.has(tool) ? text(fields(input).turnId) : null) ?? turn;

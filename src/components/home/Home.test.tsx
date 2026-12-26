@@ -19,6 +19,7 @@ const rows = threadsOf({
   sessionsListed: false,
   facts: new Map(),
   queued: new Map(),
+  running: new Map(),
   streamedAt: new Map(),
   answered: new Map(),
   openInChats: new Set(),

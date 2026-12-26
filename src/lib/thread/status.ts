@@ -8,7 +8,7 @@ import {
   type ToolCall,
   type Turn,
 } from "#lib/recorder/recording";
-import { isAsk, type LiveSession, replaces } from "#lib/thread/live";
+import { isAsk, type LiveSession, replaces, unloggedSeq } from "#lib/thread/live";
 
 export type ThreadStatus =
   /** `deadline`: when the provider answers by itself; null when it waits. */
@@ -77,7 +77,10 @@ export interface StatusInput {
   readonly openInChat: ReadonlySet<number>;
   /** When text last streamed in: the fold does not hear deltas. */
   readonly streamedAt: number | null;
+  /** The messages of this window that wait for their turn, and since when the oldest does. */
   readonly queued: { readonly count: number; readonly since: number } | null;
+  /** The turn that the live session runs. The log holds it once something of it is recorded, which streamed text is not. */
+  readonly running: { readonly turn: string; readonly since: number } | null;
   readonly seenSeq: number;
   /** Children the open call waits on: empty until a cause is recorded. */
   readonly waitingOn: readonly string[];
@@ -125,15 +128,17 @@ function openRequest(input: StatusInput): PermissionRequest | null {
   const listed = session?.openPermissions ?? [];
   const recorded = lane?.requests ?? [];
   const open = lane === null ? [] : recorded.filter((request) => asksStill(request, lane, input));
-  for (const { seq, expiresAtMs = null, ...asked } of listed) {
+  for (const asked of listed) {
+    const { expiresAtMs = null } = asked;
     // What the log holds of one was asked above.
-    if (seq === null || recorded.some((known) => known.seq === seq)) continue;
-    if (past(expiresAtMs, now)) continue;
+    if (recorded.some((known) => isAsk(asked, known)) || past(expiresAtMs, now)) continue;
+    const worker = session?.workerId ?? lane?.id ?? "";
     open.push({
-      seq,
+      // The log may not have written it yet, and the provider waits all the same.
+      seq: asked.seq ?? unloggedSeq(asked, worker),
       requestId: asked.requestId,
       at: asked.askedAtMs,
-      worker: session?.workerId ?? lane?.id ?? "",
+      worker,
       turn: asked.turnId,
       subagent: null,
       call: null,
@@ -161,6 +166,12 @@ function openRequest(input: StatusInput): PermissionRequest | null {
   );
 }
 
+/** Since when the live session runs a turn that `lane` holds nothing of; null when it runs none. */
+function startedUnrecorded({ lane, alive, running }: StatusInput): number | null {
+  if (running === null || alive === false || lane?.ends.at(-1)?.how === "killed") return null;
+  return lane?.turns.some(({ id }) => id === running.turn) ? null : running.since;
+}
+
 /** The first that holds: a question, how the last turn went, what is asked for next, then how it rests. */
 export function threadStatus(input: StatusInput): ThreadStatus {
   const { lane, alive, answered, streamedAt, queued, seenSeq, waitingOn, now } = input;
@@ -172,6 +183,10 @@ export function threadStatus(input: StatusInput): ThreadStatus {
   if (request !== null) {
     const deadline = past(request.expires, now) ? null : request.expires;
     return { kind: "needs_you", since: request.at, request, deadline };
+  }
+  const started = startedUnrecorded(input);
+  if (started !== null) {
+    return { kind: "working", since: started, sinceKnown: true, turn: null, call: null };
   }
   if (turn !== null && end?.how !== "killed") {
     const { outcome, error, endSeq, lastSeq } = turn;

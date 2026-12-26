@@ -20,6 +20,7 @@ const input: Parameters<typeof threadsOf>[0] = {
   sessionsListed: false,
   facts: new Map(),
   queued: new Map(),
+  running: new Map(),
   streamedAt: new Map(),
   answered: new Map(),
   openInChats: new Set(),

@@ -172,12 +172,18 @@ describe("the card of a question that the server's list names", () => {
     expect(store().transcripts.get(W)?.waitingApprovals).toBe(0);
   });
 
-  it("is there when the list comes before the event has a seq, and the chat's row moves with the answer", async () => {
+  it("is there before the event has a seq, with Allow held, and the chat's row moves with the answer", async () => {
     logHolds(LOG.slice(0, 3));
     list(3, "T1", listed(null, question("T1", "pnpm migrate")));
     const { rerender } = render(<Thread />);
-    // Nothing names the event that holds the whole of it yet.
-    expect(card()).toBeNull();
+    // The provider waits already, and nothing names the event that holds the whole of it.
+    await wait(5000);
+    expect(text()).toHaveTextContent("pnpm migrate");
+    expect(allow()).toHaveAttribute("aria-disabled", "true");
+    expect(allow()).toHaveAccessibleDescription("Allow Waits Until The Log Holds This Request");
+    expect(screen.queryByRole("button", { name: "Read It Again" })).toBeNull();
+    await press();
+    expect(sent()).toEqual([]);
     chatHears(4, "T1", "pnpm migrate");
     logHolds(LOG);
     rerender(<Thread />);
@@ -185,6 +191,21 @@ describe("the card of a question that the server's list names", () => {
     await press();
     expect(sent()).toEqual([[W, "0", "allow"]]);
     expect(store().transcripts.get(W)?.items).toMatchObject([{ seq: 4, state: "allow" }]);
+  });
+
+  it("can be denied before the event has a seq, once, and does not come back with the event", async () => {
+    logHolds(LOG.slice(0, 3));
+    list(3, "T1", listed(null, question("T1", "pnpm migrate")));
+    const { rerender } = render(<Thread />);
+    await wait();
+    await press("Deny");
+    expect(card()).toBeNull();
+    chatHears(4, "T1", "pnpm migrate");
+    logHolds(LOG);
+    rerender(<Thread />);
+    expect(card()).toBeNull();
+    expect(sent()).toEqual([[W, "0", "deny"]]);
+    expect(store().transcripts.get(W)?.items).toMatchObject([{ seq: 4, state: "deny" }]);
   });
 
   it("does not come back when the chat has answered the row that the list made", async () => {
@@ -287,7 +308,9 @@ describe("the card of a question that the server's list names", () => {
       logHolds(LOG);
       list(80, "T9", listed(null, question("T9", next)));
       const { rerender } = render(<Thread />);
-      expect(card()).toBeNull();
+      expect(text()).toHaveTextContent(next);
+      await wait(5000);
+      expect(allow()).toHaveAttribute("aria-disabled", "true");
       // Whoever had the dead one on screen answers nothing.
       const old = fold.snapshot(NOW).requests.get(4);
       if (old === undefined) throw new Error("The log holds no question");

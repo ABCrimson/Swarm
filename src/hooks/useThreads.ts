@@ -19,6 +19,7 @@ import {
   openInChats,
   useAnswers,
 } from "#store/answers";
+import { useHeardTurns } from "#store/heard-turns";
 import { useWorkerStore } from "#store/workers";
 
 export interface Threads {
@@ -36,6 +37,7 @@ interface Known
     ThreadSources,
     "recording" | "workers" | "listed" | "sessions" | "streamedAt" | "now"
   > {
+  readonly heard: ReturnType<typeof useHeardTurns.getState>["threads"];
   readonly answers: ReadonlyMap<number, AnswerState>;
   readonly inChats: ReadonlyMap<number, number | null>;
 }
@@ -49,11 +51,23 @@ const NOTED_EVERY_MS = 60_000;
 /** The furthest a timer is set: a browser fires one of more than 24.8 days at once. */
 const FURTHEST_MS = 3_600_000;
 
+/** What runs in each live session, and what waits there, with the time that each began. */
+function liveOf(heard: Known["heard"]): Pick<ThreadSources, "running" | "queued"> {
+  const running = new Map<string, { turn: string; since: number }>();
+  const queued = new Map<string, { count: number; since: number }>();
+  for (const [id, { running: turn, waiting, at }] of heard) {
+    if (turn !== null) running.set(id, { turn, since: at.get(turn) ?? 0 });
+    const since = at.get(waiting[0] ?? "");
+    if (since !== undefined) queued.set(id, { count: waiting.length, since });
+  }
+  return { running, queued };
+}
+
 const NOTHING: ReadonlyMap<string, never> = new Map<string, never>();
 
 /** The rows of `from`, and their order: a row that keeps its section keeps its place in it. */
 function join(from: Known, before?: Joined): Joined {
-  const { answers, inChats, ...known } = from;
+  const { answers, inChats, heard, ...known } = from;
   const rows = threadsOf(
     {
       ...known,
@@ -61,7 +75,7 @@ function join(from: Known, before?: Joined): Joined {
       openInChats: openInChats(inChats),
       sessionsListed: false,
       facts: NOTHING,
-      queued: NOTHING,
+      ...liveOf(heard),
     },
     before?.rows,
   );
@@ -119,6 +133,7 @@ export function useThreads(): Threads {
     workers: useWorkerStore((s) => s.workers),
     listed: useWorkerStore((s) => s.listed),
     sessions: useAgentSessionStore((s) => s.sessions),
+    heard: useHeardTurns((s) => s.threads),
     answers: useAnswers((s) => s.answers),
     inChats: useAgentSessionStore(useShallow((s) => askedInChats(s.transcripts))),
     streamedAt: useStreamedAt(),

@@ -820,9 +820,16 @@
       color: var(--color-fg-muted);
     }
 
-    > .failed {
+    > :is(.failed, .lost) {
       flex: none;
+    }
+
+    > .failed {
       color: var(--color-rose);
+    }
+
+    > .lost {
+      color: var(--color-fg-muted);
     }
   }
 

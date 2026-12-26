@@ -1,0 +1,157 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentSessionList, AgentSessionSnapshot } from "#lib/agent-events";
+import type { DomainEvent } from "#lib/event-bus";
+import { foldLog } from "#lib/recorder/recording";
+import { turnsOf } from "#lib/thread/turns";
+import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-sessions";
+import { useHeardTurns } from "#store/heard-turns";
+
+const W = "00000000-0000-4000-8000-00000000000a";
+const NOW = 1_798_117_260_000;
+
+const listed: AgentSessionSnapshot = {
+  workerId: W,
+  provider: "claude_code",
+  sessionKey: "own",
+  model: "",
+  cwd: "/w",
+  capabilities: {
+    partialDeltas: true,
+    resume: true,
+    nativeCost: true,
+    permissionModes: [],
+    cancelGranularity: "graceful",
+    interruptMidturn: false,
+    worktreeAware: true,
+    interactivePermissions: true,
+  },
+  trustTier: "standard",
+  startedAtMs: NOW - 60_000,
+  turn: null,
+  openPermissions: [],
+};
+const list = (asOfSeq: number, turnId: string | null): AgentSessionList => ({
+  asOfSeq,
+  turns: { limit: 3, running: 1, queued: 0 },
+  sessions: [
+    {
+      ...listed,
+      turn: turnId === null ? null : { turnId, startedAtMs: NOW - 9000, cancelling: false },
+    },
+  ],
+});
+
+const chat = useAgentSessionStore.getState;
+const heard = () => useHeardTurns.getState().threads.get(W);
+
+/** The log so far: what the chat hears is recorded with it. */
+let log: DomainEvent[];
+function hear(seq: number, type: AgentTranscriptEvent["type"], turnId: string, more: object): void {
+  const event = { seq, ts: NOW + seq, type, payload: { workerId: W, turnId, ...more } };
+  if (type !== "agent_turn_delta") log.push(event);
+  chat().applyEvent(event as AgentTranscriptEvent);
+}
+const says = (seq: number, turnId: string, text: string): void =>
+  hear(seq, "agent_block", turnId, {
+    blockIndex: 0,
+    kind: "text",
+    content: { type: "text", text },
+  });
+const streams = (seq: number, turnId: string, text: string): void =>
+  hear(seq, "agent_turn_delta", turnId, { blockIndex: 0, kind: "text", text });
+const settles = (seq: number, turnId: string): void =>
+  hear(seq, "agent_turn_settled", turnId, { status: "ok", durationMs: 1 });
+/** Each turn on screen, with the message that stands above it. */
+const shown = (): string[] =>
+  turnsOf(foldLog(log, NOW), W, {
+    items: [],
+    streaming: new Map(),
+    ...chat().transcripts.get(W),
+    ...heard(),
+  }).map(({ id, prompt, queued }) => `${id}: ${prompt?.text ?? "-"}${queued ? ", Queued" : ""}`);
+
+describe("the turns that this window heard", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+    log = [{ seq: 1, ts: NOW, type: "worker_spawned", payload: { workerId: W, name: "Tides" } }];
+  });
+
+  it("keep a message off the turn that ran before it, also once that turn has settled", () => {
+    // The page comes while turn A runs, of which nothing is recorded yet.
+    chat().hydrate(list(100, "A"));
+    chat().addUserTurn(W, "mine", "And The Moon?");
+    says(105, "A", "Still At It.");
+    expect(shown()).toEqual(["A: -", "mine: And The Moon?, Queued"]);
+    settles(110, "A");
+    expect(shown()).toEqual(["A: -", "mine: And The Moon?, Queued"]);
+    says(111, "B", "It Is Full.");
+    expect(shown()).toEqual(["A: -", "B: And The Moon?"]);
+    settles(112, "B");
+    expect(shown()).toEqual(["A: -", "B: And The Moon?"]);
+  });
+
+  it("keep a message off a turn whose first words streamed before it was typed", () => {
+    chat().hydrate(list(100, null));
+    streams(101, "theirs", "Answering ");
+    chat().addUserTurn(W, "mine", "My Own Question");
+    streams(102, "theirs", "the other window.");
+    expect(shown()).toEqual(["theirs: -", "mine: My Own Question, Queued"]);
+    says(103, "theirs", "Answering the other window.");
+    settles(104, "theirs");
+    expect(shown()).toEqual(["theirs: -", "mine: My Own Question, Queued"]);
+    says(105, "own", "Answering you.");
+    settles(106, "own");
+    expect(shown()).toEqual(["theirs: -", "own: My Own Question"]);
+  });
+
+  it("give two messages to their turns in the order they were sent", () => {
+    chat().hydrate(list(100, "A"));
+    chat().addUserTurn(W, "one", "One");
+    chat().addUserTurn(W, "two", "Two");
+    settles(101, "A");
+    says(102, "B", "First.");
+    settles(103, "B");
+    says(104, "C", "Second.");
+    expect(shown()).toEqual(["A: -", "B: One", "C: Two"]);
+  });
+
+  it("do not give a refused message to any turn", () => {
+    chat().hydrate(list(100, null));
+    chat().addUserTurn(W, "one", "One");
+    chat().failUserTurn(W, "one");
+    chat().addUserTurn(W, "two", "Two");
+    says(101, "A", "Hello.");
+    expect(shown()).toEqual(["A: Two"]);
+  });
+
+  it("say what runs and what waits, and since when", () => {
+    chat().hydrate(list(100, null));
+    chat().addUserTurn(W, "one", "One");
+    vi.setSystemTime(NOW + 1000);
+    chat().addUserTurn(W, "two", "Two");
+    expect(heard()).toMatchObject({ running: null, waiting: ["one", "two"] });
+    expect(heard()?.at.get("one")).toBe(NOW);
+    streams(101, "A", "Hello");
+    expect(heard()).toMatchObject({ running: "A", waiting: ["two"] });
+    // The time of the event that began it.
+    expect(heard()?.at.get("A")).toBe(NOW + 101);
+    // A message that waits when the session ends is in no queue any more.
+    chat().endSession(W, 102);
+    expect(heard()).toMatchObject({ running: null, waiting: [] });
+    chat().removeSession(W);
+    expect(heard()).toBeUndefined();
+  });
+
+  it("take the beginning of a turn from the server's list", () => {
+    chat().hydrate(list(100, "A"));
+    expect(heard()?.at.get("A")).toBe(NOW - 9000);
+  });
+
+  it("stay the same object while the text of a known turn streams", () => {
+    streams(101, "A", "Hello");
+    const before = useHeardTurns.getState().threads;
+    streams(102, "A", " again");
+    expect(useHeardTurns.getState().threads).toBe(before);
+  });
+});

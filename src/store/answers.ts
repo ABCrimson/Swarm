@@ -142,6 +142,23 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
   };
 });
 
+/** What was answered from this window, in the shell or in the chat of `items`, by the seq of the request. */
+export function decisionsIn(
+  answers: ReadonlyMap<number, AnswerState>,
+  items: AgentTranscript["items"],
+): ReadonlyMap<number, PermissionDecision> {
+  const decisions = new Map<number, PermissionDecision>();
+  for (const item of items) {
+    if (item.kind !== "permission" || (item.state !== "allow" && item.state !== "deny")) continue;
+    const seq = askSeq(item);
+    if (seq !== null) decisions.set(seq, item.state);
+  }
+  for (const [seq, answer] of answers) {
+    if (answer.state !== "failed") decisions.set(seq, answer.decision);
+  }
+  return decisions;
+}
+
 /** An answer that is on its way has no time yet, and is later than all that was heard before it. */
 const ON_ITS_WAY = Number.POSITIVE_INFINITY;
 

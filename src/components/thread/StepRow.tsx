@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Markdown } from "#components/thread/Markdown";
 import { Output } from "#components/thread/Output";
 import { Prose } from "#components/thread/Prose";
+import type { PermissionDecision } from "#lib/agent-events";
 import { escapeForDisplay } from "#lib/display-escape";
 import { pluralize } from "#lib/format";
 import { clockSeconds } from "#lib/recorder/clock";
@@ -86,7 +87,7 @@ function callWords(
   live: boolean,
 ): Words {
   const [doing, done] = NAMED.get(call.name) ?? VERBS[step];
-  const verb = ran ? (live && call.end === null ? doing : done) : "Not Run";
+  const verb = !ran ? "Not Run" : call.end !== null ? done : live ? doing : "Began";
   return { verb, ...objectOf(call, step, root) };
 }
 
@@ -101,6 +102,11 @@ const ANSWERS: Readonly<Record<PermissionRequest["outcome"], string>> = {
   waiting: "Asked",
 };
 
+const DECIDED: Readonly<Record<PermissionDecision, string>> = {
+  allow: ANSWERS.allowed,
+  deny: ANSWERS.denied,
+};
+
 /** As much of a text as one line can hold. The rest is there when the step is opened. */
 const LINE_LETTERS = 240;
 const begin = (line: string): string => line.slice(0, LINE_LETTERS).toWellFormed();
@@ -113,9 +119,13 @@ function wordsOf(item: TurnItem, root: string | null, live: boolean): Words {
     case "step":
       return callWords(item, root, live);
     case "ask": {
-      const { tool, input, outcome } = item.request;
+      const { answer, request } = item;
+      const { tool, input, outcome } = request;
       const { quote } = callLine(tool, input, root);
-      return { verb: ANSWERS[outcome], ...code(quote ?? escapeForDisplay(tool)) };
+      // The log says it with the result of the call, or never; this window knows what it sent.
+      const open = outcome === "waiting" || outcome === "unclear";
+      const verb = open && answer !== null ? DECIDED[answer] : ANSWERS[outcome];
+      return { verb, ...code(quote ?? escapeForDisplay(tool)) };
     }
     case "refused": {
       const { tool, reason } = item;
@@ -153,8 +163,17 @@ const given = (input: unknown, tool: string): string =>
     true,
   ).lines.join("\n");
 
+/** Of a call in a turn that is over: nothing says how far it came. */
+const NO_RESULT = "No Result Recorded";
+
 /** What was run and what came back. The result is read from the log here, and not before. */
-function CallDetail({ item }: { readonly item: Extract<TurnItem, { kind: "step" }> }) {
+function CallDetail({
+  item,
+  live,
+}: {
+  readonly item: Extract<TurnItem, { kind: "step" }>;
+  readonly live: boolean;
+}) {
   const { call, ran } = item;
   const result = item.result();
   const back = call.end === null ? null : resultText(result).replace(/\n$/, "");
@@ -164,7 +183,9 @@ function CallDetail({ item }: { readonly item: Extract<TurnItem, { kind: "step" 
     <>
       <Output name="What Was Run" value={given(call.input, call.name)} />
       {back === null || back === "" ? (
-        <p className="said">{back === null ? "No Output Recorded Yet" : "No Output"}</p>
+        <p className="said">
+          {back !== null ? "No Output" : live ? "No Output Recorded Yet" : NO_RESULT}
+        </p>
       ) : (
         <Output name="What Came Back" value={back} />
       )}
@@ -175,10 +196,16 @@ function CallDetail({ item }: { readonly item: Extract<TurnItem, { kind: "step" 
   );
 }
 
-function Detail({ item }: { readonly item: TurnItem }): React.ReactElement {
+function Detail({
+  item,
+  live,
+}: {
+  readonly item: TurnItem;
+  readonly live: boolean;
+}): React.ReactElement {
   switch (item.kind) {
     case "step":
-      return <CallDetail item={item} />;
+      return <CallDetail item={item} live={live} />;
     case "ask":
       return (
         <Output name="What Was Asked For" value={given(item.request.input, item.request.tool)} />
@@ -216,6 +243,7 @@ export function StepRow({
   // One that was not run neither failed nor took time.
   const call = kind === "step" && item.ran ? item.call : null;
   const failed = call?.failed === true;
+  const lost = call?.end === null && !live;
   const lasted = call === null || call.end === null ? 0 : call.end - call.at;
   return (
     <div className="step" data-seq={seq} data-kind={kind} data-open={open ? "" : undefined}>
@@ -240,13 +268,14 @@ export function StepRow({
             </span>
           )}
           {failed && <span className="failed">Failed</span>}
+          {lost && <span className="lost">{NO_RESULT}</span>}
         </span>
         <time dateTime={new Date(at).toISOString()}>{clockSeconds(at)}</time>
         {lasted >= 1000 && <span className="lasted">{took(lasted)}</span>}
       </button>
       {open && (
         <div className="detail">
-          <Detail item={item} />
+          <Detail item={item} live={live} />
         </div>
       )}
     </div>

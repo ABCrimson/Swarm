@@ -2,6 +2,7 @@
 // ended. Every word comes from the log, or from the live tail that the log's
 // next recording takes over. Pure.
 
+import type { PermissionDecision } from "#lib/agent-events";
 import { pluralize } from "#lib/format";
 import {
   bareCommand,
@@ -43,6 +44,8 @@ export type TurnItem =
       readonly seq: number;
       readonly at: number;
       readonly request: PermissionRequest;
+      /** What this window answered; null when nobody here did, or before the answer was sent. */
+      readonly answer: PermissionDecision | null;
     }
   | {
       readonly kind: "refused";
@@ -71,8 +74,10 @@ export interface ThreadTurn {
   readonly id: string;
   /** Null when a turn before it may not be loaded. */
   readonly number: number | null;
-  /** Null reads "Message Not Recorded". `seq` is null for this client's own copy. */
+  /** Null when nothing holds the message. `seq` is null for this client's own copy. */
   readonly prompt: { readonly text: string; readonly seq: number | null } | null;
+  /** A message that waits: no turn has begun for it, and `id` is the message's own. */
+  readonly queued: boolean;
   readonly turn: Turn;
   readonly items: readonly TurnItem[];
   /** The files a result says it wrote, relative to the thread's worktree. */
@@ -80,9 +85,20 @@ export interface ThreadTurn {
   readonly receipt: Receipt;
 }
 
+/** What this window knows of a thread's turns and its chat does not keep (`#store/heard-turns`). */
+export interface HeardTurns {
+  /** By turn, the message of this window that began it; null when none did. The first word on a turn stands. */
+  readonly prompts: ReadonlyMap<string, string | null>;
+  /** When a turn was first heard of while it ran, and when a message was sent that waited, by the id of each. */
+  readonly at: ReadonlyMap<string, number>;
+}
+
 /** What this client heard that the recording, published every 250 ms, does not hold yet. */
 export type LiveTail = Pick<AgentTranscript, "items" | "streaming"> &
-  Partial<Pick<AgentTranscript, "turnBubbles">>;
+  Partial<Pick<AgentTranscript, "turnBubbles"> & HeardTurns> & {
+    /** What this window answered, by the seq of the request: no event says it. */
+    readonly answers?: ReadonlyMap<number, PermissionDecision>;
+  };
 
 /**
  * A flag, and the value of one that takes a value. An agent writes the command, so no text may match in
@@ -101,22 +117,6 @@ const TESTS = new RegExp(
     String.raw`)(?=$|[\s;&|)])`,
   ].join(""),
 );
-/** Another tool's `pattern` or `query` means what that tool says. */
-const SEARCHES = new Set(["Grep", "Glob", "WebSearch", "ToolSearch"]);
-/**
- * A line of a shell is a reading or a search only in a form that a POSIX shell can read in one way, and
- * that way is harmless. Everything else is a command, and stands in the thread whole. So a bare word has
- * no letter that a shell expands, and a quoted one is no flag.
- *
- * Codex has no reading tool: it prints lines with sed, which can also write and run.
- */
-const PRINTS_LINES =
-  /^sed -n (?:\d+(?:,\d+)?p|"\d+(?:,\d+)?p"|'\d+(?:,(?:\d+|\$))?p') ([\p{L}\p{N}_./@+%=,:][\p{L}\p{N}_./@+%=,:-]*)$/u;
-/** One ripgrep, without the two flags that make it run a program. */
-const SEARCHES_FILES =
-  /^rg(?!.*\s--(?:pre|hostname-bin))(?:[ \t]+(?:[\p{L}\p{N}_./@+%=,:-]+|'(?!-)[^']*'|"(?!-)(?:[^"$`\\]|\\[^\n])*"))+$/su;
-
-/** The line that a POSIX shell reads: Claude Code's Bash, or what Codex put in its login shell. */
 /** Where a here-document begins, and the word that ends it. */
 const HEREDOC = /<<(-?)[ \t]*(?:'(\w+)'|"(\w+)"|(\w+))/y;
 /** Where a pattern, a list or a function stands in the place of a command. */
@@ -233,6 +233,22 @@ function documentsEnd(
 const runsTests = (line: string, posix: boolean): boolean =>
   TESTS.test(spokenLine(line, posix) ?? "");
 
+/** Another tool's `pattern` or `query` means what that tool says. */
+const SEARCHES = new Set(["Grep", "Glob", "WebSearch", "ToolSearch"]);
+/**
+ * A line of a shell is a reading or a search only in a form that a POSIX shell can read in one way, and
+ * that way is harmless. Everything else is a command, and stands in the thread whole. So a bare word has
+ * no letter that a shell expands, and a quoted one is no flag.
+ *
+ * Codex has no reading tool: it prints lines with sed, which can also write and run.
+ */
+const PRINTS_LINES =
+  /^sed -n (?:\d+(?:,\d+)?p|"\d+(?:,\d+)?p"|'\d+(?:,(?:\d+|\$))?p') ([\p{L}\p{N}_./@+%=,:][\p{L}\p{N}_./@+%=,:-]*)$/u;
+/** One ripgrep, without the two flags that make it run a program. */
+const SEARCHES_FILES =
+  /^rg(?!.*\s--(?:pre|hostname-bin))(?:[ \t]+(?:[\p{L}\p{N}_./@+%=,:-]+|'(?!-)[^']*'|"(?!-)(?:[^"$`\\]|\\[^\n])*"))+$/su;
+
+/** The line that a POSIX shell reads: Claude Code's Bash, or what Codex put in its login shell. */
 function posixLine(name: string, typed: string): string | null {
   const bare = bareCommand(name, typed);
   return name === "Bash" || bare !== typed ? bare.trim() : null;
@@ -347,8 +363,11 @@ function thoughtOf(content: unknown): string | null {
 /** Whether there is anything to read in `words`: a provider also reports blocks of nothing but a line break. */
 const isSaid = (words: string | null): words is string => words !== null && words.trim() !== "";
 
+type Answers = ReadonlyMap<number, PermissionDecision>;
+const NO_ANSWERS: Answers = new Map();
+
 /** What the log holds of `turn`. A call whose question is still open is drawn by the question alone. */
-function recordedItems(recording: Recording, turn: Turn): TurnItem[] {
+function recordedItems(recording: Recording, turn: Turn, answers: Answers): TurnItem[] {
   const { log, requests: all } = recording;
   const requests = turn.requests.flatMap((seq) => all.get(seq) ?? []);
   const holders = new Map(requests.map((request) => [request.call, request]));
@@ -374,17 +393,23 @@ function recordedItems(recording: Recording, turn: Turn): TurnItem[] {
     if (isSaid(words)) items.push({ kind: "say", seq, at: log.timeOf(seq), text: words });
   }
   for (const call of turn.calls) {
-    const outcome = holders.get(call.id)?.outcome;
-    if (outcome === "waiting") continue;
+    const held = holders.get(call.id);
+    const outcome = held?.outcome;
+    // It runs from the moment it was allowed, which the log says only with the result.
+    const allowed =
+      held !== undefined && outcome === "waiting" && answers.get(held.seq) === "allow";
+    if (outcome === "waiting" && !allowed) continue;
     const { seq, at, endSeq } = call;
     const step = stepKind(call.name, call.input);
-    const ran = !refused.has(call.id) && (outcome === undefined || !NOT_RUN.has(outcome));
+    const ran =
+      !refused.has(call.id) && (outcome === undefined || allowed || !NOT_RUN.has(outcome));
     const result = (): unknown =>
       endSeq === null ? undefined : fields(log.find(endSeq)?.payload).content;
     items.push({ kind: "step", seq, at, step, call, ran, result });
   }
   for (const request of requests) {
-    items.push({ kind: "ask", seq: request.seq, at: request.at, request });
+    const answer = answers.get(request.seq) ?? null;
+    items.push({ kind: "ask", seq: request.seq, at: request.at, request, answer });
   }
   return items.sort((a, b) => a.seq - b.seq);
 }
@@ -392,6 +417,7 @@ function recordedItems(recording: Recording, turn: Turn): TurnItem[] {
 /** One turn's part of the live tail. */
 interface TailTurn {
   readonly prompt: ThreadTurn["prompt"];
+  readonly queued: boolean;
   readonly items: TurnItem[];
   /** Whether anything of it is newer than the recording. */
   fresh: boolean;
@@ -417,43 +443,100 @@ function tailItem(row: AgentTranscriptItem, at: number): TurnItem | null {
   return { kind: "step", seq, at, step, call, ran: true, result: () => row.result?.content };
 }
 
+type UserRow = Extract<AgentTranscriptItem, { kind: "user" }>;
+
+/**
+ * Which message of this window began each turn: the oldest one that waited when
+ * the turn was first heard of. `prompts` is what was known before, and stands,
+ * because a chat forgets it when the turn settles.
+ */
+export function pairTurns(
+  {
+    items,
+    streaming,
+    turnBubbles,
+    prompts: known = new Map(),
+    currentTurnId = null,
+  }: LiveTail & { readonly currentTurnId?: string | null },
+  recorded: ReadonlyMap<string, Pick<Turn, "seq">> = new Map(),
+): { readonly prompts: HeardTurns["prompts"]; readonly waiting: readonly UserRow[] } {
+  const prompts = new Map(known);
+  const taken = new Set(known.values());
+  const waiting: UserRow[] = [];
+  const meet = (turn: string, seq = Number.POSITIVE_INFINITY): void => {
+    if (prompts.has(turn)) return;
+    // A turn that ran already when the message was sent is another's: the log, its event's seq or the chat says so.
+    const began = Math.min(seq, recorded.get(turn)?.seq ?? seq);
+    const before = began <= (waiting[0]?.sentAfter ?? -1);
+    const asked = before || turnBubbles?.get(turn) === "" ? undefined : waiting.shift();
+    prompts.set(turn, asked?.id ?? null);
+  };
+  for (const row of items) {
+    if (row.kind === "user") {
+      if (row.failure !== "unsent" && !taken.has(row.id)) waiting.push(row);
+      // A sub-agent's question names a turn that is none of this thread's.
+    } else if (row.kind !== "permission" || recorded.has(row.payload.turnId)) {
+      meet(row.payload.turnId, Number(row.id));
+    }
+  }
+  for (const { turnId } of streaming.values()) meet(turnId);
+  if (currentTurnId !== null) meet(currentTurnId);
+  return { prompts, waiting };
+}
+
+/** The calls of the chat that an open question holds up: the question stands for them. */
+function heldCalls(items: LiveTail["items"]): ReadonlySet<string> {
+  const held = new Set<string>();
+  for (const row of items) {
+    if (row.kind !== "permission") continue;
+    const { state, payload } = row;
+    if (state === "pending" || state === "answering") held.add(`${payload.turnId} ${payload.tool}`);
+  }
+  return held;
+}
+
 /** The tail by turn, in the order its turns began. A message no turn has begun for stands under its own id. */
 function tailTurns(
-  { items, streaming, turnBubbles }: LiveTail,
+  tail: LiveTail,
   recorded: ReadonlyMap<string, Turn>,
   newest: number,
-  at: number,
+  now: number,
 ): Map<string, TailTurn> {
+  const { items, streaming } = tail;
+  const { prompts, waiting } = pairTurns(tail, recorded);
+  const typed = new Map(
+    items.flatMap((row) =>
+      row.kind === "user" && row.failure !== "unsent" ? [[row.id, row]] : [],
+    ),
+  );
+  const held = heldCalls(items);
+  /** A chat keeps no times: what it heard is as late as the newest recording, or else as its turn. */
+  const timeOf = (turnId: string): number => Math.max(now, tail.at?.get(turnId) ?? 0);
   const turns = new Map<string, TailTurn>();
-  const waiting: Extract<AgentTranscriptItem, { kind: "user" }>[] = [];
   const turnOf = (id: string): TailTurn => {
     let turn = turns.get(id);
     if (turn === undefined) {
-      // A turn that ran already when the message was sent is another's: the
-      // store then names no message for it, or the log knew it before.
-      const before = (recorded.get(id)?.seq ?? newest + 1) <= (waiting[0]?.sentAfter ?? -1);
-      const asked = before || turnBubbles?.get(id) === "" ? undefined : waiting.shift();
+      const asked = typed.get(prompts.get(id) ?? "");
       const prompt = asked === undefined ? null : { text: asked.text, seq: null };
-      turn = { prompt, items: [], fresh: false };
+      turn = { prompt, queued: false, items: [], fresh: false };
       turns.set(id, turn);
     }
     return turn;
   };
   for (const row of items) {
-    if (row.kind === "user") {
-      if (row.failure !== "unsent") waiting.push(row);
-      continue;
-    }
+    if (row.kind === "user") continue;
     const { turnId } = row.payload;
     const known = recorded.get(turnId);
+    const at = timeOf(turnId);
     // A sub-agent's question names a turn that is none of this thread's.
     if (row.kind === "permission" && known === undefined) continue;
     const turn = turnOf(turnId);
     if (row.kind === "permission" || Number(row.id) <= newest) continue;
     turn.fresh = true;
-    // A result alone stands here as a call without a name, though the log may hold that call.
-    if (row.kind === "tool_call" && known?.calls.some(({ id }) => id === row.payload.toolUseId)) {
-      continue;
+    if (row.kind === "tool_call") {
+      // A result alone stands here as a call without a name, though the log may hold that call.
+      if (known?.calls.some(({ id }) => id === row.payload.toolUseId)) continue;
+      if (row.result === null && held.has(`${turnId} ${row.payload.name}`)) continue;
     }
     const item = tailItem(row, at);
     if (item !== null) turn.items.push(item);
@@ -464,13 +547,14 @@ function tailTurns(
     const seq = Number.MAX_SAFE_INTEGER - streaming.size + index;
     index += 1;
     const turn = turnOf(turnId);
+    const at = timeOf(turnId);
     turn.fresh = true;
     if (isSaid(words)) {
       turn.items.push({ kind: kind === "thinking" ? "think" : "say", seq, at, text: words });
     }
   }
   for (const { id, text: words } of waiting) {
-    turns.set(id, { prompt: { text: words, seq: null }, items: [], fresh: true });
+    turns.set(id, { prompt: { text: words, seq: null }, queued: true, items: [], fresh: true });
   }
   return turns;
 }
@@ -517,13 +601,15 @@ function isWhole({ tears }: Recording, lane: Lane | undefined, seq: number): boo
 }
 
 /** Whether `old` still says all there is of `turn`: nothing new was heard, and no question moved. */
-function stands(old: ThreadTurn, turn: Turn, recording: Recording): boolean {
+function stands(old: ThreadTurn, turn: Turn, recording: Recording, answers: Answers): boolean {
   return (
     old.turn === turn &&
     old.items.every(
       (item) =>
         item.seq <= turn.lastSeq &&
-        (item.kind !== "ask" || item.request === recording.requests.get(item.seq)),
+        (item.kind !== "ask" ||
+          (item.request === recording.requests.get(item.seq) &&
+            item.answer === (answers.get(item.seq) ?? null))),
     )
   );
 }
@@ -538,6 +624,7 @@ export function turnsOf(
   const lane = recording.lanes.get(thread);
   const newest = recording.log.seqAt(Number.POSITIVE_INFINITY);
   const known = new Map(previous.map((turn) => [turn.id, turn]));
+  const answers = tail?.answers ?? NO_ANSWERS;
   const recorded = new Map((lane?.turns ?? []).map((turn) => [turn.id, turn]));
   const heard: ReadonlyMap<string, TailTurn> =
     tail === null ? new Map() : tailTurns(tail, recorded, newest, recording.now);
@@ -545,11 +632,14 @@ export function turnsOf(
   const early = [...heard].flatMap(([id, { prompt, items, fresh }]) =>
     recorded.has(id) || !fresh || (prompt === null && items.length === 0)
       ? []
-      : [known.get(id)?.turn ?? openTurn(id, thread, newest + 1, recording.now)],
+      : [
+          known.get(id)?.turn ??
+            openTurn(id, thread, newest + 1, tail?.at?.get(id) ?? recording.now),
+        ],
   );
   const turns = [...recorded.values(), ...early].map((turn, index): ThreadTurn => {
     const { id } = turn;
-    const { prompt = null, items: live = [] } = heard.get(id) ?? {};
+    const { prompt = null, queued = false, items: live = [] } = heard.get(id) ?? {};
     const seq = recorded.has(id) ? turn.seq : Number.POSITIVE_INFINITY;
     const number = isWhole(recording, lane, seq) ? index + 1 : null;
     const old = known.get(id);
@@ -558,13 +648,13 @@ export function turnsOf(
       live.length === 0 &&
       old.number === number &&
       old.prompt?.text === prompt?.text &&
-      stands(old, turn, recording)
+      stands(old, turn, recording, answers)
     ) {
       return old;
     }
-    const items = [...(recorded.has(id) ? recordedItems(recording, turn) : []), ...live];
+    const items = [...(recorded.has(id) ? recordedItems(recording, turn, answers) : []), ...live];
     const receipt = receiptOf(turn, items);
-    return { id, number, prompt, turn, items, files: filesOf(items, lane), receipt };
+    return { id, number, prompt, queued, turn, items, files: filesOf(items, lane), receipt };
   });
   const same = previous.length === turns.length && turns.every((turn, i) => turn === previous[i]);
   return same ? previous : turns;

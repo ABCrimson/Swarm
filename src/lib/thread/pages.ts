@@ -43,9 +43,9 @@ export function pagesOf(
   const torn = recording !== null && recording.tears.length > 0;
   for (const [index, turn] of turns.entries()) {
     const previous = turns[index - 1] ?? null;
-    // With nothing torn, only the first can go on before what is loaded.
+    // With nothing torn, only the first can go on before what is loaded. Without the log nobody knows.
     const partial =
-      recording !== null && (torn || index === 0) && partlyLoaded(recording, turn.turn);
+      recording === null || ((torn || index === 0) && partlyLoaded(recording, turn.turn));
     const page = pages.at(-1);
     if (page === undefined || page.length >= PAGE_TURNS || known.has(turn.id)) {
       pages.push([{ turn, previous, partial }]);

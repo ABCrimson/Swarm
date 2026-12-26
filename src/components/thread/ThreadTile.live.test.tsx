@@ -1,0 +1,269 @@
+// What the thread's tile says while things happen: the turn that runs and the
+// message behind it, a question and its answer, a turn that broke off, a log
+// that cannot be read. Over the real stores; only the feed is a stand-in.
+
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ThreadTile } from "#components/thread/ThreadTile";
+import { useThreads } from "#hooks/useThreads";
+import type { AgentSessionSnapshot } from "#lib/agent-events";
+import type { DomainEvent } from "#lib/event-bus";
+import type { FeedState } from "#lib/recorder/feed";
+import { foldLog } from "#lib/recorder/recording";
+import { agentPermissionRespond, agentSendTurn } from "#lib/tauri";
+import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-sessions";
+import { useAnswers } from "#store/answers";
+import { useWorkerStore } from "#store/workers";
+import { installIntersectionObserver } from "#test/intersection-observer";
+
+const feed = vi.hoisted(() => ({ state: null as FeedState | null, retry: vi.fn() }));
+vi.mock("#hooks/useRecorderFeed", () => ({ useRecorderFeed: () => feed }));
+vi.mock("#lib/tauri", async (original) => ({
+  ...(await original<typeof import("#lib/tauri")>()),
+  agentPermissionRespond: vi.fn(),
+  agentSendTurn: vi.fn(),
+}));
+
+const W = "00000000-0000-4000-8000-00000000000a";
+const NOW = 1_798_117_260_000;
+const MIN = 60_000;
+
+const session: AgentSessionSnapshot = {
+  workerId: W,
+  provider: "claude_code",
+  sessionKey: "own",
+  model: "",
+  cwd: "/w",
+  capabilities: {
+    partialDeltas: true,
+    resume: true,
+    nativeCost: true,
+    permissionModes: [],
+    cancelGranularity: "graceful",
+    interruptMidturn: false,
+    worktreeAware: true,
+    interactivePermissions: true,
+  },
+  trustTier: "standard",
+  startedAtMs: NOW - MIN,
+  turn: null,
+  openPermissions: [],
+};
+const chat = useAgentSessionStore.getState;
+
+const event = (seq: number, type: string, payload: object = {}): DomainEvent => ({
+  seq,
+  ts: NOW - MIN + seq * 1000,
+  type,
+  payload: { workerId: W, ...payload },
+});
+const spawned = event(1, "worker_spawned", { name: "Tides" });
+const says = (seq: number, turnId: string, text: string): DomainEvent =>
+  event(seq, "agent_block", {
+    turnId,
+    blockIndex: 0,
+    kind: "text",
+    content: { type: "text", text },
+  });
+const calls = (seq: number, turnId: string, name: string, input: object): DomainEvent =>
+  event(seq, "agent_tool_call", { turnId, toolUseId: `c${seq}`, name, input });
+const settles = (seq: number, turnId: string, more: object = {}): DomainEvent =>
+  event(seq, "agent_turn_settled", { turnId, status: "ok", durationMs: 1000, ...more });
+const COMMAND = { command: "rm -r build" };
+const asks = (seq: number, turnId: string): DomainEvent =>
+  event(seq, "agent_permission_request", {
+    turnId,
+    requestId: `q${seq}`,
+    tool: "Bash",
+    input: COMMAND,
+  });
+
+let log: DomainEvent[];
+/** The chat hears `events`, and the log holds them unless `recorded` says that it is not there yet. */
+function hear(events: readonly DomainEvent[], recorded = true): void {
+  act(() => {
+    for (const one of events) {
+      if (one.type.startsWith("agent_")) chat().applyEvent(one as unknown as AgentTranscriptEvent);
+    }
+  });
+  if (!recorded) return;
+  log.push(...events);
+  feed.state = {
+    status: "ready",
+    error: null,
+    recording: foldLog(log, NOW),
+    earlier: null,
+    loadingEarlier: false,
+    earlierError: null,
+  };
+}
+const type = (id: string, text: string): void => act(() => chat().addUserTurn(W, id, text));
+
+function Thread(): React.ReactNode {
+  const row = useThreads().rows.get(W);
+  return row === undefined ? null : (
+    <>
+      <output aria-label="State">{row.status.kind}</output>
+      <ThreadTile thread={row} onBack={() => {}} onWorkers={() => {}} />
+    </>
+  );
+}
+const state = () => screen.getByRole("status", { name: "State" }).textContent;
+/** The tile's own spoken line. */
+const spoken = () =>
+  screen.getAllByRole("status").find((one) => one.parentElement?.hasAttribute("data-tile") === true)
+    ?.textContent;
+const card = () => screen.queryByRole("region", { name: "Waiting For Your Answer" });
+/** Each turn: its heading, the line that says what it does now, and the verbs of its steps. */
+const turns = () =>
+  screen.queryAllByRole("article").map((turn) => ({
+    asked: turn.querySelector("h2")?.textContent,
+    now: turn.querySelector(".now")?.textContent ?? null,
+    steps: [...turn.querySelectorAll(".step-line")].map((line) =>
+      [...line.querySelectorAll(".verb, .target, .lost")].map((part) => part.textContent).join(" "),
+    ),
+  }));
+const NONE = "The Message For This Turn Was Not Saved";
+
+describe("the tile while its thread lives", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    installIntersectionObserver({ intersecting: true });
+    log = [];
+    useAnswers.setState({ answers: new Map() });
+    useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+    useWorkerStore.setState({
+      listed: true,
+      workers: new Map([[W, { id: W, state: "running", startedAt: "2026-12-24T12:00:00Z" }]]),
+    });
+    chat().setSession(W, session, 0);
+    vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue(undefined);
+    vi.mocked(agentSendTurn).mockReset().mockResolvedValue(undefined);
+  });
+
+  it("keeps the running turn's line on it, and calls the message behind it queued", () => {
+    hear([spawned, calls(2, "A", "Bash", { command: "pnpm build" })]);
+    render(<Thread />);
+    expect(turns()).toMatchObject([{ asked: NONE, now: "Working 58 s" }]);
+    type("mine", "Then Do This");
+    expect(turns()).toMatchObject([
+      { asked: NONE, now: "Working 58 s" },
+      { asked: "Then Do This", now: "Queued" },
+    ]);
+    expect(screen.getAllByRole("img", { name: "Queued" })).toHaveLength(1);
+  });
+
+  it("asks a question once, in the dock, while a message is queued", () => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    render(<Thread />);
+    type("mine", "Then Do This");
+    expect(card()).not.toBeNull();
+    expect(turns()).toMatchObject([
+      { now: expect.stringMatching(/^Waiting For Your Answer/), steps: [] },
+      { asked: "Then Do This", now: "Queued", steps: [] },
+    ]);
+  });
+
+  it.each([
+    ["Allow Once", "Allowed", ["Running rm -r build", "Allowed rm -r build"]],
+    ["Deny", "Denied", ["Denied rm -r build"]],
+  ] as const)("says after %s what was answered, before the log does", async (name, said, steps) => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    render(<Thread />);
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    fireEvent.click(screen.getByRole("button", { name }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(card()).toBeNull();
+    expect(turns()).toMatchObject([{ now: expect.stringMatching(/^Working/), steps }]);
+    expect(spoken()).toBe(said);
+  });
+
+  it("says what the classic chat answered", () => {
+    hear([spawned, calls(2, "A", "Bash", COMMAND), asks(3, "A")]);
+    render(<Thread />);
+    act(() => void chat().setPermissionState(W, "q3", "deny"));
+    expect(turns()[0]?.steps).toEqual(["Denied rm -r build"]);
+  });
+
+  it("works from the first streamed word, which no log holds, and is queued until then", () => {
+    hear([spawned, says(2, "A", "Done."), settles(3, "A")]);
+    render(<Thread />);
+    expect(state()).toBe("finished");
+    type("mine", "And The Moon?");
+    expect(state()).toBe("queued");
+    vi.setSystemTime(NOW + 3000);
+    hear(
+      [event(63, "agent_turn_delta", { turnId: "B", blockIndex: 0, kind: "text", text: "It " })],
+      false,
+    );
+    expect(state()).toBe("working");
+    expect(turns().at(-1)).toMatchObject({ asked: "And The Moon?", now: "Working 0 s" });
+  });
+
+  it("works for a new thread too, whose log holds only its beginning", () => {
+    hear([spawned]);
+    render(<Thread />);
+    expect(state()).toBe("new");
+    type("mine", "Begin");
+    expect(state()).toBe("queued");
+    hear(
+      [event(4, "agent_turn_delta", { turnId: "B", blockIndex: 0, kind: "text", text: "It " })],
+      false,
+    );
+    expect(state()).toBe("working");
+  });
+
+  it.each([
+    ["cut", { status: "error", error: "Process Exited Without A Receipt" }],
+    ["interrupted", { status: "error", error: "Cancelled" }],
+  ])("does not call a step done that has no result in a turn that was %s", (_, more) => {
+    hear([
+      spawned,
+      calls(2, "A", "Edit", { file_path: "/w/a.ts", old_string: "a", new_string: "b" }),
+      settles(3, "A", more),
+    ]);
+    render(<Thread />);
+    fireEvent.click(screen.getByRole("button", { name: /Step|Edited/, expanded: false }));
+    expect(turns()[0]?.steps).toEqual(["Began /w/a.ts No Result Recorded"]);
+    fireEvent.click(screen.getByRole("button", { name: /Began/ }));
+    expect(screen.getAllByText("No Result Recorded")).toHaveLength(2);
+    expect(screen.queryByText(/Yet$/)).toBeNull();
+  });
+
+  it("shows what this window hears while the log cannot be read, and that this is not all", async () => {
+    hear([spawned]);
+    const { rerender } = render(<Thread />);
+    feed.state = { ...(feed.state as FeedState), status: "failed", error: "disk", recording: null };
+    rerender(<Thread />);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "Hello There" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(agentSendTurn).toHaveBeenCalledWith(W, "Hello There");
+    vi.setSystemTime(NOW + 5000);
+    hear([says(65, "A", "The Answer.")], false);
+    expect(turns()).toMatchObject([{ asked: "Hello There" }]);
+    expect(screen.getByText("The Answer.")).toBeVisible();
+    expect(screen.getByRole("article").querySelector("time")).toHaveAttribute(
+      "datetime",
+      new Date(NOW + 5000).toISOString(),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("The Log Could Not Be Read. disk");
+    // An end that says what was changed would speak for a turn nobody read whole.
+    hear([settles(66, "A", { status: "error", error: "x" })], false);
+    expect(screen.queryByText(/Nothing Was Changed/)).toBeNull();
+    feed.state = { ...(feed.state as FeedState), status: "loading", error: null };
+    rerender(<Thread />);
+    expect(screen.getByText("Reading The Log")).toBeVisible();
+    expect(screen.getByText("The Answer.")).toBeVisible();
+  });
+
+  it("does not say that a command runs which waits for an answer, while the log cannot be read", () => {
+    hear([spawned]);
+    feed.state = { ...(feed.state as FeedState), status: "failed", error: "disk", recording: null };
+    render(<Thread />);
+    hear([says(8, "A", "Now."), calls(9, "A", "Bash", COMMAND), asks(10, "A")], false);
+    expect(turns()[0]?.steps).toEqual([]);
+    act(() => void chat().setPermissionState(W, "q10", "allow"));
+    expect(turns()[0]?.steps).toEqual(["Running rm -r build"]);
+  });
+});
