@@ -42,7 +42,13 @@ const DENIAL_SUBCLASS_LABELS: Readonly<Record<string, string>> = {
   redirection_guard: "Redirection Blocked",
 };
 
-function permissionLabel(state: PermissionState, subclass: string | null | undefined): string {
+/** What the log says ended a question comes first; the state alone covers the rest. */
+function permissionLabel(
+  { state, by }: Pick<PermissionItem, "state" | "by">,
+  subclass: string | null | undefined,
+): string {
+  if (by === "timeout") return "Nobody Answered In Time";
+  if (by === "provider") return "Withdrawn By The Agent";
   switch (state) {
     case "report":
       return (subclass && DENIAL_SUBCLASS_LABELS[subclass]) || "Permission Denied";
@@ -387,17 +393,19 @@ function PermissionRow({
   const answer = async (decision: PermissionDecision) => {
     const { setPermissionState } = useAgentSessionStore.getState();
     setPermissionState(workerId, payload.requestId, "answering");
-    // Both outcomes move the row only while it is still `answering`: the
-    // turn may settle (row -> `expired`) before the answer resolves.
+    // Both outcomes move the row only while it is still `answering`: the log
+    // may say how the question ended before the answer resolves.
     try {
-      await agentPermissionRespond(workerId, payload.requestId, decision);
-      setPermissionState(workerId, payload.requestId, decision, "answering");
+      const reply = await agentPermissionRespond(workerId, payload.requestId, decision);
+      const counted = reply === null || reply.applied;
+      setPermissionState(workerId, payload.requestId, counted ? decision : "gone", "answering");
     } catch (err) {
       if (setPermissionState(workerId, payload.requestId, "pending", "answering")) {
         toast.error(`Permission Answer Failed: ${escapeForDisplay(errorMessage(err))}`);
-        // A list that closed the question meanwhile left the row to its answer. Both
-        // providers take a second answer to a closed question without an error, so
-        // the row must not go on offering one.
+        // An answer that could not be written leaves the question open, and one that
+        // came after its end says `applied: false`. But a list that closed the question
+        // meanwhile left the row to its answer, so the list is read again: the row must
+        // not go on offering what the server no longer asks.
         readSessionList().catch((unread: unknown) => {
           console.warn("AgentChat: the session list could not be read", unread);
         });
@@ -413,7 +421,7 @@ function PermissionRow({
     >
       <div className={PERMISSION_HEADER}>
         <Pill tone={PERMISSION_TONE[state]} size="sm">
-          {permissionLabel(state, payload.denialSubclass)}
+          {permissionLabel(item, payload.denialSubclass)}
         </Pill>
         <span className={PERMISSION_TOOL}>{escapeForDisplay(payload.tool)}</span>
       </div>
@@ -584,16 +592,17 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
     const bubbleId = crypto.randomUUID();
     useAgentSessionStore.getState().addUserTurn(workerId, bubbleId, text);
     setDraftEmpty(true);
-    agentSendTurn(workerId, text).catch((err: unknown) => {
-      // Never admitted (e.g. the scheduler queue is full): no settle
-      // will arrive for it, so the bubble fails here.
+    agentSendTurn(workerId, text, bubbleId).catch((err: unknown) => {
+      // Refused (e.g. the scheduler queue is full): nothing was recorded and
+      // no settle will arrive for it, so the bubble fails here. If only the
+      // reply was lost, the log still names this bubble, and it is not counted twice.
       useAgentSessionStore.getState().failUserTurn(workerId, bubbleId);
       toast.error(`Send Turn Failed: ${escapeForDisplay(errorMessage(err))}`);
     });
   };
 
   const cancel = () => {
-    // A turn has no id until its first event. A Cancel pressed before that is
+    // A turn has no id until it starts. A Cancel pressed before that is
     // kept in the store, and `useAgentSessionEvents` sends it when the id
     // arrives; the button is busy meanwhile.
     const turnId = transcript.currentTurnId;

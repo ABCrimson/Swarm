@@ -110,8 +110,8 @@ beforeEach(() => {
   useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
   vi.mocked(invoke).mockReset().mockResolvedValue([]);
   vi.mocked(listAgentSessions).mockReset().mockResolvedValue(null);
-  vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue(undefined);
-  vi.mocked(agentSendTurn).mockReset().mockResolvedValue(undefined);
+  vi.mocked(agentPermissionRespond).mockReset().mockResolvedValue(null);
+  vi.mocked(agentSendTurn).mockReset().mockResolvedValue(null);
 });
 
 afterEach(() => vi.useRealTimers());
@@ -377,7 +377,7 @@ describe("an answer to a listed question", () => {
   });
 
   it("reads the list when it failed, and offers nothing the server has closed", async () => {
-    const answered = Promise.withResolvers<void>();
+    const answered = Promise.withResolvers<null>();
     vi.mocked(agentPermissionRespond).mockReturnValue(answered.promise);
     vi.mocked(listAgentSessions).mockResolvedValue(list());
     hydrate(list(question()));
@@ -430,7 +430,7 @@ describe("an answer to a listed question", () => {
 
     fireEvent.keyDown(box, { key: "Enter" });
     await settle();
-    expect(agentSendTurn).toHaveBeenCalledExactlyOnceWith(W, "half a thought");
+    expect(agentSendTurn).toHaveBeenCalledExactlyOnceWith(W, "half a thought", expect.any(String));
   });
 });
 

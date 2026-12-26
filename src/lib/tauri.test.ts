@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as z from "zod";
 import {
   AgentSpawnCommandError,
+  agentPermissionRespond,
+  agentSendTurn,
   agentSpawn,
   checkForUpdates,
   createSession,
@@ -409,6 +411,33 @@ describe("listAgentSessions", () => {
 
     await expect(listAgentSessions()).resolves.toBeNull();
     expect(tauriInvoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("agentSendTurn and agentPermissionRespond", () => {
+  it("reads the replies of a send and of an answer, and an old daemon's silence", async () => {
+    const reply = { requestId: "aaaaaaaa-0000-4000-8000-000000000001", seq: 7 };
+    vi.mocked(tauriInvoke).mockResolvedValueOnce(reply).mockResolvedValueOnce(null);
+    await expect(agentSendTurn("w", "Go", "mine")).resolves.toEqual(reply);
+    expect(tauriInvoke).toHaveBeenLastCalledWith("agent_send_turn", {
+      workerId: "w",
+      prompt: "Go",
+      clientRequestId: "mine",
+    });
+    await expect(agentSendTurn("w", "Go")).resolves.toBeNull();
+    expect(Object.keys(vi.mocked(tauriInvoke).mock.lastCall?.[1] ?? {})).toEqual([
+      "workerId",
+      "prompt",
+    ]);
+    vi.mocked(tauriInvoke)
+      .mockResolvedValueOnce({ applied: false })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ applied: "yes" });
+    await expect(agentPermissionRespond("w", "r", "deny", "No")).resolves.toEqual({
+      applied: false,
+    });
+    await expect(agentPermissionRespond("w", "r", "deny")).resolves.toBeNull();
+    await expect(agentPermissionRespond("w", "r", "deny")).rejects.toThrow("Unexpected Shape");
   });
 });
 

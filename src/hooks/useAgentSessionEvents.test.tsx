@@ -174,6 +174,22 @@ describe("useAgentSessionEvents", () => {
     expect(listAgentSessions).toHaveBeenCalledTimes(2);
   });
 
+  it("does not read the list for the ending of a message that follows its worker's kill", async () => {
+    const workerId = "44444444-5555-4666-8777-000000000000";
+    vi.mocked(listAgentSessions).mockResolvedValue(list(5));
+    renderHook(() => useAgentSessionEvents());
+    attach();
+    await vi.waitFor(() => expect(useAgentSessionStore.getState().listed).toBe(true));
+
+    registered.get("worker_killed")?.({ seq: 6, payload: { workerId } });
+    registered.get("agent_turn_settled")?.({
+      seq: 7,
+      payload: { workerId, turnId: "fresh", status: "error", error: "Stopped", durationMs: 0 },
+    });
+    expect(listAgentSessions).toHaveBeenCalledTimes(1);
+    expect(useAgentSessionStore.getState().transcripts.has(workerId)).toBe(false);
+  });
+
   it("does not bring a killed worker's session back from a list read before the kill", async () => {
     const workerId = "22222222-3333-4333-8444-777777777777";
     vi.mocked(listAgentSessions).mockResolvedValue(list(9, workerId));

@@ -277,18 +277,33 @@ export async function agentSpawn(
   return parseResponse(z.uuid(), raw, "Agent Spawn Returned An Invalid Worker ID.");
 }
 
+const SentTurnSchema = z.object({ requestId: z.uuid(), seq: z.int().nonnegative() });
+
 /**
- * Sends one turn to `workerId`'s attached agent session (Claude Code or
- * Codex; Rust's `agent_send_turn`). Resolves once the backend scheduler
- * admits the turn, not when it completes: the transcript renders from
- * the `agent_*` event stream. Rejects when `workerId` is not a UUID, the
- * admission queue is full, or a kill is closing the worker. A worker with
- * no attached session is not rejected: the turn is admitted and settles as
- * an error `agent_turn_settled` receipt (`No Live Session For This
- * Worker: ...`).
+ * Sends one message to `workerId`'s attached agent session (Claude Code or
+ * Codex; Rust's `agent_send_turn`). Resolves once the message is recorded and
+ * queued, not when its turn completes: the transcript renders from the
+ * `agent_*` event stream. What comes back is the request: its `requestId`,
+ * which its start (`agent_turn_dispatched`) and its ending
+ * (`agent_turn_settled`) carry, and the `seq` of its `agent_turn_requested`.
+ * `clientRequestId` is the caller's own id for the message, and that event
+ * repeats it. `null` from a daemon that answers nothing: the message was taken.
+ *
+ * Rejects when `workerId` is not a UUID, the worker has no attached session,
+ * the queue is full, or a kill is closing the worker; nothing is recorded then.
  */
-export async function agentSendTurn(workerId: string, prompt: string): Promise<void> {
-  return invoke<void>("agent_send_turn", { workerId, prompt });
+export async function agentSendTurn(
+  workerId: string,
+  prompt: string,
+  clientRequestId?: string,
+): Promise<{ requestId: string; seq: number } | null> {
+  const raw = await invoke("agent_send_turn", {
+    workerId,
+    prompt,
+    ...(clientRequestId !== undefined && { clientRequestId }),
+  });
+  if (raw == null) return null;
+  return parseResponse(SentTurnSchema, raw, "Agent Send Turn Returned An Unexpected Shape.");
 }
 
 /**
@@ -339,6 +354,8 @@ export async function agentProbe(
   return parseResponse(ProbeReportSchema, raw, "Agent Probe Returned An Unexpected Shape.");
 }
 
+const PermissionAnswerSchema = z.object({ applied: z.boolean() });
+
 /**
  * Answers a pending `agent_permission_request` (Rust's
  * `agent_permission_respond`): a real round trip for both providers
@@ -348,13 +365,31 @@ export async function agentProbe(
  * request carries no `suggestedDecision` (see
  * `AgentPermissionRequestPayloadSchema`); one with a suggested decision
  * reports a decision already made.
+ *
+ * `applied` says whether the answer counted: `false` when the question had
+ * ended before it, and its `agent_permission_resolved` says how. `null` from a
+ * daemon that answers nothing: the answer counted. Rejects when the answer
+ * could not be written, which leaves the question open. `note` goes with the
+ * answer, for the agent and the log.
  */
 export async function agentPermissionRespond(
   workerId: string,
   requestId: string,
   decision: PermissionDecision,
-): Promise<void> {
-  return invoke<void>("agent_permission_respond", { workerId, requestId, decision });
+  note?: string,
+): Promise<{ applied: boolean } | null> {
+  const raw = await invoke("agent_permission_respond", {
+    workerId,
+    requestId,
+    decision,
+    ...(note !== undefined && { note }),
+  });
+  if (raw == null) return null;
+  return parseResponse(
+    PermissionAnswerSchema,
+    raw,
+    "Agent Permission Respond Returned An Unexpected Shape.",
+  );
 }
 
 /** Pauses a running worker (`pause_worker`). */
