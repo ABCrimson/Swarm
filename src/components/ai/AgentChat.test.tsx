@@ -452,6 +452,28 @@ describe("AgentChat", () => {
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req-held", decision);
   });
 
+  it("keeps the repeats of a held Enter from answering after a restart of the arming", () => {
+    render(<Harness />);
+    startSession("claude_code", { interactivePermissions: true });
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "req-repeat",
+      tool: "Bash",
+      input: { command: "ls" },
+    });
+    arm();
+    const button = screen.getByRole("button", { name: "Allow" });
+
+    fireEvent.keyDown(button, { key: "Enter" });
+    act(() => window.dispatchEvent(new Event("focus")));
+    arm();
+    // The browser clicks on a repeat that is not prevented, and fireEvent returns false for one that is.
+    expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
+    // The repeat is the same press, so it does not note the new round.
+    fireEvent.click(button, { detail: 0 });
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+  });
+
   it("returns keyboard focus to the message input after a keyboard answer", async () => {
     const user = userEvent.setup();
     render(<Harness />);

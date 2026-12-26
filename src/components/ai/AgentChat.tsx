@@ -281,7 +281,16 @@ function AnswerButton({
   };
   return (
     // The wrapper takes the pointerdown: a disabled button never gets one.
-    <span className="flex" onPointerDownCapture={note} onKeyDownCapture={note}>
+    <span
+      className="flex"
+      onPointerDownCapture={note}
+      onKeyDownCapture={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        if (!event.repeat) note();
+        // A browser clicks a button on every repeat of a held Enter, and the click does not say so.
+        else if (event.key === "Enter") event.preventDefault();
+      }}
+    >
       <Button
         ref={button}
         size="sm"
