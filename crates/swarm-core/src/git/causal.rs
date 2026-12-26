@@ -160,6 +160,10 @@ pub struct CausalTurn {
     /// range; `None` when no settlement was observed in range (the turn
     /// was still open at `seqTo`, or settled outside the window).
     pub status: Option<String>,
+    /// `true` when that settlement says that a person stopped the turn, which
+    /// is no failure; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled: Option<bool>,
     /// Tool calls this turn issued, in seq order.
     pub tool_calls: Vec<CausalToolCall>,
 }
@@ -380,6 +384,9 @@ pub fn build_ship_context(
                     if let Some(status) = payload_str(payload, "status") {
                         turn.status = Some(status.to_owned());
                     }
+                    turn.cancelled = payload
+                        .get("cancelled")
+                        .and_then(serde_json::Value::as_bool);
                 }
             }
             "commit_created" => {
@@ -445,6 +452,7 @@ impl TurnTable {
         self.turns.push(CausalTurn {
             turn_id: turn_id.to_owned(),
             status: None,
+            cancelled: None,
             tool_calls: Vec::new(),
         });
         let index = self.turns.len() - 1;
@@ -866,6 +874,31 @@ mod tests {
             let ctx = build_ship_context(events, me, 3, 9, false);
             assert_eq!(ctx.turns.len(), turns, "{more}");
         }
+    }
+
+    /// A person stopped one of the two turns, and only the settle can say so: a
+    /// ship must not tell of it as a failure.
+    #[test]
+    fn test_a_turn_that_a_person_stopped_says_so() {
+        let me = Uuid::new_v4();
+        let settle = |seq, turn: &str, cancelled: Option<bool>| {
+            let mut payload = serde_json::json!({
+                "workerId": me, "turnId": turn, "status": "error", "durationMs": 788,
+            });
+            if let Some(cancelled) = cancelled {
+                payload["cancelled"] = cancelled.into();
+            }
+            ev(seq, "agent_turn_settled", payload)
+        };
+        let events = vec![settle(1, "stopped", Some(true)), settle(2, "failed", None)];
+        let ctx = serde_json::to_value(build_ship_context(events, me, 0, 9, false)).unwrap();
+        assert_eq!(
+            ctx["turns"],
+            serde_json::json!([
+                { "turnId": "stopped", "status": "error", "cancelled": true, "toolCalls": [] },
+                { "turnId": "failed", "status": "error", "toolCalls": [] },
+            ])
+        );
     }
 
     /// A turn that has only begun is a turn.

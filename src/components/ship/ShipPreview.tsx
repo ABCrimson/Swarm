@@ -144,7 +144,7 @@ interface CausalTableRow {
 /** Every tool call across every turn, one row per call — the same shape as `renderCausalRecordSection`'s markdown table. */
 function causalTableRows(turns: readonly CausalTurn[]): CausalTableRow[] {
   return turns.flatMap((turn, turnIndex) => {
-    const turnLabel = `${turnIndex + 1} (${turnStatusLabel(turn.status)})`;
+    const turnLabel = `${turnIndex + 1} (${turnStatusLabel(turn)})`;
     return turn.toolCalls.map((call, callIndex) => ({
       key: `${turn.turnId}-${callIndex}`,
       turnLabel,

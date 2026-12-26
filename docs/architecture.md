@@ -418,7 +418,8 @@ page's title comes from it.
 `EventLog::events_for_worker_between` (worker and type filtered in SQL, newest first, up to 50,000 rows,
 reporting truncation), and `git::causal::build_ship_context` groups `agent_turn_dispatched`, `agent_block`,
 `agent_tool_call`, `agent_tool_result` and `agent_turn_settled` rows by `turnId` into turns with their tool
-calls, plus the range's `commit_created` rows. A message that was never sent is ended by a settle too, and is
+calls, plus the range's `commit_created` rows. A turn that a person stopped has the settle's `cancelled`, and
+the record calls it "Stopped", not "Failed". A message that was never sent is ended by a settle too, and is
 no turn: a settle that can be one (an error with a `requestId` and no cost, number of turns or duration) counts
 only beside another row of its turn. At most 200 turns are kept
 (`omittedTurnCount` counts the rest). A tool call's target comes from an allowlist of input keys (`path`, `file_path`, `filePath`, `command`, `cmd`,

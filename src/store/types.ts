@@ -369,6 +369,8 @@ const CausalToolCallSchema = z.object({
 const CausalTurnSchema = z.object({
   turnId: z.string(),
   status: z.string().nullable(),
+  /** `true` when a person stopped the turn, whose `status` is `error` then. A daemon of 0.14.1 or older does not say. */
+  cancelled: z.boolean().nullish(),
   toolCalls: z.array(CausalToolCallSchema),
 });
 

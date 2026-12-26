@@ -203,6 +203,19 @@ describe("ShipPreview — Causal Record section", () => {
     expect(screen.getByText("—")).toBeInTheDocument();
   });
 
+  it("does not call a turn that a person stopped a failure", () => {
+    renderPreview({
+      context: makeContext({
+        turns: [
+          makeTurn({ status: "error", cancelled: true }),
+          makeTurn({ turnId: "t2", status: "error" }),
+        ],
+      }),
+    });
+    expect(screen.getByText("1 (Stopped)")).toBeInTheDocument();
+    expect(screen.getByText("2 (Failed)")).toBeInTheDocument();
+  });
+
   it("renders a Pending badge for a tool call with no observed result yet", () => {
     renderPreview({
       context: makeContext({
