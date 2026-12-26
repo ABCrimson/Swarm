@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Markdown } from "#components/thread/Markdown";
@@ -85,6 +85,16 @@ describe("Markdown", () => {
     await user.click(bare ?? document.body);
     expect(open).toHaveBeenCalledTimes(1);
     expect(await navigator.clipboard.readText()).toBe("https://example.com/b");
+  });
+
+  it("opens a page once, and gives it no way back to this one", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    draw("[Docs](https://example.com/a)");
+    const link = screen.getByRole("link");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    // False: the browser does not follow the link by itself as well.
+    expect(fireEvent.click(link)).toBe(false);
+    expect(open).toHaveBeenCalledOnce();
   });
 
   it("loads no image: it is a link to one", () => {
@@ -175,6 +185,73 @@ describe("Markdown", () => {
     let depth = 0;
     for (let at = page.querySelector("p, li"); at !== null; at = at.firstElementChild) depth += 1;
     expect(depth).toBeLessThan(100);
+  });
+
+  /** Small texts that ask for much, and how many cells they would make. */
+  const table = (columns: number, rows: number, row = "|x") =>
+    `|${"a|".repeat(columns)}\n|${"-|".repeat(columns)}\n${`${row}\n`.repeat(rows)}`;
+
+  it("shows a table as it was written when its cells are more than its letters", () => {
+    const start = performance.now();
+    const page = draw(`${table(2000, 2000)}\nThe end`);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(page.querySelector("table")).toBeNull();
+    // Not `toHaveTextContent`: it would print all of it when it fails.
+    expect(page.querySelector(".raw")?.textContent?.match(/\|x/g)).toHaveLength(2000);
+    expect(page.lastElementChild?.textContent).toMatch(/The end$/);
+  });
+
+  it("is not stalled by many small tables that are padded", () => {
+    const start = performance.now();
+    const page = draw(`${table(60, 60)}\n\n`.repeat(100));
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(page.querySelectorAll("td").length).toBeLessThan(60_000);
+  });
+
+  it("draws a table whose rows leave a few cells out, and a long one that is full", () => {
+    expect(draw(table(20, 15)).querySelectorAll("td")).toHaveLength(300);
+    expect(draw(table(4, 500, "| a | b | c | d |")).querySelectorAll("tr")).toHaveLength(501);
+  });
+
+  it("reads thousands of addresses in time that grows as they do", () => {
+    const named = (count: number, line: (index: number) => string) =>
+      Array.from({ length: count }, (_, index) => line(index)).join("");
+    const start = performance.now();
+    draw(named(4000, (index) => `[a${index}]: https://x.example/${index}\n`));
+    // Each paragraph names one, and all of them stand below.
+    const page = draw(
+      named(1000, (index) => `See [a${index}].\n\n`) +
+        named(1000, (index) => `[a${index}]: https://x.example/${index}\n`),
+    );
+    expect(performance.now() - start).toBeLessThan(3000);
+    expect(page.querySelectorAll("a")).toHaveLength(1000);
+  });
+
+  it("does not write a long address out for each place that leads to it", () => {
+    const page = draw(`${"[a] ".repeat(3000)}\n\n[a]: https://x.example/${"y".repeat(20_000)}`);
+    expect(page.textContent.length).toBeLessThan(200_000);
+    expect(page).toHaveTextContent("[a]");
+  });
+
+  it("finds an address by its name as Markdown reads names", () => {
+    draw(
+      "[One  Two], [text][One two], ![pic][ONE TWO] and [x][]\n\n[one two]: https://a.example\n[X]: https://b.example",
+    );
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+      "https://a.example",
+      "https://a.example",
+      "https://a.example",
+      "https://b.example",
+    ]);
+  });
+
+  it("does not draw a block again for an address that it does not name", () => {
+    const text = "See [the docs][1].\n\nText with [another][2].\n\n[1]: https://example.com/a";
+    const { container, rerender } = render(<Markdown text={text} />);
+    const first = container.querySelector("a");
+    act(() => rerender(<Markdown text={`${text}\n[2]: https://example.com/b`} />));
+    expect(container.querySelectorAll("a")).toHaveLength(2);
+    expect(container.querySelector("a")).toBe(first);
   });
 
   it("marks no more invisible characters in many pieces than in one", () => {

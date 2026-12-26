@@ -1,4 +1,12 @@
-import { Lexer, type MarkedToken, type Token, type Tokens, type TokensList } from "marked";
+import {
+  getDefaults,
+  Lexer,
+  type MarkedToken,
+  type Token,
+  Tokenizer,
+  type Tokens,
+  type TokensList,
+} from "marked";
 import { Fragment } from "react";
 import { toast } from "sonner";
 import { shareOfMarks } from "#components/thread/Prose";
@@ -9,6 +17,25 @@ import { isTauri } from "#lib/tauri";
 /** How deep quotes, lists or emphasis may stand in each other. What is deeper is shown as it was written. */
 const DEEPEST = 16;
 
+/** The cells that any table may have. A larger one may have as many as it has letters. */
+const FREE_CELLS = 400;
+
+/**
+ * Marked fills each row up to the width of the head, so a few thousand letters
+ * can ask for millions of cells. Such a table has no head here, and is shown as
+ * it was written.
+ */
+class BoundedTokenizer extends Tokenizer {
+  override table(src: string): Tokens.Table | undefined {
+    const found = this.rules.block.table.exec(src);
+    if (found === null) return undefined;
+    const [raw, head = "", , body = ""] = found;
+    const count = head.split("|").length * body.split("\n").length;
+    if (count <= Math.max(FREE_CELLS, raw.length)) return super.table(src);
+    return { type: "table", raw, header: [], align: [], rows: [] };
+  }
+}
+
 /**
  * Marked reads what is nested by calling itself, once for each level: a few
  * thousand quote signs or stars would end the stack or hold the page for
@@ -17,6 +44,10 @@ const DEEPEST = 16;
 class ShallowLexer extends Lexer {
   #blocks = 0;
   #inlines = 0;
+
+  constructor() {
+    super({ ...getDefaults(), tokenizer: new BoundedTokenizer() });
+  }
 
   override blockTokens(src: string, tokens?: Token[], lastParagraphClipped?: boolean): Token[];
   override blockTokens(
@@ -54,22 +85,42 @@ class ShallowLexer extends Lexer {
 /** What marked gives up on, as it was written. */
 const asWritten = (raw: string): Token => ({ type: "html", raw, text: raw });
 
-interface Cut {
-  /** The text of each block. */
-  readonly raws: readonly string[];
-  /** The addresses that the text names in one place and leads to from others, as JSON. */
+interface Piece {
+  readonly raw: string;
+  /** The addresses that it names and another place of the text gives, as JSON. */
   readonly links: string;
 }
 
+/** What may name an address. Markdown lets a name have 999 letters. */
+const NAMES = /\[((?:\\[\s\S]|[^[\]\\]){1,999})\]/g;
+/** The letters of addresses that any text may write out in all. A longer one may write four times its own. */
+const FREE_LETTERS = 20_000;
+
 /** Cuts `text` into its blocks and reads no line of them yet. */
-function cut(text: string): Cut {
+function cut(text: string): readonly Piece[] {
   try {
     const lexer = new ShallowLexer();
     const tokens = lexer.blockTokens(text.replaceAll(/\r\n?/g, "\n"), lexer.tokens);
-    const raws = tokens.filter(({ type }) => type !== "space").map(({ raw }) => raw);
-    return { raws, links: JSON.stringify(lexer.tokens.links) };
+    const { links } = lexer.tokens;
+    let left = Math.max(FREE_LETTERS, 4 * text.length);
+    // A name that would lead to more than is left stays as it was written.
+    const named = (raw: string): string => {
+      const own: Record<string, unknown> = Object.create(null);
+      for (const [, name = ""] of raw.matchAll(NAMES)) {
+        const label = name.replaceAll(/\s+/g, " ").toLowerCase();
+        const to = Object.hasOwn(links, label) ? links[label] : undefined;
+        if (to === undefined) continue;
+        left -= to.href?.length ?? 0;
+        if (left < 0) return "{}";
+        own[label] = to;
+      }
+      return JSON.stringify(own);
+    };
+    return tokens
+      .filter(({ type }) => type !== "space")
+      .map(({ type, raw }) => ({ raw, links: type === "def" ? "{}" : named(raw) }));
   } catch {
-    return { raws: [text], links: "{}" };
+    return [{ raw: text, links: "{}" }];
   }
 }
 
@@ -290,11 +341,7 @@ function block(token: Token, page: Page, form?: "bare" | "plain"): React.ReactNo
       return table(token, page);
     case "html":
     case "def":
-      return (
-        <p dir="auto" className="raw">
-          {words(token.raw.trimEnd(), page)}
-        </p>
-      );
+      return raw(token.raw, page);
     default:
       return piece(token, page);
   }
@@ -326,7 +373,14 @@ function cells(row: readonly Tokens.TableCell[], page: Page): React.ReactNode[] 
   });
 }
 
-function table({ header, rows }: Tokens.Table, page: Page): React.ReactNode {
+const raw = (text: string, page: Page): React.ReactElement => (
+  <p dir="auto" className="raw">
+    {words(text.trimEnd(), page)}
+  </p>
+);
+
+function table({ raw: text, header, rows }: Tokens.Table, page: Page): React.ReactNode {
+  if (header.length === 0) return raw(text, page);
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset groups controls, and this is a table that scrolls
     <div
@@ -373,11 +427,11 @@ function Block({
  * no element is shown as it was written. Nothing in it loads or acts by itself.
  */
 export function Markdown({ text }: { readonly text: string }): React.ReactElement {
-  const { raws, links } = cut(text);
-  const marks = shareOfMarks(raws.length);
+  const pieces = cut(text);
+  const marks = shareOfMarks(pieces.length);
   return (
     <div className="md">
-      {raws.map((raw, index) => (
+      {pieces.map(({ raw, links }, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: the blocks of one text never change places
         <Block key={index} raw={raw} links={links} marks={marks} />
       ))}
