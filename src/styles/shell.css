@@ -1347,6 +1347,24 @@
     }
   }
 
+  /* What the provider sent for programs is there, and folded. */
+  .ask-more {
+    border-radius: 4px;
+    text-align: start;
+    text-decoration: underline var(--color-spine);
+    text-underline-offset: 3px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-fg-bright);
+    }
+  }
+
+  .ask-body > .out {
+    max-height: 116px;
+    margin-top: 8px;
+  }
+
   /* It moves to the next line whole, where a hyphen in it would break it: only one that is
      longer than the line breaks. */
   .path-name {
@@ -2054,6 +2072,10 @@
       &:focus-visible {
         outline: 0;
       }
+    }
+
+    .ask-body > .out {
+      max-height: none;
     }
 
     /* The ring of the focus is on what scrolls. */

@@ -109,10 +109,27 @@ function saidElsewhere(name: string, value: unknown, codex: boolean, alone: bool
   return codex && (CODEX_NAMES.has(name) || (name === "kind" && value === "command"));
 }
 
+/**
+ * What Codex sends beside a command for the program that asks, and no answer here turns on: the answers
+ * it takes, its own reading of the command, and the rule that an answer for good would add. This one is
+ * allowed once. A name that is not here stays in full view.
+ */
+const FOR_PROGRAMS = new Set([
+  "availableDecisions",
+  "commandActions",
+  "proposedExecpolicyAmendment",
+]);
+
+/** The place where a command runs is one of them only while it is this machine. */
+const isForPrograms = (name: string, value: unknown): boolean =>
+  FOR_PROGRAMS.has(name) || (name === "environmentId" && value === "local");
+
 export interface Exact {
   readonly what: "Command" | "Patch" | "Request";
   /** As recorded: spell the invisible where it is drawn. */
   readonly lines: readonly string[];
+  /** The lines of each field that says nothing to decide on: they stand folded, and are said to be there. */
+  readonly folded: readonly (readonly string[])[];
 }
 
 /** A line break in a file's name would draw the rest of it as a change of its own. */
@@ -142,13 +159,19 @@ export function exactOf(all: Evidence, tool: string, alone = false): Exact {
   const typed = text(command);
   const patch = tool === PATCH && isPatch(changes) ? changes : null;
   const first = typed !== null ? "command" : patch !== null ? "changes" : null;
-  const rest = Object.entries(all).flatMap(([name, value]) =>
-    value == null ||
-    (first !== null && (name === first || saidElsewhere(name, value, codex, alone)))
-      ? []
-      : linesOf(`${name}: ${shown(value)}`),
-  );
-  if (typed !== null) return { what: "Command", lines: [...linesOf(typed), ...rest] };
-  if (patch !== null) return { what: "Patch", lines: [...patch.flatMap(changeLines), ...rest] };
-  return { what: "Request", lines: rest };
+  const folds = typed !== null && tool === "commandExecution" && !alone;
+  const rest: string[] = [];
+  const folded: string[][] = [];
+  for (const [name, value] of Object.entries(all)) {
+    if (value == null) continue;
+    if (first !== null && (name === first || saidElsewhere(name, value, codex, alone))) continue;
+    const lines = linesOf(`${name}: ${shown(value)}`);
+    if (folds && isForPrograms(name, value)) folded.push(lines);
+    else rest.push(...lines);
+  }
+  if (typed !== null) return { what: "Command", lines: [...linesOf(typed), ...rest], folded };
+  if (patch !== null) {
+    return { what: "Patch", lines: [...patch.flatMap(changeLines), ...rest], folded };
+  }
+  return { what: "Request", lines: rest, folded };
 }

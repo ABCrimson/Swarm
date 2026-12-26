@@ -151,6 +151,25 @@ describe("RequestCard", () => {
     ]);
   });
 
+  it("folds what Codex sends for programs under one line that says so", () => {
+    const environmentId = "local";
+    const input = { command: "ls", availableDecisions: ["accept"], environmentId, runsAs: "root" };
+    const asked = { ...requestAt(492_542), seq: 1, input };
+    feed.recording = { ...recording, requests: new Map([[1, asked]]) };
+    show(asked);
+    const well = screen.getByRole("region", { name: "The Exact Command, 2 Lines" });
+    expect(well).toHaveTextContent("ls runsAs: root");
+    const more = button("2 Fields For Programs");
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/availableDecisions/)).toBeNull();
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "Fields For Programs" })).toHaveTextContent(
+      '[ "accept" ] environmentId: local',
+    );
+    expect(respond).not.toHaveBeenCalled();
+  });
+
   it("says that Codex waits", () => {
     show(requestAt(492_542));
     expect(screen.getByText("Waits Until You Answer")).toBeVisible();

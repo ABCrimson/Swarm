@@ -1,4 +1,5 @@
 import { Fragment, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { Output } from "#components/thread/Output";
 import { CodeText, MAX_MARKED_RUNS } from "#components/ui/CodeText";
 import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
 import { focusTile, useHandOff } from "#hooks/useHandOff";
@@ -12,6 +13,7 @@ import {
   type SpelledText,
   spellInvisibleInCode,
 } from "#lib/display-escape";
+import { pluralize } from "#lib/format";
 import { errorMessage } from "#lib/is-error";
 import { clock } from "#lib/recorder/clock";
 import { appLog } from "#lib/recorder/feed";
@@ -391,6 +393,8 @@ export function RequestCard({
   /** After an answer that failed: both wait. */
   const rest = usePause();
   const [told, setTold] = useState(false);
+  /** Whether what the provider sent for programs is shown. */
+  const [unfolded, setUnfolded] = useState(false);
   /** What a press could have answered at the moment it began; null for a click that nothing began. */
   const beganRef = useRef<{
     readonly deny: boolean;
@@ -457,7 +461,7 @@ export function RequestCard({
   };
 
   const all = evidence ?? { ...fields(request.input) };
-  const { what, lines } = exactOf(all, request.tool);
+  const { what, lines, folded } = exactOf(all, request.tool);
   const count = lines.length === 1 ? "1 Line" : `${lines.length} Lines`;
   const { named } = askedFor(request);
   // The lines leave a description out beside a command or a patch, and the reason may be another text.
@@ -551,7 +555,20 @@ export function RequestCard({
           <Fact name="Asked">
             {clock(request.at)}, By {askerOf(thread)}
           </Fact>
+          {folded.length > 0 && (
+            <Fact name="Also Sent">
+              <button
+                type="button"
+                className="ask-more"
+                aria-expanded={unfolded}
+                onClick={() => setUnfolded(!unfolded)}
+              >
+                {pluralize("Field", folded.length)} For Programs
+              </button>
+            </Fact>
+          )}
         </dl>
+        {unfolded && <Output name="Fields For Programs" value={folded.flat().join("\n")} />}
       </div>
       <div className="ask-foot">
         {(unread !== null || unsent !== null) && (

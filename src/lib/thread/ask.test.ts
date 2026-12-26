@@ -101,6 +101,7 @@ describe("exactOf", () => {
     expect(exactOf({ url: "https://example.com", reason: "Docs" }, "WebFetch")).toEqual({
       what: "Request",
       lines: ["url: https://example.com", "reason: Docs"],
+      folded: [],
     });
   });
 
@@ -155,8 +156,62 @@ describe("exactOf", () => {
         "  }",
         "]",
       ],
+      folded: [],
     });
     expect(exactOf({ itemId: "call_1", changes: ["rm"] }, "fileChange").what).toBe("Request");
+  });
+
+  describe("what Codex sends for programs", () => {
+    // As Codex 0.181 sent it on Windows (real/events.txt, seq 1129), with a field nobody knows.
+    const input = {
+      availableDecisions: ["accept", { acceptWithExecpolicyAmendment: {} }, "cancel"],
+      command: "node -p 6*7",
+      commandActions: [{ command: "node -p 6*7", type: "unknown" }],
+      cwd: "/w",
+      environmentId: "local",
+      itemId: "exec-1",
+      kind: "command",
+      proposedExecpolicyAmendment: ["node", "-p", "6*7"],
+      startedAtMs: 1,
+      threadId: "t",
+      turnId: "u",
+      runsAs: "root",
+    };
+    const FOLDED = [
+      "availableDecisions",
+      "commandActions",
+      "environmentId",
+      "proposedExecpolicyAmendment",
+    ];
+
+    it("stands apart from what a person decides on, and none of it is gone", () => {
+      const { lines, folded } = exactOf(input, "commandExecution");
+      expect(lines).toEqual(["node -p 6*7", "runsAs: root"]);
+      expect(folded.map(([first]) => first?.split(":")[0])).toEqual(FOLDED);
+      expect(folded[2]).toEqual(["environmentId: local"]);
+    });
+
+    it("is among the lines where these stand without a card", () => {
+      const { lines, folded } = exactOf(input, "commandExecution", true);
+      expect(folded).toEqual([]);
+      for (const name of FOLDED) {
+        expect(lines.some((line) => line.startsWith(`${name}:`))).toBe(true);
+      }
+    });
+
+    it("does not hide that a command runs somewhere else", () => {
+      const { lines } = exactOf({ ...input, environmentId: "prod-7" }, "commandExecution");
+      expect(lines).toContain("environmentId: prod-7");
+    });
+
+    it.each(["Bash", "mcp__vault__run", "fileChange"])(
+      "is in full view in a request for %s, where the names mean something else",
+      (tool) => {
+        const { lines, folded } = exactOf(input, tool);
+        expect(folded).toEqual([]);
+        expect(lines).toContain("environmentId: local");
+      },
+    );
   });
 
   it("leaves out no changes that stand beside a command, and says where a file goes", () => {
@@ -199,6 +254,7 @@ describe("the evidence", () => {
     expect(request && exactOf(recordedEvidence(request, later) ?? {}, "fileChange")).toEqual({
       what: "Patch",
       lines: PATCH,
+      folded: [],
     });
   });
 

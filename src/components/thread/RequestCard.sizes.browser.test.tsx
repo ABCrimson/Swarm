@@ -25,22 +25,27 @@ const lines = (count: number) =>
 const cwd = "/home/dev/.swarm/worktrees/tern-71e3f6c3/w-e6ca609c";
 const reason = "Rewrite November's segments on staging, then compare the fingerprints";
 /**
- * Commands of so many lines, and one whose answer was not sent, for a long reason. In a window
- * lower than `roomy` the thread's own lines give way.
+ * Commands of so many lines, one whose answer was not sent, for a long reason, and one of Codex's
+ * with a line for what it sends to programs. In a window lower than `roomy` the thread's own lines
+ * give way.
  */
 const asked = [
   { name: "1 line", command: lines(1), reason: null, roomy: 420 },
   { name: "6 lines", command: lines(6), reason, roomy: 420 },
   { name: "40 lines", command: lines(40), reason, roomy: 420 },
   { name: "6 lines, not sent", command: lines(6), reason, roomy: 480 },
+  { name: "1 line, with fields for programs", command: lines(1), reason: null, roomy: 420 },
 ].map(({ name, command, reason, roomy }, index) => {
-  const input = { command, cwd };
+  const fields = { availableDecisions: ["accept", "cancel"], environmentId: "local" };
+  const codex = name.endsWith("programs") && { tool: "commandExecution", expires: null };
+  const input = { command, cwd, ...(codex && fields) };
   const request: PermissionRequest = {
     ...found,
     seq: 900_000 + index,
     expires: Temporal.Now.instant().epochMilliseconds + 600_000,
     input,
     reason,
+    ...codex,
   };
   return { name, request, roomy };
 });
@@ -176,6 +181,14 @@ describe("The card at every size", () => {
         for (const draft of DRAFTS) {
           flushSync(() => getDefaultStore().set(writeDraftAtom, request.worker, lines(draft)));
           const found = faults(height, roomy);
+          const more = document.querySelector<HTMLElement>(".ask-more");
+          if (more !== null) {
+            flushSync(() => more.click());
+            // What is unfolded scrolls, too, and takes its room from the lines, not from the answers.
+            const open = faults(height, 0).filter((fault) => /window|under|glass/.test(fault));
+            found.push(...open.map((fault) => `unfolded, ${fault}`));
+            flushSync(() => more.click());
+          }
           if (found.length > 0) {
             wrong.push(
               `${width} x ${height}, ${name}, draft of ${draft} lines: ${found.join("; ")}`,

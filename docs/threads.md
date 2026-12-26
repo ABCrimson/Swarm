@@ -60,6 +60,10 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **A question that the log does not hold yet is asked too,** under a number that stands for its `seq`
   (`unloggedSeq`): the provider waits already, and some deny by themselves. Allow is held until the log has it,
   because only the log can show all of what would run. Deny is not.
+- **What Codex sends for programs is folded, and said to be there.** `exactOf` names four fields that no answer here
+  turns on: the answers Codex takes, its own reading of the command, the rule that an answer for good would add, and the
+  place where it runs while that is this machine. They stand under "4 Fields For Programs", outside of what has to be
+  read before Allow. A field that nobody knows stays among the lines.
 - **A session without `interactivePermissions` asks nothing.** What it reports was decided already, so its
   requests are never offered.
 - **A time that has run out does not always close a question.** The clock runs on while the machine sleeps, and the
