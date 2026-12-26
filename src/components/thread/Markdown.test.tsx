@@ -145,6 +145,28 @@ describe("Markdown", () => {
     expect(screen.getByRole("link").textContent).toBe(shown);
   });
 
+  it("shows what stands too deep in a line as it was written", () => {
+    const page = draw(`${"*a _b ".repeat(20)}c${"_*".repeat(20)}`);
+    const deepest = Math.max(
+      ...[...page.querySelectorAll("em, strong")].map((one) => {
+        let depth = 0;
+        for (let at: Element | null = one; at !== null; at = at.parentElement) {
+          if (at.matches("em, strong")) depth += 1;
+        }
+        return depth;
+      }),
+    );
+    expect(deepest).toBeGreaterThan(1);
+    expect(deepest).toBeLessThanOrEqual(16);
+  });
+
+  it("wraps a block that nobody called code, and no other", () => {
+    draw("```\nplain words\n```\n\n```ts\nconst a = 1;\n```");
+    const [plain, code] = screen.getAllByRole("group", { name: "Code" });
+    expect(plain).toHaveAttribute("data-wraps");
+    expect(code).not.toHaveAttribute("data-wraps");
+  });
+
   it("finds the address that another block names", () => {
     draw("See [the docs][1].\n\n[1]: https://example.com/a");
     expect(screen.getByRole("link").textContent).toBe("the docs (https://example.com/a)");

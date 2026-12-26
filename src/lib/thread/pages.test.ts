@@ -50,6 +50,28 @@ describe("pagesOf", () => {
     expect(partial(cut)).toEqual(turns.map((_, index) => index === 0));
     expect(partial(recording)).not.toContain(true);
   });
+
+  it("says so of any turn whose thread may have more in a part that could not be read", () => {
+    const turns = turnsOf(recording, THREADS.harmonics.id, null);
+    const last = turns.at(-1)?.turn;
+    if (turns.length < 2 || last === undefined) throw new Error("Too few turns");
+    const tear = {
+      from: last.start,
+      to: last.last,
+      fromSeq: last.lastSeq - 1,
+      toSeq: last.lastSeq,
+    };
+    const partial = pagesOf(turns, { ...recording, tears: [tear] })
+      .flat()
+      .map((one) => one.partial);
+    expect(partial.at(-1)).toBe(true);
+    // And of every turn while nothing of the log is read.
+    expect(
+      pagesOf(turns, null)
+        .flat()
+        .every((one) => one.partial),
+    ).toBe(true);
+  });
 });
 
 const asPageTurn = (turn: ThreadTurn) => ({ turn, previous: null, partial: false });

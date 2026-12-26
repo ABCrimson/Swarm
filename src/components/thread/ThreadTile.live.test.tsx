@@ -164,6 +164,14 @@ describe("the tile while its thread lives", () => {
     ]);
   });
 
+  it("shows no question that waits behind the one that is asked", () => {
+    const both = [calls(2, "A", "Bash", COMMAND), asks(3, "A"), calls(4, "A", "Bash", COMMAND)];
+    hear([spawned, ...both, asks(5, "A")]);
+    render(<Thread />);
+    expect(screen.getAllByRole("region", { name: "Waiting For Your Answer" })).toHaveLength(1);
+    expect(turns()[0]?.steps).toEqual([]);
+  });
+
   it.each([
     ["Allow Once", "Allowed", ["Running rm -r build", "Allowed rm -r build"]],
     ["Deny", "Denied", ["Denied rm -r build"]],
@@ -198,6 +206,11 @@ describe("the tile while its thread lives", () => {
     );
     expect(state()).toBe("working");
     expect(turns().at(-1)).toMatchObject({ asked: "And The Moon?", now: "Working 0 s" });
+    type("next", "And Mars?");
+    expect(turns().slice(1)).toMatchObject([
+      { asked: "And The Moon?", now: "Working 0 s" },
+      { asked: "And Mars?", now: "Queued" },
+    ]);
   });
 
   it("works for a new thread too, whose log holds only its beginning", () => {

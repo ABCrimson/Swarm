@@ -69,6 +69,13 @@ describe("a message that was refused", () => {
     expect(draft("a")).toBe("One\n\nTwo\n\nThree\n\nTyped");
   });
 
+  it("is remembered by every bubble whose text came back", () => {
+    const { refuse, refusal } = make();
+    refuse("a", "One");
+    refuse("a", "Two");
+    expect(refusal("a")?.bubbles).toEqual(new Set(["One", "Two"]));
+  });
+
   it("stands above words that were changed since the last one came back", () => {
     const { type, refuse, draft } = make();
     refuse("a", "One");
