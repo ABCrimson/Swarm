@@ -371,6 +371,28 @@ describe("a message and its turn", () => {
     expect(row?.kind === "settled" && row.unsent).toBe(unsent);
   });
 
+  it("the ending of a message recorded before this window came is unsent only where a list shows that no turn ran", () => {
+    const unsent = () =>
+      chat().items.flatMap((item) =>
+        item.kind === "settled" && item.unsent ? [item.payload.turnId] : [],
+      );
+    // The turn may have begun before the first event heard here.
+    play(settled(3, "t0", R1));
+    expect(unsent()).toEqual([]);
+    store().hydrate(list(9, { seq: 8, command: "ls" }));
+    play(settled(10, "fresh", R2), settled(11, "t1", R1), settled(4, "older", R2));
+    // The list has "t1" running, and does not reach back to the last one.
+    expect(unsent()).toEqual(["fresh"]);
+  });
+
+  it("a turn that only the list told of ran, though its settle tells of no work", () => {
+    store().addUserTurn(W, "mine", "a");
+    play(requested(1, R1, "mine"));
+    store().hydrate(list(9, { seq: 8, command: "ls" }));
+    play(settled(10, "t1", R1));
+    expect(failures()).toEqual([["mine", "turn"]]);
+  });
+
   it("nobody can say what became of a recorded message whose session ended, and its late ending can", () => {
     store().addUserTurn(W, "ran", "a");
     store().addUserTurn(W, "queued", "b");
