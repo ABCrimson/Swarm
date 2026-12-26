@@ -17,7 +17,7 @@ export function Home({
   const now = useNow(TICK_MS);
   const waiting = (order.get("needs_you") ?? []).flatMap((id) => rows.get(id) ?? []);
   return (
-    <main className="tile">
+    <main className="tile" tabIndex={-1}>
       <div className="home">
         <h1>Nothing Is Open</h1>
         {/* No list says that nobody waits, which only the log knows. The rail says why it is not read. */}

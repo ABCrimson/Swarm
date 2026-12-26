@@ -323,6 +323,11 @@
     flex-direction: column;
     min-width: 0;
     height: 100%;
+
+    /* It takes the focus of a press on its words, which no ring needs to say. */
+    &:focus {
+      outline: 0;
+    }
   }
 
   /* The axis every text of a thread begins on, and the width of its column. Beside the column

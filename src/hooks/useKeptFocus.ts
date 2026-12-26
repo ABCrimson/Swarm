@@ -4,7 +4,20 @@ import { focusTile } from "#hooks/useHandOff";
 
 /** Where a press that hits no control does nothing, and so must not take the focus either. */
 const BLANK = ".rail, .tile-head, .under";
-const CONTROL = "a, button, input, textarea, summary, [tabindex]";
+/** Whatever takes the focus of a press, but for the tile itself, whose focus only catches what would drop to `<body>`. */
+const CONTROL = "a, button, input, textarea, summary, [tabindex]:not(.tile)";
+
+/**
+ * Whether a press at `x`, `y` hits words of `element`, which it may be about to
+ * select. The rest of a tile, beside its words, is as blank as the rail.
+ */
+function hitsWords(element: Element, x: number, y: number): boolean {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  return [...range.getClientRects()].some(
+    ({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom,
+  );
+}
 
 const drawn = (element: Element | null): boolean =>
   element !== null && element.getClientRects().length > 0;
@@ -47,8 +60,11 @@ export function useKeptFocus(frameRef: RefObject<HTMLElement | null>): void {
     const onMouseDown = (event: MouseEvent): void => {
       const { target } = event;
       if (!(target instanceof Element)) return;
-      if (target.closest(BLANK) !== null && target.closest(CONTROL) === null)
-        event.preventDefault();
+      if (target.closest(CONTROL) !== null) return;
+      const blank =
+        target.closest(BLANK) !== null ||
+        (target.closest(".tile") !== null && !hitsWords(target, event.clientX, event.clientY));
+      if (blank) event.preventDefault();
     };
     document.addEventListener("focusin", onFocusIn);
     document.addEventListener("focusout", onFocusOut);

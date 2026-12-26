@@ -40,7 +40,8 @@ export function ThreadTile({
   }, [id]);
 
   return (
-    <main ref={tileRef} className="tile" data-tile={id}>
+    // A press on its words takes the focus to the tile, never to `<body>`.
+    <main ref={tileRef} className="tile" data-tile={id} tabIndex={-1}>
       <ThreadHeader thread={thread} onBack={onBack} />
       {/* A question that comes while the thread is open takes no focus, so it is said. A line that
           stands before its words come is read out; the key makes the next question, in the same
