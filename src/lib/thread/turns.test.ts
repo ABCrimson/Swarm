@@ -171,12 +171,25 @@ describe("stepKind", () => {
     ["Bash", { command: "pnpm add -D vitest" }, "command"],
     ["Bash", { command: "cd web && CI=1 pnpm exec vitest run" }, "test"],
     ["Bash", { command: "pnpm --filter web test" }, "test"],
+    ["Bash", { command: "pnpm -w -F web run test:unit" }, "test"],
+    // The package is named test; nothing runs.
+    ["Bash", { command: "pnpm -F test" }, "command"],
     // Another server's words are its own: this deletes.
     ["mcp__db__run", { query: "DELETE FROM tides" }, "tool"],
     ["mcp__ci__start", { command: "deploy" }, "tool"],
   ])("%s %j is a %s step", (name, input, kind) => {
     expect(stepKind(name, input)).toBe(kind);
   });
+
+  it.each([" -F", " -F a", " -w", " run", "\n", ";a="])(
+    "reads a hostile command that repeats %j without stalling the page",
+    (part) => {
+      const command = `pnpm${part.repeat(30_000)}`;
+      const began = performance.now();
+      expect(stepKind("Bash", { command })).toBe("command");
+      expect(performance.now() - began).toBeLessThan(250);
+    },
+  );
 });
 
 describe("turnsOf", () => {

@@ -84,7 +84,13 @@ export interface ThreadTurn {
 export type LiveTail = Pick<AgentTranscript, "items" | "streaming"> &
   Partial<Pick<AgentTranscript, "turnBubbles">>;
 
-const FLAG = String.raw`(?:--filter|--dir|-F|-C)[ =]\S+|-\w`;
+/**
+ * A flag, and the value of one that takes a value. An agent writes the command, so no text may match in
+ * two ways: a run of `-F` that did would take twice as long with each one more.
+ */
+const FLAG = String.raw`(?:--filter|--dir|-[FC])(?:=\S+|[ ][^\s-]\S*)|-(?![FC])\w`;
+/** The letters of a command in which a test runner is looked for. */
+const READ_FOR_TESTS = 4096;
 /** A test runner where a shell takes a command's name: a file or a message that names one is none. */
 const TESTS = new RegExp(
   [
@@ -112,7 +118,7 @@ export function stepKind(name: string, input: unknown): StepKind {
     const bare = bareCommand(typed).trim();
     if (PRINTS_LINES.test(bare)) return "read";
     if (/^rg\s/.test(bare)) return "search";
-    return TESTS.test(bare) ? "test" : "command";
+    return TESTS.test(bare.slice(0, READ_FOR_TESTS)) ? "test" : "command";
   }
   return "tool";
 }
