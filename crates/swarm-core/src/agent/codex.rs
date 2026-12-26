@@ -78,10 +78,11 @@
 //!    `agent_permission_request` and answered by
 //!    [`CodexSession::respond_permission`]. Every other server request is
 //!    answered with JSON-RPC `-32601` — a request is never left unanswered,
-//!    because the server blocks the turn until it gets a reply. A turn
-//!    that completes takes its own unanswered questions along, on whichever
-//!    thread it ran: a sub-agent's question names the sub-agent's turn, so
-//!    it outlives this session's turn and not its own.
+//!    because the server blocks the turn until it gets a reply. Every
+//!    question leaves one `agent_permission_resolved` that says what ended
+//!    it. A turn that completes ends its own unanswered questions, on
+//!    whichever thread it ran: a sub-agent's question names the sub-agent's
+//!    turn, so it outlives this session's turn and not its own.
 //! 5. **Cancel** sends `turn/interrupt`; the turn settles `interrupted`
 //!    and the thread stays open for the next turn. A refusal
 //!    (`no active turn to interrupt`) races a turn finishing on its own,
@@ -123,6 +124,7 @@ mod teardown;
 mod tests;
 mod tier;
 
+use std::collections::hash_map::Entry;
 use std::mem::DropGuard;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -147,7 +149,6 @@ use crate::agent::adapter::{
     ExitSummary, OpenTurn, PermissionDecision, PermissionId, ProbeReport, ProviderId, SessionKey,
     TurnId, TurnInput,
 };
-use crate::agent::delivery::Delivery;
 use crate::agent::snapshot::SessionFacts;
 use crate::clock;
 use crate::error::AppError;
@@ -621,6 +622,61 @@ pub struct CodexSession {
     thread_id: SessionKey,
 }
 
+/// Writes one answer to the approval `req` and emits the row that tells of
+/// it. `true` exactly when that row names this answer.
+async fn answer(
+    shared: Arc<Shared>,
+    req: PermissionId,
+    decision: PermissionDecision,
+) -> Result<bool, AppError> {
+    let (done, written) = oneshot::channel();
+    let (id, delivery) = {
+        let mut inner = shared.state.lock();
+        let Some(approval) = inner.approvals.get_mut(&req) else {
+            return Ok(false);
+        };
+        let line = approval_answer(approval.id.clone(), &approval.kind, decision)
+            .map_err(|e| AppError::Ipc(format!("encoding the approval answer failed: {e}")))?;
+        let Some(delivery) = approval.open.answer(decision, None) else {
+            return Ok(false);
+        };
+        let id = approval.open.id();
+        if !inner.enqueue_answer(line, done, &delivery) {
+            if let Some(approval) = inner.approvals.get_mut(&req) {
+                approval.open.reopen();
+            }
+            return Err(AppError::Ipc("codex stdin is closed".to_string()));
+        }
+        (id, delivery)
+    };
+    let written = written.await;
+    let mut inner = shared.state.lock();
+    match inner.approvals.entry(req) {
+        Entry::Occupied(mut approval) if approval.get().open.id() == id => match written {
+            Ok(Ok(())) => {
+                let (event, from) = approval.remove().open.answered();
+                shared.sink.emit_with(event, from);
+                Ok(true)
+            }
+            Ok(Err(error)) => {
+                approval.get_mut().open.reopen();
+                Err(AppError::Ipc(format!(
+                    "failed to write the approval answer to codex stdin: {error}"
+                )))
+            }
+            Err(_) => {
+                approval.get_mut().open.reopen();
+                Err(AppError::Ipc(
+                    "codex stdin closed before the approval answer was written".to_string(),
+                ))
+            }
+        },
+        // Something else ended the question meanwhile, and asked the same
+        // delivery whether this answer counts.
+        _ => Ok(delivery.is_written()),
+    }
+}
+
 impl AgentSession for CodexSession {
     /// The Codex thread id — what `thread/resume` takes back.
     fn session_key(&self) -> &SessionKey {
@@ -801,48 +857,39 @@ impl AgentSession for CodexSession {
         })
     }
 
-    /// Answers a pending approval on the wire. Commands and patches get
+    /// Answers a pending approval on the wire; its question stays open until
+    /// the answer is written. Commands and patches get
     /// `accept` / `decline` (one request only, even when a patch asked
     /// for a session-long `grantRoot`); a permissions request is granted
-    /// exactly what it asked for, or nothing, for this turn. An unknown,
-    /// already-answered or withdrawn request, one whose own turn settled,
-    /// or a closed session answers `false`.
+    /// exactly what it asked for, or nothing, for this turn.
+    ///
+    /// `true` exactly when the log says that this answer ended the question.
+    /// An unknown, already-answered or withdrawn request, one whose own turn
+    /// settled, or a closed session answers `false`. A `note` is refused before
+    /// anything is sent: the protocol has no field for one. A write that Codex
+    /// does not take in time (10 s in production) is an error to the caller;
+    /// the answer goes on, and the question's row says how it ended.
     fn respond_permission(
         &self,
         req: PermissionId,
         decision: PermissionDecision,
         note: Option<String>,
     ) -> BoxFuture<'_, Result<bool, AppError>> {
-        let _ = note;
         let shared = Arc::clone(&self.shared);
         Box::pin(async move {
-            let (done, written) = oneshot::channel();
-            {
-                let mut inner = shared.state.lock();
-                if inner.closing {
-                    return Ok(false);
-                }
-                let Some(approval) = inner.approvals.remove(&req) else {
-                    return Ok(false);
-                };
-                let line = approval_answer(approval.id, approval.kind, decision).map_err(|e| {
-                    AppError::Ipc(format!("encoding the approval answer failed: {e}"))
-                })?;
-                let delivery = Arc::new(Delivery::default());
-                if !inner.enqueue_answer(line, done, &delivery) {
-                    return Err(AppError::Ipc("codex stdin is closed".to_string()));
-                }
+            if note.is_some() {
+                return Err(AppError::Ai(
+                    "Codex Takes No Note With An Answer".to_owned(),
+                ));
             }
-            match tokio::time::timeout(shared.timeouts.request, written).await {
-                Ok(Ok(Ok(()))) => Ok(true),
-                Ok(Ok(Err(error))) => Err(AppError::Ipc(format!(
-                    "failed to write the approval answer to codex stdin: {error}"
-                ))),
-                Ok(Err(_)) => Err(AppError::Ipc(
-                    "codex stdin closed before the approval answer was written".to_string(),
-                )),
+            let limit = shared.timeouts.request;
+            // A task of its own: a caller that leaves cannot stop it between
+            // the write and the row that tells of it.
+            let answered = tokio::spawn(answer(shared, req, decision));
+            match tokio::time::timeout(limit, answered).await {
+                Ok(joined) => joined.map_err(|error| AppError::Ipc(error.to_string()))?,
                 Err(_) => Err(AppError::Ipc(
-                    "writing the approval answer to codex stdin timed out".to_string(),
+                    "The Answer Is Still On Its Way To Codex".to_owned(),
                 )),
             }
         })

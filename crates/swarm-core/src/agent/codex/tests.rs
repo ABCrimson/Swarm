@@ -28,7 +28,7 @@ use super::*;
 use crate::agent::AgentSessionRegistry;
 use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::{AgentTurnStatus, CancelGranularity, TrustTier};
-use crate::agent::honesty::turn_faults;
+use crate::agent::honesty::{question_faults, turn_faults};
 use crate::agent::scheduler::{AgentTurnRequest, TurnPriority, execute_turn};
 use crate::events::{
     AgentBlockPayload, AgentPermissionRequestPayload, AgentSessionExitedPayload,
@@ -271,6 +271,15 @@ impl Harness {
         self.log.lock().clone()
     }
 
+    /// The payload of each `agent_permission_resolved` so far.
+    fn resolved(&self) -> Vec<Value> {
+        self.envelopes()
+            .into_iter()
+            .filter(|event| event["type"] == "agent_permission_resolved")
+            .map(|mut event| event["payload"].take())
+            .collect()
+    }
+
     /// Waits until this worker's events satisfy `done`, then returns them.
     async fn wait_until(
         &self,
@@ -304,7 +313,9 @@ impl Drop for Harness {
     /// Whatever the test was about, its log must be honest.
     fn drop(&mut self) {
         if !std::thread::panicking() {
-            assert_eq!(turn_faults(&self.envelopes()), Vec::<String>::new());
+            let events = self.envelopes();
+            assert_eq!(question_faults(&events), Vec::<String>::new());
+            assert_eq!(turn_faults(&events), Vec::<String>::new());
         }
     }
 }
@@ -325,6 +336,19 @@ fn permission_requests(events: &[SwarmEvent]) -> Vec<&AgentPermissionRequestPayl
         .filter_map(|event| match event {
             SwarmEvent::AgentPermissionRequest(p) => Some(p),
             _ => None,
+        })
+        .collect()
+}
+
+/// (question, what ended it, the decision) of each payload in `rows`.
+fn endings(rows: &[Value]) -> Vec<(&str, &str, Option<&str>)> {
+    rows.iter()
+        .map(|row| {
+            (
+                row["requestId"].as_str().expect("an id"),
+                row["by"].as_str().expect("what ended it"),
+                row["decision"].as_str(),
+            )
         })
         .collect()
 }
@@ -651,7 +675,7 @@ fn incoming_params_are_the_lines_own_bytes_and_null_when_absent() {
 #[test]
 fn approval_answers_follow_the_decision_and_request_kind() {
     let answer = |kind, decision| {
-        let line = approval_answer(RequestId::Integer(1), kind, decision).expect("encode");
+        let line = approval_answer(RequestId::Integer(1), &kind, decision).expect("encode");
         serde_json::from_str::<Value>(&line).expect("one JSON line")["result"].clone()
     };
     assert_eq!(
@@ -2606,27 +2630,23 @@ async fn approvals_round_trip_on_the_wire_with_type_exact_ids() {
             (request_id, tool)
         );
         assert_eq!(request.turn_id, turn);
-        session
-            .respond_permission(request.request_id.clone(), PermissionDecision::Allow, None)
-            .await
-            .expect("answer written");
+        assert!(
+            session
+                .respond_permission(request.request_id.clone(), PermissionDecision::Allow, None)
+                .await
+                .expect("answer written")
+        );
     }
     session.await_turn_completion(turn).await.expect("await");
 
     // Withdrawn by serverRequest/resolved, and never issued: both no-ops.
-    session
-        .respond_permission("10".to_string(), PermissionDecision::Allow, None)
-        .await
-        .expect("withdrawn");
-    session
-        .respond_permission("999".to_string(), PermissionDecision::Deny, None)
-        .await
-        .expect("unknown");
+    let answered = session.respond_permission("10".to_string(), PermissionDecision::Allow, None);
+    assert!(!answered.await.expect("withdrawn"));
+    let answered = session.respond_permission("999".to_string(), PermissionDecision::Deny, None);
+    assert!(!answered.await.expect("unknown"));
     session.shutdown().await.expect("shutdown");
-    session
-        .respond_permission("7".to_string(), PermissionDecision::Allow, None)
-        .await
-        .expect("after shutdown");
+    let answered = session.respond_permission("7".to_string(), PermissionDecision::Allow, None);
+    assert!(!answered.await.expect("after shutdown"));
 
     assert_eq!(
         h.answer_to(&json!(7)).unwrap()["result"],
@@ -2645,6 +2665,17 @@ async fn approvals_round_trip_on_the_wire_with_type_exact_ids() {
         h.answer_to(&json!(10)),
         None,
         "a withdrawn request is not answered"
+    );
+
+    h.flush().await;
+    assert_eq!(
+        endings(&h.resolved()),
+        [
+            ("7", "user", Some("allow")),
+            ("\"7\"", "user", Some("allow")),
+            ("9", "user", Some("allow")),
+            ("10", "provider", None),
+        ]
     );
 }
 
@@ -2792,6 +2823,14 @@ async fn a_sub_agents_question_ends_with_the_sub_agents_turn() {
         let of_the_turn = row["payload"]["turnId"] == turn;
         assert_eq!(row["causeSeq"] == 5, of_the_turn, "{row}");
     }
+    assert_eq!(
+        endings(&h.resolved()),
+        [
+            ("12", "turn_ended", None),
+            ("13", "turn_ended", None),
+            ("11", "user", Some("deny")),
+        ]
+    );
 }
 
 /// A settled turn takes its own open question along; a sub-agent's, whose
@@ -2825,6 +2864,256 @@ async fn a_settle_ends_the_turns_own_questions_and_no_others() {
         h.answer_to(&json!(12)).unwrap()["result"],
         json!({ "decision": "decline" })
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_questions_say_who_or_what_ended_them() {
+    let h = Harness::new("approval_left_open.script");
+    let session = h.spawn().await;
+    let turn = session.send_turn(asked("go", 5)).await.expect("turn");
+    session
+        .await_turn_completion(turn.clone())
+        .await
+        .expect("await");
+    let answer = |id: &str, decision, note: Option<&str>| {
+        session.respond_permission(id.to_owned(), decision, note.map(str::to_owned))
+    };
+    let late = answer("11", PermissionDecision::Allow, None).await;
+    assert!(!late.expect("late"));
+    let noted = answer("12", PermissionDecision::Deny, Some("why")).await;
+    assert_matches!(noted, Err(AppError::Ai(m)) if m == "Codex Takes No Note With An Answer");
+    let denied = answer("12", PermissionDecision::Deny, None).await;
+    assert!(denied.expect("answered"));
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+    let rows: Vec<_> = h
+        .envelopes()
+        .into_iter()
+        .filter(|event| event["type"] == "agent_permission_resolved")
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        (
+            &rows[0]["payload"]["requestId"],
+            &rows[0]["payload"]["by"],
+            &rows[0]["causeSeq"]
+        ),
+        (&json!("11"), &json!("turn_ended"), &json!(5))
+    );
+    assert_eq!(
+        (&rows[1]["payload"]["by"], &rows[1]["payload"]["decision"]),
+        (&json!("user"), &json!("deny"))
+    );
+    assert!(
+        rows[1].get("causeSeq").is_none(),
+        "a sub-agent's turn is not the message's own"
+    );
+}
+
+/// Waits for `count` questions, then returns the id of the latest.
+async fn question(h: &Harness, count: usize) -> PermissionId {
+    let events = h
+        .wait_until("a question", |events| {
+            permission_requests(events).len() >= count
+        })
+        .await;
+    permission_requests(&events)[count - 1].request_id.clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_open_when_a_person_stops_ends_before_the_settle() {
+    for (script, shutdown, by) in [
+        ("interrupt_with_question.script", false, "turn_cancelled"),
+        ("approvals.script", true, "session_closed"),
+    ] {
+        let h = Harness::new(script);
+        let session = h.spawn().await;
+        let turn = session.send_turn(asked("go", 5)).await.expect("turn");
+        question(&h, 1).await;
+        if shutdown {
+            session.shutdown().await.expect("shutdown");
+        } else {
+            session.cancel(turn).await.expect("cancel");
+        }
+        // The drop check says that the row stands before the settle.
+        h.wait_until("the settle", |events| !settlements(events).is_empty())
+            .await;
+        assert_eq!(endings(&h.resolved()), [("7", by, None)], "{script}");
+        session.shutdown().await.expect("shutdown");
+    }
+}
+
+/// A request id used again while its question is open: the first is withdrawn,
+/// the second is answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_under_an_open_id_ends_the_one_before_it() {
+    let h = Harness::new("approval_asked_again.script");
+    let session = h.spawn().await;
+    let turn = session.send_turn(asked("go", 5)).await.expect("turn");
+    let id = question(&h, 2).await;
+    let answered = session.respond_permission(id, PermissionDecision::Allow, None);
+    assert!(answered.await.expect("answered"));
+    session.await_turn_completion(turn).await.expect("await");
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+    assert_eq!(
+        endings(&h.resolved()),
+        [("7", "provider", None), ("7", "user", Some("allow"))]
+    );
+}
+
+/// The caller stops waiting for an answer that Codex reads late. The answer
+/// goes on, and its row stands as soon as Codex has it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_outlives_the_caller_that_stopped_waiting_for_it() {
+    let h = Harness::with_timeouts(
+        "answer_read_late.script",
+        Timeouts {
+            request: Duration::from_millis(100),
+            ..test_timeouts()
+        },
+    );
+    let session = h.spawn().await;
+    session.send_turn(asked("go", 5)).await.expect("turn");
+    let id = question(&h, 1).await;
+    let answer = || session.respond_permission(id.clone(), PermissionDecision::Allow, None);
+    assert_matches!(
+        answer().await,
+        Err(AppError::Ipc(m)) if m == "The Answer Is Still On Its Way To Codex"
+    );
+    assert!(!answer().await.expect("one answer is on its way"));
+    assert_eq!(h.resolved(), Vec::<Value>::new());
+
+    let is_ending = |event: &SwarmEvent| matches!(event, SwarmEvent::AgentPermissionResolved(_));
+    let events = h
+        .wait_until("the question's row", |events| events.iter().any(is_ending))
+        .await;
+    assert!(settlements(&events).is_empty(), "the turn still runs");
+    assert_eq!(endings(&h.resolved()), [("9", "user", Some("allow"))]);
+    session.shutdown().await.expect("shutdown");
+}
+
+/// An answer that Codex had not read whole when the session ended did not
+/// count, and the reply says so too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_the_sessions_end_cut_off_does_not_count() {
+    let h = Harness::with_timeouts(
+        "answer_never_read.script",
+        Timeouts {
+            graceful_exit: Duration::from_millis(100),
+            ..test_timeouts()
+        },
+    );
+    let session = h.spawn().await;
+    session.send_turn(asked("go", 5)).await.expect("turn");
+    let id = question(&h, 1).await;
+    let reply = session.respond_permission(id, PermissionDecision::Allow, None);
+    let end = async {
+        wait_for("the answer on its way", || {
+            let open = session.snapshot()?.open_permissions;
+            open.is_empty().then_some(())
+        })
+        .await;
+        session.shutdown().await.expect("shutdown");
+    };
+    let (reply, ()) = tokio::join!(reply, end);
+    assert!(!reply.expect("no failure of the write is told: the row is"));
+    h.flush().await;
+    assert_eq!(endings(&h.resolved()), [("9", "session_closed", None)]);
+}
+
+/// Codex closes a question after an answer to it too, and may do so before
+/// the write is acknowledged here: the answer ended it. One that never left
+/// did not.
+#[test]
+fn what_codex_closes_after_reading_an_answer_was_ended_by_that_answer() {
+    for (line, otherwise) in [
+        ("serverRequest/resolved", "provider"),
+        ("turn/completed", "turn_ended"),
+    ] {
+        for sent in [true, false] {
+            let (shared, rows) = waiting_session();
+            let ask = json!({
+                "id": 3,
+                "method": "item/commandExecution/requestApproval",
+                "params": { "threadId": THREAD, "turnId": "t", "command": "ls" },
+            });
+            handle_line(&shared, &ask.to_string());
+            let delivery = shared
+                .state
+                .lock()
+                .approvals
+                .get_mut("3")
+                .and_then(|approval| approval.open.answer(PermissionDecision::Allow, None))
+                .expect("an open question");
+            assert!(!sent || delivery.begin());
+            if line == "turn/completed" {
+                tell(&shared, line, "t");
+            } else {
+                let params = json!({ "threadId": THREAD, "requestId": 3 });
+                let resolved = json!({ "method": line, "params": params });
+                handle_line(&shared, &resolved.to_string());
+            }
+            let row = rows
+                .try_iter()
+                .find_map(|row| match row.event {
+                    SwarmEvent::AgentPermissionResolved(p) => Some(json!(p)),
+                    _ => None,
+                })
+                .expect("the question ended");
+            let expected = if sent {
+                ("3", "user", Some("allow"))
+            } else {
+                ("3", otherwise, None)
+            };
+            assert_eq!(endings(&[row]), [expected], "{line}");
+            assert_eq!(delivery.is_written(), sent, "{line}");
+        }
+    }
+}
+
+/// The answer and the end of the session in the same instant, many times: the
+/// row says what the reply said.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_is_told_the_same_way_by_the_log_and_the_reply() {
+    /// Lets `micros` pass without giving up the thread.
+    fn spin(micros: u64) {
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_micros(micros) {
+            std::hint::spin_loop();
+        }
+    }
+    for round in 0..40_u64 {
+        let h = Harness::new("approvals.script");
+        let session: Arc<dyn AgentSession> = h.spawn().await.into();
+        session.send_turn(asked("go", 5)).await.expect("turn");
+        let id = question(&h, 1).await;
+        let ender = tokio::spawn({
+            let session = Arc::clone(&session);
+            async move {
+                spin(round * 2);
+                session.shutdown().await
+            }
+        });
+        // The end moves from before the answer, over it, to after it.
+        spin(80 - round * 2);
+        let applied = session
+            .respond_permission(id.clone(), PermissionDecision::Allow, None)
+            .await;
+        ender.await.expect("joined").expect("shutdown");
+        h.flush().await;
+        let rows = h.resolved();
+        let rows: Vec<_> = rows.iter().filter(|row| row["requestId"] == id).collect();
+        assert_eq!(rows.len(), 1, "round {round}");
+        // An answer whose write failed is an error to the person, and no row
+        // names it.
+        assert_eq!(
+            rows[0]["by"] == "user",
+            matches!(applied, Ok(true)),
+            "round {round}: {applied:?}, {}",
+            rows[0]
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

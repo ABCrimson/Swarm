@@ -16,7 +16,7 @@ use crate::agent::adapter::{ExitSummary, PermissionId, TurnId, TurnOrigin};
 use crate::agent::child_leases::ChildLease;
 use crate::agent::delivery::Delivery;
 use crate::agent::drained_stderr_snippet;
-use crate::agent::snapshot::{OpenAsk, SessionFacts};
+use crate::agent::snapshot::{End, OpenAsk, SessionFacts};
 use crate::error::AppError;
 use crate::events::{AgentTurnDispatchedPayload, EventSink, SwarmEvent};
 use crate::worker::proc::StderrTail;
@@ -89,7 +89,7 @@ pub(super) enum ApprovalKind {
 pub(super) struct PendingApproval {
     pub(super) id: RequestId,
     pub(super) kind: ApprovalKind,
-    /// The question as the session list shows it.
+    /// The question, its answer on the way, and how it ends.
     pub(super) open: OpenAsk,
 }
 
@@ -159,7 +159,11 @@ pub(super) struct Inner {
     pub(super) usage: Option<(TurnId, Value)>,
     /// A non-retrying `error` notification's message and its turn.
     pub(super) turn_error: Option<(TurnId, String)>,
-    /// Server approval requests awaiting an answer.
+    /// Open approval requests of the server. Each leaves the map in the
+    /// critical section that emits its one `agent_permission_resolved`
+    /// ([`Self::end_approvals`], or the answer that was written); teardown
+    /// takes the whole map and emits theirs before the settle. One whose
+    /// answer is on its way stays until that is written.
     pub(super) approvals: HashMap<PermissionId, PendingApproval>,
     /// This session's requests awaiting a response.
     pub(super) pending: HashMap<i64, PendingRequest>,
@@ -228,6 +232,25 @@ impl Inner {
         } else {
             TurnOrigin::default()
         }
+    }
+
+    /// Ends the questions `which` picks, each with the row that says so.
+    pub(super) fn end_approvals(
+        &mut self,
+        sink: &EventSink,
+        end: End,
+        which: impl Fn(&PendingApproval) -> bool,
+    ) {
+        self.approvals.retain(|_, approval| {
+            if !which(approval) {
+                return true;
+            }
+            let Some((event, from)) = approval.open.end(end) else {
+                return true;
+            };
+            sink.emit_with(event, from);
+            false
+        });
     }
 
     /// Queues `line` for stdin; `false` once the writer is gone.

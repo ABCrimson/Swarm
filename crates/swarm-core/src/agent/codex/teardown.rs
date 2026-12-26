@@ -11,6 +11,7 @@ use super::process::reap;
 use super::state::{Shared, TurnSlot};
 
 use crate::agent::adapter::{AgentTurnStatus, ExitSummary};
+use crate::agent::snapshot::End;
 use crate::agent::{PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, signal_name};
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
 use crate::worker::proc::{ExitSequence, stop_tree};
@@ -89,10 +90,11 @@ async fn teardown_within(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
 /// only when the runtime shuts down. A run that panics or is cancelled
 /// leaves the cell empty, and the next caller (one already waiting, or
 /// the next to call) runs [`teardown_once`] again. The failed run took
-/// the child, the running turn, the writer and the home lease in its
-/// first critical section, so the retry stops nothing and settles no
-/// turn, but for an announced session it emits `agent_session_exited`, a
-/// second time if the failed run had already emitted it.
+/// the child, the running turn, the open questions, the writer and the
+/// home lease in its first critical section, so the retry stops nothing,
+/// settles no turn and ends no question, but for an announced session it
+/// emits `agent_session_exited`, a second time if the failed run had already
+/// emitted it.
 async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
     shared
         .exit
@@ -104,20 +106,21 @@ async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
 /// The body of [`teardown`].
 ///
 /// Under the state lock it marks the session closing (from then on no
-/// event, request or answer is produced), claims a running turn, drops
-/// every pending request's reply channel (their callers resolve as
-/// closed) and forgets pending approvals. It then closes stdin, gives the
+/// other event, request or answer is produced), claims a running turn and the
+/// open questions, and drops every pending request's reply channel (their
+/// callers resolve as closed). It then closes stdin, gives the
 /// child `grace` to exit, kills its process tree if it still runs, reaps
 /// it and only then releases the child's
 /// [`crate::agent::child_leases::ChildLease`], all in one blocking task
-/// ([`stop_tree`], then [`reap`]), and — only for a session whose start
+/// ([`stop_tree`], then [`reap`]), ends the questions ([`End::Closed`]; each
+/// has a row, so each gets its ending), and — only for a session whose start
 /// was announced — synthesizes the running turn's settlement (Condition B)
 /// and emits `agent_session_exited`. A stop that panics is logged
 /// ([`step_output`]) and the child's tree is still killed and the child
 /// reaped; a reap whose task panics is logged and the teardown goes on
 /// with no exit status.
 async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
-    let (running, origin, cancelling, child, home_lease, writer, announced) = {
+    let (running, approvals, origin, cancelling, child, home_lease, writer, announced) = {
         let mut inner = shared.state.lock();
         inner.closing = true;
         let running = match std::mem::replace(&mut inner.turn, TurnSlot::Idle) {
@@ -125,9 +128,10 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
             TurnSlot::Idle | TurnSlot::Starting => None,
         };
         inner.pending.clear();
-        inner.approvals.clear();
+        let approvals = std::mem::take(&mut inner.approvals);
         (
             running,
+            approvals,
             inner.origin,
             inner.cancelling,
             inner.child.take(),
@@ -186,6 +190,15 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
         exit_code: status.and_then(|status| status.code()),
         signal: status.as_ref().and_then(signal_name),
     };
+
+    // The child is gone, so no write can still succeed: an answer that is not
+    // written by now counts as never sent. The command that gave it replies
+    // what this row says.
+    for approval in approvals.into_values() {
+        if let Some((event, from)) = approval.open.end(End::Closed) {
+            shared.sink.emit_with(event, from);
+        }
+    }
 
     if announced {
         if let Some(turn_id) = &running {

@@ -65,6 +65,7 @@
  *   ON_STDIN_EOF <line>           keep running after stdin closes and write
  *                                 <line> then (repeatable: lines queue up)
  *   STDERR <text>                 write <text> and a newline to stderr
+ *   STALL <ms>                    do nothing for <ms>, not even read stdin
  *   HANG                          never continue
  *   EXIT <code>                   exit now
  *
@@ -358,6 +359,9 @@ const directives = {
   },
   STDERR(text) {
     writeSync(2, `${text}\n`);
+  },
+  STALL(ms) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(ms));
   },
   async HANG() {
     await hang();

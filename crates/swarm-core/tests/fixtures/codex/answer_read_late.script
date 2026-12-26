@@ -1,0 +1,13 @@
+# Asks for a permissions profile so long that its grant does not fit in the
+# pipe, and reads nothing for 1.5 s after the question. Then it reads the
+# answer, and the turn runs on.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-0000000000e1
+{"id":9,"method":"item/permissions/requestApproval","params":{"threadId":"@THREAD","turnId":"@TURN","itemId":"perm-1","environmentId":null,"startedAtMs":1790201250200,"cwd":"/work","reason":"fetch docs","permissions":{"network":{"enabled":true},"fileSystem":{"read":["/work/@LONG@LONG@LONG"]}}}}
+#DIRECTIVE STALL 1500
+#DIRECTIVE EXPECT_RESPONSE 9

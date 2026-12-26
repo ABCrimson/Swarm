@@ -24,13 +24,13 @@ use super::{TURN_FAILED, TURN_INTERRUPTED};
 use crate::agent::adapter::{
     AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnId,
 };
-use crate::agent::snapshot::{OpenAsk, bounded_input};
+use crate::agent::snapshot::{End, OpenAsk, bounded_input};
 use crate::clock;
 use crate::error::AppError;
 use crate::events::{
     AgentBlockPayload, AgentModelChangedPayload, AgentPermissionRequestPayload,
     AgentToolCallPayload, AgentToolResultPayload, AgentTurnDeltaPayload, AgentTurnSettledPayload,
-    ModelChangeScope, SwarmEvent,
+    ModelChangeScope, ResolvedBy, SwarmEvent,
 };
 
 /// Drains the child's framed stdout for the session's lifetime, then runs
@@ -239,7 +239,7 @@ fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
         // would leave the slot running until the process exits (Condition B).
         method::TURN_COMPLETED => match TurnNotification::deserialize(params) {
             Ok(TurnNotification { thread_id, turn }) => {
-                end_questions(shared, &turn.id);
+                end_questions(shared, &turn.id, turn.status == TurnStatus::Interrupted);
                 if shared.is_own_thread(&thread_id) {
                     settle(shared, turn);
                 }
@@ -255,7 +255,7 @@ fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
                 let Some(turn_id) = params.pointer("/turn/id").and_then(Value::as_str) else {
                     return;
                 };
-                end_questions(shared, turn_id);
+                end_questions(shared, turn_id, false);
                 if let Some(thread_id) = params.get("threadId").and_then(Value::as_str)
                     && shared.is_own_thread(thread_id)
                 {
@@ -305,11 +305,12 @@ fn handle_notification(shared: &Shared, method: &str, params: &RawValue) {
         }
         method::SERVER_REQUEST_RESOLVED => {
             if let Some(ServerRequestResolved { request_id }) = parse(method, params) {
-                shared
-                    .state
-                    .lock()
-                    .approvals
-                    .retain(|_, approval| approval.id != request_id);
+                // Codex says so after an answer too, and then the answer ended it.
+                shared.state.lock().end_approvals(
+                    &shared.sink,
+                    End::Settled(ResolvedBy::Provider),
+                    |approval| approval.id == request_id,
+                );
             }
         }
         other => tracing::trace!(method = other, "codex adapter: notification not mapped"),
@@ -495,15 +496,22 @@ fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: Block
     shared.emit_of(&inner, &delta.turn_id, event);
 }
 
-/// Drops the unanswered questions of a turn that completed, on whichever
-/// thread it ran: a sub-agent's question names the sub-agent's own turn, and
-/// Codex sets no deadline that would end it.
-fn end_questions(shared: &Shared, turn_id: &str) {
-    shared
-        .state
-        .lock()
-        .approvals
-        .retain(|_, approval| approval.open.turn_id() != turn_id);
+/// Ends the open questions of a turn that completed, on whichever thread it
+/// ran: a sub-agent's question names the sub-agent's own turn, and Codex sets
+/// no deadline that would end it. They end as cancelled when a person stopped
+/// the message's own turn, which the server calls `interrupted`; who
+/// interrupted a sub-agent's is not known.
+fn end_questions(shared: &Shared, turn_id: &str, interrupted: bool) {
+    let mut inner = shared.state.lock();
+    let own = inner.begun.get().is_some_and(|begun| begun == turn_id);
+    let by = if own && (inner.cancelling || interrupted) {
+        ResolvedBy::TurnCancelled
+    } else {
+        ResolvedBy::TurnEnded
+    };
+    inner.end_approvals(&shared.sink, End::Settled(by), |approval| {
+        approval.open.turn_id() == turn_id
+    });
 }
 
 /// Settles a turn from its `turn/completed`. A completion that overtook
@@ -712,6 +720,8 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
     }
     let origin = inner.origin_of(&request.turn_id);
     let request_id = permission_id(&id);
+    // An id in use again: Codex takes no answer to the question before.
+    inner.end_approvals(&shared.sink, End::Withdrawn, |approval| approval.id == id);
     let listed = OpenPermission {
         request_id: request_id.clone(),
         seq: None,
@@ -765,7 +775,7 @@ fn answer_error(inner: &Inner, id: RequestId, code: i64, message: &str) {
 /// The answer line for an approval.
 pub(super) fn approval_answer(
     id: RequestId,
-    kind: ApprovalKind,
+    kind: &ApprovalKind,
     decision: PermissionDecision,
 ) -> Result<String, String> {
     let allow = decision == PermissionDecision::Allow;
@@ -786,6 +796,7 @@ pub(super) fn approval_answer(
             // Allow grants exactly what was asked for; deny grants nothing.
             let granted: serde_json::Map<String, Value> = match (allow, requested) {
                 (true, Value::Object(profile)) => profile
+                    .clone()
                     .into_iter()
                     .filter(|(_, value)| !value.is_null())
                     .collect(),
