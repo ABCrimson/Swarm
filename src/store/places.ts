@@ -34,3 +34,63 @@ export function reduceTiles(tiles: Tiles, action: TileAction): Tiles {
 }
 
 export const tilesAtom = atom<Tiles>({ open: [{ kind: "home" }], focus: 0, sizes: [1] });
+
+/** What is typed and not sent, by thread. It lives as long as the window. */
+export const draftsAtom = atom<ReadonlyMap<string, string>>(new Map());
+
+interface Refusal {
+  /** Why the newest refused message was not sent; null once another one went out. */
+  readonly reason: string | null;
+  /** The refused text that stands at the head of the draft, oldest message first. */
+  readonly returned: string;
+  /** The bubbles of every message whose text came back to the draft. */
+  readonly bubbles: ReadonlySet<string>;
+}
+
+/** The messages of each thread that were refused. */
+export const refusalsAtom = atom<ReadonlyMap<string, Refusal>>(new Map());
+
+/** One text above the other, with an empty line between; a blank one takes no room. */
+export const stacked = (...texts: readonly string[]): string =>
+  texts.filter((text) => text.trim() !== "").join("\n\n");
+
+/** Sets what is typed for a thread. */
+export const writeDraftAtom = atom(null, (get, set, thread: string, text: string) => {
+  set(draftsAtom, new Map(get(draftsAtom)).set(thread, text));
+  const refusal = get(refusalsAtom).get(thread);
+  // The reason speaks of words that stand in the box.
+  if (text !== "" || refusal === undefined) return;
+  set(
+    refusalsAtom,
+    new Map(get(refusalsAtom)).set(thread, { ...refusal, reason: null, returned: "" }),
+  );
+});
+
+/**
+ * Gives a refused message back to the draft of its thread, whatever is on
+ * screen by then: above what was typed since, and below a message that was
+ * refused before it.
+ */
+export const returnMessageAtom = atom(
+  null,
+  (
+    get,
+    set,
+    message: {
+      readonly thread: string;
+      readonly bubble: string;
+      readonly text: string;
+      readonly reason: string;
+    },
+  ) => {
+    const { thread, bubble, text, reason } = message;
+    const draft = get(draftsAtom).get(thread) ?? "";
+    const before = get(refusalsAtom).get(thread);
+    const head = before !== undefined && draft.startsWith(before.returned) ? before.returned : "";
+    const returned = stacked(head, text);
+    const typed = draft.slice(head.length).replace(/^\n+/, "");
+    set(draftsAtom, new Map(get(draftsAtom)).set(thread, stacked(returned, typed)));
+    const bubbles = new Set(before?.bubbles).add(bubble);
+    set(refusalsAtom, new Map(get(refusalsAtom)).set(thread, { reason, returned, bubbles }));
+  },
+);

@@ -68,6 +68,16 @@ describe("ThreadTile", () => {
     expect(command()).toHaveFocus();
   });
 
+  it("leaves nothing of the thread before in the tile of another", () => {
+    const { rerender } = render(view(rowOf("tides")));
+    rerender(view(rowOf("harmonics")));
+    expect(screen.getAllByRole("log")).toHaveLength(1);
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    const turns = screen.getAllByRole("article").map((turn) => turn.getAttribute("data-turn"));
+    const own = recording.lanes.get(THREADS.harmonics.id)?.turns.map(({ id }) => id);
+    expect(turns).toEqual(own);
+  });
+
   it("does not take the focus when a question comes to a thread that is open", () => {
     const asks = rowOf("backfill");
     const { rerender } = render(view({ ...asks, status: { kind: "idle", since: NOW } }));
@@ -82,8 +92,7 @@ describe("ThreadTile", () => {
     const { rerender } = render(view(asks));
     expect(command()).toHaveFocus();
     rerender(view({ ...asks, status: { kind: "idle", since: NOW } }));
-    // To the message box; before there is one, to the transcript.
-    expect(screen.queryByRole("textbox") ?? screen.getByRole("log")).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
   });
 
   it("begins anew with the next question of a thread", async () => {
@@ -154,7 +163,7 @@ describe("ThreadTile", () => {
     feed.state = { ...ready, status: "loading", recording: null };
     rerender(view({ ...rowOf("tides") }));
     expect(screen.getByText("Reading The Log")).toBeVisible();
-    expect(screen.queryByRole("textbox") ?? screen.getByRole("log")).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
   });
 
   it("says that a built-in chat is not written here, and leads to it", async () => {
@@ -163,5 +172,15 @@ describe("ThreadTile", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Open In Workers" }));
     expect(onWorkers).toHaveBeenCalledOnce();
+  });
+
+  it("has no message box for a thread that has ended, and one while nobody has said so", () => {
+    const row = rowOf("tides");
+    const { rerender } = render(view({ ...row, open: false }));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByText("This Thread Has Ended")).toBeVisible();
+    rerender(view({ ...row, open: null }));
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeVisible();
+    expect(screen.queryByText("This Thread Has Ended")).toBeNull();
   });
 });

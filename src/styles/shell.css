@@ -968,6 +968,116 @@
     line-height: 20px;
   }
 
+  /* ── The message box ───────────────────────────── */
+  .composer {
+    padding: 12px 8px 12px 16px;
+    border-radius: 12px;
+    background: var(--color-surface-2);
+    cursor: text;
+
+    /* The ring of the text is on its box. */
+    &:has(> textarea:focus) {
+      outline: 1px solid var(--color-border-control);
+      outline-offset: -1px;
+    }
+  }
+
+  :is(.composer, .over) > textarea {
+    display: block;
+    width: 100%;
+    /* Whole lines, from one to as many as go into two fifths of the window. */
+    min-height: 24px;
+    max-height: round(down, 40dvh, 24px);
+    padding-inline-end: 8px;
+    color: var(--color-fg-bright);
+    line-height: 24px;
+    overflow-wrap: anywhere;
+    field-sizing: content;
+    resize: none;
+
+    &:focus {
+      outline: 0;
+    }
+  }
+
+  .composer-acts {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    /* 8 px from the box's foot. The text alone stands 12 from both edges. */
+    margin-block: 8px -4px;
+
+    [aria-busy="true"] {
+      color: var(--color-fg-muted);
+    }
+  }
+
+  .send {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background-color: var(--color-fg-bright);
+    color: var(--color-void);
+    cursor: pointer;
+
+    &:hover {
+      background-color: color-mix(in oklab, var(--color-fg-bright) 86%, var(--color-void));
+    }
+
+    &:focus-visible {
+      border-radius: 8px;
+    }
+
+    &[aria-disabled="true"] {
+      background-color: transparent;
+      color: var(--color-fg-muted);
+      cursor: default;
+    }
+  }
+
+  .refused {
+    padding: 8px 16px 0;
+    color: var(--color-rose);
+    font-size: 13px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .under {
+    min-height: 32px;
+    padding: 6px 16px;
+    color: var(--color-fg-muted);
+    font-size: 12px;
+    line-height: 20px;
+  }
+
+  /* Where a thread has ended, in the place of its box. */
+  .over {
+    padding: 16px 16px 0;
+    color: var(--color-fg);
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .over > .unsent {
+    margin-block: 8px 4px;
+    font-size: 14px;
+
+    &:focus-visible {
+      outline: 1px solid var(--color-border-control);
+      outline-offset: 4px;
+    }
+  }
+
+  .over-why {
+    margin-top: 8px;
+    color: var(--color-fg-muted);
+  }
+
   /* ── A question ────────────────────────────────── */
   .ask {
     margin-bottom: 8px;
@@ -1597,6 +1707,34 @@
       flex: 1;
     }
 
+    /* 16 px: under that a phone zooms in on what takes the focus. The line is 44 px to press. */
+    .composer > textarea {
+      min-height: 44px;
+      margin-block: -10px;
+      padding-block: 10px;
+      font-size: 16px;
+    }
+
+    .composer-acts {
+      margin-block: 0 -12px;
+    }
+
+    .send {
+      width: 44px;
+      height: 44px;
+      margin-inline: -8px;
+      border: 8px solid transparent;
+      border-radius: 16px;
+      background-clip: padding-box;
+    }
+
+    /* While a question is open its command has the room (Dock, ThreadTile.tsx). Only `display`
+       changes: under reduced motion (animations.css) a length changes one frame later, and the
+       question would move twice. */
+    .dock:not([data-held]):has(.ask) .composer:not([data-typed]) > .composer-acts {
+      display: none;
+    }
+
     .ask-hold {
       justify-content: flex-start;
     }
@@ -1635,7 +1773,8 @@
       --color-border-control: var(--color-fg);
     }
 
-    .button {
+    .button,
+    .composer {
       box-shadow: inset 0 0 0 1px var(--color-fg);
     }
   }
@@ -1657,8 +1796,18 @@
       border: 0;
     }
 
-    .ask {
+    .ask,
+    .composer {
       border: 1px solid;
+    }
+
+    .send {
+      border: 1px solid;
+
+      &[aria-disabled="true"] {
+        border-color: GrayText;
+        color: GrayText;
+      }
     }
 
     .row[aria-current]:not(:focus-visible) {

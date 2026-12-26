@@ -1,5 +1,14 @@
+import { createStore } from "jotai";
 import { describe, expect, it } from "vitest";
-import { type Place, reduceTiles, type Tiles } from "#store/places";
+import {
+  draftsAtom,
+  type Place,
+  reduceTiles,
+  refusalsAtom,
+  returnMessageAtom,
+  type Tiles,
+  writeDraftAtom,
+} from "#store/places";
 
 const home: Place = { kind: "home" };
 const a: Place = { kind: "thread", id: "a" };
@@ -24,5 +33,57 @@ describe("reduceTiles", () => {
 
   it("changes nothing for a tile that is not there", () => {
     expect(reduceTiles(one, { do: "focus", index: 3 })).toBe(one);
+  });
+});
+
+describe("a message that was refused", () => {
+  const make = () => {
+    const store = createStore();
+    return {
+      type: (thread: string, text: string) => store.set(writeDraftAtom, thread, text),
+      refuse: (thread: string, text: string, reason = "Full") =>
+        store.set(returnMessageAtom, { thread, bubble: text, text, reason }),
+      draft: (thread: string) => store.get(draftsAtom).get(thread),
+      refusal: (thread: string) => store.get(refusalsAtom).get(thread),
+    };
+  };
+
+  it("comes back to its own thread, above what was typed since", () => {
+    const { type, refuse, draft, refusal } = make();
+    type("a", "Second");
+    type("b", "Other");
+    refuse("a", "First");
+    expect(draft("a")).toBe("First\n\nSecond");
+    expect(draft("b")).toBe("Other");
+    expect(refusal("a")?.reason).toBe("Full");
+    expect(refusal("b")).toBeUndefined();
+  });
+
+  it("keeps the order in which messages were sent, also with words typed below", () => {
+    const { type, refuse, draft } = make();
+    refuse("a", "One");
+    refuse("a", "Two");
+    expect(draft("a")).toBe("One\n\nTwo");
+    type("a", "One\n\nTwo\n\nTyped");
+    refuse("a", "Three");
+    expect(draft("a")).toBe("One\n\nTwo\n\nThree\n\nTyped");
+  });
+
+  it("stands above words that were changed since the last one came back", () => {
+    const { type, refuse, draft } = make();
+    refuse("a", "One");
+    type("a", "Won");
+    refuse("a", "Two");
+    expect(draft("a")).toBe("Two\n\nWon");
+  });
+
+  it("has no reason any more once the box is empty, and is known as returned for good", () => {
+    const { type, refuse, draft, refusal } = make();
+    refuse("a", "One");
+    type("a", "");
+    expect(refusal("a")?.reason).toBeNull();
+    refuse("a", "Two");
+    expect(draft("a")).toBe("Two");
+    expect([...(refusal("a")?.bubbles ?? [])]).toEqual(["One", "Two"]);
   });
 });

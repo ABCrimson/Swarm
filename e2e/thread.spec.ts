@@ -221,3 +221,107 @@ test.describe("A thread in Threads", () => {
     }
   });
 });
+
+test.describe("The message box", () => {
+  const FINISHED = "High Water Is Six Minutes Early At Gull Point";
+
+  test("keeps its draft and the cost through the classic view and another thread", async ({
+    page,
+  }) => {
+    const { enter, leave, open, tile } = await openShell(page);
+    await open("Offline Tide Tables");
+    const box = tile.getByRole("textbox", { name: "Message" });
+    await box.fill("Half a thought");
+    await expect(tile.getByText("$0.20 So Far")).toBeVisible();
+    await leave();
+    await enter();
+    await expect(box).toHaveValue("Half a thought");
+    await open(FINISHED);
+    await expect(box).toHaveValue("");
+    await open("Offline Tide Tables");
+    await expect(box).toHaveValue("Half a thought");
+  });
+
+  test("a held Allow stays under the pointer until it answers, beside a box that rests small", async ({
+    page,
+  }) => {
+    const { open, tile } = await openShell(page);
+    await open(ASKING);
+    await page.setViewportSize({ width: 390, height: 844 });
+    // The box has grown: the first press takes the focus from it, and it must not shrink for that.
+    await tile.getByRole("textbox", { name: "Message" }).focus();
+    const button = allow(tile);
+    const start = await button.boundingBox();
+    if (start === null) throw new Error("Allow Once is not on screen");
+    for (let i = 0; i < 12 && (await button.count()) > 0; i++) {
+      const { y } = (await button.boundingBox()) ?? start;
+      expect(y).toBe(start.y);
+      await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
+      // Longer than the pause and the half second of the last line, which run at once.
+      await page.waitForTimeout(700);
+    }
+    expect(await ipcCalls(page, "agent_permission_respond")).toHaveLength(1);
+  });
+
+  test("sends to the thread that is open", async ({ page }) => {
+    const { idOf, open, tile } = await openShell(page);
+    await open(FINISHED);
+    const box = tile.getByRole("textbox", { name: "Message" });
+    await expect(box).toBeFocused();
+    await box.fill("Check the other stations too");
+    await box.press("Enter");
+    await expect(
+      tile.getByRole("heading", { level: 2, name: "Check the other stations too" }),
+    ).toBeVisible();
+    expect(await ipcCalls(page, "agent_send_turn")).toEqual([
+      expect.objectContaining({
+        workerId: idOf(FINISHED),
+        prompt: "Check the other stations too",
+      }),
+    ]);
+  });
+
+  test("a refused message is back in its box after the classic view", async ({ page }) => {
+    const { enter, leave, open, tile } = await openShell(page);
+    await open(FINISHED);
+    // The stand-in refuses the message once the classic view is on screen.
+    await page.evaluate(() => {
+      const bridge = Reflect.get(window, "__TAURI_INTERNALS__");
+      const { invoke } = bridge;
+      bridge.invoke = (cmd: string, ...rest: unknown[]): Promise<unknown> =>
+        cmd === "agent_send_turn"
+          ? new Promise((_, reject) => {
+              addEventListener("refuse", () => reject("The Queue Is Full"), { once: true });
+            })
+          : invoke(cmd, ...rest);
+    });
+    const box = tile.getByRole("textbox", { name: "Message" });
+    await box.fill("Check the other stations too");
+    await box.press("Enter");
+    await expect(box).toHaveValue("");
+    await leave();
+    await page.evaluate(() => dispatchEvent(new Event("refuse")));
+    await enter();
+    await expect(box).toHaveValue("Check the other stations too");
+    await expect(tile.getByText("Not Sent. The Queue Is Full")).toBeVisible();
+  });
+
+  test("an Enter that denies a question types nothing into the box that takes the focus", async ({
+    page,
+  }) => {
+    const { open, tile } = await openShell(page);
+    await open(ASKING);
+    const deny = tile.getByRole("button", { name: "Deny" });
+    await expect(deny).not.toHaveAttribute("aria-disabled", "true");
+    await deny.focus();
+    await page.keyboard.down("Enter");
+    const box = tile.getByRole("textbox", { name: "Message" });
+    await expect(box).toBeFocused();
+    // Its repeats come to the box.
+    for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await expect(box).toHaveValue("");
+    expect(await ipcCalls(page, "agent_permission_respond")).toHaveLength(1);
+    expect(await ipcCalls(page, "agent_send_turn")).toEqual([]);
+  });
+});

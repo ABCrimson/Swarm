@@ -1,6 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { PassingButton } from "#components/thread/PassingButton";
 import { askTitle, RequestCard } from "#components/thread/RequestCard";
+import { ThreadComposer } from "#components/thread/ThreadComposer";
 import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { Quiet, Turn, type TurnProps } from "#components/thread/Turn";
 import { useBeyond } from "#hooks/useBeyond";
@@ -14,7 +15,8 @@ import type { Recording } from "#lib/recorder/recording";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import type { ThreadStatus } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
-import type { ThreadTurn } from "#lib/thread/turns";
+import { contextOf, type ThreadTurn } from "#lib/thread/turns";
+import { costLine } from "#lib/thread/words";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 
 /** Why nobody is written to here. A thread of any other kind can be. */
@@ -133,11 +135,13 @@ interface Paged {
 /** What the thread did, turn by turn. */
 function Transcript({
   thread: { id, kind, status },
+  recording,
+  log,
 }: {
   readonly thread: ThreadRow;
+  readonly recording: Recording | null;
+  readonly log: ThreadTurns;
 }): React.ReactElement {
-  const { recording } = useRecorderFeed(appLog).state;
-  const log = useThreadTurns(id);
   const { turns } = log;
   const [known, setKnown] = useState<Paged>({ turns: [], recording: null, pages: [] });
   const current =
@@ -164,7 +168,35 @@ function Transcript({
   );
 }
 
-/** One thread: what it is, what it did, and what it asks. */
+/**
+ * Under the transcript: the question, and the message box. In a window of one
+ * column the box rests at one line while a question is open (shell.css), and
+ * grows when it takes the focus. It rests again only when the focus leaves the
+ * dock: a held Allow takes two or three presses at one place, and the first of
+ * them, which takes the focus from the box, must not move it.
+ */
+function Dock({ children }: { readonly children: React.ReactNode }): React.ReactElement {
+  const [held, setHeld] = useState(false);
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: it only hears where the focus is
+    <div
+      className="dock"
+      data-held={held ? "" : undefined}
+      onFocus={({ target }) => {
+        if (target.closest("[data-ask]") === null) setHeld(true);
+      }}
+      onBlur={({ target, relatedTarget, currentTarget }) => {
+        // A window that is left keeps its focused element.
+        if (document.activeElement === target || currentTarget.contains(relatedTarget)) return;
+        setHeld(false);
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** One thread: what it is, what it did, what it asks, and what is said to it next. */
 export function ThreadTile({
   thread,
   onBack,
@@ -181,6 +213,13 @@ export function ThreadTile({
   useBeyond(scrollerRef, id);
   const elsewhere = ELSEWHERE[kind];
   const request = status.kind === "needs_you" && elsewhere === undefined ? status.request : null;
+  const { recording } = useRecorderFeed(appLog).state;
+  const log = useThreadTurns(id);
+  // Until the log is read nobody knows what the thread cost.
+  const cost =
+    recording === null
+      ? ""
+      : costLine(log.turns, contextOf(recording, id), recording.lanes.get(id)?.priced ?? null);
 
   // Opening a thread gives it the focus, and first the question it waits on. A question that
   // comes to a thread that is open does not: whoever types there would answer it.
@@ -216,7 +255,7 @@ export function ThreadTile({
         tabIndex={0}
         onKeyDown={onTranscriptKeyDown}
       >
-        <Transcript thread={thread} />
+        <Transcript thread={thread} recording={recording} log={log} />
       </div>
       {elsewhere !== undefined ? (
         <div className="tile-note">
@@ -226,11 +265,10 @@ export function ThreadTile({
           </button>
         </div>
       ) : (
-        request !== null && (
-          <div className="dock">
-            <RequestCard key={request.seq} thread={thread} request={request} />
-          </div>
-        )
+        <Dock key={`dock-${id}`}>
+          {request !== null && <RequestCard key={request.seq} thread={thread} request={request} />}
+          <ThreadComposer thread={thread} cost={cost} />
+        </Dock>
       )}
     </main>
   );
