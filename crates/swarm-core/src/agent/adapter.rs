@@ -584,8 +584,9 @@ pub trait AgentSession: Send + Sync {
     ///
     /// **Who ends the request.** `Err` means the session has written no
     /// start (`agent_turn_dispatched`) and no `agent_turn_settled` for the
-    /// request, and never will: the caller ends it. `Ok(id)` means the
-    /// session has written, or will write, exactly one
+    /// request, and never will: the caller ends it, as stopped by a person
+    /// exactly when it is an [`AppError::AgentSessionStopped`]. `Ok(id)` means
+    /// the session has written, or will write, exactly one
     /// `agent_turn_settled` under that id.
     fn send_turn(&self, turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>>;
 

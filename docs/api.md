@@ -1743,7 +1743,7 @@ Some request/response flows use a dedicated terminal event (a "receipt") instead
   | `The Session Was Stopped Before This Message Was Sent` | `true` | [`agent_shutdown`](#agent_shutdown) found it waiting |
   | `The App Closed Before This Message Was Sent` | `true` | The desktop app was closing. `swarmd` kills its workers when it stops, so there the first row applies |
   | `No Live Session For This Worker: ...` | `true` | Its turn came, and a stop had taken the session meanwhile |
-  | `Turn Rejected: ...` | `true` only when the session was stopped or replaced meanwhile | The session refused it, for example because the message could not be written to the provider |
+  | `Turn Rejected: ...` | `true` only when a person had closed the session before it refused | The session refused it, for example because the message could not be written to the provider, or because Codex never acknowledged it |
   | `The Provider Adapter Failed: This Message Was Not Taken` | absent | A bug in SWARM: the adapter panicked while it took the message. The app goes on |
   | `The Log Took Too Long, So The Message Was Not Sent` | absent | Its `agent_turn_requested` landed after `agent_send_turn` had given up on it. The event writer itself puts this ending right behind the row |
   | `The Worker Was Closed Before This Message Was Sent` | `true` | The same, for a message that a kill or a closing app overtook on its way to a slow log |

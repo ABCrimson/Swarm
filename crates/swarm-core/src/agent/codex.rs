@@ -810,7 +810,8 @@ impl AgentSession for CodexSession {
             {
                 let mut inner = shared.state.lock();
                 if inner.closing {
-                    return Err(AppError::Ipc("codex session already shut down".to_string()));
+                    let refused = AppError::Ipc("codex session already shut down".to_string());
+                    return Err(refused.of_a_session_stopped(inner.stopped));
                 }
                 if inner.turn != TurnSlot::Idle {
                     return Err(AppError::AgentSessionBusy);
@@ -876,7 +877,9 @@ impl AgentSession for CodexSession {
             if let Some(turn_id) = shared.release_start(&begun) {
                 return Ok(turn_id);
             }
-            Err(match refused {
+            // Read before the wait below, in which a person can still come.
+            let stopped = shared.state.lock().stopped;
+            let refused = match refused {
                 Ok(RequestFailure::Closed) => {
                     // A message that never began gets no `agent_turn_settled`
                     // from the session, so this error is the only place the
@@ -890,7 +893,8 @@ impl AgentSession for CodexSession {
                 }
                 Ok(failure) => failure.into_app_error(method::TURN_START),
                 Err(failure) => AppError::Ai(format!("{failure}; the session was shut down")),
-            })
+            };
+            Err(refused.of_a_session_stopped(stopped))
         })
     }
 

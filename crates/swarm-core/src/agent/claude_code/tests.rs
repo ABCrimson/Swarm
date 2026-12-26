@@ -1858,6 +1858,15 @@ async fn words_the_end_of_a_turn_cut_off_are_kept_before_the_settle() {
                 json!([1, "text", "API Error: Connection closed mid-response", null]),
             ],
         ),
+        // What the model says of another kind completes no words.
+        (
+            "between",
+            End::ByItself,
+            vec![
+                json!([1, "tool_use", null, null]),
+                json!([1, "text", HALF, null]),
+            ],
+        ),
         ("hang", End::Shutdown, vec![half("text")]),
         ("hang", End::LogCloses, vec![half("text")]),
         // Killed, because it answers the interrupt with nothing.
@@ -1945,7 +1954,7 @@ async fn a_message_that_comes_as_a_person_stops_is_refused() {
         session.send_turn(requested("go", 1)),
     );
     stopped.expect("shutdown");
-    assert_matches!(sent, Err(AppError::Ipc(m)) if m == SESSION_CLOSED);
+    assert_stopped(&sent);
     for kind in ["agent_turn_dispatched", "agent_turn_settled"] {
         assert_eq!(harness.recorder.count(kind), 0, "{kind}");
     }
@@ -1962,8 +1971,7 @@ async fn nothing_follows_the_endings_of_a_log_that_closes() {
         .await
         .expect("spawn");
     session.end_in_log();
-    let sent = session.send_turn(requested("go", 1)).await;
-    assert_matches!(sent, Err(AppError::Ipc(m)) if m == SESSION_CLOSED);
+    assert_stopped(&session.send_turn(requested("go", 1)).await);
     let fallback = json!({
         "type": "system", "subtype": "model_refusal_fallback", "scope": "session",
         "original_model": "model-a", "fallback_model": "model-b",
@@ -2380,11 +2388,11 @@ async fn send_turn_racing_shutdown_never_loses_a_settlement() {
         match sent {
             Ok(turn) => assert_eq!(settled_for(&harness.recorder, &turn).len(), 1),
             Err(error) => {
-                assert_session_closed(&Err(error));
+                assert_stopped(&Err(error));
                 assert_eq!(harness.recorder.count("agent_turn_settled"), 0);
             }
         }
-        assert_session_closed(&session.send_turn(TurnInput::from("late")).await);
+        assert_stopped(&session.send_turn(TurnInput::from("late")).await);
     }
 }
 
@@ -2395,6 +2403,16 @@ fn assert_session_closed(sent: &Result<TurnId, AppError>) {
     assert_matches!(
         sent,
         Err(AppError::Ipc(message)) if message == SESSION_CLOSED,
+        "{sent:?}"
+    );
+}
+
+/// [`assert_session_closed`], and it was a person who closed the session first.
+fn assert_stopped(sent: &Result<TurnId, AppError>) {
+    assert_matches!(
+        sent,
+        Err(AppError::AgentSessionStopped(why))
+            if matches!(&**why, AppError::Ipc(message) if message == SESSION_CLOSED),
         "{sent:?}"
     );
 }
@@ -2412,12 +2430,25 @@ async fn send_turn_is_refused_once_teardown_has_claimed_the_session() {
         .await
         .expect("spawn");
     // Teardown's claim, frozen before its `stdin.close()`.
+    session
+        .shared
+        .teardown_started
+        .store(true, Ordering::Release);
     session.shared.state.lock().closing = true;
     assert_session_closed(&session.send_turn(TurnInput::from("late")).await);
+    // A person who comes now did not stop that message.
+    session
+        .shared
+        .close_for_a_person(&mut session.shared.state.lock());
+    assert_session_closed(&session.send_turn(TurnInput::from("later")).await);
     assert!(
         session.shared.state.lock().turn.is_none(),
         "nothing was claimed"
     );
+    session
+        .shared
+        .teardown_started
+        .store(false, Ordering::Release);
     session.shutdown().await.expect("shutdown");
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(harness.recorder.count("agent_turn_settled"), 0);
@@ -2447,7 +2478,7 @@ async fn send_turn_during_shutdown_is_refused_as_closed() {
     .await
     .expect("shutdown and send_turn both return");
     exit.expect("shutdown");
-    assert_session_closed(&sent);
+    assert_stopped(&sent);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(harness.recorder.count("agent_turn_settled"), 0);
 }

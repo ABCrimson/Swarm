@@ -795,6 +795,7 @@ impl ClaudeCodeAdapter {
                 control_waiters: HashMap::new(),
                 child: Some(child),
                 closing: false,
+                stopped: false,
                 over: false,
             }),
             stdin,
@@ -1000,7 +1001,8 @@ impl AgentSession for ClaudeCodeSession {
             let delivery = {
                 let mut inner = shared.state.lock();
                 if inner.closing {
-                    return Err(AppError::Ipc(SESSION_CLOSED.to_owned()));
+                    let refused = AppError::Ipc(SESSION_CLOSED.to_owned());
+                    return Err(refused.of_a_session_stopped(inner.stopped));
                 }
                 if inner.turn.is_some() {
                     return Err(AppError::AgentSessionBusy);

@@ -630,9 +630,9 @@ async fn dispatch_loop<F, Fut>(
 /// - `No Live Session For This Worker: …`, always `cancelled`: a message waits
 ///   for a session, so none here reads as one that a kill or a stop took
 ///   meanwhile, or as a worker that a kill is closing.
-/// - `Turn Rejected: …`, `cancelled` only when the session that refused is no
-///   longer the worker's registered one, because it was stopped or replaced
-///   while it was asked. One that is still registered refused by itself.
+/// - `Turn Rejected: …`, `cancelled` only when the session says that a person
+///   had closed it first ([`AppError::AgentSessionStopped`]). One that failed by
+///   itself and is stopped after that refused by itself.
 /// - `The Provider Adapter Failed: …`, never `cancelled`: `send_turn` panicked.
 ///   The build unwinds, so the rest of the app keeps running, and this message
 ///   must not stay open in the log. A panic after `send_turn` returned leaves
@@ -659,9 +659,7 @@ pub(crate) async fn execute_turn(
                 None
             }
             Err(e) => {
-                let stopped = !sessions
-                    .get(&request.worker_id)
-                    .is_ok_and(|now| Arc::ptr_eq(&now, &session));
+                let stopped = matches!(e, AppError::AgentSessionStopped(_));
                 Some((format!("Turn Rejected: {e}"), stopped))
             }
         },
@@ -1505,9 +1503,10 @@ mod execute_turn_tests {
     enum Answer {
         Accept,
         Refuse,
-        /// Refuses after this worker's session was taken out of the registry,
-        /// as a kill or a stop does while the session is asked.
-        RefuseOnceStopped(AgentSessionRegistry, Uuid),
+        /// Refuses while a kill or a stop takes this worker's session out of
+        /// the registry; the flag says whether that closed the session before
+        /// it refused.
+        RefuseWhileStopped(AgentSessionRegistry, Uuid, bool),
     }
 
     /// An `AgentSession` whose `send_turn` accepts or rejects on demand
@@ -1544,9 +1543,9 @@ mod execute_turn_tests {
                 match &self.answer {
                     Answer::Accept => Ok("t".to_owned()),
                     Answer::Refuse => Err(AppError::AgentSessionBusy),
-                    Answer::RefuseOnceStopped(sessions, worker_id) => {
+                    Answer::RefuseWhileStopped(sessions, worker_id, first) => {
                         drop(sessions.take_session(worker_id).expect("registered"));
-                        Err(AppError::AgentSessionBusy)
+                        Err(AppError::AgentSessionBusy.of_a_session_stopped(*first))
                     }
                 }
             })
@@ -1648,26 +1647,33 @@ mod execute_turn_tests {
         assert!(!completed.load(AtomicOrdering::SeqCst));
     }
 
-    /// A session that is gone when it refuses was stopped by a person while it
-    /// was asked, and the ending says so.
+    /// The session knows whether a person closed it before it refused, and the
+    /// ending says so. That it is gone from the registry proves nothing: it may
+    /// have failed first.
     #[tokio::test]
-    async fn test_execute_turn_refused_by_a_stopped_session_is_cancelled() {
-        let worker_id = Uuid::new_v4();
-        let sessions = AgentSessionRegistry::new();
-        let (session, completed) =
-            StubSession::new(Answer::RefuseOnceStopped(sessions.clone(), worker_id));
-        sessions
-            .begin_attach(worker_id)
-            .unwrap()
-            .insert(session)
-            .unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let id = Uuid::new_v4();
-        execute_turn(sessions, EventSink::new(tx), request(worker_id, id)).await;
-        let receipt = ending_of(id, synthesized_receipt(&rx));
-        assert_eq!(receipt.cancelled, Some(true));
-        assert!(receipt.error.unwrap().starts_with("Turn Rejected"));
-        assert!(!completed.load(AtomicOrdering::SeqCst));
+    async fn test_execute_turn_refused_during_a_stop_is_cancelled_only_if_the_stop_came_first() {
+        for (stopped_first, cancelled) in [(true, Some(true)), (false, None)] {
+            let worker_id = Uuid::new_v4();
+            let sessions = AgentSessionRegistry::new();
+            let (session, completed) = StubSession::new(Answer::RefuseWhileStopped(
+                sessions.clone(),
+                worker_id,
+                stopped_first,
+            ));
+            sessions
+                .begin_attach(worker_id)
+                .unwrap()
+                .insert(session)
+                .unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let id = Uuid::new_v4();
+            execute_turn(sessions, EventSink::new(tx), request(worker_id, id)).await;
+            let receipt = ending_of(id, synthesized_receipt(&rx));
+            assert_eq!(receipt.cancelled, cancelled);
+            let refusal = format!("Turn Rejected: {}", AppError::AgentSessionBusy);
+            assert_eq!(receipt.error.unwrap(), refusal);
+            assert!(!completed.load(AtomicOrdering::SeqCst));
+        }
     }
 
     #[tokio::test]

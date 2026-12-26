@@ -2631,6 +2631,15 @@ fn a_waiting_message_has_one_turn_and_never_one_that_is_over() {
     let ends: Vec<_> = settlements(&rows).iter().map(|s| &s.turn_id).collect();
     assert_eq!(ends, ["t"]);
 
+    // A turn of which only its completion was heard starts no later message.
+    let (shared, rows) = waiting_session();
+    shared.state.lock().turn = TurnSlot::Idle;
+    tell(&shared, "turn/completed", "unknown");
+    shared.state.lock().turn = TurnSlot::Starting;
+    stream(&shared, ANSWER, "unknown", "m", "Late");
+    assert_eq!(shared.state.lock().turn, TurnSlot::Starting);
+    assert_eq!(rows.try_iter().count(), 0);
+
     let (shared, rows) = waiting_session();
     shared.state.lock().turn = TurnSlot::Idle;
     // Two turns of Codex's own, the first of which is over.
@@ -4119,6 +4128,27 @@ async fn a_turn_that_starts_while_a_person_stops_the_session_is_stopped() {
     );
 }
 
+/// Whatever ends a turn while a person stops the session, it did not end well
+/// because of that: Codex calls it failed, begins another one instead, or dies.
+#[tokio::test(start_paused = true)]
+async fn every_turn_that_ends_badly_while_a_person_stops_the_session_is_stopped() {
+    let (session, told) = closing_session();
+    let stop = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.shutdown().await }
+    });
+    closing(&session).await;
+    let failed = json!({ "id": "t", "status": "failed" });
+    line(&session.shared, turn_line("turn/completed", failed));
+    tell(&session.shared, "turn/started", "g");
+    tell(&session.shared, "turn/started", "h");
+    stop.await.expect("join").expect("shutdown");
+    drop(session);
+    let events = told.join().expect("the log");
+    let stopped = |turn| (turn, AgentTurnStatus::Error, Some(true));
+    assert_eq!(settled_as(&events), ["t", "g", "h"].map(stopped));
+}
+
 /// A teardown that nobody asked for closes stdin, and Codex may call the turn
 /// interrupted for it. No person stopped it.
 #[tokio::test(start_paused = true)]
@@ -4161,22 +4191,26 @@ async fn a_cancel_during_a_teardown_waits_for_the_turns_end_and_claims_nothing()
 #[tokio::test(start_paused = true)]
 async fn nothing_is_logged_after_the_exit() {
     let (session, told) = closing_session();
-    let item = |method: &str, id: &str| {
+    let item = |method: &str, turn: &str, id: &str| {
         let item = json!({
             "type": "commandExecution", "id": id, "command": "make", "cwd": "/w",
             "status": "completed",
         });
-        let params = json!({ "threadId": THREAD, "turnId": "t", "item": item });
+        let params = json!({ "threadId": THREAD, "turnId": turn, "item": item });
         line(
             &session.shared,
             json!({ "method": method, "params": params }),
         );
     };
-    item("item/started", "before");
+    item("item/started", "t", "before");
     session.shutdown().await.expect("shutdown");
-    item("item/completed", "before");
-    item("item/started", "after");
-    item("item/completed", "after");
+    item("item/completed", "t", "before");
+    // Of the turn that ended, and of one that nobody had heard of.
+    for turn in ["t", "g"] {
+        item("item/started", turn, "after");
+        item("item/completed", turn, "after");
+    }
+    stream(&session.shared, ANSWER, "g", "m", "Late");
     tell(&session.shared, "turn/started", "g");
     tell(&session.shared, "turn/completed", "g");
     drop(session);
@@ -4266,7 +4300,12 @@ async fn a_message_on_its_way_when_the_log_closes_is_given_back() {
         .expect("given back")
         .expect("join")
         .expect_err("no turn");
-    assert_matches!(&error, AppError::Ipc(m) if m.contains("closed before acknowledging"));
+    // The app's close is a person's, and it came first.
+    assert_matches!(
+        &error,
+        AppError::AgentSessionStopped(why)
+            if matches!(&**why, AppError::Ipc(m) if m.contains("closed before acknowledging"))
+    );
     assert_eq!(rows.try_iter().count(), 0);
 }
 
@@ -4496,6 +4535,12 @@ fn a_new_turn_ends_the_one_it_takes_the_place_of() {
         tell(&shared, "turn/started", "g");
         stream(&shared, ANSWER, "g", "m", "Half");
         line(&shared, ask_line(3, "g"));
+        let usage = json!({ "total": { "totalTokens": 7 } });
+        let params = json!({ "threadId": THREAD, "turnId": "g", "tokenUsage": usage });
+        line(
+            &shared,
+            json!({ "method": "thread/tokenUsage/updated", "params": params }),
+        );
         if cancelled {
             let mut inner = shared.state.lock();
             inner.unasked.as_mut().expect("its own turn").cancelling = true;
@@ -4527,6 +4572,7 @@ fn a_new_turn_ends_the_one_it_takes_the_place_of() {
             "Codex Began Another Turn Before This One Ended"
         );
         assert_eq!(settle["cancelled"] == true, cancelled);
+        assert_eq!(settle["usage"], usage);
         let by = payload("agent_permission_resolved")["by"].take();
         assert_eq!(by == "turn_cancelled", cancelled, "{by}");
     }
@@ -4707,6 +4753,26 @@ async fn an_item_that_completes_late_is_written_once() {
     complete(&shared, "t", "m", "Half a sentence.");
     let rows = wire_rows(&rows);
     assert_eq!(rows.len(), 4, "start, delta, block, settle: {rows:?}");
+
+    // What still streams for an item that has completed is no second block.
+    let (shared, rows) = waiting_session();
+    stream(&shared, ANSWER, "t", "m", "Whole");
+    complete(&shared, "t", "m", "Whole");
+    stream(&shared, ANSWER, "t", "m", " late");
+    complete(&shared, "t", "whole", "Never streamed");
+    stream(&shared, ANSWER, "t", "whole", " late");
+    tell(&shared, "turn/completed", "t");
+    let rows = wire_rows(&rows);
+    assert_eq!(
+        told_words(&rows),
+        [
+            json!(["started", "t"]),
+            json!(["t", 0, "text", { "text": "Whole" }, null]),
+            json!(["t", 1, "text", { "text": "Never streamed" }, null]),
+            json!(["settled", "t"]),
+        ]
+    );
+    assert_eq!(rows.len(), 5, "and one delta: {rows:?}");
 }
 
 /// The app closes its log while Codex speaks.
@@ -4792,6 +4858,20 @@ fn words_that_are_kept_have_no_gap() {
     let kept = told[2][3]["text"].as_str().expect("the words that fit");
     assert!(streamed.starts_with(kept), "{kept}");
     assert!((2990..=3000).contains(&kept.len()), "{}", kept.len());
+
+    // Nor are the words of an item whose first ones found no place.
+    let (shared, rows) = waiting_session();
+    for item in 0..64 {
+        stream(&shared, ANSWER, "t", &item.to_string(), "word");
+    }
+    stream(&shared, ANSWER, "t", "late", "Do not ");
+    complete(&shared, "t", "0", "word");
+    stream(&shared, ANSWER, "t", "late", "delete it");
+    stream(&shared, ANSWER, "t", "new", "From the start");
+    tell(&shared, "turn/completed", "t");
+    let told = told_words(&wire_rows(&rows));
+    assert!(told.iter().all(|row| row[3]["text"] != "delete it"));
+    assert_eq!(told[told.len() - 2][3], json!({ "text": "From the start" }));
 }
 
 /// The bound falls into a token. What is left of a token is not known as one, so

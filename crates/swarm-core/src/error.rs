@@ -34,6 +34,7 @@ use serde::Serialize;
 /// | `Git`              | A `git` invocation failed, or `git` is missing or too old |
 /// | `GitTimeout`       | A `git` invocation exceeded its wall-clock budget         |
 /// | `AgentSessionBusy` | A turn was sent while another was in flight               |
+/// | `AgentSessionStopped` | A person closed the session before it took the turn    |
 /// | `LineTooLong`      | A provider's NDJSON line exceeded the framer's cap        |
 ///
 /// # Examples
@@ -164,6 +165,13 @@ pub enum AppError {
     #[error("Agent Session Busy: A Turn Is Already In Flight")]
     AgentSessionBusy,
 
+    /// A session refused a turn after a person had closed it (Stop, Kill or
+    /// closing the app). It says what the refusal it holds says; the variant
+    /// tells [`crate::agent::scheduler::execute_turn`] that the message did not
+    /// fail by itself.
+    #[error("{0}")]
+    AgentSessionStopped(Box<Self>),
+
     /// A piped provider process's NDJSON framer buffered a single line
     /// past [`crate::worker::proc::MAX_LINE_BYTES`] without a
     /// terminating `\n` — a provider bug (or a non-NDJSON stream) that
@@ -176,6 +184,18 @@ pub enum AppError {
         /// The configured cap.
         max: usize,
     },
+}
+
+impl AppError {
+    /// This refusal of a turn, as the one of a session that a person had closed
+    /// first when `stopped` says so.
+    pub(crate) fn of_a_session_stopped(self, stopped: bool) -> Self {
+        if stopped {
+            Self::AgentSessionStopped(Box::new(self))
+        } else {
+            self
+        }
+    }
 }
 
 /// Every SQLite failure is an event-log failure: the event log is the

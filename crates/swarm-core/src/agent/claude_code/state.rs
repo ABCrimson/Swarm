@@ -184,6 +184,9 @@ pub(super) struct Inner {
     /// that. The turn in flight stays, since the CLI can still work on it, and
     /// end it, until it is dead.
     pub(super) closing: bool,
+    /// It was a person who closed the session, before any teardown that nobody
+    /// asked for began.
+    pub(super) stopped: bool,
     /// Teardown has ended what the CLI left open: whatever is still read
     /// comes too late for the log.
     pub(super) over: bool,
@@ -276,9 +279,11 @@ impl Shared {
     /// (the CLI crashed).
     pub(super) fn close_for_a_person(&self, inner: &mut Inner) {
         inner.closing = true;
-        if !self.teardown_started.load(Ordering::Acquire)
-            && let Some(turn) = &mut inner.turn
-        {
+        if self.teardown_started.load(Ordering::Acquire) {
+            return;
+        }
+        inner.stopped = true;
+        if let Some(turn) = &mut inner.turn {
             turn.cancelling = true;
         }
     }

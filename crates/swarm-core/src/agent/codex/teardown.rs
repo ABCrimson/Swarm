@@ -191,7 +191,7 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
     {
         tracing::warn!(worker_id = %shared.worker_id, "codex adapter: something holds the dead Codex's stdout open; what it still writes is not read");
     }
-    let ended = end_what_is_left(shared, announced).await;
+    end_what_is_left(shared, announced).await;
 
     if announced {
         let persisted = shared.sink.emit_awaiting_seq(
@@ -208,16 +208,13 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
         let _ = persisted.await;
     }
 
-    shared.settled.send_modify(|settled| {
-        settled.turns.extend(ended);
-        settled.closed = true;
-    });
+    shared.settled.send_modify(|settled| settled.closed = true);
     exit
 }
 
 /// [`end_open`] for a Codex that is dead: a turn it left has the stderr it left
 /// as its reason.
-async fn end_what_is_left(shared: &Shared, announced: bool) -> Vec<TurnId> {
+async fn end_what_is_left(shared: &Shared, announced: bool) {
     let runs = {
         let inner = shared.state.lock();
         matches!(inner.turn, TurnSlot::Running(_)) || inner.unasked.is_some()
@@ -232,7 +229,7 @@ async fn end_what_is_left(shared: &Shared, announced: bool) -> Vec<TurnId> {
         shared,
         &mut shared.state.lock(),
         &format!("{PROCESS_EXITED_WITHOUT_RECEIPT} ({detail})"),
-    )
+    );
 }
 
 /// Ends for the log what is open while Codex may still run, because the log

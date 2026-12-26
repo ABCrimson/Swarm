@@ -444,6 +444,9 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
         inner.forget_streamed(&turn_id, id);
     }
     heard_item(shared, &mut inner, &turn_id, &item);
+    if let Some(id) = raw.get("id").and_then(Value::as_str) {
+        inner.blocks.completed.insert(id.to_owned());
+    }
     let block = |inner: &mut Inner, item_id: &str, stream, kind: &str, content: Value| {
         SwarmEvent::AgentBlock(AgentBlockPayload {
             worker_id: shared.worker_id,
@@ -522,13 +525,13 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
 /// so every stream is closed by the item's `agent_block` (same
 /// `block_index`): on completion, or with the words so far when the turn ends
 /// first ([`Inner::write_unfinished`]). Nothing would close one of a turn that
-/// is over ([`is_over`]).
+/// is over ([`is_over`]) or of an item that has completed.
 fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: BlockStream) {
     if !shared.is_own_thread(&delta.thread_id) {
         return;
     }
     let mut inner = shared.state.lock();
-    if is_over(shared, &inner, &delta.turn_id) {
+    if is_over(shared, &inner, &delta.turn_id) || inner.blocks.completed.contains(&delta.item_id) {
         return;
     }
     heard_of(shared, &mut inner, &delta.turn_id, false);

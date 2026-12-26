@@ -4,6 +4,8 @@
 // - "hang": nothing more, so only the host ends the turn.
 // - "receipt": an error result, and no message that holds the words.
 // - "api_error": a synthetic message about the lost connection, then its result.
+// - "between": the model's message of another kind, then the one that holds the
+//   words. No CLI was seen to do so.
 // - "interrupt": the CLI writes what it had said as a message of its own once
 //   it is interrupted, as 2.1.358 does (live session, 2026-12-26).
 // - "repeats": the same, in a message that the CLI marks as its own.
@@ -44,6 +46,13 @@ export default async function endsMidWords(cli) {
       cli.emit(
         f.assistant([{ type: "text", text: LOST }], { turn, model: "<synthetic>" }),
         f.result({ turn, isError: true, result: LOST, terminalReason: "api_error" }),
+      );
+      return cli.hang();
+    case "between":
+      cli.emit(
+        f.assistant([{ type: "tool_use", id: "toolu_1", name: "Bash", input: {} }], { turn }),
+        f.assistant([{ type: "text", text: HALF }], { turn }),
+        f.result({ turn }),
       );
       return cli.hang();
     case "interrupt":

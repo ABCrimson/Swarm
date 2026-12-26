@@ -1091,37 +1091,46 @@ mod tests {
         }
     }
 
-    /// Codex never acknowledged the message, so its session is being torn down,
-    /// and the budget of the close runs out before that Codex is dead. The
-    /// message is ended before the log closes, once.
+    /// Codex never acknowledged the message, so its session is being torn down
+    /// when a person closes the app or stops the worker. The message is ended
+    /// once, before the log closes, also when the budget of the close runs out
+    /// before that Codex is dead; nobody stopped it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn test_a_close_during_the_teardown_of_an_unacknowledged_message_ends_it() {
-        let (dir, _cleanup) = temp_dir("runtime-close-unacknowledged");
-        let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
-        let (ctx, id, adapter, running) =
-            codex_running(&runtime, &dir, "turn_ack_hang.script", |adapter| {
-                adapter.with_turn_ack_for_test(Duration::from_millis(200))
+        for stop in [false, true] {
+            let (dir, _cleanup) = temp_dir("runtime-close-unacknowledged");
+            let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+            let (ctx, id, adapter, running) =
+                codex_running(&runtime, &dir, "turn_ack_hang.script", |adapter| {
+                    adapter.with_turn_ack_for_test(Duration::from_millis(200))
+                })
+                .await;
+            let registry = &ctx.agent_session_registry;
+            wait_for("the teardown", || {
+                let session = registry.get(&id).ok()?;
+                session.snapshot().is_none().then_some(())
             })
             .await;
-        let registry = &ctx.agent_session_registry;
-        wait_for("the teardown", || {
-            let session = registry.get(&id).ok()?;
-            session.snapshot().is_none().then_some(())
-        })
-        .await;
 
-        // Less than the 1 s a Codex has to go before it is killed.
-        runtime.shutdown(Duration::from_millis(100)).await.unwrap();
+            if stop {
+                agent_shutdown(ctx.clone(), json!({ "workerId": id }))
+                    .await
+                    .unwrap();
+            }
+            // Less than the 1 s a Codex has to go before it is killed.
+            let budget = Duration::from_millis(if stop { 5000 } else { 100 });
+            runtime.shutdown(budget).await.unwrap();
 
-        let ended = endings(&dir, &running);
-        adapter.wait_worker_children(id).await;
-        end_shell(&runtime, id);
-        let [(why, cancelled)] = &ended[..] else {
-            panic!("one ending: {ended:?}");
-        };
-        let why = why.as_str().unwrap();
-        assert!(why.contains("did not acknowledge"), "{why}");
-        assert_eq!(*cancelled, json!(true));
+            let ended = endings(&dir, &running);
+            adapter.wait_worker_children(id).await;
+            end_shell(&runtime, id);
+            let [(why, cancelled)] = &ended[..] else {
+                panic!("one ending: {ended:?}");
+            };
+            let why = why.as_str().unwrap();
+            assert!(why.contains("did not acknowledge"), "{why}");
+            assert_eq!(*cancelled, Value::Null, "stop: {stop}");
+        }
     }
 
     /// A stop overtakes a send while another worker holds the only slot: the

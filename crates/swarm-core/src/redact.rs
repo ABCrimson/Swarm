@@ -125,12 +125,21 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// JSON Web Tokens: header, payload and signature, of which the header is JSON
-/// in base64url and so starts `eyJ`. A pattern of its own, because a header with
-/// no dot behind it lives to the end of its run (see [`TOKEN`]). It goes before
-/// that one, whose shapes the letters of a token can spell.
+/// in base64url and so starts `eyJ`. A name can hold those letters too
+/// (`MoneyJournalEntry`), so inside a word the payload must start with
+/// them as well, as every JSON object does. A pattern of its own, because a
+/// header with no dot behind it lives to the end of its run (see [`TOKEN`]). It
+/// goes before that one, whose shapes the letters of a token can spell.
 static JWT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
-        .expect("valid regex")
+    let start = START.concat();
+    let shape = [
+        r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{10,}",
+        "|(?:",
+        &start,
+        "|(_))",
+        r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+    ];
+    Regex::new(&shape.concat()).expect("valid regex")
 });
 
 /// What stands before the first letter of a word. The patterns take it in, and
@@ -196,7 +205,7 @@ pub fn redact(input: &str) -> String {
             format!("{}{REDACTED}@", &caps[1])
         }
     });
-    let without_jwts = JWT.replace_all(&without_userinfo, REDACTED);
+    let without_jwts = JWT.replace_all(&without_userinfo, format!("${{1}}${{2}}{REDACTED}"));
     let without_tokens = TOKEN.replace_all(&without_jwts, format!("${{1}}${{2}}{REDACTED}"));
     let keep_scheme = format!("${{1}}${{2}}{REDACTED}");
     let without_bearer = BEARER.replace_all(&without_tokens, &keep_scheme);
@@ -387,6 +396,29 @@ mod tests {
         }
     }
 
+    /// Any name can hold `eyJ`, and members of ten letters are ordinary.
+    #[test]
+    fn test_keeps_member_names_that_look_like_a_json_web_token() {
+        for clean in [
+            "MoneyJournalEntry.totalAmount.currencyCode",
+            "import keyJoinBuilder.compositeKeys.innerJoinTable",
+            r"\tmoneyJournalEntry.totalAmount.currencyCode",
+        ] {
+            assert_eq!(redact(clean), clean);
+        }
+        // Glued to a word, a token is known by its payload; an encrypted one has
+        // none, and is known where a word can begin.
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r";
+        let jwe = "eyJhbGciOiJSU0EtT0FFUCJ9.OKOawDo13gRp2ojaHV7LFpZcgV7T6DVZKTyKOMTYUmKoTCVJRgckCL9kiMT03JGe";
+        assert_eq!(redact(&format!("token{jwt}")), "token[REDACTED]");
+        for before in ["", "jwt=", "ID_", r"\n", "%3D", "é "] {
+            assert_eq!(
+                redact(&format!("{before}{jwe}.48V1_ALb6US04U3b")),
+                format!("{before}[REDACTED]")
+            );
+        }
+    }
+
     #[test]
     fn test_redacts_bearer_tokens_and_keeps_the_scheme_word() {
         let out = redact("Authorization: Bearer abc123.DEF-456_ghi~789+jkl/mno= rejected");
@@ -561,6 +593,8 @@ mod tests {
             format!("eyJAIza{letters}"),
             format!("eyJ.ghp_{letters}"),
             "eyJaaaaaaaaaa.".to_owned(),
+            "_eyJaaaaaaaaaa".to_owned(),
+            "MoneyJournalEntry.totalAmount.".to_owned(),
             format!("_sk-a-npm_{letters}"),
             "Authorization: Bearer ".to_owned(),
             "https://a:b@".to_owned(),

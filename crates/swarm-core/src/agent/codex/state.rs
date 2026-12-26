@@ -57,6 +57,9 @@ pub(super) struct BlockIndex {
     assigned: HashMap<(String, BlockStream), u32>,
     /// Streams that have emitted at least one delta.
     pub(super) streamed: HashSet<(String, BlockStream)>,
+    /// The items Codex completed. A block is written once, so what still streams
+    /// for one of them is dropped.
+    pub(super) completed: HashSet<String>,
     /// Last reasoning part index seen per stream (parts are joined with a
     /// blank line, as the completed item's parts are).
     pub(super) part: HashMap<(String, BlockStream), i64>,
@@ -258,9 +261,10 @@ impl Inner {
 
     /// `turn_id` is the turn of the message `send_turn` took last. Writes its
     /// start, once: whoever first has proof that Codex works on the message
-    /// calls it, so the start stands before everything else of the turn.
+    /// calls it, unless the session is [`Self::over`], so the start stands before
+    /// everything else of the turn.
     pub(super) fn begin(&self, shared: &Shared, turn_id: &TurnId) {
-        if self.over || self.begun.set(turn_id.clone()).is_err() {
+        if self.begun.set(turn_id.clone()).is_err() {
             return;
         }
         shared.sink.emit_with(
@@ -355,7 +359,8 @@ impl Inner {
     }
 
     /// Keeps `text`, which `stream` of an item of `turn_id` streamed as the
-    /// block `block_index`, until the item completes.
+    /// block `block_index`, until the item completes. The caller marks the
+    /// stream as [`BlockIndex::streamed`] after this.
     pub(super) fn keep_streamed(
         &mut self,
         (turn_id, item_id, stream): (&str, &str, BlockStream),
@@ -375,6 +380,8 @@ impl Inner {
         if let Some(item) = open {
             item.words.push(text, room);
         } else if self.streaming.len() < UNFINISHED_MAX_ITEMS
+            // One whose first words did not fit would begin in the middle.
+            && !self.blocks.was_streamed(item_id, stream)
             && let Some(mut words) = Unfinished::new(block_index, kind)
         {
             words.push(text, room);
