@@ -11,9 +11,9 @@ use uuid::Uuid;
 
 use super::process::WriteJob;
 use super::protocol::{Notification, Request, RequestId, RpcError, encode_line};
-use super::{RECENTLY_SETTLED, Timeouts};
+use super::{RECENTLY_SETTLED, TURN_REPLACED, Timeouts};
 
-use crate::agent::adapter::{ExitSummary, PermissionId, TurnId, TurnOrigin};
+use crate::agent::adapter::{AgentTurnStatus, ExitSummary, PermissionId, TurnId, TurnOrigin};
 use crate::agent::child_leases::ChildLease;
 use crate::agent::delivery::Delivery;
 use crate::agent::drained_stderr_snippet;
@@ -21,7 +21,9 @@ use crate::agent::snapshot::{End, OpenAsk, SessionFacts};
 use crate::agent::unfinished::{UNFINISHED_MAX_BYTES, Unfinished};
 use crate::clock;
 use crate::error::AppError;
-use crate::events::{AgentTurnDispatchedPayload, EventSink, SwarmEvent};
+use crate::events::{
+    AgentTurnDispatchedPayload, AgentTurnSettledPayload, EventSink, ResolvedBy, SwarmEvent,
+};
 use crate::worker::proc::StderrTail;
 
 /// Where the session's single turn slot stands.
@@ -73,8 +75,8 @@ impl BlockIndex {
     }
 }
 
-/// How many items without a completion a session keeps the words of, and how
-/// many it remembers to have written. Codex streams one or two at a time.
+/// How many items without a completion a session keeps the words of. Codex
+/// streams one or two at a time.
 const UNFINISHED_MAX_ITEMS: usize = 64;
 
 /// The words of one stream of an item that Codex has not completed.
@@ -183,9 +185,6 @@ pub(super) struct Inner {
     /// The items that stream, in the order they began. An item leaves when it
     /// completes, or when its turn ends first ([`Self::write_unfinished`]).
     streaming: Vec<StreamingItem>,
-    /// The turn and the item of the words written without a completion, oldest
-    /// first. A completion that still comes is not written beside them.
-    written_unfinished: VecDeque<(TurnId, String)>,
     /// Latest `thread/tokenUsage/updated` payload and its turn.
     pub(super) usage: Option<(TurnId, Value)>,
     /// A non-retrying `error` notification's message and its turn.
@@ -236,7 +235,6 @@ impl Inner {
             cancelling: false,
             blocks: BlockIndex::default(),
             streaming: Vec::new(),
-            written_unfinished: VecDeque::new(),
             usage: None,
             turn_error: None,
             approvals: HashMap::new(),
@@ -270,14 +268,14 @@ impl Inner {
     }
 
     /// Codex runs `turn_id` for no message: writes the start of it that names
-    /// none. A turn of that sort that ran is over with it, so its words come
+    /// none. A turn of that sort that ran is over with it, so its ending comes
     /// first.
     pub(super) fn begin_unasked(&mut self, shared: &Shared, turn_id: &TurnId) {
         if self.over {
             return;
         }
         if let Some(before) = self.unasked.take() {
-            self.write_unfinished(shared, Some(&before.id));
+            self.end_replaced(shared, before);
         }
         if self.turn == TurnSlot::Idle {
             self.blocks = BlockIndex::default();
@@ -294,6 +292,37 @@ impl Inner {
             started_at_ms: clock::unix_millis(),
             cancelling: false,
         });
+    }
+
+    /// Ends `before`, a turn of Codex's own that never completed, because Codex
+    /// began another: writes its words, ends its questions and settles it.
+    fn end_replaced(&mut self, shared: &Shared, before: Unasked) {
+        self.write_unfinished(shared, Some(&before.id));
+        let cancelled = before.cancelling || self.stopped;
+        let by = if cancelled {
+            ResolvedBy::TurnCancelled
+        } else {
+            ResolvedBy::TurnEnded
+        };
+        self.end_approvals(&shared.sink, End::Settled(by), |approval| {
+            approval.open.turn_id() == before.id
+        });
+        let usage = self.usage.take_if(|(id, _)| *id == before.id);
+        shared
+            .sink
+            .emit(SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
+                worker_id: shared.worker_id,
+                turn_id: before.id.clone(),
+                status: AgentTurnStatus::Error,
+                error: Some(TURN_REPLACED.to_owned()),
+                cost_usd: None,
+                usage: usage.map(|(_, usage)| usage),
+                duration_ms: 0,
+                num_turns: None,
+                cancelled: cancelled.then_some(true),
+                request_id: None,
+            }));
+        shared.mark_settled(before.id);
     }
 
     /// Marks the session closing because a person said so, unless it closes
@@ -358,14 +387,6 @@ impl Inner {
             .retain(|item| item.turn_id != turn_id || item.item_id != item_id);
     }
 
-    /// The words of the item are in the log already, because its turn ended
-    /// before it completed.
-    pub(super) fn is_written_unfinished(&self, turn_id: &str, item_id: &str) -> bool {
-        self.written_unfinished
-            .iter()
-            .any(|(turn, item)| turn == turn_id && item == item_id)
-    }
-
     /// Writes a block for each item of `ended`, or of every turn, that streamed
     /// and never completed. Whoever ends a turn calls it before the settle.
     pub(super) fn write_unfinished(&mut self, shared: &Shared, ended: Option<&str>) {
@@ -381,11 +402,6 @@ impl Inner {
                 continue;
             };
             shared.emit_of(self, &item.turn_id, block);
-            if self.written_unfinished.len() == UNFINISHED_MAX_ITEMS {
-                self.written_unfinished.pop_front();
-            }
-            self.written_unfinished
-                .push_back((item.turn_id, item.item_id));
         }
     }
 
@@ -465,6 +481,9 @@ pub(super) struct Shared {
     /// The reader has handled the last line it will: nothing Codex wrote is
     /// left to log. Teardown waits for it before it ends what is open.
     pub(super) output_ended: CancellationToken,
+    /// The app closes the log before the teardown is done, so whoever still
+    /// owes it a row stops waiting for a dead Codex.
+    pub(super) log_closes: CancellationToken,
 }
 
 impl Shared {

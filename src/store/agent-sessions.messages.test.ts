@@ -160,6 +160,21 @@ describe("a message and its turn", () => {
     ]);
   });
 
+  it("a late line of a turn that is over takes no waiting message", () => {
+    store().applyEvent(started(1, "t1"));
+    store().applyEvent(settled(2, "t1"));
+    store().addUserTurn(W, "b1", "one");
+    store().applyEvent(wrote(3, "t1"));
+    store().applyEvent({
+      type: "agent_block",
+      seq: 4,
+      payload: { workerId: W, turnId: "t1", blockIndex: 0, kind: "text", content: { text: "x" } },
+    });
+    expect(chat()).toMatchObject({ currentTurnId: null, unmappedBubbles: ["b1"] });
+    expect([chat().streaming.size, chat().turnBubbles.size]).toEqual([0, 0]);
+    expect(chat().items.map(({ kind }) => kind)).toEqual(["settled", "user", "block"]);
+  });
+
   it("a turn that Codex runs by itself is no message's, runs, and ends", () => {
     const own = (seq: number, type: "agent_turn_dispatched" | "agent_turn_settled") =>
       play(type === "agent_turn_settled" ? settled(seq, "g") : started(seq, "g"));

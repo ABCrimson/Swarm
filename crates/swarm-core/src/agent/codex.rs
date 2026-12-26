@@ -122,8 +122,8 @@
 //! is left and emit `agent_session_exited`, and no event of the session follows
 //! that. A request that comes meanwhile is dropped without a row, because
 //! nobody can answer it. An app close that cannot wait so long ends what is
-//! open itself ([`AgentSession::end_in_log`]); then only the exit is still
-//! emitted.
+//! open itself ([`AgentSession::end_in_log`]) and gives a message that began no
+//! turn back to its caller at once; then only the exit is still emitted.
 //!
 //! ## `never` and `danger-full-access` are unconstructible
 //!
@@ -183,6 +183,9 @@ const CLIENT_TITLE: &str = "Swarm Orchestrator";
 
 /// Settlement error for an interrupted turn that carries no message.
 const TURN_INTERRUPTED: &str = "Turn Interrupted";
+/// Settlement error for a turn of Codex's own that never completed, because
+/// Codex began another.
+const TURN_REPLACED: &str = "Codex Began Another Turn Before This One Ended";
 /// Settlement error for a failed turn that carries no message.
 const TURN_FAILED: &str = "Codex Reported A Failed Turn";
 
@@ -384,6 +387,13 @@ impl CodexAdapter {
             timeouts: self.timeouts,
             homes: self.homes.clone().map(PrivateHomes::without_login),
         }
+    }
+
+    /// Gives a message `limit` to be acknowledged.
+    #[cfg(test)]
+    pub(crate) fn with_turn_ack_for_test(mut self, limit: Duration) -> Self {
+        self.timeouts.turn_ack = limit;
+        self
     }
 
     /// Drives `binary prefix_args...` instead of `codex`, with `timeouts`.
@@ -597,6 +607,7 @@ impl AgentAdapter for CodexAdapter {
             stderr_tail,
             teardown_cause: OnceLock::new(),
             output_ended: CancellationToken::new(),
+            log_closes: CancellationToken::new(),
         });
 
         // From here on the child must never outlive a failed spawn —
@@ -854,7 +865,13 @@ impl AgentSession for CodexSession {
                 )),
             };
             if refused.is_err() {
-                teardown(&shared).await;
+                // The teardown goes on by itself when the app closes meanwhile:
+                // the message must have its ending while the log is open.
+                tokio::select! {
+                    biased;
+                    _ = teardown(&shared) => {}
+                    () = shared.log_closes.cancelled() => {}
+                }
             }
             if let Some(turn_id) = shared.release_start(&begun) {
                 return Ok(turn_id);

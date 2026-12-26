@@ -155,7 +155,9 @@ export type AgentTurnDispatchedPayload = z.infer<typeof AgentTurnDispatchedPaylo
 /**
  * `agent_turn_delta` — ephemeral: never persisted or replayed, so a
  * consumer that misses one cannot recover it; the finalized
- * `agent_block` supersedes it.
+ * `agent_block` supersedes it. With `restart` the provider makes its request
+ * again: what the turn has streamed and no `agent_block` holds is void, and
+ * `text` is empty.
  */
 export const AgentTurnDeltaPayloadSchema = z.object({
   workerId: z.uuid(),
@@ -163,6 +165,7 @@ export const AgentTurnDeltaPayloadSchema = z.object({
   blockIndex: z.int().nonnegative(),
   kind: z.string(),
   text: z.string(),
+  restart: z.boolean().nullish(),
 });
 export type AgentTurnDeltaPayload = z.infer<typeof AgentTurnDeltaPayloadSchema>;
 

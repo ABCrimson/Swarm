@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::reader::{advance_cost, classify_denial, settlement_error};
+use super::reader::{advance_cost, classify_denial, handle_line, settlement_error};
 use super::state::TurnState;
 use super::tier::{REPO_DENY_MAX_JSON_BYTES, cap_repo_deny};
 use super::tier::{
@@ -1846,6 +1846,11 @@ async fn words_the_end_of_a_turn_cut_off_are_kept_before_the_settle() {
         ("tool", End::ByItself, vec![]),
         ("receipt", End::ByItself, vec![half("text")]),
         (
+            "retry",
+            End::ByItself,
+            vec![json!([0, "text", "There were", true])],
+        ),
+        (
             "api_error",
             End::ByItself,
             vec![
@@ -1898,6 +1903,77 @@ async fn words_the_end_of_a_turn_cut_off_are_kept_before_the_settle() {
         let causes = harness.recorder.caused("agent_block");
         assert!(causes.iter().all(|cause| *cause == Some(1)), "{causes:?}");
     }
+}
+
+/// A request that the CLI makes again streams from the start. The stream says so
+/// before the first new word, or a reader would put the new words behind the old.
+#[tokio::test]
+async fn a_request_made_again_says_that_its_words_start_again() {
+    let harness = Harness::new();
+    let session = harness.spawn("ends_mid_words.mjs").await;
+    send(session.as_ref(), "retry").await;
+    harness.recorder.wait_for("agent_turn_settled", 1).await;
+    session.shutdown().await.expect("shutdown");
+    let streamed: Vec<_> = harness
+        .recorder
+        .payloads("agent_turn_delta")
+        .iter()
+        .map(|delta| json!([delta["blockIndex"], delta["text"], delta["restart"]]))
+        .collect();
+    assert_eq!(
+        streamed,
+        [
+            json!([0, "I will ", null]),
+            json!([0, "count.", null]),
+            json!([1, "There are ", null]),
+            json!([1, "forty-tw", null]),
+            json!([0, "", true]),
+            json!([0, "There were", null]),
+        ]
+    );
+}
+
+/// A message that comes while a person stops the session is refused, so the log
+/// tells of no turn that ended by itself just then.
+#[tokio::test]
+async fn a_message_that_comes_as_a_person_stops_is_refused() {
+    let harness = Harness::new();
+    let session = harness.spawn("hang_mid_turn.mjs").await;
+    let (stopped, sent) = tokio::join!(
+        biased;
+        session.shutdown(),
+        session.send_turn(requested("go", 1)),
+    );
+    stopped.expect("shutdown");
+    assert_matches!(sent, Err(AppError::Ipc(m)) if m == SESSION_CLOSED);
+    for kind in ["agent_turn_dispatched", "agent_turn_settled"] {
+        assert_eq!(harness.recorder.count(kind), 0, "{kind}");
+    }
+}
+
+/// Once the log had its endings, the session takes no message, which nobody
+/// would end, and what the CLI still says is not logged.
+#[tokio::test]
+async fn nothing_follows_the_endings_of_a_log_that_closes() {
+    let harness = Harness::new();
+    let session = harness
+        .adapter("hang_mid_turn.mjs")
+        .spawn_session(harness.spec())
+        .await
+        .expect("spawn");
+    session.end_in_log();
+    let sent = session.send_turn(requested("go", 1)).await;
+    assert_matches!(sent, Err(AppError::Ipc(m)) if m == SESSION_CLOSED);
+    let fallback = json!({
+        "type": "system", "subtype": "model_refusal_fallback", "scope": "session",
+        "original_model": "model-a", "fallback_model": "model-b",
+    });
+    handle_line(&session.shared, &fallback.to_string());
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(
+        harness.recorder.kinds(),
+        ["agent_session_started", "agent_session_exited"]
+    );
 }
 
 /// The app closes its log while a hung CLI still runs. Its turn and its question

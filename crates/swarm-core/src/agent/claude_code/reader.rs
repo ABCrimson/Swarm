@@ -134,7 +134,7 @@ pub(super) fn advance_cost(baseline: &mut Option<f64>, total: Option<f64>) -> Op
 
 // ── Frame handling (reader task) ─────────────────────────────────────
 
-fn handle_line(shared: &Arc<Shared>, line: &str) {
+pub(super) fn handle_line(shared: &Arc<Shared>, line: &str) {
     match serde_json::from_str::<Inbound>(line) {
         Ok(frame) => dispatch(shared, frame),
         Err(error) => recover_unreadable(shared, line, &error),
@@ -296,10 +296,24 @@ fn handle_stream_event(shared: &Arc<Shared>, line: StreamEventLine) {
             index,
             content_block,
         } => {
+            // Words that are left are of a request the CLI makes again: they
+            // are no part of the answer, and whoever shows them must know.
+            if turn.unfinished.take().is_some() {
+                let restart = AgentTurnDeltaPayload {
+                    worker_id: shared.worker_id,
+                    turn_id: turn.id.clone(),
+                    block_index: index,
+                    kind: content_block.kind.clone(),
+                    text: String::new(),
+                    restart: Some(true),
+                };
+                shared.sink.emit_with(
+                    SwarmEvent::AgentTurnDelta(restart),
+                    turn.origin.provenance(),
+                );
+            }
             turn.block_kinds.insert(index, content_block.kind);
             turn.open_block = Some(index);
-            // Words that are left are of a request the CLI makes again.
-            turn.unfinished = None;
         }
         StreamEvent::ContentBlockStop { index } => {
             if turn.open_block == Some(index) {
@@ -315,11 +329,8 @@ fn handle_stream_event(shared: &Arc<Shared>, line: StreamEventLine) {
                 .get(&index)
                 .cloned()
                 .unwrap_or_else(|| "text".to_owned());
-            if turn
-                .unfinished
-                .as_ref()
-                .is_none_or(|open| open.block_index != index)
-            {
+            // The start of every block takes the words of the one before.
+            if turn.unfinished.is_none() {
                 turn.unfinished = Unfinished::new(index, &kind);
             }
             if let Some(open) = &mut turn.unfinished {
@@ -334,6 +345,7 @@ fn handle_stream_event(shared: &Arc<Shared>, line: StreamEventLine) {
                 block_index: index,
                 kind,
                 text,
+                restart: None,
             };
             shared
                 .sink

@@ -127,7 +127,7 @@ session down (in-flight turns get their settlement) and wait until the scheduler
 caller's session budget (2.5 s in both shells; a slow log takes nothing from it, since an ending needs only to
 be queued by then). A session that outlasts the budget, as a hung provider on a busy host can, ends its
 questions and its turn in the log at once (`AgentSession::end_in_log`), and nothing its provider still does is
-logged. Then drain the event writer and record the exact head seq. Closing the event sinks and queuing the
+logged; that takes milliseconds, and at most 1 s if the scheduler hangs. Then drain the event writer and record the exact head seq. Closing the event sinks and queuing the
 writer's shutdown barrier are one step under the sinks' lock, which every emit holds across its closed check and
 its send, so an emit racing shutdown is either queued ahead of the barrier or refused at the sink; a record
 found behind the barrier is logged at error level with its type tag, never emitted. The drain has no budget: it
@@ -468,11 +468,17 @@ session reach its `Arc<dyn AgentSession>` through the
   holds a block whole, and an interrupted Codex, a crash, a kill and an app close leave the open item without
   one. Each session keeps what its open blocks streamed (`agent/unfinished.rs`, at most 1 MiB in all, redacted
   as it is written) and whoever writes the settle first writes them as `agent_block` rows marked `partial`. A
-  completion that still comes in the teardown is written instead of the kept words, one that comes after them
-  is dropped. Claude Code, interrupted, sends the text itself as an ordinary message.
+  completion that still comes in the teardown is written instead of the kept words. Claude Code, interrupted,
+  sends the text itself as an ordinary message.
+- **Nothing of a turn follows its settle.** Codex can still complete an item, start one or reroute the model of a
+  turn that is over. Such a line is dropped, and a completed item is named in Swarm's own log. The chat's store
+  keeps the same rule for a log that has such a row: it shows the row and does not take the turn for a running
+  one.
 - **A turn that Codex runs by itself is a turn.** For a thread goal Codex begins turns that no message asked
   for. Their start and settle carry no `requestId`, a person can stop them, and a message sent meanwhile is
-  steered into the running one, which a second start says. `turn/start` carries the request id, and Codex gives
+  steered into the running one, which a second start says. When Codex begins another such turn before it
+  completed the last, the last settles as failed ("Codex Began Another Turn Before This One Ended"), so each has
+  its ending. `turn/start` carries the request id, and Codex gives
   it back with the message, so a goal's turn on a resumed thread is not taken for the message's.
 - **A turn starts once in the log.** The adapter writes `agent_turn_dispatched` when it first has proof that the
   message is with the provider (the write to Claude Code finished, Codex acknowledged `turn/start`, or the
@@ -600,7 +606,7 @@ with a `StoreError` object.
   user declining, so a quit could never be confirmed. The webview has no message-box permission
   (`dialog:allow-open` and `dialog:allow-save` only) and asks with `ConfirmDialog` for the same reason.
 - `commands/command_list.rs` is the one list of app command names (registry, then native). `commands/mod.rs` expands it through `commands!` into one forwarder per registry command (arguments in, registry JSON out, untouched); `build.rs` hands the same names to `tauri_build::AppManifest::commands`, which generates `allow-<command>`/`deny-<command>` for each. `commands/native.rs` holds `check_for_updates`, `open_worker_directory` and `send_notification`, and `commands/native/store.rs` the five `store_*` commands with their per-file debounced save.
-- `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
+- `lifecycle.rs`: the app's `swarm-lifecycle` plugin. Its `on_cleanup_before_exit` hook, which every exit path reaches (including `restart` on the main thread, which skips `RunEvent::Exit`), first saves each webview store file with an unsaved change, then runs `Runtime::shutdown` once (2.5 s for agent sessions and at most 1 s to end in the log what they left open, then the event drain, which waits for the writer's backlog) on a scoped helper thread through the Tokio handle captured at registration, so it is safe when `exit` runs it on a Tokio worker; then it drops the release-log guard so the teardown's own lines are flushed. See [ADR-0033](adr/0033-cleanup-hook-teardown-and-command-acl.md).
 - `quit_guard.rs`: while the worker registry is not empty, closing `main`, a user's exit
   (`RunEvent::ExitRequested` with no code) and, on macOS, Cmd+Q / the app menu's Quit are held and a native
   dialog asks "Quit SWARM Orchestrator?" ("N Workers Will Be Stopped"). Every registered worker holds the

@@ -192,8 +192,7 @@ async fn end_what_is_left(shared: &Shared) {
 /// The teardown goes on, and finds nothing left to end.
 pub(super) fn end_in_log(shared: &Shared) {
     let mut inner = shared.state.lock();
-    shared.stop_for_a_person(&mut inner);
-    inner.closing = true;
+    shared.close_for_a_person(&mut inner);
     end_open(
         shared,
         &mut inner,

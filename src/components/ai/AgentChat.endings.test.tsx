@@ -172,6 +172,40 @@ describe("a turn", () => {
     told();
   });
 
+  it("that is over does not run again when a line about it comes late", () => {
+    render(<Harness />);
+    start("codex");
+    fire("agent_turn_dispatched", { turnId: "t1" });
+    expect(screen.getByText("Working…")).toBeInTheDocument();
+    settled();
+    expect(screen.queryByText("Working…")).toBeNull();
+    fire("agent_block", {
+      turnId: "t1",
+      blockIndex: 0,
+      kind: "text",
+      content: { text: "Late words." },
+    });
+    call("c");
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 1, kind: "text", text: "Later" });
+    expect(screen.queryByText("Working…")).toBeNull();
+    expect(screen.getByText("Late words.")).toBeInTheDocument();
+    expect(screen.queryByText("Later")).toBeNull();
+  });
+
+  it("whose request is made again drops the words of the first try", () => {
+    render(<Harness />);
+    start();
+    fire("agent_turn_dispatched", { turnId: "t1" });
+    const stream = (blockIndex: number, text: string, more: object = {}) =>
+      fire("agent_turn_delta", { turnId: "t1", blockIndex, kind: "text", text, ...more });
+    stream(1, "Hello wor");
+    stream(0, "", { restart: true });
+    const log = screen.getByRole("log");
+    expect(log.textContent).not.toContain("Hello");
+    stream(0, "Hello world");
+    expect(log.textContent.match(/Hello/g)).toHaveLength(1);
+  });
+
   it("that ended with a stopped session quotes no stderr and claims no length", () => {
     render(<Harness />);
     settled({ error: STDERR, durationMs: 0 });

@@ -17,10 +17,25 @@ use crate::redact::{head, redact};
 /// complete, all of them together. What comes after is on the screen only.
 pub(super) const UNFINISHED_MAX_BYTES: usize = 1024 * 1024;
 
+/// The longest run of characters at the bound that can be the start of a token.
+const TOKEN_MAX_BYTES: usize = 4096;
+
+/// `text`, which the bound cut, without the unbroken run at its end: the bound
+/// may have fallen into a token, and the redactor does not know a part of one.
+fn without_cut_token(text: &str) -> &str {
+    let whole =
+        text.trim_end_matches(|c: char| c.is_ascii_graphic() && !r#""'`,;()[]{}<>"#.contains(c));
+    if text.len() - whole.len() <= TOKEN_MAX_BYTES {
+        whole
+    } else {
+        text
+    }
+}
+
 /// What one block has streamed so far.
 #[derive(Debug)]
 pub(super) struct Unfinished {
-    pub(super) block_index: u32,
+    block_index: u32,
     /// The block's kind, which is also the key of its words in the content.
     kind: &'static str,
     text: String,
@@ -65,7 +80,12 @@ impl Unfinished {
     /// The block the words are written as, `None` for a blank one. They pass
     /// the redactor as a whole: a token arrives in several deltas.
     pub(super) fn into_block(self, worker_id: Uuid, turn_id: TurnId) -> Option<SwarmEvent> {
-        if self.text.trim().is_empty() {
+        let words = if self.full {
+            without_cut_token(&self.text)
+        } else {
+            &self.text
+        };
+        if words.trim().is_empty() {
             return None;
         }
         Some(SwarmEvent::AgentBlock(AgentBlockPayload {
@@ -73,7 +93,7 @@ impl Unfinished {
             turn_id,
             block_index: self.block_index,
             kind: self.kind.to_owned(),
-            content: serde_json::json!({ self.kind: redact(&self.text) }),
+            content: serde_json::json!({ self.kind: redact(words) }),
             partial: Some(true),
         }))
     }

@@ -426,6 +426,18 @@ function give(t: TranscriptDraft, turnId: string, bubbleId: string): void {
   t.turnBubbles.set(turnId, bubbleId);
 }
 
+/**
+ * Whether `turnId` has its settle. A line about it that comes later adds its row
+ * at most: the turn does not run again and is no waiting message's. A turn that
+ * runs is in `turnBubbles`, so its rows are not searched on every delta.
+ */
+function isOver(t: TranscriptDraft, turnId: string): boolean {
+  return (
+    !t.turnBubbles.has(turnId) &&
+    t.items.some((item) => item.kind === "settled" && item.payload.turnId === turnId)
+  );
+}
+
 /** Counts `bubbleId` as waiting for its ending, or no longer. */
 function setOpen(t: TranscriptDraft, bubbleId: string, open: boolean): void {
   t.openBubbles = t.openBubbles.filter((id) => id !== bubbleId);
@@ -604,6 +616,13 @@ function closeUnlisted(
   });
 }
 
+/** Forgets what `turnId` has streamed and no `agent_block` holds. */
+function dropStream(t: TranscriptDraft, turnId: string): void {
+  for (const [key, block] of t.streaming) {
+    if (block.turnId === turnId) t.streaming.delete(key);
+  }
+}
+
 /**
  * Reduces one event into its transcript. A `late` one is older than the
  * server's newest list, read at `listSeq`: it brings its row, in its place, and
@@ -620,6 +639,7 @@ function reduce(
   const gone = late && session?.asOfSeq !== listSeq;
   const id = `${event.seq}`;
   const runs = (turnId: string): void => {
+    if (isOver(t, turnId)) return;
     if (!late) t.currentTurnId = turnId;
     mapTurn(t, turnId, event.seq, late);
   };
@@ -642,6 +662,7 @@ function reduce(
     }
     case "agent_turn_dispatched": {
       const { turnId, requestId } = event.payload;
+      if (isOver(t, turnId)) return;
       if (!late) t.currentTurnId = turnId;
       // A turn that Codex runs by itself answers no message, until one joins it.
       if (requestId == null) t.turnBubbles.set(turnId, NO_BUBBLE);
@@ -653,8 +674,12 @@ function reduce(
       return;
     }
     case "agent_turn_delta": {
-      const { turnId, blockIndex, kind, text } = event.payload;
+      const { turnId, blockIndex, kind, text, restart } = event.payload;
+      // Nothing would end the stream of a turn that is over.
+      if (isOver(t, turnId)) return;
       runs(turnId);
+      if (restart === true) dropStream(t, turnId);
+      if (text === "") return;
       const key = streamKey(turnId, blockIndex);
       t.streaming.set(key, { turnId, kind, text: (t.streaming.get(key)?.text ?? "") + text });
       return;
@@ -753,9 +778,7 @@ function reduce(
       mapMessage(t, event.payload, event.seq, late);
       place(t, { id, kind: "settled", payload: event.payload }, late);
       // A settled (or cancelled) turn's unfinalized blocks are dead.
-      for (const [key, block] of t.streaming) {
-        if (block.turnId === turnId) t.streaming.delete(key);
-      }
+      dropStream(t, turnId);
       // Its unanswered permission questions can no longer be answered.
       endWaiting(t, "expired", (item) => item.payload.turnId === turnId);
       const bubble = bubbleOf(t, t.turnBubbles.get(turnId));
@@ -840,11 +863,9 @@ function hydrateTranscript(
   asOfSeq: number,
   newerHeard: boolean,
 ): void {
-  const settled = (turnId: string): boolean =>
-    t.items.some((item) => item.kind === "settled" && item.payload.turnId === turnId);
   // Events past the list's head may have moved the turn on already; what they said stands.
   if (!newerHeard || t.currentTurnId === null) {
-    t.currentTurnId = listed.turn && !settled(listed.turn.turnId) ? listed.turn.turnId : null;
+    t.currentTurnId = listed.turn && !isOver(t, listed.turn.turnId) ? listed.turn.turnId : null;
   }
   // The next message sent here must not be taken for the one that started this turn.
   if (
@@ -858,7 +879,7 @@ function hydrateTranscript(
   for (const ask of listed.openPermissions) {
     const { requestId, seq, turnId, tool, input, inputTruncated, message } = ask;
     const asked = seq ?? asOfSeq;
-    if (settled(turnId) || (t.endedAsks.get(turnId)?.get(requestId) ?? -1) > asked) continue;
+    if (isOver(t, turnId) || (t.endedAsks.get(turnId)?.get(requestId) ?? -1) > asked) continue;
     if (!questionRow(t, ask, seq, asked)) {
       const payload = { workerId: listed.workerId, turnId, requestId, tool, input, message };
       const id = seq === null ? `listed:${turnId}:${requestId}` : `${seq}`;

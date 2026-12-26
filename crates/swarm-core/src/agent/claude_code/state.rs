@@ -178,10 +178,11 @@ pub(super) struct Inner {
     pub(super) control_waiters: HashMap<String, oneshot::Sender<ControlResponse>>,
     /// The child and its lease. Taken exactly once, by teardown.
     pub(super) child: Option<LeasedChild>,
-    /// Set by teardown in the same critical section that takes `child`:
-    /// `send_turn` checks it under the same lock, so no turn can be accepted
-    /// once teardown has claimed the session. The turn in flight stays, since
-    /// the CLI can still work on it, and end it, until it is dead.
+    /// Set by whoever ends the session: a person
+    /// ([`Shared::close_for_a_person`]), or the teardown when it takes `child`.
+    /// `send_turn` checks it under the same lock, so no turn is accepted after
+    /// that. The turn in flight stays, since the CLI can still work on it, and
+    /// end it, until it is dead.
     pub(super) closing: bool,
     /// Teardown has ended what the CLI left open: whatever is still read
     /// comes too late for the log.
@@ -270,9 +271,11 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    /// A person ends the session, so the turn in flight settles as cancelled,
-    /// unless a teardown that nobody asked for began first (the CLI crashed).
-    pub(super) fn stop_for_a_person(&self, inner: &mut Inner) {
+    /// A person ends the session: it takes no other turn, and the one in flight
+    /// settles as cancelled, unless a teardown that nobody asked for began first
+    /// (the CLI crashed).
+    pub(super) fn close_for_a_person(&self, inner: &mut Inner) {
+        inner.closing = true;
         if !self.teardown_started.load(Ordering::Acquire)
             && let Some(turn) = &mut inner.turn
         {

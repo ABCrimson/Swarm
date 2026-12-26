@@ -65,7 +65,7 @@ const LOG_TOOK_TOO_LONG: &str = "The Log Took Too Long, So The Message Was Not S
 /// Why it was not sent when its worker was closed before the log had it.
 const CLOSED_FIRST: &str = "The Worker Was Closed Before This Message Was Sent";
 /// Why it was not sent when its session was stopped first.
-const SESSION_STOPPED: &str = "The Session Was Stopped Before This Message Was Sent";
+pub(crate) const SESSION_STOPPED: &str = "The Session Was Stopped Before This Message Was Sent";
 
 /// Evaluates `$body` with `$adapter` bound to the Rust adapter serving
 /// `$provider`, as `Some(result)`; `None` for a provider with no Rust
@@ -747,6 +747,7 @@ pub async fn list_agent_sessions(ctx: Ctx, _args: Value) -> Result<Value, Value>
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::collections::HashSet;
     use std::mem::DropGuard;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, OnceLock};
@@ -2263,10 +2264,11 @@ mod tests {
     }
 
     /// Sends from many tasks while a stop, then a kill, comes in between: each
-    /// answer is true. A message with a receipt is in the log with one ending,
-    /// a refused one is not in the log, and nothing reaches a session unlogged.
+    /// answer is true. Every message in the log has one ending, one with a
+    /// receipt is there, a refused one (whose row can still land behind a slow
+    /// log) never reached the session, and nothing reaches it unlogged.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn test_sends_that_race_a_stop_and_a_kill_are_ended_once_or_never_recorded() {
+    async fn test_sends_that_race_a_stop_and_a_kill_are_ended_once_and_told_truly() {
         for round in 0..24 {
             let (ctx, _dir, events) = test_ctx();
             let (id, agent) = gated_agent(&ctx);
@@ -2288,25 +2290,31 @@ mod tests {
                 .await
                 .unwrap_err();
 
-            let mut receipts = Vec::new();
+            let mut receipts = HashSet::new();
             for send in sends {
-                receipts.extend(send.await.unwrap().ok());
+                if let Ok(receipt) = send.await.unwrap() {
+                    let id = receipt["requestId"].as_str().unwrap();
+                    receipts.insert(id.parse::<Uuid>().unwrap());
+                }
             }
             tokio::time::timeout(Duration::from_secs(10), ctx.scheduler.wait_idle())
                 .await
                 .expect("idle");
             let rows = emitted(&ctx, &events).await;
-            assert_eq!(
-                endings_by_request(&rows),
-                vec![(1, 1); receipts.len()],
-                "{round}"
-            );
-            assert!(
-                agent
-                    .sent()
-                    .iter()
-                    .all(|sent| Some(sent.head) >= sent.origin.cause_seq)
-            );
+            let ends = endings_by_request(&rows);
+            assert_eq!(ends, vec![(1, 1); ends.len()], "{round}");
+            let recorded: HashSet<Uuid> = rows
+                .iter()
+                .filter_map(|row| match row {
+                    SwarmEvent::AgentTurnRequested(row) => Some(row.request_id),
+                    _ => None,
+                })
+                .collect();
+            assert!(receipts.is_subset(&recorded), "{round}");
+            for sent in agent.sent() {
+                assert!(receipts.contains(&sent.origin.request_id.unwrap()));
+                assert!(Some(sent.head) >= sent.origin.cause_seq);
+            }
             assert!(!ctx.agent_session_registry.is_fenced(&id));
         }
     }
@@ -2371,35 +2379,5 @@ mod tests {
             |row| matches!(row, SwarmEvent::AgentTurnSettled(settled) if settled.cancelled.is_some()),
         );
         assert!(!stopped, "nobody stopped them: {rows:?}");
-    }
-
-    /// A stop overtakes a send while another worker holds the only slot: the
-    /// message ends now, not when that slot is free.
-    #[tokio::test]
-    async fn test_a_send_that_a_stop_overtakes_ends_without_a_free_slot() {
-        let (ctx, _dir, events) = test_ctx();
-        ctx.scheduler.set_concurrency(1);
-        let (other, busy) = gated_agent(&ctx);
-        agent_send_turn(ctx.clone(), json!({ "workerId": other, "prompt": "long" }))
-            .await
-            .unwrap();
-        wait_for("the long turn", || busy.sent().first().cloned()).await;
-        let (id, agent) = gated_agent(&ctx);
-        let args = json!({ "workerId": id, "prompt": "x" });
-        let send = tokio::spawn(agent_send_turn(ctx.clone(), args));
-        while !ctx.agent_session_registry.is_fenced(&id) {
-            tokio::task::yield_now().await;
-        }
-        agent_shutdown(ctx.clone(), json!({ "workerId": id }))
-            .await
-            .unwrap();
-        send.await.unwrap().unwrap();
-
-        assert_eq!(ctx.scheduler.slots().queued, 0, "nothing waits for a slot");
-        let rows = emitted(&ctx, &events).await;
-        assert_eq!(endings_by_request(&rows), [(1, 0), (1, 1)]);
-        assert_eq!(unsent(&rows, SESSION_STOPPED).len(), 1);
-        busy.let_all_finish(&ctx).await;
-        assert_eq!(agent.sent().len(), 0);
     }
 }

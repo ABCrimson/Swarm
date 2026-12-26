@@ -3925,6 +3925,7 @@ fn shared_for_test(sink: EventSink) -> Arc<Shared> {
         stderr_tail: Arc::default(),
         teardown_cause: OnceLock::new(),
         output_ended: CancellationToken::new(),
+        log_closes: CancellationToken::new(),
     })
 }
 
@@ -4264,6 +4265,53 @@ async fn a_message_on_its_way_when_the_log_closes_is_given_back() {
     assert_eq!(rows.try_iter().count(), 0);
 }
 
+/// Nobody can say what Codex does with a message that it never acknowledged, or
+/// whose acknowledgement cannot be read, so the session is torn down for it. The
+/// app closes its log while that kill still runs: the message goes back to its
+/// caller at once, who ends it while the log is open.
+#[tokio::test(start_paused = true)]
+async fn a_message_whose_teardown_outlasts_the_log_is_given_back() {
+    for (acknowledged, why) in [
+        (false, "did not acknowledge"),
+        (true, "acknowledged turn/start without a turn"),
+    ] {
+        let (tx, rows) = std::sync::mpsc::channel();
+        let shared = shared_for_test(EventSink::new(tx));
+        let (writer, mut lines) = tokio::sync::mpsc::unbounded_channel();
+        {
+            let mut inner = shared.state.lock();
+            inner.announced = true;
+            inner.writer = Some(writer);
+        }
+        let session = Arc::new(CodexSession {
+            shared,
+            thread_id: THREAD.to_owned(),
+        });
+        let sent = tokio::spawn({
+            let session = Arc::clone(&session);
+            async move { session.send_turn(go()).await }
+        });
+        let message: WriteJob = lines.recv().await.expect("the message");
+        let done = message.done.expect("somebody waits for the write");
+        done.send(Ok(())).expect("written");
+        if acknowledged {
+            line(&session.shared, json!({ "id": 1, "result": {} }));
+        } else {
+            tokio::time::sleep(session.shared.timeouts.turn_ack).await;
+        }
+        closing(&session).await;
+        assert!(!sent.is_finished(), "{why}: the teardown still runs");
+        session.end_in_log();
+        let error = tokio::time::timeout(Duration::from_millis(1), sent)
+            .await
+            .expect("given back at once")
+            .expect("join")
+            .expect_err("no turn");
+        assert_matches!(&error, AppError::Ai(m) if m.contains(why));
+        assert_eq!(rows.try_iter().count(), 0);
+    }
+}
+
 /// (turn, index, kind, content, partial) of each block, the turn of each settle
 /// and each start, in the order of `rows` as they are on the wire.
 fn told_words(rows: &[Value]) -> Vec<Value> {
@@ -4433,23 +4481,110 @@ fn words_of_an_item_that_never_completed_are_kept_however_the_turn_ends() {
 }
 
 /// Codex runs one turn at a time, so the start of its next one says that the one
-/// before is over, whatever became of its completion.
+/// before is over, whatever became of its completion: its words, its question
+/// and its settle come before that start, and nothing of it comes after.
 #[test]
-fn a_new_turn_keeps_the_words_of_the_one_it_takes_the_place_of() {
+fn a_new_turn_ends_the_one_it_takes_the_place_of() {
+    for cancelled in [false, true] {
+        let (shared, rows) = waiting_session();
+        shared.state.lock().turn = TurnSlot::Idle;
+        tell(&shared, "turn/started", "g");
+        stream(&shared, ANSWER, "g", "m", "Half");
+        line(&shared, ask_line(3, "g"));
+        if cancelled {
+            let mut inner = shared.state.lock();
+            inner.unasked.as_mut().expect("its own turn").cancelling = true;
+        }
+        tell(&shared, "turn/started", "h");
+        complete(&shared, "g", "m", "Half a sentence.");
+        tell(&shared, "turn/completed", "g");
+        tell(&shared, "turn/completed", "h");
+        let log = wire_rows(&rows);
+        assert_eq!(
+            told_words(&log),
+            [
+                json!(["started", "g"]),
+                json!(["g", 0, "text", { "text": "Half" }, true]),
+                json!(["settled", "g"]),
+                json!(["started", "h"]),
+                json!(["settled", "h"]),
+            ]
+        );
+        assert_eq!(question_faults(&log), [""; 0]);
+        assert_eq!(turn_faults(&log), [""; 0]);
+        let payload = |kind: &str| {
+            let row = log.iter().find(|row| row["type"] == kind);
+            row.expect(kind)["payload"].clone()
+        };
+        let settle = payload("agent_turn_settled");
+        assert_eq!(
+            settle["error"],
+            "Codex Began Another Turn Before This One Ended"
+        );
+        assert_eq!(settle["cancelled"] == true, cancelled);
+        let by = payload("agent_permission_resolved")["by"].take();
+        assert_eq!(by == "turn_cancelled", cancelled, "{by}");
+    }
+}
+
+/// The settle is the last row of a turn. A line about the turn that comes later
+/// is not logged, whether or not the turn had words before.
+#[test]
+fn nothing_of_a_turn_follows_its_settle() {
+    let command = json!({
+        "type": "commandExecution", "id": "c", "command": "make", "cwd": "/w",
+        "status": "completed",
+    });
+    for before in [None, Some("\n"), Some("Late")] {
+        let (shared, rows) = waiting_session();
+        tell(&shared, "turn/started", "t");
+        if let Some(words) = before {
+            stream(&shared, ANSWER, "t", "m", words);
+        }
+        tell(&shared, "turn/completed", "t");
+        let told = told_words(&wire_rows(&rows));
+        assert_eq!(told.last(), Some(&json!(["settled", "t"])));
+
+        stream(&shared, ANSWER, "t", "m", "Late");
+        complete(&shared, "t", "m", "Late words.");
+        for (method, late) in [
+            ("item/started", json!({ "item": command })),
+            ("item/completed", json!({ "item": command })),
+            (
+                "model/rerouted",
+                json!({ "fromModel": "a", "toModel": "b", "reason": "r" }),
+            ),
+        ] {
+            let mut params = late;
+            params["threadId"] = json!(THREAD);
+            params["turnId"] = json!("t");
+            line(&shared, json!({ "method": method, "params": params }));
+        }
+        assert_eq!(wire_rows(&rows), [json!(null); 0], "{before:?}");
+    }
+}
+
+/// A turn of Codex's own can run beside the message's. The end of one writes its
+/// own words and leaves the other's open.
+#[test]
+fn a_turn_that_ends_leaves_the_words_of_the_one_that_runs() {
     let (shared, rows) = waiting_session();
-    shared.state.lock().turn = TurnSlot::Idle;
+    tell(&shared, "turn/started", "t");
     tell(&shared, "turn/started", "g");
-    stream(&shared, ANSWER, "g", "m", "Half");
-    tell(&shared, "turn/started", "h");
-    complete(&shared, "g", "m", "Half a sentence.");
-    tell(&shared, "turn/completed", "h");
+    stream(&shared, ANSWER, "t", "m", "Half");
+    stream(&shared, ANSWER, "g", "n", "Another");
+    tell(&shared, "turn/completed", "t");
+    complete(&shared, "g", "n", "Another answer.");
+    tell(&shared, "turn/completed", "g");
     assert_eq!(
         told_words(&wire_rows(&rows)),
         [
+            json!(["started", "t"]),
             json!(["started", "g"]),
-            json!(["g", 0, "text", { "text": "Half" }, true]),
-            json!(["started", "h"]),
-            json!(["settled", "h"]),
+            json!(["t", 0, "text", { "text": "Half" }, true]),
+            json!(["settled", "t"]),
+            json!(["g", 1, "text", { "text": "Another answer." }, null]),
+            json!(["settled", "g"]),
         ]
     );
 }
@@ -4555,6 +4690,59 @@ fn words_that_are_kept_are_redacted_and_bounded() {
     assert!(long.repeat(4).starts_with(&kept[0]), "from the start");
     let held: usize = kept.iter().map(String::len).sum();
     assert!((1 << 20) - 4 < held && held <= 1 << 20, "{held}");
+
+    let (shared, rows) = waiting_session();
+    for item in 0..70 {
+        stream(&shared, ANSWER, "t", &item.to_string(), "word");
+    }
+    tell(&shared, "turn/completed", "t");
+    let kept = told_words(&wire_rows(&rows));
+    assert_eq!(kept.len(), 1 + 64 + 1, "start, words, settle");
+}
+
+/// Words that did not fit are gone. An item that completes later makes room, and
+/// what then still streams is not put behind the gap.
+#[test]
+fn words_that_are_kept_have_no_gap() {
+    let (shared, rows) = waiting_session();
+    let streamed = "a word ".repeat(1000);
+    stream(&shared, ANSWER, "t", "long", &" ".repeat((1 << 20) - 3000));
+    stream(&shared, ANSWER, "t", "cut", &streamed);
+    complete(&shared, "t", "long", "whole");
+    stream(&shared, ANSWER, "t", "cut", "the end");
+    tell(&shared, "turn/completed", "t");
+    let told = told_words(&wire_rows(&rows));
+    let kept = told[2][3]["text"].as_str().expect("the words that fit");
+    assert!(streamed.starts_with(kept), "{kept}");
+    assert!((2990..=3000).contains(&kept.len()), "{}", kept.len());
+}
+
+/// The bound falls into a token. What is left of a token is not known as one, so
+/// it goes with the rest; a long text without a space is no token and stays.
+#[test]
+fn no_part_of_a_token_is_kept_at_the_bound() {
+    const BOUND: usize = 1 << 20;
+    for (token, fits) in [
+        (format!("npm_{}", "a1B2".repeat(9)), 39),
+        (concat!("AKIA", "IOSFODNN7EXAMPLE").to_owned(), 19),
+        (format!("ghp_{}", "aB".repeat(18)), 23),
+        ("https://user:hunter2hunter2@h.com".to_owned(), 25),
+    ] {
+        let (shared, rows) = waiting_session();
+        let before = "a b ".repeat(BOUND / 4)[..BOUND - fits - 1].to_owned() + " ";
+        stream(&shared, ANSWER, "t", "m", &format!("{before}{token} end"));
+        tell(&shared, "turn/completed", "t");
+        let told = told_words(&wire_rows(&rows));
+        assert!(
+            told[1][3]["text"] == before,
+            "{token}: more than the text before it"
+        );
+    }
+    let (shared, rows) = waiting_session();
+    stream(&shared, ANSWER, "t", "m", &"a".repeat(BOUND + 1));
+    tell(&shared, "turn/completed", "t");
+    let told = told_words(&wire_rows(&rows));
+    assert_eq!(told[1][3]["text"].as_str().map(str::len), Some(BOUND));
 }
 
 // ── Probe ────────────────────────────────────────────────────────────

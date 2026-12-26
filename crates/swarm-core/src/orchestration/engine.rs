@@ -974,6 +974,7 @@ mod tests {
                 block_index: 0,
                 kind: "text".to_string(),
                 text: "hi".to_string(),
+                restart: None,
             }
         )));
     }

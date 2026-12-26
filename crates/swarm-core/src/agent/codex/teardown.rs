@@ -237,6 +237,7 @@ async fn end_what_is_left(shared: &Shared, announced: bool) -> Vec<TurnId> {
 
 /// Ends for the log what is open while Codex may still run, because the log
 /// closes before a teardown is done with it: the turns say that the app closed.
+/// A message that never became a turn is given back to its caller, who ends it.
 /// The teardown goes on, and finds nothing left to end.
 pub(super) fn end_in_log(shared: &Shared) {
     let ended = {
@@ -247,6 +248,7 @@ pub(super) fn end_in_log(shared: &Shared) {
     for turn_id in ended {
         shared.mark_settled(turn_id);
     }
+    shared.log_closes.cancel();
 }
 
 /// Ends what is open, in the critical section that `inner` is, and returns the

@@ -48,7 +48,9 @@ pub const DAEMON_TOKEN_FILE: &str = "daemon-token";
 /// How long [`Runtime::shutdown`] waits, once its sessions had their time, for
 /// the scheduler to give back the messages that still wait, and again for it to
 /// go quiet once the turns are ended. It needs no process and no disk for
-/// either; the longest wait in it is 200 ms for the rest of a provider's stderr.
+/// either: a send that waits for a provider to die gives its message back once
+/// the log closes. The longest wait in it is 200 ms for the rest of a provider's
+/// stderr.
 const LATE_ENDINGS: Duration = Duration::from_millis(500);
 
 /// The ending of a message that still waited when the app closed.
@@ -528,7 +530,7 @@ mod tests {
     use super::*;
     use crate::agent::adapter::{AgentAdapter, AgentSpawnSpec};
     use crate::commands::Ctx;
-    use crate::commands::agent::agent_send_turn;
+    use crate::commands::agent::{SESSION_STOPPED, agent_send_turn, agent_shutdown};
     use crate::commands::test_support::{GatedAgent, attach_gated};
     use crate::commands::worker::spawn_worker;
     use crate::events::Provenance;
@@ -981,16 +983,34 @@ mod tests {
     /// says nothing more and does not go when its stdin closes. The adapter is
     /// for [`CodexAdapter::wait_worker_children`].
     async fn hung_codex(runtime: &Runtime, dir: &Path) -> (Ctx, Uuid, CodexAdapter, Value) {
+        let hung = codex_running(runtime, dir, "turn_silent_after_ack.script", |a| a).await;
+        wait_for("the turn", || {
+            let session = hung.0.agent_session_registry.get(&hung.1).ok()?;
+            session.snapshot()?.turn
+        })
+        .await;
+        hung
+    }
+
+    /// A worker in `dir` on a fake Codex that runs `script`, with one message
+    /// sent. `tune` is the last word on its adapter, which comes back for
+    /// [`CodexAdapter::wait_worker_children`].
+    async fn codex_running(
+        runtime: &Runtime,
+        dir: &Path,
+        script: &str,
+        tune: impl FnOnce(CodexAdapter) -> CodexAdapter,
+    ) -> (Ctx, Uuid, CodexAdapter, Value) {
         let ctx = Ctx::from_runtime(runtime);
         let config = json!({ "config": { "name": "Hangs", "cwd": dir } });
         let worker = spawn_worker(ctx.clone(), config).await.unwrap();
         let id: Uuid = worker.as_str().unwrap().parse().unwrap();
         let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/codex");
-        let adapter = runtime.codex_adapter.driving_fake_for_test(vec![
+        let adapter = tune(runtime.codex_adapter.driving_fake_for_test(vec![
             format!("{fixtures}/fake_codex_app_server.mjs"),
             "--script".to_owned(),
-            format!("{fixtures}/turn_silent_after_ack.script"),
-        ]);
+            format!("{fixtures}/{script}"),
+        ]));
         let spec = AgentSpawnSpec {
             worker_id: id,
             cwd: dir.display().to_string(),
@@ -1005,11 +1025,6 @@ mod tests {
             .insert(session)
             .unwrap();
         let running = send(&ctx, id, "a").await;
-        wait_for("the turn", || {
-            let session = ctx.agent_session_registry.get(&id).ok()?;
-            session.snapshot()?.turn
-        })
-        .await;
         (ctx, id, adapter, running)
     }
 
@@ -1073,6 +1088,82 @@ mod tests {
                 ],
                 "{attaching}"
             );
+        }
+    }
+
+    /// Codex never acknowledged the message, so its session is being torn down,
+    /// and the budget of the close runs out before that Codex is dead. The
+    /// message is ended before the log closes, once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_a_close_during_the_teardown_of_an_unacknowledged_message_ends_it() {
+        let (dir, _cleanup) = temp_dir("runtime-close-unacknowledged");
+        let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+        let (ctx, id, adapter, running) =
+            codex_running(&runtime, &dir, "turn_ack_hang.script", |adapter| {
+                adapter.with_turn_ack_for_test(Duration::from_millis(200))
+            })
+            .await;
+        let registry = &ctx.agent_session_registry;
+        wait_for("the teardown", || {
+            let session = registry.get(&id).ok()?;
+            session.snapshot().is_none().then_some(())
+        })
+        .await;
+
+        // Less than the 1 s a Codex has to go before it is killed.
+        runtime.shutdown(Duration::from_millis(100)).await.unwrap();
+
+        let ended = endings(&dir, &running);
+        adapter.wait_worker_children(id).await;
+        end_shell(&runtime, id);
+        let [(why, cancelled)] = &ended[..] else {
+            panic!("one ending: {ended:?}");
+        };
+        let why = why.as_str().unwrap();
+        assert!(why.contains("did not acknowledge"), "{why}");
+        assert_eq!(*cancelled, json!(true));
+    }
+
+    /// A stop overtakes a send while another worker holds the only slot: the
+    /// message ends now, not when that slot is free. The log hangs until the
+    /// stop is done, so the message is queued only after it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn test_a_send_that_a_stop_overtakes_ends_without_a_free_slot() {
+        let (dir, _cleanup) = temp_dir("runtime-overtaken");
+        let mut workers = None;
+        let (runtime, release) = stalled(&dir, async |runtime| {
+            runtime.scheduler.set_concurrency(1);
+            let (ctx, other, busy) = gated_worker(runtime, &dir).await;
+            send(&ctx, other, "long").await;
+            wait_for("the long turn", || busy.sent().first().cloned()).await;
+            let (ctx, id, agent) = gated_worker(runtime, &dir).await;
+            workers = Some((ctx, [other, id], busy, agent));
+        })
+        .await;
+        let (ctx, [other, id], busy, agent) = workers.unwrap();
+        let sent = sending(&runtime, &ctx, id, "x").await;
+        agent_shutdown(ctx.clone(), json!({ "workerId": id }))
+            .await
+            .unwrap();
+        drop(release);
+        let receipt = tokio::time::timeout(Duration::from_secs(10), sent)
+            .await
+            .expect("the log goes on")
+            .unwrap()
+            .unwrap();
+
+        let slots = runtime.scheduler.slots();
+        assert_eq!((slots.running, slots.queued), (1, 0), "nothing waits");
+        busy.let_all_finish(&ctx).await;
+        assert_eq!(agent.sent().len(), 0);
+        runtime.shutdown(Duration::from_secs(5)).await.unwrap();
+        let [(why, cancelled)] = &endings(&dir, &receipt["requestId"])[..] else {
+            panic!("one ending");
+        };
+        assert_eq!(*why, json!(SESSION_STOPPED));
+        assert_eq!(*cancelled, json!(true));
+        for id in [other, id] {
+            end_shell(&runtime, id);
         }
     }
 

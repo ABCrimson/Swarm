@@ -222,6 +222,12 @@ fn heard_item(shared: &Shared, inner: &mut Inner, turn_id: &TurnId, item: &Item)
     }
 }
 
+/// Whether nothing more is logged about `turn_id`: its settle, which is the
+/// last row of a turn, is written, or the session's endings are.
+fn is_over(shared: &Shared, inner: &Inner, turn_id: &str) -> bool {
+    inner.over || shared.was_settled(turn_id)
+}
+
 /// Deserializes notification `params`, logging (not failing) on a shape
 /// that does not match the schema.
 fn parse<T: DeserializeOwned>(method: &str, params: &RawValue) -> Option<T> {
@@ -354,10 +360,10 @@ fn on_model_rerouted(shared: &Shared, notification: ModelReroutedNotification) {
         return;
     }
     let mut inner = shared.state.lock();
-    if inner.over {
+    let turn_id = notification.turn_id;
+    if is_over(shared, &inner, &turn_id) {
         return;
     }
-    let turn_id = notification.turn_id;
     heard_of(shared, &mut inner, &turn_id, false);
     let changed = SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
         worker_id: shared.worker_id,
@@ -381,7 +387,7 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
     let call = tool_call(&item);
     let turn_id = notification.turn_id;
     let mut inner = shared.state.lock();
-    if inner.over {
+    if is_over(shared, &inner, &turn_id) {
         return;
     }
     heard_item(shared, &mut inner, &turn_id, &item);
@@ -401,7 +407,8 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
 /// `item/completed`: text items become `agent_block` (closing their delta
 /// stream), tool-like items `agent_tool_result`, other kinds a verbatim
 /// `agent_block` named after the item type. The user's own message echo
-/// is dropped, and so is an item whose words were written when its turn ended.
+/// is dropped, and so is an item of a turn that is over ([`is_over`]): what it
+/// had streamed by then is in the log.
 fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     if !shared.is_own_thread(&notification.thread_id) {
         return;
@@ -411,14 +418,11 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     } = notification;
     let item = typed_item(&raw);
     let mut inner = shared.state.lock();
-    if inner.over {
+    if is_over(shared, &inner, &turn_id) {
+        tracing::warn!(worker_id = %shared.worker_id, %turn_id, "codex adapter: an item completed after its turn ended, dropped");
         return;
     }
     if let Some(id) = raw.get("id").and_then(Value::as_str) {
-        if inner.is_written_unfinished(&turn_id, id) {
-            tracing::warn!(worker_id = %shared.worker_id, %turn_id, item_id = id, "codex adapter: an item completed after its turn ended, dropped: its words are in the log");
-            return;
-        }
         inner.forget_streamed(&turn_id, id);
     }
     heard_item(shared, &mut inner, &turn_id, &item);
@@ -505,16 +509,13 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
 /// so every stream is closed by the item's `agent_block` (same
 /// `block_index`): on completion, or with the words so far when the turn ends
 /// first ([`Inner::write_unfinished`]). Nothing would close one of a turn that
-/// is over.
+/// is over ([`is_over`]).
 fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: BlockStream) {
     if !shared.is_own_thread(&delta.thread_id) {
         return;
     }
     let mut inner = shared.state.lock();
-    if inner.over
-        || shared.was_settled(&delta.turn_id)
-        || inner.is_written_unfinished(&delta.turn_id, &delta.item_id)
-    {
+    if is_over(shared, &inner, &delta.turn_id) {
         return;
     }
     heard_of(shared, &mut inner, &delta.turn_id, false);
@@ -538,6 +539,7 @@ fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: Block
         block_index,
         kind: kind.to_string(),
         text,
+        restart: None,
     });
     shared.emit_of(&inner, &delta.turn_id, event);
 }
@@ -575,9 +577,7 @@ fn on_turn_completed(shared: &Shared, own_thread: bool, turn: Turn) {
     } else if the_messages {
         inner.turn = TurnSlot::Idle;
     }
-    if own_thread {
-        inner.write_unfinished(shared, Some(&turn.id));
-    }
+    inner.write_unfinished(shared, Some(&turn.id));
 
     let cancelling = inner.stopped
         || unasked

@@ -743,6 +743,12 @@ pub struct AgentTurnDeltaPayload {
     pub kind: String,
     /// The delta text chunk itself.
     pub text: String,
+    /// `true` when the provider starts the answer over, as Claude Code does when
+    /// it makes a request again: what the turn has streamed and no
+    /// [`AgentBlockPayload`] holds is no part of the answer. `text` is empty
+    /// then. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart: Option<bool>,
 }
 
 /// Payload for the `agent_block` event.
@@ -1957,9 +1963,11 @@ mod tests {
             block_index: 0,
             kind: "text".to_string(),
             text: "Hello".to_string(),
+            restart: None,
         });
         let json = serde_json::to_string(&event).expect("serialize");
         assert!(json.contains("\"type\":\"agent_turn_delta\""));
+        assert!(!json.contains("restart"), "{json}");
         assert!(json.contains("\"turnId\":\"turn-1\""));
         assert!(json.contains("\"blockIndex\":0"));
         let deserialized: SwarmEvent = serde_json::from_str(&json).expect("deserialize");
@@ -2342,6 +2350,7 @@ mod tests {
                 block_index: 0,
                 kind: "text".to_string(),
                 text: "d".to_string(),
+                restart: None,
             }),
             SwarmEvent::AgentBlock(AgentBlockPayload {
                 worker_id: id,

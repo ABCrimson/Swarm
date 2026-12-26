@@ -1084,7 +1084,8 @@ impl AgentSession for ClaudeCodeSession {
     /// nobody's stop, and a later call changes nothing of it.
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
         Box::pin(async move {
-            self.shared.stop_for_a_person(&mut self.shared.state.lock());
+            self.shared
+                .close_for_a_person(&mut self.shared.state.lock());
             Ok(teardown(&self.shared, Stop::Graceful).await)
         })
     }

@@ -815,6 +815,7 @@ mod tests {
                         block_index: 0,
                         kind: "text".to_string(),
                         text: turn.prompt.clone(),
+                        restart: None,
                     },
                 ));
                 self.sink.emit(SwarmEvent::AgentBlock(AgentBlockPayload {

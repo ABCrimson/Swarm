@@ -7,6 +7,8 @@
 // - "interrupt": the CLI writes what it had said as a message of its own once
 //   it is interrupted, as 2.1.358 does (live session, 2026-12-26).
 // - "repeats": the same, in a message that the CLI marks as its own.
+// - "retry": the CLI makes its request again, which streams from the first
+//   block on, and dies in it.
 // - "thinking", "tool": a crash, but in a thinking block or a tool's input.
 // Synthetic sequences in 2.1.281 frame shapes.
 const HALF = "There are forty-tw";
@@ -32,6 +34,9 @@ export default async function endsMidWords(cli) {
   switch (turn.text) {
     case "hang":
       return cli.hang();
+    case "retry":
+      cli.emit(f.blockStart(0, first), delta(0, "There were"));
+      return cli.exit(3);
     case "receipt":
       cli.emit(f.result({ ...failed, errors: ["Overloaded"] }));
       return cli.hang();
