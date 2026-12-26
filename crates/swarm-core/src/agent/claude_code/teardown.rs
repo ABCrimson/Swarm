@@ -203,9 +203,9 @@ pub(super) fn end_in_log(shared: &Shared) {
 
 /// Ends what is open, in the critical section that `inner` is: writes the start
 /// of a turn whose message was written and that has none yet and the words of a
-/// block that never completed, ends the asks ([`End::Closed`]) and synthesizes Condition B's settlement, with `error` as
-/// its reason, for a turn that never got its receipt. Nothing the reader still
-/// handles is logged after it.
+/// block that never completed, ends the asks ([`End::Closed`]) and synthesizes
+/// Condition B's settlement, with `error` as its reason, for a turn that never
+/// got its receipt. Nothing the reader still handles is logged after it.
 fn end_open(shared: &Shared, inner: &mut Inner, error: String) {
     inner.over = true;
     let in_flight = inner.turn.take();

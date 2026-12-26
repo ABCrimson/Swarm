@@ -686,8 +686,9 @@ fn expire_ask(shared: &Arc<Shared>, request_id: PermissionId, id: Uuid) {
 }
 
 /// Ends the turn a `result` belongs to: the words of a block that never
-/// completed, its open asks, the denials nobody has reported yet, and its settle, all with the state locked. The slot is
-/// free only after the settle, so the next turn's start stands behind it.
+/// completed, its open asks, the denials nobody has reported yet, and its
+/// settle, all with the state locked. The slot is free only after the settle,
+/// so the next turn's start stands behind it.
 fn handle_result(shared: &Arc<Shared>, result: ResultLine) {
     let mut guard = shared.state.lock();
     let inner = &mut *guard;
