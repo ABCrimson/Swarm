@@ -740,7 +740,13 @@ reads the list again once that has passed.
 
 The chat gives each message an id (`clientRequestId`), and the log joins the rest: `agent_turn_requested`
 repeats it beside the server's `requestId`, which the turn's start and its settle carry. Order decides only where
-a daemon gives no ids: the oldest message without a turn takes the next unknown `turnId`.
+the client or a daemon gives no ids: the oldest message that waits here and that no recorded one names takes the
+next unknown `turnId`, and a turn that finds none waiting is another client's. What the log says of a message
+stands above what became of its send: one marked Not Sent, or Outcome Unknown after a lost reply, runs again on
+screen as soon as the log has it, and a refusal that comes later changes nothing. When the list has no session for
+a worker, nothing at or below its `asOfSeq` still runs there, so a recorded message without an ending shows
+Outcome Unknown until the log ends it. A question is known by its request id, its turn and its seq, because a
+provider can ask again under the same id in the same turn.
 
 `useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
 `store.sub` (a settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,

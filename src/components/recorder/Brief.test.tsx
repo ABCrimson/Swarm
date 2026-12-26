@@ -49,6 +49,11 @@ const settled = (more: object = {}): Row => [
   "agent_turn_settled",
   { turnId: "a", status: "ok", costUsd: 2, durationMs: 900, ...more },
 ];
+/** A message that was taken back before its turn. */
+const unsent = (id: string): readonly Row[] => [
+  ["a", "agent_turn_requested", { requestId: id }],
+  settled({ requestId: id, turnId: id, status: "error", cancelled: true, costUsd: null }),
+];
 const died = settled({
   status: "error",
   error: "Process Exited Without A Receipt (x)",
@@ -284,6 +289,29 @@ describe("the digest", () => {
       {},
       null,
       `Since ${FROM}. No Turn Is Known To Have Ended. `,
+    ],
+    [
+      "a message that was not sent, which is no turn",
+      [...both, session(), ...unsent("m")],
+      {},
+      null,
+      `Since ${FROM}. No Turn Ended. 1 Message Was Not Sent. `,
+    ],
+    [
+      "messages that were not sent beside turns that ended",
+      [
+        ...both,
+        session(),
+        call,
+        settled(),
+        ...unsent("m"),
+        ["a", "agent_tool_call", { turnId: "b", toolUseId: "d", name: "Bash", input: {} }],
+        settled({ turnId: "b", status: "error", error: "Boom" }),
+        ...unsent("n"),
+      ],
+      {},
+      null,
+      `Since ${FROM}. 1 Turn Finished And 1 Did Not. 2 Messages Were Not Sent. Claude Code Cost $4.00.`,
     ],
     [
       "an agent that died",

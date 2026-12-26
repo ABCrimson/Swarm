@@ -289,8 +289,12 @@ const SentTurnSchema = z.object({ requestId: z.uuid(), seq: z.int().nonnegative(
  * `clientRequestId` is the caller's own id for the message, and that event
  * repeats it. `null` from a daemon that answers nothing: the message was taken.
  *
- * Rejects when `workerId` is not a UUID, the worker has no attached session,
- * the queue is full, or a kill is closing the worker; nothing is recorded then.
+ * Rejects with nothing recorded when `workerId` is not a UUID, the worker has
+ * no attached session, the queue is full, or the log cannot take the message.
+ * Three rejections can leave it recorded, always with its ending: a kill or the
+ * app's close that overtook it, a log that took too long, and a scheduler that
+ * has stopped. And a reply that was lost on the way (`isOutcomeUnknown`) says
+ * nothing: the message may be recorded, and may run.
  */
 export async function agentSendTurn(
   workerId: string,
@@ -369,8 +373,9 @@ const PermissionAnswerSchema = z.object({ applied: z.boolean() });
  * `applied` says whether the answer counted: `false` when the question had
  * ended before it, and its `agent_permission_resolved` says how. `null` from a
  * daemon that answers nothing: the answer counted. Rejects when the answer
- * could not be written, which leaves the question open. `note` goes with the
- * answer, for the agent and the log.
+ * could not be written, which leaves the question open. `note` goes with a
+ * denial only, to Claude Code and the log, at most 4,096 bytes: with an allow,
+ * or to a Codex session, a note is refused.
  */
 export async function agentPermissionRespond(
   workerId: string,

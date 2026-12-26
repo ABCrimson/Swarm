@@ -198,11 +198,12 @@ describe("a message", () => {
     expect(prompts.get(3)).toMatchObject({ state: "unsent", error: "No" });
   });
 
-  it("that was never sent is counted among what did not finish, and needs nobody", () => {
+  it("that was never sent is counted apart from the turns, and needs nobody", () => {
     const recording = foldLog(
       log(sent("a"), settled("f", "a", 1, { status: "error", error: "No" })),
     );
-    expect(digest(recording, 0).unfinished.map(({ kind }) => kind)).toEqual(["unsent"]);
+    expect(digest(recording, 0).unsent.map(({ kind }) => kind)).toEqual(["unsent"]);
+    expect(digest(recording, 0).unfinished).toEqual([]);
     expect(needs(recording)).toMatchObject({ waiting: [], others: [], unanswered: false });
   });
 
@@ -259,6 +260,12 @@ describe("a question", () => {
       "denied",
       "You Denied It After 1 s: Not Today",
     ],
+    [
+      "user",
+      { decision: "deny", note: "Not\u202e Now" },
+      "denied",
+      "You Denied It After 1 s: Not\\u202E Now",
+    ],
     ["timeout", {}, "timedOut", "Nobody Answered, So It Was Denied After 1 s"],
     ["turn_cancelled", {}, "abandoned", "The Turn Was Stopped Before Anybody Answered"],
     ["provider", {}, "abandoned", "The Agent Withdrew It After 1 s"],
@@ -271,6 +278,8 @@ describe("a question", () => {
     expect(request).toMatchObject({ outcome, by, end: 5000, endSeq: 5 });
     expect(request.answeredAt).toBe(by === "user" ? 5000 : null);
     expect(isWaiting(request, 5, 5000)).toBe(false);
+    // Its turn was heard of when it ended.
+    expect(recording.turns.get("t")).toMatchObject({ outcome: "open", last: 5000, lastSeq: 5 });
     expect(answerWords(recording, request, false)).toBe(words);
     expect(recording.moments.map(({ kind }) => kind)).toEqual(["asked"]);
   });
@@ -294,6 +303,21 @@ describe("a question", () => {
       log(again("t"), end("t", "deny"), settled("t", "a", 1), again("u"), end("u", "allow")),
     );
     expect([...requests.values()].map(({ outcome }) => outcome)).toEqual(["denied", "allowed"]);
+    // The older of two open ones ends, and the newer waits.
+    const open = foldLog(log(again("t"), again("u"), end("t", "deny"))).requests;
+    expect([...open.values()].map(({ outcome }) => outcome)).toEqual(["denied", "waiting"]);
+  });
+
+  it("is found again by its turn when that is heard of after its end", () => {
+    const { requests, turns } = foldLog(
+      log(
+        ask(1, { tool: "commandExecution", input: { threadId: "own", turnId: "t" } }),
+        resolved("user", { decision: "allow" }),
+        call("c", 1),
+      ),
+    );
+    expect(turns.get("t")?.requests).toEqual([1]);
+    expect(requests.get(1)).toMatchObject({ turn: "t", subagent: null, outcome: "allowed" });
   });
 
   it("whose own row comes after its turn's is told by its row", () => {

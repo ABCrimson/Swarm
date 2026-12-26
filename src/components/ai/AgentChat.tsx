@@ -12,6 +12,7 @@ import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/
 import { errorMessage } from "#lib/is-error";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
+import { isOutcomeUnknown } from "#lib/transport";
 import {
   type AgentTranscriptItem,
   type PermissionItem,
@@ -41,6 +42,13 @@ const DENIAL_SUBCLASS_LABELS: Readonly<Record<string, string>> = {
   ungranted_write: "Write Not Granted",
   redirection_guard: "Redirection Blocked",
 };
+
+/** What a failed message says of itself. */
+const FAILURE_LABELS = {
+  unsent: "Not Sent",
+  turn: "Turn Failed",
+  unknown: "Outcome Unknown",
+} as const;
 
 /** What the log says ended a question comes first; the state alone covers the rest. */
 function permissionLabel(
@@ -477,14 +485,12 @@ function TranscriptRow({
 }): React.ReactNode {
   switch (item.kind) {
     case "user":
-      // The red tint is not the only sign of a failure: the words tell a refused send from a turn that ran and failed.
+      // The red tint is not the only sign of a failure: the words tell a refused send, a turn that ran and failed, and a message nobody can speak for.
       return item.failure !== null ? (
         <div className={`${USER_BUBBLE_FAILED} ${ROW}`}>
           <span className="sr-only">You: </span>
           {item.text}
-          <div className={SETTLED_ERROR}>
-            {item.failure === "unsent" ? "Not Sent" : "Turn Failed"}
-          </div>
+          <div className={SETTLED_ERROR}>{FAILURE_LABELS[item.failure]}</div>
         </div>
       ) : (
         <div className={`${USER_BUBBLE_OK} ${ROW}`}>
@@ -593,11 +599,14 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
     useAgentSessionStore.getState().addUserTurn(workerId, bubbleId, text);
     setDraftEmpty(true);
     agentSendTurn(workerId, text, bubbleId).catch((err: unknown) => {
-      // Refused (e.g. the scheduler queue is full): nothing was recorded and
-      // no settle will arrive for it, so the bubble fails here. If only the
-      // reply was lost, the log still names this bubble, and it is not counted twice.
-      useAgentSessionStore.getState().failUserTurn(workerId, bubbleId);
-      toast.error(`Send Turn Failed: ${escapeForDisplay(errorMessage(err))}`);
+      // Refused (e.g. the scheduler queue is full) is not the same as a lost
+      // reply: then the message may be recorded and run, and only the log can
+      // say. The store lets what the log says win over both.
+      const lost = isOutcomeUnknown(err);
+      const failure = lost ? "unknown" : "unsent";
+      useAgentSessionStore.getState().failUserTurn(workerId, bubbleId, failure);
+      const what = lost ? "No Reply To Send Turn" : "Send Turn Failed";
+      toast.error(`${what}: ${escapeForDisplay(errorMessage(err))}`);
     });
   };
 

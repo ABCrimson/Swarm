@@ -37,20 +37,82 @@ const settled = (seq: number, turnId: string, requestId?: string): AgentTranscri
   seq,
   payload: { workerId: W, turnId, requestId, status: "error", error: "Boom", durationMs: 1 },
 });
-const asked = (seq: number): AgentTranscriptEvent => ({
+const finished = (seq: number, turnId: string, requestId: string): AgentTranscriptEvent => ({
+  type: "agent_turn_settled",
+  seq,
+  payload: { workerId: W, turnId, requestId, status: "ok", durationMs: 1 },
+});
+const wrote = (seq: number, turnId: string): AgentTranscriptEvent => ({
+  type: "agent_turn_delta",
+  seq,
+  payload: { workerId: W, turnId, blockIndex: 0, kind: "text", text: "x" },
+});
+const asked = (seq: number, command = "ls", turnId = "t1"): AgentTranscriptEvent => ({
   type: "agent_permission_request",
   seq,
-  payload: { workerId: W, turnId: "t1", requestId: "r", tool: "Bash", input: {} },
+  payload: { workerId: W, turnId, requestId: "r", tool: "Bash", input: { command } },
 });
 const resolved = (
   seq: number,
   by: AgentPermissionResolvedPayload["by"],
   decision?: "allow" | "deny",
+  turnId = "t1",
 ): AgentTranscriptEvent => ({
   type: "agent_permission_resolved",
   seq,
   ts: 7000,
-  payload: { workerId: W, turnId: "t1", requestId: "r", by, decision },
+  payload: { workerId: W, turnId, requestId: "r", by, decision },
+});
+/** The commands of the questions here, with where each stands. */
+const questions = () =>
+  chat().items.flatMap((item) =>
+    item.kind === "permission"
+      ? [[(item.payload.input as { command: string }).command, item.state]]
+      : [],
+  );
+/** The server's list, read at `asOfSeq`; without `open`, no session of the worker is in it. */
+const list = (
+  asOfSeq: number,
+  open?: { seq: number | null; command: string },
+): AgentSessionList => ({
+  asOfSeq,
+  turns: { limit: 3, running: 0, queued: 0 },
+  sessions:
+    open === undefined
+      ? []
+      : [
+          {
+            workerId: W,
+            provider: "codex",
+            sessionKey: "s",
+            model: "m",
+            cwd: "/repo",
+            capabilities: {
+              partialDeltas: true,
+              resume: true,
+              nativeCost: false,
+              permissionModes: [],
+              cancelGranularity: "graceful",
+              interruptMidturn: false,
+              worktreeAware: true,
+              interactivePermissions: true,
+            },
+            trustTier: "standard",
+            startedAtMs: 1,
+            turn: { turnId: "t1", startedAtMs: 2, cancelling: false },
+            openPermissions: [
+              {
+                requestId: "r",
+                seq: open.seq,
+                turnId: "t1",
+                tool: "Bash",
+                input: { command: open.command },
+                inputTruncated: false,
+                askedAtMs: 3,
+              },
+            ],
+          },
+        ],
 });
 const play = (...events: AgentTranscriptEvent[]) => events.forEach(store().applyEvent);
 
@@ -109,6 +171,8 @@ describe("a message and its turn", () => {
     expect(chat().currentTurnId).toBe("g");
     own(2, "agent_turn_settled");
     expect(chat().currentTurnId).toBeNull();
+    // Nor does one that starts while it waits.
+    play(started(3, "h"), settled(4, "h"));
     expect(chat().pendingTurns).toBe(1);
     expect(failures()).toEqual([["mine", null]]);
   });
@@ -152,6 +216,143 @@ describe("a message and its turn", () => {
     expect(chat().pendingTurns).toBe(1);
   });
 
+  it("a message that ran was sent, though the reply to its send was lost", () => {
+    store().addUserTurn(W, "first", "a");
+    store().failUserTurn(W, "first", "unknown");
+    expect(failures()).toEqual([["first", "unknown"]]);
+    expect(chat().pendingTurns).toBe(0);
+    play(requested(1, R1, "first"));
+    expect(failures()).toEqual([["first", null]]);
+    expect(chat()).toMatchObject({ pendingTurns: 1, unmappedBubbles: ["first"] });
+    play(started(2, "t1", R1));
+    expect(chat()).toMatchObject({ pendingTurns: 1, unmappedBubbles: [], currentTurnId: "t1" });
+    play(finished(3, "t1", R1));
+    expect(failures()).toEqual([["first", null]]);
+    expect(chat()).toMatchObject({ pendingTurns: 0, currentTurnId: null });
+  });
+
+  it("a message that ran and failed says so, also when its session's end came between", () => {
+    store().addUserTurn(W, "first", "a");
+    play(requested(1, R1, "first"));
+    store().endSession(W, 2);
+    expect(failures()).toEqual([["first", "unsent"]]);
+    play(started(3, "t1", R1));
+    expect(failures()).toEqual([["first", null]]);
+    expect(chat().pendingTurns).toBe(1);
+    play(settled(4, "t1", R1));
+    expect(failures()).toEqual([["first", "turn"]]);
+    expect(chat().pendingTurns).toBe(0);
+  });
+
+  it("a refusal that comes after the log told of the message changes nothing", () => {
+    store().addUserTurn(W, "first", "a");
+    store().addUserTurn(W, "second", "b");
+    play(requested(1, R1, "first"), requested(2, R2, "second"));
+    store().failUserTurn(W, "second", "unknown");
+    play(started(3, "t1", R1));
+    store().failUserTurn(W, "first");
+    expect(chat().pendingTurns).toBe(2);
+    play(finished(4, "t1", R1));
+    store().failUserTurn(W, "first");
+    expect(failures()).toEqual([
+      ["first", null],
+      ["second", null],
+    ]);
+    expect(chat().pendingTurns).toBe(1);
+  });
+
+  it("a turn whose client gave no id, and which ran before, takes no message of this window", () => {
+    play(requested(1, R1), started(2, "t1", R1));
+    store().addUserTurn(W, "mine", "a");
+    play(wrote(3, "t1"), requested(4, R2, "mine"), settled(5, "t1", R1));
+    expect(failures()).toEqual([["mine", null]]);
+    expect(chat()).toMatchObject({ pendingTurns: 1, unmappedBubbles: ["mine"] });
+  });
+
+  it("a turn without an id takes the message that no recorded one names", () => {
+    store().addUserTurn(W, "first", "a");
+    store().addUserTurn(W, "second", "b");
+    store().addUserTurn(W, "third", "c");
+    play(requested(1, R1, "first"), requested(2, R2, "second"));
+    play(wrote(3, "old"), settled(4, "old"));
+    expect(failures()).toEqual([
+      ["first", null],
+      ["second", null],
+      ["third", "turn"],
+    ]);
+    expect(chat().pendingTurns).toBe(2);
+  });
+
+  it("a message that failed in an unnamed turn is not told as unsent", () => {
+    store().addUserTurn(W, "first", "a");
+    play(settled(1, "t1"));
+    expect(failures()).toEqual([["first", "turn"]]);
+  });
+
+  it("wait no more once a newer list has no session for them, and say no more than is known", () => {
+    store().addUserTurn(W, "ran", "a");
+    store().addUserTurn(W, "queued", "b");
+    play(requested(1, R1, "ran"), requested(2, R2, "queued"), started(3, "t1", R1), wrote(4, "t1"));
+    // On its way: nothing recorded it yet, and its own reply will say.
+    store().addUserTurn(W, "sending", "c");
+    store().requestCancel(W);
+    store().hydrate(list(20));
+    expect(failures()).toEqual([
+      ["ran", "unknown"],
+      ["queued", "unknown"],
+      ["sending", null],
+    ]);
+    expect(chat()).toMatchObject({
+      pendingTurns: 1,
+      unmappedBubbles: ["sending"],
+      currentTurnId: null,
+      streaming: new Map(),
+    });
+    // The endings were only late.
+    play(finished(5, "t1", R1), settled(6, "fresh", R2));
+    expect(failures()).toEqual([
+      ["ran", null],
+      ["queued", "unsent"],
+      ["sending", null],
+    ]);
+    expect(chat().pendingTurns).toBe(1);
+  });
+
+  it("do not start to wait when the log is read after the list that has no session for them", () => {
+    store().addUserTurn(W, "first", "a");
+    store().hydrate(list(20));
+    expect(chat().pendingTurns).toBe(1);
+    play(requested(1, R1, "first"));
+    expect(failures()).toEqual([["first", "unknown"]]);
+    play(started(2, "t1", R1));
+    expect(failures()).toEqual([["first", "unknown"]]);
+    expect(chat()).toMatchObject({ pendingTurns: 0, currentTurnId: null });
+    play(finished(3, "t1", R1));
+    expect(failures()).toEqual([["first", null]]);
+  });
+
+  it("wait when the log is read after a list that has their session", () => {
+    store().addUserTurn(W, "first", "a");
+    store().hydrate(list(9, { seq: 8, command: "ls" }));
+    play(requested(7, R1, "first"));
+    expect(failures()).toEqual([["first", null]]);
+    expect(chat().pendingTurns).toBe(1);
+  });
+
+  it("still wait when something newer than the list was heard", () => {
+    store().addUserTurn(W, "first", "a");
+    play(requested(21, R1, "first"), started(22, "t1", R1));
+    store().hydrate(list(20));
+    expect(failures()).toEqual([["first", null]]);
+    expect(chat()).toMatchObject({ pendingTurns: 1, currentTurnId: "t1" });
+  });
+
+  it("a start that a newer list covers does not run again", () => {
+    store().hydrate(list(9, { seq: 8, command: "ls" }));
+    play(started(3, "t0", R1));
+    expect(chat().currentTurnId).toBe("t1");
+  });
+
   it("an ending that follows the kill brings nothing of the worker back", () => {
     store().addUserTurn(W, "first", "a");
     play(requested(1, R1, "first"));
@@ -189,45 +390,100 @@ describe("a question that ended", () => {
 
   it("stays closed when a list that was read before it arrives after it", () => {
     play(resolved(12, "user", "allow"));
-    const list: AgentSessionList = {
-      asOfSeq: 11,
-      turns: { limit: 3, running: 1, queued: 0 },
-      sessions: [
-        {
-          workerId: W,
-          provider: "claude_code",
-          sessionKey: "key",
-          model: "opus",
-          cwd: "/repo",
-          capabilities: {
-            partialDeltas: true,
-            resume: true,
-            nativeCost: true,
-            permissionModes: [],
-            cancelGranularity: "graceful",
-            interruptMidturn: false,
-            worktreeAware: true,
-            interactivePermissions: true,
-          },
-          trustTier: "standard",
-          startedAtMs: 1,
-          turn: { turnId: "t1", startedAtMs: 2, cancelling: false },
-          openPermissions: [
-            {
-              requestId: "r",
-              seq: 9,
-              turnId: "t1",
-              tool: "Bash",
-              input: {},
-              inputTruncated: false,
-              askedAtMs: 3,
-            },
-          ],
-        },
-      ],
-    };
-    store().hydrate(list);
+    store().hydrate(list(11, { seq: 9, command: "ls" }));
     expect(chat().waitingApprovals).toBe(0);
     expect(store().sessions.get(W)?.openPermissions).toEqual([]);
+  });
+
+  it("does not open when its event comes after its ending", () => {
+    play(resolved(2, "timeout"), asked(1));
+    expect(questions()).toEqual([["ls", "gone"]]);
+  });
+
+  it("leaves the list of the open ones", () => {
+    store().hydrate(list(5, { seq: 4, command: "ls" }));
+    expect(store().sessions.get(W)?.openPermissions).toHaveLength(1);
+    play(resolved(6, "timeout"));
+    expect(store().sessions.get(W)?.openPermissions).toEqual([]);
+  });
+
+  it("is another one than an open one that has its id in a later turn", () => {
+    play(asked(1, "old"), asked(2, "new", "t2"), resolved(3, "timeout"));
+    expect(questions()).toEqual([
+      ["old", "expired"],
+      ["new", "pending"],
+    ]);
+    expect(chat().waitingApprovals).toBe(1);
+  });
+});
+
+describe("a question asked again under its id in one turn", () => {
+  const both = [
+    ["first", "gone"],
+    ["again", "pending"],
+  ];
+
+  it("opens in a row of its own, and stays open for a list that names it", () => {
+    play(asked(2, "first"), resolved(3, "provider"), asked(4, "again"));
+    expect(questions()).toEqual(both);
+    expect(chat().waitingApprovals).toBe(1);
+    store().hydrate(list(9, { seq: 4, command: "again" }));
+    expect(questions()).toEqual(both);
+    expect(chat().waitingApprovals).toBe(1);
+  });
+
+  it("opens from the list that names it before its event comes", () => {
+    play(asked(2, "first"), resolved(3, "provider"));
+    store().hydrate(list(9, { seq: 4, command: "again" }));
+    expect(questions()).toEqual(both);
+    play(asked(4, "again"));
+    expect(questions()).toEqual(both);
+  });
+
+  it("opens where only the ending of the first was seen, from its event and from the list", () => {
+    play(resolved(3, "provider"));
+    store().hydrate(list(9, { seq: 4, command: "again" }));
+    expect(questions()).toEqual([["again", "pending"]]);
+    play(asked(4, "again"));
+    expect(questions()).toEqual([["again", "pending"]]);
+    expect(chat().waitingApprovals).toBe(1);
+  });
+
+  it("opens from a list that does not know its seq yet", () => {
+    play(asked(2, "first"), resolved(3, "provider"));
+    store().hydrate(list(9, { seq: null, command: "again" }));
+    expect(questions()).toEqual(both);
+    play(asked(10, "again"));
+    expect(questions()).toEqual(both);
+    play(resolved(11, "user", "allow"));
+    expect(questions()).toEqual([
+      ["first", "gone"],
+      ["again", "allow"],
+    ]);
+  });
+
+  it("is not ended by the first one's ending when that is read later", () => {
+    store().hydrate(list(9, { seq: 4, command: "again" }));
+    play(asked(2, "first"), resolved(3, "provider"));
+    expect(questions()).toEqual(both);
+  });
+
+  it("is not ended by the first one's ending while its own seq is unknown", () => {
+    store().hydrate(list(9, { seq: null, command: "again" }));
+    play(resolved(3, "provider"));
+    expect(questions()).toEqual([["again", "pending"]]);
+  });
+
+  it("takes the place of one that no ending was recorded for", () => {
+    play(asked(2, "first"), asked(4, "again"));
+    expect(questions()).toEqual(both);
+    expect(chat().waitingApprovals).toBe(1);
+  });
+
+  it("does not take over the first one's ending when its own comes without it", () => {
+    play(asked(2, "first"), resolved(3, "provider"), resolved(5, "timeout"));
+    expect(questions()).toEqual([["first", "gone"]]);
+    store().hydrate(list(4, { seq: 4, command: "again" }));
+    expect(chat().waitingApprovals).toBe(0);
   });
 });

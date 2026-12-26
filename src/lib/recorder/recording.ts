@@ -1445,7 +1445,7 @@ class Folding {
       by,
       note: text(p.note),
     });
-    lane.loose.delete(request.seq);
+    // It stays among the lane's `loose` ones: its turn may still be heard of, and takes it then.
     const turn = this.#turns.get(request.turn ?? "");
     if (turn?.data.outcome === "open") turn.touch(event.seq, at);
     return true;

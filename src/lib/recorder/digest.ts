@@ -21,8 +21,10 @@ export interface Digest {
   readonly from: number;
   readonly to: number;
   readonly finished: readonly Moment[];
-  /** Turns that failed, were interrupted or cut off, or fell silent, and messages that never reached a turn. */
+  /** Turns that failed, were interrupted or cut off, or fell silent. */
   readonly unfinished: readonly Moment[];
+  /** Messages that never reached a turn. */
+  readonly unsent: readonly Moment[];
   /** Requests that waited on a person, answered or not; a reported denial is none. */
   readonly asked: readonly Moment[];
   readonly commits: readonly Moment[];
@@ -55,11 +57,11 @@ export function digest(
         case "interrupted":
         case "cut":
         case "silent":
-        case "unsent":
           return "unfinished";
         case "commit":
           return "commits";
         case "finished":
+        case "unsent":
         case "asked":
         case "shipped":
         case "shipFailed":
@@ -80,6 +82,7 @@ export function digest(
     to: Math.min(to, recording.now),
     finished: by.finished ?? [],
     unfinished: by.unfinished ?? [],
+    unsent: by.unsent ?? [],
     asked: by.asked ?? [],
     commits: by.commits ?? [],
     shipped: by.shipped ?? [],

@@ -6,7 +6,7 @@
 // first paint (two animation frames, then a `setTimeout`), all of which these
 // tests fake (`arm()` moves past them).
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ import { AgentChat } from "#components/ai/AgentChat";
 import { useAgentSessionEvents } from "#hooks/useAgentSessionEvents";
 import type { Capabilities, ProviderId } from "#lib/agent-events";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
+import { RpcTimeoutError } from "#lib/transport";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import type { LooseHandler } from "#test/mock-types";
 
@@ -844,12 +845,8 @@ describe("AgentChat", () => {
       error: "The Session Was Stopped Before This Message Was Sent",
       durationMs: 0,
     });
-    expect(screen.getByText("second").closest("[class]")).not.toBeNull();
-    const { items } = useAgentSessionStore.getState().transcripts.get(WORKER_ID) ?? { items: [] };
-    expect(items.flatMap((item) => (item.kind === "user" ? [item.failure] : []))).toEqual([
-      null,
-      "unsent",
-    ]);
+    expect(within(screen.getByText("second")).getByText("Not Sent")).toBeInTheDocument();
+    expect(screen.getAllByText("Not Sent")).toHaveLength(1);
   });
 
   it("cancels a turn whose first event is a permission request", async () => {
@@ -975,6 +972,39 @@ describe("AgentChat", () => {
     await vi.waitFor(() => expect(screen.getByText("hello")).toHaveClass(RED_BORDER));
     expect(screen.getByText("Not Sent")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+  });
+
+  it("does not claim that a send without a reply failed, and follows the log", async () => {
+    vi.mocked(agentSendTurn).mockRejectedValueOnce(new RpcTimeoutError("agent_send_turn", 9000));
+    render(<Harness />);
+    await submit("hello");
+
+    const bubble = screen.getByText("hello");
+    expect(await within(bubble).findByText("Outcome Unknown")).toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      'No Reply To Send Turn: RPC "agent_send_turn" Timed Out After 9000ms.',
+    );
+    expect(screen.queryByText("Not Sent")).not.toBeInTheDocument();
+    const [id] = vi
+      .mocked(agentSendTurn)
+      .mock.calls.map(([, , clientRequestId]) => clientRequestId);
+    fire("agent_turn_requested", { requestId: "r1", clientRequestId: id });
+    fire("agent_turn_dispatched", { requestId: "r1", turnId: "t1" });
+    expect(screen.queryByText("Outcome Unknown")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel Turn" })).toBeInTheDocument();
+  });
+
+  it("says that the agent withdrew its question", () => {
+    render(<Harness />);
+    startSession("codex", { interactivePermissions: true });
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "r1",
+      tool: "commandExecution",
+      input: { threadId: WORKER_ID, command: "ls" },
+    });
+    fire("agent_permission_resolved", { turnId: "t1", requestId: "r1", by: "provider" });
+    expect(screen.getByText("Withdrawn By The Agent")).toBeInTheDocument();
   });
 
   it("escapes the backend's error in the Send and permission-answer toasts", async () => {
