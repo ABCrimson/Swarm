@@ -4,6 +4,7 @@
 
 import type { PermissionDecision } from "#lib/agent-events";
 import { pluralize } from "#lib/format";
+import { momentOf } from "#lib/recorder/as-of";
 import {
   bareCommand,
   count,
@@ -670,6 +671,13 @@ export function turnsOf(
   });
   const same = previous.length === turns.length && turns.every((turn, i) => turn === previous[i]);
   return same ? previous : turns;
+}
+
+/** The turn of `thread` that a kill of its worker ended; null when none did. */
+export function killedTurn(recording: Recording, thread: string): string | null {
+  const kill = recording.lanes.get(thread)?.ends.findLast(({ how }) => how === "killed");
+  const moment = kill === undefined ? null : momentOf(recording, kill.seq);
+  return moment?.kind === "killed" ? moment.turn : null;
 }
 
 /** Tokens in the window at the last settle; null for Claude Code, whose receipt holds only sums. */

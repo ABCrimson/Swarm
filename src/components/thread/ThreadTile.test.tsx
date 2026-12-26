@@ -175,6 +175,16 @@ describe("ThreadTile", () => {
     expect(onWorkers).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["rate-limiter", /^Stopped At /, null],
+    ["loader", /^The Agent's Process Ended /, "fail"],
+  ] as const)("says how the last turn of %s ended", (name, words, tone) => {
+    const { container } = render(view(rowOf(name)));
+    const ending = [...container.querySelectorAll(".ending")].at(-1);
+    expect(ending?.textContent).toMatch(words);
+    expect(ending?.getAttribute("data-tone")).toBe(tone);
+  });
+
   it("has no message box for a thread that has ended, and one while nobody has said so", () => {
     const row = rowOf("tides");
     const { rerender } = render(view({ ...row, open: false }));

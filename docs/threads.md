@@ -80,6 +80,9 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **What this window answered stands wherever the log names no answer** (`answerFor`). The log says what was answered
   only with the call's result, so a process that dies after an Allow leaves a request that looks unanswered. The call
   began all the same, may have written, and is counted.
+- **A turn that a kill ended was "Stopped", in ink.** Its process ended all the same, and says so in "What It Reported".
+  A process that ended by itself is a fault, also when its worker is killed later: `killedTurn` takes the turn that the
+  Recorder's fold gives to the kill.
 - **While the log cannot be read, what this window hears still stands,** under the words that say so, with no numbers.
 - **A turn has a number only when every turn before it is loaded** (`isWhole`).
 - **A receipt counts what was done, not what was asked for.** Files read and edited are different files, each with a

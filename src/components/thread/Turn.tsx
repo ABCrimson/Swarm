@@ -35,6 +35,8 @@ export interface TurnProps {
   readonly beside: boolean;
   /** Whether some of what the turn did may not be loaded. */
   readonly partial: boolean;
+  /** Whether a kill of its worker ended it: its process did not end by itself. */
+  readonly killed?: boolean;
 }
 
 /** Nothing recorded for longer than this is worth a line. */
@@ -154,7 +156,7 @@ function filesLine({ files: { length }, items }: ThreadTurn, partial: boolean): 
 }
 
 /** How a turn ended that did not finish. */
-function endingOf({ outcome, end }: ThreadTurn["turn"]): string | null {
+function endingOf(outcome: ThreadTurn["turn"]["outcome"], end: number | null): string | null {
   switch (outcome) {
     case "interrupted":
       return end === null ? "Stopped." : `Stopped At ${clock(end)}.`;
@@ -387,7 +389,15 @@ function stepAt(target: EventTarget): number | null {
  * it ended. A settled one is a line and an answer; the steps are behind the
  * line, and not in the document until it is opened.
  */
-export function Turn({ turn, status, root, day, beside, partial }: TurnProps): React.ReactElement {
+export function Turn({
+  turn,
+  status,
+  root,
+  day,
+  beside,
+  partial,
+  killed = false,
+}: TurnProps): React.ReactElement {
   const articleRef = useRef<HTMLElement>(null);
   /** Whether the reader opened or closed the fold; null while it is as it came. */
   const [chosen, setChosen] = useState<boolean | null>(null);
@@ -441,7 +451,10 @@ export function Turn({ turn, status, root, day, beside, partial }: TurnProps): R
   const did = live ? receiptLine(receiptOf(turn.turn, itemsOf(folded))) : (didLine(turn) ?? "");
   const facts = live ? (did === "" ? [] : [early]) : costOf(turn.receipt);
   const words = did === "" ? (live ? early : "No Step Recorded") : did;
-  const ending = endingOf(turn.turn);
+  // A person ends a turn by a cancel or by a kill, and neither is a fault.
+  const stopped = killed && outcome === "cut";
+  const ending = endingOf(stopped ? "interrupted" : outcome, turn.turn.end);
+  const failed = outcome === "failed" || outcome === "cut";
 
   return (
     <article ref={articleRef} className="turn" data-turn={turn.id}>
@@ -491,8 +504,8 @@ export function Turn({ turn, status, root, day, beside, partial }: TurnProps): R
       {ending !== null && (
         <Ending
           words={ending}
-          limited={outcome === "failed" || outcome === "cut" ? status?.kind === "limited" : null}
-          error={outcome === "failed" || outcome === "cut" ? error : null}
+          limited={failed && !stopped ? status?.kind === "limited" : null}
+          error={failed ? error : null}
           files={filesLine(turn, partial)}
         />
       )}

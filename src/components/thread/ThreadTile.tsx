@@ -18,7 +18,7 @@ import { holdLine } from "#lib/thread/hold";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import type { ThreadStatus } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
-import { contextOf, type ThreadTurn } from "#lib/thread/turns";
+import { contextOf, killedTurn, type ThreadTurn } from "#lib/thread/turns";
 import { costLine } from "#lib/thread/words";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { readingPlacesAtom } from "#store/places";
@@ -213,12 +213,15 @@ function Page({
   page,
   spoken,
   status,
+  killed,
   root,
 }: {
   readonly page: TurnPage;
   /** The turn of this page that `status` speaks of; both are null on every other page. */
   readonly spoken: string | null;
   readonly status: ThreadStatus | null;
+  /** The turn that a kill ended. */
+  readonly killed: string | null;
   readonly root: string | null;
 }): React.ReactElement {
   return (
@@ -230,6 +233,7 @@ function Page({
           key={one.turn.id}
           {...one}
           status={one.turn.id === spoken ? status : null}
+          killed={one.turn.id === killed}
           root={root}
         />
       ))}
@@ -265,6 +269,7 @@ function Transcript({
   const root = recording?.lanes.get(id)?.root ?? null;
   const hollow = kind in ELSEWHERE ? null : hollowWords(log);
   const spoken = spokenOf(status, turns);
+  const killed = recording === null ? null : killedTurn(recording, id);
   return (
     <div className="sheet">
       <Missing log={log} unread={recording === null} />
@@ -277,6 +282,7 @@ function Transcript({
             page={page}
             spoken={here ? spoken : null}
             status={here ? status : null}
+            killed={killed}
             root={root}
           />
         );

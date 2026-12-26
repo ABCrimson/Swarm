@@ -296,6 +296,44 @@ describe("the tile while its thread lives", () => {
     expect(document.querySelector(".ending p")).toHaveTextContent(NOT_WRITTEN);
   });
 
+  describe("a worker that was killed", () => {
+    const kill = (at: number) => event(at, "worker_killed");
+    const ending = (events: readonly DomainEvent[]) => {
+      hear([spawned, says(2, "A", "Now."), ...events]);
+      useWorkerStore.setState({ workers: new Map() });
+      render(<Thread />);
+      const box = document.querySelector(".ending");
+      return {
+        words: box?.querySelector("strong")?.textContent,
+        tone: box?.getAttribute("data-tone"),
+      };
+    };
+    const STOPPED = { words: expect.stringMatching(/^Stopped At \d\d:\d\d\.$/), tone: null };
+    const CRASHED = {
+      words: "The Agent's Process Ended In The Middle Of This Turn.",
+      tone: "fail",
+    };
+
+    it("was stopped, where the kill ended the turn", () => {
+      expect(ending([settles(3, "A", CUT), kill(4)])).toEqual(STOPPED);
+      expect(state()).toBe("stopped");
+      // What the process reported is no less true.
+      expect(screen.getByText("What It Reported")).toBeVisible();
+    });
+
+    it("was stopped too when the turn settled nothing", () => {
+      expect(ending([kill(3)])).toEqual(STOPPED);
+    });
+
+    it("had lost its process, where the kill came long after", () => {
+      expect(ending([settles(3, "A", CUT), kill(14)])).toEqual(CRASHED);
+    });
+
+    it("had lost its process, where nobody killed it", () => {
+      expect(ending([settles(3, "A", CUT)])).toEqual(CRASHED);
+    });
+  });
+
   it("shows what this window hears while the log cannot be read, and that this is not all", async () => {
     hear([spawned]);
     const { rerender } = render(<Thread />);
