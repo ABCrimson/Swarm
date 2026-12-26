@@ -2670,8 +2670,8 @@ fn a_waiting_message_keeps_its_place() {
     // The start of an earlier message failed only now.
     assert_eq!(shared.release_start(&Arc::default()), None);
     assert_eq!(shared.state.lock().turn, TurnSlot::Starting);
-    // Its session closes: `send_turn` refuses it, so no start may be written.
-    shared.state.lock().closing = true;
+    // Its session is over: `send_turn` refuses it, so no start may be written.
+    shared.state.lock().over = true;
     tell(&shared, "turn/started", "t");
     assert_eq!(
         started(&rows.try_iter().map(|row| row.event).collect::<Vec<_>>()),
@@ -2886,10 +2886,10 @@ fn a_completion_is_told_whole_or_not_at_all() {
             for _ in 0..(round % 1000) * 40 {
                 std::hint::spin_loop();
             }
-            // The first critical section of the teardown.
+            // The critical section in which the teardown ends what is left.
             let claimed = {
                 let mut inner = shared.state.lock();
-                inner.closing = true;
+                inner.over = true;
                 std::mem::replace(&mut inner.turn, TurnSlot::Idle)
             };
             reader.join().expect("read");
@@ -3840,6 +3840,7 @@ fn shared_for_test(sink: EventSink) -> Arc<Shared> {
         exit: tokio::sync::OnceCell::new(),
         stderr_tail: Arc::default(),
         teardown_cause: OnceLock::new(),
+        output_ended: CancellationToken::new(),
     })
 }
 
@@ -3866,8 +3867,10 @@ async fn a_framer_error_raised_just_before_stdout_ends_is_still_the_cause() {
     );
 }
 
+/// Codex works on for as long as it runs, and what it says until its death is
+/// true: the log has it, and Codex's own completion settles the turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn nothing_is_emitted_once_teardown_began() {
+async fn what_codex_says_while_it_is_stopped_is_in_the_log() {
     let h = Harness::with_timeouts(
         "talks_after_eof.script",
         Timeouts {
@@ -3876,50 +3879,92 @@ async fn nothing_is_emitted_once_teardown_began() {
         },
     );
     let session = h.spawn().await;
-    let turn = session
-        .send_turn(TurnInput::from("go"))
-        .await
-        .expect("turn");
-    h.wait_until("the streamed deltas", |events| {
-        events
-            .iter()
-            .filter(|e| matches!(e, SwarmEvent::AgentTurnDelta(_)))
-            .count()
-            == 50
-    })
-    .await;
-    // Teardown marks the session closing, then closes stdin; the fake
-    // answers the EOF with more traffic while it waits to be killed.
+    let turn = session.send_turn(go()).await.expect("turn");
+    // The fake answers the closing of its stdin with more traffic while it
+    // waits to be killed.
     session.shutdown().await.expect("shutdown");
     h.flush().await;
-    let record = h.record();
-    assert!(
-        record.contains(&json!({ "fake": "stdin-eof" })),
-        "the fake saw EOF"
-    );
 
     let events = h.events();
-    let leaked: Vec<&SwarmEvent> = events
+    let after_eof = |event: &&SwarmEvent| {
+        let text = serde_json::to_string(event).expect("serialize");
+        text.contains("after-eof")
+    };
+    let kinds: Vec<_> = h
+        .envelopes()
         .iter()
-        .filter(|e| {
-            let text = serde_json::to_string(e).expect("serialize");
-            text.contains("after-eof")
-        })
+        .filter(|row| row["payload"].to_string().contains("after-eof"))
+        .map(|row| row["type"].as_str().expect("a type").to_owned())
         .collect();
-    assert!(
-        leaked.is_empty(),
-        "emitted after teardown began: {leaked:#?}"
+    assert_eq!(
+        kinds,
+        ["agent_turn_delta", "agent_tool_call", "agent_block"],
+        "{:#?}",
+        events.iter().filter(after_eof).collect::<Vec<_>>()
     );
-    assert!(permission_requests(&events).is_empty());
+    // Nobody can answer a question of a session that closes.
     assert_eq!(h.answer_to(&json!(99)), None);
     let settled = settlements(&events);
-    assert_eq!(settled.len(), 1, "only the synthesized settlement");
-    assert_eq!(settled[0].turn_id, turn);
+    assert_eq!(settled.len(), 1, "{settled:#?}");
+    assert_eq!(
+        (settled[0].turn_id.as_str(), settled[0].status),
+        (turn.as_str(), AgentTurnStatus::Ok)
+    );
+    assert_eq!(position(&events, is_exit), events.len() - 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_waits_for_what_is_in_the_pipe() {
+    let h = Harness::new("stopped_while_it_writes.script");
+    let session = h.spawn().await;
+    session.send_turn(go()).await.expect("turn");
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+    let events = h.events();
+    let done = events
+        .iter()
+        .filter(|event| matches!(event, SwarmEvent::AgentToolResult(_)))
+        .count();
+    let settled = settlements(&events);
+    assert_eq!(
+        (done, settled.len(), settled[0].status),
+        (3000, 1, AgentTurnStatus::Ok)
+    );
+    assert_eq!(position(&events, is_exit), events.len() - 1);
+}
+
+/// Codex read the message and began to work, and the stop came first. The
+/// message has a start, the work and one ending that says a person ended it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_acknowledged_during_the_stop_has_its_turn() {
+    let h = Harness::new("stopped_before_its_ack.script");
+    let session: Arc<dyn AgentSession> = h.spawn().await.into();
+    let sent = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.send_turn(go()).await }
+    });
+    wait_for("the message at the server", || {
+        h.wire()
+            .iter()
+            .any(|line| line["method"] == "turn/start")
+            .then_some(())
+    })
+    .await;
+    session.shutdown().await.expect("shutdown");
+    let turn = sent.await.expect("join").expect("it became a turn");
+    h.flush().await;
+    let events = h.events();
+    assert_eq!(started(&events).len(), 1);
     assert!(
-        settled[0]
-            .error
-            .as_deref()
-            .is_some_and(|e| e.starts_with(PROCESS_EXITED_WITHOUT_RECEIPT))
+        events
+            .iter()
+            .any(|event| matches!(event, SwarmEvent::AgentToolResult(_)))
+    );
+    let settled = settlements(&events);
+    assert_eq!(settled.len(), 1, "{settled:#?}");
+    assert_eq!(
+        (settled[0].turn_id.as_str(), settled[0].cancelled),
+        (turn.as_str(), Some(true))
     );
     assert_eq!(position(&events, is_exit), events.len() - 1);
 }

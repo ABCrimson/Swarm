@@ -57,8 +57,12 @@ against a live 0.156.1 server (no model turns):
 - A thread is persisted by Codex only once it ran a turn; resuming one that never did fails with the
   server's `no rollout found`.
 - A turn whose `turn/start` is never acknowledged has no id to settle, so its `send_turn` fails instead
-  of hanging. Once teardown begins, nothing but its own settlements and `agent_session_exited` is
-  emitted, so no event follows the exit.
+  of hanging. Codex works on while it is being stopped, so teardown keeps the turn open until the child
+  is reaped and the reader has handled what it still wrote (at most 1 s more), then settles what Codex
+  did not, and emits `agent_session_exited`: a command Codex ran during the stop is in the log, its own
+  `turn/completed` counts, and no event of the session follows the exit. An approval request that
+  comes meanwhile leaves no row, because nobody can answer it. Claude Code's teardown does the same
+  ([ADR-0016](0016-claude-code-control-protocol.md)).
 - `never` and `danger-full-access` stay unconstructible ([ADR-0015](0015-trust-tiers-closed-vocabulary.md)).
 - The fixtures are scripts authored from the generated schema and played by an ESM fake app-server that
   enforces `Not initialized` and records the adapter's wire traffic.

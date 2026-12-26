@@ -49,6 +49,8 @@ pub(super) async fn run_reader(
     // (Condition B, the child's reaping), so teardown is armed as a drop
     // guard and disarmed on the normal path.
     let teardown_on_unwind = teardown_on_drop(&shared);
+    // Teardown waits for this, so it is dropped first, on a panic too.
+    let output_ended = shared.output_ended.clone().drop_guard();
 
     let mut framer_open = true;
     loop {
@@ -76,6 +78,7 @@ pub(super) async fn run_reader(
         }
     }
 
+    drop(output_ended);
     let shared = DropGuard::dismiss(teardown_on_unwind);
     teardown(&shared).await;
 }
@@ -149,7 +152,7 @@ fn handle_response(shared: &Shared, id: i64, outcome: Result<Value, RpcError>) {
 /// The turn `turn_id` of this thread runs: the message in the slot has
 /// started.
 fn promote(shared: &Shared, inner: &mut Inner, turn_id: &TurnId) {
-    if inner.closing || inner.turn != TurnSlot::Starting {
+    if inner.over || inner.turn != TurnSlot::Starting {
         return;
     }
     if inner.begun.get().is_some() {
@@ -351,7 +354,7 @@ fn on_model_rerouted(shared: &Shared, notification: ModelReroutedNotification) {
         return;
     }
     let mut inner = shared.state.lock();
-    if inner.closing {
+    if inner.over {
         return;
     }
     let turn_id = notification.turn_id;
@@ -378,7 +381,7 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
     let call = tool_call(&item);
     let turn_id = notification.turn_id;
     let mut inner = shared.state.lock();
-    if inner.closing {
+    if inner.over {
         return;
     }
     heard_item(shared, &mut inner, &turn_id, &item);
@@ -408,7 +411,7 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     } = notification;
     let item = typed_item(&raw);
     let mut inner = shared.state.lock();
-    if inner.closing {
+    if inner.over {
         return;
     }
     heard_item(shared, &mut inner, &turn_id, &item);
@@ -498,7 +501,7 @@ fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: Block
         return;
     }
     let mut inner = shared.state.lock();
-    if inner.closing {
+    if inner.over {
         return;
     }
     heard_of(shared, &mut inner, &delta.turn_id, false);
@@ -540,7 +543,7 @@ fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: Block
 /// cancelled exactly then. Who interrupted a sub-agent's turn is not known.
 fn on_turn_completed(shared: &Shared, own_thread: bool, turn: Turn) {
     let mut inner = shared.state.lock();
-    if inner.closing {
+    if inner.over {
         return;
     }
     let open = own_thread && !shared.was_settled(&turn.id);
@@ -716,6 +719,8 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
 
     let mut inner = shared.state.lock();
     if inner.closing {
+        // Stdin is closed: nothing can be answered, so nothing is asked.
+        tracing::info!(worker_id = %shared.worker_id, method, "codex adapter: a request of a session that closes, dropped");
         return;
     }
     let (tool, params, (listed_input, input_truncated), request) = match parsed {

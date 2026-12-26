@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::process::WriteJob;
@@ -143,8 +144,8 @@ pub(super) struct Unasked {
 
 /// Mutable session state. Guarded by a `parking_lot::Mutex` that is never
 /// held across an `.await`; events are emitted while holding it, so an
-/// event is either emitted before [`super::teardown::teardown`] marks the session closing
-/// or not at all.
+/// event is either emitted before [`super::teardown::teardown`] marks the session
+/// [`Self::over`] or not at all.
 pub(super) struct Inner {
     pub(super) turn: TurnSlot,
     /// The message `send_turn` took last.
@@ -172,10 +173,11 @@ pub(super) struct Inner {
     /// Open approval requests of the server. Each leaves the map in the
     /// critical section that emits its one `agent_permission_resolved`
     /// ([`Self::end_approvals`], or the answer that was written); teardown
-    /// takes the whole map and emits theirs before the settle. One whose
-    /// answer is on its way stays until that is written.
+    /// ends those that Codex left open, before the settle. One whose answer
+    /// is on its way stays until that is written.
     pub(super) approvals: HashMap<PermissionId, PendingApproval>,
-    /// This session's requests awaiting a response.
+    /// This session's requests awaiting a response. Teardown drops them once
+    /// Codex can no longer answer, which its callers read as closed.
     pub(super) pending: HashMap<i64, PendingRequest>,
     pub(super) next_request_id: i64,
     /// The stdin writer thread's queue; `None` once closed.
@@ -188,8 +190,13 @@ pub(super) struct Inner {
     /// `agent_session_started` was emitted — only then does teardown emit
     /// the settlement and `agent_session_exited`.
     pub(super) announced: bool,
-    /// Teardown has begun: no further events, requests or answers.
+    /// Teardown has begun: no request goes out any more, no answer counts and
+    /// nothing is asked. What Codex still writes is logged until
+    /// [`Self::over`].
     pub(super) closing: bool,
+    /// Teardown ended what Codex left open: nothing else is logged but the
+    /// session's exit.
+    pub(super) over: bool,
 }
 
 impl Inner {
@@ -213,6 +220,7 @@ impl Inner {
             home_lease,
             announced: false,
             closing: false,
+            over: false,
         }
     }
 
@@ -220,7 +228,7 @@ impl Inner {
     /// start, once: whoever first has proof that Codex works on the message
     /// calls it, so the start stands before everything else of the turn.
     pub(super) fn begin(&self, shared: &Shared, turn_id: &TurnId) {
-        if self.closing || self.begun.set(turn_id.clone()).is_err() {
+        if self.over || self.begun.set(turn_id.clone()).is_err() {
             return;
         }
         shared.sink.emit_with(
@@ -236,7 +244,7 @@ impl Inner {
     /// Codex runs `turn_id` for no message: writes the start of it that names
     /// none.
     pub(super) fn begin_unasked(&mut self, shared: &Shared, turn_id: &TurnId) {
-        if self.closing {
+        if self.over {
             return;
         }
         if self.turn == TurnSlot::Idle {
@@ -345,6 +353,9 @@ pub(super) struct Shared {
     /// Why the session is torn down, when SWARM knows it (a framer error).
     /// Written once, by the reader, and never consumed.
     pub(super) teardown_cause: OnceLock<String>,
+    /// The reader has handled the last line it will: nothing Codex wrote is
+    /// left to log. Teardown waits for it before it ends what is open.
+    pub(super) output_ended: CancellationToken,
 }
 
 impl Shared {

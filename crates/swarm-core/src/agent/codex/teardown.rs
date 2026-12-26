@@ -1,7 +1,7 @@
 //! Session teardown: runs exactly once.
 
 use std::fmt::Display;
-use std::mem::DropGuard;
+use std::mem::{self, DropGuard};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::process::reap;
 use super::state::{Shared, TurnSlot};
 
-use crate::agent::adapter::{AgentTurnStatus, ExitSummary, TurnOrigin};
+use crate::agent::adapter::{AgentTurnStatus, ExitSummary, TurnId, TurnOrigin};
 use crate::agent::snapshot::End;
 use crate::agent::{PROCESS_EXITED_WITHOUT_RECEIPT, catch_step_panic, signal_name};
 use crate::events::{AgentSessionExitedPayload, AgentTurnSettledPayload, Provenance, SwarmEvent};
@@ -89,12 +89,11 @@ async fn teardown_within(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
 /// Both entry points spawn this in its own task, so a run is cancelled
 /// only when the runtime shuts down. A run that panics or is cancelled
 /// leaves the cell empty, and the next caller (one already waiting, or
-/// the next to call) runs [`teardown_once`] again. The failed run took
-/// the child, the running turn, the open questions, the writer and the
-/// home lease in its first critical section, so the retry stops nothing,
-/// settles no turn and ends no question, but for an announced session it
-/// emits `agent_session_exited`, a second time if the failed run had already
-/// emitted it.
+/// the next to call) runs [`teardown_once`] again. The failed run took the
+/// child, the writer and the home lease, so the retry stops nothing. It ends
+/// the turns and the questions unless the failed run had, and for an
+/// announced session it emits `agent_session_exited`, a second time if the
+/// failed run had already emitted it.
 async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
     shared
         .exit
@@ -103,38 +102,32 @@ async fn run_teardown(shared: Arc<Shared>, grace: Duration) -> ExitSummary {
         .clone()
 }
 
+/// How long teardown waits for the reader to handle Codex's last lines once
+/// Codex is dead. They are in the pipe by then, so this is reached only when
+/// a process that escaped the tree kill holds the pipe open.
+const OUTPUT_DRAIN_LIMIT: Duration = Duration::from_secs(1);
+
 /// The body of [`teardown`].
 ///
-/// Under the state lock it marks the session closing (from then on no
-/// other event, request or answer is produced), claims the running turns and
-/// the open questions, and drops every pending request's reply channel (their
-/// callers resolve as closed). It then closes stdin, gives the
-/// child `grace` to exit, kills its process tree if it still runs, reaps
-/// it and only then releases the child's
-/// [`crate::agent::child_leases::ChildLease`], all in one blocking task
-/// ([`stop_tree`], then [`reap`]), ends the questions ([`End::Closed`]; each
-/// has a row, so each gets its ending), and — only for a session whose start
-/// was announced — synthesizes the running turns' settlements (Condition B)
-/// and emits `agent_session_exited`. A stop that panics is logged
-/// ([`step_output`]) and the child's tree is still killed and the child
-/// reaped; a reap whose task panics is logged and the teardown goes on
-/// with no exit status.
+/// Under the state lock it marks the session closing: from then on nothing is
+/// sent, asked or answered. It then closes stdin, gives the child `grace` to
+/// exit, kills its process tree if it still runs, reaps it and only then
+/// releases the child's [`crate::agent::child_leases::ChildLease`], all in one
+/// blocking task ([`stop_tree`], then [`reap`]), and waits until the reader has
+/// handled what Codex wrote up to its death ([`OUTPUT_DRAIN_LIMIT`]). Until
+/// then the turns, the questions and an unacknowledged message stay open:
+/// Codex works on while it is being stopped, so a command it still ran is in
+/// the log, and a `turn/completed` it still wrote settles its turn as Codex
+/// said. [`end_what_is_left`] then ends the rest, and, only for a session
+/// whose start was announced, this emits `agent_session_exited`. A stop that
+/// panics is logged ([`step_output`]) and the child's tree is still killed and
+/// the child reaped; a reap whose task panics is logged and the teardown goes
+/// on with no exit status.
 async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
-    let (running, unasked, approvals, origin, cancelling, child, home_lease, writer, announced) = {
+    let (child, home_lease, writer, announced) = {
         let mut inner = shared.state.lock();
         inner.closing = true;
-        let running = match std::mem::replace(&mut inner.turn, TurnSlot::Idle) {
-            TurnSlot::Running(turn_id) => Some(turn_id),
-            TurnSlot::Idle | TurnSlot::Starting => None,
-        };
-        inner.pending.clear();
-        let approvals = std::mem::take(&mut inner.approvals);
         (
-            running,
-            inner.unasked.take(),
-            approvals,
-            inner.origin,
-            inner.cancelling,
             inner.child.take(),
             inner.home_lease.take(),
             inner.writer.take(),
@@ -192,44 +185,15 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
         signal: status.as_ref().and_then(signal_name),
     };
 
-    // The child is gone, so no write can still succeed: an answer that is not
-    // written by now counts as never sent. The command that gave it replies
-    // what this row says.
-    for approval in approvals.into_values() {
-        if let Some((event, from)) = approval.open.end(End::Closed) {
-            shared.sink.emit_with(event, from);
-        }
+    if tokio::time::timeout(OUTPUT_DRAIN_LIMIT, shared.output_ended.cancelled())
+        .await
+        .is_err()
+    {
+        tracing::warn!(worker_id = %shared.worker_id, "codex adapter: something holds the dead Codex's stdout open; what it still writes is not read");
     }
+    let ended = end_what_is_left(shared, announced).await;
 
-    // The message's turn, and the one Codex runs by itself.
-    let ended: Vec<_> = running
-        .map(|turn_id| (turn_id, cancelling, origin))
-        .into_iter()
-        .chain(unasked.map(|own| (own.id, own.cancelling, TurnOrigin::default())))
-        .collect();
     if announced {
-        let detail = if ended.is_empty() {
-            String::new()
-        } else {
-            shared.close_detail().await
-        };
-        for (turn_id, cancelling, origin) in &ended {
-            let settled = AgentTurnSettledPayload {
-                worker_id: shared.worker_id,
-                turn_id: turn_id.clone(),
-                status: AgentTurnStatus::Error,
-                error: Some(format!("{PROCESS_EXITED_WITHOUT_RECEIPT} ({detail})")),
-                cost_usd: None,
-                usage: None,
-                duration_ms: 0,
-                num_turns: None,
-                cancelled: cancelling.then_some(true),
-                request_id: origin.request_id,
-            };
-            shared
-                .sink
-                .emit_with(SwarmEvent::AgentTurnSettled(settled), origin.provenance());
-        }
         let persisted = shared.sink.emit_awaiting_seq(
             SwarmEvent::AgentSessionExited(AgentSessionExitedPayload {
                 worker_id: shared.worker_id,
@@ -245,12 +209,78 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
     }
 
     shared.settled.send_modify(|settled| {
-        settled
-            .recent
-            .extend(ended.into_iter().map(|(turn_id, ..)| turn_id));
+        settled.recent.extend(ended);
         settled.closed = true;
     });
     exit
+}
+
+/// Ends what the dead Codex left open, in one critical section, and returns
+/// the turns it ended: the questions ([`End::Closed`]; each has a row, so each
+/// gets its ending), then, for an announced session, a synthesized settlement
+/// of the message's turn and of the one Codex ran by itself (Condition B).
+/// Then the requests nobody can answer any more are dropped, so a message
+/// Codex said nothing about fails as closed. Nothing the reader still handles
+/// is logged after this.
+async fn end_what_is_left(shared: &Shared, announced: bool) -> Vec<TurnId> {
+    let runs = {
+        let inner = shared.state.lock();
+        matches!(inner.turn, TurnSlot::Running(_)) || inner.unasked.is_some()
+    };
+    // Read before the lock, for the turn that needs it.
+    let detail = if runs && announced {
+        shared.close_detail().await
+    } else {
+        String::new()
+    };
+    let mut guard = shared.state.lock();
+    let inner = &mut *guard;
+    inner.over = true;
+
+    // The child is gone, so no write can still succeed: an answer that is not
+    // written by now counts as never sent. The command that gave it replies
+    // what this row says.
+    for approval in mem::take(&mut inner.approvals).into_values() {
+        if let Some((event, from)) = approval.open.end(End::Closed) {
+            shared.sink.emit_with(event, from);
+        }
+    }
+
+    let the_messages = match mem::replace(&mut inner.turn, TurnSlot::Idle) {
+        TurnSlot::Running(turn_id) => Some((turn_id, inner.cancelling, inner.origin)),
+        TurnSlot::Idle | TurnSlot::Starting => None,
+    };
+    let its_own = inner
+        .unasked
+        .take()
+        .map(|own| (own.id, own.cancelling, TurnOrigin::default()));
+    let ended = the_messages
+        .into_iter()
+        .chain(its_own)
+        .map(|(turn_id, cancelling, origin)| {
+            if announced {
+                let settled = AgentTurnSettledPayload {
+                    worker_id: shared.worker_id,
+                    turn_id: turn_id.clone(),
+                    status: AgentTurnStatus::Error,
+                    error: Some(format!("{PROCESS_EXITED_WITHOUT_RECEIPT} ({detail})")),
+                    cost_usd: None,
+                    usage: None,
+                    duration_ms: 0,
+                    num_turns: None,
+                    cancelled: cancelling.then_some(true),
+                    request_id: origin.request_id,
+                };
+                shared
+                    .sink
+                    .emit_with(SwarmEvent::AgentTurnSettled(settled), origin.provenance());
+            }
+            turn_id
+        })
+        .collect();
+    // After the settles: whoever waits for an answer finds its turn ended.
+    inner.pending.clear();
+    ended
 }
 
 /// The output of teardown `step`, or `None` after logging why it has none

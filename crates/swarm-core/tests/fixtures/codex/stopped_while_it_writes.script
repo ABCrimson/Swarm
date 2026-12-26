@@ -1,0 +1,11 @@
+# A turn of 3000 commands that is written in one go, its completion included:
+# a stop finds most of it in the pipe.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-0000000000ca
+#DIRECTIVE REPEAT 3000 {"method":"item/completed","params":{"item":{"type":"commandExecution","id":"cmd-@N","pluginId":null,"scriptPath":null,"command":"true","cwd":"/work","processId":null,"source":"agent","status":"completed","commandActions":[],"aggregatedOutput":"","exitCode":0,"durationMs":1},"threadId":"@THREAD","turnId":"@TURN","completedAtMs":1790201251000}}
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":5}}}

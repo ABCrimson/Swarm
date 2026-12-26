@@ -108,9 +108,13 @@
 //! `turn/completed`, or synthesized by `teardown` when the process ends
 //! first, also when the acknowledgement never came. A message that began none
 //! has no turn to settle — its [`CodexSession::send_turn`] fails instead, and
-//! the caller ends the request. Once teardown began, nothing but teardown's
-//! own settlements and `agent_session_exited` is emitted for the session — lines the child
-//! still writes are dropped — so no event ever follows the exit.
+//! the caller ends the request. Codex works on while it is being stopped, so
+//! `teardown` leaves the turn open until the child is reaped and the reader has
+//! handled its last lines (at most 1 s more): what Codex still did is in the
+//! log, and its own `turn/completed` counts. Only then does `teardown` end what
+//! is left and emit `agent_session_exited`, and no event of the session follows
+//! that. A request that comes meanwhile is dropped without a row, because
+//! nobody can answer it.
 //!
 //! ## `never` and `danger-full-access` are unconstructible
 //!
@@ -138,6 +142,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tokio::sync::{oneshot, watch};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use self::home::PrivateHomes;
@@ -541,6 +546,7 @@ impl AgentAdapter for CodexAdapter {
             exit: tokio::sync::OnceCell::new(),
             stderr_tail,
             teardown_cause: OnceLock::new(),
+            output_ended: CancellationToken::new(),
         });
 
         // From here on the child must never outlive a failed spawn —
@@ -554,6 +560,8 @@ impl AgentAdapter for CodexAdapter {
             Ok(writer) => shared.state.lock().writer = Some(writer),
             Err(error) => {
                 let shared = DropGuard::dismiss(reap_on_drop);
+                // No reader was started, so none will say so.
+                shared.output_ended.cancel();
                 teardown(&shared).await;
                 return Err(AppError::Ai(format!(
                     "failed to start the codex stdin writer: {error}"
@@ -639,6 +647,9 @@ async fn answer(
     let (done, written) = oneshot::channel();
     let (id, delivery) = {
         let mut inner = shared.state.lock();
+        if inner.closing {
+            return Ok(false);
+        }
         let Some(approval) = inner.approvals.get_mut(&req) else {
             return Ok(false);
         };
@@ -658,6 +669,7 @@ async fn answer(
     };
     let written = written.await;
     let mut inner = shared.state.lock();
+    let closing = inner.closing;
     match inner.approvals.entry(req) {
         Entry::Occupied(mut approval) if approval.get().open.id() == id => match written {
             Ok(Ok(())) => {
@@ -665,6 +677,8 @@ async fn answer(
                 shared.sink.emit_with(event, from);
                 Ok(true)
             }
+            // Teardown ends the question, and nobody can answer it again.
+            Ok(Err(_)) | Err(_) if closing => Ok(false),
             Ok(Err(error)) => {
                 approval.get_mut().open.reopen();
                 Err(AppError::Ipc(format!(
@@ -833,10 +847,13 @@ impl AgentSession for CodexSession {
         Box::pin(async move {
             {
                 let mut inner = shared.state.lock();
+                // A turn that ends with its session already is not stopped by
+                // this ([`Self::shutdown`]).
+                let stops = !inner.closing;
                 if matches!(&inner.turn, TurnSlot::Running(id) if *id == turn) {
-                    inner.cancelling = true;
+                    inner.cancelling |= stops;
                 } else if let Some(own) = inner.unasked.as_mut().filter(|own| own.id == turn) {
-                    own.cancelling = true;
+                    own.cancelling |= stops;
                 } else {
                     return Ok(());
                 }
@@ -853,7 +870,8 @@ impl AgentSession for CodexSession {
             )
             .await;
             match interrupt {
-                Ok(Err(RequestFailure::Closed)) => return Ok(()),
+                // The teardown that closed it settles the turn.
+                Ok(Err(RequestFailure::Closed)) => {}
                 Ok(outcome) => {
                     if let Err(failure) = outcome {
                         tracing::debug!(worker_id = %shared.worker_id, turn_id = %turn, ?failure, "codex adapter: turn/interrupt refused, waiting for the turn to settle");
