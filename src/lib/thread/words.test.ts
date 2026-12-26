@@ -42,7 +42,7 @@ describe("costLine", () => {
   it("says what each provider reported, and no price that none did", () => {
     expect(line(THREADS.tides.id)).toBe("$0.20 So Far");
     expect(line(THREADS.harmonics.id)).toBe("24k Of 400k Tokens, No Price Reported");
-    expect(costLine([], null)).toBe("Priced At The End");
+    expect(costLine([], null)).toBe("The Price Shows When The Turn Ends");
   });
 
   it("calls the price of a thread that has ended its whole price", () => {
@@ -54,7 +54,7 @@ describe("costLine", () => {
 
   it("promises no price where the thread has ended, or the provider reports none", () => {
     const open = turnsOf(recording, THREADS.writer.id, null);
-    expect(costLine(open, null, true)).toBe("Priced At The End");
+    expect(costLine(open, null, true)).toBe("The Price Shows When The Turn Ends");
     expect(costLine(open, null, true, true)).toBe("No Price Reported");
     expect(costLine([], null, null, true)).toBe("No Price Reported");
     expect(costLine([], null, false)).toBe("No Price Reported");

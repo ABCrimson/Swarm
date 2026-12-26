@@ -193,7 +193,7 @@ describe("ThreadTile", () => {
     const [verb] = screen.getAllByText("Running", { selector: ".verb" });
     const step = verb?.closest<HTMLElement>("button");
     expect(step).toHaveTextContent("Running");
-    expect(screen.getByText("Priced At The End")).toBeVisible();
+    expect(screen.getByText("The Price Shows When The Turn Ends")).toBeVisible();
     rerender(view({ ...row, open: false }));
     expect(screen.queryByText("Running", { selector: ".verb" })).toBeNull();
     expect(step).toHaveTextContent(/^Began.*No Result Recorded/);

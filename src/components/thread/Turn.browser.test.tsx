@@ -193,6 +193,49 @@ it("begins every title on one axis, and the facts beside it on another, whoever 
   }
 });
 
+it.each([390, 1440])(
+  "paints the ground of a word of code that is longer than its line on every line, at %s",
+  async (width) => {
+    await page.viewport(width, 800);
+    for (const word of [
+      "apps/web/src/features/tide-tables/__fixtures__/gull-point-high-water-2026-11-04T06-12.snapshot.json-x",
+      "a".repeat(100),
+    ]) {
+      // Beside text and in a narrow place, where no window has the room for it.
+      for (const inline of [width - 32, 300]) {
+        flushSync(() =>
+          root.render(
+            <div className="answer" style={{ inlineSize: Math.min(inline, 680) }}>
+              <Markdown text={`The fixture is \`${word}\` and it is new.`} />
+            </div>,
+          ),
+        );
+        const code = host.querySelector("code");
+        if (code === null) throw new Error("No code");
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const ground = [...code.getClientRects()];
+        const lines = Map.groupBy(range.getClientRects(), ({ top }) => Math.round(top));
+        expect(lines.size).toBe(ground.length);
+        for (const boxes of lines.values()) {
+          const [first] = boxes;
+          if (first === undefined) throw new Error("No line");
+          const left = Math.min(...boxes.map((box) => box.left));
+          const right = Math.max(...boxes.map((box) => box.right));
+          const under = ground.find(
+            ({ top, bottom }) => top <= first.top + 1 && bottom >= first.bottom - 1,
+          );
+          // Padded by 4 px at the two ends of the word, and no wider than that anywhere.
+          for (const pad of [left - (under?.left ?? -99), (under?.right ?? 9999) - right]) {
+            expect(pad).toBeGreaterThanOrEqual(-0.5);
+            expect(pad).toBeLessThanOrEqual(4.5);
+          }
+        }
+      }
+    }
+  },
+);
+
 it("keeps the spaces of inline code, and breaks it at spaces only", () => {
   const command = "python tools/build.py  --station gull-point --out=dist/tides.json ?a|b";
   const long = "x-".repeat(120);

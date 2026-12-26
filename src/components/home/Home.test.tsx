@@ -71,7 +71,7 @@ describe("Home", () => {
       />,
     );
     expect(screen.getByText("A Thread Started In The Classic View Appears Here")).toBeVisible();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Classic View" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Open Classic View" }));
     expect(onClassic).toHaveBeenCalledOnce();
   });
 

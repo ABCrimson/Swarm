@@ -127,14 +127,15 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   quotes, comments and here-documents, and stops where it cannot be sure: tests that ran and are called a command are
   a loss, and a search for the word "vitest" that is called tests is a lie.
 - **Code in a line keeps its spaces and breaks only at them,** so that a flag such as `--station` is not cut after its
-  dashes. Each such word is a box of its own, and `Markdown.tsx` makes at most 400 of them for one block.
+  dashes. Each such word is a box of its own, and `Markdown.tsx` makes at most 400 of them for one block. A word of more
+  than 32 letters has none and breaks as text does: the ground of the code is drawn behind one line of a box only.
 - **An answer cannot hold the page.** A table with many more cells than letters, and names that would write long
   addresses out again and again, stay as they were written (`Markdown.tsx`). Quotes, lists and emphasis stop at 16
   levels.
 - **No price is said that no provider reported.** `costLine` adds only reported prices: "So Far" when the whole thread
   is loaded, "In Total" once that thread has ended, and "In What Is Loaded" when it is not. A settled turn or an ended
   thread without a price has "No Price Reported". Before the first turn of a thread that goes on has ended, it is
-  "Priced At The End".
+  "The Price Shows When The Turn Ends".
 - **A link in an answer leads nowhere in the desktop app; a press copies its address.** The window's capability opens
   compare pages and nothing else (`opener:allow-open-url` in `src-tauri/capabilities/default.json`), because a model
   wrote the link. It is drawn there without an `href`, so that a middle click or a drag cannot take the window to the
@@ -163,9 +164,9 @@ their stylesheet are a chunk of their own that loads with the first visit.
 - **A transcript keeps a reader's place while the window lives:** the turn at its top edge and how far away it was,
   not a scroll offset, because what is above and below may have grown (`Scroller` in `ThreadTile.tsx`).
 - **A sent message brings the end of the transcript into sight,** wherever its reader was, because its turn begins there.
-  Nothing else moves a reader. Whoever is 80 px or more from the end has a way back (`ToLatest.tsx`): beside the column,
-  or in the row of the cost where that gutter is too narrow. In a low window whose question takes the cost's row, it
-  stands over the foot of the transcript, and never on the card or on the last line
+  Nothing else moves a reader. Whoever is 80 px or more from the end has a way back (`ToLatest.tsx`): in the row
+  of the cost, under the button that sends. Where a question takes that row in a low window, or no message box is there,
+  it stands over the foot of the transcript, and never on the card or on the last line
   (`ToLatest.browser.test.tsx`).
 - **A question leaves 100 px of its thread in sight, two lines of its command with a part of the third, and both
   answers.** Nothing lies over what scrolls: what is asked is one part of the card and the answers are another, and

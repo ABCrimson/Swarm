@@ -125,6 +125,23 @@ it("grows by whole lines to two fifths of the window, and scrolls inside", async
   expect(text.element().scrollHeight).toBeGreaterThan(1000);
 });
 
+it.each([390, 1280])("draws the whole ring of a focused send button, at %s", async (width) => {
+  await draw({ ...asks, status: { kind: "idle", since: 0 }, family: "idle" }, width, 844);
+  const send = page.getByRole("button", { name: "Send" }).element();
+  if (!(send instanceof HTMLElement)) throw new Error("No button");
+  send.focus({ focusVisible: true } as FocusOptions);
+  const style = getComputedStyle(send);
+  expect(style.outlineStyle).toBe("solid");
+  const ring = Number.parseFloat(style.outlineOffset) + Number.parseFloat(style.outlineWidth);
+  const { left, right, top, bottom } = send.getBoundingClientRect();
+  const clip = send.closest(".dock")?.getBoundingClientRect();
+  if (clip === undefined) throw new Error("No dock");
+  expect(right + ring).toBeLessThanOrEqual(clip.right);
+  expect(bottom + ring).toBeLessThanOrEqual(clip.bottom);
+  expect(left - ring).toBeGreaterThanOrEqual(clip.left);
+  expect(top - ring).toBeGreaterThanOrEqual(clip.top);
+});
+
 it("takes the focus of a press beside its text", async () => {
   await draw({ ...asks, status: { kind: "idle", since: 0 } }, 1000, 800);
   focus(page.getByRole("log").element());

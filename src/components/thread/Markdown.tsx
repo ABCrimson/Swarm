@@ -159,8 +159,14 @@ function words(text: string, { marks }: Page): React.ReactNode {
 const WHOLE_WORDS = 400;
 /** A word in which an engine may break a line, as after the dashes of `--station`. */
 const BREAKS = /\S*[^\s\w.,:]\S*/g;
+/**
+ * The longest word that is kept whole: the line of a phone, also of one in a
+ * list. The ground of the code is drawn behind lines of text, and only behind
+ * one line of a box, so a word that may need more of them has no box.
+ */
+const WHOLE_LETTERS = 32;
 
-/** Code in a line, which breaks at its spaces only, but for a word that is longer than the line (shell.css). */
+/** Code in a line, which breaks at its spaces only, but for a long word (shell.css). */
 function code(text: string, page: Page): React.ReactNode {
   const spelled = spellInvisibleInCode(text);
   if (spelled.runs.length > 0) return words(text, page);
@@ -168,6 +174,7 @@ function code(text: string, page: Page): React.ReactNode {
   let at = 0;
   for (const { 0: word, index } of spelled.text.matchAll(BREAKS)) {
     if (page.whole.left === 0) break;
+    if (word.length > WHOLE_LETTERS) continue;
     page.whole.left -= 1;
     parts.push(
       spelled.text.slice(at, index),

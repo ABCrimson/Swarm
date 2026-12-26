@@ -129,7 +129,7 @@ export function Rail({
             <div className="rail-way">
               <p>{FIRST_THREAD}</p>
               <button type="button" className="button" onClick={onClassic}>
-                Classic View
+                Open Classic View
               </button>
             </div>
           </div>

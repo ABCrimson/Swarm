@@ -31,7 +31,7 @@ export function Home({
             <p>{FIRST_THREAD}</p>
             <p>
               <button type="button" className="button" onClick={onClassic}>
-                Classic View
+                Open Classic View
               </button>
             </p>
           </>

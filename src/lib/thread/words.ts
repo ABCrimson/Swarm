@@ -66,6 +66,6 @@ export function costLine(
       ? `${dollars(priced.reduce((sum, one) => sum + one, 0))} ${!whole ? "In What Is Loaded" : ended ? "In Total" : "So Far"}`
       : settled.length > 0 || reports === false || ended
         ? "No Price Reported"
-        : "Priced At The End";
+        : "The Price Shows When The Turn Ends";
   return [window, price].filter((part) => part !== null).join(", ");
 }

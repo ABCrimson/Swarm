@@ -131,6 +131,9 @@ it.each([
     expect(button.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))).toBe(
       true,
     );
+    // Under the button that sends, which a box at rest beside a question does not draw.
+    const send = host.querySelector(".send")?.getBoundingClientRect();
+    if (send?.width) expect((left + right) / 2).toBeCloseTo((send.left + send.right) / 2, 0);
     // Words are lines of text, not the boxes that hold them.
     const words = document.createRange();
     const texts = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
@@ -160,6 +163,8 @@ it.each([
   [390, 500],
   [640, 480],
   [721, 660],
+  [1024, 560],
+  [1440, 690],
 ])(
   "lies on neither the question nor the last line where the cost has no row, at %i x %i",
   async (width, height) => {

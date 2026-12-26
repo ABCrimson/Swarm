@@ -527,13 +527,13 @@
     }
   }
 
-  /* The way back to the end takes no room of its own. In the row of the cost, at its end: `.under`
-     keeps that free. */
+  /* The way back to the end takes no room of its own. In the row of the cost, under the button that
+     sends: `.under` keeps that free. */
   .latest {
     --side: 28px;
     position: absolute;
     inset-block-end: 6px;
-    inset-inline-start: calc(min(var(--axis) + var(--col) + 16px, 100cqi - 12px) - var(--side));
+    inset-inline-start: calc(min(var(--axis) + var(--col) - 6px, 100cqi - 34px) - var(--side) / 2);
     display: grid;
     place-items: center;
     width: var(--side);
@@ -575,21 +575,6 @@
       > .latest {
         inset-block-end: 4px;
         background-color: var(--color-surface-2);
-      }
-    }
-  }
-
-  /* In the gutter beside the column, where that has the room. */
-  @media (width >= 760px) {
-    @container tile (width >= 722px) {
-      .latest-room {
-        position: relative;
-
-        > .latest {
-          inset-block-end: 4px;
-          inset-inline-start: calc(var(--axis) + var(--col) + 14px);
-          background-color: var(--color-surface-2);
-        }
       }
     }
   }
@@ -1655,7 +1640,7 @@
       white-space: pre-wrap;
     }
 
-    /* A word of code moves to the next line whole, and breaks only when it is longer than that. */
+    /* A word of code moves to the next line whole (Markdown.tsx says which). */
     .whole {
       display: inline-block;
       /* Beside what the code is padded with. */
@@ -2015,6 +2000,12 @@
       border: 8px solid transparent;
       border-radius: 16px;
       background-clip: padding-box;
+
+      /* Around what is drawn and not around the border, where the dock would cut it. */
+      &:focus-visible {
+        border-radius: 16px;
+        outline-offset: -6px;
+      }
     }
 
     .ask-hold {

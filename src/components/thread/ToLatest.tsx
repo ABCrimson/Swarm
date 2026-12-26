@@ -8,8 +8,9 @@ const AWAY_PX = 80;
 
 /**
  * The way back to the end of a transcript, for a reader who is away from it. It
- * stands beside the column or in the row of the cost, never on what is asked or
- * on the last line (shell.css). Key it by the thread: its scroller is another
+ * stands in the row of the cost, under the button that sends, and over the foot
+ * of the transcript where that row is not there: never on what is asked or on
+ * the last line (shell.css). Key it by the thread: its scroller is another
  * element.
  */
 export function ToLatest({
