@@ -167,8 +167,8 @@ pub enum AppError {
 
     /// A session refused a turn after a person had closed it (Stop, Kill or
     /// closing the app). It says what the refusal it holds says; the variant
-    /// tells [`crate::agent::scheduler::execute_turn`] that the message did not
-    /// fail by itself.
+    /// tells the scheduler, which ends the message, that it did not fail by
+    /// itself.
     #[error("{0}")]
     AgentSessionStopped(Box<Self>),
 
