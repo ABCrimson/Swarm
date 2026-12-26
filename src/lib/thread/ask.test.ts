@@ -67,24 +67,25 @@ const reader = (events: readonly DomainEvent[]) =>
 
 describe("exactOf", () => {
   it("is the command as it was sent, one line for each of its own", () => {
-    const { what, lines } = exactOf(recordedEvidence(requestAt(BACKFILL), recording) ?? {});
+    const { what, lines } = exactOf(recordedEvidence(requestAt(BACKFILL), recording) ?? {}, "Bash");
     expect(what).toBe("Command");
     expect(lines).toHaveLength(17);
     expect(lines[0]).toBe("set -euo pipefail");
-    expect(exactOf({ command: "/bin/bash -lc 'pnpm migrate'" }).lines).toEqual([
+    expect(exactOf({ command: "/bin/bash -lc 'pnpm migrate'" }, "Bash").lines).toEqual([
       "/bin/bash -lc 'pnpm migrate'",
     ]);
   });
 
   it("adds every other field that changes what runs, and none that only names the request", () => {
-    const { lines } = exactOf({
+    const input = {
       command: "curl example.com",
       description: "Fetch",
       itemId: "call_1",
       environmentId: null,
       dangerouslyDisableSandbox: true,
       additionalPermissions: { network: { enabled: true } },
-    });
+    };
+    const { lines } = exactOf(input, "commandExecution");
     expect(lines).toEqual([
       "curl example.com",
       "dangerouslyDisableSandbox: true",
@@ -97,7 +98,7 @@ describe("exactOf", () => {
   });
 
   it("leaves nothing out of a request it does not know", () => {
-    expect(exactOf({ url: "https://example.com", reason: "Docs" })).toEqual({
+    expect(exactOf({ url: "https://example.com", reason: "Docs" }, "WebFetch")).toEqual({
       what: "Request",
       lines: ["url: https://example.com", "reason: Docs"],
     });
@@ -105,13 +106,14 @@ describe("exactOf", () => {
 
   it("says when Codex asks for something else than to run the command", () => {
     const codex = { command: "y", itemId: "call_1", threadId: "t", reason: "Why" };
-    expect(exactOf({ ...codex, kind: "command" }).lines).toEqual(["y"]);
-    expect(exactOf({ ...codex, kind: "writeStdin" }).lines).toEqual(["y", "kind: writeStdin"]);
+    expect(exactOf({ ...codex, kind: "command" }, "commandExecution").lines).toEqual(["y"]);
+    const typed = exactOf({ ...codex, kind: "writeStdin" }, "commandExecution");
+    expect(typed.lines).toEqual(["y", "kind: writeStdin"]);
   });
 
   it("does not take another tool's fields for Codex's names of a request", () => {
     const input = { command: "delete", kind: "Secret", threadId: "7", reason: "x", changes: ["a"] };
-    expect(exactOf(input).lines).toEqual([
+    expect(exactOf(input, "mcp__vault__run").lines).toEqual([
       "delete",
       "kind: Secret",
       "threadId: 7",
@@ -120,10 +122,18 @@ describe("exactOf", () => {
       '  "a"',
       "]",
     ]);
+    // Nor does an `itemId` make it Codex's.
+    const deploy = { command: "deploy", itemId: "42", threadId: "production", reason: "x" };
+    expect(exactOf(deploy, "mcp__harbor__run").lines).toEqual([
+      "deploy",
+      "itemId: 42",
+      "threadId: production",
+      "reason: x",
+    ]);
   });
 
   it("shows a directory or a description that is no text, which the card cannot say", () => {
-    expect(exactOf({ command: "ls", cwd: ["/srv"], description: 7 }).lines).toEqual([
+    expect(exactOf({ command: "ls", cwd: ["/srv"], description: 7 }, "Bash").lines).toEqual([
       "ls",
       "cwd: [",
       '  "/srv"',
@@ -134,28 +144,46 @@ describe("exactOf", () => {
 
   it("takes nothing for a patch but Codex's own, whose every change names its file", () => {
     const changes = [{ path: "/w/a", content: "x" }];
-    expect(exactOf({ changes })).toEqual({
+    expect(exactOf({ itemId: "call_1", changes }, "Write")).toEqual({
       what: "Request",
-      lines: ["changes: [", "  {", '    "path": "/w/a",', '    "content": "x"', "  }", "]"],
+      lines: [
+        "itemId: call_1",
+        "changes: [",
+        "  {",
+        '    "path": "/w/a",',
+        '    "content": "x"',
+        "  }",
+        "]",
+      ],
     });
-    expect(exactOf({ itemId: "call_1", changes: ["rm"] }).what).toBe("Request");
+    expect(exactOf({ itemId: "call_1", changes: ["rm"] }, "fileChange").what).toBe("Request");
   });
 
   it("leaves out no changes that stand beside a command, and says where a file goes", () => {
     const kind = { type: "update", move_path: "/w/b" };
     const changes = [{ path: "/w/a", kind, diff: "" }];
-    expect(exactOf({ itemId: "call_1", changes }).lines).toEqual([
+    expect(exactOf({ itemId: "call_1", changes }, "fileChange").lines).toEqual([
       "Update /w/a, Moved To /w/b",
       "",
     ]);
-    const { what, lines } = exactOf({ itemId: "call_1", command: "ls", changes: ["a"] });
+    const both = { itemId: "call_1", command: "ls", changes: ["a"] };
+    const { what, lines } = exactOf(both, "commandExecution");
     expect(what).toBe("Command");
     expect(lines).toEqual(["ls", "changes: [", '  "a"', "]"]);
   });
 
+  it("keeps the name of a file on one line, so that it does not read as another change", () => {
+    const kind = { type: "update", move_path: "/w/b\n+x" };
+    const changes = [{ path: "/w/a.ts\nDelete /w/b.ts", kind, diff: "-a\n" }];
+    expect(exactOf({ itemId: "call_1", changes }, "fileChange").lines).toEqual([
+      "Update /w/a.ts\\nDelete /w/b.ts, Moved To /w/b\\n+x",
+      "-a",
+    ]);
+  });
+
   it("shows a change whose diff is no text as it was recorded", () => {
     const changes = [{ path: "/w/a", kind: { type: "add" }, diff: { lines: 2 } }];
-    expect(exactOf({ itemId: "call_1", changes }).lines).toEqual([
+    expect(exactOf({ itemId: "call_1", changes }, "fileChange").lines).toEqual([
       "Add /w/a",
       "{",
       '  "lines": 2',
@@ -168,7 +196,7 @@ describe("the evidence", () => {
   it("takes a patch from the call that the request names", () => {
     const later = threadRecording([call, asksToPatch], NOW + 1);
     const request = later.requests.get(PATCH_SEQ);
-    expect(request && exactOf(recordedEvidence(request, later) ?? {})).toEqual({
+    expect(request && exactOf(recordedEvidence(request, later) ?? {}, "fileChange")).toEqual({
       what: "Patch",
       lines: PATCH,
     });
@@ -205,7 +233,7 @@ describe("the evidence", () => {
     expect(recordedEvidence(listed, recording)).toBeNull();
     expect(recordedEvidence(listed, null)).toBeNull();
     const cut = { ...requestAt(BACKFILL), input: { command: "set -e" } };
-    expect(exactOf(recordedEvidence(cut, recording) ?? {}).lines).toHaveLength(17);
+    expect(exactOf(recordedEvidence(cut, recording) ?? {}, "Bash").lines).toHaveLength(17);
   });
 
   it("reads the patch from this worker's call, not from what else bears its id", async () => {
@@ -223,7 +251,7 @@ describe("the evidence", () => {
       { ...asksToPatch, seq: call.seq + 3 },
     ];
     const request = { ...requestAt(BACKFILL), seq: call.seq + 3, worker, requestId: "1" };
-    expect(exactOf(await readEvidence(request, reader(log))).lines).toEqual(PATCH);
+    expect(exactOf(await readEvidence(request, reader(log)), "fileChange").lines).toEqual(PATCH);
   });
 
   it.each([
@@ -244,7 +272,7 @@ describe("the evidence", () => {
       { ...requestAt(BACKFILL), input: { command: "set -e" } },
       read,
     );
-    expect(exactOf(whole).lines).toHaveLength(17);
+    expect(exactOf(whole, "Bash").lines).toHaveLength(17);
     expect(read.mock.calls).toEqual([[BACKFILL - 1, 1]]);
     const patch = {
       ...requestAt(BACKFILL),
@@ -253,7 +281,7 @@ describe("the evidence", () => {
       requestId: "1",
       tool: "fileChange",
     };
-    expect(exactOf(await readEvidence(patch, read)).lines).toEqual(PATCH);
+    expect(exactOf(await readEvidence(patch, read), "fileChange").lines).toEqual(PATCH);
     expect(read.mock.lastCall).toEqual([PATCH_SEQ - 5001, 5000]);
   });
 

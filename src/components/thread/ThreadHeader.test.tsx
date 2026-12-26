@@ -10,6 +10,7 @@ const row: ThreadRow = {
   titleFrom: "worker",
   kind: "agent",
   status: { kind: "idle", since: 0 },
+  unheard: false,
   family: "idle",
   parent: null,
   children: [],

@@ -2,7 +2,6 @@
 // Pure, and never from `Worker.state`: that is its shell's.
 
 import {
-  isWaiting,
   type Lane,
   type PermissionRequest,
   SILENT_AFTER_MS,
@@ -72,8 +71,10 @@ export interface StatusInput {
   readonly alive: boolean | null;
   /** Null when the server's list does not name one; undefined when no list has answered. */
   readonly session: LiveSession | null | undefined;
-  /** Seqs of requests answered in this window, in either frame, whose answer the log does not hold yet. */
-  readonly answered: ReadonlySet<number>;
+  /** When each request was answered in this window, in either frame, by its seq; infinite while the answer is on its way. */
+  readonly answered: ReadonlyMap<number, number>;
+  /** Seqs of the requests that this window's agent chat still offers. */
+  readonly openInChat: ReadonlySet<number>;
   /** When text last streamed in: the fold does not hear deltas. */
   readonly streamedAt: number | null;
   readonly queued: { readonly count: number; readonly since: number } | null;
@@ -83,28 +84,43 @@ export interface StatusInput {
   readonly now: number;
 }
 
-/** No event says that a provider's limit was reached, only its words do. */
-const LIMIT_WORDS = /\b(?:usage limit|rate limit(?:ed)?|quota)\b/i;
+/**
+ * No event says that an account's limit was reached, only the provider's words
+ * do. A full disk and a server that is busy ("not your usage limit") are none.
+ */
+const LIMIT_WORDS =
+  /\bhit your (?:[\w'’-]+ ){0,3}limit\b|\busage limit reached\b|\bout of (?:extra )?usage\b|\brate limit(?:ed| reached| exceeded)\b/i;
+
+const past = (deadline: number | null, now: number): boolean =>
+  deadline !== null && now >= deadline;
+
+/** Whether the log leaves `request` of `lane` open, as far as it can: a sub-agent's may outlive its worker's turn. */
+function asksStill(request: PermissionRequest, lane: Lane, input: StatusInput): boolean {
+  const { session, openInChat, now } = input;
+  const { seq, requestId, outcome, call, expires, endSeq } = request;
+  if (outcome !== "waiting" && outcome !== "unanswered") return false;
+  // After the machine slept the clock is ahead of the adapter's timer. Its denial would be the call's result.
+  if (past(expires, now) && !(call !== null && openInChat.has(seq))) return false;
+  const listed = session?.openPermissions;
+  if (listed !== undefined) {
+    return listed.some((one) => (one.seq === null ? one.requestId === requestId : one.seq === seq));
+  }
+  // The worker's next turn is the sign that a person has been there (`needs`, digest.ts).
+  return outcome === "waiting" || openInChat.has(seq) || lane.turns.at(-1)?.endSeq === endSeq;
+}
 
 /** The oldest question a person can answer now, from the log or from the server's own list. */
-function openRequest({ lane, session, answered, now }: StatusInput): PermissionRequest | null {
+function openRequest(input: StatusInput): PermissionRequest | null {
+  const { lane, session, answered, now } = input;
   // What such a session reports was decided already: nobody can answer it.
   if (session?.capabilities.interactivePermissions === false) return null;
-  const listed = session?.openPermissions;
-  const open = (lane?.requests ?? []).filter(
-    (request) =>
-      isWaiting(request, Number.POSITIVE_INFINITY, now) &&
-      !answered.has(request.seq) &&
-      (listed === undefined ||
-        listed.some(({ requestId, seq }) =>
-          seq === null ? requestId === request.requestId : seq === request.seq,
-        )),
-  );
-  for (const { seq, expiresAtMs = null, ...asked } of listed ?? []) {
-    if (seq === null || answered.has(seq) || open.some((known) => known.seq === seq)) continue;
-    if (expiresAtMs !== null && now >= expiresAtMs) continue;
-    // Closed in the log after the list was made.
-    if (lane?.requests.some((known) => known.seq === seq && known.endSeq !== null)) continue;
+  const listed = session?.openPermissions ?? [];
+  const recorded = lane?.requests ?? [];
+  const open = lane === null ? [] : recorded.filter((request) => asksStill(request, lane, input));
+  for (const { seq, expiresAtMs = null, ...asked } of listed) {
+    // What the log holds of one was asked above.
+    if (seq === null || recorded.some((known) => known.seq === seq)) continue;
+    if (past(expiresAtMs, now)) continue;
     open.push({
       seq,
       requestId: asked.requestId,
@@ -124,28 +140,50 @@ function openRequest({ lane, session, answered, now }: StatusInput): PermissionR
       answeredAt: null,
     });
   }
-  return open.toSorted((a, b) => a.seq - b.seq)[0] ?? null;
+  // An answer names the id, and Codex counts from 0 again in every process: an
+  // older request with the id of a newer one is of a process that is gone.
+  const again = ({ seq, requestId }: PermissionRequest): boolean =>
+    requestId !== null &&
+    [...recorded, ...listed].some(
+      (later) => later.requestId === requestId && (later.seq ?? seq) > seq,
+    );
+  return (
+    open
+      .filter((request) => !answered.has(request.seq) && !again(request))
+      .toSorted((a, b) => a.seq - b.seq)[0] ?? null
+  );
 }
 
 /** The first that holds: a question, how the last turn went, what is asked for next, then how it rests. */
 export function threadStatus(input: StatusInput): ThreadStatus {
-  const { lane, alive, streamedAt, queued, seenSeq, waitingOn, now } = input;
+  const { lane, alive, answered, streamedAt, queued, seenSeq, waitingOn, now } = input;
   const turn = lane?.turns.at(-1) ?? null;
   const end = lane?.ends.at(-1);
+  // A worker whose shell exited stays in the list of workers.
+  const over = alive === false || end?.how === "exited";
   const request = alive === false || end?.how === "killed" ? null : openRequest(input);
   if (request !== null) {
-    return { kind: "needs_you", since: request.at, request, deadline: request.expires };
+    const deadline = past(request.expires, now) ? null : request.expires;
+    return { kind: "needs_you", since: request.at, request, deadline };
   }
   if (turn !== null && end?.how !== "killed") {
     const { outcome, error, endSeq, lastSeq } = turn;
     if (outcome === "failed" || outcome === "cut") {
       const since = turn.end ?? turn.last;
-      if (LIMIT_WORDS.test(error ?? "")) return { kind: "limited", since, turn, resetsAt: null };
-      if ((endSeq ?? lastSeq) > seenSeq) return { kind: "failed", since, turn };
+      const unseen = (endSeq ?? lastSeq) > seenSeq;
+      // It stays until the next turn, which a thread that is over does not have.
+      if (LIMIT_WORDS.test(error ?? "") && (unseen || !over)) {
+        return { kind: "limited", since, turn, resetsAt: null };
+      }
+      if (unseen) return { kind: "failed", since, turn };
     }
   }
   if (turn?.outcome === "open") {
-    const heard = Math.max(turn.last, streamedAt ?? 0);
+    // The turn goes on from an answer, which is no event.
+    const answers = (lane?.requests ?? []).flatMap(({ seq, turn: of }) =>
+      of === turn.id ? (answered.get(seq) ?? []) : [],
+    );
+    const heard = Math.min(now, Math.max(turn.last, streamedAt ?? 0, ...answers));
     if (alive === false || now - heard > SILENT_AFTER_MS) {
       return { kind: "silent", since: heard, turn };
     }
@@ -162,7 +200,7 @@ export function threadStatus(input: StatusInput): ThreadStatus {
     return { kind: "stopped", since: turn.end ?? turn.last, by: null };
   }
   const since = turn?.end ?? turn?.last ?? lane?.last ?? now;
-  if (alive === false) return { kind: "ended", since };
+  if (over) return { kind: "ended", since };
   // What is loaded may begin after its first turn.
   if (turn === null && (lane === null || lane.spawn !== null)) return { kind: "new", since };
   return { kind: "idle", since };

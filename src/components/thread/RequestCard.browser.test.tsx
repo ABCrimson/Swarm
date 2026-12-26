@@ -33,6 +33,7 @@ const thread: ThreadRow = {
   titleFrom: "worker",
   kind: "agent",
   status: { kind: "needs_you", since: request.at, request, deadline: null },
+  unheard: false,
   family: "needs_you",
   parent: null,
   children: [],

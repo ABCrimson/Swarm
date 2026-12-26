@@ -1,7 +1,13 @@
 // The list of threads: what the log holds, what runs now and what a person did,
 // joined into one row each. Pure.
 
-import { type Lane, modelAt, type Recording } from "#lib/recorder/recording";
+import {
+  type Lane,
+  modelAt,
+  type Recording,
+  SILENT_AFTER_MS,
+  tornAfter,
+} from "#lib/recorder/recording";
 import type { LiveSession } from "#lib/thread/live";
 import { type StatusKind, type ThreadStatus, threadStatus, URGENCY } from "#lib/thread/status";
 import type { Worker } from "#store/types";
@@ -37,6 +43,8 @@ export interface ThreadRow {
   readonly titleFrom: "person" | "worker" | "id";
   readonly kind: "agent" | "chat" | "terminal" | "unknown";
   readonly status: ThreadStatus;
+  /** Whether `status` is only what was so before a part of the log that could not be read: say that, not the status. */
+  readonly unheard: boolean;
   /** The most urgent of itself and its children. */
   readonly family: StatusKind;
   /** From a recorded cause only. */
@@ -75,8 +83,10 @@ export interface ThreadSources {
   readonly facts: ReadonlyMap<string, ThreadFacts>;
   readonly queued: ReadonlyMap<string, { readonly count: number; readonly since: number }>;
   readonly streamedAt: ReadonlyMap<string, number>;
-  /** The seqs of requests answered in this window, in either frame. */
-  readonly answered: ReadonlySet<number>;
+  /** When each request was answered in this window, in either frame, by its seq. */
+  readonly answered: ReadonlyMap<number, number>;
+  /** Seqs of the requests that this window's agent chats still offer. */
+  readonly openInChats: ReadonlySet<number>;
   readonly now: number;
 }
 
@@ -88,24 +98,40 @@ function agentGone(lane: Lane | null): boolean {
   return exit !== undefined && exit >= (lane?.heard.at(-1) ?? 0);
 }
 
+/** The states that say what a thread does now. The others are recorded, or known without the log. */
+const NOW_KINDS: ReadonlySet<StatusKind> = new Set(["new", "idle", "working", "waiting", "silent"]);
+
+/** Whether what came after the last thing heard of the worker could not be read, and nothing else tells of it. */
+function unheardOf(lane: Lane | null, streamedAt: number | null, sources: ThreadSources): boolean {
+  const { recording, now } = sources;
+  if (recording === null) return false;
+  if (streamedAt !== null && now - streamedAt <= SILENT_AFTER_MS) return false;
+  return lane === null
+    ? recording.earlier || recording.tears.length > 0
+    : tornAfter(recording, lane.heard.at(-1) ?? -1);
+}
+
 function rowOf(id: string, sources: ThreadSources): ThreadRow {
   const lane = sources.recording?.lanes.get(id) ?? null;
   const worker = sources.workers.get(id);
   const session = sources.sessions.get(id);
   const facts = sources.facts.get(id) ?? NO_FACTS;
   const alive = worker !== undefined || (sources.listed ? false : null);
+  const streamedAt = sources.streamedAt.get(id) ?? null;
   const status = threadStatus({
     lane,
     alive,
     session: session ?? (sources.sessionsListed ? null : undefined),
     answered: sources.answered,
-    streamedAt: sources.streamedAt.get(id) ?? null,
+    openInChat: sources.openInChats,
+    streamedAt,
     queued: sources.queued.get(id) ?? null,
     seenSeq: facts.seenSeq,
     waitingOn: NOBODY,
     now: sources.now,
   });
-  const gone = alive === false || sources.sessionsListed || agentGone(lane);
+  const over = alive === false || (lane?.ends.length ?? 0) > 0;
+  const gone = over || sources.sessionsListed || agentGone(lane);
   const name = worker?.name ?? lane?.name ?? null;
   const turn = lane?.turns.at(-1)?.id ?? null;
   return {
@@ -114,6 +140,7 @@ function rowOf(id: string, sources: ThreadSources): ThreadRow {
     titleFrom: facts.title !== null ? "person" : name !== null ? "worker" : "id",
     kind: session === undefined ? (lane?.kind ?? "unknown") : "agent",
     status,
+    unheard: NOW_KINDS.has(status.kind) && unheardOf(lane, streamedAt, sources),
     family: status.kind,
     parent: null,
     children: NOBODY,
@@ -131,17 +158,28 @@ function rowOf(id: string, sources: ThreadSources): ThreadRow {
   };
 }
 
-/** Whether two rows say the same. A status is made anew each time, so its fields are compared. */
-function sameRow(a: ThreadRow, b: ThreadRow): boolean {
-  const same = (x: object, y: object): boolean => {
-    const theirs = new Map(Object.entries(y));
-    const ours = Object.entries(x);
-    return (
-      ours.length === theirs.size &&
-      ours.every(([key, value]) => key === "status" || Object.is(value, theirs.get(key)))
-    );
-  };
-  return same(a, b) && a.status.kind === b.status.kind && same(a.status, b.status);
+/** The parts of a row that are made anew each time: a status, and a question the log does not hold. */
+const MADE_ANEW = new Set(["status", "request"]);
+
+/** Whether two rows say the same, by their fields and those of the parts that are made anew. */
+function sameRow(a: object, b: object): boolean {
+  const theirs = new Map<string, unknown>(Object.entries(b));
+  const ours = Object.entries(a);
+  return (
+    ours.length === theirs.size &&
+    ours.every(([key, value]: [string, unknown]) => {
+      const other = theirs.get(key);
+      if (Object.is(value, other)) return true;
+      return (
+        MADE_ANEW.has(key) &&
+        typeof value === "object" &&
+        typeof other === "object" &&
+        value !== null &&
+        other !== null &&
+        sameRow(value, other)
+      );
+    })
+  );
 }
 
 /** Rows equal to `previous` keep their identity, and the whole map does when none changed. */
@@ -162,8 +200,27 @@ export function threadsOf(
   return changed || previous === undefined ? rows : previous;
 }
 
+/** Whether a person put the thread away, and it neither works, nor asks, nor has ended a turn since. */
+function isSettled({ facts: { settledAt }, family, status }: ThreadRow): boolean {
+  if (settledAt === null) return false;
+  switch (family) {
+    case "needs_you":
+    case "working":
+    case "waiting":
+    case "queued":
+      return false;
+    case "failed":
+    case "limited":
+    case "finished":
+      return status.since <= settledAt;
+    default:
+      return true;
+  }
+}
+
 export function sectionOf(row: ThreadRow): Section {
-  if (row.facts.settledAt !== null) return "settled";
+  if (isSettled(row)) return "settled";
+  if (row.unheard) return "quiet";
   switch (row.family) {
     case "needs_you":
     case "failed":

@@ -269,6 +269,7 @@ describe("the head of a tile", () => {
     titleFrom: "worker",
     kind: "agent",
     status: { kind: "idle", since: 0 },
+    unheard: false,
     family: "idle",
     parent: null,
     children: [],

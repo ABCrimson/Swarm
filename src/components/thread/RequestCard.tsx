@@ -292,7 +292,7 @@ export function RequestCard({
   };
 
   const all = evidence ?? { ...fields(request.input) };
-  const { what, lines } = exactOf(all);
+  const { what, lines } = exactOf(all, request.tool);
   const pieces = piecesOf(lines);
   const count = lines.length === 1 ? "1 Line" : `${lines.length} Lines`;
   const provider = thread.provider === null ? "The Agent" : providerName(thread.provider);

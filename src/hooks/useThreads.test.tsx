@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useThreads } from "#hooks/useThreads";
+import type { AgentPermissionRequestPayload, AgentSessionStartedPayload } from "#lib/agent-events";
 import type { DomainEvent } from "#lib/event-bus";
 import type { FeedState } from "#lib/recorder/feed";
 import { LogFold, SILENT_AFTER_MS } from "#lib/recorder/recording";
@@ -87,6 +88,33 @@ describe("useThreads", () => {
     expect(kindOf(result.current, BACKFILL)).not.toBe("needs_you");
   });
 
+  it("asks past the deadline while the agent chat still offers the question: the machine slept", () => {
+    const { setSession, applyEvent, setPermissionState } = useAgentSessionStore.getState();
+    const events = threadEvents.filter(({ payload }) => {
+      const { workerId } = payload as { readonly workerId?: unknown };
+      return workerId === BACKFILL;
+    });
+    const started = events.findLast(({ type }) => type === "agent_session_started");
+    const asked = events.find(({ seq }) => seq === QUESTION);
+    if (started === undefined || asked === undefined) throw new Error("The fixture asks nothing");
+    act(() => {
+      setSession(BACKFILL, started.payload as AgentSessionStartedPayload);
+      applyEvent({
+        type: "agent_permission_request",
+        seq: QUESTION,
+        payload: asked.payload as AgentPermissionRequestPayload,
+      });
+    });
+    const { result } = show();
+    act(() => vi.advanceTimersByTime(DEADLINE - NOW + 1));
+    expect(kindOf(result.current, BACKFILL)).toBe("needs_you");
+    const { requestId } = asked.payload as AgentPermissionRequestPayload;
+    act(() => {
+      setPermissionState(BACKFILL, requestId, "answering");
+    });
+    expect(kindOf(result.current, BACKFILL)).toBe("working");
+  });
+
   it("does not call a thread silent while its text streams", () => {
     const { result } = show();
     minutes(14);
@@ -125,7 +153,9 @@ describe("useThreads", () => {
     const first = result.current.order;
     const working = first.get("working");
     act(() =>
-      useAnswers.setState({ answers: new Map([[QUESTION, { state: "sent", decision: "allow" }]]) }),
+      useAnswers.setState({
+        answers: new Map([[QUESTION, { state: "sent", decision: "allow", at: NOW }]]),
+      }),
     );
     expect(result.current.order.get("working")).toEqual([BACKFILL, ...(working ?? [])]);
     // Back again it stands first, not where it once stood.

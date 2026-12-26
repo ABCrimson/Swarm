@@ -34,28 +34,31 @@ export function RailRow({
   readonly current: boolean;
   /** The rail is one Tab stop: true for one row. */
   readonly tabbable: boolean;
-  /** The log is not read, and only it knows this thread's state. */
+  /** The log is not read yet, and only it knows this thread's state. */
   readonly unread: boolean;
   readonly onOpen: (id: string) => void;
 }): React.ReactElement {
-  const { id, family, status } = row;
+  const { id, family, status, unheard } = row;
   const title = escapeForDisplay(row.title);
+  const known = !unread && !unheard;
   return (
     <li>
       <button
         type="button"
         className="row"
         data-thread={id}
-        data-tone={unread ? undefined : TONES[family]}
+        data-tone={known ? TONES[family] : undefined}
         aria-current={current ? "page" : undefined}
         tabIndex={tabbable ? 0 : -1}
         onClick={() => onOpen(id)}
       >
-        {!unread && <StatusMark kind={family} />}
+        {known && <StatusMark kind={family} />}
         <span className="row-title" dir="auto" title={title}>
           {title}
         </span>
-        <span className="row-age">{unread ? "Not Read Yet" : age(status, now)}</span>
+        <span className="row-age">
+          {unread ? "Not Read Yet" : unheard ? "Not Read" : age(status, now)}
+        </span>
       </button>
     </li>
   );

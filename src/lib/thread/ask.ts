@@ -6,7 +6,7 @@
 import type { DomainEvent } from "#lib/event-bus";
 import { type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
 import { fields, text } from "#lib/recorder/payload";
-import type { PermissionRequest, Recording } from "#lib/recorder/recording";
+import { CODEX_ASKS, type PermissionRequest, type Recording } from "#lib/recorder/recording";
 
 /** The whole input; Codex's patch joins it as `changes`. */
 export type Evidence = Readonly<Record<string, unknown>>;
@@ -99,6 +99,8 @@ export interface Exact {
   readonly lines: readonly string[];
 }
 
+/** A line break in a file's name would draw the rest of it as a change of its own. */
+const oneLine = (value: string): string => value.replaceAll("\n", "\\n");
 const linesOf = (value: string): string[] => value.replace(/\n$/, "").split("\n");
 const shown = (value: unknown): string =>
   typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value));
@@ -114,15 +116,15 @@ function changeLines(change: unknown): string[] {
   const verb = text(type) ?? "change";
   const moved = text(move_path) === null ? "" : `, Moved To ${shown(move_path)}`;
   const name = `${verb.slice(0, 1).toUpperCase()}${verb.slice(1)} ${shown(path)}${moved}`;
-  return [name, ...linesOf(shown(diff ?? ""))];
+  return [oneLine(name), ...linesOf(shown(diff ?? ""))];
 }
 
-/** Everything that would run or be written, in one text whose last line is the last thing to read. */
-export function exactOf(all: Evidence): Exact {
-  const { command, changes, itemId } = fields(all);
-  const codex = text(itemId) !== null;
+/** Everything that `tool` would run or write, in one text whose last line is the last thing to read. */
+export function exactOf(all: Evidence, tool: string): Exact {
+  const { command, changes } = fields(all);
+  const codex = CODEX_ASKS.has(tool);
   const typed = text(command);
-  const patch = codex && isPatch(changes) ? changes : null;
+  const patch = tool === PATCH && isPatch(changes) ? changes : null;
   const first = typed !== null ? "command" : patch !== null ? "changes" : null;
   const rest = Object.entries(all).flatMap(([name, value]) =>
     value == null || (first !== null && (name === first || saidElsewhere(name, value, codex)))

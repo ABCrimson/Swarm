@@ -17,7 +17,8 @@ function input(lane: Lane | null, more: Partial<StatusInput> = {}): StatusInput 
     lane,
     alive: true,
     session: undefined,
-    answered: new Set(),
+    answered: new Map(),
+    openInChat: new Set(),
     streamedAt: null,
     queued: null,
     seenSeq: 0,
@@ -88,7 +89,7 @@ describe("threadStatus", () => {
     const lane = laneOf(THREADS.backfill.id);
     const seq = lane.requests.at(-1)?.seq ?? 0;
     expect(threadStatus(input(lane, { now: 1_798_117_509_647 })).kind).toBe("working");
-    expect(threadStatus(input(lane, { answered: new Set([seq]) })).kind).toBe("working");
+    expect(threadStatus(input(lane, { answered: new Map([[seq, NOW]]) })).kind).toBe("working");
     expect(threadStatus(input(lane, { alive: false })).kind).toBe("silent");
   });
 
@@ -103,7 +104,7 @@ describe("threadStatus", () => {
         request: { seq: 1_000_000, requestId: "7", worker: id, turn: "turn-7", outcome: "waiting" },
       });
     }
-    const answered = new Set([1_000_000]);
+    const answered = new Map([[1_000_000, NOW]]);
     expect(threadStatus(input(laneOf(id), { session: listed, answered })).kind).toBe("finished");
     // The log has not acknowledged it: there is nothing to answer yet.
     const early = session(id, [{ ...LISTED, seq: null }]);

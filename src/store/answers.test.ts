@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { type AgentTranscript, useAgentSessionStore } from "#store/agent-sessions";
-import { answeredHere, answeredInChats, useAnswers } from "#store/answers";
+import { answeredHere, askedInChats, openInChats, useAnswers } from "#store/answers";
 
 vi.mock("#lib/tauri", async (original) => ({
   ...(await original<typeof import("#lib/tauri")>()),
@@ -83,7 +83,7 @@ describe("useAnswers", () => {
     await Promise.all([answer(), answer(), answer(REQUEST, "deny")]);
     await answer(REQUEST, "deny");
     expect(respond.mock.calls).toEqual([[WORKER, "0", "allow"]]);
-    expect(known()).toEqual({ state: "sent", decision: "allow" });
+    expect(known()).toMatchObject({ state: "sent", decision: "allow" });
   });
 
   it("moves the agent chat's row with it, and leaves the chat's own answer alone", async () => {
@@ -149,6 +149,27 @@ describe("useAnswers", () => {
     expect(respond).toHaveBeenCalledTimes(1);
   });
 
+  it("sends nothing for a request whose id a newer one has: Codex counts from 0 again", async () => {
+    chatAsks(90);
+    await answer();
+    expect(respond).not.toHaveBeenCalled();
+    expect(known()).toEqual({ state: "failed", message: "This Request Is Over" });
+    expect(rowState(90)).toBe("pending");
+    await answer({ ...REQUEST, seq: 90 });
+    expect(respond.mock.calls).toEqual([[WORKER, "0", "allow"]]);
+  });
+
+  it("sends nothing for a request that the log says is over", async () => {
+    await answer({ ...REQUEST, outcome: "abandoned", end: 1, endSeq: 41 });
+    expect(respond).not.toHaveBeenCalled();
+    expect(known()).toEqual({ state: "failed", message: "This Request Is Over" });
+  });
+
+  it("answers a sub-agent's request that outlived its worker's turn", async () => {
+    await answer({ ...REQUEST, outcome: "unanswered", end: 1, endSeq: 41, outlived: true });
+    expect(respond).toHaveBeenCalledTimes(1);
+  });
+
   it("can answer again after a failure, and says why it failed", async () => {
     chatAsks(40);
     respond.mockRejectedValueOnce(new Error("No Such Session"));
@@ -157,7 +178,7 @@ describe("useAnswers", () => {
     expect(rowState(40)).toBe("pending");
     await answer(REQUEST, "deny");
     expect(respond).toHaveBeenLastCalledWith(WORKER, "0", "deny");
-    expect(known()).toEqual({ state: "sent", decision: "deny" });
+    expect(known()).toMatchObject({ state: "sent", decision: "deny" });
   });
 
   it("does not bring back a row of the agent chat whose turn is over", async () => {
@@ -171,29 +192,46 @@ describe("useAnswers", () => {
     expect(known()).toEqual({ state: "failed", message: "No Such Request" });
   });
 
-  it("sends nothing past the deadline, or without an id", async () => {
+  it("sends nothing past the deadline, or without an id, and says why", async () => {
     vi.useFakeTimers({ now: 1000 });
     await answer({ ...REQUEST, expires: 1000 });
-    expect(known()).toBeUndefined();
+    expect(known()).toEqual({ state: "failed", message: "The Time To Answer Is Over" });
     await answer({ ...REQUEST, requestId: null });
     expect(known()?.state).toBe("failed");
     expect(respond).not.toHaveBeenCalled();
   });
 
-  it("counts what either frame has sent, and nothing that failed", async () => {
+  it("answers past the deadline what the chat still offers: the machine slept", async () => {
+    vi.useFakeTimers({ now: 1000 });
+    chatAsks(40);
+    await answer({ ...REQUEST, expires: 1000, call: "c1" });
+    expect(respond).toHaveBeenCalledTimes(1);
+  });
+
+  it("knows when either frame has sent an answer, and counts nothing that failed", () => {
+    vi.useFakeTimers({ now: 1000 });
+    const asked = () => askedInChats(useAgentSessionStore.getState().transcripts);
     chatAsks(40);
     chatAsks(41, "1");
-    expect(answeredInChats(useAgentSessionStore.getState().transcripts)).toEqual([]);
+    expect(asked()).toEqual(new Map([40, 41].map((seq) => [seq, null])));
     useAgentSessionStore.getState().setPermissionState(WORKER, "1", "answering");
-    const inChats = answeredInChats(useAgentSessionStore.getState().transcripts);
-    expect(inChats).toEqual([41]);
     chatAsks(42, "2");
     useAgentSessionStore.getState().setPermissionState(WORKER, "2", "allow");
-    expect(answeredInChats(useAgentSessionStore.getState().transcripts)).toEqual([41, 42]);
+    const inChats = asked();
+    expect(openInChats(inChats)).toEqual(new Set([40]));
     const answers = new Map([
-      [7, { state: "sent", decision: "allow" }],
+      [6, { state: "sending", decision: "deny" }],
+      [7, { state: "sent", decision: "allow", at: 900 }],
       [8, { state: "failed", message: "No" }],
     ] as const);
-    expect([...answeredHere(answers, inChats)].toSorted((a, b) => a - b)).toEqual([7, 41]);
+    // One that is on its way is later than all that was heard.
+    expect(answeredHere(answers, inChats)).toEqual(
+      new Map([
+        [41, Number.POSITIVE_INFINITY],
+        [42, 1000],
+        [6, Number.POSITIVE_INFINITY],
+        [7, 900],
+      ]),
+    );
   });
 });

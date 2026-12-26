@@ -21,7 +21,8 @@ const input: Parameters<typeof threadsOf>[0] = {
   facts: new Map(),
   queued: new Map(),
   streamedAt: new Map(),
-  answered: new Set(),
+  answered: new Map(),
+  openInChats: new Set(),
   now: NOW,
 };
 const rows = threadsOf(input);
@@ -125,6 +126,17 @@ describe("Rail", () => {
     expect(rail()).not.toHaveTextContent("No Threads Yet");
     await userEvent.setup().click(screen.getByRole("button", { name: "Read It Again" }));
     expect(ready.retry).toHaveBeenCalledOnce();
+  });
+
+  it("does not say what a thread does when a part of the log after it could not be read", () => {
+    const [id, row] = [...rows].find(([, { status }]) => status.kind === "working") ?? [];
+    if (id === undefined || row === undefined) throw new Error("Nobody works");
+    const cut = new Map(rows).set(id, { ...row, unheard: true });
+    show({ ...ready, rows: cut, order: railOrder(cut, []) });
+    const quiet = screen.getByRole("region", { name: "Quiet" });
+    const shown = within(quiet).getByRole("button", { name: /Not Read$/ });
+    expect(shown).toHaveAttribute("data-thread", id);
+    expect(within(shown).queryByRole("img")).toBeNull();
   });
 
   it("says so above the threads the daemon still lists, and calls none of them new", async () => {

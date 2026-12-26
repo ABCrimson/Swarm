@@ -20,7 +20,8 @@ const rows = threadsOf({
   facts: new Map(),
   queued: new Map(),
   streamedAt: new Map(),
-  answered: new Set(),
+  answered: new Map(),
+  openInChats: new Set(),
   now: NOW,
 });
 const threads: Threads = {

@@ -80,7 +80,7 @@ describe("ThreadShell", () => {
     const row = (name: string) =>
       within(screen.getByRole("region", { name })).getByRole("button", { name: /Backfill/ });
     row("Needs You").focus();
-    const answers = new Map([[494_568, { state: "sent", decision: "deny" }]] as const);
+    const answers = new Map([[494_568, { state: "sent", decision: "deny", at: NOW }]] as const);
     act(() => useAnswers.setState({ answers }));
     expect(row("Working")).toHaveFocus();
   });

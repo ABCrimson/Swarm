@@ -12,7 +12,13 @@ import {
   threadsOf,
 } from "#lib/thread/threads";
 import { type AgentTranscript, useAgentSessionStore } from "#store/agent-sessions";
-import { type AnswerState, answeredHere, answeredInChats, useAnswers } from "#store/answers";
+import {
+  type AnswerState,
+  answeredHere,
+  askedInChats,
+  openInChats,
+  useAnswers,
+} from "#store/answers";
 import { useWorkerStore } from "#store/workers";
 
 export interface Threads {
@@ -31,7 +37,7 @@ interface Known
     "recording" | "workers" | "listed" | "sessions" | "streamedAt" | "now"
   > {
   readonly answers: ReadonlyMap<number, AnswerState>;
-  readonly inChats: readonly number[];
+  readonly inChats: ReadonlyMap<number, number | null>;
 }
 
 interface Joined extends Pick<Threads, "rows" | "order"> {
@@ -52,6 +58,7 @@ function join(from: Known, before?: Joined): Joined {
     {
       ...known,
       answered: answeredHere(answers, inChats),
+      openInChats: openInChats(inChats),
       sessionsListed: false,
       facts: NOTHING,
       queued: NOTHING,
@@ -113,7 +120,7 @@ export function useThreads(): Threads {
     listed: useWorkerStore((s) => s.listed),
     sessions: useAgentSessionStore((s) => s.sessions),
     answers: useAnswers((s) => s.answers),
-    inChats: useAgentSessionStore(useShallow((s) => answeredInChats(s.transcripts))),
+    inChats: useAgentSessionStore(useShallow((s) => askedInChats(s.transcripts))),
     streamedAt: useStreamedAt(),
     now: Math.max(clock, recording?.now ?? 0),
   };

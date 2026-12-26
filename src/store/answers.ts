@@ -13,7 +13,9 @@ import {
 } from "#store/agent-sessions";
 
 export type AnswerState =
-  | { readonly state: "sending" | "sent"; readonly decision: PermissionDecision }
+  | { readonly state: "sending"; readonly decision: PermissionDecision }
+  /** `at`: when the provider had it. */
+  | { readonly state: "sent"; readonly decision: PermissionDecision; readonly at: number }
   | { readonly state: "failed"; readonly message: string };
 
 /**
@@ -46,6 +48,31 @@ function chatAnswered(transcript: AgentTranscript | undefined, seq: number): boo
   );
 }
 
+/**
+ * Why nobody can answer `request` any more; null while it is open. An answer
+ * names the provider's id, which Codex counts from 0 again in every process, and
+ * the log that the shell reads may lag behind the chat: sent for a request that
+ * is over, an answer would count for a newer one that nobody has read.
+ */
+function whyOver(
+  request: PermissionRequest,
+  transcript: AgentTranscript | undefined,
+): string | null {
+  const { seq, requestId, outcome, call, expires } = request;
+  const replaced = transcript?.items.some(
+    (item) =>
+      item.kind === "permission" && item.payload.requestId === requestId && Number(item.id) > seq,
+  );
+  if (replaced === true || (outcome !== "waiting" && outcome !== "unanswered")) {
+    return "This Request Is Over";
+  }
+  // The clock runs on while the machine sleeps, and the adapter's timer does not (`asksStill`, status.ts).
+  const offered = call !== null && transcript?.asks.get(seq) === null;
+  return expires !== null && Date.now() >= expires && !offered
+    ? "The Time To Answer Is Over"
+    : null;
+}
+
 interface AnswersStore {
   /** By the seq of the request, which stays unique when Codex numbers its requests again. */
   readonly answers: ReadonlyMap<number, AnswerState>;
@@ -59,11 +86,16 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
   return {
     answers: new Map(),
     async answer(request, decision) {
-      const { seq, worker, requestId, expires } = request;
+      const { seq, worker, requestId } = request;
       const known = get().answers.get(seq);
       if (known !== undefined && known.state !== "failed") return;
-      if (expires !== null && Date.now() >= expires) return;
-      if (chatAnswered(useAgentSessionStore.getState().transcripts.get(worker), seq)) return;
+      const transcript = useAgentSessionStore.getState().transcripts.get(worker);
+      if (chatAnswered(transcript, seq)) return;
+      const over = whyOver(request, transcript);
+      if (over !== null) {
+        put(seq, { state: "failed", message: over });
+        return;
+      }
       if (requestId === null) {
         put(seq, { state: "failed", message: "This Request Has No Id To Answer" });
         return;
@@ -72,7 +104,7 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
       moveChatRow(request, "answering");
       try {
         await agentPermissionRespond(worker, requestId, decision);
-        put(seq, { state: "sent", decision });
+        put(seq, { state: "sent", decision, at: Date.now() });
         moveChatRow(request, decision);
       } catch (error) {
         put(seq, { state: "failed", message: errorMessage(error) });
@@ -83,26 +115,45 @@ export const useAnswers = create<AnswersStore>()((set, get) => {
   };
 });
 
-/** The seqs of the requests that the agent chats of this window have answered or are answering, in seq order. */
-export function answeredInChats(transcripts: ReadonlyMap<string, AgentTranscript>): number[] {
-  const seqs: number[] = [];
+/** An answer that is on its way has no time yet, and is later than all that was heard before it. */
+const ON_ITS_WAY = Number.POSITIVE_INFINITY;
+
+/**
+ * What the agent chats of this window know of each request, by its seq: when
+ * they answered it, {@link ON_ITS_WAY}, or null while they still offer it.
+ */
+export function askedInChats(
+  transcripts: ReadonlyMap<string, AgentTranscript>,
+): ReadonlyMap<number, number | null> {
+  const known = new Map<number, number | null>();
   for (const { asks, items, waitingApprovals } of transcripts.values()) {
-    for (const [seq, at] of asks) if (at !== null) seqs.push(seq);
+    for (const [seq, at] of asks) known.set(seq, at);
     // Runs on every streamed token, so the rows are read only while a question is open.
     if (waitingApprovals === 0) continue;
     for (const item of items) {
-      if (item.kind === "permission" && item.state === "answering") seqs.push(Number(item.id));
+      if (item.kind === "permission" && item.state === "answering") {
+        known.set(Number(item.id), ON_ITS_WAY);
+      }
     }
   }
-  return seqs.sort((a, b) => a - b);
+  return known;
 }
 
-/** Every request answered from this window: by the shell, and by the agent chats. */
+/** When each request was answered from this window, by its seq: in the shell, and in the agent chats. */
 export function answeredHere(
   answers: ReadonlyMap<number, AnswerState>,
-  inChats: readonly number[],
-): ReadonlySet<number> {
-  const seqs = new Set(inChats);
-  for (const [seq, { state }] of answers) if (state !== "failed") seqs.add(seq);
-  return seqs;
+  inChats: ReadonlyMap<number, number | null>,
+): ReadonlyMap<number, number> {
+  const times = new Map<number, number>();
+  for (const [seq, at] of inChats) if (at !== null) times.set(seq, at);
+  for (const [seq, answer] of answers) {
+    if (answer.state === "sent") times.set(seq, answer.at);
+    else if (answer.state === "sending") times.set(seq, ON_ITS_WAY);
+  }
+  return times;
+}
+
+/** The seqs of the requests that the agent chats still offer. */
+export function openInChats(inChats: ReadonlyMap<number, number | null>): ReadonlySet<number> {
+  return new Set([...inChats].flatMap(([seq, at]) => (at === null ? [seq] : [])));
 }
