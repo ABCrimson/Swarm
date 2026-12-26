@@ -179,7 +179,7 @@ build: {
   modulePreload: { polyfill: false },
   rolldownOptions: {
     output: {
-      codeSplitting: { groups: [ /* ... */ ] },  // the vendor chunks
+      codeSplitting: { groups: [ /* ... */ ] },  // the vendor chunks and `live`
     },
   },
 }
@@ -203,8 +203,9 @@ Vendor code is split into dedicated chunks by `rolldownOptions.output.codeSplitt
 | `graph` | `@xyflow/react` with its other d3 modules (`d3-zoom`, `d3-selection`, `d3-drag`, `d3-transition`, `d3-dispatch`, `d3-ease`, `d3-timer`), `elkjs` |
 | `terminal` | `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-webgl` |
 | `charts` | `recharts` and its other `d3-*` |
+| `live` | `src/store/agent-sessions.ts`, `src/hooks/useNavigate.ts`, `src/hooks/useWaitingWorkers.ts`: the first screen loads all three and the threads two of them, so each would be a file of its own |
 
-The order matters: a group also takes its modules' dependencies and the first match wins, so `state` and `d3-shared` come before `graph`, and only the lazy Workers page loads `graph`.
+The order matters: a vendor group also takes its modules' dependencies and the first match wins, so `state` and `d3-shared` come before `graph`, and only the lazy Workers page loads `graph`.
 
 `@anthropic-ai/sdk` has no vendor group. Only `src/lib/anthropic.ts` imports it at runtime, with an `import()` that runs on the first webview request that has an API key, so Rolldown gives the SDK its own chunk and no page loads it: the swarmd web build, which has no webview chat, never downloads it. A static import of the SDK, there or in a module a page imports, would put it back in that page's chunks. `zodToTool` lives in `src/lib/tool-schema.ts` so that the Tools page needs neither the SDK nor the API client.
 

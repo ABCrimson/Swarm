@@ -3,7 +3,7 @@ import { createStore, Provider } from "jotai";
 import { Activity } from "react";
 import { describe, expect, it } from "vitest";
 import { useColorTheme } from "#hooks/useColorTheme";
-import { type ColorTheme, colorThemeAtom, lightSchemeAtom } from "#store/ui";
+import { type ColorTheme, colorThemeAtom, lightSchemeAtom } from "#store/color-theme";
 
 function Frame(): null {
   useColorTheme();

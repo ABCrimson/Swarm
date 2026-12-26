@@ -182,7 +182,8 @@ their stylesheet are a chunk of their own that loads with the first visit.
   `App`: the event bus, the worker and session events, the alerts, the settings, the toaster, the command palette.
 - **`useColorTheme` sets `data-shell` and `data-theme` on `<html>`, and its cleanup takes them off.** They stand on the
   root because dialogs and toasts are drawn outside both frames and need the colours of the one on screen. A rule of
-  `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view.
+  `shell.css` that reaches outside `[data-frame="threads"]` changes the classic view. The hook also gives the command
+  palette its theme commands (`frameCommandsAtom`) while the threads are on screen: they load with the threads.
 - **The focus must never rest on `<body>`,** where no key of the frame is heard. `useKeptFocus` gives it back after a
   press on nothing and after a resize that hides what had it, `useHandOff` after a card that goes, and `ThreadShell`
   after a row that moves. WebKit gives a pressed button no focus and takes it from the one that had it, so

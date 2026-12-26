@@ -10,6 +10,18 @@ import { atomWithSettings } from "#store/persisted";
 /** Whether the command palette modal is open. */
 export const commandPaletteOpenAtom = atom(false);
 
+/** What the command palette lists and runs. */
+export interface PaletteCommand {
+  readonly id: string;
+  readonly label: string;
+  readonly group: string;
+  readonly keywords: readonly string[];
+  readonly action: () => void;
+}
+
+/** The commands of a frame that loads after the first screen, for as long as it is on screen. */
+export const frameCommandsAtom = atom<readonly PaletteCommand[]>([]);
+
 /** Currently selected worker UUID, or `null` if none selected. */
 export const selectedWorkerIdAtom = atom<string | null>(null);
 
@@ -45,7 +57,7 @@ export const currentPageAtom = atom(
  * the very first frame already honors it, and follows its changes for as
  * long as any component reads it.
  */
-function mediaAtom(condition: string): PrimitiveAtom<boolean> {
+export function mediaAtom(condition: string): PrimitiveAtom<boolean> {
   const query = globalThis.matchMedia?.(condition);
   const matches = atom(query?.matches ?? false);
   matches.onMount = (set) => {
@@ -135,18 +147,6 @@ export const sidebarCollapsedAtom = atomWithSettings("swarm:ui:sidebarCollapsed"
 
 /** Whether the sidebar shows icons only: by the user's choice, or for want of room, which leaves the choice as it is. */
 export const sidebarIconsAtom = atom((get) => get(narrowWindowAtom) || get(sidebarCollapsedAtom));
-
-/** Whether the system asks for a light window. */
-export const lightSchemeAtom = mediaAtom("(prefers-color-scheme: light)");
-
-const COLOR_THEMES = ["system", "dark", "light"] as const;
-export type ColorTheme = (typeof COLOR_THEMES)[number];
-
-/** The thread shell's colours. The classic view has one set and takes no part in it. */
-export const colorThemeAtom = atomWithSettings<ColorTheme>("swarm:ui:color-theme", "system", {
-  label: "Color Theme",
-  schema: z.enum(COLOR_THEMES),
-});
 
 interface ThemePrefs {
   readonly particlesEnabled: boolean;

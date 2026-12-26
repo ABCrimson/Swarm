@@ -78,11 +78,12 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       license: { fileName: "THIRD-PARTY-LICENSES.md" },
       rolldownOptions: {
         output: {
-          // Rolldown's codeSplitting groups define the vendor chunks. A group
-          // also takes its modules' dependencies, and at equal priority the
-          // first match wins. So `state` and `d3-shared` come before `graph`:
-          // otherwise it takes zustand's core and the d3 modules recharts
-          // shares, and every page loads it.
+          // Rolldown's codeSplitting groups define the vendor chunks and one
+          // of the app's own. A group also takes its modules' dependencies
+          // unless it says otherwise, and at equal priority the first match
+          // wins. So `state` and `d3-shared` come before `graph`: otherwise it
+          // takes zustand's core and the d3 modules recharts shares, and every
+          // page loads it.
           codeSplitting: {
             groups: [
               { name: "react-vendor", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
@@ -91,6 +92,13 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
               { name: "graph", test: /node_modules[\\/](@xyflow|elkjs)[\\/]/ },
               { name: "terminal", test: /node_modules[\\/]@xterm[\\/]/ },
               { name: "charts", test: /node_modules[\\/](recharts|d3-[a-z-]+)[\\/]/ },
+              // The first screen loads all three. The threads load two of them,
+              // which would make each a file of its own there.
+              {
+                name: "live",
+                test: /[\\/]src[\\/](store[\\/]agent-sessions|hooks[\\/]use(Navigate|WaitingWorkers))\.ts$/,
+                includeDependenciesRecursively: false,
+              },
             ],
           },
         },
