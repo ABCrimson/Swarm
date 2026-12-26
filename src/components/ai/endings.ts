@@ -66,6 +66,7 @@ function heldBy(
   asks: readonly PermissionItem[],
 ): ReadonlyMap<string, PermissionItem> {
   const held = new Map<string, PermissionItem>();
+  const onlyResults = calls.filter(({ isResultOnly }) => isResultOnly);
   for (const ask of asks) {
     const isFree = ({ id }: CallItem) => {
       const before = held.get(id);
@@ -74,7 +75,9 @@ function heldBy(
     const call =
       itemIdOf(ask) === undefined
         ? calls.find((row) => isFree(row) && isAbout(ask, row))
-        : namedCall(calls, ask);
+        : // Where the call is not here, the row of its result stands for it, and that came after the question.
+          (namedCall(calls, ask) ??
+          onlyResults.find(({ payload }) => payload.toolUseId === itemIdOf(ask)));
     if (call !== undefined && isFree(call)) held.set(call.id, ask);
   }
   return held;

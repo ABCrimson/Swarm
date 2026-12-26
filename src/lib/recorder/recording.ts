@@ -47,7 +47,7 @@
 // - Codex reports no price, and its token usage is a running total over the
 //   thread.
 
-import { mayBeUnsent } from "#lib/agent-events";
+import { mayBeResultOf, mayBeUnsent } from "#lib/agent-events";
 import type { DomainEvent } from "#lib/event-bus";
 import {
   count,
@@ -1335,9 +1335,10 @@ class Folding {
     const failed = p.isError === true;
     const turnId = text(p.turnId);
     const calls = this.#turns.get(turnId ?? "")?.calls ?? [];
-    // Several calls of a turn can share an id: it is the newest one's that has no result yet.
-    const open = calls.findLastIndex((call) => call.id === id && call.end === null);
-    const index = open === -1 ? calls.findLastIndex((call) => call.id === id) : open;
+    // Several calls of a turn can share an id: it is the newest one's that has no result yet and names no other command.
+    const index = calls.findLastIndex(
+      (call) => call.id === id && call.end === null && mayBeResultOf(call.input, p.content),
+    );
     const call = calls[index];
     if (call !== undefined) {
       calls[index] = { ...call, end: at, endSeq: seq, failed };
@@ -1507,17 +1508,13 @@ class Folding {
     return true;
   }
 
-  /** Ties a tool call to the request that was recorded before it. */
+  /** Ties a tool call to the request that was recorded before it. One that names a call asks about an earlier one. */
   #adopt(turn: TurnDraft, call: string, callSeq: number, name: string, input: unknown): void {
     for (const seq of turn.requests) {
       const request = this.#requests.get(seq);
-      if (request?.outcome !== "waiting" || request.callSeq !== null) continue;
+      if (request?.outcome !== "waiting" || request.call !== null) continue;
       if (request.subagent !== null) continue;
-      const isIts =
-        request.call === null
-          ? request.tool === name && sameValue(request.input, input)
-          : request.call === call;
-      if (!isIts) continue;
+      if (request.tool !== name || !sameValue(request.input, input)) continue;
       this.#requests.set(seq, { ...request, call, callSeq });
       this.#heldUp.set(callSeq, seq);
       return;

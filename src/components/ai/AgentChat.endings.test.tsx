@@ -463,6 +463,41 @@ describe("a tool call", () => {
     ]);
   });
 
+  it("was not run where only its question and its result are here, and the question was denied", () => {
+    render(<Harness />);
+    start("codex");
+    const input = { itemId: "c", command: "ls", threadId: W };
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "0",
+      tool: "commandExecution",
+      input,
+    });
+    resolved("0", "user", { decision: "deny" });
+    result("c", { command: "ls", status: "declined", exitCode: null });
+    expect(screen.getByLabelText(/^Tool Call/)).toHaveAccessibleName(
+      "Tool Call: Unknown Tool, Not Run",
+    );
+  });
+
+  it("that began after a denied question with its id is not told as Not Run", () => {
+    render(<Harness />);
+    start("codex");
+    const tool = "commandExecution";
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "0",
+      tool,
+      input: { itemId: "c", command: "ls", threadId: W },
+    });
+    resolved("0", "user", { decision: "deny" });
+    fire("agent_tool_call", { turnId: "t1", toolUseId: "c", name: tool, input: { command: "id" } });
+    result("c", { command: "id", status: "failed", exitCode: 1 });
+    expect(screen.getByLabelText(/^Tool Call/)).toHaveAccessibleName(
+      "Tool Call: commandExecution, Error",
+    );
+  });
+
   it.each([
     ["in one turn", "t1"],
     ["in a later turn", "t2"],

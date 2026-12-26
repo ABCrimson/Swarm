@@ -786,8 +786,9 @@ reply to its send, only a list that names the session tells that a settle with n
 ended a message that was never sent. A question is known by its request id, its turn and its seq, because a
 provider can ask again under the same id in the same turn. A tool call is not known by its `toolUseId` either: a
 model service can give one id to several calls, also in one turn. A result belongs to the newest call of its own
-turn that has the id and no result yet, or else to the newest that has the id, and a Codex question to the newest
-one when it was asked. The Recorder joins them in the same way.
+turn that has the id, has no result yet and names no other command (a Codex result names its own), else to a call
+that is not here; and a Codex question belongs to the newest one when it was asked, never to a later one. The
+Recorder joins them in the same way.
 
 `useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
 `store.sub` (a settings change re-renders no component), pushes persisted settings into the zustand stores and the backend,

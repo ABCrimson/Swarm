@@ -172,7 +172,8 @@ export type AgentTurnDeltaPayload = z.infer<typeof AgentTurnDeltaPayloadSchema>;
 /**
  * `agent_block` — a finalized content block (the persisted counterpart of
  * `agent_turn_delta`). A `partial` one was never completed: its turn ended
- * first, and `content` holds the words that had streamed by then.
+ * first, or Codex went on to another item under the same id, and `content`
+ * holds the words that had streamed by then.
  */
 export const AgentBlockPayloadSchema = z.object({
   workerId: z.uuid(),
@@ -382,3 +383,16 @@ export const AgentSessionListSchema = z.object({
   sessions: z.array(AgentSessionSnapshotSchema),
 });
 export type AgentSessionList = z.infer<typeof AgentSessionListSchema>;
+
+/** The command that a call, or the result of one, names. Only Codex's results name it. */
+function commandOf(value: unknown): unknown {
+  return typeof value === "object" && value !== null && "command" in value
+    ? value.command
+    : undefined;
+}
+
+/** Whether the result `content` can be that of a call with `input`: false when both name a command and not the same. */
+export function mayBeResultOf(input: unknown, content: unknown): boolean {
+  const [asked, ran] = [commandOf(input), commandOf(content)];
+  return asked === undefined || ran === undefined || asked === ran;
+}

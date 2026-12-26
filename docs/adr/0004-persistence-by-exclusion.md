@@ -24,7 +24,8 @@ causal record need.
 A new variant is therefore persistent by construction unless someone excludes it deliberately. Each
 delta has a durable counterpart: `agent_turn_delta` streams the typing, `agent_block` is the complete
 content block that replay reconstructs a turn from. A block that its provider never completes, because
-the turn ended first, is written with the words that had streamed, marked `partial`.
+the turn ended first or Codex went on to another item under the same id, is written with the words that
+had streamed, marked `partial`.
 
 ## Consequences
 

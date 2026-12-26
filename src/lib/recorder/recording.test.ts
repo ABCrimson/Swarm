@@ -455,8 +455,21 @@ describe("permission requests", () => {
       [1, 4],
       [3, null],
     ]);
-    expect(ends(c(), came(), came())).toEqual([[1, 3]]);
+    // A second result is of a call that the log does not hold.
+    expect(ends(c(), came(), came())).toEqual([[1, 2]]);
     expect(ends(c(), came("u"))).toEqual([[1, null]]);
+  });
+
+  it("gives a result of Codex's to the call whose command it names", () => {
+    const run = (command: string) => call("c", "commandExecution", { command });
+    const came = (command: string) => result("c", { command, exitCode: 0 });
+    const ends = (...rows: Parameters<typeof log>) =>
+      [...foldLog(log(...rows)).turns.values()].flatMap(({ calls }) =>
+        calls.map(({ endSeq }) => endSeq),
+      );
+    expect(ends(run("a"), run("b"), came("a"), came("b"))).toEqual([3, 4]);
+    // Codex 0.181 starts only one of two commands under one id, and completes both.
+    expect(ends(run("b"), came("a"), came("b"))).toEqual([3]);
   });
 
   it("does not close a request by the result of another call that has its call's id", () => {
@@ -467,10 +480,19 @@ describe("permission requests", () => {
     expect(second.requests.get(3)).toMatchObject({ callSeq: 2, outcome: "allowed" });
   });
 
-  it("ties a Codex request to a call with its id that is recorded after it", () => {
+  it("ties no Codex request to a call with its id that began after it", () => {
     const asked = ask({ itemId: "c" }, { tool: "commandExecution" });
-    const { requests } = foldLog(log(asked, call("other", "Bash"), call("c", "Bash"), result("c")));
-    expect(requests.get(1)).toMatchObject({ callSeq: 3, outcome: "allowed", endSeq: 4 });
+    const { requests } = foldLog(log(asked, call("c", "Bash"), result("c")));
+    expect(requests.get(1)).toMatchObject({ call: "c", callSeq: null, outcome: "waiting" });
+  });
+
+  it("keeps two requests apart whose calls share an id in two turns and are not loaded", () => {
+    const asked = (turnId: string) =>
+      ask({ itemId: "c" }, { tool: "commandExecution", turnId, requestId: turnId });
+    const { requests } = foldLog(
+      log(asked("t"), asked("u"), result("c", { exitCode: 0 }, false, "t")),
+    );
+    expect(requests.get(2)?.outcome).toBe("waiting");
   });
 
   it("closes a Codex request whose call lies before the loaded log", () => {

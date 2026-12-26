@@ -263,6 +263,7 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - **Closing the app ends a message to a Codex that hangs.** The wait for Codex to exit was 3 s, longer than the 2.5 s that a closing app gives its sessions, so the message was left without an ending.
 - **A killed Codex worker leaves no private home behind.** Codex exits while the `git clone` of its plugin catalog still writes in that folder, so the deletion could fail. SWARM now ends what Codex leaves running and tries for up to 5 s, and the next start deletes the homes of workers that are gone.
 - **The dock and launcher badge drops a question when the log says it ended**, also when it was answered in a browser. (macOS and Linux)
+- **Two Codex calls that share an id keep their own results and questions**, in the event log, the chat and the Recorder, where a result could land on the wrong call. The changes beside Allow are never those of a call that began after the question.
 - **The words of a request that Claude Code makes again are not shown twice.** The chat drops what the first try had streamed.
 
 ### Security

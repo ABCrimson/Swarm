@@ -4994,6 +4994,65 @@ fn an_item_left_open_when_its_id_starts_again_keeps_its_words() {
     );
 }
 
+/// Reasoning that Codex streams again from its start under the same id is in the
+/// log once on each of its streams, as Codex completed it.
+#[test]
+fn reasoning_streamed_again_under_its_id_is_written_once() {
+    let (shared, rows) = waiting_session();
+    let think = |method: &str, index: (&str, usize), delta: &str| {
+        let mut params =
+            json!({ "threadId": THREAD, "turnId": "t", "itemId": "r", "delta": delta });
+        params[index.0] = index.1.into();
+        line(&shared, json!({ "method": method, "params": params }));
+    };
+    let open = json!({ "type": "reasoning", "id": "r", "summary": [], "content": [] });
+    for _ in 0..2 {
+        item_line(&shared, "item/started", "t", &open);
+        think(
+            method::REASONING_SUMMARY_TEXT_DELTA,
+            ("summaryIndex", 0),
+            "In short",
+        );
+        think(
+            method::REASONING_TEXT_DELTA,
+            ("contentIndex", 0),
+            "At length",
+        );
+    }
+    let done = json!({
+        "type": "reasoning", "id": "r", "summary": ["In short"], "content": ["At length"],
+    });
+    item_line(&shared, "item/completed", "t", &done);
+    tell(&shared, "turn/completed", "t");
+    let told = told_words(&wire_rows(&rows));
+    assert!(told.iter().all(|row| row[4] != json!(true)), "{told:?}");
+}
+
+/// A completion takes no words of an item of another turn that has its id.
+#[test]
+fn a_completion_leaves_the_open_words_of_another_turn() {
+    let (shared, rows) = waiting_session();
+    tell(&shared, "turn/started", "t");
+    tell(&shared, "turn/started", "g");
+    for turn in ["t", "g"] {
+        start_message(&shared, turn, "m");
+        stream(&shared, ANSWER, turn, "m", turn);
+    }
+    complete(&shared, "g", "m", "g");
+    for turn in ["g", "t"] {
+        tell(&shared, "turn/completed", turn);
+    }
+    assert_eq!(
+        told_words(&wire_rows(&rows))[2..],
+        [
+            json!(["g", 0, "text", { "text": "g" }, null]),
+            json!(["settled", "g"]),
+            json!(["t", 0, "text", { "text": "t" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+}
+
 /// An item is in the log once. One that completes while the session is torn
 /// down is written as Codex completed it; one that completes after its words
 /// were written is not written again, and nothing streams into a turn that is

@@ -54,7 +54,7 @@ import type {
   TrustTier,
   TurnSlots,
 } from "#lib/agent-events";
-import { mayBeUnsent } from "#lib/agent-events";
+import { mayBeResultOf, mayBeUnsent } from "#lib/agent-events";
 
 // Required for immer producers that mutate native Map instances (below).
 enableMapSet();
@@ -114,6 +114,8 @@ export type AgentTranscriptItem =
       readonly payload: AgentToolCallPayload;
       /** `null` until the matching `agent_tool_result` arrives (`callOfResult`). */
       readonly result: AgentToolResultPayload | null;
+      /** The row was made from `result`: its call is not here, and `id` is the result's seq. */
+      readonly isResultOnly?: true;
     }
   | {
       /** The React key. It never changes, so a listed question's buttons stay mounted when its event arrives. */
@@ -694,22 +696,22 @@ function endWaiting(
 /**
  * The call that a result read at `seq` belongs to. A model service can give one
  * id to several calls, also in one turn: it is the newest of the result's own
- * turn that has none yet, or else the newest.
+ * turn that has none yet and names no other command.
  */
 function callOfResult(
   t: TranscriptDraft,
-  { toolUseId, turnId }: AgentToolResultPayload,
+  { toolUseId, turnId, content }: AgentToolResultPayload,
   seq: number,
 ) {
   const fits = (item: Draft<AgentTranscriptItem>) =>
     item.kind === "tool_call" &&
     item.payload.toolUseId === toolUseId &&
     item.payload.turnId === turnId &&
+    item.result === null &&
+    mayBeResultOf(item.payload.input, content) &&
     // A call read back for its patch (`addPatchCall`) can be here before older rows are.
     Number(item.id) < seq;
-  const call =
-    t.items.findLast((item) => fits(item) && item.kind === "tool_call" && item.result === null) ??
-    t.items.findLast(fits);
+  const call = t.items.findLast(fits);
   return call?.kind === "tool_call" ? call : undefined;
 }
 
@@ -882,7 +884,7 @@ function reduce(
           name: "Unknown Tool",
           input: {},
         };
-        place(t, { id, kind: "tool_call", payload, result }, late);
+        place(t, { id, kind: "tool_call", payload, result, isResultOnly: true }, late);
       }
       return;
     }

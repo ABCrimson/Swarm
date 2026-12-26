@@ -889,11 +889,25 @@ describe("a result", () => {
     seq,
     payload: { ...of(turnId), isError: false, content: seq },
   });
+  /** Two commands of Codex's, whose results name them. */
+  const ran = (seq: number, command: string): AgentTranscriptEvent => ({
+    type: "agent_tool_call",
+    seq,
+    payload: { ...of("t1"), name: "commandExecution", input: { command } },
+  });
+  const ended = (seq: number, command: string): AgentTranscriptEvent => ({
+    type: "agent_tool_result",
+    seq,
+    payload: { ...of("t1"), isError: false, content: { command, exitCode: 0 } },
+  });
   /** What each call here came back with, by the call's seq. */
   const results = () =>
-    chat().items.flatMap((item) =>
-      item.kind === "tool_call" ? [[item.id, item.result?.content ?? null]] : [],
-    );
+    chat().items.flatMap((item) => {
+      if (item.kind !== "tool_call") return [];
+      const content = item.result?.content ?? null;
+      const isNamed = typeof content === "object" && content !== null && "command" in content;
+      return [[item.id, isNamed ? content.command : content]];
+    });
 
   it.each([
     [
@@ -904,7 +918,14 @@ describe("a result", () => {
         [2, 3],
       ],
     ],
-    ["the newest one where all have theirs", [called(1), came(2), came(3)], [[1, 3]]],
+    [
+      "none that has one",
+      [called(1), came(2), came(3)],
+      [
+        [1, 2],
+        [3, 3],
+      ],
+    ],
     [
       "its own turn's",
       [called(1), called(2, "t2"), came(3)],
@@ -929,9 +950,25 @@ describe("a result", () => {
         [5, null],
       ],
     ],
+    [
+      "the one whose command it names",
+      [ran(1, "a"), ran(2, "b"), ended(3, "a"), ended(4, "b")],
+      [
+        [1, "a"],
+        [2, "b"],
+      ],
+    ],
+    [
+      "none whose command it does not name",
+      [ran(1, "b"), ended(2, "a"), ended(3, "b")],
+      [
+        [1, "b"],
+        [2, "a"],
+      ],
+    ],
   ])("whose id names several calls is %s", (_, events, expected) => {
     play(...events);
-    expect(results()).toEqual(expected.map(([seq, content]) => [`${seq}`, content]));
+    expect(results()).toEqual(expected.map(([seq, came]) => [`${seq}`, came]));
   });
 });
 
