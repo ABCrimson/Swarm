@@ -117,7 +117,7 @@ impl SessionStop {
     /// Shuts the session down ([`AgentSession::shutdown`]), then releases the stop.
     /// In a task of its own: a caller that leaves cannot drop the stop before the
     /// session is down, so whoever closes the log meanwhile still finds the session
-    /// ([`AgentSessionRegistry::end_all_in_log`]).
+    /// (`end_all_in_log`).
     ///
     /// # Errors
     ///
