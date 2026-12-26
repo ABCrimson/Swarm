@@ -1918,6 +1918,48 @@ mod tests {
         assert!(waited.iter().all(|at| *at < gone), "{waited:?} {gone}");
     }
 
+    /// The adapter names the message in the settle of the turn a kill cuts,
+    /// so the command and the CLI together end each message once.
+    #[tokio::test]
+    async fn test_a_kill_over_the_cli_ends_each_message_once() {
+        let (ctx, dir, events) =
+            test_ctx_with_claude(|sink| fake_claude(sink, "hang_mid_turn.mjs"));
+        let cwd = dir.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let worker = agent_spawn(
+            ctx.clone(),
+            json!({ "config": { "name": "Killed", "cwd": cwd }, "provider": "claude_code" }),
+        )
+        .await
+        .unwrap();
+        for prompt in ["a", "b", "c"] {
+            agent_send_turn(ctx.clone(), json!({ "workerId": worker, "prompt": prompt }))
+                .await
+                .unwrap();
+        }
+        let mut rows = Vec::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while !rows
+            .iter()
+            .any(|row| matches!(row, SwarmEvent::AgentTurnDispatched(_)))
+        {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no turn began: {rows:?}"
+            );
+            rows.extend(emitted(&ctx, &events).await);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        kill_worker(ctx.clone(), json!({ "id": worker }))
+            .await
+            .unwrap();
+        ctx.scheduler.wait_idle().await;
+        rows.extend(emitted(&ctx, &events).await);
+        assert_eq!(endings_by_request(&rows), [(1, 1), (1, 1), (1, 1)]);
+        let waited = unsent(&rows, "The Worker Was Killed Before This Message Was Sent");
+        assert_eq!(waited.len(), 2);
+    }
+
     /// `agent_shutdown` leaves the worker; its waiting messages end too.
     #[tokio::test]
     async fn test_a_stopped_session_ends_its_waiting_requests() {

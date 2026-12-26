@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::reader::{advance_cost, classify_denial, settlement_error};
+use super::state::TurnState;
 use super::tier::{REPO_DENY_MAX_JSON_BYTES, cap_repo_deny};
 use super::tier::{
     accepted_permission_modes, build_claude_flags, child_env, claude_code_capabilities, deny_list,
@@ -21,8 +22,8 @@ use super::wire::{
 use super::*;
 use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::CancelGranularity;
-use crate::agent::adapter::{AgentSessionSnapshot, TrustTier};
-use crate::agent::honesty::question_faults;
+use crate::agent::adapter::{AgentSessionSnapshot, TrustTier, TurnOrigin};
+use crate::agent::honesty::{question_faults, turn_faults};
 use crate::agent::strip_ansi;
 use crate::orchestration::{EventLog, OrchestrationEngine};
 use crate::test_support::wait_for;
@@ -56,6 +57,16 @@ impl Recorder {
 
     fn count(&self, kind: &str) -> usize {
         self.payloads(kind).len()
+    }
+
+    /// The `causeSeq` of each `kind` event's envelope.
+    fn caused(&self, kind: &str) -> Vec<Option<u64>> {
+        self.0
+            .lock()
+            .iter()
+            .filter(|event| event["type"] == kind)
+            .map(|event| event["causeSeq"].as_u64())
+            .collect()
     }
 
     fn kinds(&self) -> Vec<String> {
@@ -178,10 +189,9 @@ impl Drop for Harness {
     /// Whatever the test was about, its log must be honest.
     fn drop(&mut self) {
         if !std::thread::panicking() {
-            assert_eq!(
-                question_faults(&self.recorder.0.lock()),
-                Vec::<String>::new()
-            );
+            let events = self.recorder.0.lock();
+            assert_eq!(question_faults(&events), Vec::<String>::new());
+            assert_eq!(turn_faults(&events), Vec::<String>::new());
         }
         if let Some(path) = &self.db_path {
             for suffix in ["", "-wal", "-shm"] {
@@ -192,9 +202,18 @@ impl Drop for Harness {
     }
 }
 
+/// `prompt` as the answer to a request the log holds as row `cause_seq`.
+fn requested(prompt: impl Into<String>, cause_seq: u64) -> TurnInput {
+    TurnInput {
+        prompt: prompt.into(),
+        request_id: Some(Uuid::new_v4()),
+        cause_seq: Some(cause_seq),
+    }
+}
+
 async fn send(session: &dyn AgentSession, prompt: &str) -> TurnId {
     session
-        .send_turn(TurnInput::from(prompt))
+        .send_turn(requested(prompt, 1))
         .await
         .expect("send_turn")
 }
@@ -512,6 +531,241 @@ async fn a_turn_the_cli_started_itself_is_not_pinned_on_the_swarm_turn() {
         .map(|block| block["content"]["text"].clone())
         .collect();
     assert_eq!(texts, [json!("SWARM answer.")]);
+}
+
+/// Work the CLI starts by itself is nobody's message.
+#[tokio::test]
+async fn work_the_cli_starts_itself_neither_starts_the_turn_nor_carries_its_cause() {
+    let harness = Harness::new();
+    let session = harness.spawn("foreign_turn.mjs").await;
+    let turn = send(session.as_ref(), "Say hi.").await;
+    harness.recorder.wait_for("agent_turn_settled", 1).await;
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(harness.recorder.count("agent_turn_dispatched"), 1);
+    assert!(
+        harness
+            .recorder
+            .payloads("agent_block")
+            .iter()
+            .all(|block| block["turnId"] == turn)
+    );
+}
+
+// ── The start, the cause and the stop ────────────────────────────────
+
+#[tokio::test]
+async fn a_turn_starts_once_and_everything_it_did_names_its_message() {
+    let harness = Harness::new();
+    let session = harness.spawn("tool_turn.mjs").await;
+    let input = requested("go", 41);
+    let turn = session.send_turn(input.clone()).await.expect("send");
+    harness.recorder.wait_for("agent_turn_settled", 1).await;
+    session.shutdown().await.expect("shutdown");
+
+    let [start] = &harness.recorder.payloads("agent_turn_dispatched")[..] else {
+        panic!("one start")
+    };
+    assert_eq!(
+        (&start["turnId"], &start["requestId"]),
+        (&json!(turn), &json!(input.request_id))
+    );
+    let settle = &settled_for(&harness.recorder, &turn)[0];
+    assert_eq!(settle["requestId"], json!(input.request_id));
+    assert!(settle.get("cancelled").is_none());
+    for kind in [
+        "agent_turn_dispatched",
+        "agent_block",
+        "agent_tool_call",
+        "agent_tool_result",
+        "agent_turn_delta",
+        "agent_turn_settled",
+    ] {
+        let causes = harness.recorder.caused(kind);
+        assert!(
+            !causes.is_empty() && causes.iter().all(|cause| *cause == Some(41)),
+            "{kind}: {causes:?}"
+        );
+    }
+    for kind in ["agent_session_started", "agent_session_exited"] {
+        assert_eq!(harness.recorder.caused(kind), [None], "{kind}");
+    }
+}
+
+/// The question, the row that ends it, a denial the CLI reports and one it
+/// only lists in its result, and a change of model inside the turn.
+#[tokio::test]
+async fn a_question_a_report_and_a_change_of_model_name_the_message_too() {
+    for (scenario, kinds) in [
+        (
+            "ask_left_open.mjs",
+            &["agent_permission_request", "agent_permission_resolved"][..],
+        ),
+        ("user_interaction_ask.mjs", &["agent_permission_request"]),
+        ("permission_denied_mode.mjs", &["agent_permission_request"]),
+        ("glob_deny.mjs", &["agent_permission_request"]),
+        ("model_refusal_fallback.mjs", &["agent_model_changed"]),
+    ] {
+        let harness = Harness::new();
+        let session = harness.spawn(scenario).await;
+        session.send_turn(requested("go", 41)).await.expect("send");
+        harness.recorder.wait_for("agent_turn_settled", 1).await;
+        session.shutdown().await.expect("shutdown");
+        for kind in kinds {
+            let causes = harness.recorder.caused(kind);
+            assert!(
+                !causes.is_empty() && causes.iter().all(|cause| *cause == Some(41)),
+                "{scenario}: {kind}: {causes:?}"
+            );
+        }
+    }
+}
+
+/// What a person does to a turn, or nothing.
+enum Act {
+    Cancel,
+    Shutdown,
+    Wait,
+}
+
+#[tokio::test]
+async fn a_stop_is_cancelled_and_a_crash_is_not() {
+    for (scenario, act, cancelled) in [
+        ("interrupt.mjs", Act::Cancel, true),
+        // The CLI had to be killed.
+        ("hang_mid_turn.mjs", Act::Cancel, true),
+        ("hang_mid_turn.mjs", Act::Shutdown, true),
+        ("crash_with_stderr.mjs", Act::Wait, false),
+        ("api_error.mjs", Act::Wait, false),
+    ] {
+        let harness = Harness::new();
+        let session = harness.spawn(scenario).await;
+        let turn = send(session.as_ref(), "go").await;
+        harness.recorder.wait_for("agent_turn_dispatched", 1).await;
+        match act {
+            Act::Cancel => session.cancel(turn.clone()).await.expect("cancel"),
+            Act::Shutdown => {
+                session.shutdown().await.expect("shutdown");
+            }
+            Act::Wait => {}
+        }
+        harness.recorder.wait_for("agent_turn_settled", 1).await;
+        session.shutdown().await.expect("shutdown");
+        let settles = settled_for(&harness.recorder, &turn);
+        assert_eq!(settles.len(), 1, "{scenario}");
+        assert_eq!(
+            settles[0].get("cancelled"),
+            cancelled.then_some(&json!(true)),
+            "{scenario}"
+        );
+    }
+}
+
+/// The CLI read nothing of it, so nothing says that it did.
+#[tokio::test]
+async fn a_message_that_was_never_written_has_no_start() {
+    let harness = Harness::new();
+    let session = harness.spawn("stdin_unread.mjs").await;
+    let input = requested("x".repeat(1 << 20), 41);
+    let (sent, stopped) = tokio::join!(session.send_turn(input.clone()), async {
+        // The pipe is full long before, and nobody empties it.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        session.shutdown().await
+    });
+    stopped.expect("shutdown");
+    let turn = sent.expect("teardown found the turn and ends it");
+    assert_eq!(harness.recorder.count("agent_turn_dispatched"), 0);
+    let [settle] = &settled_for(&harness.recorder, &turn)[..] else {
+        panic!("one settle")
+    };
+    assert_eq!(
+        (&settle["requestId"], &settle["cancelled"]),
+        (&json!(input.request_id), &json!(true))
+    );
+    assert_eq!(harness.recorder.caused("agent_turn_settled"), [Some(41)]);
+}
+
+/// Whoever sent the message no longer waits for the write, and the CLI says
+/// nothing, but it got the message: the teardown says so before it ends the
+/// turn.
+#[tokio::test]
+async fn a_message_only_the_teardown_knows_was_written_has_its_start() {
+    let harness = Harness::new();
+    let session = harness
+        .adapter("message_unanswered.mjs")
+        .spawn_session(harness.spec())
+        .await
+        .expect("spawn");
+    let input = requested("go", 41);
+    // What `send_turn` does up to the write, for a caller that then leaves.
+    let shared = &session.shared;
+    let turn = TurnState::new("t".to_owned(), false, input.origin());
+    let line = wire::user_turn(&input.prompt, &turn.id);
+    let written = shared.stdin.write(line, &turn.delivery);
+    shared.publish_in_flight(Some(&turn));
+    shared.state.lock().turn = Some(turn);
+    written.await.expect("the CLI reads it");
+    assert_eq!(harness.recorder.count("agent_turn_dispatched"), 0);
+    session.shutdown().await.expect("shutdown");
+    for kind in ["agent_turn_dispatched", "agent_turn_settled"] {
+        let [row] = &harness.recorder.payloads(kind)[..] else {
+            panic!("one {kind}")
+        };
+        assert_eq!(row["requestId"], json!(input.request_id), "{kind}");
+    }
+}
+
+/// A write that fails is the caller's to end, unless the CLI worked on the
+/// message already: then the session wrote its start and ends it itself.
+#[tokio::test]
+async fn a_failed_write_ends_the_turn_only_when_the_cli_never_took_it() {
+    for (word, taken) in [("Work", true), ("Wait", false)] {
+        let harness = Harness::new();
+        let session = harness.spawn("message_half_read.mjs").await;
+        let input = requested(format!("{word} {}", "x".repeat(1 << 20)), 41);
+        let (sent, ()) = tokio::join!(
+            tokio::time::timeout(WAIT, session.send_turn(input.clone())),
+            async {
+                if taken {
+                    harness.recorder.wait_for("agent_block", 1).await;
+                }
+                std::fs::write(harness.cwd.join("swarm-fake-claude.release"), "").expect("release");
+            }
+        );
+        let sent = sent.expect("the write ends with the CLI");
+        assert_eq!(sent.is_ok(), taken, "{word}: {sent:?}");
+        let live = snapshot(session.as_ref()).turn.map(|turn| turn.turn_id);
+        assert_eq!(live, sent.ok(), "{word}: the turn is in flight, or gone");
+        session.shutdown().await.expect("shutdown");
+        for kind in ["agent_turn_dispatched", "agent_turn_settled"] {
+            let named: Vec<Value> = harness
+                .recorder
+                .payloads(kind)
+                .iter()
+                .map(|row| row["requestId"].clone())
+                .collect();
+            let expected: Vec<Value> = taken.then(|| json!(input.request_id)).into_iter().collect();
+            assert_eq!(named, expected, "{word}: {kind}");
+        }
+    }
+}
+
+/// On a CLI without lifecycle frames a turn runs from the moment it is sent.
+/// A frame that comes while its message is still queued is not its own.
+#[test]
+fn no_frame_belongs_to_a_message_still_in_the_queue() {
+    let turn = || TurnState::new("t".to_owned(), true, TurnOrigin::default());
+    let mut waiting = turn();
+    assert!(!waiting.takes(None));
+    assert!(waiting.delivery.begin(), "it is still sent");
+    assert!(waiting.takes(None));
+    // The CLI has it, whatever the writer says of the write later.
+    waiting.delivery.finish(false);
+    assert!(waiting.takes(None));
+
+    let mut named = TurnState::new("t".to_owned(), false, TurnOrigin::default());
+    assert!(!named.takes(None), "queued behind the CLI's own work");
+    assert!(!named.takes(Some(false)));
+    assert!(named.takes(Some(true)), "a frame that names it is proof");
 }
 
 /// On a CLI without `command_lifecycle` frames the turn starts with its

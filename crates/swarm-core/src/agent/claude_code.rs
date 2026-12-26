@@ -55,7 +55,11 @@
 //! `result` settles the in-flight turn when it echoes that turn's id, or
 //! when it echoes nothing while the turn is running (a zeroed crash
 //! result); anything else belongs to work SWARM did not start and is
-//! dropped. What would start a later turn is switched off for the child:
+//! dropped. The log says that a turn started (`agent_turn_dispatched`) once
+//! the CLI is shown to have its message: the write of the message ended, a
+//! frame named it or belongs to the running turn, or teardown finds it
+//! written. Every event of the turn carries the seq of the message as its
+//! cause. What would start a later turn is switched off for the child:
 //! background tasks (`DISABLE_BACKGROUND_TASKS_ENV`) and scheduled
 //! prompts (`DISABLE_CRON_ENV`) by environment, `Monitor` and
 //! `ScheduleWakeup` by the deny list, and workflows and messages from
@@ -112,7 +116,9 @@
 //! runs exactly once, in its own task: an idle session closes stdin and
 //! lets the CLI exit (it saves the session's totals on the way out), a
 //! busy one is killed, and a turn still in flight gets a synthesized
-//! settlement (Condition B, [`AgentSession::shutdown`]).
+//! settlement (Condition B, [`AgentSession::shutdown`]). A turn that a person
+//! stopped, by cancel or shutdown, settles with `cancelled`; one whose CLI
+//! died does not.
 
 mod instructions;
 mod process;
@@ -152,7 +158,6 @@ use crate::agent::adapter::{
     TurnId, TurnInput,
 };
 use crate::agent::child_leases::ChildLeases;
-use crate::agent::delivery::Delivery;
 use crate::agent::snapshot::{End, SessionFacts};
 use crate::clock;
 use crate::error::AppError;
@@ -968,7 +973,7 @@ impl AgentSession for ClaudeCodeSession {
         Box::pin(async move {
             let shared = &self.shared;
             let turn_id: TurnId = Uuid::new_v4().to_string();
-            {
+            let delivery = {
                 let mut inner = shared.state.lock();
                 if inner.closing {
                     return Err(AppError::Ipc(SESSION_CLOSED.to_owned()));
@@ -977,35 +982,35 @@ impl AgentSession for ClaudeCodeSession {
                     return Err(AppError::AgentSessionBusy);
                 }
                 let running = inner.lifecycle == Some(false);
-                let state = TurnState::new(turn_id.clone(), running);
+                let state = TurnState::new(turn_id.clone(), running, turn.origin());
                 shared.publish_in_flight(Some(&state));
+                let delivery = Arc::clone(&state.delivery);
                 inner.turn = Some(state);
-            }
-            match shared
+                delivery
+            };
+            let written = shared
                 .stdin
-                .write(
-                    wire::user_turn(&turn.prompt, &turn_id),
-                    &Arc::new(Delivery::default()),
-                )
-                .await
-            {
-                Ok(()) => Ok(turn_id),
-                Err(error) => {
-                    let mut inner = shared.state.lock();
-                    if inner.turn.as_ref().is_some_and(|turn| turn.id == turn_id) {
+                .write(wire::user_turn(&turn.prompt, &turn_id), &delivery)
+                .await;
+            let mut inner = shared.state.lock();
+            // A turn that is gone settled while this task slept, or teardown
+            // has claimed it and settles it: the settle carries this id.
+            if let Some(current) = inner.turn.as_mut().filter(|turn| turn.id == turn_id) {
+                match written {
+                    Ok(()) => current.begin(shared),
+                    // The CLI works on what it read of the message, and the
+                    // log says so: the session ends this turn itself.
+                    Err(_) if current.has_begun() => {}
+                    Err(error) => {
                         inner.turn = None;
                         shared.publish_in_flight(None);
-                        Err(AppError::Ipc(format!(
+                        return Err(AppError::Ipc(format!(
                             "Failed To Send The Turn To Claude Code: {error}"
-                        )))
-                    } else {
-                        // Teardown claimed the turn first and already
-                        // synthesized its one settlement: hand back the id
-                        // that settlement carries.
-                        Ok(turn_id)
+                        )));
                     }
                 }
             }
+            Ok(turn_id)
         })
     }
 
@@ -1048,8 +1053,21 @@ impl AgentSession for ClaudeCodeSession {
         })
     }
 
+    /// Whoever asks for this stops the turn in flight, so it settles as
+    /// cancelled. A teardown the reader began first (the CLI crashed) is
+    /// nobody's stop, and a later call changes nothing of it.
     fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
-        Box::pin(async move { Ok(teardown(&self.shared, Stop::Graceful).await) })
+        Box::pin(async move {
+            {
+                let mut inner = self.shared.state.lock();
+                if !self.shared.teardown_started.load(Ordering::Acquire)
+                    && let Some(turn) = &mut inner.turn
+                {
+                    turn.cancelling = true;
+                }
+            }
+            Ok(teardown(&self.shared, Stop::Graceful).await)
+        })
     }
 }
 

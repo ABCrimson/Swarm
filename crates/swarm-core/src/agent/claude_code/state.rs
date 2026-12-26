@@ -1,6 +1,7 @@
 //! Per-session state shared by the session's methods and its reader task.
 
 use std::collections::{HashMap, HashSet};
+use std::mem;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
@@ -17,10 +18,11 @@ use crate::agent::adapter::AgentSession;
 
 use super::process::{LeasedChild, StdinWriter};
 use super::wire::ControlResponse;
-use crate::agent::adapter::{ExitSummary, PermissionId, TurnId};
+use crate::agent::adapter::{ExitSummary, PermissionId, TurnId, TurnOrigin};
+use crate::agent::delivery::Delivery;
 use crate::agent::snapshot::{End, OpenAsk, SessionFacts};
 use crate::clock;
-use crate::events::EventSink;
+use crate::events::{AgentTurnDispatchedPayload, EventSink, SwarmEvent};
 use crate::worker::proc::StderrTail;
 
 // ── Session state ────────────────────────────────────────────────────
@@ -29,13 +31,20 @@ use crate::worker::proc::StderrTail;
 /// it. Dropped when the turn settles.
 pub(super) struct TurnState {
     pub(super) id: TurnId,
+    /// The message the turn answers, which each of its events names.
+    pub(super) origin: TurnOrigin,
+    /// How far that message got on its way to the CLI.
+    pub(super) delivery: Arc<Delivery>,
+    /// The log holds the turn's start ([`Self::begin`]).
+    begun: bool,
     /// When the session accepted the turn, Unix ms.
     pub(super) started_at_ms: i64,
     /// The CLI is executing this turn, as opposed to it still waiting in
     /// the CLI's queue behind work the CLI started itself (module doc,
     /// "Turn ownership"). Only a running turn receives frames.
     pub(super) running: bool,
-    /// [`AgentSession::cancel`] already interrupted this turn.
+    /// A person stopped this turn: [`AgentSession::cancel`] interrupted it,
+    /// or [`AgentSession::shutdown`] found it in flight.
     pub(super) cancelling: bool,
     /// Index of the content block between its `content_block_start` and
     /// `content_block_stop`; the CLI never interleaves top-level blocks,
@@ -57,9 +66,12 @@ pub(super) struct TurnState {
 }
 
 impl TurnState {
-    pub(super) fn new(id: TurnId, running: bool) -> Self {
+    pub(super) fn new(id: TurnId, running: bool, origin: TurnOrigin) -> Self {
         Self {
             id,
+            origin,
+            delivery: Arc::new(Delivery::default()),
+            begun: false,
             started_at_ms: clock::unix_millis(),
             running,
             cancelling: false,
@@ -71,11 +83,39 @@ impl TurnState {
         }
     }
 
-    /// Marks the turn started when a frame names it.
-    pub(super) fn claim(&mut self, answers: Option<bool>) {
+    /// Whether a frame belongs to this turn, which proves that the CLI has
+    /// its message. A frame that names the turn (`answers`) starts it, and any
+    /// other belongs to the turn that runs. Without lifecycle frames a turn
+    /// counts as running from the moment it is sent, so a frame that comes
+    /// while the message still waits for the stdin thread is not its own.
+    pub(super) fn takes(&mut self, answers: Option<bool>) -> bool {
         if answers == Some(true) {
             self.running = true;
+            return true;
         }
+        self.running && (self.begun || self.delivery.credit())
+    }
+
+    /// Writes the turn's start, once. Whoever first has proof that the CLI has
+    /// the message calls it, with the session's state locked, so the start
+    /// stands before everything else of the turn.
+    pub(super) fn begin(&mut self, shared: &Shared) {
+        if mem::replace(&mut self.begun, true) {
+            return;
+        }
+        shared.sink.emit_with(
+            SwarmEvent::AgentTurnDispatched(AgentTurnDispatchedPayload {
+                worker_id: shared.worker_id,
+                turn_id: self.id.clone(),
+                request_id: self.origin.request_id,
+            }),
+            self.origin.provenance(),
+        );
+    }
+
+    /// The log holds the turn's start.
+    pub(super) fn has_begun(&self) -> bool {
+        self.begun
     }
 }
 
@@ -122,6 +162,22 @@ pub(super) struct Inner {
 }
 
 impl Inner {
+    /// The in-flight turn if a frame that `answers` it or names no message
+    /// belongs to it ([`TurnState::takes`]). Its start is in the log then.
+    pub(super) fn turn_of(
+        &mut self,
+        shared: &Shared,
+        answers: impl FnOnce(&str) -> Option<bool>,
+    ) -> Option<&mut TurnState> {
+        let turn = self.turn.as_mut()?;
+        let answers = answers(&turn.id);
+        if !turn.takes(answers) {
+            return None;
+        }
+        turn.begin(shared);
+        Some(turn)
+    }
+
     /// Ends the asks `which` picks and returns those it ended. One whose
     /// answer is being written or was written can stay open
     /// ([`OpenAsk::end`]): that answer ends it.

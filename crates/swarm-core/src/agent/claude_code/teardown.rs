@@ -54,14 +54,15 @@ pub(super) async fn teardown(shared: &Arc<Shared>, stop: Stop) -> ExitSummary {
 /// section, stops the child and its process tree and reaps the child in
 /// one blocking task ([`stop_tree`]: an idle CLI gets its stdin EOF and a
 /// grace to exit, a busy one is killed before its stdin closes; then
-/// [`reap_after_stop`]), ends the asks ([`End::Closed`]), synthesizes
+/// [`reap_after_stop`]), writes the start of a turn whose message was written
+/// and that has none yet, ends the asks ([`End::Closed`]), synthesizes
 /// Condition B's settlement for a turn that never got its receipt, emits
-/// `agent_session_exited`, and publishes the exit summary. A stop that panics is logged and the child's
-/// tree is still killed and the child reaped ([`kill_tree_and_reap`]); a
-/// reap whose task panics is logged and the teardown goes on with no exit
-/// status.
+/// `agent_session_exited`, and publishes the exit summary. A stop that panics
+/// is logged and the child's tree is still killed and the child reaped
+/// ([`kill_tree_and_reap`]); a reap whose task panics is logged and the
+/// teardown goes on with no exit status.
 async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
-    let (in_flight, asks, child) = {
+    let (mut in_flight, asks, child) = {
         let mut inner = shared.state.lock();
         inner.closing = true;
         let asks = mem::take(&mut inner.asks);
@@ -136,8 +137,16 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
         signal: status.as_ref().and_then(signal_name),
     };
 
-    // The child is gone, so no write can still succeed: one that has not
-    // ended counts as never sent, and its command answers the same.
+    // The child is gone, so no write can still succeed: a message or an
+    // answer that is not written by now counts as never sent.
+    if let Some(turn) = &mut in_flight
+        && !turn.delivery.void_unfinished()
+    {
+        // The CLI has the message, though nothing it did said so.
+        turn.begin(&shared);
+    }
+
+    // The command that gave an answer replies what this row says.
     for ask in asks.into_values() {
         if let Some((event, from)) = ask.open.end(End::Closed) {
             shared.sink.emit_with(event, from);
@@ -149,20 +158,22 @@ async fn run_teardown(shared: Arc<Shared>, stop: Stop) {
             Some(cause) => cause.clone(),
             None => drained_stderr_snippet(&shared.stderr_tail).await,
         };
-        shared
-            .sink
-            .emit(SwarmEvent::AgentTurnSettled(AgentTurnSettledPayload {
-                worker_id: shared.worker_id,
-                turn_id: turn.id,
-                status: AgentTurnStatus::Error,
-                error: Some(format!("{PROCESS_EXITED_WITHOUT_RECEIPT} ({detail})")),
-                cost_usd: None,
-                usage: None,
-                duration_ms: 0,
-                num_turns: None,
-                cancelled: None,
-                request_id: None,
-            }));
+        let settled = AgentTurnSettledPayload {
+            worker_id: shared.worker_id,
+            turn_id: turn.id,
+            status: AgentTurnStatus::Error,
+            error: Some(format!("{PROCESS_EXITED_WITHOUT_RECEIPT} ({detail})")),
+            cost_usd: None,
+            usage: None,
+            duration_ms: 0,
+            num_turns: None,
+            cancelled: turn.cancelling.then_some(true),
+            request_id: turn.origin.request_id,
+        };
+        shared.sink.emit_with(
+            SwarmEvent::AgentTurnSettled(settled),
+            turn.origin.provenance(),
+        );
     }
 
     // Awaiting the ack orders the settlement above (if any) and this row
