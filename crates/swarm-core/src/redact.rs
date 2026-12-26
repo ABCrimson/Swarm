@@ -46,7 +46,7 @@ const REDACTED: &str = "[REDACTED]";
 ///
 /// Some JSON writers escape the slashes (`https:\/\/…`).
 static URL_USERINFO: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*:(?:\\*/){2})([^\s/?#]+)@").expect("valid regex")
+    Regex::new(r"(?i)(?-u:\b)([a-z][a-z0-9+.-]*:(?:\\*/){2})([^\s/?#]+)@").expect("valid regex")
 });
 
 /// Bare credential tokens, by issuer prefix:
@@ -73,32 +73,38 @@ static URL_USERINFO: LazyLock<Regex> = LazyLock::new(|| {
 /// The distinctive prefixes match anywhere — a token glued to the text
 /// before it is still a token. Only the generic `sk-` form, the AWS key
 /// ids and the short `ya29.`, `xox?-`, `xapp-` and `hf_` prefixes must
-/// begin at a [`START`], so `task-…`, `risk-…` or `shelf_…` never match.
-/// Right after an underscore, which is no word boundary, they are known too
-/// (`OPENAI_sk-proj-…`), but `sk-` and `xox?-` only where the rest cannot be
-/// words with hyphens between them: a language file is `messages_sk-…`.
+/// begin at a [`BOUNDARY`] or after a [`COLOUR`], so `task-…`, `risk-…` or
+/// `shelf_…` never match. Right after an underscore (`OPENAI_sk-proj-…`) or an
+/// [`ESCAPE`] they are known too, but `sk-` and `xox?-` only where the rest
+/// cannot be words with hyphens between them: a language file is
+/// `messages_sk-…`, and a Windows path can hold `\tsk-…`.
 ///
 /// A token that a line wrap breaks in two is not recognised: neither half
 /// has the shape.
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     let shapes = [
-        START,
-        "(?:",
+        "(",
+        BOUNDARY,
+        "|",
+        COLOUR,
+        ")(?:",
         r"sk-[A-Za-z0-9_-]{20,}",
-        r"|AKIA[0-9A-Z]{16}\b",
+        r"|AKIA[0-9A-Z]{16}(?-u:\b)",
         // STS temporary key ids share AKIA's shape, so they share its boundary.
-        r"|ASIA[0-9A-Z]{16}\b",
+        r"|ASIA[0-9A-Z]{16}(?-u:\b)",
         // Google OAuth access tokens.
         r"|ya29\.[0-9A-Za-z_-]{20,}",
         r"|xox[a-z]-[A-Za-z0-9-]{10,}",
         r"|xapp-[0-9]-[A-Za-z0-9-]{10,}",
         r"|hf_[A-Za-z0-9]{30,}",
         ")",
-        // Glued to a name by an underscore.
-        "|(_)(?:",
+        // Glued to a name by an underscore, or right behind an escape.
+        "|(_|",
+        ESCAPE,
+        ")(?:",
         r"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}",
         r"|sk-(?:[a-z0-9]+-){0,3}[A-Za-z0-9]{32,}[A-Za-z0-9_-]*",
-        r"|A[KS]IA[0-9A-Z]{16}\b",
+        r"|A[KS]IA[0-9A-Z]{16}(?-u:\b)",
         r"|ya29\.[0-9A-Za-z_-]{20,}",
         r"|xox[a-z]-[0-9][A-Za-z0-9-]{9,}",
         r"|xapp-[0-9]-[A-Za-z0-9-]{10,}",
@@ -118,21 +124,33 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&shapes.concat()).expect("valid regex")
 });
 
-/// Where a word can begin, as one capture group that a replacement puts back:
-/// at a word boundary, or right after an escape that ends in a letter or a
-/// digit and so hides the boundary. Text inside JSON has `\n`, `\t` or
-/// `\u001b` there (with more backslashes where JSON holds JSON), a URL has
-/// `%3D`, a coloured terminal line `ESC[31m`.
-const START: &str =
-    r"(\b|\\+(?:[bfnrt]|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2})|%[0-9A-Fa-f]{2}|\[[0-9;]*m)";
+/// What stands before the first letter of a word. The patterns take it in, and
+/// a replacement puts it back, because `regex` runs a Unicode `\b` on its slow
+/// engine wherever the text is not ASCII. An ASCII one would find a word in the
+/// middle of `Gdańsk-…`; it is only for the end of a key id, which is ASCII, and
+/// the scheme of a URL.
+const BOUNDARY: &str = r"^|\W";
 
-/// White space, as it is or escaped as [`START`] says.
+/// An escape that ends in a letter or a digit and so hides the boundary behind
+/// it. Text inside JSON has `\n`, `\t` or `\u003d` there (with more backslashes
+/// where JSON holds JSON), a URL has `%3D`.
+const ESCAPE: &str = r"\\+(?:[bfnrt]|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2})|%[0-9A-Fa-f]{2}";
+
+/// The colour of a terminal line, `ESC[31m`, with its escape character as it is
+/// or escaped. Without one it is a bracket before a word: `[msk-…]`.
+const COLOUR: &str = r"(?:\x1b|\\+(?:u001[bB]|x1[bB]|033|e))\[[0-9;]*m";
+
+/// Where a word can begin.
+const START: [&str; 7] = ["(", BOUNDARY, "|", COLOUR, "|", ESCAPE, ")"];
+
+/// White space, as it is or escaped as [`ESCAPE`] says.
 const GAP: &str = r"(?:\s|\\+[nrt]|%(?:20|09|0[AaDd]))";
 
 /// `Authorization: Bearer <token>` credentials of any issuer. The scheme
 /// word stays so the line still reads as a header; only the token goes.
 static BEARER: LazyLock<Regex> = LazyLock::new(|| {
-    let shape = ["(?i)", START, "(Bearer", GAP, r"+)[A-Za-z0-9._~+/=-]{16,}"];
+    let start = START.concat();
+    let shape = ["(?i)", &start, "(Bearer", GAP, r"+)[A-Za-z0-9._~+/=-]{16,}"];
     Regex::new(&shape.concat()).expect("valid regex")
 });
 
@@ -142,9 +160,10 @@ static BEARER: LazyLock<Regex> = LazyLock::new(|| {
 /// name is required, because `Basic` is an ordinary word; it stays, with
 /// the scheme.
 static BASIC: LazyLock<Regex> = LazyLock::new(|| {
+    let start = START.concat();
     let shape = [
         "(?i)",
-        START,
+        &start,
         r#"(Authorization\\*["']?"#,
         GAP,
         "*:",
@@ -477,8 +496,47 @@ mod tests {
             r"C:\risk-abcdefghijklmnopqrstuvwxyz0123",
             r"C:\ask-abcdefghijklmnopqrstuvwxyz0123",
             "100%task-abcdefghijklmnopqrstuvwxyz0123",
+            "50%desk-lamp-with-usb-charger",
+            r"..\tsk-scheduler-worker-pool-main",
+            r"D:\repos\nsk-cluster-production-east-1",
+            r"D:\bsk-cluster-production-east-1",
+            r"C:\u0041sk-aaaaaaaaaaaaaaaaaaaaaaaa",
+            "[msk-cluster-production-east-1]",
+            "see [msk-connect-worker-config] for the cluster",
+            "[msk-bootstrap-servers-for-kafka](docs/msk.md)",
+            "[0;msk-aaaa-bbbb-cccc-dddd-eeee]",
         ] {
             assert_eq!(redact(clean), clean);
+        }
+    }
+
+    /// A letter is a letter in every script: a token behind one begins no word,
+    /// and one behind a mark or a space does.
+    #[test]
+    fn test_a_word_begins_where_no_letter_of_any_script_is_before_it() {
+        let key = format!("sk-{}", "e".repeat(48));
+        for before in ["", "é ", "«", "…", "\u{1f511}", "ключ:"] {
+            assert_eq!(
+                redact(&format!("{before}{key}")),
+                format!("{before}[REDACTED]")
+            );
+        }
+        for clean in [
+            "Gdańsk-to-warsaw-train-schedule",
+            r"Gda\u0144sk-to-warsaw-train-schedule",
+            "éAuthorization: Basic dXNlcjpodW50ZXIy",
+        ] {
+            assert_eq!(redact(clean), clean);
+        }
+    }
+
+    /// `regex` has no fast engine for a Unicode `\b` in text that is not ASCII:
+    /// 1 MiB then takes some 130 ms, where the four patterns take 5.
+    #[test]
+    fn test_no_pattern_has_a_unicode_word_boundary() {
+        for pattern in [&URL_USERINFO, &TOKEN, &BEARER, &BASIC] {
+            let rest = pattern.as_str().replace(r"(?-u:\b)", "");
+            assert!(!rest.contains(r"\b"), "{rest}");
         }
     }
 
