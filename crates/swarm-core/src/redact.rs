@@ -59,7 +59,6 @@ static URL_USERINFO: LazyLock<Regex> = LazyLock::new(|| {
 /// - AWS access key ids: `AKIA` + 16, and temporary (STS) ones: `ASIA` + 16
 /// - Google API keys: `AIza` + 35
 /// - Google OAuth access tokens: `ya29.` + 20 or more
-/// - JSON Web Tokens: `eyJ…` header, payload and signature segments
 /// - npm access tokens: `npm_` + 36
 /// - PyPI API tokens: `pypi-AgE…` (the macaroon every token encodes starts
 ///   so; `pypi-` alone would match kebab-case names)
@@ -68,7 +67,10 @@ static URL_USERINFO: LazyLock<Regex> = LazyLock::new(|| {
 /// - Hugging Face access tokens: `hf_` + 30 or more
 ///
 /// (`Bearer` tokens and `Basic` credentials have no prefix of their own:
-/// see [`BEARER`] and [`BASIC`].)
+/// see [`BEARER`] and [`BASIC`]. A JSON Web Token is [`JWT`].)
+///
+/// No shape here may live on, unfinished, over a run of letters of any length:
+/// each match inside that run would read the rest of it again.
 ///
 /// The distinctive prefixes match anywhere — a token glued to the text
 /// before it is still a token. Only the generic `sk-` form, the AWS key
@@ -116,12 +118,19 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         r"|sk-ant-[A-Za-z0-9_-]{10,}",
         // Google API keys: fixed 39-character shape behind a fixed prefix.
         r"|AIza[0-9A-Za-z_-]{35}",
-        // JWTs: a base64url JSON header always starts `eyJ`.
-        r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
         r"|npm_[A-Za-z0-9]{36}",
         r"|pypi-AgE[A-Za-z0-9_-]{16,}",
     ];
     Regex::new(&shapes.concat()).expect("valid regex")
+});
+
+/// JSON Web Tokens: header, payload and signature, of which the header is JSON
+/// in base64url and so starts `eyJ`. A pattern of its own, because a header with
+/// no dot behind it lives to the end of its run (see [`TOKEN`]). It goes before
+/// that one, whose shapes the letters of a token can spell.
+static JWT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
+        .expect("valid regex")
 });
 
 /// What stands before the first letter of a word. The patterns take it in, and
@@ -187,7 +196,8 @@ pub fn redact(input: &str) -> String {
             format!("{}{REDACTED}@", &caps[1])
         }
     });
-    let without_tokens = TOKEN.replace_all(&without_userinfo, format!("${{1}}${{2}}{REDACTED}"));
+    let without_jwts = JWT.replace_all(&without_userinfo, REDACTED);
+    let without_tokens = TOKEN.replace_all(&without_jwts, format!("${{1}}${{2}}{REDACTED}"));
     let keep_scheme = format!("${{1}}${{2}}{REDACTED}");
     let without_bearer = BEARER.replace_all(&without_tokens, &keep_scheme);
     BASIC
@@ -531,13 +541,57 @@ mod tests {
     }
 
     /// `regex` has no fast engine for a Unicode `\b` in text that is not ASCII:
-    /// 1 MiB then takes some 130 ms, where the four patterns take 5.
+    /// 1 MiB then takes some 130 ms, where the five patterns take 5.
     #[test]
     fn test_no_pattern_has_a_unicode_word_boundary() {
-        for pattern in [&URL_USERINFO, &TOKEN, &BEARER, &BASIC] {
+        for pattern in [&URL_USERINFO, &JWT, &TOKEN, &BEARER, &BASIC] {
             let rest = pattern.as_str().replace(r"(?-u:\b)", "");
             assert!(!rest.contains(r"\b"), "{rest}");
         }
+    }
+
+    /// A candidate that lives to the end of the text has every other match
+    /// inside it scan that end again. The words an adapter kept are redacted with
+    /// its session locked, and an agent can print any of these.
+    #[test]
+    fn test_takes_time_in_proportion_to_the_text() {
+        let letters = "a".repeat(36);
+        for unit in [
+            format!("eyJnpm_{letters}"),
+            format!("eyJAIza{letters}"),
+            format!("eyJ.ghp_{letters}"),
+            "eyJaaaaaaaaaa.".to_owned(),
+            format!("_sk-a-npm_{letters}"),
+            "Authorization: Bearer ".to_owned(),
+            "https://a:b@".to_owned(),
+        ] {
+            let time = |bytes: usize| {
+                let text = unit.repeat(bytes / unit.len());
+                let begun = std::time::Instant::now();
+                std::hint::black_box(redact(&text));
+                begun.elapsed()
+            };
+            // The best of five of each, in turns, so that a busy host slows both.
+            let (short, long) = (0..5)
+                .map(|_| (time(256 << 10), time(1 << 20)))
+                .reduce(|best, run| (best.0.min(run.0), best.1.min(run.1)))
+                .expect("five runs");
+            // Four times the text; a quadratic pattern takes 16 times as long.
+            assert!(long < short * 9, "{unit}: {short:?}, then {long:?}");
+        }
+    }
+
+    /// A JSON Web Token goes as a whole, whatever its letters spell.
+    #[test]
+    fn test_redacts_a_json_web_token_that_holds_another_shape() {
+        let inner = format!("ghp_{}", "a".repeat(36));
+        for jwt in [
+            format!("eyJ{inner}.{inner}.{inner}"),
+            format!("eyJhbGciOiJIUzI1NiJ9.eyJz{inner}.dBjftJeZ4CVP"),
+        ] {
+            assert_eq!(redact(&format!("jwt={jwt};")), "jwt=[REDACTED];");
+        }
+        assert_eq!(redact(&format!("eyJ{inner}")), "eyJ[REDACTED]");
     }
 
     #[test]
