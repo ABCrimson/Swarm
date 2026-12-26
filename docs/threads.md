@@ -62,11 +62,17 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 | Deny waits for the first two rules alone: to refuse what nobody has read is safe. After an answer that could not be sent, both buttons wait 500 ms again. | `onDeny` | "can deny a command nobody has read, and not allow it" (`RequestCard.test.tsx`) |
 | One question gets one answer, whichever frame gives it and however often it is pressed. | `useAnswers` | "sends one command, whoever presses and however often" (`answers.test.ts`) |
 
-- **The classic chat has a gate of its own, weaker than this one.** Its Allow and Deny start their 500 ms again when
-  their row moves (`useArmed` with the row), because a question that comes pushes another's Allow under the pointer. Its
-  Allow also waits until the row's head and the end of its arguments have each been on screen for 500 ms once
-  (`useShownToEnd` in `AgentChat.tsx`), and says which of the two it waits for. A button that has the focus stays
-  focusable while its half second runs again: Tab scrolls it into view, and that moves its row.
+- **The classic chat asks for the same, with the same hooks, and reads nothing on by itself** (`PermissionRow` in
+  `AgentChat.tsx`). Its Allow and Deny start their 500 ms again when their row moves, because a question that comes
+  pushes another's Allow under the pointer. Its Allow waits until the row's head, with the whole name of the tool, was on
+  the glass for 500 ms once, and the whole last line of the arguments as well, which has to be there when the press
+  begins and when it ends. A line under the fade at the transcript's upper edge (`fades`) does not count. A held
+  Allow says what it waits for; one beside lines that somebody scrolled past is live, and says how many. It counts the
+  lines as they are drawn (`unit: "row"` of `useShownRows`), because a command of many lines is one paragraph there.
+- **Nothing in the classic chat may stand between the last line and Allow.** The transcript is 58 px high while a turn runs
+  in a window of 1280 by 720, and both have to be on the glass at once: it has no fade when it is that low, the provider's own words stand above the arguments, the sentence
+  beside the buttons. Allow keeps its place in the Tab order while its last line is away or its half second runs again:
+  Tab scrolls it into view, that line with it (`scroll-mt-7`), and that moves its row.
 - **A held button of the card is `aria-disabled`, never `disabled`.** A disabled button loses the focus and hears no press, and
   a press on a held Allow has work to do.
 - **An answer belongs to the `seq` of the question's event.** The provider's request id does not name a question:

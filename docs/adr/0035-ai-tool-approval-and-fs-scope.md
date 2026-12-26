@@ -48,10 +48,13 @@ have no backend side effect and are not gated. Answers are Allow Once, Allow For
   `AgentChat`) arms the same way through the same hook (`src/hooks/useArmed.ts`): its transcript is
   pinned to the newest row, so a new request's buttons land where the last one's were, and another
   row's where the one before it stood: both buttons arm again whenever the row moves. Its Allow also
-  stays off until the row's head and the end of its arguments, with no value cut, have each been on
-  screen for 500 ms (`src/hooks/useShownToEnd.ts`), because the pane can be lower than the row. It
-  stays off while the request is not all there (`src/hooks/useWholeRequest.ts`: no seq yet, an input
-  the session list cut, a file change without its patch), because the provider runs the whole input,
+  stays off until the row's head, with the tool's whole name, and the whole last line of its arguments,
+  with no value cut, have each been on screen for 500 ms, and whenever that last line is not on screen
+  (`src/hooks/useShownToEnd.ts`), because the pane can be lower than the row and a later request pushes
+  this one up. Lines the user scrolled past do not hold it: the row says how many there were
+  (`src/hooks/useShownRows.ts`). It stays off while the request is not all there
+  (`src/hooks/useWholeRequest.ts`: no seq yet, an input the session list cut, a file change without
+  its patch), because the provider runs the whole input,
   not what the page shows, and while a Codex command request names neither a command nor a host. It
   arms again whenever the arguments on screen change, the last part's arrival included; Deny waits for
   none of it.

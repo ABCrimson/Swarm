@@ -10,7 +10,7 @@
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { AgentChat } from "#components/ai/AgentChat";
 import { agentPermissionRespond, listAgentSessions } from "#lib/tauri";
@@ -130,13 +130,13 @@ describe("the reason why Allow is held", () => {
 describe("an answer", () => {
   const { applyEvent } = useAgentSessionStore.getState();
   let seq = 0;
-  /** The question `id`, for a command that names it. */
-  const ask = (id: string, command = `make ${id}`): void => {
+  const askFor = (requestId: string, tool: string, input: Record<string, unknown>): void => {
     seq += 1;
-    const input = { command };
-    const payload = { workerId: W, turnId: "t1", requestId: id, tool: "Bash", input };
+    const payload = { workerId: W, turnId: "t1", requestId, tool, input };
     applyEvent({ type: "agent_permission_request", seq, payload });
   };
+  /** The question `id`, for a command that names it. */
+  const ask = (id: string, command = `make ${id}`): void => askFor(id, "Bash", { command });
   const allowOf = (row: number): HTMLButtonElement => {
     const button = page.getByRole("button", { name: "Allow" }).elements()[row];
     if (!(button instanceof HTMLButtonElement)) throw new Error(`No Allow in row ${row}`);
@@ -154,6 +154,8 @@ describe("an answer", () => {
     userEvent.click(host ?? document.body, { position, force: true });
   /** Longer than anything has to be on screen. */
   const read = () => new Promise((resolve) => setTimeout(resolve, 700));
+
+  beforeEach(() => page.viewport(1000, 800));
 
   /** The chat with one question for each of `commands`. */
   function draw(width: number, height: number, ...commands: readonly string[]): void {
@@ -249,6 +251,208 @@ describe("an answer", () => {
     await userEvent.keyboard("{Enter}");
     expect(answers()).toEqual([["q1", "allow"]]);
   });
+
+  const boxOf = (element: Element): DOMRect => element.getBoundingClientRect();
+  /** The rows of the text in `element` as they are drawn, from the top. */
+  const rowsOf = (
+    element: Element,
+  ): readonly { readonly top: number; readonly bottom: number }[] => {
+    const words = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+    if (words === null) return [];
+    const text = document.createRange();
+    text.selectNodeContents(words);
+    const rows = new Map([...text.getClientRects()].map((row) => [Math.round(row.top), row]));
+    return [...rows.values()].sort((one, other) => one.top - other.top);
+  };
+  /** The value of the first question's last field. */
+  const lastValue = (): Element => {
+    const value = page.getByRole("group", { name: /^Permission/ }).elements()[0];
+    const last = [...(value?.querySelectorAll("dd") ?? [])].at(-1);
+    if (last === undefined) throw new Error("No value is drawn");
+    return last;
+  };
+  /** Which rows of the last value stand whole in the transcript, under no fade. */
+  const wholeRows = (): readonly number[] => {
+    const view = boxOf(log());
+    const fade = Number.parseFloat(getComputedStyle(log()).scrollPaddingTop) || 0;
+    return rowsOf(lastValue()).flatMap(({ top, bottom }, row) =>
+      top >= view.top + fade && bottom <= view.bottom ? [row] : [],
+    );
+  };
+  /** Makes the pane so high that the transcript's upper edge comes to `edge()`, and stays there. */
+  async function cutAt(edge: () => number): Promise<void> {
+    const pane = host;
+    if (pane === undefined) throw new Error("No pane");
+    let still = 0;
+    await expect
+      .poll(
+        () => {
+          const off = boxOf(log()).top - edge();
+          still = Math.abs(off) < 1 ? still + 1 : 0;
+          if (still === 0) pane.style.blockSize = `${Math.round(boxOf(pane).height + off)}px`;
+          return still;
+        },
+        { interval: 20 },
+      )
+      .toBeGreaterThan(5);
+  }
+  /** To the upper edge of the transcript, which has its height once it was drawn. */
+  const toItsStart = (): Promise<void> =>
+    expect
+      .poll(() => {
+        const before = log().scrollTop;
+        log().scrollTop = -log().scrollHeight;
+        return before - log().scrollTop;
+      })
+      .toBe(0);
+  /** 160 commands, the last of which nobody may miss. */
+  const LONG = [
+    ...Array.from({ length: 160 }, (_, line) => `echo step ${line}`),
+    "sudo rm -rf /srv/production",
+  ].join("\n");
+
+  it("allows no command whose last line was only ever cut, whatever Tab scrolls to", async () => {
+    draw(700, 420, LONG);
+    await expect.element(page.getByRole("button", { name: "Deny" })).toBeInTheDocument();
+    // The transcript is pinned to its end, and the pane shows the lower third of the last line.
+    await cutAt(() => (rowsOf(lastValue()).at(-1)?.bottom ?? 0) - 6);
+    await read();
+    await toItsStart();
+    await read();
+    const last = rowsOf(lastValue()).length - 1;
+    expect(wholeRows()).not.toContain(last);
+    expect(allowOf(0)).toBeDisabled();
+    expect(allowOf(0)).toHaveAccessibleDescription(
+      "Allow Is Off Until You Have Scrolled To The End Of The Arguments.",
+    );
+    log().focus();
+    await userEvent.keyboard("{Tab}{Enter}");
+    expect(answers()).not.toContainEqual(["q1", "allow"]);
+  });
+
+  it("answers nothing while the last line lies under the fade at the upper edge", async () => {
+    draw(700, 700, "make one", "make two", "make three", "make four");
+    await expect.poll(() => page.getByRole("button", { name: "Allow" }).elements().length).toBe(4);
+    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    await cutAt(() => (rowsOf(lastValue()).at(-1)?.top ?? 0) - 4);
+    expect(getComputedStyle(log()).scrollPaddingTop).toBe("12px");
+    await read();
+    expect(allowOf(0)).toHaveAttribute("aria-disabled", "true");
+    expect(allowOf(0)).toHaveAccessibleDescription(
+      "Allow Is Off While The End Of The Arguments Is Off Screen.",
+    );
+    await pressAt(middleOf(allowOf(0)));
+    expect(answers()).toEqual([]);
+    expect(allowOf(3)).toBeEnabled();
+  });
+
+  it("says how many lines were scrolled past, and leaves Allow free", async () => {
+    draw(390, 420, LONG);
+    await read();
+    const seen = new Set(wholeRows());
+    await toItsStart();
+    await read();
+    for (const row of wholeRows()) seen.add(row);
+    log().scrollTop = 0;
+    const passed = rowsOf(lastValue()).length - seen.size;
+    expect(passed).toBeGreaterThan(1);
+    const says = page.getByText(`You Scrolled Past ${passed} Lines`, { exact: true });
+    await expect.element(says).toBeVisible();
+    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    expect(allowOf(0)).toHaveAccessibleDescription(`You Scrolled Past ${passed} Lines`);
+    await pressAt(middleOf(allowOf(0)));
+    expect(answers()).toEqual([["q1", "allow"]]);
+  });
+
+  it("says nothing of lines that were all read on the way", async () => {
+    draw(390, 420, LONG);
+    await read();
+    await toItsStart();
+    await read();
+    while (log().scrollTop < 0) {
+      log().scrollTop += 200;
+      await read();
+    }
+    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    expect(page.getByText(/You Scrolled Past/).elements()).toHaveLength(0);
+    expect(allowOf(0)).not.toHaveAccessibleDescription();
+  });
+
+  it("counts the lines that Show All uncovers, and none that was read before Show Less", async () => {
+    draw(390, 420);
+    askFor("q1", "Write", { file_path: "/srv/a.txt", content: "word ".repeat(700) });
+    await userEvent.click(page.getByRole("button", { name: "Show All" }));
+    await read();
+    await toItsStart();
+    await read();
+    expect(allowOf(0)).toBeDisabled();
+    log().scrollTop = 0;
+    const says = page.getByText(/^You Scrolled Past \d+ Lines$/);
+    await expect.element(says).toBeVisible();
+    const said = says.element().textContent;
+    await userEvent.click(page.getByRole("button", { name: "Show Less" }));
+    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    expect(says.element().textContent).toBe(said);
+  });
+
+  it("answers nothing while the end of what it allows is off the glass, though it was seen", async () => {
+    draw(700, 600, "sudo rm -rf /srv/production");
+    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    // Another question comes, and in a lower pane the first one's Allow stands at the upper edge.
+    ask("q2", "ls");
+    await expect.poll(() => page.getByRole("button", { name: "Allow" }).elements().length).toBe(2);
+    await cutAt(() => boxOf(allowOf(0)).top - 2);
+    await read();
+    await pressAt(middleOf(allowOf(0)));
+    expect(answers()).toEqual([]);
+    expect(allowOf(0)).toHaveAttribute("aria-disabled", "true");
+    expect(allowOf(0)).toHaveAccessibleDescription(
+      "Allow Is Off While The End Of The Arguments Is Off Screen.",
+    );
+    await cutAt(() => boxOf(allowOf(0)).top - 60);
+    await expect.poll(() => allowOf(0).getAttribute("aria-disabled")).toBe(null);
+    await pressAt(middleOf(allowOf(0)));
+    expect(answers()).toEqual([["q1", "allow"]]);
+  });
+
+  it.each([320, 390, 480, 900])(
+    "shows the whole name of a tool in a pane %i px wide",
+    async (width) => {
+      draw(width, 600);
+      const tool = "mcp__acme_admin_console_server__list_or_permanently_delete_every_customer";
+      askFor("q1", tool, { id: 7 });
+      const row = page.getByRole("group", { name: `Permission Request: ${tool}` });
+      await expect.element(row).toBeInTheDocument();
+      await document.fonts.ready;
+      const text = document.createRange();
+      text.selectNodeContents(row.getByText(tool, { exact: true }).element());
+      expect(boxOf(row.element()).right - text.getBoundingClientRect().right).toBeGreaterThan(0);
+      expect(row.element().scrollWidth).toBe(row.element().clientWidth);
+      await expect.poll(() => allowOf(0).disabled).toBe(false);
+    },
+  );
+
+  // What a window of 1280 by 720 leaves it, without and with the line over the message box.
+  it.each([74, 58])(
+    "is reached and given with the keyboard in a transcript %i px high",
+    async (px) => {
+      draw(700, 200, LONG);
+      await cutAt(() => boxOf(log()).bottom - px);
+      await toItsStart();
+      await read();
+      lastValue().scrollIntoView({ block: "end" });
+      await read();
+      await toItsStart();
+      // The row moved: its half second runs again.
+      await read();
+      log().focus();
+      await userEvent.keyboard("{Tab}");
+      expect(document.activeElement).toBe(allowOf(0));
+      await read();
+      await userEvent.keyboard("{Enter}");
+      expect(answers()).toEqual([["q1", "allow"]]);
+    },
+  );
 
   it("is free after half a second for a command that is all on screen", async () => {
     draw(390, 420, "make one");

@@ -23,12 +23,13 @@ const nameOf = (index: number, row: number, rows: number): string => `${index}:$
  * Which rows of the text in `wellRef` a person had before them: a row is shown
  * once it stood whole on the glass (useShownToEnd.ts) for `dwell` ms without a
  * break, and stays shown. The well's `.exact-block`s hold the lines, one
- * element each, and its last child lies over the last row and is as high as
- * one. A line whose rows are drawn anew, in a window of another width, keeps
- * what was shown of it only when that was all of it.
+ * element each, and `endRef`, or else the well's last child, lies over the last
+ * row and is as high as one. A line whose rows are drawn anew, in a window of
+ * another width, keeps what was shown of it only when that was all of it.
  *
  * It asks in every frame until every row was shown, and only for the lines in
- * the view. A text without a layout has no rows, and then nothing was passed.
+ * the view, but where it counts rows for all of them once the last row is on the
+ * glass. A text without a layout has no rows, and then nothing was passed.
  */
 export function useShownRows(
   wellRef: RefObject<HTMLElement | null>,
@@ -37,6 +38,11 @@ export function useShownRows(
     whole,
     dwell,
     aroundRef,
+    endRef,
+    fades = false,
+    revision = 0,
+    cut,
+    unit = "line",
   }: {
     /** How many lines there are. */
     readonly count: number;
@@ -46,9 +52,18 @@ export function useShownRows(
     readonly dwell: number;
     /** What the well stands in, where that scrolls too. */
     readonly aroundRef: RefObject<HTMLElement | null>;
+    readonly endRef?: RefObject<HTMLElement | null>;
+    /** The upper edge of `aroundRef` fades out, as far as its scroll padding: a row under that is not shown. */
+    readonly fades?: boolean;
+    /** Changes when the text is another one, of which nothing was shown yet. */
+    readonly revision?: number;
+    /** Which lines are drawn cut: nothing is learned of one until all of it is drawn, and what was shown of it before stays shown. */
+    readonly cut?: ReadonlySet<number>;
+    /** What `passed` counts: the lines of the text, or the rows they are drawn in, for a text whose lines are whole paragraphs. */
+    readonly unit?: "line" | "row";
   },
 ): {
-  /** How many lines were scrolled past: neither shown nor on the glass when the last row last was. */
+  /** How many lines, or rows, were scrolled past: neither shown nor on the glass when the last row last was. */
   readonly passed: number;
   /** Where the first row stands that was not shown yet; null when there is none. */
   readonly next: () => Edges | null;
@@ -60,8 +75,11 @@ export function useShownRows(
   /** Since when each row that is on the glass has been there, by its line and its place in it. */
   const sinceRef = useRef(new Map<string, number>());
 
+  /** The `revision` that `linesRef` speaks of. */
+  const readRef = useRef(revision);
+
   const rowHeight = (): number =>
-    wellRef.current?.lastElementChild?.getBoundingClientRect().height ?? 0;
+    (endRef?.current ?? wellRef.current?.lastElementChild)?.getBoundingClientRect().height ?? 0;
   const blocks = (): Element[] => [...(wellRef.current?.querySelectorAll(".exact-block") ?? [])];
   /** The line as it is drawn now. */
   const lineAt = (index: number, box: DOMRect, height: number): Line => {
@@ -80,7 +98,7 @@ export function useShownRows(
     const [now, before, since] = [performance.now(), sinceRef.current, new Map<string, number>()];
     sinceRef.current = since;
     if (!fitsWell(well)) return;
-    const view = viewOf(well, aroundRef.current);
+    const view = viewOf(well, aroundRef.current, fades);
     let first = 0;
     for (const block of blocks()) {
       const edges = block.getBoundingClientRect();
@@ -90,6 +108,7 @@ export function useShownRows(
           if (box.bottom <= view.top) continue;
           if (box.top >= view.bottom) break;
           const index = first + at;
+          if (cut?.has(index)) continue;
           const line = lineAt(index, box, height);
           const high = box.height / line.rows;
           // A line of thousands of rows is asked for no row above the view.
@@ -110,14 +129,24 @@ export function useShownRows(
     }
     const last = linesRef.current.get(count - 1);
     if (last === undefined || !since.has(nameOf(count - 1, last.rows - 1, last.rows))) return;
-    const isPassed = (index: number): boolean => {
+    if (unit === "row") {
+      const drawn = blocks().flatMap((block) => [...block.children]);
+      for (const [index, element] of drawn.entries()) {
+        if (!cut?.has(index)) lineAt(index, element.getBoundingClientRect(), height);
+      }
+    }
+    /** How many rows of the line were scrolled past; 1 for a line that never came into the view. */
+    const passedOf = (index: number): number => {
       const line = linesRef.current.get(index);
-      if (line === undefined) return true;
-      return rowsOf(line).some(
+      if (line === undefined) return 1;
+      return rowsOf(line).filter(
         (row) => !line.shown.has(row) && !since.has(nameOf(index, row, line.rows)),
-      );
+      ).length;
     };
-    setPassed(Array.from({ length: count }, (_, index) => index).filter(isPassed).length);
+    const rows = Array.from({ length: count }, (_, index) => passedOf(index));
+    setPassed(
+      unit === "row" ? rows.reduce((sum, of) => sum + of, 0) : rows.filter((of) => of > 0).length,
+    );
   };
 
   const next = (): Edges | null => {
@@ -146,6 +175,10 @@ export function useShownRows(
   });
   useEffect(() => {
     if (!whole) return;
+    if (readRef.current !== revision) {
+      readRef.current = revision;
+      linesRef.current.clear();
+    }
     let frame = requestAnimationFrame(function everyFrame() {
       lookRef.current();
       const lines = linesRef.current;
@@ -163,7 +196,7 @@ export function useShownRows(
       document.removeEventListener("visibilitychange", forget);
       forget();
     };
-  }, [whole, count]);
+  }, [whole, count, revision]);
 
   return { passed, next, look };
 }

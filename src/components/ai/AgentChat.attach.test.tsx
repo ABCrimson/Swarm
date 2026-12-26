@@ -524,7 +524,10 @@ describe("a listed question with a deadline", () => {
     expect(screen.queryByRole("button", { name: "Allow" })).not.toBeInTheDocument();
   });
 
-  it("believes a server that still lists it, and asks again every 30 seconds, 20 times at most", async () => {
+  // An hour of faked frames, in each of which the row looks where it stands: seconds of real time.
+  it("believes a server that still lists it, and asks again every 30 seconds, 20 times at most", {
+    timeout: 30_000,
+  }, async () => {
     vi.mocked(listAgentSessions).mockResolvedValue(due());
     hydrate(due());
     render(<AgentChat workerId={W} />);

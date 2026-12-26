@@ -10,9 +10,10 @@ import { escapeForDisplay } from "#lib/display-escape";
 // nothing for a call's first 500 ms on screen (`#hooks/useArmed`), and both
 // hold Allow until what it would run has been on screen (`#hooks/useShownToEnd`):
 // the webview prompt, whose arguments scroll in it, until their end has, and the
-// permission row, which scrolls with the transcript, until its head and their end
-// have. Only the sentences are shared here. The permission row's own hold is
-// `#hooks/useWholeRequest`: Allow waits until the whole request is on this page.
+// permission row, which scrolls with the transcript, until its head and their last
+// line have, and for as long as that line is on the glass. Only the sentences are
+// shared here. The permission row's own hold is `#hooks/useWholeRequest`: Allow
+// waits until the whole request is on this page.
 
 /** Keys in DM Sans, values in JetBrains Mono, one rule per row across both columns. */
 const ARGS = "m-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] text-[12px] leading-normal";
@@ -21,11 +22,18 @@ const ARGS = "m-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] text-[12px] le
 const LABEL =
   "m-0 border-t border-border py-1 pr-3 font-sans text-fg-muted wrap-anywhere first-of-type:border-t-0";
 
+/**
+ * The text grows with the row, so it ends where the longer one of label and
+ * value does, and `useShownRows` counts the lines of both.
+ */
 const VALUE =
-  "m-0 min-w-0 border-t border-border py-1 font-mono whitespace-pre-wrap wrap-anywhere text-[oklch(0.88_0.03_220)] first-of-type:border-t-0";
+  "m-0 flex min-w-0 flex-col border-t border-border py-1 font-mono whitespace-pre-wrap wrap-anywhere text-[oklch(0.88_0.03_220)] first-of-type:border-t-0";
 
 /** Every sentence that says why Allow is off, the agent chat's own included. */
 export const HOLD_REASON = "mt-1.5 mb-0 mx-0 shrink-0 text-[12px] text-[oklch(0.78_0.1_75)]";
+
+/** Over the last line, as high as it is. A corner stands at each end of it (`useShownToEnd`). */
+const LAST_LINE = "pointer-events-none absolute inset-x-0 bottom-0 flex h-lh justify-between";
 
 /** Show All and the hidden count sit on their own line below the value, in the sans face. */
 const SHOW_ALL_ROW = "mt-1.5 mb-0.5 flex items-center gap-2 font-sans whitespace-normal";
@@ -121,10 +129,13 @@ function ArgValue({
   arg,
   showing,
   onToggle,
+  endRef,
 }: {
   readonly arg: ApprovalArg;
   readonly showing: boolean;
   readonly onToggle: () => void;
+  /** Over the last line of the text. */
+  readonly endRef?: React.Ref<HTMLSpanElement> | undefined;
 }): React.ReactElement {
   const long = isTruncated(arg);
   const cut = long && !showing ? cutPoint(arg.value) : arg.value.length;
@@ -132,8 +143,18 @@ function ArgValue({
   const hidden = [...arg.value.slice(cut)].length;
   return (
     <dd className={VALUE}>
-      {escapeForDisplay(arg.value.slice(0, cut))}
-      {hidden > 0 && "…"}
+      <span className="exact-block flex grow flex-col">
+        <span className="relative grow">
+          {escapeForDisplay(arg.value.slice(0, cut))}
+          {hidden > 0 && "…"}
+          {endRef !== undefined && (
+            <span ref={endRef} className={LAST_LINE}>
+              <i className="size-px" />
+              <i className="size-px self-end" />
+            </span>
+          )}
+        </span>
+      </span>
       {long && (
         <span className={SHOW_ALL_ROW}>
           <Button size="sm" variant="secondary" onClick={onToggle}>
@@ -223,18 +244,22 @@ export function useApprovalReview(tool: string, input: unknown): ApprovalReview 
 /** Every field of the call as escaped, labelled data. */
 export function ApprovalArgList({
   review,
+  endRef,
 }: {
   readonly review: ApprovalReview;
+  /** Over the last line of the last field. */
+  readonly endRef?: React.Ref<HTMLSpanElement> | undefined;
 }): React.ReactElement {
   return (
     <dl className={ARGS}>
-      {review.args.map((arg) => (
+      {review.args.map((arg, index) => (
         <Fragment key={arg.key}>
           <dt className={LABEL}>{arg.label}</dt>
           <ArgValue
             arg={arg}
             showing={review.showing.has(arg.key)}
             onToggle={() => review.toggle(arg.key)}
+            endRef={index === review.args.length - 1 ? endRef : undefined}
           />
         </Fragment>
       ))}
@@ -242,12 +267,19 @@ export function ApprovalArgList({
   );
 }
 
-/** What has not been on screen yet. */
-export type Unshown = "start" | "end";
+/**
+ * What has not been on screen yet, or, for the end that was, is not there now:
+ * `left` when it is scrolled away, `covered` when something lies over it, and
+ * `zoomed` when the page is zoomed in too far to show a whole line.
+ */
+export type Unshown = "start" | "end" | "left" | "covered" | "zoomed";
 
 const SCROLL_REASONS: Readonly<Record<Unshown, string>> = {
   start: "Allow Is Off Until You Have Scrolled To The Start Of This Request.",
   end: "Allow Is Off Until You Have Scrolled To The End Of The Arguments.",
+  left: "Allow Is Off While The End Of The Arguments Is Off Screen.",
+  covered: "Allow Is Off While Something Lies Over This Request.",
+  zoomed: "Allow Is Off Until You Zoom Out.",
 };
 
 /**
@@ -257,18 +289,21 @@ const SCROLL_REASONS: Readonly<Record<Unshown, string>> = {
  * the arguments has not been on screen the same sentence names the values Show
  * Less has cut again, since their end can only come on screen expanded, and
  * the scroll sentence for what is missing shows when none is cut. When neither
- * holds Allow it renders nothing, or with `keepBox` that scroll sentence's box,
- * invisible, hidden from assistive technology and with no id, so a release
- * moves nothing.
+ * holds Allow it renders `note`, if there is one, or else nothing; with
+ * `keepBox` it renders that scroll sentence's box too, invisible, hidden from
+ * assistive technology and with no id, so a release moves nothing.
  */
 export function ApprovalBlockedReason({
   review,
   scrollHeld = null,
   keepBox = null,
+  note = null,
 }: {
   readonly review: ApprovalReview;
   readonly scrollHeld?: Unshown | null;
   readonly keepBox?: Unshown | null;
+  /** What is said beside an Allow that is live. */
+  readonly note?: string | null;
 }): React.ReactElement | null {
   const named = review.blocked ? review.unseen : scrollHeld === "end" ? review.collapsed : [];
   if (named.length > 0) {
@@ -279,17 +314,24 @@ export function ApprovalBlockedReason({
       </p>
     );
   }
-  if (scrollHeld !== null) {
-    return (
-      <p id={review.reasonId} className={HOLD_REASON}>
-        {SCROLL_REASONS[scrollHeld]}
-      </p>
-    );
-  }
-  if (keepBox === null) return null;
-  return (
+  const words = scrollHeld === null ? note : SCROLL_REASONS[scrollHeld];
+  const said = words !== null && (
+    <p id={review.reasonId} className={HOLD_REASON}>
+      {words}
+    </p>
+  );
+  const kept = keepBox !== null && keepBox !== scrollHeld && (
     <p aria-hidden="true" className={`${HOLD_REASON} invisible`}>
       {SCROLL_REASONS[keepBox]}
     </p>
   );
+  if (said && kept) {
+    return (
+      <div className="grid *:col-start-1 *:row-start-1">
+        {kept}
+        {said}
+      </div>
+    );
+  }
+  return said || kept || null;
 }

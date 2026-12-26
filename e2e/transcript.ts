@@ -48,7 +48,8 @@ export async function answerRequest(request: Locator, answer: "Allow" | "Deny"):
   if (answer === "Allow") {
     await readRequest(request);
   }
-  await button.scrollIntoViewIfNeeded();
+  // At the lower edge, where the last line of the arguments has room over it: Allow answers only beside that line.
+  await button.evaluate((element) => element.scrollIntoView({ block: "end" }));
   await page.waitForTimeout(READ_MS);
   await button.click();
 }

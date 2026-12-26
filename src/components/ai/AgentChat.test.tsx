@@ -17,6 +17,7 @@ import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { RpcTimeoutError } from "#lib/transport";
 import { useAgentSessionStore } from "#store/agent-sessions";
 import {
+  cover,
   installIntersectionObserver,
   observations,
   setIntersecting,
@@ -438,6 +439,75 @@ describe("AgentChat", () => {
     await arm();
     expect(allow).toBeEnabled();
     expect(allow).not.toHaveAccessibleDescription();
+  });
+
+  it("answers no press of Allow while the end of the request is covered or off screen, though it was seen", async () => {
+    render(<Harness />);
+    startSession("claude_code", { interactivePermissions: true });
+    const input = { command: "ls" };
+    fire("agent_permission_request", { turnId: "t1", requestId: "req", tool: "Bash", input });
+    await arm();
+    const allow = screen.getByRole("button", { name: "Allow" });
+    expect(allow).toBeEnabled();
+    const press = (): void => {
+      fireEvent.pointerDown(allow);
+      fireEvent.click(allow, { detail: 1 });
+    };
+
+    // What came over it since the last frame.
+    cover(true);
+    press();
+    // It began on what was covered, and ends after that is gone.
+    fireEvent.pointerDown(allow);
+    cover(false);
+    fireEvent.click(allow, { detail: 1 });
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+
+    cover(true);
+    act(() => vi.advanceTimersToNextFrame());
+    expect(allow).toHaveAccessibleDescription(
+      "Allow Is Off While Something Lies Over This Request.",
+    );
+    cover(false);
+    await arm();
+    expect(allow).not.toHaveAccessibleDescription();
+    act(() => setIntersecting(false));
+    // It keeps its place in the Tab order: focus scrolls it into view, and the end with it.
+    expect(allow).not.toHaveAttribute("disabled");
+    expect(allow).toHaveAttribute("aria-disabled", "true");
+    expect(allow).toHaveAccessibleDescription(
+      "Allow Is Off While The End Of The Arguments Is Off Screen.",
+    );
+    press();
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+
+    act(() => setIntersecting(true));
+    await arm();
+    press();
+    expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req", "allow");
+  });
+
+  it("asks a request without arguments for its head alone, at the press too", async () => {
+    render(<Harness />);
+    startSession("claude_code", { interactivePermissions: true });
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "req",
+      tool: "mcp__a__b",
+      input: {},
+    });
+    await arm();
+    const allow = screen.getByRole("button", { name: "Allow" });
+    act(() => setIntersecting(false));
+    fireEvent.click(allow);
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+    expect(allow).toHaveAccessibleDescription(
+      "Allow Is Off Until You Have Scrolled To The Start Of This Request.",
+    );
+    act(() => setIntersecting(true));
+    await arm();
+    fireEvent.click(allow);
+    expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req", "allow");
   });
 
   it("ignores a press that began before the request armed and ended after", async () => {

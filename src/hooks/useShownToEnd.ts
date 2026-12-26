@@ -25,6 +25,9 @@ interface Edges {
  */
 type Seen = "covered" | "zoomed" | "glass";
 
+/** `away`: scrolled off the glass, or under the fade at its edge. */
+type Place = "away" | Seen;
+
 /** What an engine rounds. */
 const SLACK_PX = 0.5;
 
@@ -44,11 +47,16 @@ function wholeRows(last: DOMRect, view: Edges): Edges[] {
   }));
 }
 
-/** What of `well` can be seen, as far as `around`, which it scrolls in, shows it. */
-export function viewOf(well: Element, around: Element | null): Edges {
+/** How many px at the upper edge of a scroller fade out: its scroll padding, which keeps what is scrolled to out of them. */
+const fadeOf = (scroller: Element | null): number =>
+  scroller === null ? 0 : Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
+
+/** What of `well` can be seen, as far as `around`, which it scrolls in, shows it; with `fades` only below the fade at its upper edge. */
+export function viewOf(well: Element, around: Element | null, fades = false): Edges {
+  const fade = fades ? fadeOf(around) : 0;
   const [inner, outer] = [well.getBoundingClientRect(), around?.getBoundingClientRect()];
   return {
-    top: Math.max(inner.top, outer?.top ?? 0),
+    top: Math.max(inner.top, (outer?.top ?? 0) + fade),
     bottom: Math.min(inner.bottom, outer?.bottom ?? inner.bottom),
   };
 }
@@ -71,14 +79,27 @@ export function isClearAt(
   );
 }
 
-/** Asks for the rows that are whole in the view, as far as `last`, and with `ends` for that one wherever it is. */
-function seenAt(well: Element, last: Element, around: Element | null, ends = true): Seen {
+/**
+ * Asks for the rows that are whole in the view, as far as `last`, and with
+ * `ends` for that one wherever it is. Nothing hides a row that lies under the
+ * fade from a pointer, so where there is one its place is asked too.
+ */
+function seenAt(
+  well: Element,
+  last: Element,
+  around: Element | null,
+  fades: boolean,
+  ends = true,
+): Place {
   const row = last.getBoundingClientRect();
   const screen = window.visualViewport;
   if (screen && screen.width < row.width) return "zoomed";
   const isClear = (edges: Edges): boolean => isClearAt(well, row, edges);
   if (!fitsWell(well) || (ends && !isClear(row))) return "covered";
-  const view = viewOf(well, around);
+  // Without a layout there is no row to look for.
+  if (row.height <= 0) return "glass";
+  const view = viewOf(well, around, fades);
+  if (ends && fades && !isWhole(row, view)) return "away";
   const top = Math.max(view.top, ends ? (screen?.offsetTop ?? 0) : 0);
   return wholeRows(row, { ...view, top }).every(isClear) ? "glass" : "covered";
 }
@@ -114,6 +135,7 @@ export function useShownToEnd(
     dwell,
     live = false,
     aroundRef,
+    fades = false,
   }: {
     /** Changes when the content grows or is another request: `shown` is false in that same render. */
     readonly revision: number;
@@ -124,27 +146,29 @@ export function useShownToEnd(
     readonly live?: boolean;
     /** What the well stands in, where that scrolls too. */
     readonly aroundRef?: RefObject<HTMLElement | null>;
+    /** The upper edge of `aroundRef` fades out, as far as its scroll padding: with `live`, a row under that is not on the glass. */
+    readonly fades?: boolean;
   },
 ): {
   readonly shown: boolean;
   readonly known: boolean;
-  readonly at: "away" | Seen;
-  /** The well's last child, over the last line of the content or its last pixel row. It holds the two corners. */
+  readonly at: Place;
+  /** It lies over the last line of the content or its last pixel row, and holds the two corners. */
   readonly end: RefObject<HTMLDivElement | null>;
   readonly readable: () => boolean;
-  readonly inView: () => Seen;
+  readonly inView: () => Place;
   readonly again: () => void;
 } {
   const end = useRef<HTMLDivElement>(null);
   const [shownAt, setShownAt] = useState<number | null>(null);
   // The revision of the last observation, so a growth waits for its own.
   const [observedAt, setObservedAt] = useState<number | null>(null);
-  const [place, setPlace] = useState<"away" | Seen>("away");
+  const [place, setPlace] = useState<Place>("away");
   const [round, setRound] = useState(0);
-  const ask = (ends: boolean): Seen => {
+  const ask = (ends: boolean): Place => {
     const [well, row] = [wellRef.current, end.current];
     if (well === null || row === null) return "covered";
-    return seenAt(well, row, aroundRef?.current ?? null, ends);
+    return seenAt(well, row, aroundRef?.current ?? null, fades, ends);
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: `round` starts the dwell again
   useEffect(() => {
@@ -158,10 +182,11 @@ export function useShownToEnd(
     /** Whether both corners are on screen. */
     let watching = false;
     /** Where the last look found the end; null before the first. */
-    let seen: Seen | null = null;
+    let seen: Place | null = null;
     // Each corner's latest entry: the row counts as seen only while both are on screen at once.
     const onScreen = new Map<Element, boolean>();
-    const find = (): Seen => (live ? seenAt(well, edge, aroundRef?.current ?? null) : "glass");
+    const find = (): Place =>
+      live ? seenAt(well, edge, aroundRef?.current ?? null, fades) : "glass";
     const stop = (): void => {
       clearTimeout(timer);
       if (frame !== undefined) cancelAnimationFrame(frame);
@@ -210,7 +235,7 @@ export function useShownToEnd(
       stop();
       observer.disconnect();
     };
-  }, [wellRef, aroundRef, revision, whole, dwell, live, round]);
+  }, [wellRef, aroundRef, revision, whole, dwell, live, fades, round]);
   return {
     shown: shownAt === revision,
     at: observedAt === revision ? place : "away",
