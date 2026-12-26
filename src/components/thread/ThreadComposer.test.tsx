@@ -56,7 +56,7 @@ const bubbles = () =>
 describe("ThreadComposer", () => {
   beforeEach(() => {
     store = createStore();
-    useAgentSessionStore.setState({ transcripts: new Map() });
+    useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
     vi.mocked(agentSendTurn).mockReset().mockResolvedValue(undefined);
     vi.mocked(agentCancel).mockReset().mockResolvedValue(undefined);
   });
@@ -156,6 +156,58 @@ describe("ThreadComposer", () => {
       }),
     );
     expect(box()).toHaveFocus();
+  });
+
+  it("sends one cancel, however often it is pressed, and none for a turn that is being cancelled", async () => {
+    const user = userEvent.setup();
+    render(view());
+    const block = { blockIndex: 0, kind: "text", content: { type: "text", text: "Hello" } };
+    const payload = { workerId: ID, turnId: "turn-7", ...block };
+    act(() => useAgentSessionStore.getState().applyEvent({ type: "agent_block", seq: 9, payload }));
+    const cancel = screen.getByRole("button", { name: "Cancel Turn" });
+    await user.tripleClick(cancel);
+    await user.keyboard("{Enter}");
+    expect(agentCancel).toHaveBeenCalledOnce();
+    expect(cancel).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("is busy while the server says that the turn is being cancelled", async () => {
+    const user = userEvent.setup();
+    render(view());
+    const turn = { turnId: "turn-7", startedAtMs: 0, cancelling: true };
+    act(() =>
+      useAgentSessionStore.getState().hydrate({
+        asOfSeq: 9,
+        turns: { limit: 3, running: 1, queued: 0 },
+        sessions: [
+          {
+            workerId: ID,
+            provider: "claude_code",
+            sessionKey: "own",
+            model: "",
+            cwd: "/w",
+            capabilities: {
+              partialDeltas: true,
+              resume: true,
+              nativeCost: true,
+              permissionModes: [],
+              cancelGranularity: "graceful",
+              interruptMidturn: false,
+              worktreeAware: true,
+              interactivePermissions: true,
+            },
+            trustTier: "standard",
+            startedAtMs: 0,
+            turn,
+            openPermissions: [],
+          },
+        ],
+      }),
+    );
+    const cancel = screen.getByRole("button", { name: "Cancel Turn" });
+    expect(cancel).toHaveAttribute("aria-busy", "true");
+    await user.click(cancel);
+    expect(agentCancel).not.toHaveBeenCalled();
   });
 
   it("keeps the cancel of a turn that has no id yet", async () => {

@@ -83,6 +83,7 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
   };
 
   const cancel = (): void => {
+    if (stopping) return;
     if (running === null) {
       // The turn has no id before its first event: useAgentSessionEvents sends the cancel then.
       useAgentSessionStore.getState().requestCancel(id);
