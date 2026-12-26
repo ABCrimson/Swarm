@@ -8,8 +8,10 @@ import { momentOf } from "#lib/recorder/as-of";
 import {
   type Answers,
   askedOf,
+  asksAhead,
   type CallState,
   callStates,
+  type HeardAsks,
   heardCalls,
   type KnownCall,
   NO_ANSWERS,
@@ -154,6 +156,8 @@ export interface ThreadTurn {
   readonly items: readonly TurnItem[];
   /** The questions that came after it, of a sub-agent that went on: no turn of the thread is theirs. */
   readonly later: readonly Ask[];
+  /** What the chat alone has heard of the questions about its recorded calls. */
+  readonly ahead: HeardAsks;
   /** The files a result says it wrote, relative to the thread's worktree. */
   readonly files: readonly string[];
   readonly receipt: Receipt;
@@ -523,6 +527,7 @@ function recordedItems(
   turn: Turn,
   answers: Answers,
   provider: string | null,
+  ahead: HeardAsks,
 ): TurnItem[] {
   const { log } = recording;
   const items: TurnItem[] = [];
@@ -547,7 +552,7 @@ function recordedItems(
     if (!isSaid(words)) continue;
     items.push({ kind: "say", seq, at: log.timeOf(seq), text: words, ...cutAt(partial) });
   }
-  const calls = recordedCalls(recording, turn, answers, refusals);
+  const calls = recordedCalls(recording, turn, answers, refusals, ahead);
   const steps = new Map(
     stepsOf(calls, provider, partlyLoaded(recording, turn)).map((one) => [one.seq, one]),
   );
@@ -668,6 +673,7 @@ function tailTurns(
   recording: Recording,
   lane: Lane | undefined,
   recorded: ReadonlyMap<string, Turn>,
+  ahead: ReadonlyMap<string, HeardAsks>,
 ): { readonly turns: ReadonlyMap<string, TailTurn>; readonly messages: readonly OwnMessage[] } {
   const { items, streaming, currentTurnId = null } = tail;
   const newest = recording.log.seqAt(Number.POSITIVE_INFINITY);
@@ -696,7 +702,8 @@ function tailTurns(
       const turn = recorded.get(id);
       const here = new Set(calls.map(({ call }) => call.seq));
       // The chat may have come in the middle of the turn, and one that it missed can be open.
-      const before = turn === undefined ? [] : recordedCalls(recording, turn, answers);
+      const before =
+        turn === undefined ? [] : recordedCalls(recording, turn, answers, [], ahead.get(id));
       const missed = before.filter(({ call }) => !here.has(call.seq));
       const known = [...missed, ...calls];
       const partial = turn !== undefined && partlyLoaded(recording, turn);
@@ -811,16 +818,23 @@ function isWhole({ tears }: Recording, lane: Lane | undefined, seq: number): boo
   return spawn !== null && tears.every(({ fromSeq, toSeq }) => toSeq <= spawn || fromSeq >= seq);
 }
 
+const NONE_AHEAD: HeardAsks = new Map();
+
+const sameAsks = (a: HeardAsks, b: HeardAsks): boolean =>
+  a.size === b.size && [...a].every(([call, asked]) => b.get(call) === asked);
+
 /** Whether `old` still says all there is of `turn`: nothing new was heard, and no question moved. */
 function stands(
   old: ThreadTurn,
   turn: Turn,
   later: readonly Ask[],
+  ahead: HeardAsks,
   recording: Recording,
   answers: Answers,
 ): boolean {
   return (
     old.turn === turn &&
+    sameAsks(old.ahead, ahead) &&
     old.later.length === later.length &&
     old.later.every(
       ({ request, answer }, index) =>
@@ -961,7 +975,8 @@ export function turnsOf(
   const known = new Map(previous.map((turn) => [turn.id, turn]));
   const answers = tail.answers ?? NO_ANSWERS;
   const recorded = new Map((lane?.turns ?? []).map((turn) => [turn.id, turn]));
-  const heard = tailTurns(tail, recording, lane, recorded);
+  const aheads = asksAhead(recording, recorded, tail.items, lane?.root ?? null, answers);
+  const heard = tailTurns(tail, recording, lane, recorded, aheads);
   const asks = laterAsks(lane, answers);
   let count = 0;
   const turns = draftsOf(recording, thread, tail, heard, known).map((draft): ThreadTurn => {
@@ -976,6 +991,7 @@ export function turnsOf(
     const wordless = prompt === null ? wordlessOf(recording, turn) : null;
     const live = heard.turns.get(id)?.items ?? [];
     const later = asks.get(id) ?? NONE_LATER;
+    const ahead = aheads.get(id) ?? NONE_AHEAD;
     const old = known.get(id);
     if (
       old !== undefined &&
@@ -985,13 +1001,13 @@ export function turnsOf(
       old.wordless === wordless &&
       sameWords(old.prompt, prompt) &&
       (unstarted === null
-        ? stands(old, turn, later, recording, answers)
+        ? stands(old, turn, later, ahead, recording, answers)
         : old.turn.endSeq === turn.endSeq && old.turn.at === turn.at)
     ) {
       return old;
     }
     const logged = isRecorded
-      ? recordedItems(recording, turn, answers, lane?.provider ?? null)
+      ? recordedItems(recording, turn, answers, lane?.provider ?? null, ahead)
       : [];
     const items = [...logged, ...live];
     return {
@@ -1003,6 +1019,7 @@ export function turnsOf(
       turn,
       items,
       later,
+      ahead,
       files: filesOf(items, lane),
       receipt: receiptOf(turn, items),
     };

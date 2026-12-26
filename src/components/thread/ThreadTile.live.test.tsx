@@ -1631,6 +1631,111 @@ describe("the tile while its thread lives", () => {
     );
   });
 
+  // The recording is up to 250 ms behind the chat, and longer while a read of the log hangs.
+  describe("a call that the recording has, and whose question only the chat has heard", () => {
+    const RM = { command: "rm -rf old" };
+    const question = (seq: number, more: object = { toolUseId: "c2" }) =>
+      event(seq, "agent_permission_request", {
+        turnId: "A",
+        requestId: "q",
+        tool: "Bash",
+        input: RM,
+        ...more,
+      });
+    const ends = (seq: number, by: string, decision?: string) =>
+      event(seq, "agent_permission_resolved", {
+        turnId: "A",
+        requestId: "q",
+        by,
+        ...(decision !== undefined && { decision }),
+      });
+    const steps = () => turns()[0]?.steps;
+
+    it.each([
+      ["names it", { toolUseId: "c2" }],
+      ["names no call", {}],
+    ])("does not run while that is open and %s", (_, more) => {
+      hear([spawned, calls(2, "A", "Bash", RM)]);
+      const { rerender } = render(<Thread />);
+      expect(steps()).toEqual(["Running rm -rf old"]);
+      hear([question(3, more)], false);
+      expect(card()).not.toBeNull();
+      expect(steps()).toEqual([]);
+      // The recording that holds it as well says the same.
+      log.push(question(3, more));
+      hear([]);
+      rerender(<Thread />);
+      expect(steps()).toEqual([]);
+      expect(card()).not.toBeNull();
+    });
+
+    it("goes by the answer that the chat has heard", () => {
+      const [asked, allowed] = [question(3), ends(4, "user", "allow")];
+      hear([spawned, calls(2, "A", "Bash", RM)]);
+      const { rerender } = render(<Thread />);
+      hear([asked], false);
+      expect(steps()).toEqual([]);
+      hear([allowed], false);
+      expect(steps()).toEqual(["Running rm -rf old"]);
+      log.push(asked, allowed);
+      hear([]);
+      rerender(<Thread />);
+      expect(steps()).toEqual(["Running rm -rf old", "Allowed rm -rf old"]);
+    });
+
+    it.each([
+      ["denied", ends(4, "user", "deny"), "Not Run rm -rf old"],
+      ["withdrawn", ends(4, "provider"), "Requested rm -rf old"],
+    ])("is not said to run once that was %s", (_, end, step) => {
+      hear([spawned, calls(2, "A", "Bash", RM)]);
+      render(<Thread />);
+      hear([question(3), end], false);
+      expect(steps()).toEqual([step]);
+    });
+
+    it("holds up those behind it", () => {
+      const read = (seq: number) => calls(seq, "A", "Read", { file_path: `/w/${seq}` });
+      hear([spawned, read(2), read(3)]);
+      render(<Thread />);
+      expect(steps()).toEqual(["Reading /w/2", "Reading /w/3"]);
+      const about = { toolUseId: "c2", tool: "Read", input: { file_path: "/w/2" } };
+      hear([question(4, about), read(5)], false);
+      expect(steps()).toEqual(["Requested /w/3", "Requested /w/5"]);
+    });
+
+    it("does not run where the chat began after it, and a read of the log hangs", () => {
+      const read = (seq: number) => calls(seq, "A", "Read", { file_path: `/w/${seq}` });
+      hear([spawned, read(2)]);
+      act(() => {
+        useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+        chat().setSession(W, session, 2);
+      });
+      feed.state = { ...(feed.state as FeedState), status: "failed", error: "x" };
+      render(<Thread />);
+      const about = { toolUseId: "c2", tool: "Read", input: { file_path: "/w/2" } };
+      hear([question(3, about)], false);
+      expect(steps()).toEqual([]);
+      expect(card()).not.toBeNull();
+      hear([read(4)], false);
+      expect(steps()).toEqual(["Requested /w/4"]);
+    });
+
+    it("is the one that the question names, and no other with its id", () => {
+      const same = (seq: number, command: string) =>
+        event(seq, "agent_tool_call", {
+          turnId: "A",
+          toolUseId: "c",
+          name: "commandExecution",
+          input: { command },
+        });
+      hear([spawned, same(2, "ls"), same(3, "rm -rf old")]);
+      render(<Thread />);
+      const input = { itemId: "c", command: "ls" };
+      hear([question(4, { tool: "commandExecution", input })], false);
+      expect(steps()).toEqual(["Running rm -rf old"]);
+    });
+  });
+
   it("does not call a command failed that was stopped while it ran", () => {
     const back = { turnId: "A", toolUseId: "c2", isError: true, content: STOPPED_RUNNING };
     hear([spawned, calls(2, "A", "Bash", COMMAND), event(3, "agent_tool_result", back)]);

@@ -3,6 +3,7 @@ import type { DomainEvent } from "#lib/event-bus";
 import {
   answerFor,
   askedOf,
+  asksAhead,
   type CallState,
   callStates,
   heardCalls,
@@ -336,6 +337,65 @@ describe("what a chat holds of two calls that are alike", () => {
 
   it("ties an open question to the one that has no result", () => {
     expect(states(row(1, "Exit code 2"), row(2), ask("q", "pending"))).toEqual(["ran", "held"]);
+  });
+});
+
+describe("what a chat has heard of a question before the recording has it", () => {
+  const RM = { command: "rm -rf old" };
+  const log = (...more: readonly (readonly [string, object])[]) => {
+    const fold = new LogFold();
+    const call = ["agent_tool_call", { toolUseId: "c", name: "Bash", input: RM }] as const;
+    fold.append(
+      [["agent_turn_dispatched", {}] as const, call, ...more].map(([type, payload], index) => ({
+        seq: index + 1,
+        ts: index,
+        type,
+        payload: { workerId: "w", turnId: "t", ...payload },
+      })),
+    );
+    return fold.snapshot(10_000);
+  };
+  const about = { requestId: "q", toolUseId: "c", tool: "Bash", input: RM };
+  const asked = ["agent_permission_request", about] as const;
+  const row = (id: string, state: string, more: object = {}, of: object = {}) => ({
+    kind: "permission",
+    id,
+    payload: { workerId: "w", turnId: "t", ...about, ...of },
+    state,
+    ...more,
+  });
+  const says = (recording: ReturnType<typeof log>, ...items: readonly object[]) =>
+    [
+      ...asksAhead(
+        recording,
+        recording.turns,
+        items as unknown as readonly AgentTranscriptItem[],
+        null,
+        new Map(),
+      ),
+    ].map(([turn, asks]) => [turn, ...asks]);
+
+  it("is of the call that the recording has", () => {
+    expect(says(log(), row("3", "pending"))).toEqual([["t", [2, "open"]]]);
+    expect(says(log(), row("3", "deny"))).toEqual([["t", [2, "denied"]]]);
+    // Nothing is tied to a call that does not wait, or of a turn that is not here.
+    expect(says(log(), row("3", "pending", {}, { toolUseId: "d" }))).toEqual([["t"]]);
+    expect(says(log(), row("3", "pending", {}, { turnId: "u" }))).toEqual([]);
+  });
+
+  it("is only of what the recording does not say itself", () => {
+    expect(says(log(asked), row("3", "deny"))).toEqual([]);
+    // One that the server listed before the log had acknowledged it.
+    const listed = { seq: null };
+    expect(says(log(), row("listed:t:q", "pending", listed))).toEqual([["t", [2, "open"]]]);
+    expect(says(log(asked), row("listed:t:q", "deny", listed))).toEqual([]);
+  });
+
+  it("ties one that names no call to the one that waits, though the chat never had them", () => {
+    const back = ["agent_tool_result", { toolUseId: "c", isError: true, content: "Boom" }] as const;
+    const again = ["agent_tool_call", { toolUseId: "d", name: "Bash", input: RM }] as const;
+    const nameless = { toolUseId: undefined };
+    expect(says(log(back, again), row("5", "pending", {}, nameless))).toEqual([["t", [4, "open"]]]);
   });
 });
 

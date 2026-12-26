@@ -107,8 +107,10 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 - **The live tail and the recording overlap.** The recording is published at most every 250 ms, and the agent
   chat's transcript is ahead of it. `turnsOf` joins the two: `tailTurns` drops every row whose `seq` the recording
   has, and text that still streams, which has no `seq`, stands last. What streamed for a turn that the recording has
-  ended is dropped as well: its last block is there, whole or cut. Nothing else may add the two up, or words appear
-  twice or vanish for a moment.
+  ended is dropped as well: its last block is there, whole or cut. A question that the recording does not have yet is
+  no row, but it already holds up its call where the recording has that (`asksAhead` in `evidence.ts`), or the step
+  would say "Running" above the card that asks for it. Nothing else may add the two up, or words appear twice or
+  vanish for a moment.
 - **The log names the message of every turn, and its row holds the text** (`messages.ts`). So a reload and a second
   window show what was typed. This window's own copy comes first where it has one, found by the id it sent with the
   message (`clientRequestId`): the log keeps the first 256 KiB, with secrets taken out. A cut one says how much of it

@@ -174,12 +174,17 @@ const calledSo = <T extends Parameters<typeof namedCall>[0][number]>(
   input?: unknown,
 ): T | undefined => namedCall(calls, id, seq, input) ?? calls.find((call) => call.id === id);
 
-/** What the log holds of the calls of `turn`. */
+/** What a chat says of the questions about calls that a recording holds, by the seq of the call. */
+export type HeardAsks = ReadonlyMap<number, QuestionState>;
+const NONE_HEARD: HeardAsks = new Map();
+
+/** What the log holds of the calls of `turn`, and what a chat has `heard` since of the questions about them. */
 export function recordedCalls(
   recording: Recording,
   turn: Turn,
   answers: Answers = NO_ANSWERS,
   refusals: readonly Refusal[] = [],
+  heard: HeardAsks = NONE_HEARD,
 ): KnownCall[] {
   const { log, requests } = recording;
   const refused = new Set(
@@ -191,6 +196,10 @@ export function recordedCalls(
     if (request == null || request.callSeq === null) continue;
     const { callSeq: call, tool } = request;
     asked.set(call, askedAgain(asked.get(call), askedOf(request, answers.get(seq) ?? null), tool));
+  }
+  for (const { seq, name } of turn.calls) {
+    const says = heard.get(seq);
+    if (says !== undefined) asked.set(seq, askedAgain(asked.get(seq), says, name));
   }
   return turn.calls.map((call) => ({
     call,
@@ -255,6 +264,8 @@ export function askedRow(
 /** What a chat says of a call: the row that tells it, too. */
 export interface HeardCall extends KnownCall {
   readonly row: CallRow;
+  /** The last question about it. */
+  readonly ask: PermissionItem | null;
 }
 
 /** What the `items` of a chat hold of the calls of the turns that `holds` names, by turn, tied to their questions as the log ties them. */
@@ -277,6 +288,7 @@ export function heardCalls(
     ({ payload }) => payload.turnId,
   );
   const asked = new Map<CallRow, QuestionState | null>();
+  const last = new Map<CallRow, PermissionItem>();
   for (const ask of items) {
     if (ask.kind !== "permission" || holds?.(ask.payload.turnId) === false) continue;
     const { turnId, requestId, tool, input, suggestedDecision } = ask.payload;
@@ -304,7 +316,9 @@ export function heardCalls(
           rows.find(
             (one) => standsFor(one) && !asked.has(one) && mayBeResultOf(input, one.result?.content),
           ));
-    if (row !== undefined) asked.set(row, askedAgain(asked.get(row), says, tool));
+    if (row === undefined) continue;
+    asked.set(row, askedAgain(asked.get(row), says, tool));
+    last.set(row, ask);
   }
   return new Map(
     [...turns].flatMap(([turn, rows]) => {
@@ -320,9 +334,73 @@ export function heardCalls(
           call: { id, seq: Number(row.id), at, end, endSeq: null, name, input, failed },
           result: () => result?.content,
           asked: asked.get(row) ?? null,
+          ask: last.get(row) ?? null,
         };
       });
       return [[turn, calls]];
     }),
+  );
+}
+
+/** A call of the log as a chat would hold it that had heard it. */
+function rowOf({ worker, id: turnId }: Turn, call: ToolCall): CallRow {
+  const { id: toolUseId, seq, endSeq, name, input, failed: isError } = call;
+  const of = { workerId: worker, turnId, toolUseId };
+  return {
+    kind: "tool_call",
+    id: `${seq}`,
+    payload: { ...of, name, input },
+    ...(endSeq === null
+      ? { result: null }
+      : { result: { ...of, isError, content: null }, resultSeq: endSeq }),
+  };
+}
+
+const NO_TURNS: ReadonlyMap<string, HeardAsks> = new Map();
+
+/**
+ * What a chat has heard of the questions that `recording`, which is published a moment later, does not
+ * hold yet, by turn. `turns` are those of the worker that the recording has. The chat may have come
+ * after the call, so those that only the log holds stand beside its own.
+ */
+export function asksAhead(
+  recording: Recording,
+  turns: ReadonlyMap<string, Turn>,
+  items: readonly AgentTranscriptItem[],
+  root: string | null,
+  answers: Answers,
+): ReadonlyMap<string, HeardAsks> {
+  const { log, requests } = recording;
+  const newest = log.seqAt(Number.POSITIVE_INFINITY);
+  const isAhead = (ask: PermissionItem): boolean => {
+    const { turnId, requestId } = ask.payload;
+    const seq = askSeq(ask);
+    if (seq !== null) return seq > newest;
+    // The server listed it before its event was heard here.
+    const known = turns.get(turnId)?.requests ?? [];
+    return known.every((one) => requests.get(one)?.requestId !== requestId);
+  };
+  const asks = items.filter((row) => row.kind === "permission");
+  const ahead = new Set(asks.filter((ask) => turns.has(ask.payload.turnId) && isAhead(ask)));
+  if (ahead.size === 0) return NO_TURNS;
+  const asking = new Set([...ahead].map(({ payload }) => payload.turnId));
+  const own = items.filter((row) => row.kind === "tool_call" && row.isResultOnly !== true);
+  const here = new Set(own.map(({ id }) => Number(id)));
+  const missed = [...asking].flatMap((id) => {
+    const turn = turns.get(id);
+    const calls = turn?.calls.filter(({ seq }) => !here.has(seq)) ?? [];
+    return turn === undefined ? [] : calls.map((call) => rowOf(turn, call));
+  });
+  const calls = [...missed, ...own].sort((a, b) => Number(a.id) - Number(b.id));
+  const heard = heardCalls([...calls, ...asks], root, { holds: (id) => asking.has(id), answers });
+  return new Map(
+    [...heard].map(([turn, known]) => [
+      turn,
+      new Map(
+        known.flatMap(({ call, asked, ask }): [number, QuestionState][] =>
+          asked !== null && ask !== null && ahead.has(ask) ? [[call.seq, asked]] : [],
+        ),
+      ),
+    ]),
   );
 }
