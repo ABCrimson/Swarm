@@ -78,6 +78,34 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
  * persisted), so no gap in it is backfilled.
  */
 let replaying = false;
+/** Live {@link connectEventBus} connections: a remount can hold two for a moment. */
+let connections = 0;
+const attachHandlers = new Set<() => void>();
+
+/**
+ * Runs `handler` each time the live stream is attached: once it is connected
+ * (at once, when it already is), and after every daemon replay. From then on
+ * an event is either delivered or was in the log before, so a snapshot read
+ * in `handler` leaves no hole between the two. Returns the unsubscribe
+ * function.
+ */
+export function onAttached(handler: () => void): () => void {
+  attachHandlers.add(handler);
+  if (connections > 0) handler();
+  return () => {
+    attachHandlers.delete(handler);
+  };
+}
+
+function announceAttached(): void {
+  for (const handler of [...attachHandlers]) {
+    try {
+      handler();
+    } catch (err) {
+      console.error("event-bus: attach handler threw", err);
+    }
+  }
+}
 
 /**
  * Subscribes to one event type. The handler receives only events whose
@@ -185,6 +213,7 @@ function handleReplayMarker(marker: z.output<typeof ReplayMarkerSchema>): void {
   replaying = false;
   dispatchPendingBefore(Number.POSITIVE_INFINITY);
   setLastSeq(Math.max(getLastSeq(), marker.seq));
+  announceAttached();
 }
 
 /**
@@ -324,7 +353,10 @@ export async function connectEventBus(): Promise<() => void> {
       }
       handleIncoming(parsed.data);
     });
+    connections += 1;
+    announceAttached();
     return () => {
+      connections -= 1;
       offEvents();
       offReplay();
     };
@@ -376,10 +408,12 @@ export function waitFor(
   return promise;
 }
 
-/** Test-only: clears subscriptions, seq tracking, the replay window and any pending backfill retry. */
+/** Test-only: clears subscriptions and connections, seq tracking, the replay window and any pending backfill retry. */
 export function resetEventBus(): void {
   handlers.clear();
   wildcard.clear();
+  attachHandlers.clear();
+  connections = 0;
   setLastSeq(0);
   backfilling = false;
   replaying = false;

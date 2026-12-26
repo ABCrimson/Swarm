@@ -20,12 +20,16 @@ use super::{
     NO_SWARM_TURN, PERMISSION_DECISION_TIMEOUT, PERMISSION_TIMED_OUT, TURN_CANCELLED,
     TURN_ENDED_WITHOUT_RESULT, UNSUPPORTED_REQUEST,
 };
-use crate::agent::adapter::{AgentTurnStatus, PermissionDecision, PermissionId, TurnId};
+use crate::agent::adapter::{
+    AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnId,
+};
+use crate::agent::snapshot::{OpenAsk, bounded_input, bounded_message};
+use crate::clock;
 use crate::error::AppError;
 use crate::events::{
     AgentBlockPayload, AgentModelChangedPayload, AgentPermissionRequestPayload,
     AgentToolCallPayload, AgentToolResultPayload, AgentTurnDeltaPayload, AgentTurnSettledPayload,
-    ModelChangeScope, SwarmEvent,
+    ModelChangeScope, Provenance, SwarmEvent,
 };
 
 /// Best-effort classification of a CLI-decided denial into the three
@@ -211,12 +215,12 @@ fn recover_unreadable(shared: &Arc<Shared>, line: &str, error: &serde_json::Erro
 
 fn handle_init(shared: &Arc<Shared>, init: &InitLine) {
     if let Some(session_id) = &init.session_id
-        && *session_id != shared.session_key
+        && *session_id != shared.facts.session_key
     {
         tracing::warn!(
             worker_id = %shared.worker_id,
             %session_id,
-            session_key = %shared.session_key,
+            session_key = %shared.facts.session_key,
             "claude code: the CLI reports a different session id than the one it was started with"
         );
     }
@@ -465,13 +469,15 @@ fn handle_model_fallback(shared: &Arc<Shared>, fallback: ModelRefusalFallbackLin
     if fallback.scope.as_deref() == Some("local") {
         return;
     }
-    let turn_id = shared
-        .state
-        .lock()
-        .turn
-        .as_ref()
-        .filter(|turn| turn.running)
-        .map(|turn| turn.id.clone());
+    let turn_id = {
+        let mut inner = shared.state.lock();
+        inner.model_now = Some(fallback.fallback_model.clone());
+        inner
+            .turn
+            .as_ref()
+            .filter(|turn| turn.running)
+            .map(|turn| turn.id.clone())
+    };
     shared
         .sink
         .emit(SwarmEvent::AgentModelChanged(AgentModelChangedPayload {
@@ -505,6 +511,11 @@ fn handle_control_request(shared: &Arc<Shared>, request: ControlRequestLine) {
 /// where the user answers it, so a one-tap Allow would pass its input
 /// through unanswered); the latter is still reported, as a denial.
 fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanUseTool) {
+    let asked_at_ms = clock::unix_millis();
+    // Before the lock: a large input takes a while to serialize.
+    let (listed_input, input_cut) = bounded_input(&ask.input);
+    let message = ask.message();
+    let (listed_message, message_cut) = bounded_message(message.as_deref());
     let turn_id = {
         let mut guard = shared.state.lock();
         let inner = &mut *guard;
@@ -518,6 +529,21 @@ fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanU
                             turn_id: turn.id.clone(),
                             tool_use_id: ask.tool_use_id.clone(),
                             input: ask.input.clone(),
+                            open: OpenAsk::new(OpenPermission {
+                                request_id: request_id.clone(),
+                                seq: None,
+                                turn_id: turn.id.clone(),
+                                tool: ask.tool_name.clone(),
+                                input: listed_input,
+                                input_truncated: input_cut || message_cut,
+                                message: listed_message,
+                                asked_at_ms,
+                                expires_at_ms: i64::try_from(
+                                    PERMISSION_DECISION_TIMEOUT.as_millis(),
+                                )
+                                .ok()
+                                .map(|allowed| asked_at_ms.saturating_add(allowed)),
+                            }),
                         },
                     );
                 }
@@ -563,19 +589,24 @@ fn handle_can_use_tool(shared: &Arc<Shared>, request_id: PermissionId, ask: CanU
         ));
         return;
     }
-    shared.sink.emit(SwarmEvent::AgentPermissionRequest(
-        AgentPermissionRequestPayload {
+    let written = shared.sink.emit_awaiting_seq(
+        SwarmEvent::AgentPermissionRequest(AgentPermissionRequestPayload {
             worker_id: shared.worker_id,
             turn_id,
             request_id: request_id.clone(),
-            message: ask.message(),
+            message,
             tool: ask.tool_name,
             input: ask.input,
             // Pending: the human decides.
             suggested_decision: None,
             denial_subclass: None,
-        },
-    ));
+        }),
+        Provenance::default(),
+    );
+    // The answer can come before this line runs; then nobody needs the seq.
+    if let Some(ask) = shared.state.lock().asks.get_mut(&request_id) {
+        ask.open.written_as(written);
+    }
     expire_ask(shared, request_id);
 }
 

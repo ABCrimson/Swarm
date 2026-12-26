@@ -44,6 +44,7 @@ macro_rules! command_list {
                 agent_probe,
                 agent_permission_respond,
                 set_agent_concurrency,
+                list_agent_sessions,
                 // App config
                 read_config,
                 write_config,

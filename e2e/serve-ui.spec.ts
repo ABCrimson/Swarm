@@ -1,5 +1,6 @@
 import { expect, SwarmApp, test } from "./fixtures.ts";
-import { installSwarmd } from "./swarmd-ws.ts";
+import { agentSessions, type FakeSwarmd, installSwarmd } from "./swarmd-ws.ts";
+import type { DomainEventFrame } from "./tauri-ipc.ts";
 import { AGENT_WORKER, AGENT_WORKER_NAME, EventLog, openWorkerChat } from "./transcript.ts";
 
 // The `pnpm build:web` bundle that `swarmd --serve-ui` serves: `wsTransport`
@@ -238,5 +239,185 @@ test.describe("swarmd --serve-ui", () => {
     await expect(refusal).toHaveCount(1);
     expect(daemon.accepted).toHaveLength(1);
     expect(daemon.hellos.slice(1).map((hello) => hello.token)).toEqual([TOKEN]);
+  });
+});
+
+/** The agent worker as a cold attach lists it: Rust's `WorkerInfo`. */
+const LISTED_AGENT = { ...SNAPSHOT_WORKER, id: AGENT_WORKER, name: AGENT_WORKER_NAME };
+
+/** Rust's `AgentSessionSnapshot` of the session that `started` announced. */
+function listedSession(started: DomainEventFrame | undefined, openPermissions: readonly unknown[]) {
+  return {
+    ...started?.payload,
+    trustTier: "standard",
+    startedAtMs: started?.ts,
+    turn: { turnId: "t1", startedAtMs: started?.ts, cancelling: false },
+    openPermissions,
+  };
+}
+
+/** Rust's `OpenPermission` for a logged request, with its input whole or cut. */
+function listedQuestion(event: DomainEventFrame, cut?: unknown) {
+  const { requestId, turnId, tool, input, message } = event.payload;
+  return {
+    requestId,
+    seq: event.seq,
+    turnId,
+    tool,
+    input: cut ?? input,
+    inputTruncated: cut !== undefined,
+    message,
+    askedAtMs: event.ts,
+    expiresAtMs: null,
+  };
+}
+
+test.describe("swarmd --serve-ui: an agent that is asking when the page loads", () => {
+  test("the question is back after a reload, and Allow sends one answer", async ({ page }) => {
+    const events = new EventLog();
+    const session = events.agentWorker();
+    const ask = events.pendingApproval(AGENT_WORKER, "t1");
+    let open = true;
+    const daemon: FakeSwarmd = await installSwarmd(page, {
+      token: TOKEN,
+      log: [...session, ask],
+      replies: {
+        list_workers: [LISTED_AGENT],
+        list_agent_sessions: () =>
+          agentSessions(daemon.headSeq, [
+            listedSession(session[1], open ? [listedQuestion(ask)] : []),
+          ]),
+        agent_permission_respond: () => {
+          open = false;
+          return null;
+        },
+      },
+    });
+    const app = new SwarmApp(page);
+    await page.goto(`/#t=${TOKEN}`);
+    await app.waitUntilReady();
+    await page.reload();
+    await app.waitUntilReady();
+
+    const chat = await openWorkerChat(app, AGENT_WORKER_NAME);
+    const request = chat.getByRole("group", { name: "Permission Request: Bash" });
+    await expect(request).toContainText("git push origin swarm/lint-fixer");
+    await request.getByRole("button", { name: "Allow" }).click();
+
+    await expect(request).toContainText("Allowed");
+    expect(daemon.rpcs.filter((rpc) => rpc.cmd === "agent_permission_respond")).toEqual([
+      {
+        cmd: "agent_permission_respond",
+        args: { workerId: AGENT_WORKER, requestId: "req_t1", decision: "allow" },
+      },
+    ]);
+  });
+
+  test("a Codex file change shows its patch from the log before Allow can be pressed", async ({
+    page,
+  }) => {
+    const events = new EventLog();
+    const [spawned, started] = events.agentWorker();
+    if (!spawned || !started) throw new Error("agentWorker() gave no session");
+    const codex = { ...started, payload: { ...started.payload, provider: "codex" } };
+    const call = events.event("agent_tool_call", {
+      workerId: AGENT_WORKER,
+      turnId: "t1",
+      toolUseId: "patch-1",
+      name: "fileChange",
+      input: { changes: [{ path: "/work/repo/src/lib/format.ts", kind: "update" }] },
+    });
+    const ask = events.event("agent_permission_request", {
+      workerId: AGENT_WORKER,
+      turnId: "t1",
+      requestId: "7",
+      tool: "fileChange",
+      input: { itemId: "patch-1" },
+    });
+    const daemon: FakeSwarmd = await installSwarmd(page, {
+      token: TOKEN,
+      log: [spawned, codex, call, ask],
+      replies: {
+        list_workers: [LISTED_AGENT],
+        list_agent_sessions: () =>
+          agentSessions(daemon.headSeq, [listedSession(codex, [listedQuestion(ask)])]),
+      },
+    });
+    const app = new SwarmApp(page);
+    await page.goto(`/#t=${TOKEN}`);
+    await app.waitUntilReady();
+
+    const chat = await openWorkerChat(app, AGENT_WORKER_NAME);
+    const request = chat.getByRole("group", { name: "Permission Request: fileChange" });
+    await expect(request).toContainText("/work/repo/src/lib/format.ts");
+    await request.getByRole("button", { name: "Allow" }).click();
+
+    await expect(request).toContainText("Allowed");
+    const cmds = daemon.commands;
+    expect(cmds.indexOf("events_since")).toBeLessThan(cmds.indexOf("agent_permission_respond"));
+  });
+
+  test("a 200 KiB request cannot be allowed until all of it was read and shown", async ({
+    page,
+  }) => {
+    const events = new EventLog();
+    const session = events.agentWorker();
+    const content = `${"x".repeat(200 * 1024)}THE END`;
+    const ask = events.event("agent_permission_request", {
+      workerId: AGENT_WORKER,
+      turnId: "t1",
+      requestId: "r1",
+      tool: "Write",
+      input: { file_path: "/work/repo/big.txt", content },
+    });
+    const part = { file_path: "/work/repo/big.txt", content: content.slice(0, 60_000) };
+    const daemon: FakeSwarmd = await installSwarmd(page, {
+      token: TOKEN,
+      log: [...session, ask],
+      replies: {
+        list_workers: [LISTED_AGENT],
+        list_agent_sessions: () =>
+          agentSessions(daemon.headSeq, [listedSession(session[1], [listedQuestion(ask, part)])]),
+      },
+    });
+    const app = new SwarmApp(page);
+    await page.goto(`/#t=${TOKEN}`);
+    await app.waitUntilReady();
+
+    const chat = await openWorkerChat(app, AGENT_WORKER_NAME);
+    const request = chat.getByRole("group", { name: "Permission Request: Write" });
+    const allow = request.getByRole("button", { name: "Allow" });
+    // Every character past the first 500 of the whole value is counted, so the whole value is here.
+    await expect(request).toContainText(`${content.length - 500} More Characters`);
+    await expect(request.getByRole("button", { name: "Deny" })).toBeEnabled();
+    await expect(allow).toBeDisabled();
+
+    await request.getByRole("button", { name: "Show All" }).click();
+    await expect(request).toContainText("THE END");
+    await expect(allow).toBeEnabled();
+  });
+
+  test("a daemon too old for the list still attaches, and a live question can be answered", async ({
+    page,
+  }) => {
+    const events = new EventLog();
+    const daemon = await installSwarmd(page, {
+      token: TOKEN,
+      unknown: ["list_agent_sessions"],
+      replies: { list_workers: [LISTED_AGENT] },
+    });
+    const app = new SwarmApp(page);
+    await page.goto(`/#t=${TOKEN}`);
+    await app.waitUntilReady();
+    await expect.poll(() => daemon.commands).toContain("list_agent_sessions");
+
+    daemon.publish([...events.agentWorker(), events.pendingApproval(AGENT_WORKER, "t1")]);
+
+    const chat = await openWorkerChat(app, AGENT_WORKER_NAME);
+    const request = chat.getByRole("group", { name: "Permission Request: Bash" });
+    await request.getByRole("button", { name: "Deny" }).click();
+    await expect(request).toContainText("Denied");
+    // The refusal is an answer: a list that failed to be read would have been asked for again by now.
+    expect(daemon.commands.filter((cmd) => cmd === "list_agent_sessions")).toHaveLength(1);
   });
 });

@@ -1,0 +1,19 @@
+# The turn's own approval (id 11) and those of two sub-agents (12 and 13, each
+# on its own thread and turn). The sub-agents' turns complete first, the second
+# with a payload that cannot be decoded, and neither approval is withdrawn by a
+# serverRequest/resolved. The message after them says both were read.
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001
+#DIRECTIVE EXPECT_REQUEST turn/start
+#DIRECTIVE RESPOND_TURN_START 019a7c00-0000-7000-8000-0000000000e3
+{"id":11,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"@THREAD","turnId":"@TURN","itemId":"cmd-1","startedAtMs":1790201250000,"environmentId":null,"command":"cargo test","cwd":"/work"}}
+{"id":12,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"019a7c00-0000-7000-8000-00000000fff1","turnId":"sub-turn-1","itemId":"cmd-2","startedAtMs":1790201250100,"environmentId":null,"command":"cargo bench","cwd":"/work"}}
+{"id":13,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"019a7c00-0000-7000-8000-00000000fff2","turnId":"sub-turn-2","itemId":"cmd-3","startedAtMs":1790201250200,"environmentId":null,"command":"cargo doc","cwd":"/work"}}
+{"method":"turn/completed","params":{"threadId":"019a7c00-0000-7000-8000-00000000fff1","turn":{"id":"sub-turn-1","items":[],"itemsView":"notLoaded","status":"interrupted","error":null,"startedAt":1790201250,"completedAt":1790201251,"durationMs":300}}}
+{"method":"turn/completed","params":{"threadId":"019a7c00-0000-7000-8000-00000000fff2","turn":{"id":"sub-turn-2","items":[],"status":"completed","error":null,"durationMs":"x"}}}
+{"method":"item/completed","params":{"threadId":"@THREAD","turnId":"@TURN","completedAtMs":1790201251500,"item":{"type":"agentMessage","id":"msg-1","text":"The sub-agents are done."}}}
+#DIRECTIVE EXPECT_RESPONSE 11
+{"method":"turn/completed","params":{"threadId":"@THREAD","turn":{"id":"@TURN","items":[],"itemsView":"notLoaded","status":"completed","error":null,"startedAt":1790201250,"completedAt":1790201252,"durationMs":700}}}

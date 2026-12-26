@@ -17,7 +17,9 @@ use crate::agent::adapter::AgentSession;
 
 use super::process::{LeasedChild, StdinWriter};
 use super::wire::ControlResponse;
-use crate::agent::adapter::{ExitSummary, PermissionId, SessionKey, TurnId};
+use crate::agent::adapter::{ExitSummary, PermissionId, TurnId};
+use crate::agent::snapshot::{OpenAsk, SessionFacts};
+use crate::clock;
 use crate::events::EventSink;
 use crate::worker::proc::StderrTail;
 
@@ -27,6 +29,8 @@ use crate::worker::proc::StderrTail;
 /// it. Dropped when the turn settles.
 pub(super) struct TurnState {
     pub(super) id: TurnId,
+    /// When the session accepted the turn, Unix ms.
+    pub(super) started_at_ms: i64,
     /// The CLI is executing this turn, as opposed to it still waiting in
     /// the CLI's queue behind work the CLI started itself (module doc,
     /// "Turn ownership"). Only a running turn receives frames.
@@ -56,6 +60,7 @@ impl TurnState {
     pub(super) fn new(id: TurnId, running: bool) -> Self {
         Self {
             id,
+            started_at_ms: clock::unix_millis(),
             running,
             cancelling: false,
             open_block: None,
@@ -79,6 +84,8 @@ pub(super) struct PendingAsk {
     pub(super) turn_id: TurnId,
     pub(super) tool_use_id: String,
     pub(super) input: Value,
+    /// The question as the session list shows it.
+    pub(super) open: OpenAsk,
 }
 
 /// Mutable state shared by [`ClaudeCodeSession`]'s methods and the reader
@@ -94,6 +101,9 @@ pub(super) struct Inner {
     /// The previous `result`'s running `total_cost_usd` (see
     /// [`advance_cost`]).
     pub(super) cost_baseline: Option<f64>,
+    /// The model a session-wide fallback left; `None` while the announced
+    /// one answers.
+    pub(super) model_now: Option<String>,
     /// Open `can_use_tool` asks by control request id.
     pub(super) asks: HashMap<PermissionId, PendingAsk>,
     /// Host-initiated control requests awaiting their `control_response`.
@@ -128,9 +138,10 @@ pub(super) enum Stop {
 pub(super) struct Shared {
     pub(super) worker_id: Uuid,
     pub(super) sink: EventSink,
-    /// Stable for the session's lifetime: the worker id passed as
-    /// `--session-id`, or the key passed to `--resume`.
-    pub(super) session_key: SessionKey,
+    /// What the session announced; fixed for its lifetime. Its
+    /// `session_key` is the worker id passed as `--session-id`, or the key
+    /// passed to `--resume`.
+    pub(super) facts: SessionFacts,
     pub(super) state: parking_lot::Mutex<Inner>,
     pub(super) stdin: StdinWriter,
     pub(super) status: watch::Sender<Status>,

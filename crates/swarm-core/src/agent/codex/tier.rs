@@ -6,14 +6,13 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::Context as _;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::CLAUDE_MODEL_ALIASES;
 use super::home::CODEX_HOME_ENV;
 use super::protocol::{AskForApproval, SandboxMode, ThreadOpened};
 
-use crate::agent::adapter::{CancelGranularity, Capabilities};
+use crate::agent::adapter::{CancelGranularity, Capabilities, TrustTier};
 use crate::error::AppError;
 
 /// On Windows an npm install starts Codex through `codex.cmd`. `cmd.exe` looks
@@ -42,43 +41,29 @@ pub(super) fn child_env(home: &Path) -> anyhow::Result<HashMap<String, String>> 
     ]))
 }
 
-/// SWARM's spawn-time trust dial for Codex — the same three wire tokens
-/// as [`crate::agent::claude_code::ClaudeCodeTrustTier`], mapped onto
-/// Codex's `approvalPolicy` + `sandbox` (see `policy`).
-/// [`crate::agent::adapter::AgentSpawnSpec::permission_mode`] is parsed by `parse_trust_tier`,
-/// which accepts only these tokens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CodexTrustTier {
-    /// Read-only: `untrusted` approvals + `read-only` sandbox.
-    Restricted,
-    /// Workspace writes, every non-trusted command asked about:
-    /// `untrusted` approvals + `workspace-write` sandbox.
-    Standard,
-    /// Workspace writes, the model decides when to ask: `on-request`
-    /// approvals + `workspace-write` sandbox.
-    WriteEnabled,
-}
-
-impl CodexTrustTier {
-    /// The tier's `approvalPolicy` and `sandbox`.
-    pub(super) fn policy(self) -> (AskForApproval, SandboxMode) {
-        match self {
-            Self::Restricted => (AskForApproval::Untrusted, SandboxMode::ReadOnly),
-            Self::Standard => (AskForApproval::Untrusted, SandboxMode::WorkspaceWrite),
-            Self::WriteEnabled => (AskForApproval::OnRequest, SandboxMode::WorkspaceWrite),
-        }
+/// Codex's `approvalPolicy` and `sandbox` for a tier:
+///
+/// - Restricted: read-only, `untrusted` approvals and the `read-only` sandbox;
+/// - Standard: workspace writes, every non-trusted command asked about,
+///   `untrusted` approvals and `workspace-write`;
+/// - WriteEnabled: workspace writes, the model decides when to ask,
+///   `on-request` approvals and `workspace-write`.
+pub(super) fn policy(tier: TrustTier) -> (AskForApproval, SandboxMode) {
+    match tier {
+        TrustTier::Restricted => (AskForApproval::Untrusted, SandboxMode::ReadOnly),
+        TrustTier::Standard => (AskForApproval::Untrusted, SandboxMode::WorkspaceWrite),
+        TrustTier::WriteEnabled => (AskForApproval::OnRequest, SandboxMode::WorkspaceWrite),
     }
 }
 
 /// Parses [`crate::agent::adapter::AgentSpawnSpec::permission_mode`]: `None` is
-/// [`CodexTrustTier::Standard`]; anything outside the three tokens —
+/// [`TrustTier::Standard`]; anything outside the three tokens —
 /// including Codex's own `"never"` — is refused rather than guessed at.
-pub(super) fn parse_trust_tier(raw: Option<&str>) -> Result<CodexTrustTier, AppError> {
+pub(super) fn parse_trust_tier(raw: Option<&str>) -> Result<TrustTier, AppError> {
     match raw {
-        None | Some("standard") => Ok(CodexTrustTier::Standard),
-        Some("restricted") => Ok(CodexTrustTier::Restricted),
-        Some("write_enabled") => Ok(CodexTrustTier::WriteEnabled),
+        None | Some("standard") => Ok(TrustTier::Standard),
+        Some("restricted") => Ok(TrustTier::Restricted),
+        Some("write_enabled") => Ok(TrustTier::WriteEnabled),
         Some(other) => Err(AppError::PermissionDenied(format!(
             "unrecognized codex trust tier {other:?} — refusing to spawn rather than guess an \
              approval policy"

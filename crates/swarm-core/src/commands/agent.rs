@@ -1,6 +1,7 @@
 //! Provider-agent commands: `agent_turn_started`, `agent_spawn`,
 //! `agent_send_turn`, `agent_cancel`, `agent_shutdown`, `agent_probe`,
-//! `agent_permission_respond` and `set_agent_concurrency`.
+//! `agent_permission_respond`, `set_agent_concurrency` and
+//! `list_agent_sessions`.
 //!
 //! Only `with_adapter!` knows which Rust adapter serves which
 //! [`ProviderId`]; `agent_spawn` and `agent_probe` use it. The commands
@@ -8,18 +9,20 @@
 //! `agent_permission_respond`, `agent_shutdown`) reach it through
 //! `ctx.agent_session_registry`, keyed by worker id, never by provider;
 //! `agent_send_turn` only queues the turn, and the scheduler looks the
-//! session up when it dispatches it.
+//! session up when it dispatches it. `list_agent_sessions` asks every
+//! session of that registry where it stands and acts on none.
 
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::agent::registry::AttachPermit;
 use crate::agent::{
-    AgentAdapter, AgentSession, AgentSpawnSpec, AgentTurnRequest, MAX_AGENT_CONCURRENCY,
-    MIN_AGENT_CONCURRENCY, PermissionDecision, ProviderId, TurnInput, TurnPriority,
+    AgentAdapter, AgentSession, AgentSessionSnapshot, AgentSpawnSpec, AgentTurnRequest,
+    MAX_AGENT_CONCURRENCY, MIN_AGENT_CONCURRENCY, PermissionDecision, ProviderId, TurnInput,
+    TurnPriority, TurnSlots,
 };
 use crate::error::AppError;
 use crate::events::{AgentTurnStartedPayload, Provenance, SwarmEvent};
@@ -434,21 +437,53 @@ async fn apply_agent_concurrency(
     ok_value(&ctx.scheduler.concurrency())
 }
 
+/// Result of [`list_agent_sessions`].
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSessionList {
+    /// The log head read before any session was asked: every session here is
+    /// at least as new as the event with this seq.
+    pub as_of_seq: u64,
+    /// The scheduler's turn slots.
+    pub turns: TurnSlots,
+    /// Every live session, oldest first.
+    pub sessions: Vec<AgentSessionSnapshot>,
+}
+
+/// Every live agent session with its running turn and open questions, and the
+/// turn slots, from memory: nothing is read from the log and no provider is
+/// asked. For a client that attaches after the events it would need.
+pub async fn list_agent_sessions(ctx: Ctx, _args: Value) -> Result<Value, Value> {
+    // First, and on its own line: a head read after the sessions could be
+    // newer than they are, and a client would skip events they do not hold.
+    let as_of_seq = ctx.engine.head_seq();
+    let turns = ctx.scheduler.slots();
+    ok_value(&AgentSessionList {
+        as_of_seq,
+        turns,
+        sessions: ctx.agent_session_registry.snapshot_all(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
     use std::mem::DropGuard;
     use std::path::{Path, PathBuf};
+    use std::sync::{Arc, OnceLock};
 
     use serde_json::json;
+    use tokio::sync::oneshot::error::TryRecvError;
     use tokio::task::JoinHandle;
 
     use super::*;
     use crate::agent::ClaudeCodeAdapter;
+    use crate::agent::adapter::{BoxFuture, ExitSummary};
     use crate::agent::child_leases::ChildLeases;
+    use crate::agent::listed_session;
     use crate::commands::test_support::{test_ctx, test_ctx_with_claude, test_ctx_with_codex};
     use crate::commands::worker::{kill_worker, spawn_worker};
-    use crate::events::EventSink;
+    use crate::events::{AgentSessionExitedPayload, EventSink};
     use crate::orchestration::DomainEvent;
     use crate::test_support::wait_for;
 
@@ -684,6 +719,157 @@ mod tests {
         );
         assert_eq!(second, json!(5));
         assert_eq!(first, json!(2), "the first reply names its own cap");
+    }
+
+    /// Through the dispatcher a remote client uses: nothing runs, a question
+    /// is open, it is answered, the worker is killed.
+    #[tokio::test]
+    async fn test_list_agent_sessions_follows_a_session_from_question_to_kill() {
+        let (ctx, dir, _events) =
+            test_ctx_with_claude(|sink| fake_claude(sink, "interactive_permission.mjs"));
+        let registry = crate::commands::Registry::new();
+        let list = async || {
+            registry
+                .dispatch_remote("list_agent_sessions", ctx.clone(), Value::Null)
+                .await
+                .expect("the list")
+        };
+        let empty = list().await;
+        assert_eq!(empty["sessions"], json!([]));
+        assert_eq!(
+            (&empty["turns"]["running"], &empty["turns"]["queued"]),
+            (&json!(0), &json!(0))
+        );
+
+        let cwd = dir.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let worker = agent_spawn(
+            ctx.clone(),
+            json!({ "config": { "name": "Asker", "cwd": cwd }, "provider": "claude_code" }),
+        )
+        .await
+        .expect("spawned");
+        agent_send_turn(
+            ctx.clone(),
+            json!({ "workerId": worker, "prompt": "Write probe1.txt" }),
+        )
+        .await
+        .expect("queued");
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let asking = loop {
+            let now = list().await;
+            if now["sessions"][0]["openPermissions"][0]["seq"].is_u64() {
+                break now;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no question was listed: {now}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let session = &asking["sessions"][0];
+        let question = &session["openPermissions"][0];
+        assert_eq!(session["workerId"], worker);
+        assert_eq!(asking["turns"]["running"], 1);
+        assert_eq!(question["turnId"], session["turn"]["turnId"]);
+        assert!(question["seq"].as_u64() <= Some(ctx.engine.head_seq()));
+
+        agent_permission_respond(
+            ctx.clone(),
+            json!({ "workerId": worker, "requestId": question["requestId"], "decision": "deny" }),
+        )
+        .await
+        .expect("answered");
+        assert_eq!(list().await["sessions"][0]["openPermissions"], json!([]));
+
+        kill_worker(ctx.clone(), json!({ "id": worker }))
+            .await
+            .expect("killed");
+        assert_eq!(list().await["sessions"], json!([]));
+    }
+
+    /// A session that emits an event while it is asked where it stands, and
+    /// answers once the log head has passed that event.
+    struct TalkingSession {
+        key: String,
+        listed: AgentSessionSnapshot,
+        sink: EventSink,
+        /// The seq of the event it emitted.
+        said_at: OnceLock<u64>,
+    }
+
+    impl AgentSession for TalkingSession {
+        fn session_key(&self) -> &String {
+            &self.key
+        }
+        fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+            let mut written = self.sink.emit_awaiting_seq(
+                SwarmEvent::AgentSessionExited(AgentSessionExitedPayload {
+                    worker_id: Uuid::nil(),
+                    exit_code: None,
+                    signal: None,
+                }),
+                Provenance::default(),
+            );
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            // The writer is its own thread, so waiting here cannot stop it.
+            let seq = loop {
+                match written.try_recv() {
+                    Ok(seq) => break seq,
+                    Err(error) => assert_eq!(error, TryRecvError::Empty),
+                }
+                assert!(std::time::Instant::now() < deadline, "never written");
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            self.said_at.set(seq).expect("asked once");
+            Some(self.listed.clone())
+        }
+        fn send_turn(&self, _: TurnInput) -> BoxFuture<'_, Result<String, AppError>> {
+            unreachable!("only listed")
+        }
+        fn await_turn_completion(&self, _: String) -> BoxFuture<'_, Result<(), AppError>> {
+            unreachable!("only listed")
+        }
+        fn cancel(&self, _: String) -> BoxFuture<'_, Result<(), AppError>> {
+            unreachable!("only listed")
+        }
+        fn respond_permission(
+            &self,
+            _: String,
+            _: PermissionDecision,
+        ) -> BoxFuture<'_, Result<(), AppError>> {
+            unreachable!("only listed")
+        }
+        fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+            unreachable!("only listed")
+        }
+    }
+
+    /// A client applies only the events past `asOfSeq`, so it must not cover
+    /// one that came while the sessions were being asked.
+    #[tokio::test]
+    async fn test_list_agent_sessions_reads_the_head_before_it_asks_a_session() {
+        let (ctx, _dir, _events) = test_ctx();
+        let id = Uuid::new_v4();
+        let session = Arc::new(TalkingSession {
+            key: id.to_string(),
+            listed: listed_session(id, 1),
+            sink: ctx.engine.sink(),
+            said_at: OnceLock::new(),
+        });
+        ctx.agent_session_registry
+            .begin_attach(id)
+            .unwrap()
+            .insert(Arc::clone(&session) as Arc<dyn AgentSession>)
+            .unwrap();
+
+        let list = list_agent_sessions(ctx.clone(), Value::Null).await.unwrap();
+
+        assert_eq!(list["sessions"][0]["workerId"], id.to_string());
+        let said_at = *session.said_at.get().expect("it was asked");
+        let as_of_seq = list["asOfSeq"].as_u64().expect("a seq");
+        assert!(as_of_seq < said_at, "{as_of_seq} covers event {said_at}");
     }
 
     #[test]
@@ -1118,6 +1304,11 @@ mod tests {
         fn session_key(&self) -> &crate::agent::SessionKey {
             &self.key
         }
+
+        fn snapshot(&self) -> Option<crate::agent::AgentSessionSnapshot> {
+            None
+        }
+
         fn send_turn(
             &self,
             _turn: TurnInput,

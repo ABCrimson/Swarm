@@ -160,10 +160,11 @@ function InjectDialog({
  * injection and queue belong to the webview chat, so a transport without
  * `localAiChat` (the `pnpm build:web` page) omits them.
  *
- * A worker with a live provider-adapter session (`#store/agent-sessions`)
- * gets `AgentChat` (turns routed to that session); every other worker
- * gets the webview `AIChat`, whose tools act on workers through their
- * PTYs.
+ * A worker with a provider-adapter session or its transcript
+ * (`#store/agent-sessions`) gets `AgentChat`: turns go to that session, and
+ * the chat stays readable after it ends, until the worker is killed. Every
+ * other worker gets the webview `AIChat`, whose tools act on workers
+ * through their PTYs.
  */
 export function WorkerAIPanel({
   workerId,
@@ -174,8 +175,15 @@ export function WorkerAIPanel({
   const [showInject, setShowInject] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const agentSession = useAgentSessionStore((s) => s.sessions.get(workerId));
+  const ended = useAgentSessionStore((s) => s.ended.get(workerId));
+  // A transcript without a session is one that ended, or one whose session the server has not named yet.
+  const agentChat = useAgentSessionStore(
+    (s) => s.sessions.has(workerId) || s.transcripts.has(workerId),
+  );
+  const provider = agentSession?.provider ?? ended?.provider;
+  const agentLabel = provider ? PROVIDER_LABELS[provider] : "Agent";
   const sessionModel = useSessionModel(workerId);
-  const webviewChat = !agentSession && hasCapability("localAiChat");
+  const webviewChat = !agentChat && hasCapability("localAiChat");
 
   const handleInject = (instruction: string) => {
     const outcome = injectInstruction(workerId, instruction);
@@ -259,11 +267,9 @@ export function WorkerAIPanel({
           }
           secondary={
             <div className={PANE_WRAPPER}>
-              <div className={PANE_LABEL}>
-                {agentSession ? PROVIDER_LABELS[agentSession.provider] : "AI Chat"}
-              </div>
+              <div className={PANE_LABEL}>{agentChat ? agentLabel : "AI Chat"}</div>
               <div className={PANE_BODY}>
-                {agentSession ? (
+                {agentChat ? (
                   <AgentChat key={workerId} workerId={workerId} />
                 ) : (
                   <AIChat key={workerId} workerId={workerId} />

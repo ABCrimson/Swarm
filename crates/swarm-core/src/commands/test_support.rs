@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver};
 
 use super::{Ctx, CtxInner};
 use crate::Paths;
+use crate::agent::scheduler::execute_turn;
 use crate::agent::{
     AgentScheduler, AgentSchedulerConfig, AgentSessionRegistry, ClaudeCodeAdapter, CodexAdapter,
 };
@@ -81,6 +82,12 @@ fn test_ctx_with_adapters(
     let message_bus = MessageBus::new();
     // Built like the runtime's: each Codex worker's home sits under `dir`.
     let codex_adapter = codex_adapter(CodexAdapter::new(sink.clone()).with_data_dir(&dir));
+    let agent_session_registry = AgentSessionRegistry::new();
+    // As in the runtime, a queued turn runs on its worker's live session.
+    let scheduler = AgentScheduler::new(AgentSchedulerConfig::default(), {
+        let (sessions, sink) = (agent_session_registry.clone(), sink.clone());
+        move |request| execute_turn(sessions.clone(), sink.clone(), request)
+    });
     let ctx = CtxInner {
         paths: Paths { data_dir: dir },
         registry: WorkerRegistry::new(),
@@ -91,11 +98,8 @@ fn test_ctx_with_adapters(
         shared_system: SharedSystem::new().unwrap(),
         claude_adapter: Arc::new(claude_adapter(sink.clone())),
         codex_adapter: Arc::new(codex_adapter),
-        agent_session_registry: AgentSessionRegistry::new(),
-        scheduler: Arc::new(AgentScheduler::new(
-            AgentSchedulerConfig::default(),
-            |_req| async {},
-        )),
+        agent_session_registry,
+        scheduler: Arc::new(scheduler),
         startup_notices: StartupNotices::default(),
         engine,
         sink,

@@ -53,11 +53,10 @@ export type PermissionDecision = z.infer<typeof PermissionDecisionSchema>;
 export const AgentTurnStatusSchema = z.enum(["ok", "error"]);
 
 /**
- * The spawn-time trust dial, mirroring both Rust's `ClaudeCodeTrustTier`
- * (`agent/claude_code.rs`) and `CodexTrustTier` (`agent/codex/tier.rs`) —
- * the same three wire tokens, each mapped by its adapter onto that
- * provider's own permission vocabulary. Neither mapping can express a
- * bypass-everything mode.
+ * The spawn-time trust dial, mirroring Rust's `TrustTier`
+ * (`agent/adapter.rs`). Each adapter maps the three tokens onto its
+ * provider's own permission vocabulary, and neither mapping can express
+ * a bypass-everything mode.
  */
 export const TrustTierSchema = z.enum(["restricted", "standard", "write_enabled"]);
 export type TrustTier = z.infer<typeof TrustTierSchema>;
@@ -233,3 +232,64 @@ export const AgentSessionExitedPayloadSchema = z.object({
   exitCode: z.int().nullish(),
   signal: z.string().nullish(),
 });
+
+// ── The list a client reads when it attaches ─────────
+
+/** Mirrors Rust's `TurnSlots`: turns running and waiting under the concurrency limit. */
+export const TurnSlotsSchema = z.object({
+  limit: z.int().nonnegative(),
+  running: z.int().nonnegative(),
+  queued: z.int().nonnegative(),
+});
+export type TurnSlots = z.infer<typeof TurnSlotsSchema>;
+
+/** Mirrors Rust's `OpenTurn`: the turn a session runs now. */
+export const OpenTurnSchema = z.object({
+  turnId: z.string(),
+  startedAtMs: z.int(),
+  cancelling: z.boolean(),
+});
+export type OpenTurn = z.infer<typeof OpenTurnSchema>;
+
+/**
+ * Mirrors Rust's `OpenPermission`: a question the provider is blocked on.
+ * `seq` is its event's, `null` while the log has not acknowledged it. With
+ * `inputTruncated`, `input` or `message` is a part of what the event holds.
+ */
+export const OpenPermissionSchema = z.object({
+  requestId: z.string(),
+  seq: z
+    .int()
+    .nonnegative()
+    .nullish()
+    .transform((seq) => seq ?? null),
+  turnId: z.string(),
+  tool: z.string(),
+  input: z.unknown(),
+  inputTruncated: z.boolean(),
+  message: z.string().nullish(),
+  askedAtMs: z.int(),
+  expiresAtMs: z.int().nullish(),
+});
+export type OpenPermission = z.infer<typeof OpenPermissionSchema>;
+
+/** Mirrors Rust's `AgentSessionSnapshot`: one live session, as the server holds it. */
+export const AgentSessionSnapshotSchema = AgentSessionStartedPayloadSchema.extend({
+  trustTier: TrustTierSchema,
+  startedAtMs: z.int(),
+  turn: OpenTurnSchema.nullish(),
+  openPermissions: z.array(OpenPermissionSchema),
+});
+export type AgentSessionSnapshot = z.infer<typeof AgentSessionSnapshotSchema>;
+
+/**
+ * Mirrors Rust's `AgentSessionList`, the `list_agent_sessions` command's
+ * result. `asOfSeq` is the log head read before the sessions were asked: what
+ * they say is at least that new.
+ */
+export const AgentSessionListSchema = z.object({
+  asOfSeq: z.int().nonnegative(),
+  turns: TurnSlotsSchema,
+  sessions: z.array(AgentSessionSnapshotSchema),
+});
+export type AgentSessionList = z.infer<typeof AgentSessionListSchema>;

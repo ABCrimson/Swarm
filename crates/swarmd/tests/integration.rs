@@ -12,7 +12,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc as std_mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc as std_mpsc};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -29,7 +30,15 @@ use tokio_tungstenite::tungstenite::{self, Message as WsMessage};
 use tokio_util::sync::DropGuard;
 
 use swarm_core::Paths;
-use swarm_core::events::{SwarmEvent, SystemLogPayload, WorkerKilledPayload};
+use swarm_core::agent::{
+    AgentSession, AgentSessionSnapshot, BoxFuture, CancelGranularity, Capabilities, ExitSummary,
+    OpenPermission, OpenTurn, PermissionDecision, PermissionId, ProviderId, SessionKey, TrustTier,
+    TurnId, TurnInput,
+};
+use swarm_core::error::AppError;
+use swarm_core::events::{
+    AgentPermissionRequestPayload, Provenance, SwarmEvent, SystemLogPayload, WorkerKilledPayload,
+};
 use swarm_core::lock::LockError;
 use swarm_core::protocol::{ClientFrame, PROTOCOL_VERSION, ServerFrame};
 use swarm_core::runtime::{Runtime, RuntimeConfig, RuntimeStartError};
@@ -1092,6 +1101,168 @@ async fn test_rpc_round_trip_list_workers() {
     let (ok, result, error) = rpc(&mut ws, "abc", "list_workers", json!({})).await;
     assert!(ok, "list_workers failed: {error:?}");
     assert_eq!(result, Some(json!([])));
+}
+
+/// A provider session blocked on one question, as an adapter's would be.
+struct AskingSession {
+    listed: AgentSessionSnapshot,
+    answers: tokio::sync::mpsc::UnboundedSender<(String, PermissionDecision)>,
+    answered: AtomicBool,
+}
+
+impl AgentSession for AskingSession {
+    fn session_key(&self) -> &SessionKey {
+        &self.listed.session_key
+    }
+    fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+        let mut now = self.listed.clone();
+        if self.answered.load(Ordering::SeqCst) {
+            now.open_permissions.clear();
+        }
+        Some(now)
+    }
+    fn send_turn(&self, _turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
+        Box::pin(async { Err(AppError::AgentSessionBusy) })
+    }
+    fn await_turn_completion(&self, _turn: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn cancel(&self, _turn: TurnId) -> BoxFuture<'_, Result<(), AppError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn respond_permission(
+        &self,
+        request: PermissionId,
+        decision: PermissionDecision,
+    ) -> BoxFuture<'_, Result<(), AppError>> {
+        self.answered.store(true, Ordering::SeqCst);
+        let _ = self.answers.send((request, decision));
+        Box::pin(async { Ok(()) })
+    }
+    fn shutdown(&self) -> BoxFuture<'_, Result<ExitSummary, AppError>> {
+        Box::pin(async {
+            Ok(ExitSummary {
+                exit_code: Some(0),
+                signal: None,
+            })
+        })
+    }
+}
+
+/// A question asked before a browser attached is on that browser's list, with
+/// the seq that finds its event, and its answer reaches the session. The
+/// first browser's next list no longer names it.
+#[tokio::test]
+async fn test_a_client_that_attaches_late_lists_and_answers_an_open_question() {
+    let server = TestServer::start().await;
+    let mut first = attach(&server).await;
+    let worker_id = uuid::Uuid::new_v4();
+    let request = AgentPermissionRequestPayload {
+        worker_id,
+        turn_id: "t1".to_owned(),
+        request_id: "r1".to_owned(),
+        tool: "Bash".to_owned(),
+        input: json!({ "command": "git push" }),
+        suggested_decision: None,
+        denial_subclass: None,
+        message: None,
+    };
+    let seq = server
+        .runtime
+        .sink
+        .emit_awaiting_seq(
+            SwarmEvent::AgentPermissionRequest(request.clone()),
+            Provenance::default(),
+        )
+        .await
+        .expect("written");
+    let (answers, mut answered) = tokio::sync::mpsc::unbounded_channel();
+    let session = AskingSession {
+        listed: AgentSessionSnapshot {
+            worker_id,
+            provider: ProviderId::ClaudeCode,
+            session_key: "key".to_owned(),
+            model: "opus".to_owned(),
+            trust_tier: TrustTier::Standard,
+            cwd: "/work".to_owned(),
+            capabilities: Capabilities {
+                partial_deltas: true,
+                resume: true,
+                native_cost: true,
+                permission_modes: vec!["standard".to_owned()],
+                cancel_granularity: CancelGranularity::Graceful,
+                interrupt_midturn: false,
+                worktree_aware: true,
+                interactive_permissions: true,
+            },
+            started_at_ms: 1,
+            turn: Some(OpenTurn {
+                turn_id: "t1".to_owned(),
+                started_at_ms: 2,
+                cancelling: false,
+            }),
+            open_permissions: vec![OpenPermission {
+                request_id: request.request_id,
+                seq: Some(seq),
+                turn_id: request.turn_id,
+                tool: request.tool,
+                input: request.input,
+                input_truncated: false,
+                message: None,
+                asked_at_ms: 3,
+                expires_at_ms: None,
+            }],
+        },
+        answers,
+        answered: AtomicBool::new(false),
+    };
+    server
+        .runtime
+        .agent_session_registry
+        .begin_attach(worker_id)
+        .expect("attachable")
+        .insert(Arc::new(session))
+        .expect("registered");
+
+    let mut second = attach(&server).await;
+    let (ok, list, error) = rpc(&mut second, "l", "list_agent_sessions", json!({})).await;
+    assert!(ok, "{error:?}");
+    let list = list.expect("a result");
+    let question = &list["sessions"][0]["openPermissions"][0];
+    assert_eq!(question["seq"], seq);
+    assert!(list["asOfSeq"].as_u64() >= Some(seq));
+
+    // The seq finds the whole event.
+    let (_, page, _) = rpc(
+        &mut second,
+        "e",
+        "events_since",
+        json!({ "afterSeq": seq - 1, "limit": 1 }),
+    )
+    .await;
+    assert_eq!(
+        page.expect("a page")[0]["payload"]["requestId"],
+        question["requestId"]
+    );
+
+    let (ok, _, error) = rpc(
+        &mut second,
+        "a",
+        "agent_permission_respond",
+        json!({ "workerId": worker_id, "requestId": question["requestId"], "decision": "allow" }),
+    )
+    .await;
+    assert!(ok, "{error:?}");
+    assert_eq!(
+        answered.try_recv(),
+        Ok(("r1".to_owned(), PermissionDecision::Allow)),
+        "the session has the answer by the time the client has its reply"
+    );
+    let (_, list, _) = rpc(&mut first, "l", "list_agent_sessions", json!({})).await;
+    assert_eq!(
+        list.expect("a result")["sessions"][0]["openPermissions"],
+        json!([])
+    );
 }
 
 /// The remote policy is enforced at the network boundary: secret config

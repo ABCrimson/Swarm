@@ -117,6 +117,18 @@ impl Default for AgentSchedulerConfig {
     }
 }
 
+/// The turn slots at one moment, for `list_agent_sessions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnSlots {
+    /// The concurrency cap ([`AgentScheduler::set_concurrency`]).
+    pub limit: usize,
+    /// Turns holding a slot.
+    pub running: usize,
+    /// Turns waiting for one, or for their worker's running turn.
+    pub queued: usize,
+}
+
 /// Clamps a requested concurrency limit into the accepted range — a
 /// limit of `0` would stall every queued turn forever.
 fn clamp_limit(limit: usize) -> usize {
@@ -140,6 +152,8 @@ pub struct AgentScheduler {
     /// Requests accepted by [`Self::enqueue`] and not yet dispatched —
     /// the backpressure counter behind [`AppError::QueueFull`].
     queued: Arc<AtomicUsize>,
+    /// Turns holding a slot; the dispatch loop writes it.
+    running: Arc<AtomicUsize>,
     /// The concurrency cap in force. The dispatch loop holds the
     /// receiver: it starts a turn only while fewer than this many run, and
     /// a new value wakes it.
@@ -181,11 +195,13 @@ impl AgentScheduler {
     {
         let (sender, receiver) = mpsc::unbounded_channel();
         let queued = Arc::new(AtomicUsize::new(0));
+        let running = Arc::new(AtomicUsize::new(0));
         let (limit, limit_receiver) = watch::channel(clamp_limit(config.concurrent_limit));
 
         tokio::spawn(dispatch_loop(
             receiver,
             queued.clone(),
+            running.clone(),
             limit_receiver,
             executor,
         ));
@@ -193,6 +209,7 @@ impl AgentScheduler {
         Self {
             sender,
             queued,
+            running,
             limit,
             concurrency_setting: tokio::sync::Mutex::new(()),
         }
@@ -232,6 +249,20 @@ impl AgentScheduler {
     /// [`Self::set_concurrency`] applied (clamped), or the configured one.
     pub fn concurrency(&self) -> usize {
         *self.limit.borrow()
+    }
+
+    /// The turn slots now. A turn on its way from the queue to a slot may be
+    /// counted in both for an instant, never in neither: the dispatch loop
+    /// adds it to `running` before it takes it out of `queued`, and this
+    /// reads the two in the opposite order.
+    pub fn slots(&self) -> TurnSlots {
+        let queued = self.queued.load(AtomicOrdering::SeqCst);
+        let running = self.running.load(AtomicOrdering::SeqCst);
+        TurnSlots {
+            limit: self.concurrency(),
+            running,
+            queued,
+        }
     }
 
     /// Queues an agent turn for dispatch. Non-blocking.
@@ -292,13 +323,15 @@ fn next_admissible(pending: &[Pending], busy: &HashSet<Uuid>) -> Option<usize> {
 ///
 /// This loop is the only place that starts or reaps a turn, so its
 /// `running` set is the running count: a turn counts from its spawn
-/// until it is reaped. The cap is one value read once per pass, so a
+/// until it is reaped. `running_turns` tells [`AgentScheduler::slots`]
+/// that count; nothing here reads it. The cap is one value read once per pass, so a
 /// change from another thread applies whole on the next pass: there is
 /// no half-applied resize for a dispatch to slip through.
 #[tracing::instrument(skip_all, fields(initial_limit = *limit.borrow()))]
 async fn dispatch_loop<F, Fut>(
     mut receiver: mpsc::UnboundedReceiver<AgentTurnRequest>,
     queued: Arc<AtomicUsize>,
+    running_turns: Arc<AtomicUsize>,
     mut limit: watch::Receiver<usize>,
     executor: F,
 ) where
@@ -340,6 +373,7 @@ async fn dispatch_loop<F, Fut>(
                 }
             },
             Some(joined) = running.join_next_with_id(), if !running.is_empty() => {
+                running_turns.fetch_sub(1, AtomicOrdering::SeqCst);
                 let (id, failure) = match joined {
                     Ok((id, ())) => (id, None),
                     Err(e) => (e.id(), Some(e)),
@@ -382,6 +416,7 @@ async fn dispatch_loop<F, Fut>(
             && let Some(index) = next_admissible(&pending, &busy)
         {
             let Pending { request, .. } = pending.swap_remove(index);
+            running_turns.fetch_add(1, AtomicOrdering::SeqCst);
             queued.fetch_sub(1, AtomicOrdering::SeqCst);
             let worker_id = request.worker_id;
             busy.insert(worker_id);
@@ -637,6 +672,62 @@ mod tests {
         let position = |entry: &str| log.iter().position(|e| e == entry).unwrap();
         assert!(position("a1:end") < position("a2:start"));
         assert!(position("a2:end") < position("a3:start"));
+    }
+
+    // ── Turn slots ────────────────────────────────────────────────
+
+    /// Queued, dispatched, finished and capped, as the list reports it.
+    #[tokio::test(start_paused = true)]
+    async fn test_slots_counts_running_and_queued_turns() {
+        let gated = gated_scheduler(2);
+        let slots = |running, queued| TurnSlots {
+            limit: 2,
+            running,
+            queued,
+        };
+        assert_eq!(gated.scheduler.slots(), slots(0, 0));
+
+        let busy = Uuid::new_v4();
+        for worker in [busy, busy, Uuid::new_v4(), Uuid::new_v4()] {
+            gated
+                .scheduler
+                .enqueue(make_request(worker, TurnPriority::Normal))
+                .unwrap();
+        }
+        wait_for("two turns running", || {
+            (gated.in_flight() == 2).then_some(())
+        })
+        .await;
+        assert_eq!(gated.scheduler.slots(), slots(2, 2));
+
+        gated.drain().await;
+        wait_for("every slot free", || {
+            (gated.scheduler.slots() == slots(0, 0)).then_some(())
+        })
+        .await;
+        gated.scheduler.set_concurrency(5);
+        assert_eq!(gated.scheduler.slots().limit, 5);
+    }
+
+    /// A turn whose executor panics gives its slot back.
+    #[tokio::test(start_paused = true)]
+    async fn test_slots_forget_a_turn_that_panicked() {
+        let config = AgentSchedulerConfig {
+            concurrent_limit: 1,
+        };
+        let scheduler = AgentScheduler::new(config, |request: AgentTurnRequest| async move {
+            assert!(request.worker_id.is_nil(), "the executor panics");
+        });
+        scheduler
+            .enqueue(make_request(Uuid::new_v4(), TurnPriority::Normal))
+            .unwrap();
+        wait_for("the slot is free again", || {
+            let TurnSlots {
+                running, queued, ..
+            } = scheduler.slots();
+            (running == 0 && queued == 0).then_some(())
+        })
+        .await;
     }
 
     // ── Backpressure ──────────────────────────────────────────────────
@@ -1036,7 +1127,8 @@ mod tests {
 mod execute_turn_tests {
     use super::*;
     use crate::agent::{
-        AgentSession, BoxFuture, ExitSummary, PermissionDecision, PermissionId, SessionKey, TurnId,
+        AgentSession, AgentSessionSnapshot, BoxFuture, ExitSummary, PermissionDecision,
+        PermissionId, SessionKey, TurnId,
     };
 
     /// An `AgentSession` whose `send_turn` accepts or rejects on demand
@@ -1063,6 +1155,11 @@ mod execute_turn_tests {
         fn session_key(&self) -> &SessionKey {
             &self.key
         }
+
+        fn snapshot(&self) -> Option<AgentSessionSnapshot> {
+            None
+        }
+
         fn send_turn(&self, _turn: TurnInput) -> BoxFuture<'_, Result<TurnId, AppError>> {
             let reject = self.reject;
             Box::pin(async move {

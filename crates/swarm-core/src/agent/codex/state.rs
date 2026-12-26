@@ -15,6 +15,7 @@ use super::protocol::{Notification, Request, RequestId, RpcError, encode_line};
 use crate::agent::adapter::{ExitSummary, PermissionId, TurnId};
 use crate::agent::child_leases::ChildLease;
 use crate::agent::drained_stderr_snippet;
+use crate::agent::snapshot::{OpenAsk, SessionFacts};
 use crate::error::AppError;
 use crate::events::{EventSink, SwarmEvent};
 use crate::worker::proc::StderrTail;
@@ -86,6 +87,8 @@ pub(super) enum ApprovalKind {
 pub(super) struct PendingApproval {
     pub(super) id: RequestId,
     pub(super) kind: ApprovalKind,
+    /// The question as the session list shows it.
+    pub(super) open: OpenAsk,
 }
 
 /// One of this session's requests awaiting its response.
@@ -132,6 +135,10 @@ pub(super) struct Settled {
 /// or not at all.
 pub(super) struct Inner {
     pub(super) turn: TurnSlot,
+    /// When `send_turn` took the slot, Unix ms.
+    pub(super) turn_started_at_ms: i64,
+    /// [`super::CodexSession::cancel`] was called for the running turn.
+    pub(super) cancelling: bool,
     pub(super) blocks: BlockIndex,
     /// Latest `thread/tokenUsage/updated` payload and its turn.
     pub(super) usage: Option<(TurnId, Value)>,
@@ -176,6 +183,8 @@ pub(super) struct Shared {
     pub(super) timeouts: Timeouts,
     /// The thread id, set once the handshake has opened the thread.
     pub(super) thread_id: OnceLock<String>,
+    /// What the session announced; set with `announced`.
+    pub(super) facts: OnceLock<SessionFacts>,
     pub(super) state: parking_lot::Mutex<Inner>,
     pub(super) settled: watch::Sender<Settled>,
     /// [`super::teardown::teardown`]'s result: the first caller runs the
@@ -197,10 +206,6 @@ impl Shared {
     /// (sub-agent threads on the same connection do not).
     pub(super) fn is_own_thread(&self, thread_id: &str) -> bool {
         self.thread_id.get().is_some_and(|own| own == thread_id)
-    }
-
-    pub(super) fn is_running(&self, turn_id: &str) -> bool {
-        matches!(&self.state.lock().turn, TurnSlot::Running(id) if id == turn_id)
     }
 
     pub(super) fn was_settled(&self, turn_id: &str) -> bool {

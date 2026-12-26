@@ -21,16 +21,17 @@ use super::protocol::{
     RequestId, SandboxMode, ThreadOpened, ThreadStartParams, VERIFIED_CODEX_VERSION,
 };
 use super::reader::permission_id;
-use super::state::{ApprovalKind, PendingApproval};
-use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, verify_effective_policy};
+use super::state::ApprovalKind;
+use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
 use super::*;
 use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
-use crate::agent::adapter::{AgentTurnStatus, CancelGranularity};
+use crate::agent::adapter::{AgentTurnStatus, CancelGranularity, TrustTier};
 use crate::events::{
     AgentBlockPayload, AgentPermissionRequestPayload, AgentSessionExitedPayload,
     AgentTurnDeltaPayload, AgentTurnSettledPayload, Provenance,
 };
 use crate::orchestration::{EventLog, OrchestrationEngine};
+use crate::test_support::wait_for;
 
 /// The thread id every fixture's `thread/start` answers with.
 const THREAD: &str = "019a7c00-0000-7000-8000-000000000001";
@@ -104,7 +105,7 @@ fn worker_of(event: &SwarmEvent) -> Option<Uuid> {
 }
 
 struct Harness {
-    _engine: OrchestrationEngine,
+    engine: OrchestrationEngine,
     sink: EventSink,
     events: watch::Receiver<Vec<SwarmEvent>>,
     adapter: CodexAdapter,
@@ -169,7 +170,7 @@ impl Harness {
         let adapter = CodexAdapter::with_test_binary(sink.clone(), binary, prefix_args, timeouts)
             .with_private_homes(PrivateHomes::new(&scratch.data_dir(), None));
         Self {
-            _engine: engine,
+            engine,
             sink,
             events,
             adapter,
@@ -358,7 +359,7 @@ fn trust_tiers_map_to_approval_policy_and_sandbox() {
     ];
     for (token, approval, sandbox) in cases {
         let tier = parse_trust_tier(token).expect("a SWARM tier token");
-        assert_eq!(tier.policy(), (approval, sandbox), "{token:?}");
+        assert_eq!(policy(tier), (approval, sandbox), "{token:?}");
     }
 }
 
@@ -622,14 +623,7 @@ fn incoming_params_are_the_lines_own_bytes_and_null_when_absent() {
 #[test]
 fn approval_answers_follow_the_decision_and_request_kind() {
     let answer = |kind, decision| {
-        let line = approval_answer(
-            PendingApproval {
-                id: RequestId::Integer(1),
-                kind,
-            },
-            decision,
-        )
-        .expect("encode");
+        let line = approval_answer(RequestId::Integer(1), kind, decision).expect("encode");
         serde_json::from_str::<Value>(&line).expect("one JSON line")["result"].clone()
     };
     assert_eq!(
@@ -2337,6 +2331,233 @@ async fn approvals_round_trip_on_the_wire_with_type_exact_ids() {
     );
 }
 
+fn go() -> TurnInput {
+    TurnInput {
+        prompt: "go".to_string(),
+    }
+}
+
+/// Idle, with each question, after each answer, after the exit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_snapshot_lists_each_question_with_its_events_seq() {
+    let h = Harness::new("approvals.script");
+    let session = h.spawn().await;
+    let idle = session.snapshot().expect("a live session");
+    assert_eq!(
+        (idle.provider, idle.session_key.as_str()),
+        (ProviderId::Codex, THREAD)
+    );
+    assert_eq!(idle.trust_tier, TrustTier::Standard);
+    assert_eq!((idle.turn, idle.open_permissions), (None, Vec::new()));
+
+    let turn = session.send_turn(go()).await.expect("turn");
+    for (request_id, tool) in [
+        ("7", "commandExecution"),
+        ("\"7\"", "fileChange"),
+        ("9", "permissions"),
+    ] {
+        let now = wait_for(tool, || {
+            session.snapshot().filter(|now| {
+                now.open_permissions
+                    .iter()
+                    .any(|open| open.request_id == request_id && open.seq.is_some())
+            })
+        })
+        .await;
+        let [open] = &now.open_permissions[..] else {
+            panic!("the answered ones are gone: {:?}", now.open_permissions);
+        };
+        assert_eq!(
+            (open.tool.as_str(), open.turn_id.as_str()),
+            (tool, turn.as_str())
+        );
+        assert_eq!(open.expires_at_ms, None, "Codex waits for good");
+        let running = now.turn.expect("a turn runs");
+        assert_eq!(
+            (running.turn_id.as_str(), running.cancelling),
+            (turn.as_str(), false)
+        );
+        assert!(running.started_at_ms >= idle.started_at_ms);
+        session
+            .respond_permission(request_id.to_string(), PermissionDecision::Allow)
+            .await
+            .expect("answer written");
+    }
+    session.await_turn_completion(turn).await.expect("await");
+    // Request 10 was withdrawn by the server.
+    let after = session.snapshot().expect("still live");
+    assert_eq!((after.turn, after.open_permissions), (None, Vec::new()));
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(session.snapshot(), None);
+}
+
+/// An input too long for a list is cut there and flagged; the event at the
+/// question's seq holds all of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_input_too_long_for_the_list_is_flagged_and_whole_in_its_event() {
+    let h = Harness::new("large_approval.script");
+    let mut events = h.engine.subscribe();
+    let session = h.spawn().await;
+    let turn = session.send_turn(go()).await.expect("turn");
+    let open = wait_for("the question's seq", || {
+        let mut asks = session.snapshot()?.open_permissions;
+        asks.pop().filter(|open| open.seq.is_some())
+    })
+    .await;
+
+    assert!(open.input_truncated, "a client must know");
+    let listed = serde_json::to_vec(&open.input).expect("JSON").len();
+    assert!(listed <= 64 * 1024, "{listed} bytes of input");
+    assert_eq!(
+        (&open.input["itemId"], &open.input["cwd"]),
+        (&json!("cmd-1"), &json!("/work"))
+    );
+    let command = "語".repeat(40_000);
+    let start = open.input["command"].as_str().expect("a start of it");
+    assert!(!start.is_empty() && start.len() < command.len() && command.starts_with(start));
+
+    let event = loop {
+        let event = events.recv().await.expect("the engine is alive");
+        if Some(event.seq) == open.seq {
+            break event;
+        }
+    };
+    let SwarmEvent::AgentPermissionRequest(asked) = &event.event else {
+        panic!("another event at the question's seq: {event:?}");
+    };
+    assert_eq!(asked.request_id, open.request_id);
+    assert_eq!(asked.input["command"], command);
+
+    session
+        .respond_permission(open.request_id, PermissionDecision::Deny)
+        .await
+        .expect("answered");
+    session.await_turn_completion(turn).await.expect("await");
+    session.shutdown().await.expect("shutdown");
+}
+
+/// A sub-agent's turn that ended asks nothing more, also when its completion
+/// cannot be read; the session's own turn runs on with its question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sub_agents_question_ends_with_the_sub_agents_turn() {
+    let h = Harness::new("sub_agents_settle.script");
+    let session = h.spawn().await;
+    let turn = session.send_turn(go()).await.expect("turn");
+    let events = h
+        .wait_until("the message after both completions", |events| {
+            events
+                .iter()
+                .any(|event| matches!(event, SwarmEvent::AgentBlock(_)))
+        })
+        .await;
+    assert_eq!(permission_requests(&events).len(), 3);
+    assert!(settlements(&events).is_empty(), "no turn of this session");
+
+    let now = session.snapshot().expect("still live");
+    let open: Vec<&str> = now
+        .open_permissions
+        .iter()
+        .map(|open| open.request_id.as_str())
+        .collect();
+    assert_eq!(open, ["11"]);
+    assert_eq!(now.turn.expect("the turn runs on").turn_id, turn);
+
+    session
+        .respond_permission("11".to_string(), PermissionDecision::Deny)
+        .await
+        .expect("answered");
+    session.await_turn_completion(turn).await.expect("await");
+    session.shutdown().await.expect("shutdown");
+}
+
+/// A settled turn takes its own open question along; a sub-agent's, whose
+/// turn is another, stays open and can still be answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_settle_ends_the_turns_own_questions_and_no_others() {
+    let h = Harness::new("approval_left_open.script");
+    let session = h.spawn().await;
+    let turn = session.send_turn(go()).await.expect("turn");
+    session.await_turn_completion(turn).await.expect("await");
+
+    let open: Vec<String> = session
+        .snapshot()
+        .expect("still live")
+        .open_permissions
+        .into_iter()
+        .map(|open| open.request_id)
+        .collect();
+    assert_eq!(open, ["12"]);
+    session
+        .respond_permission("11".to_string(), PermissionDecision::Allow)
+        .await
+        .expect("a no-op");
+    session
+        .respond_permission("12".to_string(), PermissionDecision::Deny)
+        .await
+        .expect("answered");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(h.answer_to(&json!(11)), None);
+    assert_eq!(
+        h.answer_to(&json!(12)).unwrap()["result"],
+        json!({ "decision": "decline" })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_snapshot_says_a_turn_is_being_cancelled_and_forgets_it_with_the_turn() {
+    let quick = Timeouts {
+        graceful_exit: Duration::from_millis(200),
+        ..test_timeouts()
+    };
+    let h = Harness::with_timeouts("turn_silent_after_ack.script", quick);
+    let session = h.spawn().await;
+    let turn = session.send_turn(go()).await.expect("turn");
+    let seen = wait_for("the cancel on the list", || {
+        session
+            .snapshot()
+            .filter(|now| now.turn.as_ref().is_some_and(|turn| turn.cancelling))
+    });
+    tokio::select! {
+        biased;
+        _ = session.cancel(turn) => panic!("the cancel returned before the list named it"),
+        _ = seen => {}
+    }
+    session.shutdown().await.expect("shutdown");
+
+    let h = Harness::new("interrupt_twice.script");
+    let session = h.spawn().await;
+    let turn = session.send_turn(go()).await.expect("turn");
+    session.cancel(turn).await.expect("cancel");
+    assert_eq!(session.snapshot().expect("still live").turn, None);
+    // The next turn runs until it is stopped too, so the list can be read under it.
+    let next = session.send_turn(go()).await.expect("the next turn");
+    let running = session
+        .snapshot()
+        .expect("still live")
+        .turn
+        .expect("it runs");
+    assert_eq!(
+        (running.turn_id.as_str(), running.cancelling),
+        (next.as_str(), false),
+        "the first turn's cancel does not mark the second"
+    );
+    session.cancel(next).await.expect("cancel");
+    assert_eq!(session.snapshot().expect("still live").turn, None);
+    session.shutdown().await.expect("shutdown");
+}
+
+/// A reroute answers one turn; the list names the thread's own model.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rerouted_turn_does_not_change_the_sessions_model() {
+    let h = Harness::new("model_rerouted.script");
+    let session = h.spawn().await;
+    let before = session.snapshot().expect("live").model;
+    let turn = session.send_turn(go()).await.expect("turn");
+    session.await_turn_completion(turn).await.expect("await");
+    assert_eq!(session.snapshot().expect("live").model, before);
+    session.shutdown().await.expect("shutdown");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_unsupported_server_request_gets_method_not_found() {
     let h = Harness::new("unknown_server_requests.script");
@@ -2615,8 +2836,11 @@ async fn a_framer_error_raised_just_before_stdout_ends_is_still_the_cause() {
         sink: EventSink::new(tx),
         timeouts: test_timeouts(),
         thread_id: OnceLock::new(),
+        facts: OnceLock::new(),
         state: parking_lot::Mutex::new(Inner {
             turn: TurnSlot::Idle,
+            turn_started_at_ms: 0,
+            cancelling: false,
             blocks: BlockIndex::default(),
             usage: None,
             turn_error: None,

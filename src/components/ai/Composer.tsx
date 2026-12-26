@@ -53,7 +53,8 @@ export function Composer({
     }
     e.preventDefault();
     // requestSubmit() without a submitter ignores a disabled Send button, so the caller's rule is checked here.
-    if (canSend) e.currentTarget.form?.requestSubmit();
+    // A repeat submits nothing: a button pressed with Enter can hand its focus to this box while the key is still down.
+    if (canSend && !e.repeat) e.currentTarget.form?.requestSubmit();
   };
   return (
     <textarea

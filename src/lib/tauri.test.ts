@@ -13,6 +13,7 @@ import {
   DESKTOP_ONLY_REASON,
   gitPush,
   hasCapability,
+  listAgentSessions,
   listSessions,
   listWorkers,
   readConfig,
@@ -337,6 +338,76 @@ describe("startupNotices", () => {
     disableTauri();
 
     await expect(startupNotices()).resolves.toEqual([]);
+    expect(tauriInvoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("listAgentSessions", () => {
+  const LIST = {
+    asOfSeq: 12,
+    turns: { limit: 3, running: 1, queued: 0 },
+    sessions: [
+      {
+        workerId: WORKER_UUID,
+        provider: "claude_code",
+        sessionKey: "key",
+        model: "opus",
+        cwd: "/repo",
+        capabilities: {
+          partialDeltas: true,
+          resume: true,
+          nativeCost: true,
+          permissionModes: ["standard"],
+          cancelGranularity: "graceful",
+          interruptMidturn: false,
+          worktreeAware: true,
+          interactivePermissions: true,
+        },
+        trustTier: "write_enabled",
+        startedAtMs: 1,
+        turn: null,
+        openPermissions: [
+          {
+            requestId: "r1",
+            seq: null,
+            turnId: "t1",
+            tool: "Bash",
+            input: null,
+            inputTruncated: true,
+            message: null,
+            askedAtMs: 2,
+            expiresAtMs: null,
+          },
+        ],
+      },
+    ],
+  };
+
+  it("returns the server's list as it is", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce(LIST);
+
+    await expect(listAgentSessions()).resolves.toEqual(LIST);
+    expect(vi.mocked(tauriInvoke).mock.lastCall?.[0]).toBe("list_agent_sessions");
+  });
+
+  it("is null for a server that does not know the command, whichever way it says so", async () => {
+    vi.mocked(tauriInvoke).mockRejectedValueOnce('Unknown Command: "list_agent_sessions".');
+    await expect(listAgentSessions()).resolves.toBeNull();
+    vi.mocked(tauriInvoke).mockResolvedValueOnce(null);
+    await expect(listAgentSessions()).resolves.toBeNull();
+  });
+
+  it("passes on every other failure, and rejects a malformed list", async () => {
+    vi.mocked(tauriInvoke).mockRejectedValueOnce("Database Closed");
+    await expect(listAgentSessions()).rejects.toBe("Database Closed");
+    vi.mocked(tauriInvoke).mockResolvedValueOnce({ ...LIST, asOfSeq: "12" });
+    await expect(listAgentSessions()).rejects.toThrow(/Unexpected Shape/);
+  });
+
+  it("is null without invoking IPC when there is no Tauri bridge", async () => {
+    disableTauri();
+
+    await expect(listAgentSessions()).resolves.toBeNull();
     expect(tauriInvoke).not.toHaveBeenCalled();
   });
 });

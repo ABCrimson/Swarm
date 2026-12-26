@@ -1,7 +1,8 @@
 // The model refuses and the CLI retries on a fallback model. Frame shape:
 // `SDKModelRefusalFallbackMessage` of @anthropic-ai/claude-agent-sdk 0.3.358.
-// First a subagent's fallback (`scope: "local"`, the session keeps its model),
-// then the main thread's, then one from an older CLI (no scope, no category).
+// The main thread's fallback, then one from an older CLI (no scope, no
+// category), with a subagent's (`scope: "local"`, the session keeps its model)
+// before and after them.
 import { randomUUID } from "node:crypto";
 
 export default async function modelRefusalFallback(cli) {
@@ -26,6 +27,7 @@ export default async function modelRefusalFallback(cli) {
     fallback("model-a", "model-local", { scope: "local", api_refusal_category: "cyber" }),
     fallback("model-a", "model-b", { scope: "session", api_refusal_category: "cyber" }),
     fallback("model-b", "model-c"),
+    fallback("model-c", "model-local", { scope: "local", api_refusal_category: "cyber" }),
     f.textBlock(0, "OK", { turn }),
     f.messageDelta("end_turn"),
     f.messageStop(),

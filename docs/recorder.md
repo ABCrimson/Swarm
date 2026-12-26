@@ -57,11 +57,15 @@ one of them without breaking a type.
   Code request that is open in the chat waiting past its ten minutes while no denial is recorded: the
   adapter's timer can stand still while the machine sleeps (macOS, Linux). An answer given in another window,
   or before a reload, is not known here.
-- **The shell's marks and the Recorder still differ in two cases.** A reload empties an agent's chat but not
-  the log. And a Claude Code request whose denial after ten minutes is recorded counts in the chat until its
-  turn settles, but not here (`ranOut`). The denial of a Claude Code sub-agent's request is never in the log,
-  so that one goes on counting here too, as asking in its chat, until its worker's turn settles. Open Worker
-  goes to the chat only when the chat holds the request.
+- **The shell's marks and the Recorder still differ in two cases.** After a reload the chat has the open
+  questions back, from the server's session list, but not the rows before them, and a question closed before
+  the reload is only in the log. And a Claude Code request whose denial after ten minutes is recorded counts in
+  the chat until its turn settles or a newer session list leaves it out, but not here (`ranOut`). A chat that
+  has such a request from the session list asks the server again past its deadline, and then shows it as No
+  Longer Open; the request's event carries no deadline, so a chat that knows it only from there does not ask.
+  The denial of a Claude Code sub-agent's request is never in the log, so that one goes on counting here too,
+  as asking in its chat, for as long as the chat counts it. Open Worker goes to the chat only when the chat
+  holds the request.
 - **A shell that exits does not end the worker's agent session.** `worker_state: error` says only that the
   worker's terminal is gone. An agent's turns and requests go on after it, until `agent_session_exited` or
   `worker_killed`. The exit can also come first: a shell can die while its agent is still starting, and the
