@@ -309,6 +309,35 @@ describe("the tile while its thread lives", () => {
     expect(document.querySelector(".ending p")).toHaveTextContent("Nothing Was Changed.");
   });
 
+  it("does not say that a call runs, or ran, that waits behind the question of another", () => {
+    const content =
+      "The user doesn't want to proceed with this tool use. The tool use was rejected.";
+    const back = (seq: number, toolUseId: string) =>
+      event(seq, "agent_tool_result", { turnId: "A", toolUseId, isError: true, content });
+    hear([
+      spawned,
+      calls(2, "A", "Bash", COMMAND),
+      asks(3, "A"),
+      calls(4, "A", "Bash", { command: "git push origin main" }),
+    ]);
+    const { rerender } = render(<Thread />);
+    expect(turns()[0]?.steps).toEqual([]);
+    hear([
+      back(5, "c2"),
+      back(6, "c4"),
+      settles(7, "A", { status: "error", error: "Turn Cancelled" }),
+    ]);
+    rerender(<Thread />);
+    fireEvent.click(screen.getByRole("button", { name: /^2 Steps/, expanded: false }));
+    expect(turns()[0]?.steps).toEqual([
+      "Not Run rm -r build",
+      "Not Answered rm -r build",
+      "Not Run git push origin main",
+    ]);
+    expect(screen.queryByText("Failed")).toBeNull();
+    expect(document.querySelector(".ending p")).toHaveTextContent("Nothing Was Changed.");
+  });
+
   const STOPPED_RUNNING =
     "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.\n\nCorrection to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full, and its changes may have been written.";
 

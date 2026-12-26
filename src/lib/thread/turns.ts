@@ -16,6 +16,7 @@ import {
   writtenBy,
 } from "#lib/recorder/payload";
 import {
+  CODEX_ASKS,
   isNeverAnswered,
   isReceipt,
   type Lane,
@@ -380,6 +381,19 @@ const NOT_RUN: ReadonlySet<PermissionRequest["outcome"]> = new Set(["denied", "t
 /** How one ended that the log gave up on: no event says an answer, so its call may have run without a result. */
 const GIVEN_UP: ReadonlySet<PermissionRequest["outcome"]> = new Set(["abandoned", "unanswered"]);
 
+/** What Claude Code may run beside a call that waits for an answer. */
+const BESIDE_OTHERS: ReadonlySet<string> = new Set([
+  ...SEARCHES,
+  ...SUBAGENT_TOOLS,
+  "Read",
+  "WebFetch",
+]);
+/**
+ * Whether no later call of the turn begins before the one of `tool` that was asked about has a result.
+ * Claude Code runs its calls one after the other, and Codex may run some at once.
+ */
+const goesFirst = (tool: string): boolean => !CODEX_ASKS.has(tool) && !BESIDE_OTHERS.has(tool);
+
 /** Whether the result of `call` is what ended `request`, whose turn was stopped before anybody answered. */
 const isRejected = (request: PermissionRequest, call: ToolCall | undefined): boolean =>
   request.outcome === "abandoned" && call?.endSeq != null && call.endSeq === request.endSeq;
@@ -425,6 +439,9 @@ function recordedItems(recording: Recording, turn: Turn, answers: Answers): Turn
     if (isSaid(words)) items.push({ kind: "say", seq, at: log.timeOf(seq), text: words });
   }
   const called = new Map(turn.calls.map((call) => [call.id, call]));
+  const callOf = ({ call }: PermissionRequest) => called.get(call ?? "");
+  const first = requests.find((one) => goesFirst(one.tool) && callOf(one)?.end === null);
+  const firstSeq = (first && callOf(first)?.seq) ?? Number.POSITIVE_INFINITY;
   for (const call of turn.calls) {
     const held = holders.get(call.id);
     const outcome = held?.outcome;
@@ -433,21 +450,22 @@ function recordedItems(recording: Recording, turn: Turn, answers: Answers): Turn
     if (outcome === "waiting" && answer !== "allow") continue;
     if (outcome && GIVEN_UP.has(outcome) && answer === null && call.end === null) continue;
     const { seq, at, endSeq } = call;
+    const behind = call.end === null && seq > firstSeq;
+    // It has not begun, and is drawn when it does, or when it never will.
+    if (behind && first?.outcome === "waiting") continue;
     const step = stepKind(call.name, call.input);
-    // An Allow that was sent stands above words that Claude Code also writes for a call it has begun.
-    const stopped = answer === null && held !== undefined && isRejected(held, call);
-    const allowed = answer === null ? !(outcome && NOT_RUN.has(outcome)) : answer === "allow";
-    const ran = allowed && !stopped && !refused.has(call.id);
     const result = (): unknown =>
       endSeq === null ? undefined : fields(log.find(endSeq)?.payload).content;
+    // An Allow that was sent stands above words that Claude Code also writes for a call it has begun.
+    const stopped = answer === null && call.failed && isNeverAnswered(result());
+    const allowed = answer === null ? !(outcome && NOT_RUN.has(outcome)) : answer === "allow";
+    const ran = allowed && !behind && !stopped && !refused.has(call.id);
     items.push({ kind: "step", seq, at, step, call, ran, result });
   }
   for (const request of requests) {
     const answer = answers.get(request.seq) ?? null;
     const untold =
-      answer === null &&
-      GIVEN_UP.has(request.outcome) &&
-      !isRejected(request, called.get(request.call ?? ""));
+      answer === null && GIVEN_UP.has(request.outcome) && !isRejected(request, callOf(request));
     items.push({ kind: "ask", seq: request.seq, at: request.at, request, answer, untold });
   }
   return items.sort((a, b) => a.seq - b.seq);
@@ -466,11 +484,11 @@ interface TailTurn {
 const callKey = (turn: string, tool: string, input: unknown): string =>
   JSON.stringify([turn, tool, input]);
 
-/** The calls that the chat was asked about and did not allow. */
-function unallowed(items: LiveTail["items"]): ReadonlySet<string> {
+/** The calls that this window allowed. */
+function allowedCalls(items: LiveTail["items"]): ReadonlySet<string> {
   return new Set(
     items.flatMap((row) =>
-      row.kind === "permission" && row.state !== "allow"
+      row.kind === "permission" && row.state === "allow"
         ? [callKey(row.payload.turnId, row.payload.tool, row.payload.input)]
         : [],
     ),
@@ -481,7 +499,7 @@ function unallowed(items: LiveTail["items"]): ReadonlySet<string> {
 function tailItem(
   row: AgentTranscriptItem,
   at: number,
-  asked: ReturnType<typeof unallowed>,
+  allowed: ReturnType<typeof allowedCalls>,
 ): TurnItem | null {
   const seq = Number(row.id);
   if (row.kind === "block") {
@@ -498,9 +516,9 @@ function tailItem(
   const failed = row.result?.isError ?? false;
   const call = { id, seq, at, end: done, endSeq: null, name, input, failed };
   const step = stepKind(name, input);
-  // As in the log: those words count only for a call whose question nobody here allowed.
+  // As in the log: an Allow that was sent here stands above those words.
   const ran =
-    !failed || !isNeverAnswered(row.result?.content) || !asked.has(callKey(turnId, name, input));
+    !failed || !isNeverAnswered(row.result?.content) || allowed.has(callKey(turnId, name, input));
   return { kind: "step", seq, at, step, call, ran, result: () => row.result?.content };
 }
 
@@ -550,15 +568,35 @@ export function pairTurns(
   return { prompts, waiting };
 }
 
-/** The calls of the chat that an open question holds up: the question stands for them. */
-function heldCalls(items: LiveTail["items"]): ReadonlySet<string> {
+type CallRow = Extract<AgentTranscriptItem, { kind: "tool_call" }>;
+
+/**
+ * Whether a call of the chat has not begun: an open question holds it up, and stands for it, or it comes
+ * after one that was asked about and has no result.
+ */
+function heldCalls(items: LiveTail["items"]): (row: CallRow) => boolean {
   const held = new Set<string>();
-  for (const row of items) {
-    if (row.kind !== "permission") continue;
-    const { state, payload } = row;
-    if (state === "pending" || state === "answering") held.add(`${payload.turnId} ${payload.tool}`);
+  /** By turn, the seq after which none has begun. */
+  const since = new Map<string, number>();
+  for (const asked of items) {
+    if (asked.kind !== "permission") continue;
+    const { state, payload } = asked;
+    const { turnId, tool, input } = payload;
+    const waits = state === "pending" || state === "answering";
+    if (waits) held.add(`${turnId} ${tool}`);
+    if (!goesFirst(tool) || !(waits || state === "allow")) continue;
+    const key = callKey(turnId, tool, input);
+    const first = items.find(
+      (row) =>
+        row.kind === "tool_call" &&
+        row.result === null &&
+        callKey(row.payload.turnId, row.payload.name, row.payload.input) === key,
+    );
+    if (first) since.set(turnId, Math.min(since.get(turnId) ?? Infinity, Number(first.id)));
   }
-  return held;
+  return ({ id, result, payload: { turnId, name } }) =>
+    result === null &&
+    (held.has(`${turnId} ${name}`) || Number(id) > (since.get(turnId) ?? Infinity));
 }
 
 /** The tail by turn, in the order its turns began. A message no turn has begun for stands under its own id. */
@@ -571,8 +609,8 @@ function tailTurns(
   const { items, streaming } = tail;
   const { prompts, waiting } = pairTurns(tail, recorded);
   const typed = new Map(items.flatMap((row) => (row.kind === "user" ? [[row.id, row]] : [])));
-  const held = heldCalls(items);
-  const asked = unallowed(items);
+  const isHeld = heldCalls(items);
+  const allowed = allowedCalls(items);
   /** A chat keeps no times: what it heard is as late as the newest recording, or else as its turn. */
   const timeOf = (turnId: string): number => Math.max(now, tail.at?.get(turnId) ?? 0);
   const turns = new Map<string, TailTurn>();
@@ -599,9 +637,9 @@ function tailTurns(
     if (row.kind === "tool_call") {
       // A result alone stands here as a call without a name, though the log may hold that call.
       if (known?.calls.some(({ id }) => id === row.payload.toolUseId)) continue;
-      if (row.result === null && held.has(`${turnId} ${row.payload.name}`)) continue;
+      if (isHeld(row)) continue;
     }
-    const item = tailItem(row, at, asked);
+    const item = tailItem(row, at, allowed);
     if (item !== null) turn.items.push(item);
   }
   // Of a chat that went with its worker only the messages are left.

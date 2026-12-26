@@ -76,6 +76,9 @@ const DENIED_BY_USER = "Denied By The User";
 /** How Claude Code's result for a call begins whose turn was stopped, whether the call still waited or ran. */
 const REJECTED =
   /^The user doesn't want to proceed with this tool use\. The tool use was rejected\b/;
+/** How its result for a call begins that it left out where nobody stopped the turn. */
+const LEFT_OUT =
+  /^\[Tool call (?:skipped|not run|not completed): [^\]]*\b(?:before this call ran|did not run|had no effects)\b/;
 /** What such a result goes on to say of a call that ran: its opening words are wrong then. */
 const STOPPED_RUNNING = /\bstopped while running\b|\bmay have run in part or in full\b/;
 /** The scheduler's words for a message that no session ran to its end (`agent/scheduler.rs`). */
@@ -720,9 +723,11 @@ function requestOutcome(failed: boolean, content: unknown): RequestOutcome {
 export const isStoppedRunning = (content: unknown): boolean =>
   STOPPED_RUNNING.test(wordsOf(content) ?? "");
 
-/** Whether a failed result says that its call still waited for an answer when the turn was stopped: it never ran. */
-export const isNeverAnswered = (content: unknown): boolean =>
-  REJECTED.test(wordsOf(content) ?? "") && !isStoppedRunning(content);
+/** Whether a failed result says that its call still waited, for an answer or for its turn to run, when it was given up: it never ran. */
+export const isNeverAnswered = (content: unknown): boolean => {
+  const words = wordsOf(content) ?? "";
+  return (REJECTED.test(words) || LEFT_OUT.test(words)) && !isStoppedRunning(content);
+};
 
 /** Whether `error` of a settlement is the scheduler's own: no agent reported anything of the turn. */
 export const isReceipt = (error: string | null | undefined): boolean => RECEIPT.test(error ?? "");

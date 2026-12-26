@@ -270,7 +270,8 @@ describe("a turn's own", () => {
   });
 
   it.each([
-    ["never asked about", REJECTED, null, true],
+    ["never asked about, and never begun", REJECTED, null, false],
+    ["never asked about, and stopped while it ran", STOPPED, null, true],
     ["stopped while it ran", STOPPED, "expired", true],
     ["allowed here", REJECTED, "allow", true],
     ["stopped at its question", REJECTED, "expired", false],
@@ -304,6 +305,67 @@ describe("a turn's own", () => {
       expect(step(turnsOf(foldLog(events, NOW), LONE, tail({ answers })))).toMatchObject({ ran });
     },
   );
+
+  // Claude Code 2.1.358 begins no call before the one that it asked about has a result.
+  it.each([
+    ["still open", undefined, null, []],
+    ["allowed here", undefined, "allow", [["1", true]]],
+    [
+      "open when the server went",
+      { status: "error", error: "Process Exited Without A Receipt" },
+      null,
+      [["2", false]],
+    ],
+    [
+      "allowed here when the server went",
+      { status: "error", error: "Process Exited Without A Receipt" },
+      "allow",
+      [
+        ["1", true],
+        ["2", false],
+      ],
+    ],
+  ] as const)("call behind one whose question is %s has not begun", (_, end, answer, steps) => {
+    const input = { command: "ls" };
+    const events = lone(
+      call("1", "Bash", input),
+      ["agent_permission_request", { requestId: "1", tool: "Bash", input }],
+      call("2", "Write", { file_path: "/w/a.ts", content: "" }),
+      ...(end === undefined ? [] : [["agent_turn_settled", end] as const]),
+    );
+    const stepsOf = (turns: readonly ThreadTurn[]) =>
+      turns.flatMap(({ items }) =>
+        items.flatMap((item) => (item.kind === "step" ? [[item.call.id, item.ran]] : [])),
+      );
+    const answers = new Map(answer === null ? [] : [[3, answer]]);
+    expect(stepsOf(turnsOf(foldLog(events, NOW), LONE, tail({ answers })))).toEqual(steps);
+    if (end !== undefined) return;
+    // The same while the window alone has heard of it, as when the log cannot be read.
+    const items = events.slice(1).map(({ seq, type, payload }) => {
+      const row = { id: `${seq}`, payload };
+      return type === "agent_tool_call"
+        ? { ...row, kind: "tool_call", result: null }
+        : { ...row, kind: "permission", state: answer ?? "pending" };
+    }) as unknown as LiveTail["items"];
+    const early = foldLog(events.slice(0, 1), NOW);
+    expect(stepsOf(turnsOf(early, LONE, tail({ items, answers })))).toEqual(steps);
+  });
+
+  it("call of Codex's runs beside one that waits for an answer", () => {
+    const events = lone(
+      call("1", "commandExecution", { command: "ls" }),
+      [
+        "agent_permission_request",
+        { requestId: "0", tool: "commandExecution", input: { itemId: "1", command: "ls" } },
+      ],
+      call("2", "commandExecution", { command: "rg a" }),
+    );
+    const [turn] = turnsOf(foldLog(events, NOW), LONE, null);
+    expect(turn?.items).toMatchObject([
+      { kind: "ask" },
+      { kind: "step", ran: true, call: { id: "2" } },
+    ]);
+  });
 
   it("call runs from the moment it was allowed here, before the log says so", () => {
     const recorded = asked();

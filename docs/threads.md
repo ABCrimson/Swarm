@@ -103,11 +103,15 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   began all the same, may have written, and is counted.
 - **Where neither the log nor this window knows an answer, none is denied.** Another window may have allowed the call
   before it was cut. Its question says "No Answer Recorded", and its turn "No File Edits Were Recorded.".
-- **A question that was open when the turn was stopped is another matter.** Claude Code then writes a result that is an
-  error, in words of its own (`isNeverAnswered` in `recording.ts`): the call was "Not Run", and did not fail. The
-  result of a call that was stopped while it ran opens with the same words and takes them back further on
-  (`isStoppedRunning`): that call was allowed, ran, and may have written. An Allow sent from this window stands above
-  either, and a call that nobody was asked about is never "Not Run" for these words.
+- **A call that had not begun when the turn was stopped is another matter.** Claude Code then writes a result that is an
+  error, in words of its own (`isNeverAnswered` in `recording.ts`): the call was "Not Run", and did not fail, whether
+  its question was open or nobody was asked about it yet. The result of a call that was stopped while it ran opens
+  with the same words and takes them back further on (`isStoppedRunning`): that call ran, and may have written. An
+  Allow sent from this window stands above either.
+- **No call of Claude Code's begins before the one that it asked about has a result** (`goesFirst` in `turns.ts`). It
+  names all the calls of a message at once, asks about the first and lets the others wait. So a later one is not
+  drawn as "Running" while the first is open or runs, and is "Not Run" where the turn ends there. Only what reads or
+  searches may run beside it, and Codex may run commands side by side.
 - **A turn that a kill ended was "Stopped", in ink.** Its process ended all the same, and says so in "What It Reported".
   A process that ended by itself is a fault, also when its worker is killed later: `killedTurn` takes the turn that the
   Recorder's fold gives to the kill.

@@ -506,6 +506,19 @@ describe("permission requests", () => {
     [`Exit code 1\n${STOPPED_AT_THE_QUESTION}`, "allowed"],
     // It opens with the same words, and ran.
     [STOPPED_WHILE_RUNNING, "allowed"],
+    // What Claude Code writes where nobody stopped the turn.
+    [
+      "[Tool call not completed: an approval request expired with no answer, so the action awaiting approval did not run. Nobody refused it, so this is not the user's decision; ask again if it is still needed.]",
+      "abandoned",
+    ],
+    [
+      "[Tool call skipped: the turn paused before this call ran. Nothing refused it and it had no effects; re-run it if still needed.]",
+      "abandoned",
+    ],
+    [
+      "[Tool call not completed: your task was stopped. The call may have run in part or in full. Run it again only if a later message tells you to continue.]",
+      "allowed",
+    ],
   ])("reads the answer from a failed result: %j", (content, outcome) => {
     const { requests } = foldLog(log(ask({ itemId: "c" }), result("c", content, true)));
     expect(requests.get(1)?.outcome).toBe(outcome);
