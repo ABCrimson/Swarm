@@ -4317,6 +4317,87 @@ async fn a_message_on_its_way_when_the_log_closes_is_given_back() {
     assert_eq!(rows.try_iter().count(), 0);
 }
 
+/// A session with a message on its way: the send, and what stands for Codex's
+/// stdin.
+async fn a_message_on_its_way() -> (
+    Arc<CodexSession>,
+    tokio::task::JoinHandle<Result<TurnId, AppError>>,
+    WriteJob,
+) {
+    let (tx, _) = std::sync::mpsc::channel();
+    let shared = shared_for_test(EventSink::new(tx));
+    let (writer, mut lines) = tokio::sync::mpsc::unbounded_channel();
+    {
+        let mut inner = shared.state.lock();
+        inner.announced = true;
+        inner.writer = Some(writer);
+    }
+    let session = Arc::new(CodexSession {
+        shared,
+        thread_id: THREAD.to_owned(),
+    });
+    let sent = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.send_turn(go()).await }
+    });
+    let message = lines.recv().await.expect("the message");
+    (session, sent, message)
+}
+
+/// Codex refuses a message, and a person stops the session: before that, or
+/// before the sender's task has seen the refusal. Only a stop that came first is
+/// why the message was not taken, and a session that closes because it failed was
+/// stopped by nobody.
+#[tokio::test(start_paused = true)]
+async fn a_message_codex_refused_before_the_stop_was_not_stopped() {
+    for closed_by in [None, Some("its own failure"), Some("a person")] {
+        let (session, sent, message) = a_message_on_its_way().await;
+        let done = message.done.expect("somebody waits for the write");
+        done.send(Ok(())).expect("written");
+        tokio::task::yield_now().await;
+        let stop = || session.shared.state.lock().close_for_a_person();
+        match closed_by {
+            None => {}
+            Some("a person") => stop(),
+            Some(_) => session.shared.state.lock().closing = true,
+        }
+        let error = json!({ "code": -1, "message": "no such model" });
+        line(&session.shared, json!({ "id": 1, "error": error }));
+        stop();
+        let refused = sent.await.expect("join").expect_err("refused");
+        assert!(refused.to_string().contains("no such model"), "{refused}");
+        let stopped = matches!(refused, AppError::AgentSessionStopped(_));
+        assert_eq!(stopped, closed_by == Some("a person"), "{refused:?}");
+    }
+}
+
+/// Codex reads nothing, so the write of a message hangs until a person stops the
+/// session and Codex is killed: that stop is why it failed.
+#[tokio::test(start_paused = true)]
+async fn a_write_that_a_stop_cut_off_was_stopped() {
+    let (session, sent, message) = a_message_on_its_way().await;
+    session.shared.state.lock().close_for_a_person();
+    let done = message.done.expect("somebody waits for the write");
+    done.send(Err("broken pipe".to_owned())).expect("cut off");
+    let refused = sent.await.expect("join").expect_err("refused");
+    assert_matches!(&refused, AppError::AgentSessionStopped(_));
+    assert!(refused.to_string().contains("broken pipe"), "{refused}");
+}
+
+/// Codex's stdin has gone, so the message was refused before anybody came. A
+/// person who stops the session while its last words are awaited did not stop
+/// that message.
+#[tokio::test(start_paused = true)]
+async fn a_message_without_a_way_to_codex_is_not_stopped_by_who_comes_later() {
+    let (session, sent, message) = a_message_on_its_way().await;
+    drop(message);
+    tokio::task::yield_now().await;
+    assert!(!sent.is_finished(), "it waits for what Codex left to say");
+    session.shared.state.lock().close_for_a_person();
+    let refused = sent.await.expect("join").expect_err("refused");
+    assert_matches!(&refused, AppError::Ipc(m) if m.contains("closed before acknowledging"));
+}
+
 /// Nobody can say what Codex does with a message that it never acknowledged, or
 /// whose acknowledgement cannot be read, so the session is torn down for it. The
 /// app closes its log while that kill still runs: the message goes back to its
@@ -4401,14 +4482,22 @@ fn stream(shared: &Shared, method: &str, turn: &str, item: &str, delta: &str) {
 
 const ANSWER: &str = method::AGENT_MESSAGE_DELTA;
 
+/// Codex sends `item/started` or `item/completed` about `item` of `turn`.
+fn item_line(shared: &Shared, method: &str, turn: &str, item: &Value) {
+    let params = json!({ "threadId": THREAD, "turnId": turn, "item": item });
+    line(shared, json!({ "method": method, "params": params }));
+}
+
+/// Codex starts a message in `turn` under the id `item`.
+fn start_message(shared: &Shared, turn: &str, item: &str) {
+    let item = json!({ "type": "agentMessage", "id": item, "text": "" });
+    item_line(shared, "item/started", turn, &item);
+}
+
 /// Codex reports the message `item` of `turn` complete.
 fn complete(shared: &Shared, turn: &str, item: &str, text: &str) {
     let item = json!({ "type": "agentMessage", "id": item, "text": text });
-    let params = json!({ "threadId": THREAD, "turnId": turn, "item": item });
-    line(
-        shared,
-        json!({ "method": "item/completed", "params": params }),
-    );
+    item_line(shared, "item/completed", turn, &item);
 }
 
 /// What Codex said before a person stopped it stays: each item that only
@@ -4695,8 +4784,10 @@ fn a_command_that_outlives_its_turn_has_its_result_and_starts_nothing() {
     }
 }
 
-/// A turn of Codex's own can run beside the message's. The end of one writes its
-/// own words and leaves the other's open.
+/// Codex completes a turn before it begins the next, and the adapter need not
+/// lean on that for a message's turn. Should one of Codex's own begin first, the
+/// message is still ended by its own completion, and the end of either turn
+/// writes its own words and leaves the other's open.
 #[test]
 fn a_turn_that_ends_leaves_the_words_of_the_one_that_runs() {
     let (shared, rows) = waiting_session();
@@ -4716,6 +4807,251 @@ fn a_turn_that_ends_leaves_the_words_of_the_one_that_runs() {
             json!(["settled", "t"]),
             json!(["g", 1, "text", { "text": "Another answer." }, null]),
             json!(["settled", "g"]),
+        ]
+    );
+}
+
+/// Codex passes on the ids of the model service, which can name two items of a
+/// turn alike. Both ran, so both are in the log, whole or as far as they got.
+#[test]
+fn two_items_of_a_turn_that_share_an_id_are_both_in_the_log() {
+    let (shared, rows) = waiting_session();
+    for text in ["First.", "Second.", "Cut"] {
+        start_message(&shared, "t", "m");
+        stream(&shared, ANSWER, "t", "m", text);
+        if text != "Cut" {
+            complete(&shared, "t", "m", text);
+        }
+    }
+    tell(&shared, "turn/completed", "t");
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "t"]),
+            json!(["t", 0, "text", { "text": "First." }, null]),
+            json!(["t", 0, "text", { "text": "Second." }, null]),
+            json!(["t", 0, "text", { "text": "Cut" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+
+    // The second begins to think afresh, whatever part the first one ended on.
+    let (shared, rows) = waiting_session();
+    let think = |part: i64, delta: &str| {
+        let params = json!({
+            "threadId": THREAD, "turnId": "t", "itemId": "r", "summaryIndex": part, "delta": delta,
+        });
+        let method = method::REASONING_SUMMARY_TEXT_DELTA;
+        line(&shared, json!({ "method": method, "params": params }));
+    };
+    let reasoning = json!({ "type": "reasoning", "id": "r", "summary": ["One", "Two"] });
+    item_line(&shared, "item/started", "t", &reasoning);
+    think(0, "One");
+    think(1, "Two");
+    item_line(&shared, "item/completed", "t", &reasoning);
+    item_line(&shared, "item/started", "t", &reasoning);
+    think(0, "Cut");
+    tell(&shared, "turn/completed", "t");
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "t"]),
+            json!(["t", 0, "thinking", { "thinking": "One\n\nTwo" }, null]),
+            json!(["t", 0, "thinking", { "thinking": "Cut" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+
+    // Codex runs two calls of one response at once, and starts only one of them
+    // (measured, 0.181.0-alpha.18, 2026-12-26). `true` starts a call.
+    let after_each_other = [(true, "one"), (false, "one"), (true, "two"), (false, "two")];
+    let the_same = [(true, "one"), (false, "one"), (true, "one"), (false, "one")];
+    let at_once = [(true, "two"), (false, "two"), (false, "one")];
+    let and_repeated = [
+        (true, "two"),
+        (false, "two"),
+        (false, "one"),
+        (false, "two"),
+    ];
+    for (wire, calls, results) in [
+        (&after_each_other[..], 2, ["one", "two"]),
+        (&the_same, 2, ["one", "one"]),
+        (&at_once, 1, ["two", "one"]),
+        (&and_repeated, 1, ["two", "one"]),
+    ] {
+        let (shared, rows) = waiting_session();
+        for &(starts, output) in wire {
+            let item = json!({
+                "type": "commandExecution", "id": "c", "command": "ls", "cwd": "/w",
+                "status": "completed", "aggregatedOutput": output,
+            });
+            let method = if starts {
+                "item/started"
+            } else {
+                "item/completed"
+            };
+            item_line(&shared, method, "t", &item);
+        }
+        let rows = wire_rows(&rows);
+        let of = |kind: &str| rows.iter().filter(|row| row["type"] == kind).count();
+        let told: Vec<_> = rows
+            .iter()
+            .filter(|row| row["type"] == "agent_tool_result")
+            .map(|row| &row["payload"]["content"]["aggregatedOutput"])
+            .collect();
+        assert_eq!(told, results, "{wire:?}");
+        assert_eq!(of("agent_tool_call"), calls, "{wire:?}");
+    }
+}
+
+/// An item whose id starts again before it completed keeps its words. They are a
+/// block of their own, cut off unless the item completes after all, and none of
+/// the words are in the log twice.
+#[test]
+fn an_item_left_open_when_its_id_starts_again_keeps_its_words() {
+    let whole = |text: &str| json!(["t", 0, "text", { "text": text }, null]);
+    let cut = |text: &str| json!(["t", 0, "text", { "text": text }, true]);
+    for (completed, blocks) in [
+        (&[][..], [cut("First."), cut("Second.")]),
+        (&["Second."], [cut("First."), whole("Second.")]),
+        // What Codex completes need not be word for word what it streamed.
+        (&["Second"], [cut("First."), whole("Second")]),
+        (&["First."], [whole("First."), cut("Second.")]),
+        (&["First.", "Second."], [whole("First."), whole("Second.")]),
+    ] {
+        let (shared, rows) = waiting_session();
+        for text in ["First.", "Second."] {
+            start_message(&shared, "t", "m");
+            stream(&shared, ANSWER, "t", "m", text);
+        }
+        for text in completed {
+            complete(&shared, "t", "m", text);
+        }
+        tell(&shared, "turn/completed", "t");
+        let told = told_words(&wire_rows(&rows));
+        assert_eq!(told[1..3], blocks, "{completed:?}");
+        assert_eq!(told.len(), 4, "{completed:?}: {told:?}");
+    }
+
+    // Codex streams an answer again from its start.
+    let (shared, rows) = waiting_session();
+    for _ in 0..2 {
+        start_message(&shared, "t", "m");
+        stream(&shared, ANSWER, "t", "m", "Whole.");
+    }
+    complete(&shared, "t", "m", "Whole.");
+    tell(&shared, "turn/completed", "t");
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "t"]),
+            whole("Whole."),
+            json!(["settled", "t"])
+        ]
+    );
+
+    // The message waits while a turn of Codex's own is cut off, and its turn has an
+    // item under the same id.
+    let (shared, rows) = waiting_session();
+    let own = json!({ "id": "g", "status": "inProgress", "rootTurnId": "root" });
+    line(&shared, turn_line("turn/started", own));
+    for turn in ["g", "t"] {
+        start_message(&shared, turn, "m");
+        stream(&shared, ANSWER, turn, "m", turn);
+        tell(&shared, "turn/completed", turn);
+    }
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "g"]),
+            json!(["g", 0, "text", { "text": "g" }, true]),
+            json!(["settled", "g"]),
+            json!(["started", "t"]),
+            json!(["t", 0, "text", { "text": "t" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+
+    // An item of another turn is not the one that starts, nor its completion a
+    // repeat.
+    let (shared, rows) = waiting_session();
+    tell(&shared, "turn/started", "t");
+    tell(&shared, "turn/started", "g");
+    start_message(&shared, "g", "m");
+    stream(&shared, ANSWER, "g", "m", "Same");
+    start_message(&shared, "t", "m");
+    for turn in ["g", "t"] {
+        complete(&shared, turn, "m", "Same.");
+        tell(&shared, "turn/completed", turn);
+    }
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "t"]),
+            json!(["started", "g"]),
+            json!(["g", 0, "text", { "text": "Same." }, null]),
+            json!(["settled", "g"]),
+            json!(["t", 0, "text", { "text": "Same." }, null]),
+            json!(["settled", "t"]),
+        ]
+    );
+}
+
+/// Reasoning that Codex streams again from its start under the same id is in the
+/// log once on each of its streams, as Codex completed it.
+#[test]
+fn reasoning_streamed_again_under_its_id_is_written_once() {
+    let (shared, rows) = waiting_session();
+    let think = |method: &str, index: (&str, usize), delta: &str| {
+        let mut params =
+            json!({ "threadId": THREAD, "turnId": "t", "itemId": "r", "delta": delta });
+        params[index.0] = index.1.into();
+        line(&shared, json!({ "method": method, "params": params }));
+    };
+    let open = json!({ "type": "reasoning", "id": "r", "summary": [], "content": [] });
+    for _ in 0..2 {
+        item_line(&shared, "item/started", "t", &open);
+        think(
+            method::REASONING_SUMMARY_TEXT_DELTA,
+            ("summaryIndex", 0),
+            "In short",
+        );
+        think(
+            method::REASONING_TEXT_DELTA,
+            ("contentIndex", 0),
+            "At length",
+        );
+    }
+    let done = json!({
+        "type": "reasoning", "id": "r", "summary": ["In short"], "content": ["At length"],
+    });
+    item_line(&shared, "item/completed", "t", &done);
+    tell(&shared, "turn/completed", "t");
+    let told = told_words(&wire_rows(&rows));
+    assert!(told.iter().all(|row| row[4] != json!(true)), "{told:?}");
+}
+
+/// A completion takes no words of an item of another turn that has its id.
+#[test]
+fn a_completion_leaves_the_open_words_of_another_turn() {
+    let (shared, rows) = waiting_session();
+    tell(&shared, "turn/started", "t");
+    tell(&shared, "turn/started", "g");
+    for turn in ["t", "g"] {
+        start_message(&shared, turn, "m");
+        stream(&shared, ANSWER, turn, "m", turn);
+    }
+    complete(&shared, "g", "m", "g");
+    for turn in ["g", "t"] {
+        tell(&shared, "turn/completed", turn);
+    }
+    assert_eq!(
+        told_words(&wire_rows(&rows))[2..],
+        [
+            json!(["g", 0, "text", { "text": "g" }, null]),
+            json!(["settled", "g"]),
+            json!(["t", 0, "text", { "text": "t" }, true]),
+            json!(["settled", "t"]),
         ]
     );
 }
@@ -4761,6 +5097,27 @@ async fn an_item_that_completes_late_is_written_once() {
     complete(&shared, "t", "m", "Half a sentence.");
     let rows = wire_rows(&rows);
     assert_eq!(rows.len(), 4, "start, delta, block, settle: {rows:?}");
+
+    // Nor is a second completion one, of words or of a call.
+    let (shared, rows) = waiting_session();
+    for _ in 0..2 {
+        complete(&shared, "t", "m", "Whole");
+        let item = json!({
+            "type": "commandExecution", "id": "c", "command": "ls", "cwd": "/w",
+            "status": "completed",
+        });
+        let params = json!({ "threadId": THREAD, "turnId": "t", "item": item });
+        line(
+            &shared,
+            json!({ "method": "item/completed", "params": params }),
+        );
+    }
+    let rows = wire_rows(&rows);
+    let kinds: Vec<_> = rows.iter().map(|row| &row["type"]).collect();
+    assert_eq!(
+        kinds,
+        ["agent_turn_dispatched", "agent_block", "agent_tool_result"]
+    );
 
     // What still streams for an item that has completed is no second block.
     let (shared, rows) = waiting_session();

@@ -6,16 +6,18 @@ import { Pill, type PillTone } from "#components/ui/Pill";
 import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
 import { useShownToEnd } from "#hooks/useShownToEnd";
 import { useWholeRequest, type WholeRequest } from "#hooks/useWholeRequest";
-import { changesOf, readAfterDeadline, readSessionList } from "#lib/agent-attach";
+import { readAfterDeadline, readSessionList } from "#lib/agent-attach";
 import type { PermissionDecision, ResolvedBy } from "#lib/agent-events";
 import { PROVIDER_LABELS } from "#lib/agent-events";
 import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
+import { askedRow } from "#lib/recorder/evidence";
 import { isUnacknowledged } from "#lib/recorder/recording";
 import { agentCancel, agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { isUnsaid } from "#lib/thread/ask";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
 import { isOutcomeUnknown } from "#lib/transport";
+import { changesOf } from "#lib/whole-request";
 import {
   type AgentTranscriptItem,
   type PermissionItem,
@@ -406,18 +408,10 @@ function PermissionRow({
   const waiting = state === "pending" || state === "answering";
   const { items } = useAgentTranscript(workerId);
   // Codex's fileChange request names only its item: the paths and diff being approved are on that item's own tool call (same id, sent first).
+  // A result whose call is not here makes a row without the changes.
   const isPatch = payload.tool === "fileChange";
   const request = toRecord(payload.input);
-  const { itemId } = request;
-  const patch = isPatch
-    ? items.findLast(
-        (row): row is Extract<AgentTranscriptItem, { kind: "tool_call" }> =>
-          row.kind === "tool_call" &&
-          row.payload.toolUseId === itemId &&
-          // A result whose call is not here makes a row without the changes.
-          changesOf(row.payload.input) !== null,
-      )
-    : undefined;
+  const changes = isPatch ? changesOf(askedRow(items, item)?.payload.input) : null;
   // The exact arguments are what the user approves; the provider's message
   // is only prose beside them (Codex sends none).
   const review = useApprovalReview(
@@ -425,12 +419,12 @@ function PermissionRow({
     isPatch
       ? {
           ...request,
-          changes: patch ? changesOf(patch.payload.input) : "(Not Received Yet)",
+          changes: changes ?? "(Not Received Yet)",
         }
       : payload.input,
   );
 
-  const whole = useWholeRequest(item, isPatch && patch === undefined);
+  const whole = useWholeRequest(item, isPatch && changes === null);
   const missingId = useId();
   const unnamed = waiting && whole.kind === "whole" && isUnsaid(payload.tool, payload.input);
   const unnamedId = useId();
@@ -727,9 +721,13 @@ export function AgentChat({ workerId }: AgentChatProps): React.ReactElement {
     const text = String(formData.get("message") ?? "").trim();
     if (!text) return;
     const bubbleId = crypto.randomUUID();
-    useAgentSessionStore.getState().addUserTurn(workerId, bubbleId, text);
+    const { addUserTurn, recordSend } = useAgentSessionStore.getState();
+    addUserTurn(workerId, bubbleId, text);
     setDraftEmpty(true);
-    agentSendTurn(workerId, text, bubbleId).catch((err: unknown) => {
+    const replied = agentSendTurn(workerId, text, bubbleId).then((reply) => {
+      if (reply) recordSend(workerId, bubbleId, reply);
+    });
+    replied.catch((err: unknown) => {
       // Refused (e.g. the scheduler queue is full) is not the same as a lost
       // reply: then the message may be recorded and run, and only the log can
       // say. The store lets what the log says win over both.

@@ -12,6 +12,7 @@ import { type CallState, recordedStates } from "#lib/recorder/evidence";
 import { titled } from "#lib/recorder/marks";
 import { type Action, describeCall } from "#lib/recorder/payload";
 import {
+  callAt,
   type EndedBy,
   isUnacknowledged,
   type Lane,
@@ -284,13 +285,15 @@ export function tell(recording: Recording, moment: Moment): Line {
     case "called":
     case "result": {
       const turn = recording.turns.get(moment.turn);
-      const index = turn?.calls.findIndex(({ id }) => id === moment.call) ?? -1;
-      const call = turn?.calls[index];
+      const call = callAt(recording, moment);
       if (turn === undefined || call === undefined) {
         return line(moment.kind === "called" ? "Requested A Tool" : "Got A Tool's Result");
       }
       // The event of a call says that it was asked for, and no more.
-      const state = moment.kind === "called" ? undefined : recordedStates(recording, turn)[index];
+      const state =
+        moment.kind === "called"
+          ? undefined
+          : recordedStates(recording, turn)[turn.calls.indexOf(call)];
       return callTold(call, state ?? "requested", lane?.root ?? null);
     }
     case "other":

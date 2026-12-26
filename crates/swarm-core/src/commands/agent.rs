@@ -2303,6 +2303,12 @@ mod tests {
             let rows = emitted(&ctx, &events).await;
             let ends = endings_by_request(&rows);
             assert_eq!(ends, vec![(1, 1); ends.len()], "{round}");
+            // No turn finishes here, so whatever ended was stopped by a person.
+            for row in &rows {
+                if let SwarmEvent::AgentTurnSettled(settled) = row {
+                    assert_eq!(settled.cancelled, Some(true), "{round}: {settled:?}");
+                }
+            }
             let recorded: HashSet<Uuid> = rows
                 .iter()
                 .filter_map(|row| match row {
@@ -2317,6 +2323,24 @@ mod tests {
             }
             assert!(!ctx.agent_session_registry.is_fenced(&id));
         }
+    }
+
+    /// The dispatch of a message can find its session just before a stop takes it
+    /// away. The session refuses the message then, and the log says that a person
+    /// stopped it.
+    #[tokio::test]
+    async fn test_a_message_that_its_stopped_session_refuses_was_stopped() {
+        let (ctx, _dir, events) = test_ctx();
+        let (id, agent) = gated_agent(&ctx);
+        agent.shutdown().await.unwrap();
+        agent_send_turn(ctx.clone(), json!({ "workerId": id, "prompt": "a" }))
+            .await
+            .unwrap();
+        ctx.scheduler.wait_idle().await;
+        let rows = emitted(&ctx, &events).await;
+        assert_eq!(endings_by_request(&rows), [(1, 1)]);
+        let refused = AppError::ChannelClosed("the session is stopped".to_owned());
+        assert_eq!(unsent(&rows, &format!("Turn Rejected: {refused}")).len(), 1);
     }
 
     /// A session with a bug: it panics on the message it is given.

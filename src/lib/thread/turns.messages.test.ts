@@ -309,7 +309,7 @@ describe("what the log says of an end", () => {
   it("does not make a turn, or give a message, to a result whose call was not heard", () => {
     const payload = { workerId: A, turnId: "old", toolUseId: "c", name: "Unknown Tool", input: {} };
     const result = { workerId: A, turnId: "old", toolUseId: "c", isError: false, content: "" };
-    const row = { kind: "tool_call", id: "30", payload, result } as const;
+    const row = { kind: "tool_call", id: "30", payload, result, isResultOnly: true } as const;
     const tail: LiveTail = { items: [mine("a"), row], streaming: new Map() };
     expect(brief(turnsOf(log(spawned), A, tail))).toEqual([["own-a", 1, "Mine a", "waiting"]]);
   });

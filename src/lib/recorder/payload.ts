@@ -3,6 +3,9 @@
 // field is read as what it is found to be, never assumed: a missing or
 // mistyped one is null, and the event becomes a plain mark.
 
+import { mayBeResultOf } from "#lib/agent-events";
+import type { DomainEvent } from "#lib/event-bus";
+
 /** Every payload field the fold looks at, across all event types. */
 interface Payload {
   readonly workerId?: unknown;
@@ -131,6 +134,68 @@ export const askedCall = (ask: {
   readonly toolUseId?: unknown;
   readonly input?: unknown;
 }): string | null => text(ask.toolUseId) ?? text(fields(ask.input).itemId);
+
+/** A call that a question may name, wherever it is read from. */
+interface Nameable {
+  readonly id: string;
+  readonly seq: number;
+  /** The seq of its result; null while it has none. */
+  readonly endSeq: number | null;
+  readonly input: unknown;
+}
+
+/**
+ * The index of the one of `calls`, those of one turn in their order, that the result `content` of the call
+ * `id` belongs to; -1 where it is of a call that is not here. Several can share an id: it is the newest one's
+ * that has no result yet and names no other command.
+ */
+export const openCall = (calls: readonly Nameable[], id: string, content: unknown): number =>
+  calls.findLastIndex(
+    (call) => call.id === id && call.endSeq === null && mayBeResultOf(call.input, content),
+  );
+
+/**
+ * The one of `calls` that the question at `asked` is about, which names it by `id`; undefined where that is
+ * not here. `calls` are those of the turn that asks, in their order. A model service can give one id to
+ * several of them. A provider asks about one that waits, so it is the newest that had no result when it was
+ * asked and names no other command than the question, and else the newest. One that began later is never it.
+ */
+export function namedCall<T extends Nameable>(
+  calls: readonly T[],
+  id: string,
+  asked: number,
+  input: unknown,
+): T | undefined {
+  const before = calls.filter((call) => call.id === id && call.seq < asked);
+  const open = before.filter(({ endSeq }) => endSeq === null || endSeq > asked);
+  const among = open.length > 0 ? open : before;
+  return among.findLast((call) => mayBeResultOf(call.input, input)) ?? among.at(-1);
+}
+
+/** Where a question stands in the log, and the call that it names. */
+interface AskedAt {
+  readonly seq: number;
+  readonly worker: string;
+  readonly turn: unknown;
+  readonly call: string | null;
+}
+
+/** The event of the call that the question `ask` names, among the `events` of the log, by {@link namedCall}. */
+export function askedIn(events: readonly DomainEvent[], ask: AskedAt): DomainEvent | undefined {
+  const calls: (Nameable & { readonly event: DomainEvent })[] = [];
+  for (const event of events) {
+    const { type, seq } = event;
+    const { workerId, turnId, toolUseId, input, content } = fields(event.payload);
+    if (seq >= ask.seq || workerId !== ask.worker || turnId !== ask.turn) continue;
+    if (toolUseId !== ask.call || ask.call === null) continue;
+    if (type === "agent_tool_call") calls.push({ event, id: ask.call, seq, endSeq: null, input });
+    if (type !== "agent_tool_result") continue;
+    const index = openCall(calls, ask.call, content);
+    const call = calls[index];
+    if (call !== undefined) calls[index] = { ...call, endSeq: seq };
+  }
+  return ask.call === null ? undefined : namedCall(calls, ask.call, ask.seq, undefined)?.event;
+}
 
 const WINDOWS_PATH = /^(?:[a-z]:|\\\\)/i;
 

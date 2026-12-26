@@ -326,6 +326,30 @@ describe("a message", () => {
     expect(agentCancel).toHaveBeenCalledWith(W, "t3");
   });
 
+  it.each([
+    ["crashed", { error: STDERR, cancelled: undefined }, `Turn Failed: ${STDERR}, 0ms`],
+    ["was stopped", { error: STDERR }, "Turn Stopped"],
+  ])("whose session %s was sent, though a page opened meanwhile lists none", (_, more, words) => {
+    render(<Harness />);
+    const turns = { limit: 3, running: 1, queued: 0 };
+    act(() => useAgentSessionStore.getState().hydrate({ asOfSeq: seq, turns, sessions: [] }));
+    settled({ requestId: "rX", durationMs: 0, ...more });
+    expect(line(words)).toBeInTheDocument();
+  });
+
+  it("whose row never came is ended by its turn's settle, because the send's reply named it", async () => {
+    render(<Harness />);
+    start();
+    const requestId = "r-lost";
+    vi.mocked(agentSendTurn).mockResolvedValueOnce({ requestId, seq: ++seq });
+    const bubble = await say("first");
+    fire("agent_turn_dispatched", { turnId: "t1", requestId });
+    settled({ requestId, status: "ok", error: null, cancelled: undefined });
+    expect(screen.queryByText("Working…")).toBeNull();
+    fire("agent_session_exited", { exitCode: 0, signal: null });
+    expect(within(bubble).queryByText(/Not Sent|Unknown/)).toBeNull();
+  });
+
   it("whose session exited while it ran has an outcome that nobody knows", async () => {
     render(<Harness />);
     start();
@@ -474,6 +498,77 @@ describe("a tool call", () => {
     const names = screen.getAllByLabelText(/^Tool Call/).map((el) => el.getAttribute("aria-label"));
     expect(names).toEqual([expect.not.stringContaining("Not Run"), "Tool Call: Bash, Not Run"]);
   });
+
+  it("was not run where only its question and its result are here, and the question was denied", () => {
+    render(<Harness />);
+    start("codex");
+    const input = { itemId: "c", command: "ls", threadId: W };
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "0",
+      tool: "commandExecution",
+      input,
+    });
+    resolved("0", "user", { decision: "deny" });
+    result("c", { command: "ls", status: "declined", exitCode: null });
+    expect(screen.getByLabelText(/^Tool Call/)).toHaveAccessibleName(
+      "Tool Call: Unknown Tool, Not Run",
+    );
+  });
+
+  it("that began after a denied question with its id is not told as Not Run", () => {
+    render(<Harness />);
+    start("codex");
+    const tool = "commandExecution";
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "0",
+      tool,
+      input: { itemId: "c", command: "ls", threadId: W },
+    });
+    resolved("0", "user", { decision: "deny" });
+    fire("agent_tool_call", { turnId: "t1", toolUseId: "c", name: tool, input: { command: "id" } });
+    result("c", { command: "id", status: "failed", exitCode: 1 });
+    expect(screen.getByLabelText(/^Tool Call/)).toHaveAccessibleName(
+      "Tool Call: commandExecution, Error",
+    );
+  });
+
+  it.each([
+    ["in one turn", "t1"],
+    ["in a later turn", "t2"],
+  ])(
+    "that gets the id of an earlier one %s has its own result and its own question",
+    (_, turnId) => {
+      render(<Harness />);
+      start("codex");
+      const run = (command: string, turn: string, more: object) => {
+        const of = { turnId: turn, toolUseId: "c" };
+        fire("agent_tool_call", { ...of, name: "commandExecution", input: { command } });
+        const input = { itemId: "c", command, threadId: W };
+        const question = { turnId: turn, requestId: command, tool: "commandExecution" };
+        fire("agent_permission_request", { ...question, input });
+        return (decision: string) => {
+          fire("agent_permission_resolved", { ...question, by: "user", decision });
+          fire("agent_tool_result", { ...of, content: `${command} came to this`, ...more });
+        };
+      };
+      run("first", "t1", { isError: true })("allow");
+      if (turnId !== "t1") settled({ status: "ok", error: undefined, cancelled: undefined });
+      run("second", turnId, { isError: true })("deny");
+      run("third", turnId, { isError: false })("allow");
+      settled({ turnId, status: "ok", error: undefined, cancelled: undefined });
+      const rows = screen.getAllByLabelText(/^Tool Call/);
+      expect(rows.map((el) => el.getAttribute("aria-label")?.split(", ")[1])).toEqual([
+        "Error",
+        "Not Run",
+        "Complete",
+      ]);
+      for (const [i, command] of ["first", "second", "third"].entries()) {
+        expect(rows[i]?.closest("details")).toHaveTextContent(`${command} came to this`);
+      }
+    },
+  );
 
   it("that was allowed and failed is an error, also in a turn that was stopped later", () => {
     render(<Harness />);

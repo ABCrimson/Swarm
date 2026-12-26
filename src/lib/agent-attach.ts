@@ -1,23 +1,14 @@
 /**
  * What a client that attaches late reads for itself. The events it missed are
  * not replayed, so the server's list says which sessions run, what each one is
- * doing and what it is asking; and a listed question that is not all there (an
- * input cut for the list, a file change whose patch is on an earlier call) is
- * completed from the event log before anyone can allow it.
+ * doing and what it is asking. `#lib/whole-request` completes a listed question
+ * that is not all there.
  *
  * @module agent-attach
  */
 
 import { toast } from "sonner";
-import * as z from "zod";
-import {
-  type AgentPermissionRequestPayload,
-  AgentPermissionRequestPayloadSchema,
-  type AgentToolCallPayload,
-  AgentToolCallPayloadSchema,
-} from "#lib/agent-events";
-import { type DomainEvent, DomainEventSchema } from "#lib/event-bus";
-import { invoke, listAgentSessions } from "#lib/tauri";
+import { listAgentSessions } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
 
 /** The waits before each try after the first; five, as the event bus's backfill has. */
@@ -100,62 +91,6 @@ function sayUnread(signal: AbortSignal, retrying: boolean): void {
       },
     },
   });
-}
-
-/** How far before a request its file change's call is looked for: one server page. */
-const PATCH_WINDOW = 5000;
-
-async function eventsSince(afterSeq: number, limit: number): Promise<readonly DomainEvent[]> {
-  return z.array(DomainEventSchema).parse(await invoke("events_since", { afterSeq, limit }));
-}
-
-/** The request event at `seq`, whole; `null` when the log holds something else there. */
-export async function readWholeRequest(
-  seq: number,
-  ask: Pick<AgentPermissionRequestPayload, "workerId" | "turnId" | "requestId">,
-): Promise<AgentPermissionRequestPayload | null> {
-  const [event] = await eventsSince(seq - 1, 1);
-  if (event?.seq !== seq || event.type !== "agent_permission_request") return null;
-  const payload = AgentPermissionRequestPayloadSchema.parse(event.payload);
-  const same =
-    payload.workerId === ask.workerId &&
-    payload.turnId === ask.turnId &&
-    payload.requestId === ask.requestId;
-  return same ? payload : null;
-}
-
-/**
- * The changes a Codex `fileChange` call names, or `null` when it names none:
- * the field is left out, empty, or `null`, as the adapter logs an item that
- * came without it. Allow must not stand beside such a call, so the chat and
- * the read of the log both go by this.
- */
-export function changesOf(input: unknown): readonly unknown[] | null {
-  const changes =
-    typeof input === "object" && input !== null && "changes" in input ? input.changes : null;
-  return Array.isArray(changes) && changes.length > 0 ? changes : null;
-}
-
-/**
- * The newest call `toolUseId` of a worker that names its changes, among the
- * events before `seq`; `null` when none is there.
- */
-export async function readPatchCall(
-  seq: number,
-  workerId: string,
-  toolUseId: string,
-): Promise<{ readonly seq: number; readonly payload: AgentToolCallPayload } | null> {
-  const events = await eventsSince(Math.max(0, seq - PATCH_WINDOW), PATCH_WINDOW);
-  for (const event of events.toReversed()) {
-    if (event.type !== "agent_tool_call" || event.seq >= seq) continue;
-    const payload = AgentToolCallPayloadSchema.safeParse(event.payload);
-    if (!payload.success) continue;
-    const { workerId: owner, toolUseId: id, input } = payload.data;
-    if (owner === workerId && id === toolUseId && changesOf(input) !== null) {
-      return { seq: event.seq, payload: payload.data };
-    }
-  }
-  return null;
 }
 
 /** How long after a question's deadline the list is read, how often again, and how many times. */

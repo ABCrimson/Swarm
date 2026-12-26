@@ -69,12 +69,16 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
     const text = draft.trim();
     if (text === "") return;
     const bubble = crypto.randomUUID();
-    useAgentSessionStore.getState().addUserTurn(id, bubble, text);
+    const { addUserTurn, recordSend } = useAgentSessionStore.getState();
+    addUserTurn(id, bubble, text);
     writeDraft(id, "");
     // The turn begins at the end of the transcript, wherever its reader is.
     toLatest(boxRef.current);
     if (document.activeElement !== boxRef.current) focusTile(boxRef.current);
-    agentSendTurn(id, text, bubble).catch((error: unknown) => {
+    const replied = agentSendTurn(id, text, bubble).then((reply) => {
+      if (reply) recordSend(id, bubble, reply);
+    });
+    replied.catch((error: unknown) => {
       // With its reply lost it may be recorded and run: it stays where it stands, and what the log says wins.
       const lost = isOutcomeUnknown(error);
       useAgentSessionStore.getState().failUserTurn(id, bubble, lost ? "unknown" : "unsent");

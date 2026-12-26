@@ -72,10 +72,11 @@ const questions = () =>
       ? [[(item.payload.input as { command: string }).command, item.state]]
       : [],
   );
-/** The server's list, read at `asOfSeq`; without `open`, no session of the worker is in it. */
+/** The server's list, read at `asOfSeq`, with `turnId` running; without `open`, no session of the worker is in it. */
 const list = (
   asOfSeq: number,
   open?: { seq: number | null; command: string },
+  turnId = "t1",
 ): AgentSessionList => ({
   asOfSeq,
   turns: { limit: 3, running: 0, queued: 0 },
@@ -101,12 +102,12 @@ const list = (
             },
             trustTier: "standard",
             startedAtMs: 1,
-            turn: { turnId: "t1", startedAtMs: 2, cancelling: false },
+            turn: { turnId, startedAtMs: 2, cancelling: false },
             openPermissions: [
               {
                 requestId: "r",
                 seq: open.seq,
-                turnId: "t1",
+                turnId,
                 tool: "Bash",
                 input: { command: open.command },
                 inputTruncated: false,
@@ -266,9 +267,6 @@ describe("a message and its turn", () => {
     store().addUserTurn(W, "second", "b");
     play(requested(1, R1, "first"), requested(2, R2, "second"));
     play(started(3, "t1", R1), wrote(4, "t1"));
-    // A turn of Codex's own can run beside a message's, and says nothing of it.
-    play(started(5, "g"), settled(6, "g"));
-    expect(chat().pendingTurns).toBe(2);
     play(started(8, "t2", R2));
     expect(failures()).toEqual([
       ["first", "unknown"],
@@ -283,6 +281,184 @@ describe("a message and its turn", () => {
       ["first", null],
       ["second", null],
     ]);
+  });
+
+  // A session runs one turn at a time, one that Codex runs by itself included.
+  it.each([
+    ["its start", [started(6, "g")]],
+    ["a word, its start lost", [wrote(6, "g")]],
+    ["its settle, all else lost", [settled(6, "g")]],
+  ])("a turn of Codex's own ends what ran before it and has no ending, by %s", (_, begins) => {
+    store().addUserTurn(W, "first", "a");
+    store().addUserTurn(W, "second", "b");
+    play(requested(1, R1, "first"), requested(2, R2, "second"));
+    play(started(3, "t1", R1), wrote(4, "t1"), asked(5));
+    play(...begins);
+    expect(failures()).toEqual([
+      ["first", "unknown"],
+      ["second", null],
+    ]);
+    expect(questions()).toEqual([["ls", "gone"]]);
+    expect(chat()).toMatchObject({ openBubbles: ["second"], waitingApprovals: 0 });
+    expect([...chat().streaming.values()].filter(({ turnId }) => turnId === "t1")).toEqual([]);
+    // What the log says of it later stands.
+    play(finished(9, "t1", R1));
+    expect(failures()[0]).toEqual(["first", null]);
+  });
+
+  it.each([
+    ["its start", [started(9, "g"), wrote(10, "g")]],
+    ["a later line, its start lost", [wrote(10, "g")]],
+    ["its settle, all else lost", [settled(10, "g")]],
+  ])("a turn that a list named first ends what ran before it, by %s", (_, begins) => {
+    store().addUserTurn(W, "first", "a");
+    play(requested(1, R1, "first"), started(3, "t1", R1), wrote(4, "t1"));
+    store().hydrate(list(9, { seq: 8, command: "ls" }, "g"));
+    // The rest of the turn before may still come.
+    expect(failures()).toEqual([["first", null]]);
+    play(...begins);
+    expect(failures()).toEqual([["first", "unknown"]]);
+    expect(chat().pendingTurns).toBe(0);
+    // What the log says of it later stands.
+    play(finished(11, "t1", R1));
+    expect(failures()).toEqual([["first", null]]);
+  });
+
+  it("a turn that a list named is the message's that its events name", () => {
+    store().hydrate(list(9, { seq: 8, command: "ls" }, "g"));
+    store().addUserTurn(W, "mine", "a");
+    play(requested(10, R1, "mine"), wrote(11, "g", 10));
+    expect(chat()).toMatchObject({ unmappedBubbles: [], turnBubbles: new Map([["g", "mine"]]) });
+  });
+
+  it("a turn that a list named ends nothing once a later one has begun", () => {
+    store().hydrate(list(9, { seq: 8, command: "ls" }, "g"));
+    store().addUserTurn(W, "first", "a");
+    play(requested(10, R1, "first"), started(11, "t1", R1), settled(12, "g"));
+    expect(failures()).toEqual([["first", null]]);
+    expect(chat()).toMatchObject({ currentTurnId: "t1", pendingTurns: 1 });
+  });
+
+  it("a question of a turn whose ending the log lost waits no more once the next message's begins", () => {
+    play(requested(1, R1), requested(2, R2), started(3, "t1", R1), asked(4));
+    play(started(5, "t2", R2));
+    expect(questions()).toEqual([["ls", "gone"]]);
+    expect(chat().waitingApprovals).toBe(0);
+  });
+
+  it("a turn of Codex's own that is read after the list ends the one before it, not the one that runs", () => {
+    store().addUserTurn(W, "first", "a");
+    store().addUserTurn(W, "mine", "b");
+    play(requested(1, R1, "first"), requested(2, R2, "mine"));
+    store().hydrate(list(9, { seq: 8, command: "ls" }));
+    play(started(3, "t0", R1), started(4, "g"), started(7, "t1", R2), wrote(10, "t1"));
+    expect(failures()).toEqual([
+      ["first", "unknown"],
+      ["mine", null],
+    ]);
+    expect(questions()).toEqual([["ls", "pending"]]);
+    play(started(5, "h"));
+    expect(chat()).toMatchObject({ openBubbles: ["mine"], currentTurnId: "t1" });
+    expect(chat().streaming.size).toBe(1);
+  });
+
+  describe("whose row never came here, but whose send was answered", () => {
+    const sent = () => store().recordSend(W, "first", { requestId: R1, seq: 1 });
+
+    it("is ended by its settle, and by a later turn", () => {
+      for (const end of [finished(4, "t1", R1), started(4, "t2", R2)]) {
+        useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+        store().addUserTurn(W, "first", "a");
+        sent();
+        play(requested(2, R2), started(3, "t1", R1), end);
+        expect(chat()).toMatchObject({ pendingTurns: 0, unmappedBubbles: [] });
+        expect(failures()).toEqual([
+          ["first", end.type === "agent_turn_settled" ? null : "unknown"],
+        ]);
+      }
+    });
+
+    it("has an outcome that nobody knows once its session has exited, before the answer or after", () => {
+      store().addUserTurn(W, "first", "a");
+      sent();
+      store().endSession(W, 5);
+      expect(failures()).toEqual([["first", "unknown"]]);
+      useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+      store().addUserTurn(W, "first", "a");
+      store().endSession(W, 5);
+      sent();
+      expect(failures()).toEqual([["first", "unknown"]]);
+      expect(chat().pendingTurns).toBe(0);
+    });
+
+    it("is ended by a settle that comes before the answer, and never ran where no turn did", () => {
+      const ran = settled(3, "t1", R1);
+      for (const [events, failure, unsent] of [
+        [[settled(3, "fresh", R1)], "unsent", true],
+        [[started(2, "t1", R1), ran], "turn", undefined],
+        [[finished(3, "t1", R1)], null, undefined],
+      ] as const) {
+        useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+        store().addUserTurn(W, "first", "a");
+        play(...events);
+        sent();
+        expect(failures()).toEqual([["first", failure]]);
+        expect(chat()).toMatchObject({ pendingTurns: 0, unmappedBubbles: [] });
+        expect(chat().requestBubbles.size).toBe(0);
+        // Its settle says by this id whether a person stopped it.
+        expect(chat().items.find(({ id }) => id === "first")).toMatchObject({ requestId: R1 });
+        const row = chat().items.at(-1);
+        expect(row?.kind === "settled" && row.unsent).toBe(unsent);
+      }
+    });
+
+    it("is not opened again by an answer that comes after its ending", () => {
+      store().addUserTurn(W, "first", "a");
+      play(requested(1, R1, "first"), started(2, "t1", R1), finished(3, "t1", R1));
+      sent();
+      expect(chat()).toMatchObject({ pendingTurns: 0, requestBubbles: new Map() });
+      expect(failures()).toEqual([["first", null]]);
+    });
+  });
+
+  // A page that has just loaded hears of a turn that Codex runs by itself only by its rows.
+  it.each(["error", "ok"] as const)(
+    "a turn that began before the message was recorded is not the message's: %s",
+    (status) => {
+      store().addUserTurn(W, "mine", "a");
+      play(wrote(8, "own"));
+      play({
+        type: "agent_turn_settled",
+        seq: 9,
+        payload: { workerId: W, turnId: "own", status, durationMs: 5 },
+      });
+      play(requested(10, R1, "mine"));
+      expect(failures()).toEqual([["mine", null]]);
+      expect(chat()).toMatchObject({ pendingTurns: 1, unmappedBubbles: ["mine"] });
+      play(started(11, "t1", R1), wrote(12, "t1", 10), settled(13, "t1", R1));
+      expect(failures()).toEqual([["mine", "turn"]]);
+      expect(chat().pendingTurns).toBe(0);
+    },
+  );
+
+  it("a turn that runs while the message is recorded gives it back, and one that names it keeps it", () => {
+    store().addUserTurn(W, "mine", "a");
+    play(wrote(8, "own"));
+    store().requestCancel(W);
+    play(requested(10, R1, "mine"));
+    expect(chat()).toMatchObject({ currentTurnId: "own", unmappedBubbles: ["mine"] });
+    expect(chat().turnBubbles.get("own")).toBe("");
+    play(finished(11, "own", R2), started(12, "t1", R1));
+    // The row itself, after the reply to the send had told of it.
+    play(requested(10, R1, "mine"));
+    expect(chat().turnBubbles.get("t1")).toBe("mine");
+  });
+
+  it("a message that ran in a log without ids is not called unsent when its session ends", () => {
+    store().addUserTurn(W, "first", "a");
+    play(wrote(3, "t1"));
+    store().endSession(W, 4);
+    expect(failures()).toEqual([["first", "unknown"]]);
   });
 
   // What the log can lose of a message recorded before one whose turn begins, and
@@ -383,6 +559,19 @@ describe("a message and its turn", () => {
     play(settled(10, "fresh", R2), settled(11, "t1", R1), settled(4, "older", R2));
     // The list has "t1" running, and does not reach back to the last one.
     expect(unsent()).toEqual(["fresh"]);
+  });
+
+  it("the ending of a turn whose session closes is no unsent message, though the list leaves it out", () => {
+    const unsent = () => chat().items.some((item) => item.kind === "settled" && item.unsent);
+    // The list was read while the process of "t1" was being ended.
+    store().hydrate(list(4));
+    play(settled(5, "t1", R1));
+    expect(unsent()).toBe(false);
+    // Nor does an older list with the session in it say what the newest does not.
+    store().hydrate(list(9, { seq: 8, command: "ls" }));
+    store().hydrate(list(12));
+    play(settled(13, "t2", R2));
+    expect(unsent()).toBe(false);
   });
 
   it("a turn that only the list told of ran, though its settle tells of no work", () => {
@@ -586,6 +775,200 @@ describe("a message and its turn", () => {
     store().removeSession(W, 2);
     play(settled(3, "fresh", R1));
     expect(store().transcripts.has(W)).toBe(false);
+  });
+});
+
+describe("a question that names its thread", () => {
+  const MAIN = "main";
+  const asks = (seq: number, turnId: string, threadId: string, causeSeq?: number) => ({
+    type: "agent_permission_request" as const,
+    seq,
+    causeSeq,
+    payload: {
+      workerId: W,
+      turnId,
+      requestId: `of ${threadId}`,
+      tool: "commandExecution",
+      input: { threadId, command: threadId },
+    },
+  });
+
+  it("is Claude Code's own, whatever keys its tool's input has", () => {
+    const { sessions, ...rest } = list(1, { seq: 1, command: "ls" });
+    const [listed] = sessions;
+    if (!listed) throw new Error("no session");
+    const session = {
+      ...listed,
+      provider: "claude_code" as const,
+      turn: null,
+      openPermissions: [],
+    };
+    store().hydrate({ ...rest, sessions: [session] });
+    play(asks(4, "t1", "a thread of its tool"));
+    expect(chat().currentTurnId).toBe("t1");
+  });
+
+  // Before the first list, while the list cannot be read, and with a daemon that has none.
+  describe("while the session is unknown", () => {
+    it("ends neither the message that runs nor what its turn asks", () => {
+      store().addUserTurn(W, "first", "a");
+      play(wrote(3, "t1"), asks(4, "t1", MAIN), asks(5, "child", "sub"));
+      expect(failures()).toEqual([["first", null]]);
+      expect(questions()).toEqual([
+        [MAIN, "pending"],
+        ["sub", "pending"],
+      ]);
+      expect(chat()).toMatchObject({ currentTurnId: "t1", pendingTurns: 1 });
+    });
+
+    it("takes no message that waits, and outlives the turns of the worker", () => {
+      store().addUserTurn(W, "first", "a");
+      play(asks(3, "child", "sub"));
+      expect(chat()).toMatchObject({ currentTurnId: null, unmappedBubbles: ["first"] });
+      play(wrote(4, "t1"), finished(5, "t1", R1), wrote(6, "t2"));
+      expect(questions()).toEqual([["sub", "pending"]]);
+    });
+
+    it("starts the turn of the message it names as its cause, so that a Cancel finds it", () => {
+      store().addUserTurn(W, "first", "a");
+      play(requested(1, R1, "first"), asks(3, "t1", MAIN, 1));
+      expect(chat()).toMatchObject({ currentTurnId: "t1", unmappedBubbles: [] });
+    });
+
+    it("stays open for a list that names it beside the one of the turn that runs", () => {
+      play(asks(4, "t1", MAIN), asks(5, "child", "sub"));
+      const { sessions, ...rest } = list(5, { seq: 4, command: MAIN });
+      const [listed] = sessions;
+      const ask = listed?.openPermissions[0];
+      if (!listed || !ask) throw new Error("no question");
+      const openPermissions = [
+        { ...ask, requestId: `of ${MAIN}` },
+        { ...ask, requestId: "of sub", turnId: "child", seq: 5 },
+      ];
+      store().hydrate({ ...rest, sessions: [{ ...listed, openPermissions }] });
+      expect(questions()).toEqual([
+        [MAIN, "pending"],
+        ["sub", "pending"],
+      ]);
+    });
+  });
+});
+
+describe("the ending of a question", () => {
+  it("says whose its turn is, and that every turn before it is over", () => {
+    store().addUserTurn(W, "first", "a");
+    store().addUserTurn(W, "second", "b");
+    // The log lost the start of the second one's turn, and the ending of the first one's.
+    play(requested(1, R1, "first"), requested(2, R2, "second"), started(3, "t1", R1));
+    play({ ...resolved(5, "user", "allow", "t2"), causeSeq: 2 });
+    expect(failures()).toEqual([
+      ["first", "unknown"],
+      ["second", null],
+    ]);
+    expect(chat()).toMatchObject({ currentTurnId: "t2", pendingTurns: 1 });
+    expect(chat().turnBubbles.get("t2")).toBe("second");
+  });
+
+  it("starts no turn where it names no message, or its turn is over", () => {
+    play(resolved(5, "user", "allow", "child"));
+    expect(chat().currentTurnId).toBeNull();
+    play(finished(6, "t1", R1), { ...resolved(7, "provider"), causeSeq: 1 });
+    expect(chat().currentTurnId).toBeNull();
+  });
+});
+
+describe("a result", () => {
+  const of = (turnId: string) => ({ workerId: W, turnId, toolUseId: "c" });
+  const called = (seq: number, turnId = "t1"): AgentTranscriptEvent => ({
+    type: "agent_tool_call",
+    seq,
+    payload: { ...of(turnId), name: "Bash", input: {} },
+  });
+  const came = (seq: number, turnId = "t1"): AgentTranscriptEvent => ({
+    type: "agent_tool_result",
+    seq,
+    payload: { ...of(turnId), isError: false, content: seq },
+  });
+  /** Two commands of Codex's, whose results name them. */
+  const ran = (seq: number, command: string): AgentTranscriptEvent => ({
+    type: "agent_tool_call",
+    seq,
+    payload: { ...of("t1"), name: "commandExecution", input: { command } },
+  });
+  const ended = (seq: number, command: string): AgentTranscriptEvent => ({
+    type: "agent_tool_result",
+    seq,
+    payload: { ...of("t1"), isError: false, content: { command, exitCode: 0 } },
+  });
+  /** What each call here came back with, by the call's seq. */
+  const results = () =>
+    chat().items.flatMap((item) => {
+      if (item.kind !== "tool_call") return [];
+      const content = item.result?.content ?? null;
+      const isNamed = typeof content === "object" && content !== null && "command" in content;
+      return [[item.id, isNamed ? content.command : content]];
+    });
+
+  it.each([
+    [
+      "the newest call that has none",
+      [called(1), called(2), came(3), came(4)],
+      [
+        [1, 4],
+        [2, 3],
+      ],
+    ],
+    [
+      "none that has one",
+      [called(1), came(2), came(3)],
+      [
+        [1, 2],
+        [3, 3],
+      ],
+    ],
+    [
+      "its own turn's",
+      [called(1), called(2, "t2"), came(3)],
+      [
+        [1, 3],
+        [2, null],
+      ],
+    ],
+    [
+      "no other turn's",
+      [called(1), came(2, "t2")],
+      [
+        [1, null],
+        [2, 2],
+      ],
+    ],
+    [
+      "none that came after it",
+      [called(1), called(5), came(2)],
+      [
+        [1, 2],
+        [5, null],
+      ],
+    ],
+    [
+      "the one whose command it names",
+      [ran(1, "a"), ran(2, "b"), ended(3, "a"), ended(4, "b")],
+      [
+        [1, "a"],
+        [2, "b"],
+      ],
+    ],
+    [
+      "none whose command it does not name",
+      [ran(1, "b"), ended(2, "a"), ended(3, "b")],
+      [
+        [1, "b"],
+        [2, "a"],
+      ],
+    ],
+  ])("whose id names several calls is %s", (_, events, expected) => {
+    play(...events);
+    expect(results()).toEqual(expected.map(([seq, came]) => [`${seq}`, came]));
   });
 });
 

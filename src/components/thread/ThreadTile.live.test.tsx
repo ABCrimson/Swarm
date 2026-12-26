@@ -6,7 +6,11 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadTile } from "#components/thread/ThreadTile";
 import { useThreads } from "#hooks/useThreads";
-import type { AgentModelChangedPayload, AgentSessionSnapshot } from "#lib/agent-events";
+import type {
+  AgentModelChangedPayload,
+  AgentSessionSnapshot,
+  AgentSessionStartedPayload,
+} from "#lib/agent-events";
 import type { DomainEvent } from "#lib/event-bus";
 import type { FeedState } from "#lib/recorder/feed";
 import { foldLog, LogFold } from "#lib/recorder/recording";
@@ -85,6 +89,8 @@ function hear(events: readonly DomainEvent[], recorded = true): void {
     for (const one of events) {
       if (one.type === "agent_model_changed") {
         chat().changeModel(one.payload as unknown as AgentModelChangedPayload, one.seq);
+      } else if (one.type === "agent_session_started") {
+        chat().setSession(W, one.payload as unknown as AgentSessionStartedPayload, one.seq);
       } else if (one.type.startsWith("agent_")) {
         chat().applyEvent(one as unknown as AgentTranscriptEvent);
       }

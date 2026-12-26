@@ -418,7 +418,7 @@ export function InsideTurn({
           const { words, quote } = callTold(call, state, root);
           return (
             <li
-              key={call.id}
+              key={call.seq}
               data-failed={(state === "ran" && call.failed) || undefined}
               title={spoken({ words, quote, code: true })}
             >

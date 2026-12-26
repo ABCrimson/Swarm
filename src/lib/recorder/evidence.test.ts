@@ -259,6 +259,7 @@ describe("what a question says", () => {
     turn: "t",
     subagent: null,
     call: null,
+    callSeq: null,
     tool: "Bash",
     input: {},
     reason: null,

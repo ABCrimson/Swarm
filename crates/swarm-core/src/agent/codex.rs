@@ -877,8 +877,14 @@ impl AgentSession for CodexSession {
             if let Some(turn_id) = shared.release_start(&begun) {
                 return Ok(turn_id);
             }
-            // Read before the wait below, in which a person can still come.
-            let stopped = shared.state.lock().stopped;
+            // An error that Codex answered knows whether the stop came first. Any
+            // other failure can be the stop's own doing, a write that broke off
+            // included, and has no date: one just before the stop counts as
+            // stopped. Read before the wait below, in which a person can still come.
+            let stopped = match &refused {
+                Ok(RequestFailure::Rejected(rejection)) => rejection.stopped,
+                _ => shared.state.lock().stopped,
+            };
             let refused = match refused {
                 Ok(RequestFailure::Closed) => {
                     // A message that never began gets no `agent_turn_settled`

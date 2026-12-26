@@ -3,12 +3,11 @@
 // decides only for a turn that names none: one of a log from before messages
 // were recorded. Pure.
 
-import { UNKNOWN_TOOL } from "#lib/agent-events";
 import type { DomainEvent } from "#lib/event-bus";
 import { fields, text } from "#lib/recorder/payload";
 import { isReceipt, type Prompt, type Recording, type Turn } from "#lib/recorder/recording";
 import type { HeardTurns, LiveTail } from "#lib/thread/turns";
-import type { AgentTranscriptItem } from "#store/agent-sessions";
+import { type AgentTranscriptItem, bubbleOfTurn } from "#store/agent-sessions";
 
 /** The words of a message, and where they are from. */
 export interface Asked {
@@ -41,7 +40,7 @@ export const copiesIn = (items: LiveTail["items"]): ReadonlyMap<string, UserRow>
  * may follow the end of its turn, and the end of a message that never became one.
  */
 export const isNoTurns = (row: AgentTranscriptItem): boolean =>
-  (row.kind === "tool_call" && row.payload.name === UNKNOWN_TOOL) ||
+  (row.kind === "tool_call" && row.isResultOnly === true) ||
   (row.kind === "settled" && row.unsent === true);
 
 /** What the log says of a turn: `copy` is this window's own message that it names, null where it is none; undefined where the turn names no message. */
@@ -60,7 +59,7 @@ export function recordedAnswers(
   const copyOf = ({ id, prompt, seq }: Turn): string | null | undefined => {
     if (prompt === null) return isByItself(log.find(seq)) ? null : undefined;
     const message = prompts.get(prompt);
-    if (message === undefined) return known?.get(id) ?? (turnBubbles?.get(id) || null);
+    if (message === undefined) return known?.get(id) ?? bubbleOfTurn(turnBubbles, id) ?? null;
     return copies.has(message.client ?? "") ? message.client : null;
   };
   return new Map(
@@ -117,7 +116,7 @@ export function pairTurns(
     // A turn that ran already when the message was sent is another's: the log, its event's seq or the chat says so.
     const began = Math.min(seq, recorded.get(turn)?.seq ?? seq);
     const before = began <= (oldest?.sentAfter ?? -1);
-    const asked = before || turnBubbles.get(turn) === "" ? undefined : oldest;
+    const asked = before || bubbleOfTurn(turnBubbles, turn) === null ? undefined : oldest;
     if (asked !== undefined) waiting.splice(waiting.indexOf(asked), 1);
     prompts.set(turn, asked?.id ?? (receipt ? unsent.shift() : null) ?? null);
   };

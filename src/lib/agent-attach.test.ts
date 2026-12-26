@@ -1,5 +1,5 @@
 // attachSessions and readSessionList: how often the server's session list is
-// read, and what each answer does. What the two reads of the log bring is
+// read, and what each answer does. What the reads of `#lib/whole-request` bring is
 // tested where it matters, beside the Allow button
 // (#components/ai/AgentChat.attach.test.tsx).
 

@@ -7,7 +7,7 @@
 import type { DomainEvent } from "#lib/event-bus";
 import { momentOf, turnStart } from "#lib/recorder/as-of";
 import { fields, text } from "#lib/recorder/payload";
-import { type Moment, type Recording, subjectOf } from "#lib/recorder/recording";
+import { callAt, type Moment, type Recording, subjectOf } from "#lib/recorder/recording";
 
 /** How one moment is known to belong to the next. */
 type Link = "recordedCause" | "sameCall" | "sameTurn" | "sameShip" | "sameWorker";
@@ -43,11 +43,10 @@ function momentFrom(recording: Recording, event: DomainEvent): Moment {
     by: event.originWorker ?? null,
   };
   if (recording.prompts.has(event.seq)) return { ...base, kind: "sent" };
-  const call = text(toolUseId);
   const turn = text(turnId);
   const ship = text(shipId);
-  if (call !== null && turn !== null) {
-    return { ...base, kind: event.type === "agent_tool_result" ? "result" : "called", call, turn };
+  if (text(toolUseId) !== null && turn !== null) {
+    return { ...base, kind: event.type === "agent_tool_result" ? "result" : "called", turn };
   }
   return ship === null
     ? { ...base, kind: "other", type: event.type }
@@ -87,14 +86,10 @@ function joined(recording: Recording, moment: Moment): Step | null {
     }
     case "asked": {
       const request = recording.requests.get(moment.seq);
-      const turn = moment.turn === null ? undefined : recording.turns.get(moment.turn);
-      const call = turn?.calls.find(({ id }) => id === request?.call);
-      return step(call?.seq, "sameCall") ?? began(moment.turn);
+      return step(request?.callSeq, "sameCall") ?? began(moment.turn);
     }
-    case "result": {
-      const calls = recording.turns.get(moment.turn)?.calls;
-      return step(calls?.find(({ id }) => id === moment.call)?.seq, "sameCall");
-    }
+    case "result":
+      return step(callAt(recording, moment)?.seq, "sameCall");
     case "finished":
     case "failed":
     case "interrupted":
@@ -150,19 +145,17 @@ function joinedAfter(recording: Recording, moment: Moment): Step[] {
         add(request?.endSeq, request?.outcome === "abandoned" ? "sameTurn" : "sameCall");
       } else {
         // Its own row ended it, and the strip does not mark that: what came of it is the result.
-        add(turn?.calls.find(({ id }) => id === request.call)?.endSeq, "sameCall");
+        add(turn?.calls.find(({ seq }) => seq === request.callSeq)?.endSeq, "sameCall");
       }
       add(turn?.endSeq, "sameTurn");
       break;
     }
-    case "called": {
-      const calls = recording.turns.get(moment.turn)?.calls;
-      add(calls?.find(({ id }) => id === moment.call)?.endSeq, "sameCall");
+    case "called":
+      add(callAt(recording, moment)?.endSeq, "sameCall");
       break;
-    }
     case "subagents": {
       const calls = recording.turns.get(moment.turn)?.calls ?? [];
-      for (const call of calls) if (moment.calls.includes(call.id)) add(call.endSeq, "sameCall");
+      for (const call of calls) if (moment.calls.includes(call.seq)) add(call.endSeq, "sameCall");
       break;
     }
     case "commit":

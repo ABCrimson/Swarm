@@ -3,9 +3,8 @@
 // loaded log does not hold, from the log by the event's own seq. Pure but for
 // the reader that is passed in.
 
-import type { DomainEvent } from "#lib/event-bus";
 import { type LogSource, PAGE_EVENTS } from "#lib/recorder/feed";
-import { fields, text } from "#lib/recorder/payload";
+import { askedIn, fields, text } from "#lib/recorder/payload";
 import { CODEX_ASKS, type PermissionRequest, type Recording } from "#lib/recorder/recording";
 
 /** The whole input; Codex's patch joins it as `changes`. */
@@ -73,17 +72,14 @@ export function recordedEvidence(
   // A question made from the server's list may be cut at 64 KiB.
   const known = recording?.requests.get(request.seq);
   if (recording === null || known === undefined) return null;
-  const { tool, input, worker } = known;
+  const { tool, input, turn, callSeq } = known;
   if (tool !== PATCH) return evidence(input);
-  const item = text(fields(input).itemId);
-  const turns = recording.lanes.get(worker)?.turns ?? [];
-  const call = turns.flatMap(({ calls }) => calls).findLast(({ id }) => id === item);
-  return patchEvidence(input, call?.input);
-}
-
-function isCall({ type, payload }: DomainEvent, worker: string, item: string | null): boolean {
-  const { workerId, toolUseId } = fields(payload);
-  return type === "agent_tool_call" && workerId === worker && toolUseId === item;
+  const call = recording.turns.get(turn ?? "")?.calls.find(({ seq }) => seq === callSeq);
+  // In a part between them that is not loaded, the id may stand for a newer call.
+  const torn = recording.tears.some(
+    (tear) => tear.fromSeq < known.seq && tear.toSeq > (callSeq ?? 0),
+  );
+  return torn ? null : patchEvidence(input, call?.input);
 }
 
 /** The evidence read from the log. Rejects, in words a person can read, when any part is not there. */
@@ -103,10 +99,10 @@ export async function readEvidence(
     throw new Error("The Log Does Not Hold This Request");
   }
   if (asked.tool !== PATCH) return evidence(asked.input);
-  const item = text(fields(asked.input).itemId);
+  const call = text(fields(asked.input).itemId);
   const { events } = await read(Math.max(0, seq - 1 - PAGE_EVENTS), PAGE_EVENTS);
-  const call = events.findLast((one) => isCall(one, worker, item));
-  const whole = patchEvidence(asked.input, fields(call?.payload).input);
+  const patch = askedIn(events, { seq, worker, turn: asked.turnId, call });
+  const whole = patchEvidence(asked.input, fields(patch?.payload).input);
   if (whole === null) throw new Error("The Log Does Not Hold The Patch");
   return whole;
 }

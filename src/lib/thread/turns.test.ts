@@ -932,6 +932,7 @@ describe("turnsOf", () => {
       id: "3",
       payload: { workerId: LONE, turnId: "t1", toolUseId: "1", name: "Unknown Tool", input: {} },
       result: { workerId: LONE, turnId: "t1", toolUseId: "1", isError: false, content: "Done" },
+      isResultOnly: true,
     } as const;
     const [turn] = turnsOf(foldLog(events, NOW), LONE, tail({ items: [row] }));
     expect(turn?.items).toHaveLength(1);

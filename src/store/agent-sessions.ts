@@ -54,7 +54,7 @@ import type {
   TrustTier,
   TurnSlots,
 } from "#lib/agent-events";
-import { mayBeUnsent, UNKNOWN_TOOL } from "#lib/agent-events";
+import { mayBeResultOf, mayBeUnsent } from "#lib/agent-events";
 
 // Required for immer producers that mutate native Map instances (below).
 enableMapSet();
@@ -92,7 +92,7 @@ export type AgentTranscriptItem =
        * had it; `turn`: the send was admitted and its turn settled as an error
        * (a cancel included); `unknown`: nobody can say what became of it,
        * because the reply to the send was lost, or the log has no ending and the
-       * session is gone or answers a later message; `null`: none of these. What
+       * session is gone or has begun a later turn; `null`: none of these. What
        * the log says later of the message replaces `unsent` and `unknown`.
        */
       readonly failure: "unsent" | "turn" | "unknown" | null;
@@ -112,10 +112,12 @@ export type AgentTranscriptItem =
       readonly id: string;
       readonly kind: "tool_call";
       readonly payload: AgentToolCallPayload;
-      /** `null` until the matching `agent_tool_result` (same `toolUseId`) arrives. */
+      /** `null` until the matching `agent_tool_result` arrives (`callOfResult`). */
       readonly result: AgentToolResultPayload | null;
       /** The seq of that result, where its event was heard. */
       readonly resultSeq?: number;
+      /** The row was made from `result`: its call is not here, and `id` is the result's seq. */
+      readonly isResultOnly?: true;
     }
   | {
       /** The React key. It never changes, so a listed question's buttons stay mounted when its event arrives. */
@@ -142,9 +144,16 @@ export type AgentTranscriptItem =
       readonly id: string;
       readonly kind: "settled";
       readonly payload: AgentTurnSettledPayload;
-      /** It ended a message that never became a turn, as far as this window can tell. */
-      readonly unsent?: true;
+      /**
+       * Whether it ended a message that never became a turn. `false`: it reads
+       * so, but nothing here tells whether the turn ran before this window could
+       * hear of it. Absent when a turn ran.
+       */
+      readonly unsent?: boolean;
     };
+
+/** A message that this window sent. */
+type UserItem = Extract<AgentTranscriptItem, { kind: "user" }>;
 
 /** A permission request in a transcript. */
 export type PermissionItem = Extract<AgentTranscriptItem, { kind: "permission" }>;
@@ -201,8 +210,9 @@ export interface AgentTranscript {
    * The turn currently producing events — what Cancel targets.
    * A turn has no id before it starts; from then on the latest event's
    * `turnId` is the running one, because a session runs its turns strictly in
-   * order, unless a newer list says otherwise. A sub-agent's permission request
-   * never sets it (`isSubAgentRequest`).
+   * order, unless a newer list says otherwise. A permission request that may be
+   * a sub-agent's never sets it (`mayBeSubAgents`), which can be the session's
+   * own while the session is unknown.
    */
   readonly currentTurnId: string | null;
   /**
@@ -218,11 +228,13 @@ export interface AgentTranscript {
    * (`requestBubbles`). Where it names none, order does: turns run in
    * submission order, so the first event with an unmapped `turnId` belongs to
    * the oldest bubble here that no request names, unless a list newer than that
-   * event had been read when the bubble was sent.
+   * event had been read when the bubble was sent. The bubble's own row, when it
+   * comes after that, takes it back.
    */
   readonly unmappedBubbles: readonly string[];
   /**
-   * The `requestId` of a recorded message → the seq of its row, which every
+   * The `requestId` of a message that the log holds, by its row or by the
+   * reply to its send → the seq of its row, which every
    * event of its turn has as its `causeSeq`, and the user bubble that is it:
    * `NO_BUBBLE` when another window sent it, or `null` when its client gave no
    * id to tell. An entry goes when its message ends.
@@ -233,7 +245,8 @@ export interface AgentTranscript {
   >;
   /**
    * `turnId` → the user bubble that started it (to mark it failed on an error
-   * settle), or `NO_BUBBLE`, also for a turn that Codex runs by itself.
+   * settle), or `NO_BUBBLE`, also for a turn that Codex runs by itself, or
+   * `LISTED_TURN`.
    */
   readonly turnBubbles: ReadonlyMap<string, string>;
 }
@@ -384,6 +397,17 @@ interface AgentSessionStoreActions {
   /** Appends the caller's own message as an optimistic bubble and counts its turn as pending. */
   readonly addUserTurn: (workerId: string, bubbleId: string, text: string) => void;
   /**
+   * Takes the reply to a send: the message is in the log as `requestId`, at
+   * `seq`. That row need not come: the event bus can fail to read a gap back.
+   * Changes nothing when that row did come. A message whose settle came first
+   * ends as it says.
+   */
+  readonly recordSend: (
+    workerId: string,
+    bubbleId: string,
+    reply: { readonly requestId: string; readonly seq: number },
+  ) => void;
+  /**
    * Reconciles a send that did not succeed: refused (`unsent`), or without a
    * reply (`unknown`). A message that the log already told of is left alone:
    * its ending comes from there.
@@ -422,6 +446,18 @@ type SessionDraft = Draft<StoredSession>;
 
 /** The bubble in `turnBubbles` and `requestBubbles` of a message this window did not send and never counted as pending. */
 const NO_BUBBLE = "";
+
+/** In `turnBubbles`, `NO_BUBBLE` for the running turn as a list named it, until its first event comes. */
+const LISTED_TURN = "listed";
+
+/** The bubble of the message that `turnId` answers; null where it is known to be none of this window's, undefined where nothing is known. */
+export function bubbleOfTurn(
+  bubbles: AgentTranscript["turnBubbles"] | undefined,
+  turnId: string,
+): string | null | undefined {
+  const bubble = bubbles?.get(turnId);
+  return bubble === NO_BUBBLE || bubble === LISTED_TURN ? null : bubble;
+}
 
 function streamKey(turnId: string, blockIndex: number): string {
   return `${turnId}:${blockIndex}`;
@@ -496,9 +532,20 @@ function bubbleOf(t: TranscriptDraft, bubbleId: string | null | undefined) {
  */
 function recorded(t: TranscriptDraft, bubbleId: string | null | undefined, gone: boolean): void {
   const bubble = bubbleOf(t, bubbleId);
-  if (!bubble || bubble.failure === "turn") return;
+  if (!bubble) return;
   bubble.failure = gone ? "unknown" : null;
   setOpen(t, bubble.id, !gone);
+}
+
+/** The log has the ending of `bubble`'s message, whose turn `ran` or never began. */
+function endMessage(
+  t: TranscriptDraft,
+  bubble: Draft<UserItem>,
+  status: AgentTurnSettledPayload["status"],
+  ran: boolean,
+): void {
+  setOpen(t, bubble.id, false);
+  bubble.failure = status !== "error" ? null : ran ? "turn" : "unsent";
 }
 
 /**
@@ -531,43 +578,65 @@ function mapMessage(
 }
 
 /**
- * The turn `turnId` of the message recorded at `at` has begun, and a session
- * answers its messages one after another, in the order the log recorded them. So
- * one recorded before that and still open has an ending that the log does not
- * hold, and unless this comes `late` no other turn runs. The message keeps its
- * entry in `requestBubbles`: a row that still comes for it says more.
+ * An event of the turn `turnId` came. A session runs one turn at a time, one that
+ * Codex runs by itself included, so the first event of a turn says that every
+ * turn before it is over, though the log holds no ending of it: nobody can say
+ * what became of its message, and its questions take no answer. With `listed` the
+ * running turn is known from the list alone, and may be a later one than this.
  */
-function endEarlier(
-  t: TranscriptDraft,
-  turnId: string,
-  at: number | undefined,
-  late: boolean,
-): void {
+function endOthers(t: TranscriptDraft, turnId: string, seq: number, listed: boolean): void {
+  const bubbleId = t.turnBubbles.get(turnId);
+  if (bubbleId === LISTED_TURN) t.turnBubbles.set(turnId, NO_BUBBLE);
+  // One that a list named begins here with its first event, unless a later one has begun.
+  if (bubbleId !== undefined && (bubbleId !== LISTED_TURN || t.currentTurnId !== turnId)) return;
+  const over = new Set(t.turnBubbles.keys());
+  // One that only the list named is not among them while a message sent here waits for its turn.
+  if (t.currentTurnId !== null) {
+    if (listed) over.delete(t.currentTurnId);
+    else over.add(t.currentTurnId);
+  }
+  over.delete(turnId);
+  if (over.size === 0) return;
+  for (const other of over) {
+    recorded(t, t.turnBubbles.get(other), true);
+    dropStream(t, other);
+    if (t.currentTurnId === other) t.currentTurnId = null;
+  }
+  endWaiting(t, "gone", (item) => {
+    const asked = askSeq(item);
+    return over.has(item.payload.turnId) && asked !== null && asked < seq;
+  });
+}
+
+/**
+ * A turn of the message recorded at `at` has begun, and a session answers its
+ * messages one after another, in the order the log recorded them. So one recorded
+ * before that and still open has an ending that the log does not hold. The
+ * message keeps its entry in `requestBubbles`: a row that still comes for it says
+ * more.
+ */
+function endEarlier(t: TranscriptDraft, at: number | undefined): void {
   if (at === undefined) return;
   for (const { seq, bubbleId } of t.requestBubbles.values()) {
     if (seq < at && t.openBubbles.includes(bubbleId ?? NO_BUBBLE)) recorded(t, bubbleId, true);
   }
-  if (late) return;
-  for (const [key, block] of t.streaming) if (block.turnId !== turnId) t.streaming.delete(key);
-  if (t.currentTurnId !== turnId) t.currentTurnId = null;
 }
 
 /**
  * Whether Codex forwarded this request for a sub-agent, whose thread shares the
- * session's connection. Its turn is not one of this session's: no output or
- * settle arrives for it, and Cancel cannot stop it.
+ * session's connection, as far as is known here. Its turn is not one of this
+ * session's: no output or settle arrives for it, and Cancel cannot stop it. While
+ * the session is unknown, so is its thread, and only a request that has a message
+ * as its cause is known to be the session's own.
  */
-function isSubAgentRequest(
+function mayBeSubAgents(
   { input }: AgentPermissionRequestPayload,
+  causeSeq: number | undefined,
   session: AgentSessionStartedPayload | undefined,
 ): boolean {
-  return (
-    session?.provider === "codex" &&
-    typeof input === "object" &&
-    input !== null &&
-    "threadId" in input &&
-    input.threadId !== session.sessionKey
-  );
+  if (typeof input !== "object" || input === null || !("threadId" in input)) return false;
+  if (session === undefined) return causeSeq === undefined;
+  return session.provider === "codex" && input.threadId !== session.sessionKey;
 }
 
 const isWaiting = (item: Pick<PermissionItem, "state">): boolean =>
@@ -641,6 +710,28 @@ function endWaiting(
   recountWaiting(t);
 }
 
+/**
+ * The call that a result read at `seq` belongs to. A model service can give one
+ * id to several calls, also in one turn: it is the newest of the result's own
+ * turn that has none yet and names no other command.
+ */
+function callOfResult(
+  t: TranscriptDraft,
+  { toolUseId, turnId, content }: AgentToolResultPayload,
+  seq: number,
+) {
+  const fits = (item: Draft<AgentTranscriptItem>) =>
+    item.kind === "tool_call" &&
+    item.payload.toolUseId === toolUseId &&
+    item.payload.turnId === turnId &&
+    item.result === null &&
+    mayBeResultOf(item.payload.input, content) &&
+    // A call read back for its patch (`addPatchCall`) can be here before older rows are.
+    Number(item.id) < seq;
+  const call = t.items.findLast(fits);
+  return call?.kind === "tool_call" ? call : undefined;
+}
+
 /** Adds a row. One that came late takes its place by seq, among the rows a seq orders. */
 function place(t: TranscriptDraft, row: Draft<AgentTranscriptItem>, late: boolean): void {
   const at = Number(row.id);
@@ -699,36 +790,54 @@ function dropStream(t: TranscriptDraft, turnId: string): void {
 /**
  * Reduces one event into its transcript. A `late` one is older than the
  * server's newest list, read at `listSeq`: it brings its row, in its place, and
- * moves nothing the list already said more of. `over`: the session has exited.
+ * moves nothing the list already said more of. `heard` is the newest event before
+ * this one; `over`: the session has exited.
  */
 function reduce(
   t: TranscriptDraft,
   event: AgentTranscriptEvent,
   session: StoredSession | undefined,
   listSeq: number,
+  heard: number,
   over: boolean,
 ): void {
   const late = event.seq <= listSeq;
-  // That list leaves the worker out: nothing it covers still runs or waits.
+  // That list leaves the worker out: its session is gone, or closing and takes nothing more.
   const gone = late && session?.asOfSeq !== listSeq;
   const id = `${event.seq}`;
   const runs = (turnId: string): void => {
     if (isOver(t, turnId)) return;
+    endOthers(t, turnId, event.seq, late);
     if (!late) t.currentTurnId = turnId;
     // One that has its bubble keeps it, so a delta costs no search.
-    if (!t.turnBubbles.get(turnId)) {
-      endEarlier(t, turnId, mapMessage(t, turnId, event, late), late);
-    }
+    if (!t.turnBubbles.get(turnId)) endEarlier(t, mapMessage(t, turnId, event, late));
   };
   switch (event.type) {
     case "agent_turn_requested": {
       const { requestId, clientRequestId } = event.payload;
       const mine = bubbleOf(t, clientRequestId);
+      const end = t.items.find(
+        (item) => item.kind === "settled" && item.payload.requestId === requestId,
+      );
+      if (end?.kind === "settled") {
+        if (!mine) return;
+        mine.requestId = requestId;
+        // This window was here since before the send, so it would have heard of a turn.
+        if (end.unsent === false) end.unsent = true;
+        endMessage(t, mine, end.payload.status, end.unsent !== true);
+        return;
+      }
       t.requestBubbles.set(requestId, {
         seq: event.seq,
         bubbleId: clientRequestId == null ? null : mine ? clientRequestId : NO_BUBBLE,
       });
       if (mine && clientRequestId != null) {
+        // A turn that order gave it before its row began before it, so it is not its own.
+        if (mine.requestId === undefined) {
+          for (const [turnId, bubbleId] of t.turnBubbles) {
+            if (bubbleId === clientRequestId) t.turnBubbles.set(turnId, NO_BUBBLE);
+          }
+        }
         mine.requestId = requestId;
         recorded(t, clientRequestId, gone || over);
         if (!t.openBubbles.includes(clientRequestId)) return;
@@ -741,12 +850,13 @@ function reduce(
     case "agent_turn_dispatched": {
       const { turnId, requestId } = event.payload;
       if (isOver(t, turnId)) return;
+      endOthers(t, turnId, event.seq, late);
       if (!late) t.currentTurnId = turnId;
       // A turn that Codex runs by itself answers no message, until one joins it.
       if (requestId == null) t.turnBubbles.set(turnId, NO_BUBBLE);
       else {
         if (t.turnBubbles.get(turnId) === NO_BUBBLE) t.turnBubbles.delete(turnId);
-        endEarlier(t, turnId, mapMessage(t, turnId, event, late, requestId), late);
+        endEarlier(t, mapMessage(t, turnId, event, late, requestId));
         recorded(t, t.turnBubbles.get(turnId), gone);
       }
       return;
@@ -777,31 +887,29 @@ function reduce(
       return;
     case "agent_tool_result": {
       const result = event.payload;
-      const target = t.items.find(
-        (item) => item.kind === "tool_call" && item.payload.toolUseId === result.toolUseId,
-      );
-      if (target?.kind === "tool_call") {
+      const target = callOfResult(t, result, event.seq);
+      if (target) {
         target.result = result;
         target.resultSeq = event.seq;
       } else {
-        // No matching call in this transcript (e.g. it predates the
-        // backfill window): show the result honestly under an unknown
+        // No such call of its turn in this transcript (e.g. it predates
+        // the backfill window): show the result honestly under an unknown
         // tool rather than dropping it or guessing a name.
         const payload = {
           workerId: result.workerId,
           turnId: result.turnId,
           toolUseId: result.toolUseId,
-          name: UNKNOWN_TOOL,
+          name: "Unknown Tool",
           input: {},
         };
-        place(t, { id, kind: "tool_call", payload, result }, late);
+        place(t, { id, kind: "tool_call", payload, result, isResultOnly: true }, late);
       }
       return;
     }
     case "agent_permission_request": {
       const request = event.payload;
       // A turn's first event can be a request, and that turn must be cancellable.
-      if (!isSubAgentRequest(request, session)) runs(request.turnId);
+      if (!mayBeSubAgents(request, event.causeSeq, session)) runs(request.turnId);
       const { requestId, turnId } = request;
       const row = questionRow(t, request, event.seq, event.seq);
       if (row) {
@@ -836,6 +944,8 @@ function reduce(
     }
     case "agent_permission_resolved": {
       const { requestId, turnId, by } = event.payload;
+      // The log can lack every other row that joins its turn to the message.
+      if (event.causeSeq !== undefined) runs(turnId);
       // One with a `by` has its ending. One the list opened without a seq is
       // newer than every ending the list covers.
       const row = requestRow(t, requestId, turnId, (item, seq) =>
@@ -855,13 +965,16 @@ function reduce(
       const { turnId, requestId, status } = event.payload;
       const ran =
         t.turnBubbles.has(turnId) || t.currentTurnId === turnId || !mayBeUnsent(event.payload);
-      // Of a message whose row is not here, the turn can have run before a list or this window did.
-      const told = t.requestBubbles.has(requestId ?? "") || (listSeq >= 0 && !late);
-      const at = mapMessage(t, turnId, event, late, requestId);
+      // Of a message whose row is not here, the turn can have run before this window did. Only
+      // a list that names the session tells: one that is closing is in none, and its turn is open yet.
+      const told = t.requestBubbles.has(requestId ?? "") || (!late && session?.asOfSeq === listSeq);
       // One that never became a turn may have been cancelled while an earlier one runs on.
-      if (ran) endEarlier(t, turnId, at, late);
+      // And the first event after a list may be the end of the turn before the one it names.
+      if (ran) endOthers(t, turnId, event.seq, late || heard <= listSeq);
+      const at = mapMessage(t, turnId, event, late, requestId);
+      if (ran) endEarlier(t, at);
       const row = { id, kind: "settled", payload: event.payload } as const;
-      place(t, ran || !told ? row : { ...row, unsent: true }, late);
+      place(t, ran ? row : { ...row, unsent: told }, late);
       // A settled (or cancelled) turn's unfinalized blocks are dead.
       dropStream(t, turnId);
       // Its unanswered permission questions can no longer be answered.
@@ -869,10 +982,7 @@ function reduce(
       const bubble = bubbleOf(t, t.turnBubbles.get(turnId));
       // The list may already name the turn after this one.
       if (t.currentTurnId === turnId) t.currentTurnId = null;
-      if (bubble) {
-        setOpen(t, bubble.id, false);
-        bubble.failure = status !== "error" ? null : ran ? "turn" : "unsent";
-      }
+      if (bubble) endMessage(t, bubble, status, ran);
       if (requestId != null) t.requestBubbles.delete(requestId);
       t.endedAsks.delete(turnId);
       t.turnBubbles.delete(turnId);
@@ -955,7 +1065,7 @@ function hydrateTranscript(
     t.unmappedBubbles.length === 0 &&
     !t.turnBubbles.has(t.currentTurnId)
   ) {
-    t.turnBubbles.set(t.currentTurnId, NO_BUBBLE);
+    t.turnBubbles.set(t.currentTurnId, LISTED_TURN);
   }
   const named = new Set<Draft<PermissionItem>>();
   for (const ask of listed.openPermissions) {
@@ -1077,7 +1187,7 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         endWaiting(t, "expired", () => true);
         t.endedAsks.clear();
         abandon(t);
-        // One that the log does not hold reached no session.
+        // Neither the log nor the reply to its send told of these: they reached no session.
         for (const bubbleId of t.openBubbles) {
           const bubble = bubbleOf(t, bubbleId);
           if (bubble) bubble.failure = "unsent";
@@ -1146,7 +1256,8 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         const t = transcriptOf(s.transcripts, workerId);
         const ran = t.currentTurnId;
         // The newest list speaks for a worker it leaves out as well: no session of that worker was attached at its head.
-        reduce(t, event, session, s.listSeq, s.ended.has(workerId));
+        const heard = s.heard.get(workerId) ?? -1;
+        reduce(t, event, session, s.listSeq, heard, s.ended.has(workerId));
         hear(s.heard, workerId, event.seq);
         // Not on every delta: `follow` scans the rows.
         if (
@@ -1168,6 +1279,15 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         t.unmappedBubbles.push(bubbleId);
         setOpen(t, bubbleId, true);
       });
+    },
+
+    recordSend(workerId, bubbleId, { requestId, seq }) {
+      const bubble = get()
+        .transcripts.get(workerId)
+        ?.items.find(({ id }) => id === bubbleId);
+      if (bubble?.kind !== "user" || bubble.requestId !== undefined) return;
+      const payload = { workerId, requestId, clientRequestId: bubbleId };
+      get().applyEvent({ type: "agent_turn_requested", seq, payload });
     },
 
     failUserTurn(workerId, bubbleId, failure = "unsent") {

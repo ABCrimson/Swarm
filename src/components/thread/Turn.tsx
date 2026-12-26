@@ -134,8 +134,8 @@ const itemsOf = (entries: readonly Entry[]): TurnItem[] => entries.map(({ item }
 /** Whether `item` is a question that stands alone for what it was about: the thread has no row of its call. */
 function standsAlone(item: TurnItem, items: readonly TurnItem[]): boolean {
   if (item.kind !== "ask") return false;
-  const { call } = item.request;
-  return items.every((one) => one.kind !== "step" || one.call.id !== call);
+  const { callSeq } = item.request;
+  return items.every((one) => one.kind !== "step" || one.seq !== callSeq);
 }
 
 /** What a settled turn did, in one line; null when nothing of it was recorded. */

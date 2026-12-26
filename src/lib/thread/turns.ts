@@ -53,7 +53,7 @@ import {
   wordlessOf,
   wordsOfMessage,
 } from "#lib/thread/messages";
-import type { AgentTranscript } from "#store/agent-sessions";
+import { type AgentTranscript, bubbleOfTurn } from "#store/agent-sessions";
 
 export type StepKind =
   "read" | "search" | "edit" | "test" | "command" | "subagent" | "thread" | "tasks" | "tool";
@@ -549,20 +549,20 @@ function recordedItems(
   }
   const calls = recordedCalls(recording, turn, answers, refusals);
   const steps = new Map(
-    stepsOf(calls, provider, partlyLoaded(recording, turn)).map((one) => [one.call.id, one]),
+    stepsOf(calls, provider, partlyLoaded(recording, turn)).map((one) => [one.seq, one]),
   );
   for (const seq of turn.requests) {
     const request = recording.requests.get(seq);
     if (request === undefined) continue;
     const answer = answers.get(seq) ?? null;
     const asked = askedOf(request, answer);
-    const step = steps.get(request.call ?? "");
+    const step = steps.get(request.callSeq ?? -1);
     const untold = isUntold(request, asked, step);
     items.push({ kind: "ask", seq, at: request.at, request, answer, untold });
     // While nothing came back, the question alone tells of a call that nobody is known to have allowed.
     // One that had begun when it was asked about again has its row.
     const tells = asked === "untold" || (asked === "denied" && request.outcome === "waiting");
-    if (step?.call.end === null && step.ran !== true && tells) steps.delete(step.call.id);
+    if (step?.call.end === null && step.ran !== true && tells) steps.delete(step.seq);
   }
   return [...items, ...steps.values()].sort((a, b) => a.seq - b.seq);
 }
@@ -694,10 +694,10 @@ function tailTurns(
   const steps = new Map(
     [...heard].flatMap(([id, calls]) => {
       const turn = recorded.get(id);
-      const here = new Set(calls.map(({ call }) => call.id));
+      const here = new Set(calls.map(({ call }) => call.seq));
       // The chat may have come in the middle of the turn, and one that it missed can be open.
       const before = turn === undefined ? [] : recordedCalls(recording, turn, answers);
-      const missed = before.filter(({ call }) => !here.has(call.id));
+      const missed = before.filter(({ call }) => !here.has(call.seq));
       const known = [...missed, ...calls];
       const partial = turn !== undefined && partlyLoaded(recording, turn);
       return stepsOf(known, lane?.provider ?? null, partial, newest).map((step) => [
@@ -876,7 +876,7 @@ function takeMessage(
         ? unstarted === "waiting" &&
           message.at <= began &&
           // The chat knows that it is no message of this window.
-          !(turnBubbles?.get(id) === "" && copies.has(client ?? ""))
+          !(bubbleOfTurn(turnBubbles, id) === null && copies.has(client ?? ""))
         : client === copy;
     if (!fits) continue;
     messages.delete(message);

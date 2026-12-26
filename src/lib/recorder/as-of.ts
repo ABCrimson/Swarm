@@ -126,11 +126,11 @@ function callAt(
   seq: number,
 ): ToolCall | null {
   const { requests } = recording;
-  const held = new Map<string, QuestionState | null>();
+  const held = new Map<number, QuestionState | null>();
   for (const one of turn.requests) {
     const request = requests.get(one);
-    if (request == null || request.call === null || request.seq > seq) continue;
-    const { call, tool } = request;
+    if (request == null || request.callSeq === null || request.seq > seq) continue;
+    const { callSeq: call, tool } = request;
     held.set(call, askedAgain(held.get(call), askedAt(request), tool));
   }
   const open = turn.calls.filter((c) => c.seq <= seq && (c.endSeq === null || c.endSeq > seq));
@@ -138,7 +138,7 @@ function callAt(
     open.map((call) => ({
       call: { ...call, end: null },
       result: () => null,
-      asked: held.get(call.id) ?? null,
+      asked: held.get(call.seq) ?? null,
     })),
     provider,
     partlyLoaded(recording, turn),

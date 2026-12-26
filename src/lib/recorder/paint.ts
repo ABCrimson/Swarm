@@ -368,14 +368,14 @@ class Pen {
       }
       ctx.restore();
     }
-    const asked = new Set(turn.requests.map((seq) => recording.requests.get(seq)?.call));
+    const asked = new Set(turn.requests.map((seq) => recording.requests.get(seq)?.callSeq));
     this.#calls(turn.calls, asked, ink[tone], y0, row.bar);
   }
 
   /** Close up each call is as long as it took; from afar the bar swells where calls were dense. */
   #calls(
     calls: readonly ToolCall[],
-    asked: ReadonlySet<string | null | undefined>,
+    asked: ReadonlySet<number | null | undefined>,
     tone: string,
     y0: number,
     bar: number,
@@ -388,7 +388,7 @@ class Pen {
       for (const call of calls.slice(Math.max(0, first - 1))) {
         if (call.at > this.to) break;
         const x = this.x(call.at);
-        const end = asked.has(call.id) ? call.at : (call.end ?? call.at);
+        const end = asked.has(call.seq) ? call.at : (call.end ?? call.at);
         ctx.fillStyle = call.failed ? ink.fail : tone;
         this.band(x, x + Math.max(2, this.x(end) - x - 1), y0 + 3, y0 + bar - 3);
         ctx.fill();

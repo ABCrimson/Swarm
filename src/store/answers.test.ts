@@ -19,6 +19,7 @@ const REQUEST: PermissionRequest = {
   turn: "t-1",
   subagent: null,
   call: null,
+  callSeq: null,
   tool: "commandExecution",
   input: { command: "pnpm migrate" },
   reason: null,

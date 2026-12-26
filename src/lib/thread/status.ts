@@ -146,6 +146,7 @@ function openRequest(input: StatusInput): PermissionRequest | null {
       turn: asked.turnId,
       subagent: null,
       call: null,
+      callSeq: null,
       tool: asked.tool,
       input: asked.input,
       reason: reasonOf(asked.input, asked.message ?? null),

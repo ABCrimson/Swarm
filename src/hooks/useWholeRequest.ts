@@ -1,11 +1,6 @@
 import { useEffect, useState } from "react";
-import {
-  pause,
-  RETRY_WAITS_MS,
-  readPatchCall,
-  readSessionList,
-  readWholeRequest,
-} from "#lib/agent-attach";
+import { pause, RETRY_WAITS_MS, readSessionList } from "#lib/agent-attach";
+import { readPatchCall, readWholeRequest } from "#lib/whole-request";
 import { askSeq, type PermissionItem, useAgentSessionStore } from "#store/agent-sessions";
 
 /** What a request still lacks, in the order it is fetched: each read needs the one before it. */
@@ -84,10 +79,10 @@ async function fetchNeed(need: Need, item: PermissionItem, signal: AbortSignal):
     completeRequest(seq, payload);
     return "found";
   }
-  const { input, workerId } = item.payload;
+  const { input } = item.payload;
   const itemId =
     typeof input === "object" && input !== null && "itemId" in input ? input.itemId : undefined;
-  const call = typeof itemId === "string" ? await readPatchCall(seq, workerId, itemId) : null;
+  const call = typeof itemId === "string" ? await readPatchCall(seq, item.payload, itemId) : null;
   if (call === null) return "absent";
   addPatchCall(call.seq, call.payload);
   return "found";
