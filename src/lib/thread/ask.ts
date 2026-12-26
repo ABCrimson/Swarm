@@ -100,10 +100,12 @@ const CODEX_NAMES = new Set([
  * card says a directory and a description. Another tool's field may bear one of
  * Codex's names and change what runs, so those count only in a request of
  * Codex's. Its `kind` is left out only for a command: `writeStdin` types into a
- * terminal that already runs.
+ * terminal that already runs. `alone`, the lines stand without a card, and say
+ * the directory, the description and the reason too.
  */
-function saidElsewhere(name: string, value: unknown, codex: boolean): boolean {
-  if (name === "cwd" || name === "description") return text(value) !== null;
+function saidElsewhere(name: string, value: unknown, codex: boolean, alone: boolean): boolean {
+  if (alone && name === "reason") return false;
+  if (name === "cwd" || name === "description") return !alone && text(value) !== null;
   return codex && (CODEX_NAMES.has(name) || (name === "kind" && value === "command"));
 }
 
@@ -134,14 +136,15 @@ function changeLines(change: unknown): string[] {
 }
 
 /** Everything that `tool` would run or write, in one text whose last line is the last thing to read. */
-export function exactOf(all: Evidence, tool: string): Exact {
+export function exactOf(all: Evidence, tool: string, alone = false): Exact {
   const { command, changes } = fields(all);
   const codex = CODEX_ASKS.has(tool);
   const typed = text(command);
   const patch = tool === PATCH && isPatch(changes) ? changes : null;
   const first = typed !== null ? "command" : patch !== null ? "changes" : null;
   const rest = Object.entries(all).flatMap(([name, value]) =>
-    value == null || (first !== null && (name === first || saidElsewhere(name, value, codex)))
+    value == null ||
+    (first !== null && (name === first || saidElsewhere(name, value, codex, alone)))
       ? []
       : linesOf(`${name}: ${shown(value)}`),
   );

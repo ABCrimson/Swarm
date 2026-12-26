@@ -103,8 +103,15 @@ const TESTS = new RegExp(
 );
 /** Another tool's `pattern` or `query` means what that tool says. */
 const SEARCHES = new Set(["Grep", "Glob", "WebSearch", "ToolSearch"]);
-/** Codex has no reading tool: it prints lines with sed. */
-const PRINTS_LINES = /^sed -n (?:"[^"]+"|'[^']+'|\S+) (\S+)$/;
+/**
+ * Codex has no reading tool: it prints lines with sed. Sed can also write and run, and a shell reads
+ * more than a name in a word, so only a script of line numbers and a plain path are a reading.
+ */
+const PRINTS_LINES =
+  /^sed -n (?:\d+(?:,\d+)?p|"\d+(?:,\d+)?p"|'\d+(?:,(?:\d+|\$))?p') ([^\s\-;&|<>$`(){}"'\\][^\s;&|<>$`(){}"'\\]*)$/;
+/** One ripgrep and nothing beside it: no second command, no redirection, no program of its own. */
+const SEARCHES_FILES =
+  /^rg(?!.*\s--(?:pre|hostname-bin)\b)(?:[ \t]+(?:[^\s;&|<>$`()"'\\]+|'[^']*'|"(?:[^"$`\\]|\\.)*"))+$/s;
 
 export function stepKind(name: string, input: unknown): StepKind {
   if (writtenBy(name, input).length > 0) return "edit";
@@ -117,7 +124,7 @@ export function stepKind(name: string, input: unknown): StepKind {
   if (typed !== null && SHELLS.has(name)) {
     const bare = bareCommand(typed).trim();
     if (PRINTS_LINES.test(bare)) return "read";
-    if (/^rg\s/.test(bare)) return "search";
+    if (SEARCHES_FILES.test(bare)) return "search";
     return TESTS.test(bare.slice(0, READ_FOR_TESTS)) ? "test" : "command";
   }
   return "tool";

@@ -35,10 +35,10 @@ const VERBS: Readonly<Record<StepKind, readonly [doing: string, done: string]>> 
   tool: ["Using", "Used"],
 };
 /** Tools with a word of their own. */
-const NAMED: Readonly<Record<string, readonly [doing: string, done: string]>> = {
-  Write: ["Writing", "Wrote"],
-  WebFetch: ["Fetching", "Fetched"],
-};
+const NAMED: ReadonlyMap<string, readonly [doing: string, done: string]> = new Map([
+  ["Write", ["Writing", "Wrote"]],
+  ["WebFetch", ["Fetching", "Fetched"]],
+]);
 
 const code = (target: string, note: string | null = null) => ({ target, code: true, note });
 const prose = (target: string, note: string | null = null) => ({ target, code: false, note });
@@ -84,7 +84,7 @@ function callWords(
   root: string | null,
   live: boolean,
 ): Words {
-  const [doing, done] = NAMED[call.name] ?? VERBS[step];
+  const [doing, done] = NAMED.get(call.name) ?? VERBS[step];
   const verb = ran ? (live && call.end === null ? doing : done) : "Not Run";
   return { verb, ...objectOf(call, step, root) };
 }
@@ -93,7 +93,7 @@ function callWords(
 const ANSWERS: Readonly<Record<PermissionRequest["outcome"], string>> = {
   allowed: "Allowed",
   denied: "Denied",
-  timedOut: "Denied By Itself",
+  timedOut: "Auto-Denied",
   abandoned: "Not Answered",
   unanswered: "Not Answered",
   unclear: "Asked",
@@ -143,9 +143,11 @@ function resultText(content: unknown): string {
 }
 
 const given = (input: unknown, tool: string): string =>
-  exactOf(typeof input === "object" && input !== null ? { ...input } : { input }, tool).lines.join(
-    "\n",
-  );
+  exactOf(
+    typeof input === "object" && input !== null ? { ...input } : { input },
+    tool,
+    true,
+  ).lines.join("\n");
 
 /** What was run and what came back. The result is read from the log here, and not before. */
 function CallDetail({ item }: { readonly item: Extract<TurnItem, { kind: "step" }> }) {

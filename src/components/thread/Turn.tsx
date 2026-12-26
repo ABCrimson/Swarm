@@ -13,7 +13,13 @@ import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
 import { dollars } from "#lib/recorder/words";
 import { holdLine } from "#lib/thread/hold";
 import type { ThreadStatus } from "#lib/thread/status";
-import { receiptLine, receiptOf, type ThreadTurn, type TurnItem } from "#lib/thread/turns";
+import {
+  receiptLine,
+  receiptOf,
+  type StepKind,
+  type ThreadTurn,
+  type TurnItem,
+} from "#lib/thread/turns";
 import { remaining, took } from "#lib/thread/words";
 
 export interface TurnProps {
@@ -129,10 +135,20 @@ function costOf({ durationMs, dollars: price, tokens }: ThreadTurn["receipt"]): 
   ].filter((part) => part !== null);
 }
 
+/** Steps that change no file. A command, another tool or a subagent may, and the log does not say so. */
+const CHANGES_NOTHING: ReadonlySet<StepKind> = new Set(["read", "search", "tasks"]);
+
 /** What is left of what a turn wrote. With a part of it not loaded, nothing is said of the whole. */
-function filesLine({ length }: readonly string[], partial: boolean): string {
-  if (length === 0)
-    return partial ? "What It Changed Is Not Wholly Known." : "Nothing Was Changed.";
+function filesLine({ files: { length }, items }: ThreadTurn, partial: boolean): string {
+  if (length === 0) {
+    const ran = items.flatMap((item) => (item.kind === "step" && item.ran ? [item] : []));
+    const edits = ran.filter(({ step }) => step === "edit");
+    if (partial || edits.some(({ call }) => call.end === null)) {
+      return "What It Changed Is Not Wholly Known.";
+    }
+    const may = ran.some(({ step }) => step !== "edit" && !CHANGES_NOTHING.has(step));
+    return may ? "No File Edits Were Recorded." : "Nothing Was Changed.";
+  }
   return `${partial ? "At Least " : ""}${pluralize("Changed File", length)} Kept In The Worktree.`;
 }
 
@@ -463,7 +479,7 @@ export function Turn({ turn, status, root, partial }: TurnProps): React.ReactEle
           words={ending}
           limited={outcome === "failed" || outcome === "cut" ? status?.kind === "limited" : null}
           error={outcome === "failed" || outcome === "cut" ? error : null}
-          files={filesLine(turn.files, partial)}
+          files={filesLine(turn, partial)}
         />
       )}
     </article>

@@ -78,7 +78,7 @@ describe("StepRow", () => {
     ],
     [ask("allowed"), ["Allowed", "ls -la"]],
     [ask("denied"), ["Denied", "ls -la"]],
-    [ask("timedOut"), ["Denied By Itself", "ls -la"]],
+    [ask("timedOut"), ["Auto-Denied", "ls -la"]],
     [
       { kind: "refused", seq: 7, at: NOW, tool: "Bash", reason: "Not here" },
       ["Refused", "Bash", "Not here"],
@@ -91,6 +91,18 @@ describe("StepRow", () => {
   it("says what is being done only while its turn runs", () => {
     const item = step("Read", { file_path: "/srv/app/a.ts" }, "read", { end: null });
     expect(words(item, true)[0]).toBe("Reading");
+  });
+
+  it.each(["constructor", "toString", "__proto__"])("names a tool called %s", (name) => {
+    expect(words(step(name, {}, "tool", { end: null }))).toEqual(["Used", name]);
+  });
+
+  it("opens to where a command ran, what it was said to be for and why it was asked", async () => {
+    const user = userEvent.setup();
+    const input = { command: "rm -r x", cwd: "/etc", description: "Tidy", reason: "Needs It" };
+    await user.click(row(step("commandExecution", input, "command")));
+    const said = "rm -r x\ncwd: /etc\ndescription: Tidy\nreason: Needs It";
+    expect(document.querySelector("pre")?.textContent).toBe(said);
   });
 
   it("spells what a provider hides in a name", () => {

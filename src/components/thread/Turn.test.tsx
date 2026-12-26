@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { Turn, type TurnProps } from "#components/thread/Turn";
 import type { ThreadStatus } from "#lib/thread/status";
-import { type ThreadTurn, turnsOf } from "#lib/thread/turns";
+import { type StepKind, type ThreadTurn, turnsOf } from "#lib/thread/turns";
 import { NOW, THREADS, threadRecording } from "#test/threads-fixture";
 
 const recording = threadRecording();
@@ -104,7 +104,33 @@ describe("Turn", () => {
     const { container } = show({ ...done, files: [], turn: { ...done.turn, outcome, end: NOW } });
     const ending = container.querySelector(".ending");
     expect(ending?.textContent).toMatch(words);
-    expect(ending).toHaveTextContent("Nothing Was Changed.");
+    // It ran commands, and the log does not say what a command changed.
+    expect(ending).toHaveTextContent("No File Edits Were Recorded.");
+  });
+
+  it("says that nothing was changed only when nothing that ran could have changed a file", () => {
+    const as = (step: StepKind, end: number | null = NOW) => {
+      const [first] = done.items.filter((item) => item.kind === "step");
+      if (first === undefined) throw new Error("No step");
+      const item = {
+        ...first,
+        step,
+        ran: true,
+        call: { ...first.call, end, failed: end !== null },
+      };
+      const turn = { ...done.turn, outcome: "failed" as const };
+      const { container, unmount } = show({ ...done, files: [], items: [item], turn });
+      const said = container.querySelector(".ending")?.textContent ?? "";
+      unmount();
+      return said;
+    };
+    for (const step of ["read", "search", "tasks", "edit"] as const) {
+      expect(as(step)).toContain("Nothing Was Changed.");
+    }
+    for (const step of ["command", "test", "tool", "subagent", "thread"] as const) {
+      expect(as(step)).toContain("No File Edits Were Recorded.");
+    }
+    expect(as("edit", null)).toContain("What It Changed Is Not Wholly Known.");
   });
 
   it("does not say that nothing was changed when a part of the turn is not loaded", () => {
