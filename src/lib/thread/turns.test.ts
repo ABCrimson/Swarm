@@ -892,8 +892,10 @@ describe("turnsOf", () => {
     const next = items.map((row) =>
       row.kind === "block" ? { ...row, payload: { ...row.payload, turnId: "next" } } : row,
     );
-    const theirs = tail({ items: next, turnBubbles: new Map([["next", ""]]) });
-    expect(turnsOf(recording, TIDES, theirs).at(-2)).toMatchObject({ id: "next", prompt: null });
+    for (const nobody of ["", "listed"]) {
+      const theirs = tail({ items: next, turnBubbles: new Map([["next", nobody]]) });
+      expect(turnsOf(recording, TIDES, theirs).at(-2)).toMatchObject({ id: "next", prompt: null });
+    }
   });
 
   it("puts a message above its turn when the turn begins with a question", () => {

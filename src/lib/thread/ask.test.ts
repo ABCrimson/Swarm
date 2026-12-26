@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
-import type { PermissionRequest } from "#lib/recorder/recording";
+import { LogFold, type PermissionRequest } from "#lib/recorder/recording";
 import {
   askedInShort,
   type Evidence,
@@ -336,6 +336,69 @@ describe("the evidence", () => {
     await expect(readEvidence(request, reader(log))).rejects.toThrow(
       "The Log Does Not Hold The Patch",
     );
+  });
+
+  describe("of a patch whose call shares its id with another one", () => {
+    const TURN = "7128e3e7-3296-79e5-8ad0-9b0b7587d2fa";
+    const written = (path: string) => ({
+      changes: [{ path, kind: { type: "add" }, diff: "+a" }],
+    });
+    const at = (seq: number, input: object, turnId = TURN): DomainEvent => ({
+      ...call,
+      seq,
+      payload: { ...(call.payload as object), turnId, input },
+    });
+    const came = (seq: number): DomainEvent => ({
+      ...at(seq, {}),
+      type: "agent_tool_result",
+      payload: {
+        workerId: worker,
+        turnId: TURN,
+        toolUseId: "call_patch",
+        isError: false,
+        content: { status: "completed", ...written("/w/any") },
+      },
+    });
+    const asks = (seq: number): DomainEvent => ({ ...asksToPatch, seq });
+
+    it.each<[string, readonly DomainEvent[], string | null]>([
+      ["one that came later", [at(1, written("/w/a")), asks(2), at(3, written("/w/b"))], "/w/a"],
+      ["the only one, that came later", [asks(2), at(3, written("/w/b"))], null],
+      ["an earlier one", [at(0, written("/w/a")), at(1, written("/w/b")), asks(2)], "/w/b"],
+      ["an earlier one that says more", [at(0, written("/w/a")), at(1, {}), asks(2)], null],
+      ["one of another turn", [at(1, written("/w/a"), "turn-before"), asks(2)], null],
+      // The newest of them is done, so the other one asks.
+      [
+        "one that has its result",
+        [at(-1, written("/w/a")), at(0, written("/w/b")), came(1), asks(2)],
+        "/w/a",
+      ],
+    ])("is that of its own, not of %s", async (_name, rows, path) => {
+      const log = rows.map((one) => ({ ...one, seq: 600_010 + one.seq }));
+      const later = threadRecording(log, NOW + 1);
+      const request = later.requests.get(600_012);
+      if (request === undefined) throw new Error("The request was not recorded");
+      const recorded = recordedEvidence(request, later);
+      const read = await readEvidence(request, reader(log)).catch(() => null);
+      for (const all of [recorded, read]) {
+        expect(all && onCard(all, "fileChange").lines[0]).toBe(path && `Add ${path}`);
+      }
+    });
+
+    it("is read from the log where a part between the two is not loaded", async () => {
+      const log = [at(600_010, written("/w/a")), at(600_011, written("/w/b")), asks(600_012)];
+      const fold = new LogFold();
+      const [first, , last] = log;
+      if (first === undefined || last === undefined) throw new Error("No rows");
+      fold.append([first]);
+      fold.append([last], true);
+      const torn = fold.snapshot(NOW + 1);
+      const request = torn.requests.get(600_012);
+      if (request === undefined) throw new Error("The request was not recorded");
+      expect(recordedEvidence(request, torn)).toBeNull();
+      const { lines } = onCard(await readEvidence(request, reader(log)), "fileChange");
+      expect(lines[0]).toBe("Add /w/b");
+    });
   });
 
   it("does not take the server's cut copy for the request", () => {

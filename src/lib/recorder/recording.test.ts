@@ -563,6 +563,40 @@ describe("permission requests", () => {
     expect(second.requests.get(3)).toMatchObject({ callSeq: 2, outcome: "allowed" });
   });
 
+  it("ties a Codex request to the call that waits, and of two that do to the one whose command it names", () => {
+    const run = (command: string) => call("c", "commandExecution", { command });
+    const asked = (command: string) =>
+      ask({ itemId: "c", command }, { tool: "commandExecution", requestId: command });
+    const tied = (...rows: Parameters<typeof log>) =>
+      [...foldLog(log(...rows)).requests.values()].map(({ callSeq }) => callSeq);
+    expect(tied(run("a"), run("b"), asked("a"), asked("b"))).toEqual([1, 2]);
+    // A shell can ask about a part of what it runs.
+    expect(tied(run("a"), run("b"), asked("part of b"))).toEqual([2]);
+    const came = result("c", { command: "b", exitCode: 0 });
+    expect(tied(run("a"), run("b"), came, asked("part of a"))).toEqual([1]);
+  });
+
+  it("closes each of two Codex requests whose calls are not loaded by its own command's result", () => {
+    const asked = (command: string) =>
+      ask({ itemId: "c", command }, { tool: "commandExecution", requestId: command });
+    const came = (command: string, exitCode: number | null) =>
+      result(
+        "c",
+        { command, exitCode, status: exitCode === null ? "declined" : "completed" },
+        true,
+      );
+    const { requests } = foldLog(log(asked("a"), asked("b"), came("b", null), came("a", 1)));
+    expect(requests.get(1)).toMatchObject({ outcome: "allowed", endSeq: 4 });
+    expect(requests.get(2)).toMatchObject({ outcome: "denied", endSeq: 3 });
+  });
+
+  it("does not close a Codex request by a result that names another command than its call", () => {
+    const asked = ask({ itemId: "c" }, { tool: "commandExecution" });
+    const came = result("c", { command: "a", exitCode: 0 });
+    const { requests } = foldLog(log(call("c", "commandExecution", { command: "b" }), asked, came));
+    expect(requests.get(2)).toMatchObject({ callSeq: 1, outcome: "waiting" });
+  });
+
   it("ties no Codex request to a call with its id that began after it", () => {
     const asked = ask({ itemId: "c" }, { tool: "commandExecution" });
     const { requests } = foldLog(log(asked, call("c", "Bash"), result("c")));

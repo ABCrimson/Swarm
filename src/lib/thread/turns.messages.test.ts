@@ -110,15 +110,30 @@ describe("the words over a turn", () => {
     expect(brief(turnsOf(recording, A, answeredBy("t", "a")))).toEqual([["t", 1, "Mine a", null]]);
   });
 
-  it("are not lent to a new turn while another window's message waits before them", () => {
-    const theirs = sent("b", { clientRequestId: "theirs", prompt: "Theirs" });
-    const tail = answeredBy("t", "a");
-    const live = { ...tail, turnBubbles: new Map([["t", ""]]) };
-    expect(brief(turnsOf(log(spawned, theirs), A, live))).toEqual([
-      ["t", 1, "Theirs", null],
-      ["own-a", 2, "Mine a", "waiting"],
-    ]);
-  });
+  // A turn that this window began none of, as an event says it or the server's list.
+  it.each(["", "listed"])(
+    "are not lent to a new turn while another window's message waits before them: %j",
+    (nobody) => {
+      const theirs = sent("b", { clientRequestId: "theirs", prompt: "Theirs" });
+      const tail = answeredBy("t", "a");
+      const live = { ...tail, turnBubbles: new Map([["t", nobody]]) };
+      expect(brief(turnsOf(log(spawned, theirs), A, live))).toEqual([
+        ["t", 1, "Theirs", null],
+        ["own-a", 2, "Mine a", "waiting"],
+      ]);
+    },
+  );
+
+  it.each(["", "listed"])(
+    "are not lent to a turn that is known to answer none of them: %j",
+    (nobody) => {
+      const live = { ...answeredBy("t", "a"), turnBubbles: new Map([["t", nobody]]) };
+      expect(brief(turnsOf(log(spawned, sent("a")), A, live))).toEqual([
+        ["t", 1, null, null],
+        ["own-a", 2, "Mine a", "waiting"],
+      ]);
+    },
+  );
 
   it("stand at once over a turn of which only the start was heard", () => {
     const live = { ...typed("a"), currentTurnId: "t", turnBubbles: new Map([["t", "own-a"]]) };

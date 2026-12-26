@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,6 +72,9 @@ describe("ThreadComposer", () => {
     // The log names this window's own copy by the id that went with it.
     const [row] = useAgentSessionStore.getState().transcripts.get(ID)?.items ?? [];
     expect(vi.mocked(agentSendTurn).mock.lastCall?.[2]).toBe(row?.id);
+    // The reply names the message, whose own row of the log may never come here.
+    const items = () => useAgentSessionStore.getState().transcripts.get(ID)?.items;
+    await waitFor(() => expect(items()?.[0]).toMatchObject({ id: row?.id, requestId: "r" }));
     expect(box()).toHaveValue("");
     expect(bubbles()).toEqual([["First\nSecond", null]]);
   });

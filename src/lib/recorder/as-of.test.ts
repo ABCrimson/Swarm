@@ -120,6 +120,32 @@ describe("asOf", () => {
     }
   });
 
+  it("names the call that goes on, not the one with its id that was denied", () => {
+    const event = (seq: number, type: string, payload: object): DomainEvent => ({
+      seq,
+      ts: seq * 1000,
+      type,
+      payload: { workerId: "a", turnId: "t", ...payload },
+    });
+    const tool = "commandExecution";
+    const called = (seq: number, command: string) =>
+      event(seq, "agent_tool_call", { toolUseId: "c", name: tool, input: { command } });
+    for (const [command, goesOn] of [
+      ["a", 2],
+      ["b", 1],
+    ] as const) {
+      const input = { itemId: "c", command };
+      const log = foldLog([
+        called(1, "a"),
+        called(2, "b"),
+        event(3, "agent_permission_request", { requestId: "q", tool, input }),
+        event(4, "agent_permission_resolved", { requestId: "q", by: "user", decision: "deny" }),
+      ]);
+      const [lane] = asOf(log, { seq: 4 }).lanes;
+      expect(lane).toMatchObject({ state: "working", call: { seq: goesOn } });
+    }
+  });
+
   it("tells apart events that share a time when asked by seq", () => {
     expect(worker("Rate Limiter", seqOf("killed") - 1).state).toBe("agentGone");
     expect(worker("Rate Limiter", seqOf("killed")).state).toBe("ended");

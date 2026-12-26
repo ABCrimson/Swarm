@@ -980,6 +980,207 @@ describe("the tile while its thread lives", () => {
       });
     });
 
+    describe("two calls of a turn that a model service gave one id", () => {
+      const RUN = "commandExecution";
+      const called = (seq: number, command: string) =>
+        inA(seq, "agent_tool_call", { toolUseId: "c", name: RUN, input: { command } });
+      const asksFor = (seq: number, command: string) =>
+        inA(seq, "agent_permission_request", {
+          requestId: "q",
+          tool: RUN,
+          input: { command, itemId: "c", threadId: "own", turnId: "A" },
+        });
+      const answers = (seq: number, decision: string) =>
+        inA(seq, "agent_permission_resolved", { requestId: "q", by: "user", decision });
+      /** Codex names the command in its result. */
+      const came = (seq: number, command: string, exitCode: number | null) =>
+        inA(seq, "agent_tool_result", {
+          toolUseId: "c",
+          isError: exitCode !== 0,
+          content: {
+            command,
+            exitCode,
+            status: exitCode === null ? "declined" : "completed",
+            aggregatedOutput: `Said By ${command}`,
+          },
+        });
+      const begun = [codex, inA(3, "agent_turn_dispatched", {})];
+      const orders = [
+        ["first", "second"],
+        ["second", "first"],
+      ] as const;
+      type Way = "live" | "after a reload" | "after a kill";
+      const WAYS: readonly Way[] = ["live", "after a reload", "after a kill"];
+
+      /** Shows `events` as this window has them on that way: its chat alone, the log alone, or what is left. */
+      const showOn = (way: Way, events: readonly DomainEvent[]): void => {
+        if (way === "live") {
+          hear([spawned, ...begun]);
+          hear(events, false);
+        } else {
+          hear([spawned, ...begun, ...events]);
+          if (way === "after a reload") {
+            act(() => useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true));
+          } else {
+            hear([settles(30, "A", CUT), event(31, "worker_killed")]);
+            act(() => chat().removeSession(W));
+          }
+        }
+        render(<Thread />);
+        for (const fold of screen.queryAllByRole("button", { expanded: false })) {
+          if (fold.matches(".fold")) fireEvent.click(fold);
+        }
+      };
+      /** The rows of the calls, without those of their questions. */
+      const steps = () =>
+        turns()[0]?.steps.filter((step) => !/^(?:Allowed|Denied|Not Answered) /.test(step));
+
+      it.each(
+        WAYS.flatMap((way) =>
+          orders.flatMap((order) =>
+            (["touch first", "touch second"] as const).map((asked) => [way, order, asked] as const),
+          ),
+        ),
+      )(
+        "each keep their own question and result: %s, results of the %j, asked: %s",
+        (way, order, asked) => {
+          const other = asked === "touch first" ? "touch second" : "touch first";
+          const codes = { [asked]: null, [other]: 0 };
+          const results = order.map((which, i) =>
+            came(8 + i, `touch ${which}`, codes[`touch ${which}`] ?? null),
+          );
+          const events = [
+            called(4, "touch first"),
+            called(5, "touch second"),
+            asksFor(6, asked),
+            answers(7, "deny"),
+          ];
+          showOn(way, [...events, ...results]);
+          const words = ["touch first", "touch second"].map((command) =>
+            command === asked ? `Not Run ${command}` : `Ran ${command}`,
+          );
+          expect(steps()).toEqual(words);
+          for (const command of ["touch first", "touch second"]) {
+            fireEvent.click(
+              screen.getByRole("button", { name: new RegExp(`(?:Ran|Not Run) ?.*${command}`) }),
+            );
+            const region = screen.getAllByRole("region", { name: "What Came Back" }).at(-1);
+            expect(region).toHaveTextContent(`Said By ${command}`);
+            fireEvent.click(
+              screen.getByRole("button", { name: new RegExp(`(?:Ran|Not Run) ?.*${command}`) }),
+            );
+          }
+        },
+      );
+
+      it.each(WAYS)("are told apart while only one has its result: %s", (way) => {
+        showOn(way, [
+          called(4, "touch first"),
+          called(5, "touch second"),
+          came(6, "touch first", 0),
+        ]);
+        expect(steps()).toEqual([
+          "Ran touch first",
+          way === "after a kill" ? "Began touch second No Result Recorded" : "Running touch second",
+        ]);
+      });
+
+      it.each([
+        ["touch first", "Running touch second"],
+        ["touch second", "Running touch first"],
+      ])("wait each for their own answer: %s", (asked, runs) => {
+        const events = [called(4, "touch first"), called(5, "touch second"), asksFor(6, asked)];
+        for (const way of ["live", "after a reload"] as const) {
+          log = [];
+          act(() => useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true));
+          chat().setSession(W, session, 0);
+          showOn(way, events);
+          expect(steps()).toEqual([runs]);
+          if (way === "after a reload") expect(card()).toHaveTextContent(asked);
+          cleanup();
+        }
+      });
+
+      it("put no later call beside the answer to an earlier one", () => {
+        const before = [called(4, "touch first"), asksFor(5, "touch first")];
+        hear([spawned, ...begun, ...before]);
+        const { rerender } = render(<Thread />);
+        expect(card()).toHaveTextContent("touch first");
+        hear([called(6, "touch second")], false);
+        expect(card()).not.toHaveTextContent("touch second");
+        expect(steps()).toEqual(["Running touch second"]);
+        log.push(called(6, "touch second"));
+        hear([]);
+        rerender(<Thread />);
+        expect(card()).not.toHaveTextContent("touch second");
+        expect(steps()).toEqual(["Running touch second"]);
+        // Nor is a denial of the first told of the second.
+        hear([answers(7, "deny"), came(8, "touch first", null)]);
+        rerender(<Thread />);
+        expect(steps()).toEqual(["Not Run touch first", "Running touch second"]);
+      });
+
+      it("are two things in the line of a turn, where nobody knows of one and the other never ran", () => {
+        hear([
+          spawned,
+          ...begun,
+          called(4, "touch first"),
+          called(5, "touch second"),
+          asksFor(6, "touch first"),
+          inA(7, "agent_permission_resolved", { requestId: "q", by: "provider" }),
+          came(8, "touch second", null),
+          settles(9, "A", { status: "error", error: "No" }),
+        ]);
+        render(<Thread />);
+        const fold = screen.getByRole("button", { name: /^2 Steps/ });
+        fireEvent.click(fold);
+        expect(turns()[0]?.steps).toEqual([
+          "Not Run touch second",
+          expect.stringMatching(/touch first$/),
+        ]);
+      });
+
+      it("give a result that names neither to no one", () => {
+        const events = [called(4, "touch first"), came(5, "touch third", 0)];
+        for (const way of ["live", "after a reload"] as const) {
+          log = [];
+          act(() => useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true));
+          showOn(way, events);
+          expect(steps()).toEqual(["Running touch first"]);
+          cleanup();
+        }
+      });
+
+      it("show the patch of the one that is asked about, whatever comes under its id later", () => {
+        const patch = (seq: number, path: string) =>
+          inA(seq, "agent_tool_call", {
+            toolUseId: "c",
+            name: "fileChange",
+            input: { changes: [{ path, kind: { type: "add" }, diff: "+x" }] },
+          });
+        const asksToWrite = (seq: number, requestId: string) =>
+          inA(seq, "agent_permission_request", {
+            requestId,
+            tool: "fileChange",
+            input: { itemId: "c", threadId: "own", turnId: "A" },
+          });
+        hear([spawned, ...begun, patch(4, "/w/first"), asksToWrite(5, "0"), patch(6, "/w/second")]);
+        const { unmount } = render(<Thread />);
+        expect(card()).toHaveTextContent("/w/first");
+        expect(card()).not.toHaveTextContent("/w/second");
+        unmount();
+        const answered = inA(7, "agent_permission_resolved", {
+          requestId: "0",
+          by: "user",
+          decision: "allow",
+        });
+        hear([answered, asksToWrite(8, "1")]);
+        render(<Thread />);
+        expect(card()).toHaveTextContent("/w/second");
+        expect(card()).not.toHaveTextContent("/w/first");
+      });
+    });
+
     it("names the model that answers from the middle of a turn on", () => {
       const change = { from: "claude-opus-5-6", to: "claude-sonnet-5-5", reason: "refusal" };
       const rows = [

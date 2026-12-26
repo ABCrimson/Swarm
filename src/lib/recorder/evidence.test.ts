@@ -235,6 +235,42 @@ describe("what a chat holds of two calls that are alike", () => {
     expect(states(called, ...questions)).toEqual(["began"]);
   });
 
+  describe("where Codex gave one id to several", () => {
+    const named = (command: string) => ({
+      tool: "commandExecution",
+      input: { command, itemId: "c" },
+    });
+    /** The row of a result whose call is not here. */
+    const only = (seq: number, command: string) => ({
+      kind: "tool_call",
+      id: `${seq}`,
+      payload: { turnId: "t", toolUseId: "c", name: "Unknown Tool", input: {} },
+      result: { isError: true, content: { command, status: "declined", exitCode: null } },
+      resultSeq: seq,
+      isResultOnly: true,
+    });
+    const asked = (seq: number, command: string, state = "deny") => ({
+      ...ask(`${seq}`, state, named(command)),
+      id: `${seq}`,
+    });
+    const says = (...items: readonly object[]) =>
+      [
+        ...(heardCalls(items as unknown as readonly AgentTranscriptItem[], null).get("t") ?? []),
+      ].map((call) => call.asked);
+
+    it("ties a question whose call is not here to its own result's row, which came after it", () => {
+      expect(says(only(1, "a"), asked(2, "a"))).toEqual([null]);
+      expect(says(asked(1, "a"), only(2, "b"), only(3, "a"))).toEqual([null, "denied"]);
+      const twice = [asked(1, "a", "allow"), asked(2, "a"), only(3, "a"), only(4, "a")];
+      expect(says(...twice)).toEqual(["allowed", "denied"]);
+    });
+
+    it("ties no question to a call that began after it", () => {
+      const later = { ...row(3), payload: { ...row(3).payload, toolUseId: "c" } };
+      expect(says(asked(2, "a"), later)).toEqual([null]);
+    });
+  });
+
   it("waits for an answer that is on its way as for one that is not", () => {
     expect(states(row(1), ask("q", "answering"))).toEqual(["held"]);
   });

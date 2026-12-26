@@ -229,10 +229,10 @@ function namedRow(
   const { tool, input } = ask.payload;
   const asked = askSeq(ask) ?? Number.POSITIVE_INFINITY;
   const calls = rows.flatMap((row) => {
-    if (row.isResultOnly) return [];
+    if (row.isResultOnly || row.payload.toolUseId !== named) return [];
     const { payload, result, resultSeq = Number.POSITIVE_INFINITY } = row;
     const endSeq = result === null ? null : resultSeq;
-    return { row, id: payload.toolUseId, seq: Number(row.id), endSeq, input: payload.input };
+    return { row, id: named, seq: Number(row.id), endSeq, input: payload.input };
   });
   const find = CODEX_ASKS.has(tool) ? namedCall : calledSo;
   return find(calls, named, asked, input)?.row;
