@@ -43,8 +43,11 @@ const REDACTED: &str = "[REDACTED]";
 /// in `https://evil.example?@github.com/o/r` git pushes to `evil.example`,
 /// and redacting that as a userinfo would leave the URL reading as a push
 /// to github.com.
-static URL_USERINFO: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://)([^\s/?#]+)@").expect("valid regex"));
+///
+/// Some JSON writers escape the slashes (`https:\/\/…`).
+static URL_USERINFO: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*:(?:\\*/){2})([^\s/?#]+)@").expect("valid regex")
+});
 
 /// Bare credential tokens, by issuer prefix:
 ///
@@ -69,37 +72,56 @@ static URL_USERINFO: LazyLock<Regex> =
 ///
 /// The distinctive prefixes match anywhere — a token glued to the text
 /// before it is still a token. Only the generic `sk-` form, the AWS key
-/// ids and the short `ya29.`, `xox?-`, `xapp-` and `hf_` prefixes need a
-/// word boundary, so `task-…`, `risk-…` or `shelf_…` never match.
+/// ids and the short `ya29.`, `xox?-`, `xapp-` and `hf_` prefixes must
+/// begin at a [`START`], so `task-…`, `risk-…` or `shelf_…` never match.
+///
+/// A token that a line wrap breaks in two is not recognised: neither half
+/// has the shape.
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"gh[pousr]_[A-Za-z0-9]{20,}",
+    let shapes = [
+        START,
+        "(?:",
+        r"sk-[A-Za-z0-9_-]{20,}",
+        r"|AKIA[0-9A-Z]{16}\b",
+        // STS temporary key ids share AKIA's shape, so they share its boundary.
+        r"|ASIA[0-9A-Z]{16}\b",
+        // Google OAuth access tokens.
+        r"|ya29\.[0-9A-Za-z_-]{20,}",
+        r"|xox[a-z]-[A-Za-z0-9-]{10,}",
+        r"|xapp-[0-9]-[A-Za-z0-9-]{10,}",
+        r"|hf_[A-Za-z0-9]{30,}",
+        ")",
+        r"|gh[pousr]_[A-Za-z0-9]{20,}",
         r"|github_pat_[A-Za-z0-9_]{22,}",
         r"|glpat-[A-Za-z0-9_-]{20,}",
         r"|sk-ant-[A-Za-z0-9_-]{10,}",
-        r"|\bsk-[A-Za-z0-9_-]{20,}",
-        r"|\bAKIA[0-9A-Z]{16}\b",
-        // STS temporary key ids share AKIA's shape, so they share its boundary.
-        r"|\bASIA[0-9A-Z]{16}\b",
         // Google API keys: fixed 39-character shape behind a fixed prefix.
         r"|AIza[0-9A-Za-z_-]{35}",
-        // Google OAuth access tokens; the short prefix needs the boundary.
-        r"|\bya29\.[0-9A-Za-z_-]{20,}",
         // JWTs: a base64url JSON header always starts `eyJ`.
         r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
         r"|npm_[A-Za-z0-9]{36}",
         r"|pypi-AgE[A-Za-z0-9_-]{16,}",
-        r"|\bxox[a-z]-[A-Za-z0-9-]{10,}",
-        r"|\bxapp-[0-9]-[A-Za-z0-9-]{10,}",
-        r"|\bhf_[A-Za-z0-9]{30,}",
-    ))
-    .expect("valid regex")
+    ];
+    Regex::new(&shapes.concat()).expect("valid regex")
 });
+
+/// Where a word can begin, as one capture group that a replacement puts back:
+/// at a word boundary, or right after an escape that ends in a letter or a
+/// digit and so hides the boundary. Text inside JSON has `\n`, `\t` or
+/// `\u001b` there (with more backslashes where JSON holds JSON), a URL has
+/// `%3D`, a coloured terminal line `ESC[31m`.
+const START: &str =
+    r"(\b|\\+(?:[bfnrt]|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2})|%[0-9A-Fa-f]{2}|\[[0-9;]*m)";
+
+/// White space, as it is or escaped as [`START`] says.
+const GAP: &str = r"(?:\s|\\+[nrt]|%(?:20|09|0[AaDd]))";
 
 /// `Authorization: Bearer <token>` credentials of any issuer. The scheme
 /// word stays so the line still reads as a header; only the token goes.
-static BEARER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}").expect("valid regex"));
+static BEARER: LazyLock<Regex> = LazyLock::new(|| {
+    let shape = ["(?i)", START, "(Bearer", GAP, r"+)[A-Za-z0-9._~+/=-]{16,}"];
+    Regex::new(&shape.concat()).expect("valid regex")
+});
 
 /// `Authorization: Basic <base64 user:password>` credentials, also in the
 /// quoted form of a JSON or dict header, whose quotes are
@@ -107,8 +129,18 @@ static BEARER: LazyLock<Regex> =
 /// name is required, because `Basic` is an ordinary word; it stays, with
 /// the scheme.
 static BASIC: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\b(Authorization\\?["']?\s*:\s*\\?["']?Basic\s+)[A-Za-z0-9+/=]{8,}"#)
-        .expect("valid regex")
+    let shape = [
+        "(?i)",
+        START,
+        r#"(Authorization\\*["']?"#,
+        GAP,
+        "*:",
+        GAP,
+        r#"*\\*["']?Basic"#,
+        GAP,
+        r"+)[A-Za-z0-9+/=]{8,}",
+    ];
+    Regex::new(&shape.concat()).expect("valid regex")
 });
 
 /// Redacts every recognized secret in `input`, replacing it with
@@ -123,8 +155,8 @@ pub fn redact(input: &str) -> String {
             format!("{}{REDACTED}@", &caps[1])
         }
     });
-    let without_tokens = TOKEN.replace_all(&without_userinfo, REDACTED);
-    let keep_scheme = format!("${{1}}{REDACTED}");
+    let without_tokens = TOKEN.replace_all(&without_userinfo, format!("${{1}}{REDACTED}"));
+    let keep_scheme = format!("${{1}}${{2}}{REDACTED}");
     let without_bearer = BEARER.replace_all(&without_tokens, &keep_scheme);
     BASIC
         .replace_all(&without_bearer, &keep_scheme)
@@ -381,6 +413,88 @@ mod tests {
             format!("shelf_{}", "a".repeat(34)),
         ] {
             assert_eq!(redact(&clean), clean);
+        }
+    }
+
+    /// Text inside JSON, a URL or a coloured terminal line has escapes that end
+    /// in a letter or a digit, right before what they set apart.
+    #[test]
+    fn test_redacts_what_follows_an_escape() {
+        let credentials = [
+            format!("sk-{}", "e".repeat(48)),
+            concat!("AKIA", "IOSFODNN7EXAMPLE").to_owned(),
+            concat!("ASIA", "IOSFODNN7EXAMPLE").to_owned(),
+            format!("ya29.{}", "a0Af_-".repeat(10)),
+            format!("xoxb-{}", "123456789012-".repeat(3)),
+            format!("xapp-1-{}", "A0123456789-".repeat(3)),
+            format!("hf_{}", "aB".repeat(17)),
+            format!("ghp_{}", "a".repeat(36)),
+        ];
+        for before in [
+            r"\n",
+            r"\t",
+            r"\r\n",
+            r"\\n",
+            r"\u001b",
+            r"\x3d",
+            "%3D",
+            "%0a",
+            "\u{1b}[1;31m",
+            r"\u001b[0m",
+        ] {
+            for credential in &credentials {
+                assert_eq!(
+                    redact(&format!(r"key:{before}{credential}\nnext")),
+                    format!(r"key:{before}[REDACTED]\nnext")
+                );
+            }
+            assert_eq!(
+                redact(&format!("a{before}Bearer 0123456789abcdef0123")),
+                format!("a{before}Bearer [REDACTED]")
+            );
+            assert_eq!(
+                redact(&format!("a{before}Authorization: Basic dXNlcjpodW50ZXIy")),
+                format!("a{before}Authorization: Basic [REDACTED]")
+            );
+        }
+        // A letter after a backslash that is no escape, and names that only
+        // look like a prefix once such a letter is taken for one.
+        for clean in [
+            r"C:\repos\task-abcdefghijklmnopqrstuvwxyz0123",
+            r"C:\risk-abcdefghijklmnopqrstuvwxyz0123",
+            r"C:\ask-abcdefghijklmnopqrstuvwxyz0123",
+            "100%task-abcdefghijklmnopqrstuvwxyz0123",
+        ] {
+            assert_eq!(redact(clean), clean);
+        }
+    }
+
+    #[test]
+    fn test_redacts_across_an_escaped_gap() {
+        for gap in [r"\n", r"\t", r"\r\n", r" \\n ", "%20", "\n"] {
+            assert_eq!(
+                redact(&format!("Bearer{gap}0123456789abcdef0123")),
+                format!("Bearer{gap}[REDACTED]")
+            );
+            assert_eq!(
+                redact(&format!("Authorization:{gap}Basic{gap}dXNlcjpodW50ZXIy")),
+                format!("Authorization:{gap}Basic{gap}[REDACTED]")
+            );
+        }
+    }
+
+    /// PHP and others escape the slashes of a URL in JSON.
+    #[test]
+    fn test_redacts_a_userinfo_behind_escaped_slashes() {
+        for slashes in [r"\/\/", r"\\/\\/"] {
+            assert_eq!(
+                redact(&format!(
+                    r#"{{"url":"https:{slashes}alice:hunter2@h.com"}}"#
+                )),
+                format!(r#"{{"url":"https:{slashes}[REDACTED]@h.com"}}"#)
+            );
+            let user = format!("ssh:{slashes}git@h.com");
+            assert_eq!(redact(&user), user);
         }
     }
 
