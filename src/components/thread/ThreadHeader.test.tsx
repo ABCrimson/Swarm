@@ -32,7 +32,8 @@ describe("ThreadHeader", () => {
     render(<ThreadHeader thread={row} onBack={vi.fn()} />);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Tides\\u202E");
     const header = screen.getByRole("banner");
-    expect(header).toHaveTextContent("Claude Code claude-opus-5-6");
+    expect(header).toHaveTextContent("Claude Code Opus 5.6");
+    expect(screen.getByTitle("claude-opus-5-6")).toBeVisible();
     expect(header).toHaveTextContent("swarm/tides");
   });
 

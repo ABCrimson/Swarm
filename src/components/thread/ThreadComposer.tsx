@@ -126,9 +126,11 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
           placeholder={
             busy
               ? "Queue The Next Message"
-              : status.kind === "new"
-                ? "What Should Be Done?"
-                : "Ask For The Next Step"
+              : thread.unheard || thread.lastSeq === 0
+                ? "Message"
+                : status.kind === "new"
+                  ? "What Should Be Done?"
+                  : "Ask For The Next Step"
           }
           value={draft}
           onChange={({ currentTarget }) => writeDraft(id, currentTarget.value)}

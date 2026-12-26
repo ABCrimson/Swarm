@@ -16,6 +16,7 @@ import { useColorTheme } from "#hooks/useColorTheme";
 import { useKeptFocus } from "#hooks/useKeptFocus";
 import { useNavigate } from "#hooks/useNavigate";
 import { useThreads } from "#hooks/useThreads";
+import { needYou } from "#lib/thread/words";
 import { type Place, reduceTiles, tilesAtom } from "#store/places";
 import { classicPageAtom } from "#store/ui";
 
@@ -34,6 +35,8 @@ export function ThreadShell(): React.ReactElement {
   // A place whose thread is in no list any more has nothing to show.
   const thread = place?.kind === "thread" ? threads.rows.get(place.id) : undefined;
   const focused = thread?.id ?? null;
+  // The open thread says by itself that it waits.
+  const waiting = (threads.order.get("needs_you") ?? []).filter((id) => id !== focused).length;
   const go = (to: Place): void => setTiles((was) => reduceTiles(was, { do: "open", place: to }));
   const open = (id: string): void => go({ kind: "thread", id });
   const goHome = (): void => go({ kind: "home" });
@@ -78,6 +81,10 @@ export function ThreadShell(): React.ReactElement {
         heldRef.current = document.activeElement === target;
       }}
     >
+      {/* The rail is not heard, and one column hides it: a thread that comes to wait is said here. */}
+      <p role="status" className="sr-only">
+        {waiting > 0 && needYou(waiting, focused === null ? "" : "Other ")}
+      </p>
       <Rail
         threads={threads}
         focused={focused}
@@ -86,9 +93,14 @@ export function ThreadShell(): React.ReactElement {
         onClassic={() => navigate(classicPage)}
       />
       {thread === undefined ? (
-        <Home threads={threads} onOpen={open} />
+        <Home threads={threads} onOpen={open} onClassic={() => navigate(classicPage)} />
       ) : (
-        <ThreadTile thread={thread} onBack={goHome} onWorkers={() => navigate("workers")} />
+        <ThreadTile
+          thread={thread}
+          waiting={waiting}
+          onBack={goHome}
+          onWorkers={() => navigate("workers")}
+        />
       )}
     </div>
   );

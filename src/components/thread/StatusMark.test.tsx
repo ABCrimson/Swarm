@@ -26,4 +26,11 @@ describe("StatusMark", () => {
     expect(new Set(shapes.slice(0, 9)).size).toBe(9);
     expect(shapes.slice(9)).toEqual(["", "", ""]);
   });
+
+  it("says its word under the pointer where no word stands beside it", () => {
+    const { container, rerender } = render(<StatusMark kind="silent" />);
+    expect(container.querySelector("title")).toBeNull();
+    rerender(<StatusMark kind="silent" tip />);
+    expect(container.querySelector("title")).toHaveTextContent("Silent");
+  });
 });

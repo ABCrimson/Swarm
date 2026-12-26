@@ -303,10 +303,13 @@ function answeredIn(
 /** One thread: what it is, what it did, what it asks, and what is said to it next. */
 export function ThreadTile({
   thread,
+  waiting = 0,
   onBack,
   onWorkers,
 }: {
   readonly thread: ThreadRow;
+  /** How many other threads need you. */
+  readonly waiting?: number;
   readonly onBack: () => void;
   /** To the Workers page of the classic view. */
   readonly onWorkers: () => void;
@@ -324,7 +327,12 @@ export function ThreadTile({
   const cost =
     recording === null
       ? ""
-      : costLine(log.turns, contextOf(recording, id), recording.lanes.get(id)?.priced ?? null);
+      : costLine(
+          log.turns,
+          contextOf(recording, id),
+          recording.lanes.get(id)?.priced ?? null,
+          thread.open === false,
+        );
 
   // Opening a thread gives it the focus, and first the question it waits on. A question that
   // comes to a thread that is open does not: whoever types there would answer it.
@@ -341,7 +349,7 @@ export function ThreadTile({
   return (
     // A press on its words takes the focus to the tile, never to `<body>`.
     <main ref={tileRef} className="tile" data-tile={id} tabIndex={-1}>
-      <ThreadHeader thread={thread} onBack={onBack} />
+      <ThreadHeader thread={thread} waiting={waiting} onBack={onBack} />
       {/* A question that comes while the thread is open takes no focus, so it is said, and so is
           the answer, with which the card goes. A line that stands before its words come is read
           out; the key makes the next question, in the same words, a new one. */}

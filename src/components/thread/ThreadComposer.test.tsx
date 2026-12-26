@@ -290,6 +290,15 @@ describe("ThreadComposer", () => {
     expect(screen.getByText("$0.20 So Far")).toBeVisible();
   });
 
+  it("asks for nothing in particular until the log says where the thread stands", () => {
+    const { rerender } = render(view({ ...idle, lastSeq: 9 }));
+    expect(box()).toHaveAttribute("placeholder", "Ask For The Next Step");
+    rerender(view({ ...idle, lastSeq: 0 }));
+    expect(box()).toHaveAttribute("placeholder", "Message");
+    rerender(view({ ...idle, lastSeq: 9, unheard: true }));
+    expect(box()).toHaveAttribute("placeholder", "Message");
+  });
+
   it("cancels the turn that the log holds open, until its end is heard", async () => {
     const turn = threadRecording().lanes.get(THREADS.tides.id)?.turns.at(-1);
     if (turn?.outcome !== "open") throw new Error("The fixture has no open turn");

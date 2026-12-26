@@ -325,6 +325,8 @@ function block(token: Token, page: Page, form?: "bare" | "plain"): React.ReactNo
           role="group"
           aria-label="Code"
           dir="ltr"
+          // Nobody said that it is code, so its lines are read as words are.
+          data-wraps={token.lang ? undefined : ""}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroller must take the focus so that it scrolls without a mouse (WCAG 2.1.1)
           tabIndex={0}
         >

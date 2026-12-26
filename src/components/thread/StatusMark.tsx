@@ -36,9 +36,17 @@ const SHAPES: Partial<Record<StatusKind, React.ReactNode>> = {
   silent: <path d="M4 4.3a2 2 0 1 1 2.9 1.8c-.6.3-.9.7-.9 1.3M6 9.7h.01" />,
 };
 
-export function StatusMark({ kind }: { readonly kind: StatusKind }): React.ReactElement {
+export function StatusMark({
+  kind,
+  tip = false,
+}: {
+  readonly kind: StatusKind;
+  /** Says its word under the pointer, where no word stands beside it. */
+  readonly tip?: boolean;
+}): React.ReactElement {
   return (
     <svg className="mark" viewBox="0 0 12 12" role="img" aria-label={WORDS[kind]} data-kind={kind}>
+      {tip && <title>{WORDS[kind]}</title>}
       {SHAPES[kind]}
     </svg>
   );

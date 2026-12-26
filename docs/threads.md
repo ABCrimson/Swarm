@@ -91,7 +91,7 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   addresses out again and again, stay as they were written (`Markdown.tsx`). Quotes, lists and emphasis stop at 16
   levels.
 - **No price is said that no provider reported.** `costLine` adds only reported prices: "So Far" when the whole thread
-  is loaded, and "In What Is Loaded" when it is not. A settled turn without a price is "No Price Reported", and before
+  is loaded, "In Total" once that thread has ended, and "In What Is Loaded" when it is not. A settled turn without a price is "No Price Reported", and before
   the first turn ends it is "Priced At The End".
 - **A link in an answer leads nowhere in the desktop app; a press copies its address.** The window's capability opens
   compare pages and nothing else (`opener:allow-open-url` in `src-tauri/capabilities/default.json`), because a model
@@ -113,6 +113,16 @@ their stylesheet are a chunk of their own that loads with the first visit.
   press on nothing and after a resize that hides what had it, `useHandOff` after a card that goes, and `ThreadShell`
   after a row that moves. WebKit gives a pressed button no focus and takes it from the one that had it, so
   `useKeptFocus` focuses a pressed button of the rail itself.
+
+- **A thread that comes to wait is said where the rail is not heard or not seen:** by a `role="status"` line of
+  `ThreadShell`, which counts the others, and by the number beside the way back in a window of one column. The line is
+  in the shell and not in `App`, because every byte there is on the first screen; so it is silent in the classic view,
+  which has its own alerts.
+- **A transcript keeps a reader's place while the window lives:** the turn at its top edge and how far away it was,
+  not a scroll offset, because what is above and below may have grown (`Scroller` in `ThreadTile.tsx`).
+- **In a window under 700 px of height an open question gives way,** and the message box rests at one line: about
+  100 px of the thread stay above the card, and both answers stay inside the window. The command well takes the loss,
+  since it scrolls.
 
 ## Colours
 

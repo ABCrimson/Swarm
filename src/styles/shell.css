@@ -60,6 +60,20 @@
     }
   }
 
+  /* The bar of a large scroller lies on the ground beside words, and the fade at its edge says
+     already that there is more. */
+  :is(.rail-list, .scroller, .home) {
+    scrollbar-color: var(--color-spine-faint) transparent;
+
+    &::-webkit-scrollbar-thumb {
+      background: var(--color-spine-faint);
+    }
+
+    &::-webkit-scrollbar-thumb:hover {
+      background: var(--color-fg-muted);
+    }
+  }
+
   /* The rail and the tile on one ground, with no line between them. */
   .shell {
     display: flex;
@@ -646,8 +660,13 @@
       overflow: hidden;
     }
 
+    /* Not what a person said, so not in the voice of it. Its line stands where theirs does. */
     &[data-none] {
+      padding-block: 3px;
       color: var(--color-fg-muted);
+      font-size: 13px;
+      font-weight: 400;
+      line-height: 20px;
     }
   }
 
@@ -1299,15 +1318,9 @@
       color: var(--color-fg-muted);
     }
 
-    > h2 {
-      margin-top: 20px;
-      color: var(--color-fg-muted);
-      font-size: 12px;
-      line-height: 24px;
-    }
-
     /* The marks stand on the axis, not the edge that a row shows under the pointer. */
     > ul {
+      margin-top: 16px;
       padding-inline: 228px 36px;
     }
 
@@ -1449,6 +1462,11 @@
         outline-offset: -2px;
       }
 
+      &[data-wraps] {
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+
       > :where(code) {
         padding: 0;
         background: none;
@@ -1588,6 +1606,17 @@
     }
   }
 
+  /* A long line, or a wide table, that goes on beyond the end fades out there: as the rail's list does. */
+  @supports (animation-timeline: scroll()) {
+    .md :is(pre, .wide):not(:focus-visible) {
+      mask-image: linear-gradient(to left, transparent, black var(--wide-more));
+      animation-name: wide-more;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: scroll(self inline);
+    }
+  }
+
   /* ── Touch, and a window of one column ─────────── */
   @media (pointer: coarse) {
     .quiet {
@@ -1695,9 +1724,23 @@
       padding-inline-start: 20px;
       border: 0;
 
+      /* Between the arrow and the title, which moves for none of it. */
+      &:has(.back-count) {
+        grid-auto-flow: column;
+        gap: 2px;
+        justify-content: start;
+      }
+
       &:hover {
         background-color: transparent;
       }
+    }
+
+    .back-count {
+      color: var(--color-amber);
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 20px;
     }
 
     .dock {
@@ -1758,49 +1801,6 @@
     }
   }
 
-  /* ── What the system asks for ──────────────────── */
-  @media (prefers-reduced-motion: reduce) {
-    [data-frame],
-    .tile {
-      --fast: 0ms;
-      --fold: 0ms;
-    }
-  }
-
-  @media (prefers-contrast: more) {
-    [data-frame],
-    .tile {
-      --color-fg-muted: var(--color-fg);
-      --color-fg-dim: var(--color-fg);
-      --color-spine: var(--color-spine-new);
-      --color-spine-faint: var(--color-fg);
-      --color-border: var(--color-fg);
-      --color-border-2: var(--color-fg);
-      --color-border-3: var(--color-fg);
-      --color-border-control: var(--color-fg);
-    }
-
-    .button,
-    .composer {
-      box-shadow: inset 0 0 0 1px var(--color-fg);
-    }
-  }
-
-  /* Forced colours drop every fill, and would paint the clear border above. */
-  @media (forced-colors: active) {
-    .button,
-    .button.tall {
-      border: 1px solid;
-      border-radius: 6px;
-
-      &[aria-disabled="true"] {
-        border-color: GrayText;
-        color: GrayText;
-      }
-    }
-
-    .quiet {
-      border: 0;
   /* A low window with a question: the card gives way, so that about 100 px of the thread stay above
      it and its buttons stay inside the window. A phone that is held upright has its own rules. */
   @media (height < 700px) and (width >= 560px) {
@@ -1877,6 +1877,49 @@
     }
   }
 
+  /* ── What the system asks for ──────────────────── */
+  @media (prefers-reduced-motion: reduce) {
+    [data-frame],
+    .tile {
+      --fast: 0ms;
+      --fold: 0ms;
+    }
+  }
+
+  @media (prefers-contrast: more) {
+    [data-frame],
+    .tile {
+      --color-fg-muted: var(--color-fg);
+      --color-fg-dim: var(--color-fg);
+      --color-spine: var(--color-spine-new);
+      --color-spine-faint: var(--color-fg);
+      --color-border: var(--color-fg);
+      --color-border-2: var(--color-fg);
+      --color-border-3: var(--color-fg);
+      --color-border-control: var(--color-fg);
+    }
+
+    .button,
+    .composer {
+      box-shadow: inset 0 0 0 1px var(--color-fg);
+    }
+  }
+
+  /* Forced colours drop every fill, and would paint the clear border above. */
+  @media (forced-colors: active) {
+    .button,
+    .button.tall {
+      border: 1px solid;
+      border-radius: 6px;
+
+      &[aria-disabled="true"] {
+        border-color: GrayText;
+        color: GrayText;
+      }
+    }
+
+    .quiet {
+      border: 0;
     }
 
     .ask,
@@ -1914,6 +1957,23 @@
 
   to {
     --rail-more: 0;
+  }
+}
+
+@property --wide-more {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@keyframes wide-more {
+  from,
+  90% {
+    --wide-more: 24px;
+  }
+
+  to {
+    --wide-more: 0;
   }
 }
 

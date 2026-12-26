@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contextOf, turnsOf } from "#lib/thread/turns";
-import { costLine, remaining, took } from "#lib/thread/words";
+import { costLine, modelName, remaining, took } from "#lib/thread/words";
 import { THREADS, threadRecording } from "#test/threads-fixture";
 
 describe("remaining", () => {
@@ -22,6 +22,19 @@ describe("took", () => {
   ])("%i ms", (ms, words) => expect(took(ms)).toBe(words));
 });
 
+describe("modelName", () => {
+  it.each([
+    ["claude-opus-5-6", "Opus 5.6"],
+    ["claude-haiku-5-5-20261001", "Haiku 5.5"],
+    ["claude-sonnet-6", "Sonnet 6"],
+    ["gpt-6-astra", "GPT-6 Astra"],
+    ["gpt-5.4", "GPT-5.4"],
+    // What it cannot read it does not change.
+    ["claude-opus-5-6[1m]", "claude-opus-5-6[1m]"],
+    ["my-own-model", "my-own-model"],
+  ])("%s", (id, name) => expect(modelName(id)).toBe(name));
+});
+
 describe("costLine", () => {
   const recording = threadRecording();
   const line = (id: string) => costLine(turnsOf(recording, id, null), contextOf(recording, id));
@@ -30,6 +43,13 @@ describe("costLine", () => {
     expect(line(THREADS.tides.id)).toBe("$0.20 So Far");
     expect(line(THREADS.harmonics.id)).toBe("24k Of 400k, No Price Reported");
     expect(costLine([], null)).toBe("Priced At The End");
+  });
+
+  it("calls the price of a thread that has ended its whole price", () => {
+    const turns = turnsOf(recording, THREADS.tides.id, null);
+    expect(costLine(turns, null, null, true)).toBe("$0.20 In Total");
+    const torn = turns.map((turn) => ({ ...turn, number: null }));
+    expect(costLine(torn, null, null, true)).toBe("$0.20 In What Is Loaded");
   });
 
   it("promises no price where the provider reports none", () => {

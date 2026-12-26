@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { Home } from "#components/home/Home";
+import { Markdown } from "#components/thread/Markdown";
 import { StatusMark } from "#components/thread/StatusMark";
 import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { SwarmToaster } from "#components/ui/Toast";
@@ -266,6 +267,29 @@ describe("the marks and the controls", () => {
   });
 });
 
+describe("An answer", () => {
+  it("fades a line or a table that goes on beyond its end, until its end is reached", async () => {
+    const table = `| a | b |\n|-|-|\n| ${"wide".repeat(60)} | b |`;
+    draw(
+      <main className="tile" style={{ width: 400 }}>
+        <Markdown
+          text={`\`\`\`ts\n${"long".repeat(60)}\n\`\`\`\n\n${table}\n\n\`\`\`ts\nshort\n\`\`\``}
+        />
+      </main>,
+    );
+    const [line, wide, short] = [...host.querySelectorAll<HTMLElement>("pre, .wide")];
+    if (!line || !wide || !short) throw new Error("Not drawn");
+    const faded = (box: HTMLElement) =>
+      Number.parseFloat(getComputedStyle(box).getPropertyValue("--wide-more"));
+    await expect.poll(() => [line, wide, short].map(faded)).toEqual([24, 24, 0]);
+    for (const box of [line, wide]) box.scrollTo({ left: 10_000, behavior: "instant" });
+    await expect.poll(() => [line, wide].map(faded)).toEqual([0, 0]);
+    // The ring of the focus would fade too.
+    line.focus();
+    if (line.matches(":focus-visible")) expect(getComputedStyle(line).maskImage).toBe("none");
+  });
+});
+
 describe("Home", () => {
   const view = (depth: "rail" | "thread") => (
     <div data-frame="threads" data-depth={depth} className="shell">
@@ -279,6 +303,7 @@ describe("Home", () => {
           order: railOrder(new Map(), []),
         }}
         onOpen={() => {}}
+        onClassic={() => {}}
       />
     </div>
   );
@@ -325,7 +350,7 @@ describe("the head of a tile", () => {
     branch: "swarm/rewrite-the-old-segments-e6ca609c",
     baseCommit: null,
     provider: "claude_code",
-    model: "claude-opus-5-6",
+    model: "gateway-opus-56",
     tier: "standard",
     open: true,
     lastSeq: 0,

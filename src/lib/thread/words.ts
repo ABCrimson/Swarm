@@ -24,6 +24,24 @@ export function took(ms: number): string {
   return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
 }
 
+/** "2 Threads Need You" */
+export const needYou = (count: number, other = ""): string =>
+  `${count} ${other}${count === 1 ? "Thread Needs" : "Threads Need"} You`;
+
+/** A model by the name people know it by, where its id spells one: "Opus 5.6" for `claude-opus-5-6`. */
+export function modelName(id: string): string {
+  const titled = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
+  const claude = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  if (claude !== null) {
+    const [, family = "", major = "", minor] = claude;
+    return `${titled(family)} ${major}${minor === undefined ? "" : `.${minor}`}`;
+  }
+  const gpt = /^gpt-(\d[\d.]*)((?:-[a-z]+)*)$/.exec(id);
+  if (gpt === null) return id;
+  const [, version = "", rest = ""] = gpt;
+  return [`GPT-${version}`, ...rest.split("-").slice(1).map(titled)].join(" ");
+}
+
 const THOUSANDS = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 0 });
 /** "24k" */
 const short = (tokens: number): string => THOUSANDS.format(tokens).replace("K", "k");
@@ -31,11 +49,13 @@ const short = (tokens: number): string => THOUSANDS.format(tokens).replace("K", 
 /**
  * The line under the message box. A price is said only as far as the provider
  * reported one; `reports` is the lane's `priced`: false when it never does.
+ * `ended`: no turn follows.
  */
 export function costLine(
   turns: readonly ThreadTurn[],
   context: { readonly used: number; readonly window: number } | null,
   reports: boolean | null = null,
+  ended = false,
 ): string {
   const settled = turns.filter(({ turn }) => turn.end !== null);
   const priced = settled.flatMap(({ receipt }) => receipt.dollars ?? []);
@@ -43,7 +63,7 @@ export function costLine(
   const whole = turns.every(({ number }) => number !== null);
   const price =
     priced.length > 0
-      ? `${dollars(priced.reduce((sum, one) => sum + one, 0))} ${whole ? "So Far" : "In What Is Loaded"}`
+      ? `${dollars(priced.reduce((sum, one) => sum + one, 0))} ${!whole ? "In What Is Loaded" : ended ? "In Total" : "So Far"}`
       : settled.length > 0 || reports === false
         ? "No Price Reported"
         : "Priced At The End";

@@ -46,14 +46,14 @@ describe("ThreadShell", () => {
     useWorkerStore.setState({ listed: true, workers: new Map([[tides.id, running]]) });
   });
 
-  it("starts with nothing open, opens a thread, and goes home again", async () => {
+  it("starts with who needs you, opens a thread, and goes home again", async () => {
     const user = userEvent.setup();
     show();
-    expect(title()).toHaveTextContent("Nothing Is Open");
+    expect(title()).toHaveTextContent("2 Threads Need You");
     await user.click(screen.getByRole("button", { name: /Offline Tide Tables/ }));
     expect(title()).toHaveTextContent("Offline Tide Tables");
     await user.click(screen.getByRole("button", { name: "Swarm" }));
-    expect(title()).toHaveTextContent("Nothing Is Open");
+    expect(title()).toHaveTextContent("2 Threads Need You");
   });
 
   it("returns to the page of the classic view that was left", async () => {
@@ -105,9 +105,28 @@ describe("ThreadShell", () => {
     const user = userEvent.setup();
     show();
     await user.click(screen.getByRole("button", { name: /Offline Tide Tables/ }));
-    await user.click(screen.getByRole("button", { name: "Back To Threads" }));
-    expect(title()).toHaveTextContent("Nothing Is Open");
+    await user.click(screen.getByRole("button", { name: "Back To Threads, 2 Need You" }));
+    expect(title()).toHaveTextContent("2 Threads Need You");
     expect(screen.getByRole("button", { name: /Offline Tide Tables/ })).toHaveFocus();
+  });
+
+  it("says how many other threads need you, whichever is open", async () => {
+    const user = userEvent.setup();
+    show();
+    // It stands before its words change, so that a change is read out.
+    const line = screen
+      .getAllByRole("status")
+      .find((one) => one.parentElement?.hasAttribute("data-frame"));
+    expect(line).toHaveTextContent("2 Threads Need You");
+    await user.click(screen.getByRole("button", { name: /Offline Tide Tables/ }));
+    expect(line).toHaveTextContent("2 Other Threads Need You");
+    // The open one is not one of the others.
+    const rail = within(screen.getByRole("navigation", { name: "Threads" }));
+    await user.click(rail.getByRole("button", { name: /Constants Loader/ }));
+    expect(line).toHaveTextContent("1 Other Thread Needs You");
+    expect(screen.getByRole("button", { name: "Back To Threads, 1 Needs You" })).toHaveTextContent(
+      "1",
+    );
   });
 
   it("has nothing open when the thread is in no list any more", () => {
@@ -115,7 +134,7 @@ describe("ThreadShell", () => {
     act(() =>
       store.set(tilesAtom, { open: [{ kind: "thread", id: "gone" }], focus: 0, sizes: [1] }),
     );
-    expect(title()).toHaveTextContent("Nothing Is Open");
+    expect(title()).toHaveTextContent("2 Threads Need You");
     expect(document.querySelector("[data-depth]")).toHaveAttribute("data-depth", "rail");
   });
 

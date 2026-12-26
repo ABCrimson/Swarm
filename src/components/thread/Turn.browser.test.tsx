@@ -159,7 +159,7 @@ it("scrolls a wide block of code and a wide table inside themselves", () => {
   flushSync(() =>
     root.render(
       <div className="answer" style={{ inlineSize: 600 }}>
-        <Markdown text={`\`\`\`\n${wide}\n\`\`\`\n\n| a |\n| - |\n| ${wide} |\n\n${wide}`} />
+        <Markdown text={`\`\`\`ts\n${wide}\n\`\`\`\n\n| a |\n| - |\n| ${wide} |\n\n${wide}`} />
       </div>,
     ),
   );

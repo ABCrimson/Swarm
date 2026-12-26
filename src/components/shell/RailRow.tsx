@@ -15,9 +15,9 @@ const TONES: Partial<Record<StatusKind, "bright" | "mid">> = {
   queued: "mid",
 };
 
-/** How long a state has lasted. A silent thread gives the time it was last heard, because a length would read as work. */
+/** How long a state has lasted. A silent thread says since when, because a length would read as work. */
 function age({ kind, since }: ThreadRow["status"], now: number): string {
-  return kind === "silent" ? clock(since) : elapsed(now - since);
+  return kind === "silent" ? `Since ${clock(since)}` : elapsed(now - since);
 }
 
 /** One thread on one line: its mark, its title and its age. */
@@ -52,7 +52,7 @@ export function RailRow({
         tabIndex={tabbable ? 0 : -1}
         onClick={() => onOpen(id)}
       >
-        {known && <StatusMark kind={family} />}
+        {known && <StatusMark kind={family} tip />}
         <span className="row-title" dir="auto" title={title}>
           {title}
         </span>
