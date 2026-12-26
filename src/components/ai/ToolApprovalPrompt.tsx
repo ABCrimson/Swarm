@@ -150,7 +150,11 @@ function ApprovalRow({
           </div>
         </div>
       )}
-      <ApprovalBlockedReason review={review} scrollHeld={scrollHeld && known} keepBox={boxKept} />
+      <ApprovalBlockedReason
+        review={review}
+        scrollHeld={scrollHeld && known ? "end" : null}
+        keepBox={boxKept ? "end" : null}
+      />
       <div className={ACTIONS}>
         <Button
           size="sm"

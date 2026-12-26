@@ -7,11 +7,12 @@ import { escapeForDisplay } from "#lib/display-escape";
 // expanded with Show All, `useApprovalReview` reports `blocked`. Both approval
 // surfaces (the webview tool prompt and the agent permission row) take the
 // gate from here, so a change to the rule lands on both. Both also answer
-// nothing for a call's first 500 ms on screen (`#hooks/useArmed`). The webview
-// prompt also holds Allow until the end of its arguments has been on screen;
-// that hold is the prompt's own, and only its sentence is shared here. The
-// permission row's own hold is `#hooks/useWholeRequest`: Allow waits until the
-// whole request is on this page.
+// nothing for a call's first 500 ms on screen (`#hooks/useArmed`), and both
+// hold Allow until what it would run has been on screen (`#hooks/useShownToEnd`):
+// the webview prompt, whose arguments scroll in it, until their end has, and the
+// permission row, which scrolls with the transcript, until its head and their end
+// have. Only the sentences are shared here. The permission row's own hold is
+// `#hooks/useWholeRequest`: Allow waits until the whole request is on this page.
 
 /** Keys in DM Sans, values in JetBrains Mono, one rule per row across both columns. */
 const ARGS = "m-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] text-[12px] leading-normal";
@@ -241,29 +242,35 @@ export function ApprovalArgList({
   );
 }
 
-const SCROLL_REASON = "Allow Is Off Until You Have Scrolled To The End Of The Arguments.";
+/** What has not been on screen yet. */
+export type Unshown = "start" | "end";
+
+const SCROLL_REASONS: Readonly<Record<Unshown, string>> = {
+  start: "Allow Is Off Until You Have Scrolled To The Start Of This Request.",
+  end: "Allow Is Off Until You Have Scrolled To The End Of The Arguments.",
+};
 
 /**
  * Why Allow is off, as the element the held buttons' `aria-describedby`
  * names (`review.reasonId`): the Show All sentence while a shortened value
- * is unexpanded, naming those values; while `scrollHeld` (the webview
- * prompt's hold on arguments whose end has not been on screen) the same
- * sentence names the values Show Less has cut again, since their end can
- * only come on screen expanded, and the scroll sentence shows when none is
- * cut. When neither holds Allow it renders nothing, or with `keepBox` the
- * scroll sentence's box, invisible, hidden from assistive technology and
- * with no id, so a release moves nothing below the arguments.
+ * is unexpanded, naming those values; while `scrollHeld` says that the end of
+ * the arguments has not been on screen the same sentence names the values Show
+ * Less has cut again, since their end can only come on screen expanded, and
+ * the scroll sentence for what is missing shows when none is cut. When neither
+ * holds Allow it renders nothing, or with `keepBox` that scroll sentence's box,
+ * invisible, hidden from assistive technology and with no id, so a release
+ * moves nothing.
  */
 export function ApprovalBlockedReason({
   review,
-  scrollHeld = false,
-  keepBox = false,
+  scrollHeld = null,
+  keepBox = null,
 }: {
   readonly review: ApprovalReview;
-  readonly scrollHeld?: boolean;
-  readonly keepBox?: boolean;
+  readonly scrollHeld?: Unshown | null;
+  readonly keepBox?: Unshown | null;
 }): React.ReactElement | null {
-  const named = review.blocked ? review.unseen : scrollHeld ? review.collapsed : [];
+  const named = review.blocked ? review.unseen : scrollHeld === "end" ? review.collapsed : [];
   if (named.length > 0) {
     return (
       <p id={review.reasonId} className={HOLD_REASON}>
@@ -272,17 +279,17 @@ export function ApprovalBlockedReason({
       </p>
     );
   }
-  if (scrollHeld) {
+  if (scrollHeld !== null) {
     return (
       <p id={review.reasonId} className={HOLD_REASON}>
-        {SCROLL_REASON}
+        {SCROLL_REASONS[scrollHeld]}
       </p>
     );
   }
-  if (!keepBox) return null;
+  if (keepBox === null) return null;
   return (
     <p aria-hidden="true" className={`${HOLD_REASON} invisible`}>
-      {SCROLL_REASON}
+      {SCROLL_REASONS[keepBox]}
     </p>
   );
 }

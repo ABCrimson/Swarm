@@ -16,6 +16,7 @@ import type {
 } from "#lib/agent-events";
 import { agentPermissionRespond, agentSendTurn, invoke, listAgentSessions } from "#lib/tauri";
 import { useAgentSessionStore } from "#store/agent-sessions";
+import { installIntersectionObserver } from "#test/intersection-observer";
 
 vi.mock(import("#lib/tauri"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -94,7 +95,9 @@ const hydrate = (answer: AgentSessionList) =>
 /** Lets every settled read reach the page, without moving the clock. */
 const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 
-function arm(): void {
+async function arm(): Promise<void> {
+  // The first word of an observer comes in a microtask.
+  await act(async () => {});
   act(() => {
     vi.advanceTimersToNextFrame();
     vi.advanceTimersToNextFrame();
@@ -103,6 +106,8 @@ function arm(): void {
 }
 
 beforeEach(() => {
+  // Every request is all on screen.
+  installIntersectionObserver({ intersecting: true });
   vi.useFakeTimers({
     toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
   });
@@ -120,7 +125,7 @@ describe("Allow beside a listed question", () => {
   it("is offered for a whole one, and one press sends one answer", async () => {
     hydrate(list(question()));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
 
     fireEvent.click(allow());
     fireEvent.click(allow());
@@ -136,7 +141,7 @@ describe("Allow beside a listed question", () => {
     const part = "x".repeat(60_000);
     hydrate(list(question({ tool: "Write", input: { content: part }, inputTruncated: true })));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
 
     expect(invoke).toHaveBeenCalledExactlyOnceWith("events_since", { afterSeq: SEQ - 1, limit: 1 });
     expect(allow()).toBeDisabled();
@@ -152,12 +157,14 @@ describe("Allow beside a listed question", () => {
     await settle();
     const row = screen.getByRole("group", { name: "Permission Request: Write" });
     expect(row).toHaveTextContent("/etc/passwd");
-    arm();
+    await arm();
     expect(allow()).toBeDisabled();
     expect(allow()).toHaveAccessibleDescription(/Show All/);
 
     fireEvent.click(screen.getByRole("button", { name: "Show All" }));
     expect(row).toHaveTextContent("rm -rf /");
+    expect(allow()).toBeDisabled();
+    await arm();
     expect(allow()).toBeEnabled();
   });
 
@@ -166,7 +173,7 @@ describe("Allow beside a listed question", () => {
     vi.mocked(invoke).mockReturnValue(read.promise);
     hydrate(list(question({ message: "Needed For", inputTruncated: true })));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
     act(() => deny().focus());
 
     read.resolve([
@@ -184,7 +191,7 @@ describe("Allow beside a listed question", () => {
     expect(allow()).toBeDisabled();
     expect(deny()).toBeEnabled();
     expect(deny()).toHaveFocus();
-    arm();
+    await arm();
     expect(allow()).toBeEnabled();
   });
 
@@ -213,7 +220,7 @@ describe("Allow beside a listed question", () => {
     hydrate(list(question({ inputTruncated: true })));
     render(<AgentChat workerId={W} />);
     await settle();
-    arm();
+    await arm();
 
     expect(allow()).toBeDisabled();
     expect(allow()).toHaveAccessibleDescription(
@@ -227,7 +234,7 @@ describe("Allow beside a listed question", () => {
     await settle();
     // Retry left with the read that succeeded; the keyboard did not fall to <body>.
     expect(screen.getByRole("textbox", { name: "Message Codex" })).toHaveFocus();
-    arm();
+    await arm();
     expect(allow()).toBeEnabled();
     fireEvent.click(deny());
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(W, "r1", "deny");
@@ -251,7 +258,7 @@ describe("Allow beside a listed question", () => {
     const row = screen.getByRole("group", { name: "Permission Request: fileChange" });
     expect(row).toHaveTextContent("/repo/a.ts");
     expect(allow()).toBeDisabled();
-    arm();
+    await arm();
     expect(allow()).toBeEnabled();
   });
 
@@ -260,7 +267,7 @@ describe("Allow beside a listed question", () => {
     vi.mocked(invoke).mockReturnValue(read.promise);
     hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
 
     // Answered in another window: the change ran, and its result is all this one hears of it.
     act(() =>
@@ -276,13 +283,13 @@ describe("Allow beside a listed question", () => {
         },
       }),
     );
-    arm();
+    await arm();
     expect(allow()).toBeDisabled();
 
     read.resolve([patchEvent(100, W, "/repo/a.ts")]);
     await settle();
     expect(allow()).toBeDisabled();
-    arm();
+    await arm();
     expect(allow()).toBeEnabled();
   });
 
@@ -290,7 +297,7 @@ describe("Allow beside a listed question", () => {
     hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
     render(<AgentChat workerId={W} />);
     await settle();
-    arm();
+    await arm();
 
     expect(allow()).toBeDisabled();
     expect(allow()).toHaveAccessibleDescription(
@@ -310,7 +317,7 @@ describe("Allow beside a listed question", () => {
     await settle();
     // Nor when the call arrives as an event of its own.
     act(() => useAgentSessionStore.getState().applyEvent(callEvent(6001, W, input)));
-    arm();
+    await arm();
 
     expect(allow()).toBeDisabled();
     expect(allow()).toHaveAccessibleDescription(
@@ -321,7 +328,7 @@ describe("Allow beside a listed question", () => {
     vi.mocked(invoke).mockResolvedValue([patchEvent(100, W, "/repo/a.ts")]);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await settle();
-    arm();
+    await arm();
     expect(screen.getByRole("group", { name: /fileChange/ })).toHaveTextContent("/repo/a.ts");
     expect(allow()).toBeEnabled();
   });
@@ -347,7 +354,7 @@ describe("Allow beside a listed question", () => {
     hydrate(list(question({ tool: "fileChange", input: { itemId: "patch-1" } })));
     render(<AgentChat workerId={W} />);
     await settle();
-    arm();
+    await arm();
 
     expect(allow()).toBeDisabled();
     expect(allow()).toHaveAccessibleDescription(
@@ -362,7 +369,7 @@ describe("an answer to a listed question", () => {
   it("is not sent by a press that lands before the disarming is drawn", async () => {
     hydrate(list(question()));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
 
     act(() => {
       // The window comes forward, and the same task's click finds the button as it was drawn.
@@ -382,7 +389,7 @@ describe("an answer to a listed question", () => {
     vi.mocked(listAgentSessions).mockResolvedValue(list());
     hydrate(list(question()));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
     fireEvent.click(allow());
     // The list that closed it came while the answer was in flight, and left the row alone.
     hydrate(list());
@@ -401,7 +408,7 @@ describe("an answer to a listed question", () => {
     vi.mocked(listAgentSessions).mockResolvedValue(list(question()));
     hydrate(list(question()));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
     fireEvent.click(allow());
     await settle();
 
@@ -416,7 +423,7 @@ describe("an answer to a listed question", () => {
     render(<AgentChat workerId={W} />);
     const box = screen.getByRole("textbox", { name: "Message Codex" });
     fireEvent.input(box, { target: { value: "half a thought" } });
-    arm();
+    await arm();
     act(() => allow().focus());
     fireEvent.click(allow());
     await settle();
@@ -455,7 +462,7 @@ describe("a listed question with a deadline", () => {
     vi.mocked(listAgentSessions).mockResolvedValue(list());
     hydrate(due());
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
     expect(allow()).toBeEnabled();
     expect(listAgentSessions).not.toHaveBeenCalled();
 
@@ -511,7 +518,7 @@ describe("a listed question whose seq the log has not given", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await act(() => vi.advanceTimersByTimeAsync(250));
     expect(listAgentSessions).toHaveBeenCalledTimes(WAITS.length + 1);
-    arm();
+    await arm();
     expect(allow()).toBeEnabled();
   });
 
@@ -564,7 +571,7 @@ describe("a listed question whose seq the log has not given", () => {
     vi.mocked(listAgentSessions).mockResolvedValue(list());
     hydrate(list(question({ seq: null })));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
     act(() => deny().focus());
 
     await act(() => vi.advanceTimersByTimeAsync(60_000));
@@ -633,7 +640,7 @@ describe("a request whose content changes under an armed Allow", () => {
       }),
     );
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
     expect(allow()).toBeEnabled();
 
     act(() => S.applyEvent(call(6003, "/etc/passwd")));
@@ -643,7 +650,7 @@ describe("a request whose content changes under an armed Allow", () => {
     await settle();
     expect(agentPermissionRespond).not.toHaveBeenCalled();
 
-    arm();
+    await arm();
     fireEvent.click(allow());
     await settle();
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(W, "r1", "allow");
@@ -652,7 +659,7 @@ describe("a request whose content changes under an armed Allow", () => {
   it("arms again when the event says something else than the list did", async () => {
     hydrate(list(question()));
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
     expect(allow()).toBeEnabled();
 
     act(() =>
@@ -678,7 +685,7 @@ describe("a Codex command request", () => {
     async (input) => {
       command(input);
       render(<AgentChat workerId={W} />);
-      arm();
+      await arm();
 
       expect(allow()).toBeDisabled();
       expect(allow()).toHaveAccessibleDescription(
@@ -690,10 +697,10 @@ describe("a Codex command request", () => {
     },
   );
 
-  it("can be allowed without a command when it names the host it wants to reach", () => {
+  it("can be allowed without a command when it names the host it wants to reach", async () => {
     command({ command: null, networkApprovalContext: { host: "crates.io", protocol: "https" } });
     render(<AgentChat workerId={W} />);
-    arm();
+    await arm();
 
     expect(allow()).toBeEnabled();
   });

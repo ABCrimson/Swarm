@@ -3,7 +3,8 @@ import { toast } from "sonner";
 import { Button } from "#components/ui/Button";
 import { CodeText } from "#components/ui/CodeText";
 import { Pill, type PillTone } from "#components/ui/Pill";
-import { useArmed } from "#hooks/useArmed";
+import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
+import { useShownToEnd } from "#hooks/useShownToEnd";
 import { useWholeRequest, type WholeRequest } from "#hooks/useWholeRequest";
 import { changesOf, readAfterDeadline, readSessionList } from "#lib/agent-attach";
 import type { PermissionDecision, ResolvedBy } from "#lib/agent-events";
@@ -27,6 +28,7 @@ import {
   ApprovalArgList,
   ApprovalBlockedReason,
   HOLD_REASON,
+  type Unshown,
   useApprovalReview,
 } from "./ApprovalArgs.tsx";
 import { Composer } from "./Composer.tsx";
@@ -201,7 +203,7 @@ const PERMISSION_FRAME: Readonly<Record<PermissionState, string>> = {
   gone: PERMISSION_QUIET,
 };
 
-const PERMISSION_HEADER = "flex items-center gap-2";
+const PERMISSION_HEADER = "relative flex items-center gap-2";
 
 const PERMISSION_TOOL = "font-mono text-(length:--text-xs) text-[oklch(0.85_0.12_60)]";
 
@@ -247,9 +249,10 @@ function useFocusHandoff(
 
 /**
  * One answer to a request the provider is waiting on. Mounted only while it
- * waits, so every request starts unarmed (`useArmed`): a new row pushes the
- * others up and puts its buttons where the last ones were, and a press aimed
- * at those must not answer this one.
+ * waits, so every request starts unarmed (`useArmed`), and it starts again
+ * whenever its row moves: a new row pushes the others up and puts its buttons
+ * where the last ones were, and another row's where the one before it stood. A
+ * press aimed at what stood there must answer neither.
  */
 function AnswerButton({
   children,
@@ -257,6 +260,7 @@ function AnswerButton({
   held = false,
   answering,
   describedBy,
+  rowRef,
   inputRef,
   onPress,
 }: {
@@ -268,11 +272,13 @@ function AnswerButton({
   readonly answering: boolean;
   /** The ids of the texts saying why the answer is held. */
   readonly describedBy?: string | undefined;
+  /** The request's row. */
+  readonly rowRef: React.RefObject<HTMLElement | null>;
   readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
   readonly onPress: () => void;
 }): React.ReactElement {
   const button = useFocusHandoff(inputRef);
-  const { armed, armedNow, round } = useArmed();
+  const { armed, armedNow, round } = useArmed(rowRef);
   // How the button was armed when the press under way began. The click goes to
   // the button as it is when the press ends, so a slow press aimed at what was
   // there before the button was armed, or before it was armed again, would
@@ -363,6 +369,25 @@ function MissingPart({
   );
 }
 
+/** The two pixels at an edge of a box that tell when the edge is on screen (`useShownToEnd`). */
+function Corners({
+  edge,
+  ref,
+}: {
+  readonly edge: "top-0" | "bottom-0";
+  readonly ref: React.Ref<HTMLDivElement>;
+}): React.ReactElement {
+  return (
+    <div
+      ref={ref}
+      className={`pointer-events-none absolute inset-x-0 flex h-px justify-between ${edge}`}
+    >
+      <div className="size-px" />
+      <div className="size-px" />
+    </div>
+  );
+}
+
 function PermissionRow({
   workerId,
   item,
@@ -404,6 +429,39 @@ function PermissionRow({
   const missingId = useId();
   const unnamed = waiting && whole.kind === "whole" && isUnsaid(payload.tool, payload.input);
   const unnamedId = useId();
+  // The transcript is pinned to its end, so the head of a tall request can lie above it.
+  const rowRef = useRef<HTMLFieldSetElement>(null);
+  const {
+    shown: startShown,
+    known: startKnown,
+    at: startAt,
+    end: startRef,
+  } = useShownToEnd(rowRef, {
+    revision: review.revision,
+    whole: waiting,
+    dwell: ARMING_DELAY_MS,
+  });
+  const {
+    shown: endShown,
+    known: endKnown,
+    at: endAt,
+    end: endRef,
+  } = useShownToEnd(rowRef, {
+    revision: review.revision + review.expansions,
+    whole: waiting && review.args.length > 0 && review.collapsed.length === 0,
+    dwell: ARMING_DELAY_MS,
+  });
+  const endMissing = review.args.length > 0 && !endShown;
+  // Of what is on screen, and has not been for long enough, nothing is said.
+  const unshown: Unshown | null =
+    endMissing && endKnown && endAt === "away"
+      ? "end"
+      : !startShown && startKnown && startAt === "away"
+        ? "start"
+        : null;
+  // Once shown, the sentence keeps its room: the row would move as it goes, and start its half second again.
+  const [boxKept, setBoxKept] = useState(unshown);
+  if (unshown !== null && boxKept !== unshown) setBoxKept(unshown);
   const { expiresAtMs } = item;
   useEffect(() => {
     if (!waiting || expiresAtMs == null) return;
@@ -412,7 +470,11 @@ function PermissionRow({
     return () => stop.abort();
   }, [waiting, expiresAtMs]);
   const describedBy =
-    [review.blocked && review.reasonId, whole.kind !== "whole" && missingId, unnamed && unnamedId]
+    [
+      (review.blocked || unshown !== null) && review.reasonId,
+      whole.kind !== "whole" && missingId,
+      unnamed && unnamedId,
+    ]
       .filter((id) => id !== false)
       .join(" ") || undefined;
 
@@ -442,6 +504,7 @@ function PermissionRow({
   return (
     // A fieldset groups the request with its answer buttons; `loading`, not `disabled`, holds them while an answer is in flight, so keyboard focus stays on the pressed button.
     <fieldset
+      ref={rowRef}
       aria-label={`Permission Request: ${escapeForDisplay(payload.tool)}`}
       className={`${PERMISSION_FRAME[state]} ${ROW}`}
     >
@@ -450,12 +513,18 @@ function PermissionRow({
           {permissionLabel(item, payload.denialSubclass)}
         </Pill>
         <span className={PERMISSION_TOOL}>{escapeForDisplay(payload.tool)}</span>
+        {waiting && <Corners edge="top-0" ref={startRef} />}
       </div>
-      {review.args.length > 0 && <ApprovalArgList review={review} />}
+      {review.args.length > 0 && (
+        <div className="relative">
+          <ApprovalArgList review={review} />
+          {waiting && <Corners edge="bottom-0" ref={endRef} />}
+        </div>
+      )}
       {payload.message && (
         <span className={PERMISSION_MESSAGE}>{escapeForDisplay(payload.message)}</span>
       )}
-      {waiting && <ApprovalBlockedReason review={review} />}
+      {waiting && <ApprovalBlockedReason review={review} scrollHeld={unshown} keepBox={boxKept} />}
       {waiting && whole.kind !== "whole" && (
         <MissingPart id={missingId} whole={whole} inputRef={inputRef} />
       )}
@@ -470,9 +539,10 @@ function PermissionRow({
           <AnswerButton
             key={whole.kind === "whole" ? `whole:${review.revision}` : "part"}
             variant="primary"
-            held={review.blocked || whole.kind !== "whole" || unnamed}
+            held={review.blocked || whole.kind !== "whole" || unnamed || !startShown || endMissing}
             answering={state === "answering"}
             describedBy={describedBy}
+            rowRef={rowRef}
             inputRef={inputRef}
             onPress={() => void answer("allow")}
           >
@@ -481,6 +551,7 @@ function PermissionRow({
           <AnswerButton
             variant="danger"
             answering={state === "answering"}
+            rowRef={rowRef}
             inputRef={inputRef}
             onPress={() => void answer("deny")}
           >
