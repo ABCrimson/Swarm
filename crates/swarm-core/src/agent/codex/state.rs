@@ -1,6 +1,7 @@
 //! Per-session state shared by the session's methods and its reader task.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
@@ -57,10 +58,11 @@ pub(super) struct BlockIndex {
     assigned: HashMap<(String, BlockStream), u32>,
     /// Streams that have emitted at least one delta.
     pub(super) streamed: HashSet<(String, BlockStream)>,
-    /// The items Codex completed and has not started again. A block is written
-    /// once, so what still streams for one of them is dropped, and so is a second
-    /// completion.
-    pub(super) completed: HashSet<String>,
+    /// The items Codex completed and has not started again, by id, each with the
+    /// [`completion_digest`] of every completion in the log. A block is written
+    /// once, so what still streams under such an id is dropped, and so is a
+    /// completion that repeats one of them.
+    pub(super) completed: HashMap<String, HashSet<u64>>,
     /// Last reasoning part index seen per stream (parts are joined with a
     /// blank line, as the completed item's parts are).
     pub(super) part: HashMap<(String, BlockStream), i64>,
@@ -80,14 +82,23 @@ impl BlockIndex {
     }
 
     /// Codex starts `item_id`. The ids are the model service's, which can give one
-    /// to two items of a turn: the start of the second is how it is told from the
-    /// first one completing again. It streams as if nothing had come before it.
-    pub(super) fn start(&mut self, item_id: &str) {
-        if self.completed.remove(item_id) {
-            self.streamed.retain(|(id, _)| id != item_id);
-            self.part.retain(|(id, _), _| id != item_id);
-        }
+    /// to two items of a turn, so this one streams and completes as if nothing had
+    /// come before it. Codex can also run two such items at once and start only
+    /// one: their completions are told apart by what they say
+    /// ([`Self::completed`]).
+    fn start(&mut self, item_id: &str) {
+        self.completed.remove(item_id);
+        self.streamed.retain(|(id, _)| id != item_id);
+        self.part.retain(|(id, _), _| id != item_id);
     }
+}
+
+/// What tells a completion of `turn_id` that comes again from another one under
+/// the same id: a digest, because an item can hold the whole output of a command.
+pub(super) fn completion_digest(turn_id: &TurnId, raw: &Value) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (turn_id, raw).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// How many items without a completion a session keeps the words of. Codex
@@ -101,6 +112,8 @@ struct StreamingItem {
     item_id: String,
     stream: BlockStream,
     words: Unfinished,
+    /// Codex started another item under the id since.
+    left_open: bool,
 }
 
 /// What a pending approval answers, which decides its answer's shape.
@@ -396,7 +409,10 @@ impl Inner {
             .sum();
         let room = UNFINISHED_MAX_BYTES.saturating_sub(held);
         let open = self.streaming.iter_mut().find(|item| {
-            item.turn_id == turn_id && item.item_id == item_id && item.stream == stream
+            !item.left_open
+                && item.turn_id == turn_id
+                && item.item_id == item_id
+                && item.stream == stream
         });
         if let Some(item) = open {
             item.words.push(text, room);
@@ -411,14 +427,48 @@ impl Inner {
                 item_id: item_id.to_owned(),
                 stream,
                 words,
+                left_open: false,
             });
         }
     }
 
-    /// Codex completed the item, so its words are in the completion.
-    pub(super) fn forget_streamed(&mut self, turn_id: &str, item_id: &str) {
-        self.streaming
-            .retain(|item| item.turn_id != turn_id || item.item_id != item_id);
+    /// Codex starts an item of `turn_id` under `item_id`. The words of one that is
+    /// open under that id stay apart from the new one's.
+    pub(super) fn start_item(&mut self, turn_id: &str, item_id: &str) {
+        self.blocks.start(item_id);
+        for item in &mut self.streaming {
+            item.left_open |= item.turn_id == turn_id && item.item_id == item_id;
+        }
+    }
+
+    /// Codex completed an item of `turn_id` under `item_id`, which says `said` on
+    /// each stream: its words are in the completion. That is the item started last
+    /// under the id, unless the completion says word for word what one left open
+    /// before it had streamed. With the last one done, nothing completes those any
+    /// more, so their words are written, before the completion.
+    pub(super) fn complete_streamed(
+        &mut self,
+        shared: &Shared,
+        turn_id: &str,
+        item_id: &str,
+        said: impl Fn(BlockStream) -> String,
+    ) {
+        let of_id = |item: &StreamingItem| item.turn_id == turn_id && item.item_id == item_id;
+        let an_earlier_one = self
+            .streaming
+            .extract_if(.., |item| {
+                of_id(item) && said(item.stream) == item.words.text()
+            })
+            .fold(false, |earlier, item| earlier | item.left_open);
+        if an_earlier_one {
+            return;
+        }
+        let rest: Vec<_> = self
+            .streaming
+            .extract_if(.., |item| of_id(item))
+            .filter(|item| item.left_open)
+            .collect();
+        self.write_cut(shared, rest);
     }
 
     /// Writes a block for each item of `ended`, or of every turn, that streamed
@@ -428,7 +478,12 @@ impl Inner {
             .streaming
             .extract_if(.., |item| ended.is_none_or(|turn| item.turn_id == turn))
             .collect();
-        for item in left {
+        self.write_cut(shared, left);
+    }
+
+    /// Writes a partial block for each of `items`, which nothing will complete.
+    fn write_cut(&self, shared: &Shared, items: Vec<StreamingItem>) {
+        for item in items {
             let Some(block) = item
                 .words
                 .into_block(shared.worker_id, item.turn_id.clone())

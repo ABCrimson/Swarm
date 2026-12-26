@@ -19,6 +19,7 @@ use super::protocol::{
 };
 use super::state::{
     ApprovalKind, BlockStream, Inner, PendingApproval, Rejection, Shared, TurnSlot,
+    completion_digest,
 };
 use super::teardown::{teardown, teardown_on_drop};
 use super::{TURN_FAILED, TURN_INTERRUPTED};
@@ -396,7 +397,7 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
     }
     heard_item(shared, &mut inner, &turn_id, &item);
     if let Some(id) = notification.item.get("id").and_then(Value::as_str) {
-        inner.blocks.start(id);
+        inner.start_item(&turn_id, id);
     }
     let Some((tool_use_id, name, input)) = call else {
         return;
@@ -417,10 +418,10 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
 /// `item/completed`: text items become `agent_block` (closing their delta
 /// stream), tool-like items `agent_tool_result`, other kinds a verbatim
 /// `agent_block` named after the item type. The user's own message echo
-/// is dropped, and so is an item that completes again without a new start
-/// ([`BlockIndex::start`](super::state::BlockIndex::start)), which is in the log
-/// once, and one of a turn that is over ([`is_over`]): what it had streamed by
-/// then is in the log. The end of a call that is in the log is
+/// is dropped, and so is a completion that comes again without a new start
+/// ([`BlockIndex::completed`](super::state::BlockIndex::completed)), which is in
+/// the log once, and one of a turn that is over ([`is_over`]): what it had
+/// streamed by then is in the log. The end of a call that is in the log is
 /// written all the same: a turn can leave a command running, and what became of
 /// it is told nowhere else.
 fn on_item_completed(shared: &Shared, notification: ItemNotification) {
@@ -431,6 +432,8 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
         item: raw, turn_id, ..
     } = notification;
     let item = typed_item(&raw);
+    // Before the lock: the output of a command can be large.
+    let digest = completion_digest(&turn_id, &raw);
     let mut inner = shared.state.lock();
     let call = tool_id(&item).and_then(|id| {
         inner
@@ -449,16 +452,18 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
         return;
     }
     let id = raw.get("id").and_then(Value::as_str);
-    if id.is_some_and(|id| inner.blocks.completed.contains(id)) {
+    let completed = id.and_then(|id| inner.blocks.completed.get(id));
+    if completed.is_some_and(|digests| digests.contains(&digest)) {
         tracing::warn!(worker_id = %shared.worker_id, %turn_id, "codex adapter: an item completed again, dropped");
         return;
     }
     if let Some(id) = id {
-        inner.forget_streamed(&turn_id, id);
+        inner.complete_streamed(shared, &turn_id, id, |stream| said(&item, stream));
     }
     heard_item(shared, &mut inner, &turn_id, &item);
     if let Some(id) = id {
-        inner.blocks.completed.insert(id.to_owned());
+        let digests = inner.blocks.completed.entry(id.to_owned()).or_default();
+        digests.insert(digest);
     }
     let block = |inner: &mut Inner, item_id: &str, stream, kind: &str, content: Value| {
         SwarmEvent::AgentBlock(AgentBlockPayload {
@@ -544,7 +549,9 @@ fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: Block
         return;
     }
     let mut inner = shared.state.lock();
-    if is_over(shared, &inner, &delta.turn_id) || inner.blocks.completed.contains(&delta.item_id) {
+    if is_over(shared, &inner, &delta.turn_id)
+        || inner.blocks.completed.contains_key(&delta.item_id)
+    {
         return;
     }
     heard_of(shared, &mut inner, &delta.turn_id, false);
@@ -682,6 +689,17 @@ fn typed_item(raw: &Value) -> Item {
         tracing::warn!(%error, "codex adapter: item does not match the verified codex schema, forwarded verbatim");
         Item::Other
     })
+}
+
+/// The words of a completed `item` that it streams on `stream`, none for an item
+/// that is no text.
+fn said(item: &Item, stream: BlockStream) -> String {
+    match (item, stream) {
+        (Item::AgentMessage { text, .. }, BlockStream::Main) => text.clone(),
+        (Item::Reasoning { summary, .. }, BlockStream::Main) => summary.join("\n\n"),
+        (Item::Reasoning { content, .. }, BlockStream::ReasoningContent) => content.join("\n\n"),
+        _ => String::new(),
+    }
 }
 
 /// `(tool_use_id, name, input)` for a tool-like item.

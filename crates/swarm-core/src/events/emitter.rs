@@ -753,11 +753,10 @@ pub struct AgentTurnDeltaPayload {
 
 /// Payload for the `agent_block` event.
 ///
-/// Persisted. Emitted once a content block within a turn is complete, or
-/// once its turn ended before it was ([`Self::partial`]) —
-/// the durable counterpart to the (ephemeral)
-/// [`AgentTurnDeltaPayload`] stream that preceded it. `content` is
-/// arbitrary structured JSON because block shapes vary by `kind` and by
+/// Persisted. Emitted once a content block within a turn is complete, or once
+/// nothing will complete it any more ([`Self::partial`]) — the durable
+/// counterpart to the (ephemeral) [`AgentTurnDeltaPayload`] stream that
+/// preceded it. `content` is arbitrary structured JSON because block shapes vary by `kind` and by
 /// provider (a `"text"` block is just a string; a `"thinking"` block
 /// may carry a signature; a future block kind may carry anything else
 /// the provider's protocol defines).
@@ -775,10 +774,11 @@ pub struct AgentBlockPayload {
     /// The block content: whole, but for a [`Self::partial`] block.
     pub content: serde_json::Value,
     /// `true` when the provider never completed the block: its turn ended
-    /// first, and `content` holds the words that had streamed by then, passed
-    /// through [`crate::redact::redact`] and bounded. Absent otherwise, and
-    /// also on what Claude Code itself writes of an answer it was stopped in:
-    /// its CLI does not say that it was cut.
+    /// first, or Codex went on to another item under the same id. `content`
+    /// holds the words that had streamed by then, passed through
+    /// [`crate::redact::redact`] and bounded. Absent otherwise, and also on what
+    /// Claude Code itself writes of an answer it was stopped in: its CLI does
+    /// not say that it was cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial: Option<bool>,
 }
