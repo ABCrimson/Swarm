@@ -1,5 +1,8 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 
+/** Two lines of the command well, which `showMore` leaves on screen. */
+const KEPT_PX = 42;
+
 /**
  * The scroll hold on Allow. `shown` is true once both 1 px corners of `end`
  * (laid over the content's last pixel row: a zero-height row on a fractional
@@ -14,7 +17,9 @@ import { type RefObject, useEffect, useRef, useState } from "react";
  * waits, so that content that fits never flashes it. `atEnd` is true while the
  * last observation has both corners on screen, the dwell still running: there
  * is nothing left to scroll to. `showMore` is what a press on a held Allow
- * does: it scrolls the well on by its own height and starts the dwell again.
+ * does: it scrolls the well on by what it shows less `KEPT_PX`, so that a
+ * line cut at the foot of one stop is whole at the next, and starts the dwell
+ * again.
  */
 export function useShownToEnd(
   wellRef: RefObject<HTMLElement | null>,
@@ -80,7 +85,9 @@ export function useShownToEnd(
     end,
     showMore: () => {
       const { current } = wellRef;
-      if (current !== null) current.scrollTop += current.clientHeight;
+      if (current !== null) {
+        current.scrollTop += Math.max(1, current.clientHeight - KEPT_PX);
+      }
       setRound((n) => n + 1);
     },
   };

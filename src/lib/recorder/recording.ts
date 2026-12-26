@@ -56,7 +56,11 @@ export const CLAUDE_ASK_EXPIRES_MS = 10 * 60_000;
  * What Codex's adapter calls the things it asks for (`agent/codex/reader.rs`).
  * They tell its requests from Claude Code's where no session start is loaded.
  */
-export const CODEX_ASKS: ReadonlySet<string> = new Set(["commandExecution", "fileChange", "permissions"]);
+export const CODEX_ASKS: ReadonlySet<string> = new Set([
+  "commandExecution",
+  "fileChange",
+  "permissions",
+]);
 /** The states in which a Codex sub-agent asks for nothing more (`CollabAgentStatus`, `SubAgentActivityKind`). */
 const SUBAGENT_OVER = new Set(["completed", "errored", "interrupted", "shutdown", "notFound"]);
 /** A turn cut off this shortly before its worker was killed was cut off by the kill. */

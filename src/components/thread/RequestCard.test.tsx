@@ -81,6 +81,61 @@ describe("RequestCard", () => {
     expect(screen.getByText("Denied By Itself In 4 min 09 s")).toBeVisible();
   });
 
+  it("says no time that has run out: the machine slept, and the provider's timer did not run on", () => {
+    show({ ...long, expires: NOW });
+    expect(screen.getByText("Denied By Itself Soon")).toBeVisible();
+  });
+
+  it("isolates each word that runs from right to left, so that they keep their order", () => {
+    const command = "rm -rf /srv/\u05D0\u05D1/../\u05D2\u05D3 --\u05D0 x";
+    const request = { ...long, seq: 1, input: { command } };
+    feed.recording = { ...recording, requests: new Map([[1, request]]) };
+    show(request);
+    const well = screen.getByRole("region", { name: "The Exact Command, 1 Line" });
+    expect(well.querySelector("code")?.textContent).toBe(command);
+    expect([...well.querySelectorAll("bdi")].map((word) => word.textContent)).toEqual([
+      "\u05D0\u05D1",
+      "\u05D2\u05D3",
+      "\u05D0",
+    ]);
+    expect(well.querySelector(".exact-kept bdi")).not.toBeNull();
+  });
+
+  it.each([
+    ["/home/dev/\u05D0\u05D1/\u05D2", ["/", "home/", "dev/", "\u05D0\u05D1", "/", "\u05D2"]],
+    ["C:\\dev\\sea\u202Eforth", ["C:\\", "dev\\", "sea\\u202Eforth"]],
+  ])(
+    "lets the path %j break after its separators, and draws each name in its own direction",
+    (cwd, parts) => {
+      const request = { ...long, seq: 1, input: { command: "ls", cwd } };
+      feed.recording = { ...recording, requests: new Map([[1, request]]) };
+      show(request);
+      const place = screen.getByText("Runs In").nextElementSibling?.querySelector("code");
+      const drawn: string[] = [""];
+      for (const node of place?.childNodes ?? []) {
+        if (node.nodeName === "WBR") drawn.push("");
+        else if (node.nodeName === "BDI") drawn.push(node.textContent ?? "", "");
+        else drawn.push(`${drawn.pop() ?? ""}${node.textContent ?? ""}`);
+      }
+      expect(drawn.filter((part) => part !== "")).toEqual(parts);
+    },
+  );
+
+  it("numbers a long text on over its blocks", () => {
+    const command = Array.from({ length: 250 }, (_, line) => `echo ${line}`).join("\n");
+    const request = { ...long, seq: 1, input: { command } };
+    feed.recording = { ...recording, requests: new Map([[1, request]]) };
+    show(request);
+    const well = screen.getByRole("region", { name: "The Exact Command, 250 Lines" });
+    expect(well.querySelector("code")?.textContent).toBe(command);
+    const blocks = [...well.querySelectorAll<HTMLElement>(".exact-block")];
+    expect(blocks.map(({ style, children }) => [style.counterReset, children.length])).toEqual([
+      ["line 0", 100],
+      ["line 100", 100],
+      ["line 200", 50],
+    ]);
+  });
+
   it("says that Codex waits", () => {
     show(requestAt(492_542));
     expect(screen.getByText("Waits Until You Answer")).toBeVisible();
@@ -146,7 +201,8 @@ describe("RequestCard", () => {
     vi.spyOn(well, "clientHeight", "get").mockReturnValue(226);
     await wait(ARMED);
     press("Allow Once");
-    expect(well.scrollTop).toBe(226);
+    // Two lines less than the well shows, so that none is cut at every stop.
+    expect(well.scrollTop).toBe(184);
     expect(screen.getByRole("status")).toHaveTextContent(
       "Allow Is Held Until The Whole Command Was Shown",
     );
@@ -217,6 +273,30 @@ describe("RequestCard", () => {
     press("Allow Once");
     expect(answers()).toEqual(["allow"]);
   });
+
+  it.each(["Deny", "Allow Once"])(
+    "ignores a press of %s when the half second began again under it",
+    async (name) => {
+      installIntersectionObserver({ intersecting: true });
+      show();
+      await wait(ARMED);
+      const restart = () => act(() => window.dispatchEvent(new Event("focus")));
+      fireEvent.keyDown(button(name), { key: " " });
+      restart();
+      await wait(ARMED + 500);
+      expect(button(name)).toHaveAttribute("aria-disabled", "false");
+      press(name);
+      fireEvent.pointerDown(button(name));
+      restart();
+      await wait(ARMED + 500);
+      press(name, 1);
+      expect(respond).not.toHaveBeenCalled();
+      await wait(500);
+      fireEvent.pointerDown(button(name));
+      press(name, 1);
+      expect(respond).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("does not take the repeats of a held Space for a new press", async () => {
     installIntersectionObserver({ intersecting: true });

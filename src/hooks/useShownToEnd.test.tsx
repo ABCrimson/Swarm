@@ -122,17 +122,25 @@ describe("useShownToEnd", () => {
     expect(said()).toBe("held known");
   });
 
-  it("scrolls on by one well and starts the dwell again", async () => {
+  it("scrolls on by one well less two lines and starts the dwell again", async () => {
     installIntersectionObserver({ intersecting: true });
     render(<Well />);
     const well = screen.getByTestId("well");
     vi.spyOn(well, "clientHeight", "get").mockReturnValue(226);
     await wait(400);
     fireEvent.click(screen.getByRole("button"));
-    expect(well.scrollTop).toBe(226);
+    expect(well.scrollTop).toBe(184);
     await wait(400);
     expect(said()).toBe("held known");
     await wait(100);
     expect(said()).toBe("shown known");
+  });
+
+  it("scrolls on in a well of less than two lines, too", () => {
+    render(<Well />);
+    const well = screen.getByTestId("well");
+    vi.spyOn(well, "clientHeight", "get").mockReturnValue(30);
+    fireEvent.click(screen.getByRole("button"));
+    expect(well.scrollTop).toBe(1);
   });
 });

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { RequestCard } from "#components/thread/RequestCard";
+import { askTitle, RequestCard } from "#components/thread/RequestCard";
 import { ThreadHeader } from "#components/thread/ThreadHeader";
 import { focusTile } from "#hooks/useHandOff";
 import type { ThreadRow } from "#lib/thread/threads";
@@ -25,7 +25,7 @@ export function ThreadTile({
   const { id, kind, status } = thread;
   const tileRef = useRef<HTMLElement>(null);
   const elsewhere = ELSEWHERE[kind];
-  const request = status.kind === "needs_you" ? status.request : null;
+  const request = status.kind === "needs_you" && elsewhere === undefined ? status.request : null;
 
   // Opening a thread gives it the focus, and first the question it waits on. A question that
   // comes to a thread that is open does not: whoever types there would answer it.
@@ -34,7 +34,7 @@ export function ThreadTile({
     // A dialog over both frames gives its focus back by itself.
     if (document.activeElement?.closest('dialog, [role="dialog"]')) return;
     const tile = tileRef.current;
-    const question = tile?.querySelector<HTMLElement>("[data-ask] [tabindex='0']");
+    const question = tile?.querySelector<HTMLElement>("[data-ask] .exact");
     if (question) question.focus({ preventScroll: true });
     else focusTile(tile);
   }, [id]);
@@ -42,6 +42,12 @@ export function ThreadTile({
   return (
     <main ref={tileRef} className="tile" data-tile={id}>
       <ThreadHeader thread={thread} onBack={onBack} />
+      {/* A question that comes while the thread is open takes no focus, so it is said. A line that
+          stands before its words come is read out; the key makes the next question, in the same
+          words, a new one. */}
+      <p role="status" className="sr-only">
+        {request !== null && <span key={request.seq}>{askTitle(thread, request)}</span>}
+      </p>
       {/* The key: another thread's transcript is not scrolled to where this one was. */}
       <div
         key={id}

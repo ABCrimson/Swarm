@@ -59,6 +59,11 @@ const PRESSES = ["pointerdown", "keydown", "click"] as const;
  * enabled for tens of milliseconds after it, long enough for a second click
  * to answer.
  *
+ * `round` counts the restarts. A press lasts: the buttons can restart and arm
+ * again between its beginning and its end, and what armed them the second time
+ * is not what it was aimed at. Whoever answers at the end of a press compares
+ * the round with the one it began in.
+ *
  * With `moving`, the block that holds the buttons, the same restart runs when
  * an edge of the block is more than `MOVED_PX` from where the last restart
  * found it: text that grows above it or in it, a fold or a page that scrolls
@@ -69,10 +74,12 @@ const PRESSES = ["pointerdown", "keydown", "click"] as const;
 export function useArmed(moving?: React.RefObject<Element | null>): {
   readonly armed: boolean;
   readonly armedNow: React.RefObject<boolean>;
+  readonly round: React.RefObject<number>;
 } {
   const store = useStore();
   const [armed, setArmed] = useState(false);
   const armedNow = useRef(false);
+  const round = useRef(0);
   useEffect(() => {
     let frame: number | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -82,6 +89,7 @@ export function useArmed(moving?: React.RefObject<Element | null>): {
       if (frame !== undefined) cancelAnimationFrame(frame);
       clearTimeout(timer);
       armedNow.current = false;
+      round.current += 1;
       setArmed(false);
     };
     const restart = (): void => {
@@ -136,5 +144,5 @@ export function useArmed(moving?: React.RefObject<Element | null>): {
       disarm();
     };
   }, [store, moving]);
-  return { armed, armedNow };
+  return { armed, armedNow, round };
 }

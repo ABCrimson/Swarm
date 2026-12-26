@@ -526,6 +526,20 @@
     font-size: 12px;
   }
 
+  /* Three lines of what the provider says and part of a fourth: the command stays on screen. */
+  .ask-words {
+    max-height: 70px;
+    overflow: hidden auto;
+
+    &[data-scrolls] {
+      overscroll-behavior: contain;
+    }
+
+    &:focus {
+      outline-offset: -2px;
+    }
+  }
+
   .ask-says,
   .ask-failed {
     color: var(--color-fg);
@@ -561,10 +575,20 @@
     }
 
     pre {
-      counter-reset: line;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }
+  }
+
+  .exact-block {
+    display: block;
+  }
+
+  /* One block of many is laid out when it comes near the screen: thousands of lines
+     at once hold a WebKit window for seconds. */
+  .exact-far {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto calc(var(--lines) * 1lh);
   }
 
   .exact-line {

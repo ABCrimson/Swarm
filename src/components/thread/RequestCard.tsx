@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import { Fragment, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { CodeText, MAX_MARKED_RUNS } from "#components/ui/CodeText";
 import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
 import { focusTile, useHandOff } from "#hooks/useHandOff";
@@ -19,38 +19,35 @@ import { titled } from "#lib/recorder/marks";
 import { fields, text } from "#lib/recorder/payload";
 import type { PermissionRequest } from "#lib/recorder/recording";
 import { providerName } from "#lib/recorder/words";
-import {
-  type Evidence,
-  type Exact,
-  exactOf,
-  readEvidence,
-  recordedEvidence,
-} from "#lib/thread/ask";
+import { askedFor, type Evidence, exactOf, readEvidence, recordedEvidence } from "#lib/thread/ask";
+import { directionRuns } from "#lib/thread/bidi";
 import type { ThreadRow } from "#lib/thread/threads";
 import { remaining } from "#lib/thread/words";
 import { useAnswers } from "#store/answers";
 
-/** The tools whose `command` is a shell's. Another tool's field of that name means what that tool says. */
-const SHELLS = new Set(["Bash", "PowerShell", "commandExecution"]);
-/** Codex's request for a patch, whose changes the evidence shows. */
-const PATCH = "fileChange";
+const askerOf = ({ provider }: ThreadRow): string =>
+  provider === null ? "The Agent" : providerName(provider);
 
-/** What is asked for, in the shell's words, and whether they leave open which tool it is. */
-function asks(tool: string, what: Exact["what"]): { readonly to: string; readonly named: boolean } {
-  if (what === "Command" && SHELLS.has(tool)) return { to: "To Run A Command", named: true };
-  if (tool === PATCH) return { to: "To Change Files", named: true };
-  return { to: "For Permission", named: false };
+/** Who asks for what, in one line. */
+export function askTitle(thread: ThreadRow, request: PermissionRequest): string {
+  return `${askerOf(thread)} Asks ${askedFor(request).to}`;
 }
 
 /** The longest flag, with its value, that is kept on one line. */
 const KEPT_LETTERS = 28;
 
-interface Piece {
+/** A stretch of one direction (bidi.ts). */
+interface Part {
   readonly text: SpelledText;
-  /** `--apply` cut after its first dash would read as another command. */
-  readonly kept: boolean;
+  readonly rightToLeft: boolean;
   /** How many invisible characters may still be marked: all lines share one budget. */
   readonly marks: number;
+}
+
+interface Piece {
+  readonly parts: readonly Part[];
+  /** `--apply` cut after its first dash would read as another command. */
+  readonly kept: boolean;
 }
 
 /** Where the words with a dash lie in `line`, a flag together with its value. */
@@ -81,17 +78,26 @@ function piecesOf(lines: readonly string[]): readonly (readonly Piece[])[] {
     const pieces: Piece[] = [];
     let run = 0;
     let at = 0;
-    const cut = (end: number, kept: boolean): void => {
-      if (end <= at) return;
+    const part = (end: number, rightToLeft: boolean): Part => {
       const runs: SpelledText["runs"][number][] = [];
       for (let one = spelled.runs[run]; one !== undefined && one.start < end; ) {
         runs.push({ ...one, start: one.start - at, end: one.end - at });
         run += 1;
         one = spelled.runs[run];
       }
-      pieces.push({ text: { text: spelled.text.slice(at, end), runs }, kept, marks });
+      const cut = { text: { text: spelled.text.slice(at, end), runs }, rightToLeft, marks };
       marks = Math.max(0, marks - runs.length);
       at = end;
+      return cut;
+    };
+    const cut = (to: number, kept: boolean): void => {
+      if (to <= at) return;
+      const from = at;
+      const runs = directionRuns(spelled.text.slice(from, to));
+      pieces.push({
+        parts: runs.map(({ end, rightToLeft }) => part(from + end, rightToLeft)),
+        kept,
+      });
     };
     for (const { start, end } of keptIn(spelled.text)) {
       cut(start, false);
@@ -102,10 +108,65 @@ function piecesOf(lines: readonly string[]): readonly (readonly Piece[])[] {
   });
 }
 
+function ExactPiece({ parts, kept }: Piece): React.ReactNode {
+  const drawn = parts.map(({ text: part, rightToLeft, marks }, index) => {
+    const Direction = rightToLeft ? "bdi" : Fragment;
+    return (
+      // biome-ignore lint/suspicious/noArrayIndexKey: a part has no other name, and the parts of one text do not move
+      <Direction key={index}>
+        <CodeText text={part} maxMarked={marks} />
+      </Direction>
+    );
+  });
+  // Without a flag it is bare text: in thousands of lines, as many elements less.
+  return kept ? <span className="exact-kept">{drawn}</span> : drawn;
+}
+
+/** So many lines are one block, which an engine lays out when it comes near the screen (shell.css). */
+const BLOCK_LINES = 100;
+
+/** All of what is asked for, a numbered line for each of its own. */
+function ExactText({ lines }: { readonly lines: readonly string[] }): React.ReactElement {
+  const pieces = piecesOf(lines);
+  const blocks = Array.from({ length: Math.ceil(pieces.length / BLOCK_LINES) }, (_, index) =>
+    pieces.slice(index * BLOCK_LINES, (index + 1) * BLOCK_LINES),
+  );
+  return (
+    <pre>
+      <code>
+        {blocks.map((block, index) => {
+          const before = index * BLOCK_LINES;
+          return (
+            <span
+              // biome-ignore lint/suspicious/noArrayIndexKey: a line has no other name, and the lines of one text do not move
+              key={index}
+              className={blocks.length > 1 ? "exact-block exact-far" : "exact-block"}
+              style={{ counterReset: `line ${before}`, "--lines": block.length }}
+            >
+              {block.map((line, at) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: as above
+                <span key={at} className="exact-line">
+                  {line.map((piece, place) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: as above
+                    <ExactPiece key={place} {...piece} />
+                  ))}
+                  {before + at < pieces.length - 1 ? "\n" : ""}
+                </span>
+              ))}
+            </span>
+          );
+        })}
+      </code>
+    </pre>
+  );
+}
+
 /** When the provider answers by itself. A component of its own: it alone renders every second. */
 function Expiry({ at }: { readonly at: number }): React.ReactElement {
   const now = useNow(1000);
-  return <span className="ask-expiry">Denied By Itself In {remaining(at - now)}</span>;
+  // The clock runs on while the machine sleeps, and the provider's timer does not.
+  const left = at > now ? `In ${remaining(at - now)}` : "Soon";
+  return <span className="ask-expiry">Denied By Itself {left}</span>;
 }
 
 /** A pause that a press begins, or begins again: for `ARMING_DELAY_MS` nothing it holds answers. */
@@ -190,19 +251,48 @@ function useEvidence(question: PermissionRequest): {
   };
 }
 
-/** Holds the wheel at the well's ends while it has more to show: Chromium holds it on one that has not, too. */
-function useHeldWheel(wellRef: RefObject<HTMLElement | null>): void {
+/** Whether `boxRef` has more to show than it has room for. Its first child holds all that may grow. */
+function useScrolls(boxRef: RefObject<HTMLElement | null>): boolean {
+  const [scrolls, setScrolls] = useState(false);
   useEffect(() => {
-    const well = wellRef.current;
-    const inside = well?.firstElementChild;
-    if (!well || !inside || typeof ResizeObserver !== "function") return;
+    const box = boxRef.current;
+    const inside = box?.firstElementChild;
+    if (!box || !inside || typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(() => {
-      well.toggleAttribute("data-scrolls", well.scrollHeight - well.clientHeight >= 4);
+      setScrolls(box.scrollHeight - box.clientHeight >= 4);
     });
-    observer.observe(well);
+    observer.observe(box);
     observer.observe(inside);
     return () => observer.disconnect();
-  }, [wellRef]);
+  }, [boxRef]);
+  return scrolls;
+}
+
+/**
+ * What the provider says of its own request. A few lines, and the rest is
+ * scrolled to: however much it says, what it asks for stays on screen.
+ */
+function AskWords({ said }: { readonly said: readonly string[] }): React.ReactElement {
+  const boxRef = useRef<HTMLElement>(null);
+  const scrolls = useScrolls(boxRef);
+  return (
+    <section
+      ref={boxRef}
+      aria-label="What It Says"
+      // Only a box that scrolls is a Tab stop, so that it scrolls without a mouse (WCAG 2.1.1).
+      tabIndex={scrolls ? 0 : -1}
+      className="ask-words"
+      data-scrolls={scrolls ? "" : undefined}
+    >
+      <div>
+        {said.map((words) => (
+          <p key={words} className="ask-says">
+            It Says: <bdi>{escapeForDisplay(words)}</bdi>
+          </p>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 function Fact({
@@ -220,13 +310,33 @@ function Fact({
   );
 }
 
+/** A separator in an escaped path: `/`, a spelled `\\`, or a `\` that begins no other escape. */
+const SEPARATORS = /\/|\\\\|\\(?!u[{0-9A-Fa-f]|[nrt])/g;
+
+/** A path, which breaks after a separator before it breaks within a name. */
+function PathText({ path }: { readonly path: string }): React.ReactNode {
+  const drawn = escapePathForDisplay(path);
+  return directionRuns(drawn).map(({ start, end, rightToLeft }) => {
+    const run = drawn.slice(start, end);
+    if (rightToLeft) return <bdi key={start}>{run}</bdi>;
+    const ends = [...run.matchAll(SEPARATORS)].map(({ 0: { length }, index }) => index + length);
+    return [0, ...ends].map((from, index) => (
+      <Fragment key={start + from}>
+        {index > 0 && <wbr />}
+        {run.slice(from, ends[index])}
+      </Fragment>
+    ));
+  });
+}
+
 /**
  * A question of a provider, and its answer. Nothing answers it before it was on
  * screen: a press counts only when the card stood where it is for
- * `ARMING_DELAY_MS` before the press began, and Allow only when the last line of
- * what it allows was on screen for as long. A press on a held Allow reads on
- * instead. Deny waits for the first alone, because refusing what nobody has
- * read is safe. Key it by the request's `seq`: another question is another card.
+ * `ARMING_DELAY_MS` before the press began and until it ended, and Allow only
+ * when the last line of what it allows was on screen for as long. A press on a
+ * held Allow reads on instead. Deny waits for the first alone, because refusing
+ * what nobody has read is safe. Key it by the request's `seq`: another question
+ * is another card.
  */
 export function RequestCard({
   thread,
@@ -240,7 +350,7 @@ export function RequestCard({
   const wellRef = useRef<HTMLElement>(null);
   const holdId = useId();
   const { evidence, failure, readAgain } = useEvidence(request);
-  const { armed, armedNow } = useArmed(cardRef);
+  const { armed, armedNow, round } = useArmed(cardRef);
   const { shown, known, atEnd, end, showMore } = useShownToEnd(wellRef, {
     revision: request.seq,
     whole: evidence !== null,
@@ -252,16 +362,21 @@ export function RequestCard({
   const rest = usePause();
   const [told, setTold] = useState(false);
   /** What a press could have answered at the moment it began; null for a click that nothing began. */
-  const beganRef = useRef<{ readonly deny: boolean; readonly allow: boolean } | null>(null);
+  const beganRef = useRef<{
+    readonly deny: boolean;
+    readonly allow: boolean;
+    readonly round: number;
+  } | null>(null);
   const answered = useAnswers((s) => s.answers.get(request.seq));
   const open = answered === undefined || answered.state === "failed";
   useHandOff(cardRef);
-  useHeldWheel(wellRef);
+  const scrolls = useScrolls(wellRef);
 
   const seen = evidence !== null && shown;
   const note = (): void => {
     const deny = armedNow.current && !rest.pausedNow.current;
-    beganRef.current = { deny, allow: deny && !held.pausedNow.current && seen };
+    const allow = deny && !held.pausedNow.current && seen;
+    beganRef.current = { deny, allow, round: round.current };
   };
   const send = (decision: PermissionDecision): void => {
     void useAnswers.getState().answer(request, decision).then(rest.pause);
@@ -271,7 +386,8 @@ export function RequestCard({
   const press = (): { readonly deny: boolean; readonly allow: boolean } => {
     const began = beganRef.current;
     beganRef.current = null;
-    const now = open && armedNow.current && !rest.pausedNow.current;
+    const stood = began === null || began.round === round.current;
+    const now = open && stood && armedNow.current && !rest.pausedNow.current;
     return { deny: now && began?.deny !== false, allow: now && began?.allow !== false };
   };
   const onDeny = (): void => {
@@ -293,10 +409,8 @@ export function RequestCard({
 
   const all = evidence ?? { ...fields(request.input) };
   const { what, lines } = exactOf(all, request.tool);
-  const pieces = piecesOf(lines);
   const count = lines.length === 1 ? "1 Line" : `${lines.length} Lines`;
-  const provider = thread.provider === null ? "The Agent" : providerName(thread.provider);
-  const { to, named } = asks(request.tool, what);
+  const { named } = askedFor(request);
   // The lines leave a description out beside a command or a patch, and the reason may be another text.
   const { cwd, description } = fields(all);
   const said = new Set(
@@ -327,20 +441,14 @@ export function RequestCard({
       }}
     >
       <p className="ask-head">
-        <strong>
-          {provider} Asks {to}
-        </strong>
+        <strong>{askTitle(thread, request)}</strong>
         {request.expires === null ? (
           <span className="ask-expiry">Waits Until You Answer</span>
         ) : (
           <Expiry at={request.expires} />
         )}
       </p>
-      {[...said].map((words) => (
-        <p key={words} className="ask-says">
-          It Says: <bdi>{escapeForDisplay(words)}</bdi>
-        </p>
-      ))}
+      {said.size > 0 && <AskWords said={[...said]} />}
       <section
         ref={wellRef}
         dir="ltr"
@@ -348,24 +456,10 @@ export function RequestCard({
         tabIndex={0}
         aria-label={`The Exact ${what}, ${evidence === null ? "Not Read Yet" : count}`}
         className="exact"
+        data-scrolls={scrolls ? "" : undefined}
         style={{ "--digits": `${lines.length}`.length }}
       >
-        <pre>
-          <code>
-            {pieces.map((line, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a line has no other name, and the lines of one text do not move
-              <span key={index} className="exact-line">
-                {line.map(({ text: piece, kept, marks }, at) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: as above
-                  <span key={at} className={kept ? "exact-kept" : undefined}>
-                    <CodeText text={piece} maxMarked={marks} />
-                  </span>
-                ))}
-                {index < pieces.length - 1 ? "\n" : ""}
-              </span>
-            ))}
-          </code>
-        </pre>
+        <ExactText lines={lines} />
         {/* The two corners that say the last line is on screen, over its last row of pixels. */}
         <div ref={end} className="exact-end">
           <i />
@@ -381,11 +475,13 @@ export function RequestCard({
         {thread.tier !== null && <Fact name="Why It Asks">Trust Tier {titled(thread.tier)}</Fact>}
         {place !== null && (
           <Fact name="Runs In">
-            <code dir="ltr">{escapePathForDisplay(place)}</code>
+            <code dir="ltr">
+              <PathText path={place} />
+            </code>
           </Fact>
         )}
         <Fact name="Asked">
-          {clock(request.at)}, By {provider}
+          {clock(request.at)}, By {askerOf(thread)}
         </Fact>
       </dl>
       {answered?.state === "failed" && (

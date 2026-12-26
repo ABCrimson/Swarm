@@ -98,6 +98,26 @@ describe("ThreadTile", () => {
     expect(allow()).toHaveAttribute("aria-disabled", "true");
   });
 
+  it("says each question once, also a second in the same words, from a line that stood before it", () => {
+    const asks = rowOf("backfill");
+    const { rerender } = render(view({ ...asks, status: { kind: "idle", since: NOW } }));
+    const line = screen.getAllByRole("status").find((one) => one.closest("[data-ask]") === null);
+    expect(line).toBeEmptyDOMElement();
+    rerender(view(asks));
+    expect(line).toHaveTextContent("Claude Code Asks To Run A Command");
+    const first = line?.firstChild;
+    // The same question comes as a new object with every event.
+    rerender(view({ ...asks, status: { ...asks.status } }));
+    expect(line?.firstChild).toBe(first);
+    if (asks.status.kind !== "needs_you") throw new Error("Nobody asks");
+    const request = { ...asks.status.request, seq: 1 };
+    rerender(view({ ...asks, status: { ...asks.status, request } }));
+    expect(line).toHaveTextContent("Claude Code Asks To Run A Command");
+    expect(line?.firstChild).not.toBe(first);
+    rerender(view({ ...asks, status: { kind: "idle", since: NOW } }));
+    expect(line).toBeEmptyDOMElement();
+  });
+
   it("leaves the focus in a dialog that stands over the frames", () => {
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");

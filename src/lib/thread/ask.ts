@@ -11,8 +11,22 @@ import { CODEX_ASKS, type PermissionRequest, type Recording } from "#lib/recorde
 /** The whole input; Codex's patch joins it as `changes`. */
 export type Evidence = Readonly<Record<string, unknown>>;
 
+/** The tools whose `command` is a shell's. Another tool's field of that name means what that tool says. */
+const SHELLS = new Set(["Bash", "PowerShell", "commandExecution"]);
 /** Codex's request for a patch. It names only an item: what it would write is in that item's own call. */
 const PATCH = "fileChange";
+
+/** What is asked for, in the shell's words, and whether they leave open which tool it is. */
+export function askedFor({ tool, input }: PermissionRequest): {
+  readonly to: string;
+  readonly named: boolean;
+} {
+  if (SHELLS.has(tool) && text(fields(input).command) !== null) {
+    return { to: "To Run A Command", named: true };
+  }
+  if (tool === PATCH) return { to: "To Change Files", named: true };
+  return { to: "For Permission", named: false };
+}
 
 function evidence(input: unknown): Evidence {
   return typeof input === "object" && input !== null ? { ...input } : { input };
