@@ -243,7 +243,7 @@ snapshots:
 				"jsdom": "31.3.0",
 				"knip": "6.58.0",
 				"marked": "18.4.4",
-				"node": "runtime:28.0.0-nightly202612231083142e48",
+				"node": "runtime:28.0.0-nightly20261226f73c63ed5d",
 				"oxc-transform-react": "0.164.0",
 				"rollup-plugin-visualizer": "7.3.0",
 				"typescript": "7.2.0-dev.20261217.1",
@@ -4794,19 +4794,19 @@ snapshots:
 			"optional": true,
 		},
 
-		"node@runtime:28.0.0-nightly202612231083142e48": {
+		"node@runtime:28.0.0-nightly20261226f73c63ed5d": {
 			"resolution": {
 				"type": "variations",
 				"variants": [
 					{
-						"integrity": "sha256-4HA61ks1PvLNOmgcR77W1OHT9FCE01OFLQeHKcUznbo=",
+						"integrity": "sha256-b3ZMo3I9PWqy4Z6MGprYiFyiedrvXmBTbs8emsW2MGY=",
 						"resolution": {
 							"archive": "tarball",
 							"bin": {
 								"node": "bin/node",
 							},
 							"type": "binary",
-							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly202612231083142e48/node-v28.0.0-nightly202612231083142e48-aix-ppc64.tar.gz",
+							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly20261226f73c63ed5d/node-v28.0.0-nightly20261226f73c63ed5d-aix-ppc64.tar.gz",
 						},
 						"targets": [
 							{
@@ -4816,14 +4816,14 @@ snapshots:
 						],
 					},
 					{
-						"integrity": "sha256-IItZpn/vuHa7uzURR7UMC3Y++anJGpSAnBowJ7LHH4I=",
+						"integrity": "sha256-33stQLOP/su4G9+bozt1llrG+Dlng43SAYpO+B1mAMA=",
 						"resolution": {
 							"archive": "tarball",
 							"bin": {
 								"node": "bin/node",
 							},
 							"type": "binary",
-							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly202612231083142e48/node-v28.0.0-nightly202612231083142e48-darwin-arm64.tar.gz",
+							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly20261226f73c63ed5d/node-v28.0.0-nightly20261226f73c63ed5d-darwin-arm64.tar.gz",
 						},
 						"targets": [
 							{
@@ -4833,14 +4833,14 @@ snapshots:
 						],
 					},
 					{
-						"integrity": "sha256-gTP09VKPKBmYdN9kf/THWqckzG97Qrrj38IhjMyHk9A=",
+						"integrity": "sha256-Ol+hWwgwHf6QYqw460wSERiZQQAPC0ICgc8QwwL14UI=",
 						"resolution": {
 							"archive": "tarball",
 							"bin": {
 								"node": "bin/node",
 							},
 							"type": "binary",
-							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly202612231083142e48/node-v28.0.0-nightly202612231083142e48-linux-arm64.tar.gz",
+							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly20261226f73c63ed5d/node-v28.0.0-nightly20261226f73c63ed5d-linux-arm64.tar.gz",
 						},
 						"targets": [
 							{
@@ -4850,14 +4850,14 @@ snapshots:
 						],
 					},
 					{
-						"integrity": "sha256-zfYfj6pNm9ejg8khjFZu+Lh4fNzoOhDFUvlhFAGVWGw=",
+						"integrity": "sha256-y6x2q0+O5y0o27i+kX5kYb19N0AUblINsjCzA4Qfju4=",
 						"resolution": {
 							"archive": "tarball",
 							"bin": {
 								"node": "bin/node",
 							},
 							"type": "binary",
-							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly202612231083142e48/node-v28.0.0-nightly202612231083142e48-linux-ppc64le.tar.gz",
+							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly20261226f73c63ed5d/node-v28.0.0-nightly20261226f73c63ed5d-linux-ppc64le.tar.gz",
 						},
 						"targets": [
 							{
@@ -4867,14 +4867,14 @@ snapshots:
 						],
 					},
 					{
-						"integrity": "sha256-95kRFqdiQfYMJulI/IymEXe0T6AKfdhP7Zc2iwlQJY8=",
+						"integrity": "sha256-HvNYUbQqCpUo29LlZDgNRznS7xRhu1N4sJR7+MN12UU=",
 						"resolution": {
 							"archive": "tarball",
 							"bin": {
 								"node": "bin/node",
 							},
 							"type": "binary",
-							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly202612231083142e48/node-v28.0.0-nightly202612231083142e48-linux-s390x.tar.gz",
+							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly20261226f73c63ed5d/node-v28.0.0-nightly20261226f73c63ed5d-linux-s390x.tar.gz",
 						},
 						"targets": [
 							{
@@ -4884,32 +4884,14 @@ snapshots:
 						],
 					},
 					{
-						"integrity": "sha256-RSUgXq4kQSNMt4MBkOXC97lOysv6giRgVGKt1w/Dzzo=",
+						"integrity": "sha256-7bkkIjEHfbKtzjR0VgdvNKSYFBX4Kkh2emATHHOJdOs=",
 						"resolution": {
 							"archive": "tarball",
 							"bin": {
 								"node": "bin/node",
 							},
 							"type": "binary",
-							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly202612231083142e48/node-v28.0.0-nightly202612231083142e48-linux-x64-musl.tar.gz",
-						},
-						"targets": [
-							{
-								"cpu": "x64",
-								"libc": "musl",
-								"os": "linux",
-							},
-						],
-					},
-					{
-						"integrity": "sha256-6JvYCBXOlj2wV5ZfMl4NXiZeMvk0Ca4NYRi2Ro8Lnk8=",
-						"resolution": {
-							"archive": "tarball",
-							"bin": {
-								"node": "bin/node",
-							},
-							"type": "binary",
-							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly202612231083142e48/node-v28.0.0-nightly202612231083142e48-linux-x64.tar.gz",
+							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly20261226f73c63ed5d/node-v28.0.0-nightly20261226f73c63ed5d-linux-x64.tar.gz",
 						},
 						"targets": [
 							{
@@ -4919,15 +4901,15 @@ snapshots:
 						],
 					},
 					{
-						"integrity": "sha256-AeudjqbTWk1Xb4nIz65+FsZCnYDpfXyJmdBe3FhV7L0=",
+						"integrity": "sha256-gxjPnk3dOoHb/l6D8qFLirDOm6txNwVcbfc4fsmRdVg=",
 						"resolution": {
 							"archive": "zip",
 							"bin": {
 								"node": "node.exe",
 							},
-							"prefix": "node-v28.0.0-nightly202612231083142e48-win-arm64",
+							"prefix": "node-v28.0.0-nightly20261226f73c63ed5d-win-arm64",
 							"type": "binary",
-							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly202612231083142e48/node-v28.0.0-nightly202612231083142e48-win-arm64.zip",
+							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly20261226f73c63ed5d/node-v28.0.0-nightly20261226f73c63ed5d-win-arm64.zip",
 						},
 						"targets": [
 							{
@@ -4937,15 +4919,15 @@ snapshots:
 						],
 					},
 					{
-						"integrity": "sha256-6O09QgeC6RMq+SWEopoyf5Dm3YYXQrA4+W/EfVB/XAo=",
+						"integrity": "sha256-IXiGDlE/k7Ob3nKOHsg1wyDgfs6LDrLsnhOACbzBXD8=",
 						"resolution": {
 							"archive": "zip",
 							"bin": {
 								"node": "node.exe",
 							},
-							"prefix": "node-v28.0.0-nightly202612231083142e48-win-x64",
+							"prefix": "node-v28.0.0-nightly20261226f73c63ed5d-win-x64",
 							"type": "binary",
-							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly202612231083142e48/node-v28.0.0-nightly202612231083142e48-win-x64.zip",
+							"url": "https://nodejs.org/download/nightly/v28.0.0-nightly20261226f73c63ed5d/node-v28.0.0-nightly20261226f73c63ed5d-win-x64.zip",
 						},
 						"targets": [
 							{
@@ -4956,7 +4938,7 @@ snapshots:
 					},
 				],
 			},
-			"version": "28.0.0-nightly202612231083142e48",
+			"version": "28.0.0-nightly20261226f73c63ed5d",
 			"hasBin": true,
 		},
 

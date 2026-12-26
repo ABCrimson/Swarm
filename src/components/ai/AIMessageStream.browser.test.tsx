@@ -4,8 +4,9 @@
 // its own colour and no underline, a string stays lime on both sides of a
 // run, and a selection over the block holds the spelled characters, never the
 // invisible one; a run in prose is drawn in the mono face at the prose's size
-// without growing its line, and a run in a code block or inline code keeps
-// the face, size and line its code has.
+// without growing its line, on one line, on a line that wraps and alone on
+// its line, and a run in a code block or inline code keeps the face and size
+// its code has and grows no line either.
 
 import "#test/browser-styles";
 import { flushSync } from "react-dom";
@@ -128,12 +129,34 @@ describe("AIMessageStream code in a real engine", () => {
     expect(mark.fontFamily).toBe(monoFamily());
     expect(mark.fontFamily).toBe(getComputedStyle(blockMark).fontFamily);
     expect(mark.fontFeatureSettings).toBe(getComputedStyle(blockMark).fontFeatureSettings);
-    expect([mark.fontSize, mark.lineHeight]).toStrictEqual([
-      getComputedStyle(prose).fontSize,
-      getComputedStyle(prose).lineHeight,
-    ]);
+    expect(mark.fontSize).toBe(getComputedStyle(prose).fontSize);
     // One 13 px line at leading 1.7 inside the py-3 and the border: 48.09 px
     // in both engines, with the mark and without.
+    expect(marked.getBoundingClientRect().height).toBe(plain.getBoundingClientRect().height);
+  });
+
+  it.each([
+    // About 17 words fit a line, so the mark is inside the second of three
+    // lines and the last is half full: the mark's own width adds no line.
+    [
+      "on a line that wraps",
+      (run: string) => `${"word ".repeat(25)}${run}${" word".repeat(16)}`,
+      3,
+    ],
+    ["alone on its line", (run: string) => run, 1],
+  ] as const)("grows no line of prose with a mark %s", async (_, prose, lines) => {
+    await loadFaces();
+    const container = render(
+      <>
+        <AIMessageStream content={prose(RLO)} isStreaming={false} />
+        <AIMessageStream content={prose("abcdef")} isStreaming={false} />
+      </>,
+    );
+    const [marked, plain] = [...container.children];
+    if (!marked?.querySelector("[data-escape]") || !plain) throw new Error("No marked prose");
+
+    // 13 px lines at leading 1.7 inside the 24 px of py-3 and the 2 px of border.
+    expect(plain.getBoundingClientRect().height).toBeCloseTo(26 + lines * 22.1, 0);
     expect(marked.getBoundingClientRect().height).toBe(plain.getBoundingClientRect().height);
   });
 
@@ -141,7 +164,7 @@ describe("AIMessageStream code in a real engine", () => {
     ["a code block", `${FENCE}\ncode ${RLO}\n${FENCE}`, `${FENCE}\ncode x\n${FENCE}`, "pre"],
     ["inline code", `\`inline ${RLO}\``, "`inline x`", "code"],
   ] as const)(
-    "leaves a mark in %s in the face, size and line its code already has",
+    "leaves a mark in %s in the face and size its code already has, without growing the line",
     async (_, withMark, without, surface) => {
       await loadFaces();
       const container = render(
@@ -156,15 +179,9 @@ describe("AIMessageStream code in a real engine", () => {
       if (!marked || !plain || !run || !code) throw new Error(`No marked run in ${surface}`);
       const mark = getComputedStyle(run);
 
-      expect([
-        mark.fontFamily,
-        mark.fontSize,
-        mark.lineHeight,
-        mark.fontFeatureSettings,
-      ]).toStrictEqual([
+      expect([mark.fontFamily, mark.fontSize, mark.fontFeatureSettings]).toStrictEqual([
         getComputedStyle(code).fontFamily,
         getComputedStyle(code).fontSize,
-        getComputedStyle(code).lineHeight,
         getComputedStyle(code).fontFeatureSettings,
       ]);
       expect(mark.fontFamily).toBe(monoFamily());

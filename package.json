@@ -6,12 +6,12 @@
   "type": "module",
   "packageManager": "pnpm@13.0.0-alpha.0",
   "engines": {
-    "node": "28.0.0-nightly202612231083142e48"
+    "node": "28.0.0-nightly20261226f73c63ed5d"
   },
   "devEngines": {
     "runtime": {
       "name": "node",
-      "version": "28.0.0-nightly202612231083142e48",
+      "version": "28.0.0-nightly20261226f73c63ed5d",
       "onFail": "download"
     }
   },
