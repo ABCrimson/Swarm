@@ -270,19 +270,18 @@ function AnswerButton({
   readonly onPress: () => void;
 }): React.ReactElement {
   const button = useFocusHandoff(inputRef);
-  const { armed, armedNow } = useArmed();
-  // Whether the pointer press under way began while the button was unarmed:
-  // the click at pointerup goes to the button as it is then, so a slow press
-  // aimed at what was there before would answer the request once it arms.
-  const pressedUnarmed = useRef(false);
+  const { armed, armedNow, round } = useArmed();
+  // How the button was armed when the press under way began. The click goes to
+  // the button as it is when the press ends, so a slow press aimed at what was
+  // there before the button was armed, or before it was armed again, would
+  // answer the request.
+  const began = useRef<{ readonly armed: boolean; readonly round: number } | null>(null);
+  const note = (): void => {
+    began.current = { armed: armedNow.current, round: round.current };
+  };
   return (
     // The wrapper takes the pointerdown: a disabled button never gets one.
-    <span
-      className="flex"
-      onPointerDownCapture={() => {
-        pressedUnarmed.current = !armedNow.current;
-      }}
-    >
+    <span className="flex" onPointerDownCapture={note} onKeyDownCapture={note}>
       <Button
         ref={button}
         size="sm"
@@ -290,11 +289,13 @@ function AnswerButton({
         loading={answering}
         disabled={!armed || held}
         aria-describedby={describedBy}
-        onClick={(event) => {
+        onClick={() => {
+          const press = began.current;
+          // Each press is asked once.
+          began.current = null;
           // Nothing answers while unarmed, even before the render that disables the button.
           if (!armedNow.current || held) return;
-          // A pointer click has detail > 0; a key press has 0 and no pointerdown.
-          if (event.detail > 0 && pressedUnarmed.current) return;
+          if (press !== null && (!press.armed || press.round !== round.current)) return;
           onPress();
         }}
       >

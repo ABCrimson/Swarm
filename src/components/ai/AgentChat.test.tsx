@@ -418,6 +418,40 @@ describe("AgentChat", () => {
     expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req-press", "allow");
   });
 
+  it.each([
+    ["Allow", "allow"],
+    ["Deny", "deny"],
+  ])("ignores a press of %s held over a restart of the arming, by pointer and by key", (...one) => {
+    const [name, decision] = one;
+    render(<Harness />);
+    startSession("claude_code", { interactivePermissions: true });
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "req-held",
+      tool: "Bash",
+      input: { command: "ls" },
+    });
+    arm();
+    const button = screen.getByRole("button", { name });
+    const restart = () => act(() => window.dispatchEvent(new Event("focus")));
+
+    fireEvent.pointerDown(button);
+    restart();
+    arm();
+    expect(button).toBeEnabled();
+    fireEvent.click(button, { detail: 1 });
+    // Space answers when it comes up.
+    fireEvent.keyDown(button, { key: " " });
+    restart();
+    arm();
+    fireEvent.click(button, { detail: 0 });
+    expect(agentPermissionRespond).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(button, { key: " " });
+    fireEvent.click(button, { detail: 0 });
+    expect(agentPermissionRespond).toHaveBeenCalledExactlyOnceWith(WORKER_ID, "req-held", decision);
+  });
+
   it("returns keyboard focus to the message input after a keyboard answer", async () => {
     const user = userEvent.setup();
     render(<Harness />);
