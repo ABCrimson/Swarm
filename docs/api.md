@@ -1299,7 +1299,7 @@ Each entry of `openPermissions` is a question [`agent_permission_respond`](#agen
 - **`inputTruncated: true`**: `input` was cut to 64 KiB of JSON (small fields first, then as much of a string as fits), or `message` to its first 4 KiB. Allow runs the input the session holds, not this one, so read the event, which has both whole, before offering it: `events_since { afterSeq: seq - 1, limit: 1 }`.
 - **`seq: null`**: the event is not in the log yet, or never will be (its write failed). Read the list again.
 
-A Codex `fileChange` request names only `input.itemId`; its paths and diff are on the earlier `agent_tool_call` with that `toolUseId`.
+A Codex `fileChange` request names only `input.itemId`; its paths and diff are on the earlier `agent_tool_call` of its turn with that `toolUseId`, the newest one where a model service gave the id to several.
 
 **Errors:** none of its own.
 
