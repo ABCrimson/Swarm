@@ -4,7 +4,13 @@
 
 import { escapeForDisplay } from "#lib/display-escape";
 import { elapsed } from "#lib/recorder/clock";
-import { type Moment, type Recording, tornAfter, waitedUntil } from "#lib/recorder/recording";
+import {
+  type Moment,
+  type Recording,
+  tornAfter,
+  waitedUntil,
+  wasStopped,
+} from "#lib/recorder/recording";
 
 /** The colour roles of a mark: the strip's inks and the stylesheet's `data-tone`. */
 export type Tone = "text" | "work" | "wait" | "fail" | "good" | "still";
@@ -151,9 +157,22 @@ export function markOf(
       return plain("other", titled(moment.type));
     case "exited": {
       const lane = moment.worker === null ? undefined : recording.lanes.get(moment.worker);
+      if (lane !== undefined && wasStopped(lane, moment.seq)) return plain("interrupted", STOPPED);
       const ended = lane?.kind !== "unknown" && lane?.ends.some(({ seq }) => seq === moment.seq);
       return plain("exited", ended || lane?.kind === "chat" ? LABELS.exited : "Shell Exited");
     }
+    case "interrupted":
+    case "cut":
+      return plain(
+        moment.kind,
+        recording.turns.get(moment.turn)?.cancelled ? STOPPED : LABELS[moment.kind],
+      );
+    case "unsent":
+      // One that a person took back is no failure to send it.
+      return plain(
+        recording.prompts.get(moment.prompt)?.cancelled ? "interrupted" : "unsent",
+        LABELS.unsent,
+      );
     case "called":
       return plain("other", "Tool Call");
     case "result":
@@ -164,6 +183,9 @@ export function markOf(
       return plain(moment.kind, LABELS[moment.kind]);
   }
 }
+
+/** What a person ended. */
+const STOPPED = "Stopped";
 
 const LABELS = {
   spawned: "Started",

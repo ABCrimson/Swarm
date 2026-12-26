@@ -14,6 +14,7 @@ import {
   subjectOf,
   tornAfter,
   tornIn,
+  wasStopped,
 } from "#lib/recorder/recording";
 
 /** The marks of an interval by what they say, each list in log order, so a count can be walked. */
@@ -21,7 +22,7 @@ export interface Digest {
   readonly from: number;
   readonly to: number;
   readonly finished: readonly Moment[];
-  /** Turns that failed, were interrupted or cut off, or fell silent. */
+  /** Turns that failed, were stopped, interrupted or cut off, or fell silent. */
   readonly unfinished: readonly Moment[];
   /** Messages that never reached a turn. */
   readonly unsent: readonly Moment[];
@@ -152,7 +153,10 @@ function needOf(recording: Recording, moment: Moment, lane: Lane): NeedKind | nu
     case "silent":
       return "silent";
     case "exited":
-      return lane.ends.at(-1)?.seq === moment.seq ? "exited" : null;
+      // Whoever stopped its agent knows.
+      return lane.ends.at(-1)?.seq === moment.seq && !wasStopped(lane, moment.seq)
+        ? "exited"
+        : null;
     case "killed":
       return moment.kept ? "killedWithWork" : null;
     case "failed":

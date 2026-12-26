@@ -19,6 +19,7 @@ import {
   type Recording,
   tornAfter,
   tornIn,
+  wasStopped,
 } from "#lib/recorder/recording";
 
 /** A sentence, and what it quotes from the log. */
@@ -162,17 +163,20 @@ export function tell(recording: Recording, moment: Moment): Line {
       return line("Turn Failed", error === null ? null : escapeForDisplay(error));
     }
     case "interrupted":
-      return line("Turn Interrupted");
     case "cut":
-      return line("Turn Cut Off With Its Process");
+      if (recording.turns.get(moment.turn)?.cancelled) return line("Turn Stopped");
+      return line(moment.kind === "cut" ? "Turn Cut Off With Its Process" : "Turn Interrupted");
     case "silent":
       return line("Went Silent Mid-Turn");
     case "sent": {
-      const said = recording.prompts.get(moment.seq)?.text ?? null;
-      return line("Was Sent A Message", said && escapeForDisplay(said));
+      const prompt = recording.prompts.get(moment.seq);
+      const said = prompt?.text ?? null;
+      const lost = prompt?.state === "lost" ? ", What Became Of It Is Not Known" : "";
+      return line(`Was Sent A Message${lost}`, said && escapeForDisplay(said));
     }
     case "unsent": {
-      const error = recording.prompts.get(moment.prompt)?.error ?? null;
+      const { error = null, cancelled = false } = recording.prompts.get(moment.prompt) ?? {};
+      if (cancelled) return line("Was Stopped Before It Got A Message");
       return line("Did Not Get A Message", error && escapeForDisplay(error));
     }
     case "asked": {
@@ -207,6 +211,7 @@ export function tell(recording: Recording, moment: Moment): Line {
     case "killed":
       return line(`Killed${byWhom(recording, moment.by, moment.worker)}`);
     case "exited":
+      if (lane !== undefined && wasStopped(lane, moment.seq)) return line("Its Agent Was Stopped");
       return line(isShellOnly(lane, moment.seq) ? "Its Shell Exited" : "Stopped By Itself");
     case "state":
       return line("Changed State To", titled(moment.state));
@@ -283,8 +288,11 @@ export function stateLine(
       if (at - lane.since >= 60_000) return line(`Idle ${elapsed(at - lane.since)}`);
       if (lane.turn === null) return line("Just Started");
       return line(lane.turn.outcome === "finished" ? "Just Finished" : "Just Stopped");
-    case "agentGone":
-      return line(`Agent Exited ${short ? "" : "At "}${when(lane.since)}`);
+    case "agentGone": {
+      const exit = lane.lane.agentExits.findLast((seq) => recording.log.timeOf(seq) <= lane.since);
+      const how = exit !== undefined && wasStopped(lane.lane, exit) ? "Stopped" : "Exited";
+      return line(`Agent ${how} ${short ? "" : "At "}${when(lane.since)}`);
+    }
     case "lastHeard":
       return line(`${short ? "Heard" : "Last Heard"} ${when(lane.since)}`);
     case "terminal":
@@ -401,7 +409,11 @@ export function answerWords(
   }
   const took = request.end === null ? null : elapsed(request.end - request.at);
   if (request.by !== null && took !== null) {
-    const words = ENDED[request.by](request, took);
+    const stopped =
+      request.by === "session_closed" && recording.turns.get(request.turn ?? "")?.cancelled;
+    const words = stopped
+      ? "The Session Was Stopped Before Anybody Answered"
+      : ENDED[request.by](request, took);
     return request.note === null ? words : `${words}: ${escapeForDisplay(request.note)}`;
   }
   switch (request.outcome) {

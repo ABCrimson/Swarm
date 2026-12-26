@@ -505,6 +505,17 @@ export function modelAt({ models }: Lane, seq: number, turn: string | null): str
   return (used ?? models.find((use) => use.turn === null))?.model ?? null;
 }
 
+/**
+ * Whether a person stopped the agent session that exited at `seq`. The exit
+ * itself does not say: the turn that ran does, whose process was ended for that.
+ * Of one that was idle nobody knows.
+ */
+export function wasStopped({ turns, agentExits }: Lane, seq: number): boolean {
+  const turn = turns.findLast(({ endSeq }) => endSeq !== null && endSeq < seq);
+  if (turn?.outcome !== "cut" || !turn.cancelled || !agentExits.includes(seq)) return false;
+  return (turn.endSeq ?? -1) > (agentExits.findLast((exit) => exit < seq) ?? -1);
+}
+
 /** Whether part of the log between two times could not be read. */
 export function tornIn({ tears }: Recording, from: number, to: number): boolean {
   return tears.some((tear) => tear.from < to && tear.to > from);

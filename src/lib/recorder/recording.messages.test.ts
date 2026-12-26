@@ -3,11 +3,12 @@
 
 import { describe, expect, it } from "vitest";
 import type { DomainEvent } from "#lib/event-bus";
+import { asOf } from "#lib/recorder/as-of";
 import { answered, digest, needs } from "#lib/recorder/digest";
 import { markOf } from "#lib/recorder/marks";
 import { foldLog, isWaiting, LogFold } from "#lib/recorder/recording";
 import { momentAt, thread } from "#lib/recorder/thread";
-import { answerWords, tell } from "#lib/recorder/words";
+import { answerWords, spoken, stateLine, tell } from "#lib/recorder/words";
 import { recordedNight } from "#test/recorded-night";
 
 const A = "00000000-0000-4000-8000-00000000000a";
@@ -246,6 +247,105 @@ describe("a stop", () => {
     expect(kinds({})).toEqual(["turnFailed"]);
     expect(kinds({ cancelled: true })).toEqual([]);
   });
+});
+
+describe("what a person stopped", () => {
+  const present = { now: 0, waiting: new Set<number>() };
+  const told = (events: readonly DomainEvent[]) => {
+    const recording = foldLog(events);
+    return recording.moments.map((moment) => {
+      const { label, glyph } = markOf(recording, moment, present);
+      return [spoken(tell(recording, moment)), label, glyph.tone];
+    });
+  };
+  const died = { status: "error", error: "Process Exited Without A Receipt (Stderr: x)" };
+  const turn = [sent("a"), began("t", "a", 1)];
+
+  it("is told as stopped, calmly and without the error behind it", () => {
+    const stopped = ["Turn Stopped", "Stopped", "still"];
+    for (const more of [{ status: "error", error: "Turn Cancelled" }, died]) {
+      expect(told(log(...turn, settled("t", "a", 1, { ...more, cancelled: true })))).toEqual([
+        stopped,
+      ]);
+    }
+  });
+
+  it("is not what a failure, a crash or an older log's stop is told as", () => {
+    const one = (more: object) => told(log(...turn, settled("t", "a", 1, more)));
+    expect(one({ status: "error", error: "Boom" })).toEqual([
+      ["Turn Failed Boom", "Turn Failed", "fail"],
+    ]);
+    expect(one(died)).toEqual([["Turn Cut Off With Its Process", "Cut Off", "still"]]);
+    expect(one({ status: "error", error: "Turn Cancelled" })).toEqual([
+      ["Turn Interrupted", "Interrupted", "still"],
+    ]);
+  });
+
+  it("of its messages was never a failure to send them", () => {
+    const end = (more: object) =>
+      told(log(sent("a"), settled("f", "a", 1, { status: "error", error: "Rejected", ...more })));
+    expect(end({ cancelled: true })).toEqual([
+      ["Was Stopped Before It Got A Message", "Message Not Sent", "still"],
+    ]);
+    expect(end({})).toEqual([["Did Not Get A Message Rejected", "Message Not Sent", "fail"]]);
+  });
+
+  it("is its session too, where its shell was gone before: it did not stop by itself", () => {
+    const rows = (more: object) =>
+      log(
+        ["worker_spawned", { name: "Desk" }],
+        ["agent_session_started", { provider: "codex", sessionKey: "s" }],
+        sent("a"),
+        began("t", "a", 3),
+        ["worker_state", { state: "error" }],
+        settled("t", "a", 3, { ...died, ...more }),
+        ["agent_session_exited", { exitCode: 0 }],
+      );
+    expect(told(rows({ cancelled: true })).at(-1)).toEqual([
+      "Its Agent Was Stopped",
+      "Stopped",
+      "still",
+    ]);
+    expect(needs(foldLog(rows({ cancelled: true }))).others).toEqual([]);
+    expect(told(rows({})).at(-1)).toEqual(["Stopped By Itself", "Exited", "fail"]);
+    expect(needs(foldLog(rows({}))).others.map(({ kind }) => kind)).toEqual(["exited"]);
+  });
+
+  it("is said of its session and of the question that was open in it", () => {
+    const rows = (more: object) =>
+      log(
+        ["worker_spawned", { name: "Desk" }],
+        ["agent_session_started", { provider: "codex", sessionKey: "s" }],
+        sent("a"),
+        began("t", "a", 3),
+        ask(3),
+        resolved("session_closed"),
+        settled("t", "a", 3, { ...died, ...more }),
+        ["agent_session_exited", { exitCode: 0 }],
+      );
+    const says = (more: object) => {
+      const recording = foldLog(rows(more));
+      const [lane] = asOf(recording, { at: recording.to }).lanes;
+      const request = recording.requests.get(5);
+      if (lane === undefined || request === undefined) throw new Error("not folded");
+      return [
+        spoken(stateLine(recording, lane, recording.to)).replace(/ At .*/, ""),
+        answerWords(recording, request, false),
+      ];
+    };
+    expect(says({ cancelled: true })).toEqual([
+      "Agent Stopped",
+      "The Session Was Stopped Before Anybody Answered",
+    ]);
+    expect(says({})).toEqual(["Agent Exited", "The Agent's Process Ended Before Anybody Answered"]);
+  });
+});
+
+it("says that nobody knows what became of a message whose ending is lost", () => {
+  const recording = foldLog(log(sent("a"), ["agent_session_exited", { exitCode: 1 }]));
+  const moment = momentAt(recording, 1);
+  if (moment === null) throw new Error("not loaded");
+  expect(tell(recording, moment).words).toBe("Was Sent A Message, What Became Of It Is Not Known");
 });
 
 describe("a question", () => {
