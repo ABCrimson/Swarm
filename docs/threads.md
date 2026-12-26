@@ -138,7 +138,9 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   classic view all use it, so they cannot say different things.
   - **With a result, the result decides** (`requestOutcome` in `recording.ts`). Words of a denial, of a time that ran
     out, or of a call that was given up while it waited mean "Not Run", and so do Claude Code's words for a call that it
-    refused for its tool or its input before it began (`isNeverBegun`). A call that was stopped while it ran says
+    refused for its tool or its input before it began (`isNeverBegun`), or that it did not run because a rule denies the
+    file or because the folder of the command moved away (`isHeldBack`). A denied file is said nowhere else before the
+    turn ends: no refusal is reported with it, and after a kill none ever is. A call that was stopped while it ran says
     "Stopped", or "Stopped While Running" in the Recorder, and may have written, though its result opens with the same
     words. Every other call ran.
     Some results leave open whether the call had begun ("If it had already started, some of its effects may have
@@ -147,7 +149,8 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
     allowed they prove neither, and the call is "Requested".
     The words of a denial and of a time that ran out count only as Swarm's adapter writes them, whole and first. The
     server of an `mcp__` tool writes its own results: where no question about such a call is known, words like these
-    prove nothing, and the call is "Requested".
+    prove nothing, and the call is "Requested". What only a tool of Claude Code's own can come to
+    (`isHeldBack`) is a server's word there: the call ran.
   - **Without a result, it has begun only where that follows:** no question about it is open, and it is the first call
     of its turn that has no result; or it and all before it that have none are Read, Glob, Grep, WebFetch or WebSearch,
     and none of them waits for an answer; or it is Codex's, which reports each call as it starts. Then it is "Running",

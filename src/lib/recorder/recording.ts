@@ -110,6 +110,15 @@ const LEFT_OUT =
   /^\[Tool call (?:skipped|not run|not completed): [^\]]*\b(?:before this call ran|did not run|had no effects)\b/;
 /** How it begins for a call that it refused for its tool or its input, before anything of it was begun. */
 const REFUSED_INPUT = /^<tool_use_error>(?:InputValidationError:|Error: No such tool available\b)/;
+/** All that it says for a call of a tool of its own on a file that a rule of its settings denies. Nothing else says so before the turn ends. */
+const DENIED_FILE =
+  /^<tool_use_error>File is (?:in a directory that is denied by your permission settings|covered by a Read deny rule in your permission settings and cannot be (?:edited|written))\.<\/tool_use_error>$/;
+/** All that it says for a command whose folder moved between its question and its start. */
+const MOVED_AWAY =
+  /^The working directory no longer leads where it did when this call was permission-checked \([^)]*\), so the call was not run\. Make the call again to have it checked afresh\.$/;
+/** How it begins for a call that was approved and that it still did not run: its shell was lost, or the answer was not for it. */
+const HELD_BACK =
+  /^This (?:call was not run\. Claude Code (?:could not|tried)|tool call was refused and did not run: the permission answer for it could not be matched)\b/;
 /** How it begins for a call whose tool looked at its input and did nothing with it. A tool that threw, and one that was cancelled, may have acted. */
 const LOOKED_ONLY = /^<tool_use_error>(?!Error calling tool|Error: Streaming fallback|Cancelled\b)/;
 /** What such a result goes on to say of a call that ran: its opening words are wrong then. */
@@ -873,6 +882,12 @@ const isNeverAnswered = (content: unknown): boolean => {
 export const isNeverBegun = (content: unknown): boolean => {
   const words = wordsOf(content) ?? "";
   return LEFT_OUT.test(words) || REFUSED_INPUT.test(words);
+};
+
+/** Whether a failed result of a tool of Claude Code's own is its word that it did not run the call. From a server the same words are the server's. */
+export const isHeldBack = (content: unknown): boolean => {
+  const words = wordsOf(content) ?? "";
+  return [DENIED_FILE, MOVED_AWAY, HELD_BACK].some((form) => form.test(words));
 };
 
 /** Whether a failed result is known to come before its tool wrote anything. */

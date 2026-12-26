@@ -18,6 +18,7 @@ import { agentPermissionRespond, agentSendTurn } from "#lib/tauri";
 import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-sessions";
 import { useAnswers } from "#store/answers";
 import { useWorkerStore } from "#store/workers";
+import { DENIED_PATH, MOVED_AWAY, SHELL_LOST } from "#test/claude-refusals";
 import { installIntersectionObserver } from "#test/intersection-observer";
 
 const feed = vi.hoisted(() => ({ state: null as FeedState | null, retry: vi.fn() }));
@@ -854,6 +855,79 @@ describe("the tile while its thread lives", () => {
       expect(seen).toMatchObject({ line: "1 Step", steps: ["Not Run rm -rf old"], files: NOTHING });
       fireEvent.click(screen.getByRole("button", { name: /Not Run/ }));
       expect(screen.getByRole("region", { name: "What Came Back" })).toHaveTextContent(words);
+    });
+
+    describe("where Claude Code refused a call by itself", () => {
+      const ENV = { file_path: "/w/.env" };
+      const reads = [calls(3, "A", "Read", ENV), back(4, "c3", DENIED_PATH)];
+      const writes = [calls(5, "A", "Write", NOTE), back(6, "c5", DENIED_PATH)];
+      const NOT_RUN = ["Not Run /w/.env", "Not Run /w/n.txt"];
+      /** The same steps from the log with the chat, from the chat alone, and after a reload. */
+      const everywhere = (events: readonly DomainEvent[]) => {
+        hear([spawned, ...events]);
+        const seen = () => {
+          const { unmount } = render(<Thread />);
+          const fold = screen.queryAllByRole("button", { expanded: false });
+          for (const one of fold) if (one.matches(".fold")) fireEvent.click(one);
+          const steps = turns().flatMap((turn) => turn.steps);
+          expect(screen.queryByText("Failed")).toBeNull();
+          unmount();
+          return steps;
+        };
+        const logged = feed.state;
+        const both = seen();
+        feed.state = { ...(logged as FeedState), recording: foldLog([spawned], NOW) };
+        const alone = seen();
+        feed.state = logged;
+        act(() => {
+          useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+          chat().setSession(W, session, 99);
+        });
+        return { both, alone, reloaded: seen() };
+      };
+
+      it("does not say that it ran while the turn runs", () => {
+        const { both, alone, reloaded } = everywhere([...reads, ...writes]);
+        expect([both, alone, reloaded]).toEqual([NOT_RUN, NOT_RUN, NOT_RUN]);
+      });
+
+      it("does not say so after a kill, and nothing was changed", () => {
+        hear([spawned, ...reads, ...writes, settles(7, "A", CUT), event(8, "worker_killed")]);
+        render(<Thread />);
+        const fold = screen.getByRole("button", { name: /^2 Steps/, expanded: false });
+        fireEvent.click(fold);
+        expect(turns()[0]?.steps).toEqual(NOT_RUN);
+        expect(document.querySelector(".ending p")).toHaveTextContent(NOTHING);
+      });
+
+      it("says it once more where the end of the turn names the call", () => {
+        const names = (seq: number, id: string, tool: string, input: object) =>
+          asksOf(seq, tool, input, {
+            requestId: id,
+            suggestedDecision: "deny",
+            message: "Denied By A Rule",
+          });
+        const rows = [names(7, "c3", "Read", ENV), names(8, "c5", "Write", NOTE)];
+        const { both, reloaded } = everywhere([...reads, ...writes, ...rows]);
+        const all = [...NOT_RUN, "Refused Read", "Refused Write"];
+        expect([both, reloaded]).toEqual([all, all]);
+      });
+
+      it.each([
+        ["allowed", MOVED_AWAY, [asksOf(4, "Bash", RM, { toolUseId: "c3" }), allowed(5)]],
+        ["never asked about", MOVED_AWAY, []],
+        ["allowed", SHELL_LOST, [asksOf(4, "Bash", RM, { toolUseId: "c3" }), allowed(5)]],
+        ["never asked about", SHELL_LOST, []],
+      ] as const)("does not count a command as run that was %s: %s", (_, words, question) => {
+        const command = [calls(3, "A", "Bash", RM), ...question, back(6, "c3", words)];
+        const asked = question.length > 0 ? ["Allowed rm -rf old"] : [];
+        const { both, alone, reloaded } = everywhere(command);
+        expect([both, reloaded]).toEqual(Array(2).fill(["Not Run rm -rf old", ...asked]));
+        expect(alone).toEqual(["Not Run rm -rf old"]);
+        hear([settles(20, "A")]);
+        render(<Thread />);
+        expect(document.querySelector(".fold .did")).toHaveTextContent(/^[12] Steps?$/);
+      });
     });
 
     it.each([

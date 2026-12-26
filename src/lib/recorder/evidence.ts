@@ -7,6 +7,7 @@ import { mayBeResultOf, type PermissionDecision } from "#lib/agent-events";
 import { askedCall, fields, namedCall, sameInput, text } from "#lib/recorder/payload";
 import {
   CODEX_ASKS,
+  isHeldBack,
   isNeverBegun,
   isStoppedRunning,
   leavesOpen,
@@ -102,11 +103,12 @@ function resulted({ call, result, asked }: KnownCall): CallState {
   const outcome = requestOutcome(call.failed, back);
   if (outcome === "allowed") return call.failed && isStoppedRunning(back) ? "stopped" : "ran";
   if (asked === "denied") return "notRun";
-  const never = isNeverBegun(back);
+  const ofServer = call.name.startsWith(OF_A_SERVER);
+  const never = isNeverBegun(back) || (!ofServer && isHeldBack(back));
   if (asked === "begun") return never ? "notRun" : "ran";
   if (leavesOpen(back)) return "requested";
   if (outcome === "unclear" && !never) return "ran";
-  if (call.name.startsWith(OF_A_SERVER)) return asked === "untold" ? "notRun" : "requested";
+  if (ofServer) return asked === "untold" ? "notRun" : "requested";
   return asked === "allowed" && !never ? "requested" : "notRun";
 }
 

@@ -14,6 +14,7 @@ import { foldLog, LogFold, type Moment, type Recording } from "#lib/recorder/rec
 import { momentAt } from "#lib/recorder/thread";
 import { spoken, tell } from "#lib/recorder/words";
 import { turnsOf } from "#lib/thread/turns";
+import { DENIED_EDIT, DENIED_PATH, MOVED_AWAY, SHELL_LOST } from "#test/claude-refusals";
 import { type NightMoment, nightTime, recordedNight } from "#test/recorded-night";
 
 const DESK = "00000000-0000-4000-8000-00000000000a";
@@ -183,6 +184,58 @@ describe("a call that was stopped while it ran", () => {
       "Stopped",
       "Failed",
     ]);
+  });
+});
+
+describe("a call that Claude Code refused by itself", () => {
+  const calls = [
+    ["Read", { file_path: "/w/.env" }, DENIED_PATH],
+    ["Write", { file_path: "/w/n.txt", content: "x" }, DENIED_PATH],
+    ["Edit", { file_path: "/w/.env" }, DENIED_EDIT],
+    ["Bash", { command: "rm -rf old" }, MOVED_AWAY],
+    ["Bash", { command: "rm -rf old" }, SHELL_LOST],
+  ] as const;
+  const rows = calls.flatMap(([name, input, content], index) => [
+    ["agent_tool_call", { toolUseId: `${index}`, name, input }] as const,
+    ["agent_tool_result", { toolUseId: `${index}`, isError: true, content }] as const,
+  ]);
+  const denied = {
+    requestId: "0",
+    tool: "Read",
+    input: { file_path: "/w/.env" },
+    suggestedDecision: "deny",
+  };
+  it.each([
+    ["while its turn runs", []],
+    ["after a kill", [["worker_killed", {}]]],
+    ["once the end of the turn names it", [["agent_permission_request", denied]]],
+  ] as const)("is not said to have run: %s", (_, more) => {
+    const recorded = foldLog(
+      [["worker_spawned", { name: "Tides" }] as const, ...rows, ...more].map(
+        ([type, payload], index) => ({
+          seq: index + 1,
+          ts: START + index * 1000,
+          type,
+          payload: { workerId: DESK, turnId: "t", ...payload },
+        }),
+      ),
+    );
+    const turn = recorded.turns.get("t");
+    if (turn === undefined) throw new Error("no turn");
+    const deck = new Deck(
+      { recording: recorded, now: recorded.to, live: new Set([DESK]), left: null },
+      { from: null },
+    );
+    render(<InsideTurn deck={deck} turn={turn} />);
+    const said = [...document.querySelectorAll(".rec-inside li")];
+    expect(said.map((one) => one.querySelector("span")?.textContent.trim())).toEqual([
+      "Not Run, To Read /w/.env",
+      "Not Run, To Edit /w/n.txt",
+      "Not Run, To Edit /w/.env",
+      "Not Run rm -rf old",
+      "Not Run rm -rf old",
+    ]);
+    expect(said.filter((one) => one.hasAttribute("data-failed"))).toEqual([]);
   });
 });
 

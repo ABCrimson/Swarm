@@ -12,6 +12,13 @@ import {
 } from "#lib/recorder/evidence";
 import { LogFold, type PermissionRequest } from "#lib/recorder/recording";
 import type { AgentTranscriptItem } from "#store/agent-sessions";
+import {
+  DENIED_EDIT,
+  DENIED_PATH,
+  DENIED_WRITE,
+  MOVED_AWAY,
+  SHELL_LOST,
+} from "#test/claude-refusals";
 
 /** Claude Code's words for a call that it rejected, whether that waited or, in an older one, ran. */
 const REJECTED =
@@ -72,6 +79,52 @@ describe("what became of a call that has a result", () => {
     ["was lost with its session", "Bash", null, INTERRUPTED, "requested"],
   ])("one that %s", (_, name, asked, back, state) => {
     expect(claude(call(name, asked, back))).toEqual([state]);
+  });
+
+  it.each([
+    ["Read", DENIED_PATH],
+    ["Edit", DENIED_EDIT],
+    ["Write", DENIED_WRITE],
+    ["Bash", MOVED_AWAY],
+    ["Bash", SHELL_LOST],
+    [
+      "Bash",
+      "This call was not run. Claude Code tried a cd to move the shell back to the directory where it was approved. It ended with this: No such file or directory",
+    ],
+    [
+      "Bash",
+      "This tool call was refused and did not run: the permission answer for it could not be matched to this call. Do not run it again unless the user asks you to.",
+    ],
+  ])(
+    "one of %s never ran that Claude Code refused by itself, asked about or not: %s",
+    (name, back) => {
+      for (const asked of [null, "allowed", "untold", "denied"] as const) {
+        expect(claude(call(name, asked, back))).toEqual(["notRun"]);
+      }
+      // A command that failed may print the same words, and it ran.
+      expect(claude(call("Bash", null, `Exit code 1\n${back}`))).toEqual(["ran"]);
+      expect(claude(call("Bash", null, `The log says: ${back}`))).toEqual(["ran"]);
+      // So may one that did not fail.
+      const read = call("Read", null, back);
+      expect(claude({ ...read, call: { ...read.call, failed: false } })).toEqual(["ran"]);
+      // A server writes its own results: it was reached.
+      expect(claude(call("mcp__x__do", null, back))).toEqual(["ran"]);
+      expect(claude(call("mcp__x__do", "begun", back))).toEqual(["ran"]);
+    },
+  );
+
+  it.each([
+    `${DENIED_PATH}\nMore`,
+    MOVED_AWAY.replace("so the call was not run", "and the call was run"),
+    "This call was not run. The tests were skipped.",
+  ])("one ran whose words only begin like such a refusal: %s", (back) => {
+    expect(claude(call("WebFetch", null, back))).toEqual(["ran"]);
+  });
+
+  it("one that did not fail ran, also where what came back speaks of a stop", () => {
+    const { result, call: known } = call("Bash", null, "The worker was stopped while running.");
+    const fine = { result, asked: null, call: { ...known, failed: false } };
+    expect(claude(fine)).toEqual(["ran"]);
   });
 });
 
