@@ -38,6 +38,15 @@ export const tilesAtom = atom<Tiles>({ open: [{ kind: "home" }], focus: 0, sizes
 /** What is typed and not sent, by thread. It lives as long as the window. */
 export const draftsAtom = atom<ReadonlyMap<string, string>>(new Map());
 
+/** What a reader left at the top of a transcript: a turn, and how far below that edge it began, in pixels. */
+export interface ReadingPlace {
+  readonly turn: string;
+  readonly top: number;
+}
+
+/** Where each thread was left that was not at its end. It lives as long as the window, and nothing on screen depends on it. */
+export const readingPlacesAtom = atom(() => new Map<string, ReadingPlace>());
+
 interface Refusal {
   /** Why the newest refused message was not sent; null once another one went out. */
   readonly reason: string | null;

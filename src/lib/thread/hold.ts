@@ -14,8 +14,12 @@ const holds = new WeakMap<Element, AbortController>();
 const moves = (sheet: Element): boolean =>
   sheet.getAnimations({ subtree: true }).some((animation) => animation instanceof CSSTransition);
 
-/** Call it in the press, before the change. It ends by itself when the change has come to rest. */
-export function holdLine(line: HTMLElement): void {
+/**
+ * Holds `line` where it is, or brings it to `place`, so far below the
+ * scroller's top. Call it in the press, before the change. It ends by itself
+ * when the change has come to rest.
+ */
+export function holdLine(line: HTMLElement, place?: number): void {
   const scroller = line.closest<HTMLElement>('[role="log"]');
   const sheet = scroller?.firstElementChild;
   // jsdom lays nothing out and has no transitions.
@@ -24,21 +28,30 @@ export function holdLine(line: HTMLElement): void {
   const hold = new AbortController();
   holds.set(scroller, hold);
   const { signal } = hold;
-  const { top } = line.getBoundingClientRect();
-  const keep = (): void => {
+  const top =
+    place === undefined
+      ? line.getBoundingClientRect().top
+      : scroller.getBoundingClientRect().top + place;
+  /** Whether the line had moved. */
+  const keep = (): boolean => {
     if (!line.isConnected || line.getClientRects().length === 0) hold.abort();
     // A thread that is shorter than its tile begins at the top, and nothing takes its lines away.
     else if (scroller.scrollHeight > scroller.clientHeight) {
       const by = line.getBoundingClientRect().top - top;
-      if (Math.abs(by) >= 0.5) scroller.scrollTop += by;
+      if (Math.abs(by) < 0.5) return false;
+      const before = scroller.scrollTop;
+      scroller.scrollTop += by;
+      return scroller.scrollTop !== before;
     }
+    return false;
   };
+  if (place !== undefined) keep();
   let rested = 0;
   // In every frame before it is painted, at the height the transition has by then.
   const watch = (): void => {
     if (signal.aborted) return;
-    keep();
-    rested = moves(sheet) ? 0 : rested + 1;
+    // Rows that come on screen are laid out then, and are not as high as was guessed.
+    rested = keep() || moves(sheet) ? 0 : rested + 1;
     if (rested < REST_FRAMES) requestAnimationFrame(watch);
     else hold.abort();
   };

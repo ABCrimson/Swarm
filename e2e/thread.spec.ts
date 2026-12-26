@@ -199,6 +199,48 @@ test.describe("A thread in Threads", () => {
     expect(Math.abs((await topOf()) - before)).toBeLessThanOrEqual(1.5);
   });
 
+  test("a reader who comes back finds the line that was left", async ({ page }) => {
+    const { enter, leave, open, rail, tile } = await openShell(page);
+    await page.setViewportSize({ width: 1024, height: 500 });
+    const log = tile.getByRole("log");
+    /** The first turn on screen and how far it is from the top. */
+    const place = () =>
+      log.evaluate((scroller) => {
+        const { top } = scroller.getBoundingClientRect();
+        const first = [...scroller.querySelectorAll("[data-turn]")].find(
+          (turn) => turn.getBoundingClientRect().bottom > top,
+        );
+        const away = Math.round((first?.getBoundingClientRect().top ?? 0) - top);
+        return { turn: first?.getAttribute("data-turn") ?? "", away };
+      });
+    const LONG = "Deliver Each Message";
+    await open(LONG);
+    await log.evaluate((scroller) => scroller.scrollBy({ top: -260, behavior: "instant" }));
+    await expect.poll(() => log.evaluate((scroller) => scroller.scrollTop)).toBeLessThan(-200);
+    const left = await place();
+    const expectSame = () =>
+      expect
+        .poll(async () => {
+          const { turn, away } = await place();
+          return turn === left.turn && Math.abs(away - left.away) <= 1;
+        })
+        .toBe(true);
+    await open("Offline Tide Tables");
+    await open(LONG);
+    await expectSame();
+    await rail.getByRole("button", { name: "Swarm" }).click();
+    await open(LONG);
+    await expectSame();
+    await leave();
+    await enter();
+    await expectSame();
+    // Who read to the end is at the end again.
+    await log.evaluate((scroller) => scroller.scrollTo({ top: 0, behavior: "instant" }));
+    await open("Offline Tide Tables");
+    await open(LONG);
+    await expect.poll(() => log.evaluate((scroller) => scroller.scrollTop)).toBeGreaterThan(-1);
+  });
+
   test("a step holds its own line while it opens under the pointer", async ({ page }) => {
     const { open, tile } = await openShell(page);
     await page.setViewportSize({ width: 1000, height: 500 });

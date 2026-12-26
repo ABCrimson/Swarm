@@ -1,4 +1,5 @@
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { useAtomValue } from "jotai";
+import { Fragment, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { PassingButton } from "#components/thread/PassingButton";
 import { askTitle, RequestCard } from "#components/thread/RequestCard";
 import { ThreadComposer } from "#components/thread/ThreadComposer";
@@ -13,12 +14,14 @@ import { escapeForDisplay } from "#lib/display-escape";
 import { day } from "#lib/recorder/clock";
 import { appLog } from "#lib/recorder/feed";
 import type { Recording } from "#lib/recorder/recording";
+import { holdLine } from "#lib/thread/hold";
 import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import type { ThreadStatus } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
 import { contextOf, type ThreadTurn } from "#lib/thread/turns";
 import { costLine } from "#lib/thread/words";
 import { onTranscriptKeyDown } from "#lib/transcript-keys";
+import { readingPlacesAtom } from "#store/places";
 
 const DECIDED: Readonly<Record<PermissionDecision, string>> = {
   allow: "Allowed",
@@ -128,6 +131,57 @@ function spokenOf(status: ThreadStatus, turns: readonly ThreadTurn[]): string | 
   const turn =
     turns.findLast(({ id }) => id === named) ?? turns.findLast(({ queued }) => !queued) ?? null;
   return turn?.id ?? null;
+}
+
+/** The transcript's scroller. It keeps its place for a reader who leaves the thread and comes back. */
+function Scroller({
+  id,
+  asks,
+  scrollerRef,
+  children,
+}: {
+  readonly id: string;
+  /** What is asked stands on the end of the transcript, which is then what is read. */
+  readonly asks: boolean;
+  readonly scrollerRef: RefObject<HTMLDivElement | null>;
+  readonly children: React.ReactNode;
+}): React.ReactElement {
+  const places = useAtomValue(readingPlacesAtom);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a question that comes or goes moves nobody who reads
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (scroller === null) return;
+    const topOf = (turn: Element): number =>
+      turn.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const place = places.get(id);
+    places.delete(id);
+    const turn =
+      place && !asks ? scroller.querySelector(`[data-turn="${CSS.escape(place.turn)}"]`) : null;
+    if (place && turn instanceof HTMLElement) holdLine(turn, place.top);
+    // This runs before the element leaves the page; behind a hidden frame it has no boxes.
+    return () => {
+      if (scroller.getClientRects().length === 0 || scroller.scrollTop > -1) return;
+      const first = [...scroller.querySelectorAll<HTMLElement>("[data-turn]")].find(
+        (one) => topOf(one) + one.offsetHeight > 0,
+      );
+      const name = first?.getAttribute("data-turn");
+      if (first && name) places.set(id, { turn: name, top: topOf(first) });
+    };
+  }, [id, places, scrollerRef]);
+  return (
+    <div
+      ref={scrollerRef}
+      className="scroller"
+      role="log"
+      aria-label="Transcript"
+      aria-live="off"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroller must take the focus so that it scrolls without a mouse (WCAG 2.1.1)
+      tabIndex={0}
+      onKeyDown={onTranscriptKeyDown}
+    >
+      {children}
+    </div>
+  );
 }
 
 /** Some of the turns that follow each other. */
@@ -298,19 +352,9 @@ export function ThreadTile({
         )}
       </p>
       {/* The key: another thread's transcript is not scrolled to where this one was. */}
-      <div
-        key={id}
-        ref={scrollerRef}
-        className="scroller"
-        role="log"
-        aria-label="Transcript"
-        aria-live="off"
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroller must take the focus so that it scrolls without a mouse (WCAG 2.1.1)
-        tabIndex={0}
-        onKeyDown={onTranscriptKeyDown}
-      >
+      <Scroller key={id} id={id} asks={request !== null} scrollerRef={scrollerRef}>
         <Transcript thread={thread} recording={recording} log={log} />
-      </div>
+      </Scroller>
       {elsewhere !== undefined ? (
         <div className="tile-note">
           <p>{elsewhere}</p>
