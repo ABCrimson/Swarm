@@ -145,6 +145,16 @@ describe("ToolApprovalPrompt", () => {
     expect(screen.queryByRole("group", { name: "Tool Approval" })).toBeNull();
   });
 
+  it.each(["Enter", " "])("lets no repeat of a held key press a button: %j", async (key) => {
+    render(<ToolApprovalPrompt workerId={W} />);
+    void executeTool("read_file", { path: "/home/u/a.txt" }, { originWorker: W, causeSeq: 1 });
+    const deny = await screen.findByRole("button", { name: "Deny" });
+    arm();
+    // The browser presses on one that is not prevented, and fireEvent returns false for one that is.
+    expect(fireEvent.keyDown(deny, { key, repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(deny, { key })).toBe(true);
+  });
+
   it("moves focus to the next call's heading when that call has no arguments", async () => {
     const user = userEvent.setup();
     const onResolved = vi.fn();

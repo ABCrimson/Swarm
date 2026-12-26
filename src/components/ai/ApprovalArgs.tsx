@@ -35,8 +35,10 @@ export const HOLD_REASON = "mt-1.5 mb-0 mx-0 shrink-0 text-[12px] text-[oklch(0.
 /** Over the last line, as high as it is. A corner stands at each end of it (`useShownToEnd`). */
 const LAST_LINE = "pointer-events-none absolute inset-x-0 bottom-0 flex h-lh justify-between";
 
-/** Show All and the hidden count sit on their own line below the value, in the sans face. */
+/** Show All and the hidden count sit on their own line below the cut value, in the sans face. */
 const SHOW_ALL_ROW = "mt-1.5 mb-0.5 flex items-center gap-2 font-sans whitespace-normal";
+/** Show Less stands above the value: nothing may stand between its last line and Allow. `order` moves it, so it keeps the focus. */
+const SHOW_LESS_ROW = "order-first mt-0.5 mb-1.5 flex items-center font-sans";
 
 const HIDDEN_COUNT = "text-(length:--text-sm) text-fg-dim";
 
@@ -156,7 +158,7 @@ function ArgValue({
         </span>
       </span>
       {long && (
-        <span className={SHOW_ALL_ROW}>
+        <span className={showing ? SHOW_LESS_ROW : SHOW_ALL_ROW}>
           <Button size="sm" variant="secondary" onClick={onToggle}>
             {showing ? "Show Less" : "Show All"}
           </Button>

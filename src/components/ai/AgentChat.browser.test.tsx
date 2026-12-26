@@ -390,10 +390,58 @@ describe("an answer", () => {
     const says = page.getByText(/^You Scrolled Past \d+ Lines$/);
     await expect.element(says).toBeVisible();
     const said = says.element().textContent;
+    // It stands above the text, so whoever presses it goes there.
     await userEvent.click(page.getByRole("button", { name: "Show Less" }));
+    log().scrollTop = 0;
     await expect.poll(() => allowOf(0).disabled).toBe(false);
     expect(says.element().textContent).toBe(said);
   });
+
+  it("offers Allow at the end of the chat where the last value was shown whole", async () => {
+    draw(700, 420);
+    askFor("q1", "Write", { file_path: "/srv/a.txt", content: "word ".repeat(700) });
+    const showAll = page.getByRole("button", { name: "Show All" });
+    await expect.element(showAll).toBeInTheDocument();
+    const toggle = showAll.element();
+    await userEvent.click(showAll);
+    const showLess = page.getByRole("button", { name: "Show Less" });
+    await expect.element(showLess).toBeInTheDocument();
+    // As high as the transcript is in a window of 1440 by 900, while a turn runs.
+    const pane = host;
+    if (pane === undefined) throw new Error("No pane");
+    pane.style.blockSize = `${Math.round(boxOf(pane).height - boxOf(log()).height + 146)}px`;
+    await toItsStart();
+    await read();
+    log().scrollTop = 0;
+    await read();
+    await expect.poll(() => allowOf(0).disabled).toBe(false);
+    expect(allowOf(0)).not.toHaveAttribute("aria-disabled", "true");
+    // The button moved above the text and is the same one, so it keeps the focus.
+    expect(showLess.element()).toBe(toggle);
+    const text = lastValue().querySelector(".exact-block") ?? log();
+    expect(boxOf(showLess.element()).bottom).toBeLessThanOrEqual(boxOf(text).top);
+    await pressAt(middleOf(allowOf(0)));
+    expect(answers()).toEqual([["q1", "allow"]]);
+  });
+
+  it.each(["Allow", "Deny"])(
+    "answers nothing to a held Space that went down before %s had the focus",
+    async (name) => {
+      draw(700, 600, "make one");
+      await expect.poll(() => allowOf(0).disabled).toBe(false);
+      const button = page.getByRole("button", { name }).element();
+      if (!(button instanceof HTMLElement)) throw new Error("No button");
+      log().focus();
+      // The focus comes while the key is down, which then repeats and comes up.
+      log().addEventListener("keydown", () => button.focus(), { once: true });
+      await userEvent.keyboard("{ >3}");
+      await userEvent.keyboard("{/ }");
+      expect(document.activeElement).toBe(button);
+      expect(answers()).toEqual([]);
+      await userEvent.keyboard(" ");
+      expect(answers()).toEqual([["q1", name.toLowerCase()]]);
+    },
+  );
 
   it("answers nothing while the end of what it allows is off the glass, though it was seen", async () => {
     draw(700, 600, "sudo rm -rf /srv/production");

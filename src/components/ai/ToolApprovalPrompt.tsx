@@ -115,8 +115,9 @@ function ApprovalRow({
       onKeyDownCapture={(event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
         if (!event.repeat) note();
-        // A browser clicks a button on every repeat of a held Enter, and the click does not say so.
-        else if (event.key === "Enter") event.preventDefault();
+        // A browser clicks a button on every repeat of a held Enter, and at the end of a held Space that only
+        // repeats here because the focus came while it was down. Neither click says so.
+        else event.preventDefault();
       }}
       onKeyUpCapture={({ target }) => {
         // A key that comes up beside the buttons (in the arguments) clicks nothing: its press is over.

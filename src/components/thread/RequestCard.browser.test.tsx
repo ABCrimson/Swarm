@@ -609,6 +609,22 @@ describe("RequestCard in a browser", () => {
     expect(answers()).toEqual(["deny"]);
   });
 
+  it("answers nothing to a held Space that went down before the button had the focus", async () => {
+    mount();
+    await expect.element(deny).toHaveAttribute("aria-disabled", live);
+    const button = deny.element();
+    if (!(button instanceof HTMLElement)) throw new Error("No button");
+    button.blur();
+    // The focus comes while the key is down, which then repeats and comes up.
+    document.body.addEventListener("keydown", () => button.focus(), { once: true });
+    await userEvent.keyboard("{ >3}");
+    await userEvent.keyboard("{/ }");
+    expect(document.activeElement).toBe(button);
+    expect(answers()).toEqual([]);
+    await userEvent.keyboard(" ");
+    expect(answers()).toEqual(["deny"]);
+  });
+
   it.for([
     [1440, 900],
     [800, 500],
