@@ -209,7 +209,7 @@ async fn teardown_once(shared: &Arc<Shared>, grace: Duration) -> ExitSummary {
     }
 
     shared.settled.send_modify(|settled| {
-        settled.recent.extend(ended);
+        settled.turns.extend(ended);
         settled.closed = true;
     });
     exit

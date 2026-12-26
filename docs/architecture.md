@@ -232,7 +232,7 @@ any thread/task ──EventSink::emit / emit_with / emit_awaiting_seq──▶ o
 | Path | `originWorker` | `causeSeq` |
 | --- | --- | --- |
 | Webview AI tool calls (`spawn_worker`, `kill_worker`, `run_command`, `write_file`) | the calling panel's worker | the turn's `agent_turn_started` seq |
-| Every event of a provider agent's turn, from `agent_turn_dispatched` to `agent_turn_settled`, and the settle of a message that never became a turn | none (a human) | the seq of the message's `agent_turn_requested` |
+| Every event of a provider agent's turn, from `agent_turn_dispatched` to `agent_turn_settled`, a tool result that comes later, and the settle of a message that never became a turn | none (a human) | the seq of the message's `agent_turn_requested` |
 | A turn that Codex runs by itself (a thread goal), a Codex sub-agent's questions | none | none: they answer no message |
 | `bus_message` | the sender | whatever the caller cites (`bus_send` takes an optional `causeSeq`) |
 | Terminal keystrokes (`worker_input`, `source: terminal`) | none (a human) | none |
@@ -471,10 +471,13 @@ session reach its `Arc<dyn AgentSession>` through the
   as it is written) and whoever writes the settle first writes them as `agent_block` rows marked `partial`. A
   completion that still comes in the teardown is written instead of the kept words. Claude Code, interrupted,
   sends the text itself as an ordinary message.
-- **Nothing of a turn follows its settle.** Codex can still complete an item, start one or reroute the model of a
-  turn that is over. Such a line is dropped, and a completed item is named in Swarm's own log. The chat's store
-  keeps the same rule for a log that has such a row: it shows the row and does not take the turn for a running
-  one.
+- **Only the result of a running call follows a turn's settle.** Codex runs a command in the background
+  (`exec_command`), so its turn can complete first and the command end any number of turns later, under the id of
+  the turn that began it. A call that is in the log without a result gets its `agent_tool_result` whenever it
+  comes, up to the session's exit, with the cause its call has. Any other line about a turn that is over (a block,
+  a delta, a new call, a rerouted model) is dropped, and a completed item is named in Swarm's own log. Each session
+  remembers every turn that ended, so a late line begins none again. The chat's store and the Recorder put a late
+  row in its place and do not take the turn for a running one.
 - **A turn that Codex runs by itself is a turn.** For a thread goal Codex begins turns that no message asked
   for. Their start and settle carry no `requestId`, a person can stop them, and a message sent meanwhile is
   steered into the running one, which a second start says. When Codex begins another such turn before it

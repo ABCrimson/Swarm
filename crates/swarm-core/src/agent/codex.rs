@@ -67,6 +67,10 @@
 //!    without its `item/completed`, the only line that holds the item's text
 //!    whole. The session therefore keeps what an open item streamed, up to a
 //!    bound, and writes it as a `partial` block before the settle.
+//!    `exec_command` leaves a command running in the background, so its
+//!    `item/completed` can come after the `turn/completed` of its turn, under
+//!    that turn's id (measured on 0.181.0-alpha.18, 2026-12-26). It is logged as
+//!    the result of its call; nothing else of a settled turn is.
 //!    A message begins, once, with the acknowledgement or with whichever
 //!    line about its turn overtakes it, and that writes its
 //!    `agent_turn_dispatched`. Three kinds of line that can come while a
@@ -188,10 +192,6 @@ const TURN_INTERRUPTED: &str = "Turn Interrupted";
 const TURN_REPLACED: &str = "Codex Began Another Turn Before This One Ended";
 /// Settlement error for a failed turn that carries no message.
 const TURN_FAILED: &str = "Codex Reported A Failed Turn";
-
-/// How many settled turn ids [`CodexSession::await_turn_completion`] can
-/// still recognize after later turns settled.
-const RECENTLY_SETTLED: usize = 16;
 
 /// Model names that belong to Claude, not Codex. A Codex thread accepts
 /// any model string at `thread/start` and only fails at the first turn,

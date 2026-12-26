@@ -124,6 +124,28 @@ describe("a message", () => {
     expect(moments.map(({ kind }) => kind)).toEqual(["finished"]);
   });
 
+  it("keeps its turn while a command of an earlier one ends", () => {
+    const rows = log(
+      sent("a"),
+      began("t", "a", 1),
+      call("c", 1),
+      settled("t", "a", 1),
+      sent("b"),
+      began("u", "b", 5),
+      result("c", 1, "Boom", true),
+    );
+    const { turns } = foldLog(rows);
+    expect(turns.get("t")).toMatchObject({ outcome: "finished", end: 4000 });
+    expect(turns.get("t")?.calls).toMatchObject([{ id: "c", failed: true, end: 7000 }]);
+    expect(turns.get("u")).toMatchObject({ outcome: "open" });
+    // Its end stands: what is not loaded after it may still hold a part of the next turn.
+    expect(turns.get("t")?.lastSeq).toBe(4);
+    // Also where that earlier turn is not loaded.
+    const late = foldLog(rows.slice(4));
+    expect([...late.turns.values()]).toMatchObject([{ id: "u", outcome: "open" }]);
+    expect(foldLog(rows.slice(6)).turns.size).toBe(0);
+  });
+
   it("can join a turn that Codex began by itself, which ends for both", () => {
     const { prompts, turns } = foldLog(
       log(

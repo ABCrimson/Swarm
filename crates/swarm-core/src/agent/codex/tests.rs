@@ -4156,22 +4156,27 @@ async fn a_cancel_during_a_teardown_waits_for_the_turns_end_and_claims_nothing()
 }
 
 /// Something holds a dead Codex's stdout open, so its lines come after the
-/// session's exit. The log takes none of them.
+/// session's exit. The log takes none of them, nor the end of a command that ran
+/// until then.
 #[tokio::test(start_paused = true)]
 async fn nothing_is_logged_after_the_exit() {
     let (session, told) = closing_session();
-    session.shutdown().await.expect("shutdown");
-    let item = json!({
-        "type": "commandExecution", "id": "c", "command": "make", "cwd": "/w",
-        "status": "completed",
-    });
-    for method in ["item/started", "item/completed"] {
+    let item = |method: &str, id: &str| {
+        let item = json!({
+            "type": "commandExecution", "id": id, "command": "make", "cwd": "/w",
+            "status": "completed",
+        });
         let params = json!({ "threadId": THREAD, "turnId": "t", "item": item });
         line(
             &session.shared,
             json!({ "method": method, "params": params }),
         );
-    }
+    };
+    item("item/started", "before");
+    session.shutdown().await.expect("shutdown");
+    item("item/completed", "before");
+    item("item/started", "after");
+    item("item/completed", "after");
     tell(&session.shared, "turn/started", "g");
     tell(&session.shared, "turn/completed", "g");
     drop(session);
@@ -4527,10 +4532,11 @@ fn a_new_turn_ends_the_one_it_takes_the_place_of() {
     }
 }
 
-/// The settle is the last row of a turn. A line about the turn that comes later
-/// is not logged, whether or not the turn had words before.
+/// A line about a turn that comes after its settle is not logged, whether or not
+/// the turn had words before, but for the end of a call that ran by then: this
+/// command began too late to have a call in the log.
 #[test]
-fn nothing_of_a_turn_follows_its_settle() {
+fn a_turn_says_nothing_new_after_its_settle() {
     let command = json!({
         "type": "commandExecution", "id": "c", "command": "make", "cwd": "/w",
         "status": "completed",
@@ -4561,6 +4567,77 @@ fn nothing_of_a_turn_follows_its_settle() {
             line(&shared, json!({ "method": method, "params": params }));
         }
         assert_eq!(wire_rows(&rows), [json!(null); 0], "{before:?}");
+    }
+}
+
+/// `exec_command` leaves a command running, so the turn that began it can be
+/// over, for any number of turns, when it ends. Its result is in the log, once,
+/// with the cause of its call, and it neither begins the turn again nor stops the
+/// one that runs.
+#[test]
+fn a_command_that_outlives_its_turn_has_its_result_and_starts_nothing() {
+    for turns_between in [0, 1, 40] {
+        let (shared, rows) = waiting_session();
+        let from = shared.state.lock().origin.provenance();
+        let command = |status: &str, exit: Option<i64>| {
+            json!({
+                "type": "commandExecution", "id": "c", "command": "pnpm dev", "cwd": "/w",
+                "status": status, "exitCode": exit,
+            })
+        };
+        let of_t0 = |method: &str, item: Value| {
+            let params = json!({ "threadId": THREAD, "turnId": "t0", "item": item });
+            line(&shared, json!({ "method": method, "params": params }));
+        };
+        of_t0("item/started", command("inProgress", None));
+        tell(&shared, "turn/completed", "t0");
+        for turn in 1..=turns_between {
+            let turn = format!("t{turn}");
+            {
+                // What `send_turn` does for the next message.
+                let mut inner = shared.state.lock();
+                inner.turn = TurnSlot::Starting;
+                inner.origin = asked("next", 6).origin();
+                inner.begun = Arc::default();
+            }
+            tell(&shared, "turn/started", &turn);
+            tell(&shared, "turn/completed", &turn);
+        }
+        tell(&shared, "turn/started", "goal");
+        for _ in 0..2 {
+            of_t0("item/completed", command("failed", Some(1)));
+        }
+        assert!(shared.state.lock().is_unasked("goal"), "it still runs");
+        tell(&shared, "turn/completed", "goal");
+
+        let rows: Vec<_> = rows.try_iter().collect();
+        let log: Vec<_> = rows
+            .iter()
+            .map(|row| serde_json::to_value(&row.event).expect("an event is JSON"))
+            .collect();
+        assert_eq!(turn_faults(&log), [""; 0], "{turns_between} turns later");
+        let of_the_turn: Vec<_> = log
+            .iter()
+            .filter(|row| row["payload"]["turnId"] == "t0")
+            .map(|row| row["type"].as_str().expect("a type"))
+            .collect();
+        assert_eq!(
+            of_the_turn,
+            [
+                "agent_turn_dispatched",
+                "agent_tool_call",
+                "agent_turn_settled",
+                "agent_tool_result"
+            ]
+        );
+        let result = rows
+            .iter()
+            .find_map(|row| match &row.event {
+                SwarmEvent::AgentToolResult(result) => Some((result, row.provenance.clone())),
+                _ => None,
+            })
+            .expect("the result");
+        assert_eq!((result.0.is_error, result.1), (true, from));
     }
 }
 

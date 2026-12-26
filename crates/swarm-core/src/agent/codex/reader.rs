@@ -222,8 +222,9 @@ fn heard_item(shared: &Shared, inner: &mut Inner, turn_id: &TurnId, item: &Item)
     }
 }
 
-/// Whether nothing more is logged about `turn_id`: its settle, which is the
-/// last row of a turn, is written, or the session's endings are.
+/// Whether nothing more is logged about `turn_id`, but for the result of a call
+/// that still runs ([`Inner::running_calls`]): its settle is written, or the
+/// session's endings are.
 fn is_over(shared: &Shared, inner: &Inner, turn_id: &str) -> bool {
     inner.over || shared.was_settled(turn_id)
 }
@@ -394,6 +395,7 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
     let Some((tool_use_id, name, input)) = call else {
         return;
     };
+    let call_id = tool_use_id.clone();
     let event = SwarmEvent::AgentToolCall(AgentToolCallPayload {
         worker_id: shared.worker_id,
         turn_id: turn_id.clone(),
@@ -402,13 +404,17 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
         input,
     });
     shared.emit_of(&inner, &turn_id, event);
+    let from = inner.origin_of(&turn_id).provenance();
+    inner.running_calls.insert((turn_id, call_id), from);
 }
 
 /// `item/completed`: text items become `agent_block` (closing their delta
 /// stream), tool-like items `agent_tool_result`, other kinds a verbatim
 /// `agent_block` named after the item type. The user's own message echo
 /// is dropped, and so is an item of a turn that is over ([`is_over`]): what it
-/// had streamed by then is in the log.
+/// had streamed by then is in the log. The end of a call that is in the log is
+/// written all the same: a turn can leave a command running, and what became of
+/// it is told nowhere else.
 fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     if !shared.is_own_thread(&notification.thread_id) {
         return;
@@ -418,8 +424,20 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     } = notification;
     let item = typed_item(&raw);
     let mut inner = shared.state.lock();
+    let call = tool_id(&item).and_then(|id| {
+        inner
+            .running_calls
+            .remove(&(turn_id.clone(), id.to_owned()))
+    });
     if is_over(shared, &inner, &turn_id) {
-        tracing::warn!(worker_id = %shared.worker_id, %turn_id, "codex adapter: an item completed after its turn ended, dropped");
+        if !inner.over
+            && let Some(from) = call
+            && let Some(result) = tool_result(shared, &turn_id, &item, raw)
+        {
+            shared.sink.emit_with(result, from);
+        } else {
+            tracing::warn!(worker_id = %shared.worker_id, %turn_id, "codex adapter: an item completed after its turn ended, dropped");
+        }
         return;
     }
     if let Some(id) = raw.get("id").and_then(Value::as_str) {
@@ -471,18 +489,13 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
                 shared.emit_of(&inner, &turn_id, event);
             }
         }
-        Item::CommandExecution { id, .. }
-        | Item::FileChange { id, .. }
-        | Item::McpToolCall { id, .. }
-        | Item::DynamicToolCall { id, .. } => {
-            let result = SwarmEvent::AgentToolResult(AgentToolResultPayload {
-                worker_id: shared.worker_id,
-                turn_id: turn_id.clone(),
-                tool_use_id: id.clone(),
-                is_error: tool_failed(&item),
-                content: raw,
-            });
-            shared.emit_of(&inner, &turn_id, result);
+        Item::CommandExecution { .. }
+        | Item::FileChange { .. }
+        | Item::McpToolCall { .. }
+        | Item::DynamicToolCall { .. } => {
+            if let Some(result) = tool_result(shared, &turn_id, &item, raw) {
+                shared.emit_of(&inner, &turn_id, result);
+            }
         }
         Item::Other => {
             let Some(item_id) = raw.get("id").and_then(Value::as_str).map(str::to_owned) else {
@@ -688,6 +701,31 @@ fn tool_call(item: &Item) -> Option<(String, String, Value)> {
         | Item::Reasoning { .. }
         | Item::Other => None,
     }
+}
+
+/// The id of a tool-like item.
+fn tool_id(item: &Item) -> Option<&str> {
+    match item {
+        Item::CommandExecution { id, .. }
+        | Item::FileChange { id, .. }
+        | Item::McpToolCall { id, .. }
+        | Item::DynamicToolCall { id, .. } => Some(id),
+        Item::UserMessage { .. }
+        | Item::AgentMessage { .. }
+        | Item::Reasoning { .. }
+        | Item::Other => None,
+    }
+}
+
+/// The result of a tool-like `item`, which arrived as `raw`.
+fn tool_result(shared: &Shared, turn_id: &TurnId, item: &Item, raw: Value) -> Option<SwarmEvent> {
+    Some(SwarmEvent::AgentToolResult(AgentToolResultPayload {
+        worker_id: shared.worker_id,
+        turn_id: turn_id.clone(),
+        tool_use_id: tool_id(item)?.to_owned(),
+        is_error: tool_failed(item),
+        content: raw,
+    }))
 }
 
 /// Whether a completed tool-like item failed: a `failed`/`declined`

@@ -1,6 +1,6 @@
 //! Per-session state shared by the session's methods and its reader task.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::process::WriteJob;
 use super::protocol::{Notification, Request, RequestId, RpcError, encode_line};
-use super::{RECENTLY_SETTLED, TURN_REPLACED, Timeouts};
+use super::{TURN_REPLACED, Timeouts};
 
 use crate::agent::adapter::{AgentTurnStatus, ExitSummary, PermissionId, TurnId, TurnOrigin};
 use crate::agent::child_leases::ChildLease;
@@ -22,7 +22,8 @@ use crate::agent::unfinished::{UNFINISHED_MAX_BYTES, Unfinished};
 use crate::clock;
 use crate::error::AppError;
 use crate::events::{
-    AgentTurnDispatchedPayload, AgentTurnSettledPayload, EventSink, ResolvedBy, SwarmEvent,
+    AgentTurnDispatchedPayload, AgentTurnSettledPayload, EventSink, Provenance, ResolvedBy,
+    SwarmEvent,
 };
 use crate::worker::proc::StderrTail;
 
@@ -145,8 +146,9 @@ impl RequestFailure {
 pub(super) struct Settled {
     /// The session is torn down: nothing else will settle.
     pub(super) closed: bool,
-    /// The most recent turn ids that ended, oldest first.
-    pub(super) recent: VecDeque<TurnId>,
+    /// Every turn that ended. None is forgotten: a command that a turn left
+    /// running can end any number of turns later, and must not begin it again.
+    pub(super) turns: HashSet<TurnId>,
 }
 
 /// A turn Codex runs by itself, as it does for a thread goal.
@@ -185,6 +187,9 @@ pub(super) struct Inner {
     /// The items that stream, in the order they began. An item leaves when it
     /// completes, or when its turn ends first ([`Self::write_unfinished`]).
     streaming: Vec<StreamingItem>,
+    /// The tool calls in the log that have no result there, by turn and item,
+    /// each with the cause its row names. Codex can end one long after its turn.
+    pub(super) running_calls: HashMap<(TurnId, String), Provenance>,
     /// Latest `thread/tokenUsage/updated` payload and its turn.
     pub(super) usage: Option<(TurnId, Value)>,
     /// A non-retrying `error` notification's message and its turn.
@@ -235,6 +240,7 @@ impl Inner {
             cancelling: false,
             blocks: BlockIndex::default(),
             streaming: Vec::new(),
+            running_calls: HashMap::new(),
             usage: None,
             turn_error: None,
             approvals: HashMap::new(),
@@ -503,11 +509,7 @@ impl Shared {
     }
 
     pub(super) fn was_settled(&self, turn_id: &str) -> bool {
-        self.settled
-            .borrow()
-            .recent
-            .iter()
-            .any(|settled| settled == turn_id)
+        self.settled.borrow().turns.contains(turn_id)
     }
 
     /// Sends a request and waits for its response.
@@ -583,10 +585,7 @@ impl Shared {
     /// Remembers that `turn_id` is over, which wakes whoever waits for it.
     pub(super) fn mark_settled(&self, turn_id: TurnId) {
         self.settled.send_modify(|settled| {
-            settled.recent.push_back(turn_id);
-            if settled.recent.len() > RECENTLY_SETTLED {
-                settled.recent.pop_front();
-            }
+            settled.turns.insert(turn_id);
         });
     }
 
@@ -612,6 +611,6 @@ pub(super) async fn wait_settled(shared: &Shared, turn_id: &str) {
     let mut settled = shared.settled.subscribe();
     // The sender lives in `shared`, so this cannot see a closed channel.
     let _ = settled
-        .wait_for(|state| state.closed || state.recent.iter().any(|id| id == turn_id))
+        .wait_for(|state| state.closed || state.turns.contains(turn_id))
         .await;
 }

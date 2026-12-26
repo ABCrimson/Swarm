@@ -37,6 +37,8 @@
 //   second of the two.
 // - A worker runs one turn at a time, so a turn still open when the next one
 //   begins has lost its end.
+// - A command that Codex leaves running can outlive the turn that began it, by
+//   any number of turns. Its result ends the call and opens no turn.
 // - Seqs are shared with events that are never persisted, so a hole in the
 //   seqs is not missing history. Only the feed can tell what was not read
 //   (`Recording.tears`).
@@ -611,10 +613,15 @@ class TurnDraft {
     };
   }
 
-  /** Must be called with every change: it is what gives the next snapshot a new identity. */
+  /**
+   * Must be called with every change: it is what gives the next snapshot a new
+   * identity. What comes after its end does not make the turn longer.
+   */
   touch(seq: number, at: number): void {
-    this.data.lastSeq = seq;
-    this.data.last = at;
+    if (this.data.end === null) {
+      this.data.lastSeq = seq;
+      this.data.last = at;
+    }
     this.#published = null;
     this.lane.touch();
   }
@@ -1256,9 +1263,15 @@ class Folding {
         lane.runs();
         return this.#ask(lane, own ? this.#turn(lane, id, seq, at) : null, event, at);
       }
+      case "agent_tool_result": {
+        const id = text(p.turnId);
+        if (id === null) return false;
+        lane.runs();
+        this.#turns.get(id)?.touch(seq, at);
+        return this.#returned(lane, event, at);
+      }
       case "agent_block":
       case "agent_tool_call":
-      case "agent_tool_result":
       case "agent_turn_settled": {
         const id = text(p.turnId);
         return id !== null && this.#step(this.#turn(lane, id, seq, at), event, at);
@@ -1301,33 +1314,36 @@ class Folding {
         this.#adopt(turn, id, name, p.input);
         return true;
       }
-      case "agent_tool_result": {
-        const id = text(p.toolUseId);
-        if (id === null) return false;
-        const failed = p.isError === true;
-        const place = this.#calls.get(id);
-        const call = place?.turn.calls[place.index];
-        if (place !== undefined && call !== undefined) {
-          place.turn.calls[place.index] = { ...call, end: at, endSeq: seq, failed };
-          if (!failed) {
-            for (const path of writtenBy(call.name, call.input)) {
-              this.#wrote(path, relativePath(path, lane.root), lane.id, seq, at);
-            }
-          }
-        }
-        const request = this.#heldUp.get(id);
-        if (request !== undefined) {
-          this.#heldUp.delete(id);
-          this.#answer(request, requestOutcome(failed, p.content), seq, at);
-        }
-        return true;
-      }
       case "agent_turn_settled":
         this.#settle(turn, event, at);
         return true;
       default:
         return false;
     }
+  }
+
+  /** What a tool call came back with. */
+  #returned(lane: LaneDraft, { seq, payload }: DomainEvent, at: number): boolean {
+    const p = fields(payload);
+    const id = text(p.toolUseId);
+    if (id === null) return false;
+    const failed = p.isError === true;
+    const place = this.#calls.get(id);
+    const call = place?.turn.calls[place.index];
+    if (place !== undefined && call !== undefined) {
+      place.turn.calls[place.index] = { ...call, end: at, endSeq: seq, failed };
+      if (!failed) {
+        for (const path of writtenBy(call.name, call.input)) {
+          this.#wrote(path, relativePath(path, lane.root), lane.id, seq, at);
+        }
+      }
+    }
+    const request = this.#heldUp.get(id);
+    if (request !== undefined) {
+      this.#heldUp.delete(id);
+      this.#answer(request, requestOutcome(failed, p.content), seq, at);
+    }
+    return true;
   }
 
   /** Subagents started while an earlier one of the same turn still runs are one fan-out. */

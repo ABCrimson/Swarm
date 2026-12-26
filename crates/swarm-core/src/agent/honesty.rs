@@ -55,6 +55,8 @@ pub(crate) fn turn_faults(events: &[Value]) -> Vec<String> {
     let mut faults = Vec::new();
     let (mut started, mut settled) = (HashSet::new(), HashSet::new());
     let (mut named, mut ended) = (HashSet::new(), HashSet::new());
+    // The calls without a result. A command can outlive the turn that began it.
+    let mut running = HashSet::new();
     for event in events {
         let (kind, payload) = (event["type"].as_str().unwrap_or(""), &event["payload"]);
         let Some(turn) = payload["turnId"].as_str() else {
@@ -74,7 +76,12 @@ pub(crate) fn turn_faults(events: &[Value]) -> Vec<String> {
                 if !started.contains(turn) {
                     faults.push(format!("{kind} of turn {turn} before its start"));
                 }
-                if settled.contains(turn) {
+                let call = (turn, payload["toolUseId"].as_str());
+                let ends_a_call = kind == "agent_tool_result" && running.remove(&call);
+                if kind == "agent_tool_call" {
+                    running.insert(call);
+                }
+                if settled.contains(turn) && !ends_a_call {
                     faults.push(format!("{kind} of turn {turn} after its end"));
                 }
             }
@@ -244,6 +251,17 @@ mod tests {
                 json!({ "workerId": "w", "turnId": "t", "requestId": "r" }),
             )
         };
+        // The result of a call that ran when its turn ended, and only one.
+        let (call, result) = (|| of("agent_tool_call"), || of("agent_tool_result"));
+        let after = "agent_tool_result of turn t after its end";
+        assert_eq!(turn_faults(&[start(), call(), ended("t"), result()]), NONE);
+        for log in [
+            vec![start(), ended("t"), result()],
+            vec![start(), call(), result(), ended("t"), result()],
+            vec![start(), call(), ended("t"), result(), result()],
+        ] {
+            assert_eq!(turn_faults(&log), [after]);
+        }
         assert_eq!(turn_faults(&[start(), joined(), ended("t")]), NONE);
         assert_eq!(turn_faults(&[start(), joined(), joined()]), [twice]);
     }
