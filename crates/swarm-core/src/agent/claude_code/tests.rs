@@ -1127,11 +1127,16 @@ async fn interactive_permission_allow_round_trips_to_the_cli() {
     let listed = snapshot(session.as_ref()).open_permissions.remove(0);
     assert_eq!(ask["expiresAtMs"], json!(listed.expires_at_ms));
     assert!(ask["expiresAtMs"].is_i64(), "the event names the deadline");
+    assert_eq!(ask["toolUseId"], json!(listed.tool_use_id));
 
     let request_id = ask["requestId"].as_str().expect("request id").to_owned();
     let allowed = answer(session.as_ref(), &ask, PermissionDecision::Allow, None).await;
     assert!(allowed, "the first answer counts");
     harness.recorder.wait_for("agent_turn_settled", 1).await;
+    // The call is recorded under the id that its question names.
+    let calls = harness.recorder.payloads("agent_tool_call");
+    let held = calls.iter().find(|call| call["name"] == "Write");
+    assert_eq!(held.expect("the Write call")["toolUseId"], ask["toolUseId"]);
 
     let echoed: Value = serde_json::from_str(
         write_result(&harness.recorder)["content"]

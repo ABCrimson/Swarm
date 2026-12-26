@@ -152,6 +152,7 @@ mod tests {
             worker_id: worker,
             turn_id: "turn".into(),
             request_id: request.into(),
+            tool_use_id: None,
             tool: "Bash".into(),
             input: serde_json::Value::Null,
             suggested_decision: None,

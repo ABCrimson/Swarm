@@ -853,6 +853,12 @@ pub struct AgentPermissionRequestPayload {
     /// Correlation id for this specific permission request, echoed
     /// back by `agent_permission_respond`.
     pub request_id: PermissionId,
+    /// The provider's id of the call that it is about: the
+    /// [`AgentToolCallPayload::tool_use_id`] of that call, where the call
+    /// is recorded (a Claude Code subagent's is not). Omitted from the wire
+    /// for Codex, whose `input` names the call itself, as `itemId`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_use_id: Option<String>,
     /// Name of the tool awaiting approval.
     pub tool: String,
     /// The tool's proposed input, for display before approval.
@@ -2047,6 +2053,7 @@ mod tests {
             worker_id: Uuid::nil(),
             turn_id: "turn-1".to_string(),
             request_id: "perm-1".to_string(),
+            tool_use_id: Some("toolu-1".to_string()),
             tool: "Bash".to_string(),
             input: serde_json::json!({"command": "rm -rf /"}),
             suggested_decision: Some(PermissionDecision::Deny),
@@ -2057,6 +2064,7 @@ mod tests {
         let json = serde_json::to_string(&event).expect("serialize");
         assert!(json.contains("\"type\":\"agent_permission_request\""));
         assert!(json.contains("\"suggestedDecision\":\"deny\""));
+        assert!(json.contains("\"toolUseId\":\"toolu-1\""));
         let deserialized: SwarmEvent = serde_json::from_str(&json).expect("deserialize");
         if let SwarmEvent::AgentPermissionRequest(p) = deserialized {
             assert_eq!(p.suggested_decision, Some(PermissionDecision::Deny));
@@ -2169,7 +2177,7 @@ mod tests {
         assert_eq!((read.cancelled, read.request_id), (None, None));
         assert_eq!(serde_json::to_string(&read).unwrap(), settled);
         let read: AgentPermissionRequestPayload = serde_json::from_str(asked).unwrap();
-        assert_eq!(read.expires_at_ms, None);
+        assert_eq!((read.expires_at_ms, &read.tool_use_id), (None, &None));
         assert_eq!(serde_json::to_string(&read).unwrap(), asked);
 
         let bare = serde_json::to_value(AgentTurnRequestedPayload {
@@ -2378,6 +2386,7 @@ mod tests {
                 worker_id: id,
                 turn_id: "t".to_string(),
                 request_id: "p".to_string(),
+                tool_use_id: None,
                 tool: "Bash".to_string(),
                 input: serde_json::json!({}),
                 suggested_decision: Some(PermissionDecision::Deny),

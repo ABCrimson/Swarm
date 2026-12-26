@@ -118,7 +118,7 @@ beforeEach(() => useAgentSessionStore.setState(useAgentSessionStore.getInitialSt
 
 describe("hydrate", () => {
   it("shows a listed session with its running turn and its open question", () => {
-    store().hydrate(list(50, { openPermissions: [question()] }));
+    store().hydrate(list(50, { openPermissions: [question({ toolUseId: "c1" })] }));
 
     expect(store().listed).toBe(true);
     expect(store().slots).toEqual({ limit: 3, running: 1, queued: 2 });
@@ -126,7 +126,8 @@ describe("hydrate", () => {
     expect(chat().currentTurnId).toBe("t1");
     expect(chat().waitingApprovals).toBe(1);
     expect(chat().asks.get(40)).toBeNull();
-    expect(asks()).toMatchObject([{ state: "pending", payload: { workerId: W, requestId: "r1" } }]);
+    const payload = { workerId: W, requestId: "r1", toolUseId: "c1" };
+    expect(asks()).toMatchObject([{ state: "pending", payload }]);
   });
 
   it("keeps a listed question's one row, with its id, when its event arrives as well", () => {

@@ -355,6 +355,7 @@ mod tests {
             request_id: request_id.to_owned(),
             seq: None,
             turn_id: "t1".to_owned(),
+            tool_use_id: None,
             tool: "Bash".to_owned(),
             input: Value::Null,
             input_truncated: false,

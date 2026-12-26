@@ -264,11 +264,12 @@ function listedSession(started: DomainEventFrame | undefined, openPermissions: r
 
 /** Rust's `OpenPermission` for a logged request, with its input whole or cut. */
 function listedQuestion(event: DomainEventFrame, cut?: unknown) {
-  const { requestId, turnId, tool, input, message } = event.payload;
+  const { requestId, turnId, toolUseId = null, tool, input, message } = event.payload;
   return {
     requestId,
     seq: event.seq,
     turnId,
+    toolUseId,
     tool,
     input: cut ?? input,
     inputTruncated: cut !== undefined,

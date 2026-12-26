@@ -836,6 +836,8 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
         request_id: request_id.clone(),
         seq: None,
         turn_id: request.turn_id.clone(),
+        // The input names it, as `itemId`.
+        tool_use_id: None,
         tool: tool.to_string(),
         input: listed_input,
         input_truncated,
@@ -852,6 +854,7 @@ fn handle_server_request(shared: &Shared, method: &str, id: RequestId, params: &
             worker_id: shared.worker_id,
             turn_id: request.turn_id,
             request_id: request_id.clone(),
+            tool_use_id: None,
             tool: tool.to_string(),
             input: params,
             suggested_decision: None,

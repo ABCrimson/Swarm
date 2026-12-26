@@ -1177,6 +1177,7 @@ async fn test_a_client_that_attaches_late_lists_and_answers_an_open_question() {
         worker_id,
         turn_id: "t1".to_owned(),
         request_id: "r1".to_owned(),
+        tool_use_id: Some("toolu-1".to_owned()),
         tool: "Bash".to_owned(),
         input: json!({ "command": "git push" }),
         suggested_decision: None,
@@ -1222,6 +1223,7 @@ async fn test_a_client_that_attaches_late_lists_and_answers_an_open_question() {
                 request_id: request.request_id,
                 seq: Some(seq),
                 turn_id: request.turn_id,
+                tool_use_id: request.tool_use_id,
                 tool: request.tool,
                 input: request.input,
                 input_truncated: false,
@@ -1247,6 +1249,7 @@ async fn test_a_client_that_attaches_late_lists_and_answers_an_open_question() {
     let list = list.expect("a result");
     let question = &list["sessions"][0]["openPermissions"][0];
     assert_eq!(question["seq"], seq);
+    assert_eq!(question["toolUseId"], "toolu-1");
     assert!(list["asOfSeq"].as_u64() >= Some(seq));
 
     // The seq finds the whole event.
@@ -1257,10 +1260,9 @@ async fn test_a_client_that_attaches_late_lists_and_answers_an_open_question() {
         json!({ "afterSeq": seq - 1, "limit": 1 }),
     )
     .await;
-    assert_eq!(
-        page.expect("a page")[0]["payload"]["requestId"],
-        question["requestId"]
-    );
+    let event = &page.expect("a page")[0]["payload"];
+    assert_eq!(event["requestId"], question["requestId"]);
+    assert_eq!(event["toolUseId"], question["toolUseId"]);
 
     let (ok, _, error) = rpc(
         &mut second,
@@ -1341,6 +1343,7 @@ impl AgentSession for TalkingSession {
                 worker_id: self.worker_id,
                 turn_id: turn_id.clone(),
                 request_id: "q".to_owned(),
+                tool_use_id: None,
                 tool: "Bash".to_owned(),
                 input: json!({ "command": "git push" }),
                 suggested_decision: None,

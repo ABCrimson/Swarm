@@ -202,6 +202,7 @@ export class EventLog {
       workerId,
       turnId,
       requestId: `req_${turnId}`,
+      toolUseId: `toolu_${turnId}_push`,
       tool: "Bash",
       input: { command: "git push origin swarm/lint-fixer" },
       message: "Claude wants to run: git push origin swarm/lint-fixer",

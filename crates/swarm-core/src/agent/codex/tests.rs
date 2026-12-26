@@ -3277,6 +3277,9 @@ async fn an_input_too_long_for_the_list_is_flagged_and_whole_in_its_event() {
     };
     assert_eq!(asked.request_id, open.request_id);
     assert_eq!(asked.input["command"], command);
+    // Its input names the call already.
+    assert_eq!((&asked.tool_use_id, &open.tool_use_id), (&None, &None));
+    assert_eq!(asked.input["itemId"], "cmd-1");
 
     session
         .respond_permission(open.request_id, PermissionDecision::Deny, None)

@@ -925,6 +925,7 @@ mod tests {
                 worker_id,
                 turn_id: "t1".to_string(),
                 request_id: "p1".to_string(),
+                tool_use_id: None,
                 tool: "Bash".to_string(),
                 input: serde_json::json!({}),
                 suggested_decision: Some(PermissionDecision::Deny),

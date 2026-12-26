@@ -439,6 +439,24 @@ describe("a tool call", () => {
     ]);
   });
 
+  it("is known by the id that a Claude Code question names, also where two are alike", () => {
+    render(<Harness />);
+    start();
+    call("c1");
+    call("c2");
+    fire("agent_permission_request", {
+      turnId: "t1",
+      requestId: "q1",
+      toolUseId: "c2",
+      tool: "Bash",
+      input: { command: "ls" },
+    });
+    resolved("q1", "user", { decision: "deny" });
+    result("c2", "Denied By The User");
+    const names = screen.getAllByLabelText(/^Tool Call/).map((el) => el.getAttribute("aria-label"));
+    expect(names).toEqual([expect.not.stringContaining("Not Run"), "Tool Call: Bash, Not Run"]);
+  });
+
   it("that was allowed and failed is an error, also in a turn that was stopped later", () => {
     render(<Harness />);
     start();

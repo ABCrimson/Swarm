@@ -121,6 +121,15 @@ export function wordsOf(content: unknown): string | null {
   return text(content) ?? text(fields(content).text);
 }
 
+/**
+ * The provider's id of the call that a question is about: its own field, or what Codex puts in the
+ * input. Null where the row names none, as those of older builds do not for Claude Code.
+ */
+export const askedCall = (ask: {
+  readonly toolUseId?: unknown;
+  readonly input?: unknown;
+}): string | null => text(ask.toolUseId) ?? text(fields(ask.input).itemId);
+
 const LOGIN_SHELL = /^(?:\/usr)?\/bin\/(?:ba|z)?sh -l?c (?=\S)/;
 /** Where Windows and the installers of PowerShell put a shell. */
 const SHELL_PLACES = [

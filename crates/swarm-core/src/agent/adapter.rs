@@ -278,6 +278,9 @@ pub struct OpenPermission {
     pub seq: Option<u64>,
     /// The turn that asks. For a Codex sub-agent, the sub-agent's own.
     pub turn_id: TurnId,
+    /// The provider's id of the call that it is about, as the event has it;
+    /// `None` for Codex, whose `input` names the call as `itemId`.
+    pub tool_use_id: Option<String>,
     /// The tool, as the event names it.
     pub tool: String,
     /// The event's input, or a part of it (see `input_truncated`).

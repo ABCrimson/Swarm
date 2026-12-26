@@ -3,6 +3,7 @@
 // so theirs follows from it here.
 
 import type { AgentTurnSettledPayload } from "#lib/agent-events";
+import { askedCall } from "#lib/recorder/payload";
 import type { AgentTranscriptItem, PermissionItem } from "#store/agent-sessions";
 
 type CallItem = Extract<AgentTranscriptItem, { kind: "tool_call" }>;
@@ -28,13 +29,11 @@ function neverAllowed({ by, state }: PermissionItem): boolean {
   return by !== undefined && by !== "provider";
 }
 
-/** Whether `ask` is about `call`: Codex names it; a Claude Code question has the same tool and input. */
+/** Whether `ask` is about `call`: it names it, but for one of an older build, which has the same tool and input. */
 function isAbout({ payload: ask }: PermissionItem, { payload: call }: CallItem): boolean {
-  const { input } = ask;
-  if (typeof input === "object" && input !== null && "itemId" in input) {
-    return input.itemId === call.toolUseId;
-  }
-  return ask.tool === call.name && JSON.stringify(input) === JSON.stringify(call.input);
+  const named = askedCall(ask);
+  if (named !== null) return named === call.toolUseId;
+  return ask.tool === call.name && JSON.stringify(ask.input) === JSON.stringify(call.input);
 }
 
 /** The question that held up each of the `calls` of one turn, by the call's row; the later one where the first was withdrawn. */

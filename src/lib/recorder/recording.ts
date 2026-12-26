@@ -50,6 +50,7 @@
 import { mayBeUnsent } from "#lib/agent-events";
 import type { DomainEvent } from "#lib/event-bus";
 import {
+  askedCall,
   count,
   fields,
   relativePath,
@@ -925,6 +926,8 @@ class Folding {
   #asked = new Map<string, number>();
   /** The request each unfinished tool call is held up by. */
   #heldUp = new Map<string, number>();
+  /** The call that a request says it is about, by the request's seq. */
+  #about = new Map<number, string>();
   #prompts = new Map<number, Prompt>();
   /** The seq of each message, by its id. */
   #sent = new Map<string, number>();
@@ -1495,17 +1498,15 @@ class Folding {
       this.#mark(event, at, detail, lane.id);
       return true;
     }
-    // Codex names the tool call; a Claude Code request is tied to its call only
-    // by asking for the same tool with the same input.
-    const call =
-      turn === null
-        ? null
-        : (text(input.itemId) ??
-          turn.calls.find(
-            ({ id, end, name, input: called }) =>
-              end === null && name === tool && !this.#heldUp.has(id) && sameValue(called, p.input),
-          )?.id ??
-          null);
+    const named = askedCall(p);
+    if (named !== null) this.#about.set(seq, named);
+    // Codex records each call that it asks about. Claude Code does not record a sub-agent's, and a row
+    // that names none is tied only by asking for the same tool with the same input.
+    const isCall = ({ id, end, name, input: called }: ToolCall): boolean =>
+      named !== null
+        ? id === named
+        : end === null && name === tool && !this.#heldUp.has(id) && sameValue(called, p.input);
+    const call = turn === null ? null : (text(input.itemId) ?? turn.calls.find(isCall)?.id ?? null);
     const known = lane.thread !== null || during !== null;
     this.#requests.set(seq, {
       seq,
@@ -1574,7 +1575,12 @@ class Folding {
       const request = this.#requests.get(seq);
       if (request?.outcome !== "waiting" || request.call !== null) continue;
       if (request.subagent !== null) continue;
-      if (request.tool !== name || !sameValue(request.input, input)) continue;
+      const named = this.#about.get(seq);
+      const same =
+        named === undefined
+          ? request.tool === name && sameValue(request.input, input)
+          : named === call;
+      if (!same) continue;
       this.#requests.set(seq, { ...request, call });
       this.#heldUp.set(call, seq);
       return;

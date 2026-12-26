@@ -570,6 +570,27 @@ describe("a question", () => {
   });
 });
 
+describe("the call that a question is about", () => {
+  const held = (...rows: readonly Row[]) =>
+    [...foldLog(log(sent("a"), began("t", "a", 1), ...rows)).requests.values()].map(
+      (request) => request.call,
+    );
+
+  it("is the one it names, also where an earlier one asks for the same", () => {
+    const twice = [call("c1", 1), call("c2", 1)];
+    expect(held(...twice, ask(1, { toolUseId: "c2" }))).toEqual(["c2"]);
+    // A row of an older build names none, and gets the first that is alike.
+    expect(held(...twice, ask(1))).toEqual(["c1"]);
+    expect(held(ask(1, { toolUseId: "c2" }), ...twice)).toEqual(["c2"]);
+  });
+
+  it("is none where it names one that is not recorded, as a sub-agent's", () => {
+    expect(held(call("c1", 1), ask(1, { toolUseId: "of-a-sub-agent" }), call("c2", 1))).toEqual([
+      null,
+    ]);
+  });
+});
+
 describe("folding in pieces", () => {
   const rows = log(
     sent("a", { prompt: "Hello", promptBytes: 5 }),

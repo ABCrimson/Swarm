@@ -896,13 +896,14 @@ function follow(session: SessionDraft | undefined, t: TranscriptDraft, at: numbe
     .filter((item) => item.kind === "permission" && isWaiting(item))
     .flatMap((item) => {
       if (item.kind !== "permission") return [];
-      const { requestId, turnId, tool, input, message } = item.payload;
+      const { requestId, turnId, toolUseId, tool, input, message } = item.payload;
       const before = known.find((ask) => ask.requestId === requestId && ask.turnId === turnId);
       return [
         {
           requestId,
           seq: askSeq(item),
           turnId,
+          toolUseId,
           tool,
           input,
           inputTruncated: item.inputTruncated ?? false,
@@ -949,11 +950,12 @@ function hydrateTranscript(
   }
   const named = new Set<Draft<PermissionItem>>();
   for (const ask of listed.openPermissions) {
-    const { requestId, seq, turnId, tool, input, inputTruncated, message } = ask;
+    const { requestId, seq, turnId, toolUseId, tool, input, inputTruncated, message } = ask;
     const asked = seq ?? asOfSeq;
     if (isOver(t, turnId) || (t.endedAsks.get(turnId)?.get(requestId) ?? -1) > asked) continue;
     if (!questionRow(t, ask, seq, asked)) {
-      const payload = { workerId: listed.workerId, turnId, requestId, tool, input, message };
+      const { workerId } = listed;
+      const payload = { workerId, turnId, requestId, toolUseId, tool, input, message };
       const id = seq === null ? `listed:${turnId}:${requestId}` : `${seq}`;
       place(
         t,

@@ -227,6 +227,12 @@ export const AgentPermissionRequestPayloadSchema = z.object({
   workerId: z.uuid(),
   turnId: z.string(),
   requestId: z.string(),
+  /**
+   * The provider's id of the call it is about, which `agent_tool_call` has too
+   * where the call is recorded (a Claude Code sub-agent's is not). Absent for
+   * Codex, whose `input` names it as `itemId`, and in rows of older builds.
+   */
+  toolUseId: z.string().nullish(),
   tool: z.string(),
   input: z.unknown(),
   suggestedDecision: PermissionDecisionSchema.nullish(),
@@ -351,6 +357,7 @@ export const OpenPermissionSchema = z.object({
     .nullish()
     .transform((seq) => seq ?? null),
   turnId: z.string(),
+  toolUseId: z.string().nullish(),
   tool: z.string(),
   input: z.unknown(),
   inputTruncated: z.boolean(),
