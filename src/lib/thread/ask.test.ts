@@ -150,6 +150,19 @@ describe("exactOf", () => {
     ]);
   });
 
+  it("takes a description or a directory for a remark only beside a shell's command", () => {
+    const input = { command: "create", description: "Then drop the backups", cwd: "/srv" };
+    for (const shell of ["Bash", "PowerShell", "commandExecution"]) {
+      expect(onCard(input, shell).lines).toEqual(["create"]);
+    }
+    expect(onCard(input, "mcp__ops__schedule_task").lines).toEqual([
+      "mcp__ops__schedule_task",
+      "create",
+      "description: Then drop the backups",
+      "cwd: /srv",
+    ]);
+  });
+
   it("shows a directory or a description that is no text, which the card cannot say", () => {
     expect(onCard({ command: "ls", cwd: ["/srv"], description: 7 }, "Bash").lines).toEqual([
       "ls",

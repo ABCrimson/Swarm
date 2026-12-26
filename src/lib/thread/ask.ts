@@ -89,19 +89,22 @@ export async function readEvidence(
 /** Codex's fields that only say which request it is. */
 const CODEX_NAMES = new Set(["approvalId", "itemId", "startedAtMs", "threadId", "turnId"]);
 
-/** The fields beside a command or a patch that a card says in words of its own. */
+/** The fields beside a shell's command, or a patch of Codex's, that a card says in words of its own. */
 export type CardSays = ReadonlySet<"cwd" | "description" | "reason">;
 
 /**
  * Whether a field beside a command or a patch may be left out of the lines: the
- * card says it, as text. Another tool's field may bear one of Codex's names and
- * change what runs, so those, and the reason, count only in a request of
- * Codex's. Its `kind` is left out only for a command: `writeStdin` types into a
+ * card says it, as text. A directory and a description say where a shell runs
+ * and what the agent thinks of it; to another tool they are what it acts on.
+ * Such a tool's field may bear one of Codex's names, too, and change what runs,
+ * so those, and the reason, count only in a request of Codex's. Its `kind` is left out only for a command: `writeStdin` types into a
  * terminal that already runs.
  */
-function saidElsewhere(name: string, value: unknown, codex: boolean, card: CardSays): boolean {
-  if (name === "cwd" || name === "description" || (codex && name === "reason")) {
-    return card.has(name) && text(value) !== null;
+function saidElsewhere(name: string, value: unknown, tool: string, card: CardSays): boolean {
+  const codex = CODEX_ASKS.has(tool);
+  const isRemark = name === "cwd" || name === "description" ? SHELLS.has(tool) : codex;
+  if (name === "cwd" || name === "description" || name === "reason") {
+    return isRemark && card.has(name) && text(value) !== null;
   }
   return codex && (CODEX_NAMES.has(name) || (name === "kind" && value === "command"));
 }
@@ -160,7 +163,6 @@ const NOTHING: CardSays = new Set();
  */
 export function exactOf(all: Evidence, tool: string, card?: CardSays): Exact {
   const { command, changes } = fields(all);
-  const codex = CODEX_ASKS.has(tool);
   const typed = text(command);
   const patch = tool === PATCH && isPatch(changes) ? changes : null;
   const first = typed !== null ? "command" : patch !== null ? "changes" : null;
@@ -170,7 +172,7 @@ export function exactOf(all: Evidence, tool: string, card?: CardSays): Exact {
   const folded: string[][] = [];
   for (const [field, value] of Object.entries(all)) {
     if (value == null || field === first) continue;
-    if (first !== null && saidElsewhere(field, value, codex, card ?? NOTHING)) continue;
+    if (first !== null && saidElsewhere(field, value, tool, card ?? NOTHING)) continue;
     const lines = linesOf(`${field}: ${shown(value)}`);
     if (folds && isForPrograms(field, value)) folded.push(lines);
     else rest.push(...lines);

@@ -1,5 +1,5 @@
-// How a text is read on by presses at one place: the lines that were not on
-// screen whole come to the top of its view. The text stands in a well that
+// How a text is read on by presses at one place: the first row that was not
+// shown yet comes to the top of its view. The text stands in a well that
 // scrolls, or grows whole in a body that scrolls (shell.css), and in a window
 // that is very low in both.
 
@@ -11,24 +11,18 @@ export interface Edges {
 
 /** What an engine rounds. */
 const SLACK_PX = 0.5;
-/** With more lines than this in view, the last one that was read stays on top of the next. */
-const FEW_LINES = 3;
+/** With more rows than this in view over the next one, the last of them stays on top of it. */
+const FEW_ROWS = 3;
 
 /**
- * How far to scroll so that the first line of `text` that is not whole in
- * `view` comes to its top: by a line at least, and 0 once the last line stands
- * whole in it. Where the text is past, its last line comes back to the top.
- * `line` is the height of each of its lines.
+ * How far to scroll so that `next`, a row of the text that begins at `start`,
+ * comes to the top of the view, which begins at `view`: back, too, where it was
+ * passed.
  */
-export function stepOn(text: Edges, view: Edges, line: number): number {
-  // Counted from the end, whose place is exact: far lines may stand at a height that is a guess.
-  const below = Math.ceil((text.bottom - view.bottom - SLACK_PX) / line);
-  if (below <= 0) return Math.min(0, text.bottom - line - view.top);
-  const next = Math.max(text.top, text.bottom - below * line);
-  const read = Math.floor((next - Math.max(view.top, text.top) + SLACK_PX) / line);
-  const step = next - view.top - (read > FEW_LINES ? line : 0);
-  // A view of less than a line would stand still.
-  return step > SLACK_PX ? step : line;
+export function stepTo(next: Edges, start: number, view: number): number {
+  const height = next.bottom - next.top;
+  const read = Math.floor((next.top - Math.max(view, start) + SLACK_PX) / height);
+  return next.top - view - (read > FEW_ROWS ? height : 0);
 }
 
 const by = (element: Element, top: number): void => {
@@ -58,21 +52,20 @@ function viewOf(well: Element, body: Element): Edges {
 }
 
 /** Whether all of `row` stands in the view. */
-export function isInView(well: Element, body: Element, row: Element): boolean {
+export function isInView(well: Element, body: Element, { top, bottom }: Edges): boolean {
   const view = viewOf(well, body);
-  const { top, bottom } = row.getBoundingClientRect();
   return top >= view.top - SLACK_PX && bottom <= view.bottom + SLACK_PX;
 }
 
-/** One press: brings the lines that follow what is read into sight. `end` lies over the last line of `text`. */
-export function readOn(well: Element, body: Element, text: Element, end: Element): void {
+/** One press: brings `next`, a row of `text`, to the top of the view. */
+export function readOn(well: Element, body: Element, text: Element, next: Edges): void {
+  const before = text.getBoundingClientRect().top;
   showWell(well, body);
   const scroller = scrolls(well) ? well : body;
-  const [view, outer] = [scroller.getBoundingClientRect(), body.getBoundingClientRect()];
-  const { top } = text.getBoundingClientRect();
-  const { bottom, height } = end.getBoundingClientRect();
-  const seen = { top: view.top, bottom: Math.min(view.bottom, outer.bottom) };
-  by(scroller, stepOn({ top, bottom }, seen, height));
+  const start = text.getBoundingClientRect().top;
+  const moved = start - before;
+  const row = { top: next.top + moved, bottom: next.bottom + moved };
+  by(scroller, stepTo(row, start, scroller.getBoundingClientRect().top));
 }
 
 /** To the end of all there is, or as near to it as leaves the last line on screen. */
@@ -92,6 +85,6 @@ export function readFromStart(well: Element, body: Element): void {
 /** Back to the first rows of the text, which `start` lies over. What stands above them goes where it leaves no room for all of them. */
 export function readStart(well: Element, body: Element, start: Element): void {
   readFromStart(well, body);
-  if (isInView(well, body, start)) return;
+  if (isInView(well, body, start.getBoundingClientRect())) return;
   by(body, start.getBoundingClientRect().top - body.getBoundingClientRect().top);
 }

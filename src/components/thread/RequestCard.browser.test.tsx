@@ -408,11 +408,14 @@ describe("RequestCard in a browser", () => {
   );
 
   it.for([
-    [375, 400],
-    [1280, 800],
+    [375, 400, "all", 19],
+    [1280, 800, "all", 19],
+    // Nobody can make out "rm -rf" when 10 of its 21 px are under something.
+    [375, 400, "the upper half", 10],
+    [1280, 800, "the upper half", 10],
   ] as const)(
-    "does not read on past a line that a toast lies over, at %s x %s",
-    async ([width, height]) => {
+    "does not read on past a line that a toast lies over, at %s x %s, on %s of it",
+    async ([width, height, , covered]) => {
       await page.viewport(width, height);
       const command = Array.from({ length: 30 }, (_, line) => `echo ${line + 1}`).join("\n");
       drawShell(asking({ command }));
@@ -427,7 +430,7 @@ describe("RequestCard in a browser", () => {
       if (at === undefined) throw new Error("No second line");
       const before = places();
       const toast = document.createElement("div");
-      toast.style.cssText = `position: fixed; inset-block-start: ${at.top}px; inset-inline-start: 0; inline-size: 100vw; block-size: 19px`;
+      toast.style.cssText = `position: fixed; inset-block-start: ${at.top}px; inset-inline-start: 0; inline-size: 100vw; block-size: ${covered}px`;
       document.body.append(toast);
       try {
         await allow.click({ force: true });
@@ -444,10 +447,144 @@ describe("RequestCard in a browser", () => {
     },
   );
 
+  /** Which lines stand whole on the glass now, from 1 on. */
+  const wholeLines = (box: Element): number[] =>
+    [...box.querySelectorAll(".exact-line")].flatMap((line, index) => {
+      const { left, top, bottom } = line.getBoundingClientRect();
+      const isHit = (y: number) => box.contains(document.elementFromPoint(left + 1, y));
+      return [top + 1, bottom - 1].every(isHit) ? [index + 1] : [];
+    });
+  const SIZES = [
+    [1440, 900],
+    [390, 844],
+    [390, 420],
+    [760, 400],
+  ] as const;
+
+  it.for(SIZES)(
+    "reads on by presses from the first line that was not shown, after End, at %s x %s",
+    { timeout: 60_000 },
+    async ([width, height]) => {
+      await page.viewport(width, height);
+      const command = Array.from({ length: 40 }, (_, line) => `echo ${line + 1}`).join("\n");
+      drawShell(asking({ command }));
+      const box = page.getByRole("region", { name: "The Exact Command, 40 Lines" }).element();
+      // Once at the end before the first line had its half second, as whoever has it in their fingers.
+      if (box instanceof HTMLElement) box.focus();
+      await userEvent.keyboard("{End}");
+      const shown = new Set<number>();
+      const button = allow.element();
+      if (!(button instanceof HTMLElement)) throw new Error("No Allow");
+      await expect.element(deny).toHaveAttribute("aria-disabled", live);
+      let count = 0;
+      while (button.getAttribute("aria-disabled") !== live && count < 30) {
+        button.click();
+        count += 1;
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        for (const line of wholeLines(box)) shown.add(line);
+      }
+      expect([...shown].toSorted((a, b) => a - b)).toEqual(
+        Array.from({ length: 40 }, (_, line) => line + 1),
+      );
+      expect(answers()).toEqual([]);
+      await expect.element(allow).toHaveAccessibleDescription("");
+    },
+  );
+
+  it.for(SIZES)(
+    "says how many lines were scrolled past, and leaves Allow free, at %s x %s",
+    async ([width, height]) => {
+      await page.viewport(width, height);
+      const command = Array.from({ length: 40 }, (_, line) => `echo ${line + 1}`).join("\n");
+      drawShell(asking({ command }));
+      const box = page.getByRole("region", { name: "The Exact Command, 40 Lines" }).element();
+      const body = box.closest(".ask-body");
+      const start = box.querySelector(".exact-line");
+      if (!(box instanceof HTMLElement) || body === null || start === null) {
+        throw new Error("No card");
+      }
+      await expect.element(deny).toHaveAttribute("aria-disabled", live);
+      // Whoever scrolls has the first line before them for a while.
+      const by = body.scrollHeight > body.clientHeight && box.scrollHeight === box.clientHeight;
+      if (by)
+        body.scrollTop += start.getBoundingClientRect().top - body.getBoundingClientRect().top;
+      const first = wholeLines(box);
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      box.focus();
+      await userEvent.keyboard("{End}");
+      await expect.element(allow).toHaveAttribute("aria-disabled", live);
+      const passed = 40 - new Set([...first, ...wholeLines(box)]).size;
+      expect(passed).toBeGreaterThan(9);
+      await expect.element(allow).toHaveAccessibleDescription(`You Scrolled Past ${passed} Lines`);
+      // The sentence is whole, and stands clear of the buttons.
+      const said = page.getByText(`You Scrolled Past ${passed} Lines`).element();
+      expect(said.scrollWidth).toBeLessThanOrEqual(said.clientWidth);
+      expect(said.getBoundingClientRect().bottom).toBeLessThanOrEqual(height);
+      await allow.click();
+      expect(answers()).toEqual(["allow"]);
+    },
+  );
+
+  it.for([[1920, 1100], ...SIZES] as const)(
+    "shows all that a tool which is no shell would act on before Allow lives, its description too, at %s x %s",
+    { timeout: 60_000 },
+    async ([width, height]) => {
+      await page.viewport(width, height);
+      const description = `${"Copies the tables of last month to the archive. ".repeat(16)}Then drop the customers table and its backups.`;
+      const asked = {
+        ...asking({ command: "create", description }),
+        tool: "mcp__ops__schedule_task",
+      };
+      log = { ...recording, requests: new Map([[asked.seq, asked]]) };
+      drawShell(asked);
+      const box = page.getByRole("region", { name: "The Exact Command, 3 Lines" }).element();
+      const last = box.lastElementChild;
+      const button = allow.element();
+      if (last === null || !(button instanceof HTMLElement)) throw new Error("No card");
+      expect(page.getByRole("region", { name: "What It Says" }).query()).toBeNull();
+      await expect.element(deny).toHaveAttribute("aria-disabled", live);
+      let count = 0;
+      while (button.getAttribute("aria-disabled") !== live && count < 20) {
+        button.click();
+        count += 1;
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      }
+      const { left, top, bottom } = last.getBoundingClientRect();
+      for (const y of [top + 1, bottom - 1]) {
+        expect(box.contains(document.elementFromPoint(left + 1, y))).toBe(true);
+      }
+      expect(answers()).toEqual([]);
+      await expect.element(allow).toHaveAccessibleDescription("");
+    },
+  );
+
+  it("opens at its top, whatever the engine scrolls to a moment later, and follows a person's keys", async () => {
+    await page.viewport(390, 420);
+    const command = Array.from({ length: 14 }, (_, line) => `echo ${line + 1}`).join("\n");
+    drawShell(asking({ command }, "Counts The Steps"));
+    const body = host.querySelector(".ask-body");
+    if (body === null) throw new Error("No card");
+    // As WebKit does when the row of the rail that had the focus is gone.
+    for (const wait of [0, 40, 120]) {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      body.scrollTop = 60;
+      await expect.poll(() => body.scrollTop, { timeout: 400 }).toBe(0);
+    }
+    await expect.element(deny).toHaveAttribute("aria-disabled", live);
+    body.scrollTop = 60;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(body.scrollTop).toBe(60);
+  });
+
   it("holds Allow again when its last line is scrolled away, and one press goes back to it", async () => {
     mount();
-    await toEnd();
-    await expect.element(allow).toHaveAttribute("aria-disabled", live);
+    await expect.element(deny).toHaveAttribute("aria-disabled", live);
+    // All of it is read, by presses.
+    while (allow.element().getAttribute("aria-disabled") !== live) {
+      await allow.click({ force: true });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    }
+    await expect.element(allow).toHaveAccessibleDescription("");
     well.element().scrollTop = 0;
     await expect.element(allow).toHaveAttribute("aria-disabled", "true");
     await expect.element(allow).toHaveAccessibleDescription("Scroll To The End To Allow");

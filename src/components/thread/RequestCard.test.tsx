@@ -54,7 +54,7 @@ function rowFor(request: PermissionRequest): ThreadRow {
   };
 }
 
-/** jsdom lays nothing out: a well of 226 px with 17 lines of 21 px in it, 8 px from its edges, in a body around it. */
+/** jsdom lays nothing out: a well of 226 px with 17 lines of 21 px in it, 8 px from its edges, in a body around it. It scrolls. */
 function layOut(well: HTMLElement): void {
   const [text, end] = well.children;
   const body = well.closest(".ask-body");
@@ -63,11 +63,21 @@ function layOut(well: HTMLElement): void {
   for (const [element, top, height] of [
     [body, 0, 400],
     [well, 100, 226],
-    [text, 108, 17 * 21],
-    [start, 108, 21],
-    [end, 108 + 16 * 21, 21],
   ] as const) {
     vi.spyOn(element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, top, 600, height));
+  }
+  const lines = [...well.querySelectorAll(".exact-line")];
+  const block = well.querySelector(".exact-block") ?? text;
+  for (const [element, line, height] of [
+    [text, 0, 17 * 21],
+    [block, 0, 17 * 21],
+    [start, 0, 21],
+    [end, 16, 21],
+    ...lines.map((one, index) => [one, index, 21] as const),
+  ] as const) {
+    vi.spyOn(element, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 108 + line * 21 - well.scrollTop, 600, height),
+    );
   }
   vi.spyOn(document, "elementFromPoint").mockReturnValue(well);
   well.style.overflowY = "auto";
@@ -269,7 +279,12 @@ describe("RequestCard", () => {
     const well = screen.getByRole("region", { name: /The Exact Command/ });
     layOut(well);
     await wait(ARMED);
+    // All of it was read.
+    well.scrollTop = 147;
+    await wait(ARMED);
     expect(button("Allow Once")).toHaveAttribute("aria-disabled", "false");
+    expect(button("Allow Once")).toHaveAccessibleDescription("");
+    well.scrollTop = 0;
     act(() => setIntersecting(false));
     expect(button("Allow Once")).toHaveAttribute("aria-disabled", "true");
     expect(button("Allow Once")).toHaveAccessibleDescription("Scroll To The End To Allow");
@@ -281,6 +296,76 @@ describe("RequestCard", () => {
     await wait(500);
     press("Allow Once");
     expect(answers()).toEqual(["allow"]);
+  });
+
+  it("says how many lines were scrolled past, lives all the same, and reads them on by presses", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    const well = screen.getByRole("region", { name: /The Exact Command/ });
+    layOut(well);
+    await wait(ARMED);
+    // The last two lines alone, by a flick over the five before them.
+    well.scrollTop = 15 * 21 + 8;
+    await wait(ARMED);
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "false");
+    expect(button("Allow Once")).toHaveAccessibleDescription("You Scrolled Past 5 Lines");
+    // Whoever goes back and presses on begins where the gap does.
+    well.scrollTop = 0;
+    act(() => setIntersecting(false));
+    press("Allow Once");
+    expect(well.scrollTop).toBe(8 + 9 * 21);
+    act(() => setIntersecting(true));
+    await wait(ARMED);
+    expect(button("Allow Once")).toHaveAccessibleDescription("");
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+  });
+
+  it("does not read on past lines whose half second runs", async () => {
+    show();
+    const well = screen.getByRole("region", { name: /The Exact Command/ });
+    layOut(well);
+    await wait(0);
+    act(() => setIntersecting(true, well.querySelector(".exact-start > i") ?? well));
+    act(() => setIntersecting(true, well.querySelector(".exact-start > i:last-child") ?? well));
+    await wait(ARMED);
+    well.scrollTop = 100;
+    await wait(300);
+    press("Allow Once");
+    expect(well.scrollTop).toBe(100);
+    await wait(ARMED);
+    press("Allow Once");
+    expect(well.scrollTop).toBeGreaterThan(100);
+    expect(respond).not.toHaveBeenCalled();
+  });
+
+  it("opens at its top, whatever scrolls it before it answers, unless a person does", async () => {
+    show();
+    const body = document.querySelector(".ask-body");
+    if (body === null) throw new Error("No card");
+    const scroll = (top: number): void => {
+      body.scrollTop = top;
+      fireEvent.scroll(body);
+    };
+    scroll(60);
+    expect(body.scrollTop).toBe(0);
+    // The key that opened the thread is still down.
+    fireEvent.keyDown(body, { key: "Enter", repeat: true });
+    scroll(60);
+    expect(body.scrollTop).toBe(0);
+    fireEvent.wheel(body);
+    scroll(60);
+    expect(body.scrollTop).toBe(60);
+  });
+
+  it("scrolls as it is told to once its first half second is over", async () => {
+    show();
+    const body = document.querySelector(".ask-body");
+    if (body === null) throw new Error("No card");
+    await wait(500);
+    body.scrollTop = 60;
+    fireEvent.scroll(body);
+    expect(body.scrollTop).toBe(60);
   });
 
   it("is not allowed while something lies over the last line, not even in the moment of the press", async () => {
@@ -584,16 +669,39 @@ describe("RequestCard", () => {
     expect(document.querySelector(".exact")).not.toHaveTextContent("reason");
   });
 
-  it("names a tool that is no shell, though it takes a command, and says what the lines leave out", () => {
+  it("names a tool that is no shell, though it takes a command, and leaves none of its fields out", () => {
     const input = { command: "ls\u202E", description: "Ship It", target: "production" };
     const request = { ...long, seq: 1, tool: "mcp__harbor__deploy", input, reason: "Deploy" };
     feed.recording = { ...recording, requests: new Map([[1, request]]) };
     show(request);
     expect(screen.getByText("Claude Code Asks For Permission")).toBeVisible();
     expect(screen.getByText("Deploy")).toBeVisible();
-    expect(screen.getByText("Ship It")).toBeVisible();
+    const well = screen.getByRole("region", { name: "The Exact Command, 4 Lines" });
+    expect(well).toHaveTextContent(
+      "mcp__harbor__deploy ls\\u202E description: Ship It target: production",
+    );
+    // It is input that the tool acts on, and no remark beside it.
+    expect(screen.getByRole("region", { name: "What It Says" })).not.toHaveTextContent("Ship It");
+  });
+
+  it("puts the directory that such a tool takes among the lines, whichever it is", () => {
+    const cwd = "/home/dev/.swarm/worktrees/tern/w-1";
+    const input = { command: "wipe", cwd };
+    const request = { ...long, seq: 1, tool: "mcp__harbor__deploy", input };
+    feed.recording = { ...recording, requests: new Map([[1, request]]) };
+    show(request);
     const well = screen.getByRole("region", { name: "The Exact Command, 3 Lines" });
-    expect(well).toHaveTextContent("mcp__harbor__deploy ls\\u202E target: production");
+    expect(well).toHaveTextContent(`mcp__harbor__deploy wipe cwd: ${cwd}`);
+    expect(screen.queryByText("Runs In")).toBeNull();
+    expect(screen.getByText("Worktree")).toBeVisible();
+  });
+
+  it("says a shell's description beside its lines", () => {
+    const request = { ...long, seq: 1, input: { command: "ls", description: "Look Around" } };
+    feed.recording = { ...recording, requests: new Map([[1, request]]) };
+    show(request);
+    expect(screen.getByRole("region", { name: "What It Says" })).toHaveTextContent("Look Around");
+    expect(screen.getByRole("region", { name: "The Exact Command, 1 Line" })).toBeVisible();
   });
 
   it("spells the marks that would pile up over another line of the command", () => {

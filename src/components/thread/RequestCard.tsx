@@ -5,6 +5,7 @@ import { ARMING_DELAY_MS, useArmed } from "#hooks/useArmed";
 import { focusTile, useHandOff } from "#hooks/useHandOff";
 import { useNow } from "#hooks/useNow";
 import { useRecorderFeed } from "#hooks/useRecorderFeed";
+import { useShownRows } from "#hooks/useShownRows";
 import { useShownToEnd } from "#hooks/useShownToEnd";
 import type { PermissionDecision } from "#lib/agent-events";
 import {
@@ -28,6 +29,7 @@ import {
   exactOf,
   readEvidence,
   recordedEvidence,
+  SHELLS,
 } from "#lib/thread/ask";
 import { directionRuns } from "#lib/thread/bidi";
 import { isLogged } from "#lib/thread/live";
@@ -204,6 +206,10 @@ const holdOf = (what: string, place: ReturnType<typeof useShownToEnd>["at"], to:
     glass: "",
   })[place];
 
+/** Beside an Allow that lives although lines were scrolled past. */
+const pastOf = (passed: number): string =>
+  passed === 0 ? "" : `You Scrolled Past ${pluralize("Line", passed)}`;
+
 /** When the provider answers by itself. A component of its own: it alone renders every second. */
 function Expiry({ at }: { readonly at: number }): React.ReactElement {
   const now = useNow(1000);
@@ -243,6 +249,41 @@ function usePause(): {
       timer.current = setTimeout(() => set(false), ARMING_DELAY_MS);
     },
   };
+}
+
+/** What a person scrolls the card with. */
+const MOVES = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+
+/**
+ * Opens `bodyRef` at its top. WebKit brings what was focused into view a moment
+ * later, and by then the card may have taken the focus: who asks, the deadline
+ * and the reason would stand above the edge. For the half second in which
+ * nothing answers, nobody but a person scrolls it.
+ */
+function useOpensAtTop(bodyRef: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (body === null) return;
+    const toTop = (): void => {
+      if (body.scrollTop !== 0) body.scrollTop = 0;
+    };
+    toTop();
+    const opened = new AbortController();
+    const { signal } = opened;
+    const timer = setTimeout(() => opened.abort(), ARMING_DELAY_MS);
+    body.addEventListener("scroll", toTop, { signal });
+    const isMoved = (event: Event): void => {
+      // The key that opened the thread may still be down.
+      if (!(event instanceof KeyboardEvent && event.repeat)) opened.abort();
+    };
+    for (const type of MOVES) {
+      body.addEventListener(type, isMoved, { signal, passive: true });
+    }
+    return () => {
+      clearTimeout(timer);
+      opened.abort();
+    };
+  }, [bodyRef]);
 }
 
 /**
@@ -383,9 +424,10 @@ function PathText({ path }: { readonly path: string }): React.ReactNode {
  * when the last line of what it allows was on the glass for as long, and is
  * there when the press begins and when it ends. The first line, which names the
  * tool or begins the command, must have been there for as long once. A press on
- * a held Allow reads on instead. Deny waits only for the card to stand still,
- * because refusing what nobody has read is safe. Key it by the request's `seq`:
- * another question is another card.
+ * a held Allow reads on instead, from the first row that was not shown yet.
+ * Whoever scrolls past lines may allow, and is told how many. Deny waits only
+ * for the card to stand still, because refusing what nobody has read is safe.
+ * Key it by the request's `seq`: another question is another card.
  */
 export function RequestCard({
   thread,
@@ -412,9 +454,6 @@ export function RequestCard({
     ...watch,
     whole: evidence !== null,
   });
-  /** Whether the last line was shown once: whoever has read on to it goes back there by one press. */
-  const [readOnce, setReadOnce] = useState(false);
-  if (shown && !readOnce) setReadOnce(true);
   /** Why the last press did not read on: lines that it would have scrolled away cannot be read. */
   const [stuck, setStuck] = useState<Exclude<typeof at, "glass"> | null>(null);
   useEffect(() => {
@@ -441,6 +480,32 @@ export function RequestCard({
   const answered = useAnswers((s) => s.answers.get(request.seq));
   const open = answered === undefined || answered.state === "failed";
   useHandOff(cardRef);
+  useOpensAtTop(bodyRef);
+
+  const all = evidence ?? { ...fields(request.input) };
+  const isShell = SHELLS.has(request.tool);
+  const { cwd, description, reason } = fields(all);
+  /** Where a shell would run, as far as the request says it: to another tool its `cwd` is a field like any. */
+  const runsIn = isShell ? cwd : null;
+  // Any place but the thread's own worktree is one of the lines, which have to be read. A request that names none
+  // may run elsewhere: Claude Code's shell stays where the command before it went.
+  const isOwn = runsIn == null || runsIn === thread.worktreePath;
+  const place = evidence === null || !isOwn ? null : thread.worktreePath;
+  const card: CardSays = new Set(["description", "reason", ...(isOwn ? (["cwd"] as const) : [])]);
+  const { what, lines, folded } = exactOf(all, request.tool, card);
+  const count = lines.length === 1 ? "1 Line" : `${lines.length} Lines`;
+  // What the lines leave out beside a command or a patch is said here, from where they leave it out.
+  const why = CODEX_ASKS.has(request.tool) ? text(reason) : null;
+  const remark = isShell ? text(description) : null;
+  const said = new Set(
+    [request.reason, ...(what === "Request" ? [] : [remark, why])].filter((one) => one !== null),
+  );
+  const rows = useShownRows(wellRef, {
+    count: lines.length,
+    whole: evidence !== null,
+    dwell: ARMING_DELAY_MS,
+    aroundRef: bodyRef,
+  });
 
   const seen = evidence !== null && begun && shown;
   const note = (): void => {
@@ -465,16 +530,21 @@ export function RequestCard({
     // The half second of the first line runs, and nobody reads past it.
     if (!begun && start.at === "glass") return;
     // Whoever jumped to the end has not seen what it is the end of.
-    if (!begun && (shown || !isInView(well, body, first))) readStart(well, body, first);
-    else {
+    if (!begun && (shown || !isInView(well, body, first.getBoundingClientRect()))) {
+      readStart(well, body, first);
+    } else {
       const seenNow = inView();
       if (seenNow !== "glass") {
         setStuck(seenNow);
         return;
       }
-      if (readOnce && begun) readToEnd(well, body, last);
-      else readOn(well, body, words, last);
+      const next = rows.next();
+      // As for the first line: its half second runs.
+      if (next !== null && isInView(well, body, next)) return;
+      if (next === null) readToEnd(well, body, last);
+      else readOn(well, body, words, next);
     }
+    rows.look();
     again();
   };
   /** Home and End jump. WebKitGTK glides there, and stops on the way when the blocks that it passes are laid out and grow. */
@@ -507,40 +577,28 @@ export function RequestCard({
       send("allow");
       return;
     }
+    if (!early && !read) {
+      readFurther();
+      setTold(true);
+    }
+    // After what was scrolled to: its half second is over when the pause is.
     held.pause();
-    if (early || read) return;
-    readFurther();
-    setTold(true);
   };
 
-  const all = evidence ?? { ...fields(request.input) };
-  const { cwd, description, reason } = fields(all);
-  // Any place but the thread's own worktree is one of the lines, which have to be read. A request that names none
-  // may run elsewhere: Claude Code's shell stays where the command before it went.
-  const isOwn = cwd == null || cwd === thread.worktreePath;
-  const place = evidence === null || !isOwn ? null : thread.worktreePath;
-  const card: CardSays = new Set(["description", "reason", ...(isOwn ? (["cwd"] as const) : [])]);
-  const { what, lines, folded } = exactOf(all, request.tool, card);
-  const count = lines.length === 1 ? "1 Line" : `${lines.length} Lines`;
-  // What the lines leave out beside a command or a patch is said here, from where they leave it out.
-  const why = CODEX_ASKS.has(request.tool) ? text(reason) : null;
-  const said = new Set(
-    [request.reason, ...(what === "Request" ? [] : [text(description), why])].filter(
-      (one) => one !== null,
-    ),
-  );
   /** Why the log could not give the whole request. */
   const unread = evidence === null && failure !== null ? escapeForDisplay(failure) : null;
   // One short line, whose room is always kept: the buttons beside it must not move for it.
   const hold =
     evidence !== null
-      ? !known || seen
+      ? !known
         ? ""
-        : stuck !== null
-          ? holdOf(what, stuck, "End")
-          : shown
-            ? holdOf(what, start.at, "Start")
-            : holdOf(what, at, "End")
+        : seen
+          ? pastOf(rows.passed)
+          : stuck !== null
+            ? holdOf(what, stuck, "End")
+            : shown
+              ? holdOf(what, start.at, "Start")
+              : holdOf(what, at, "End")
       : unread !== null
         ? ""
         : isLogged(request)
@@ -604,7 +662,7 @@ export function RequestCard({
         <dl className="ask-facts">
           {thread.tier !== null && <Fact name="Why It Asks">Trust Tier {titled(thread.tier)}</Fact>}
           {place !== null && (
-            <Fact name={cwd == null ? "Worktree" : "Runs In"}>
+            <Fact name={runsIn == null ? "Worktree" : "Runs In"}>
               <code dir="ltr">
                 <PathText path={place} />
               </code>

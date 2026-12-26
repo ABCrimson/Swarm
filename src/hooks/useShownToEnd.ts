@@ -8,11 +8,17 @@ function inSight(x: number, y: number): boolean {
   return x >= offsetLeft && x <= offsetLeft + width && y >= offsetTop && y <= offsetTop + height;
 }
 
+/** The upper and the lower edge of a box from the top of the window, in pixels. */
+interface Edges {
+  readonly top: number;
+  readonly bottom: number;
+}
+
 /**
  * Where a row is that is on screen by its geometry. `glass`: at both its ends
  * and in its middle, along its first and its last pixels, a pointer would hit
- * something of `well` there, and so it would in the middle of every row above it
- * that stands whole in the view. `covered`: something lies over one of them,
+ * something of `well` there, and so it would on every row above it that stands
+ * whole in the view. `covered`: something lies over one of them,
  * whatever it is, a button, a toast, a menu or a dialog, or a part of the text
  * is wider than the well. `zoomed`: the page is
  * zoomed in so far that no whole row is in sight at once.
@@ -22,38 +28,59 @@ type Seen = "covered" | "zoomed" | "glass";
 /** What an engine rounds. */
 const SLACK_PX = 0.5;
 
-/** The middle of every row that stands whole between `from` and `to`, counted up from `last`. */
-function middles(last: DOMRect, from: number, to: number): number[] {
+/** Whether no edge of the view cuts the row: nobody reads one that is cut, or scrolled away. */
+export const isWhole = (row: Edges, view: Edges): boolean =>
+  row.top >= view.top - SLACK_PX && row.bottom <= view.bottom + SLACK_PX;
+
+/** Every row that stands whole in `view`, counted up from `last`. */
+function wholeRows(last: DOMRect, view: Edges): Edges[] {
   const { top, bottom, height } = last;
   if (height <= 0) return [];
-  const lowest = Math.max(0, Math.ceil((bottom - to - SLACK_PX) / height));
-  const highest = Math.floor((top - from + SLACK_PX) / height);
-  return Array.from(
-    { length: Math.max(0, highest - lowest + 1) },
-    (_, row) => bottom - (lowest + row + 0.5) * height,
+  const lowest = Math.max(0, Math.ceil((bottom - view.bottom - SLACK_PX) / height));
+  const highest = Math.floor((top - view.top + SLACK_PX) / height);
+  return Array.from({ length: Math.max(0, highest - lowest + 1) }, (_, row) => ({
+    top: top - (lowest + row) * height,
+    bottom: bottom - (lowest + row) * height,
+  }));
+}
+
+/** What of `well` can be seen, as far as `around`, which it scrolls in, shows it. */
+export function viewOf(well: Element, around: Element | null): Edges {
+  const [inner, outer] = [well.getBoundingClientRect(), around?.getBoundingClientRect()];
+  return {
+    top: Math.max(inner.top, outer?.top ?? 0),
+    bottom: Math.min(inner.bottom, outer?.bottom ?? inner.bottom),
+  };
+}
+
+/** A letter that no line is wide enough for stands past the edge of the well. */
+export const fitsWell = (well: Element): boolean => well.scrollWidth <= well.clientWidth + 1;
+
+/** Whether nothing lies over `row`, which is as wide as `box`: neither over its first pixels nor over its last. */
+export function isClearAt(
+  well: Element,
+  { left, right, width }: DOMRect,
+  { top, bottom }: Edges,
+): boolean {
+  const aside = Math.min(1, width / 2);
+  const down = Math.min(1, (bottom - top) / 2);
+  return [top + down, bottom - down].every((y) =>
+    [left + aside, left + width / 2, right - aside].every(
+      (x) => inSight(x, y) && well.contains(document.elementFromPoint(x, y)),
+    ),
   );
 }
 
-/** Asks for the rows over `last`: with `ends` for the last one, along its first and last pixels, and for all that are whole in the view. */
+/** Asks for the rows that are whole in the view, as far as `last`, and with `ends` for that one wherever it is. */
 function seenAt(well: Element, last: Element, around: Element | null, ends = true): Seen {
   const row = last.getBoundingClientRect();
-  const { left, right, top, bottom, width, height } = row;
-  const view = window.visualViewport;
-  if (view && view.width < width) return "zoomed";
-  // A letter that no line is wide enough for stands past the edge of the well.
-  if (well.scrollWidth > well.clientWidth + 1) return "covered";
-  const aside = Math.min(1, width / 2);
-  const down = Math.min(1, height / 2);
-  const isClear = (y: number): boolean =>
-    [left + aside, left + width / 2, right - aside].every(
-      (x) => inSight(x, y) && well.contains(document.elementFromPoint(x, y)),
-    );
-  if (ends && ![top + down, bottom - down].every(isClear)) return "covered";
-  // Nobody reads a row that is scrolled away, or cut at the edge of the view.
-  const [inner, outer] = [well.getBoundingClientRect(), around?.getBoundingClientRect()];
-  const from = Math.max(inner.top, outer?.top ?? 0, ends ? (view?.offsetTop ?? 0) : 0);
-  const to = Math.min(inner.bottom, outer?.bottom ?? inner.bottom);
-  return middles(row, from, to).every(isClear) ? "glass" : "covered";
+  const screen = window.visualViewport;
+  if (screen && screen.width < row.width) return "zoomed";
+  const isClear = (edges: Edges): boolean => isClearAt(well, row, edges);
+  if (!fitsWell(well) || (ends && !isClear(row))) return "covered";
+  const view = viewOf(well, around);
+  const top = Math.max(view.top, ends ? (screen?.offsetTop ?? 0) : 0);
+  return wholeRows(row, { ...view, top }).every(isClear) ? "glass" : "covered";
 }
 
 /**

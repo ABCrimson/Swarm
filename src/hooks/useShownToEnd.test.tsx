@@ -185,7 +185,9 @@ describe("useShownToEnd", () => {
   });
 
   it.each([
-    ["a line above it", 320, "held known"],
+    ["the middle of a line above it", 330, "held known"],
+    // Nobody can make out a line of which half is hidden.
+    ["the half of a line above it, and of the next", 340, "held known"],
     // A pointer does not hit there what the well cuts off.
     ["what is scrolled away", 290, "shown known"],
   ])(
@@ -199,7 +201,7 @@ describe("useShownToEnd", () => {
       vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 400, 600, 20));
       vi.spyOn(well, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 300, 620, 130));
       vi.spyOn(document, "elementFromPoint").mockImplementation((_x, at) =>
-        at < 300 || Math.abs(at - y) < 12 ? document.body : row,
+        at < 300 || Math.abs(at - y) < 10 ? document.body : row,
       );
       await wait(1000);
       expect(said()).toBe(is);
