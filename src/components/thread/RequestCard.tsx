@@ -22,6 +22,7 @@ import { providerName } from "#lib/recorder/words";
 import { askedFor, type Evidence, exactOf, readEvidence, recordedEvidence } from "#lib/thread/ask";
 import { directionRuns } from "#lib/thread/bidi";
 import { isLogged } from "#lib/thread/live";
+import { readFromStart, readOn, readToEnd } from "#lib/thread/read-on";
 import type { ThreadRow } from "#lib/thread/threads";
 import { remaining } from "#lib/thread/words";
 import { useAnswers } from "#store/answers";
@@ -171,16 +172,13 @@ function ExactText({ lines }: { readonly lines: readonly string[] }): React.Reac
   );
 }
 
-/**
- * Home and End jump. WebKitGTK glides there, and stops on the way when the
- * blocks that it passes are laid out and grow.
- */
-function onExactKeyDown(event: React.KeyboardEvent<HTMLElement>): void {
-  const { key, currentTarget: well } = event;
-  if (event.altKey || event.shiftKey || event.metaKey || (key !== "Home" && key !== "End")) return;
-  event.preventDefault();
-  well.scrollTo({ top: key === "End" ? well.scrollHeight : 0, behavior: "instant" });
-}
+/** Why Allow is held although all of the request is here, by where its last line is. */
+const HOLDS = {
+  away: "Scroll To The End To Allow",
+  covered: "Part Of The Last Line Is Hidden",
+  // Its half second runs.
+  glass: "",
+} as const;
 
 /** When the provider answers by itself. A component of its own: it alone renders every second. */
 function Expiry({ at }: { readonly at: number }): React.ReactElement {
@@ -291,28 +289,29 @@ function useScrolls(boxRef: RefObject<HTMLElement | null>): boolean {
 }
 
 /**
- * What the provider says of its own request. A few lines, and the rest is
- * scrolled to: however much it says, what it asks for stays on screen.
+ * Words of somebody else, who may write as many as they like. A few lines, and
+ * the rest is scrolled to: what is asked for stays on screen.
  */
-function AskWords({ said }: { readonly said: readonly string[] }): React.ReactElement {
+function FewLines({
+  name,
+  className,
+  children,
+}: {
+  readonly name: string;
+  readonly className: string;
+  readonly children: React.ReactNode;
+}): React.ReactElement {
   const boxRef = useRef<HTMLElement>(null);
   const scrolls = useScrolls(boxRef);
   return (
     <section
       ref={boxRef}
-      aria-label="What It Says"
+      aria-label={name}
       // Only a box that scrolls is a Tab stop, so that it scrolls without a mouse (WCAG 2.1.1).
       tabIndex={scrolls ? 0 : -1}
-      className="ask-words"
-      data-scrolls={scrolls ? "" : undefined}
+      className={className}
     >
-      <div>
-        {said.map((words) => (
-          <p key={words} className="ask-says">
-            It Says: <bdi>{escapeForDisplay(words)}</bdi>
-          </p>
-        ))}
-      </div>
+      <div>{children}</div>
     </section>
   );
 }
@@ -357,10 +356,10 @@ function PathText({ path }: { readonly path: string }): React.ReactNode {
  * A question of a provider, and its answer. Nothing answers it before it was on
  * screen: a press counts only when the card stood where it is for
  * `ARMING_DELAY_MS` before the press began and until it ended, and Allow only
- * when the last line of what it allows was on screen for as long. A press on a
- * held Allow reads on instead. Deny waits for the first alone, because refusing
- * what nobody has read is safe. Key it by the request's `seq`: another question
- * is another card.
+ * when the last line of what it allows was on the glass for as long, and is
+ * there when the press begins and when it ends. A press on a held Allow reads
+ * on instead. Deny waits for the first alone, because refusing what nobody has
+ * read is safe. Key it by the request's `seq`: another question is another card.
  */
 export function RequestCard({
   thread,
@@ -371,15 +370,22 @@ export function RequestCard({
   readonly request: PermissionRequest;
 }): React.ReactElement {
   const cardRef = useRef<HTMLElement>(null);
+  /** All that is asked: it scrolls in a window that has no room for it. */
+  const bodyRef = useRef<HTMLDivElement>(null);
   const wellRef = useRef<HTMLElement>(null);
   const holdId = useId();
+  const faultId = useId();
   const { evidence, failure, readAgain } = useEvidence(request);
   const { armed, armedNow, round } = useArmed(cardRef);
-  const { shown, known, atEnd, end, showMore } = useShownToEnd(wellRef, {
+  const { shown, known, at, end, readable, again } = useShownToEnd(wellRef, {
     revision: request.seq,
     whole: evidence !== null,
     dwell: ARMING_DELAY_MS,
+    live: true,
   });
+  /** Whether the last line was shown once: whoever has read on to it goes back there by one press. */
+  const [readOnce, setReadOnce] = useState(false);
+  if (shown && !readOnce) setReadOnce(true);
   /** After a press on a held Allow, or an early one: Allow alone waits. */
   const held = usePause();
   /** After an answer that failed: both wait. */
@@ -394,17 +400,35 @@ export function RequestCard({
   const answered = useAnswers((s) => s.answers.get(request.seq));
   const open = answered === undefined || answered.state === "failed";
   useHandOff(cardRef);
-  const scrolls = useScrolls(wellRef);
 
   const seen = evidence !== null && shown;
   const note = (): void => {
     const deny = armedNow.current && !rest.pausedNow.current;
-    const allow = deny && !held.pausedNow.current && seen;
+    const allow = deny && !held.pausedNow.current && seen && readable();
     beganRef.current = { deny, allow, round: round.current };
   };
   const send = (decision: PermissionDecision): void => {
     void useAnswers.getState().answer(request, decision).then(rest.pause);
     focusTile(cardRef.current);
+  };
+  /** What a press on a held Allow does. The half second of the last line begins again. */
+  const readFurther = (): void => {
+    const [well, body, last] = [wellRef.current, bodyRef.current, end.current];
+    const words = well?.firstElementChild;
+    if (!well || !body || !last || !words) return;
+    if (readOnce) readToEnd(well, body, last);
+    else readOn(well, body, words, last);
+    again();
+  };
+  /** Home and End jump. WebKitGTK glides there, and stops on the way when the blocks that it passes are laid out and grow. */
+  const onExactKeyDown = (event: React.KeyboardEvent): void => {
+    const { key } = event;
+    const [well, body, last] = [wellRef.current, bodyRef.current, end.current];
+    if (event.altKey || event.shiftKey || event.metaKey || !well || !body || !last) return;
+    if (key !== "Home" && key !== "End") return;
+    event.preventDefault();
+    if (key === "End") readToEnd(well, body, last);
+    else readFromStart(well, body);
   };
   /** Whether a press that ends now may answer at all. Each press is asked once. */
   const press = (): { readonly deny: boolean; readonly allow: boolean } => {
@@ -421,13 +445,14 @@ export function RequestCard({
     const { deny: fair, allow } = press();
     // Every press that comes too early begins the pause again, so no run of quick presses gets through.
     const early = !fair || held.pausedNow.current;
-    if (!early && seen && allow) {
+    const read = seen && readable();
+    if (!early && read && allow) {
       send("allow");
       return;
     }
     held.pause();
-    if (early || seen) return;
-    showMore();
+    if (early || read) return;
+    readFurther();
     setTold(true);
   };
 
@@ -441,14 +466,20 @@ export function RequestCard({
     [request.reason, what === "Request" ? null : text(description)].filter((one) => one !== null),
   );
   const place = evidence === null ? null : (text(cwd) ?? thread.worktreePath);
+  /** Why the log could not give the whole request. */
+  const unread = evidence === null && failure !== null ? escapeForDisplay(failure) : null;
+  // One short line, whose room is always kept: the buttons beside it must not move for it.
   const hold =
-    evidence === null
-      ? isLogged(request)
-        ? escapeForDisplay(failure ?? "Reading The Whole Request")
-        : "Allow Waits Until The Log Holds This Request"
-      : shown || !known || atEnd
+    evidence !== null
+      ? known && !shown
+        ? HOLDS[at]
+        : ""
+      : unread !== null
         ? ""
-        : "Scroll To The End To Allow";
+        : isLogged(request)
+          ? "Reading The Whole Request"
+          : "Allow Waits Until The Log Holds This Request";
+  const unsent = answered?.state === "failed" ? escapeForDisplay(answered.message) : null;
   const denies = open && armed && !rest.paused;
 
   return (
@@ -466,85 +497,101 @@ export function RequestCard({
         else if (event.key === "Enter") event.preventDefault();
       }}
     >
-      <p className="ask-head">
-        <strong>{askTitle(thread, request)}</strong>
-        {request.expires === null ? (
-          <span className="ask-expiry">Waits Until You Answer</span>
-        ) : (
-          <Expiry at={request.expires} />
-        )}
-      </p>
-      {said.size > 0 && <AskWords said={[...said]} />}
-      <section
-        ref={wellRef}
-        dir="ltr"
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroller must take the focus so that it scrolls without a mouse (WCAG 2.1.1)
-        tabIndex={0}
-        aria-label={`The Exact ${what}, ${evidence === null ? "Not Read Yet" : count}`}
-        className="exact"
-        data-scrolls={scrolls ? "" : undefined}
-        onKeyDown={onExactKeyDown}
-        style={{ "--digits": `${lines.length}`.length }}
-      >
-        <ExactText lines={lines} />
-        {/* The two corners that say the last line is on screen, over its last row of pixels. */}
-        <div ref={end} className="exact-end">
-          <i />
-          <i />
-        </div>
-      </section>
-      <dl className="ask-facts">
-        {!named && (
-          <Fact name="Tool">
-            <code>{escapeForDisplay(request.tool)}</code>
-          </Fact>
-        )}
-        {thread.tier !== null && <Fact name="Why It Asks">Trust Tier {titled(thread.tier)}</Fact>}
-        {place !== null && (
-          <Fact name="Runs In">
-            <code dir="ltr">
-              <PathText path={place} />
-            </code>
-          </Fact>
-        )}
-        <Fact name="Asked">
-          {clock(request.at)}, By {askerOf(thread)}
-        </Fact>
-      </dl>
-      {answered?.state === "failed" && (
-        <p role="alert" className="ask-failed">
-          Your Answer Was Not Sent. {escapeForDisplay(answered.message)}
+      <div ref={bodyRef} className="ask-body">
+        <p className="ask-head">
+          <strong>{askTitle(thread, request)}</strong>
+          {request.expires === null ? (
+            <span className="ask-expiry">Waits Until You Answer</span>
+          ) : (
+            <Expiry at={request.expires} />
+          )}
         </p>
-      )}
-      <div className="acts ask-acts">
-        <button type="button" className="button" aria-disabled={!denies} onClick={onDeny}>
-          Deny
-        </button>
-        <button
-          type="button"
-          className="button main"
-          aria-disabled={!denies || held.paused || !seen}
-          aria-describedby={holdId}
-          onClick={onAllow}
-        >
-          Allow Once
-        </button>
+        {said.size > 0 && (
+          <FewLines name="What It Says" className="ask-words">
+            {[...said].map((words) => (
+              <p key={words} className="ask-says">
+                It Says: <bdi>{escapeForDisplay(words)}</bdi>
+              </p>
+            ))}
+          </FewLines>
+        )}
+        <div className="exact-room">
+          <section
+            ref={wellRef}
+            dir="ltr"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroller must take the focus so that it scrolls without a mouse (WCAG 2.1.1)
+            tabIndex={0}
+            aria-label={`The Exact ${what}, ${evidence === null ? "Not Read Yet" : count}`}
+            className="exact"
+            onKeyDown={onExactKeyDown}
+            style={{ "--digits": `${lines.length}`.length }}
+          >
+            <ExactText lines={lines} />
+            {/* Over the last line, with the two corners that say it is on screen. */}
+            <div ref={end} className="exact-end">
+              <i />
+              <i />
+            </div>
+          </section>
+        </div>
+        <dl className="ask-facts">
+          {!named && (
+            <Fact name="Tool">
+              <code>{escapeForDisplay(request.tool)}</code>
+            </Fact>
+          )}
+          {thread.tier !== null && <Fact name="Why It Asks">Trust Tier {titled(thread.tier)}</Fact>}
+          {place !== null && (
+            <Fact name="Runs In">
+              <code dir="ltr">
+                <PathText path={place} />
+              </code>
+            </Fact>
+          )}
+          <Fact name="Asked">
+            {clock(request.at)}, By {askerOf(thread)}
+          </Fact>
+        </dl>
       </div>
-      <div className="ask-hold">
-        <span id={holdId}>{hold}</span>
-        {evidence === null && failure !== null && (
+      <div className="ask-foot">
+        {(unread !== null || unsent !== null) && (
+          <div className="ask-fault">
+            <FewLines name="What Went Wrong" className="ask-failed">
+              {unsent !== null && <p role="alert">Your Answer Was Not Sent. {unsent}</p>}
+              {unread !== null && <p id={faultId}>{unread}</p>}
+            </FewLines>
+            {unread !== null && (
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  // The button goes with the failure, and must not take the focus with it.
+                  wellRef.current?.focus({ preventScroll: true });
+                  readAgain();
+                }}
+              >
+                Read It Again
+              </button>
+            )}
+          </div>
+        )}
+        <div className="acts ask-acts">
+          <button type="button" className="button" aria-disabled={!denies} onClick={onDeny}>
+            Deny
+          </button>
           <button
             type="button"
-            className="button"
-            onClick={() => {
-              // The button goes with the failure, and must not take the focus with it.
-              wellRef.current?.focus({ preventScroll: true });
-              readAgain();
-            }}
+            className="button main"
+            aria-disabled={!denies || held.paused || !seen}
+            aria-describedby={unread === null ? holdId : faultId}
+            onClick={onAllow}
           >
-            Read It Again
+            Allow Once
           </button>
-        )}
+        </div>
+        <p id={holdId} className="ask-hold">
+          {hold}
+        </p>
       </div>
       <p role="status" className="sr-only">
         {told && `Allow Is Held Until The Whole ${what} Was Shown`}

@@ -33,8 +33,32 @@ export const ASKING = "Backfill Old Segments";
 export const allow = (scope: Locator) => scope.getByRole("button", { name: "Allow Once" });
 export const command = (scope: Locator) =>
   scope.getByRole("region", { name: /^The Exact Command/ });
+/** Brings the last line of what is asked for into sight, whichever part of the card scrolls. */
 export const showEnd = (scope: Locator) =>
-  command(scope).evaluate((well) => well.scrollTo({ top: well.scrollHeight, behavior: "instant" }));
+  command(scope).evaluate((well) =>
+    well.lastElementChild?.scrollIntoView({ block: "nearest", behavior: "instant" }),
+  );
+
+/**
+ * Whether Allow answers a press now, and whether the last line of what it
+ * allows is on the glass: at both ends of its last row and in its middle, what
+ * a pointer would hit there is the command.
+ */
+export const glass = (scope: Locator) =>
+  command(scope).evaluate((well) => {
+    const [line] = [...well.querySelectorAll(".exact-line")].slice(-1);
+    if (line === undefined) throw new Error("No command");
+    const { left, right, bottom } = line.getBoundingClientRect();
+    const row = Number.parseFloat(getComputedStyle(well).lineHeight);
+    const live = [...document.querySelectorAll("[data-ask] button")].some(
+      (button) =>
+        button.textContent === "Allow Once" && button.getAttribute("aria-disabled") === "false",
+    );
+    const read = [left + 1, (left + right) / 2, right - 1].every((x) =>
+      [bottom - row + 1, bottom - 1].every((y) => well.contains(document.elementFromPoint(x, y))),
+    );
+    return { live, read };
+  });
 
 export interface Shell {
   readonly app: SwarmApp;

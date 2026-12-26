@@ -6,7 +6,7 @@ import type { PermissionRequest, Recording } from "#lib/recorder/recording";
 import { agentPermissionRespond } from "#lib/tauri";
 import { NO_FACTS, type ThreadRow } from "#lib/thread/threads";
 import { useAnswers } from "#store/answers";
-import { installIntersectionObserver, setIntersecting } from "#test/intersection-observer";
+import { cover, installIntersectionObserver, setIntersecting } from "#test/intersection-observer";
 import { NOW, THREADS, threadEvents, threadRecording } from "#test/threads-fixture";
 
 const feed = vi.hoisted(() => ({ recording: null as Recording | null }));
@@ -52,6 +52,24 @@ function rowFor(request: PermissionRequest): ThreadRow {
     lastAt: request.at,
     facts: NO_FACTS,
   };
+}
+
+/** jsdom lays nothing out: a well of 226 px with 17 lines of 21 px in it, 8 px from its edges, in a body around it. */
+function layOut(well: HTMLElement): void {
+  const [text, end] = well.children;
+  const body = well.closest(".ask-body");
+  if (!text || !end || !body) throw new Error("No command");
+  for (const [element, top, height] of [
+    [body, 0, 400],
+    [well, 100, 226],
+    [text, 108, 17 * 21],
+    [end, 108 + 16 * 21, 21],
+  ] as const) {
+    vi.spyOn(element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, top, 600, height));
+  }
+  well.style.overflowY = "auto";
+  vi.spyOn(well, "clientHeight", "get").mockReturnValue(226);
+  vi.spyOn(well, "scrollHeight", "get").mockReturnValue(17 * 21 + 16);
 }
 
 const show = (request = long) => render(<RequestCard thread={rowFor(request)} request={request} />);
@@ -195,11 +213,11 @@ describe("RequestCard", () => {
   it("scrolls on when a held Allow is pressed, says why once, and starts the half second again", async () => {
     show();
     const well = screen.getByRole("region", { name: /The Exact Command/ });
-    vi.spyOn(well, "clientHeight", "get").mockReturnValue(226);
+    layOut(well);
     await wait(ARMED);
     press("Allow Once");
-    // Two lines less than the well shows, so that none is cut at every stop.
-    expect(well.scrollTop).toBe(184);
+    // Ten lines were whole: the last of them stays on top of the next ones.
+    expect(well.scrollTop).toBe(8 + 9 * 21);
     expect(screen.getByRole("status")).toHaveTextContent(
       "Allow Is Held Until The Whole Command Was Shown",
     );
@@ -219,6 +237,65 @@ describe("RequestCard", () => {
     show();
     await wait(ARMED);
     press("Allow Once");
+    press("Deny");
+    expect(answers()).toEqual(["deny"]);
+  });
+
+  it("goes back to the end by one press once the end was shown, and does not allow from elsewhere", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    const well = screen.getByRole("region", { name: /The Exact Command/ });
+    layOut(well);
+    await wait(ARMED);
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "false");
+    act(() => setIntersecting(false));
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Allow Once")).toHaveAccessibleDescription("Scroll To The End To Allow");
+    press("Allow Once");
+    expect(well.scrollTop).toBe(17 * 21 + 16);
+    expect(respond).not.toHaveBeenCalled();
+    await wait(0);
+    act(() => setIntersecting(true));
+    await wait(500);
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+  });
+
+  it("is not allowed while something lies over the last line, not even in the moment of the press", async () => {
+    installIntersectionObserver({ intersecting: true });
+    show();
+    await wait(ARMED);
+    // It comes after the last frame: the button is drawn live.
+    cover(true);
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "false");
+    press("Allow Once");
+    expect(respond).not.toHaveBeenCalled();
+    await wait(5000);
+    expect(button("Allow Once")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Allow Once")).toHaveAccessibleDescription("Part Of The Last Line Is Hidden");
+    // Uncovered between the two ends of a press: what was held when it began does not allow.
+    fireEvent.pointerDown(button("Allow Once"));
+    cover(false);
+    await wait(1000);
+    press("Allow Once", 1);
+    expect(respond).not.toHaveBeenCalled();
+    // And covered between them.
+    await wait(1000);
+    fireEvent.pointerDown(button("Allow Once"));
+    cover(true);
+    press("Allow Once", 1);
+    expect(respond).not.toHaveBeenCalled();
+    cover(false);
+    await wait(1000);
+    press("Allow Once");
+    expect(answers()).toEqual(["allow"]);
+  });
+
+  it("denies under whatever lies over the command", async () => {
+    installIntersectionObserver({ intersecting: true });
+    cover(true);
+    show();
+    await wait(ARMED);
     press("Deny");
     expect(answers()).toEqual(["deny"]);
   });

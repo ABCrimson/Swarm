@@ -10,7 +10,7 @@ what the log does not say holds here too.
 
 | Where | What it owns |
 | --- | --- |
-| `src/lib/thread/` | Everything that decides: a thread's state, its turns, its receipts, what a question asks for, the words for money. No React, and only `hold.ts` touches the browser. |
+| `src/lib/thread/` | Everything that decides: a thread's state, its turns, its receipts, what a question asks for, the words for money. No React, and only `hold.ts` and `read-on.ts` touch the browser. |
 | `src/components/thread/`, `shell/`, `home/` | What is on screen: the open thread, the frame with its rail, and what stands there while nothing is open. `shell.css` styles all three. |
 | `src/store/answers.ts` | The one place of this view that sends an answer to a provider. |
 
@@ -45,8 +45,9 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
 | --- | --- | --- |
 | The card stood still on screen for 500 ms. A card with an edge that moves more than 2 px starts again. | `useArmed` with `moving` | `useArmed.moving.test.tsx`; "starts the half second again when the card is pushed 3 px" (`RequestCard.browser.test.tsx`) |
 | The press began after that, and the card did not start again before it ended. | `note`, `press` and the `round` of `useArmed` | "never allows presses that began before the card was live, however many follow" (`RequestCard.test.tsx`); "answers nothing when the card moved under a Space that was down" (`RequestCard.browser.test.tsx`) |
-| Allow only: all of the request is there, and its last line was on screen for 500 ms. | `useEvidence`, `useShownToEnd` | "holds Allow while the log is read for a question it had not loaded" (`RequestCard.test.tsx`); "does not take a last line that a clip hides for one that was seen" (`RequestCard.browser.test.tsx`) |
-| A press on a held Allow scrolls on instead, by what the well shows less two lines, says why the first time, and holds Allow for 500 ms more. | `showMore`, `usePause` | "scrolls on when a held Allow is pressed, says why once, and starts the half second again" (`RequestCard.test.tsx`) |
+| Allow only: all of the request is there. | `useEvidence` | "holds Allow while the log is read for a question it had not loaded" (`RequestCard.test.tsx`) |
+| Allow only: the last line has been on the glass for 500 ms, and is there when the press begins and when it ends. On the glass means that a pointer would hit it at both its ends and in its middle: scrolled away, under anything at all, behind a keyboard on the screen or outside a zoomed page, it takes the 500 ms again. | `useShownToEnd` with `live` | "allows nothing while something lies over the last line" and "does not take a last line that a clip hides for one that was seen" (`RequestCard.browser.test.tsx`); "Allow lives only while the command is on the glass" (`e2e/thread.spec.ts`) |
+| A press on a held Allow reads on instead, by whole lines and one at least, says why the first time, and holds Allow for 500 ms more. Whoever was at the end goes back to it by one press. | `readFurther` and `read-on.ts`, `usePause` | "scrolls on when a held Allow is pressed, says why once, and starts the half second again" (`RequestCard.test.tsx`); "six lines are read and allowed by a few presses at one place" (`e2e/thread.spec.ts`) |
 | Two presses 150 ms apart answer nothing, and a key that is held down is one press. | The rules above, `onKeyDownCapture` | "two presses of Allow 150 ms apart", by pointer and by Enter, and "an Enter that is held down on Allow is one press, however long" (`e2e/thread.spec.ts`) |
 | Deny waits for the first two rules alone: to refuse what nobody has read is safe. After an answer that could not be sent, both buttons wait 500 ms again. | `onDeny` | "can deny a command nobody has read, and not allow it" (`RequestCard.test.tsx`) |
 | One question gets one answer, whichever frame gives it and however often it is pressed. | `useAnswers` | "sends one command, whoever presses and however often" (`answers.test.ts`) |
@@ -128,10 +129,14 @@ their stylesheet are a chunk of their own that loads with the first visit.
   which has its own alerts.
 - **A transcript keeps a reader's place while the window lives:** the turn at its top edge and how far away it was,
   not a scroll offset, because what is above and below may have grown (`Scroller` in `ThreadTile.tsx`).
-- **A question leaves 100 px of its thread in sight, and both answers inside the window.** The dock gives way to the
-  transcript's least height. In the card only the command shrinks, since it scrolls, down to its first line; after that
-  the card scrolls under its buttons. Under 700 px of height the parts of the card also stand closer together, each
-  fact's name beside its value, and the message box rests at one line.
+- **A question leaves 100 px of its thread in sight, two lines of its command with a part of the third, and both
+  answers.** Nothing lies over what scrolls: what is asked is one part of the card and the answers are another, and
+  only the first gives way (`.ask-body` and `.ask-foot` in `shell.css`). A draft gives way before the command does, down
+  to one line, and is back when the question is over. One part scrolls and not two: the command, or, in a window lower
+  than 500 px, or lower than 660 px and narrower than 560 px, all that is asked, with the whole command in it. Below
+  420 px of height, or 480 px beside an answer that was not sent, the lines of the thread go first. "The card at every
+  size" (`RequestCard.sizes.browser.test.tsx`) measures this around every size at which the card changes its
+  layout.
 
 ## Colours
 

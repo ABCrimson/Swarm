@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures.ts";
-import { ASKING, allow, command, openShell, showEnd } from "./shell.ts";
+import { ASKING, allow, command, glass, openShell, showEnd } from "./shell.ts";
 import { type DomainEventFrame, emitEvents, ipcCalls } from "./tauri-ipc.ts";
 import { openWorkerChat } from "./transcript.ts";
 
@@ -121,6 +121,100 @@ test.describe("A question in Threads", () => {
     await expect(box).toBeHidden();
     await leave();
     await expect(box).toHaveValue("Half a thought");
+  });
+});
+
+test.describe("A question with little room", () => {
+  const shell = (command: string) => ({ tool: "Bash", input: { command } });
+  const lines = (count: number) =>
+    Array.from({ length: count }, (_, line) => `line ${line + 1}`).join("\n");
+
+  // How many lines of a draft stand in the message box meanwhile.
+  for (const [width, height, drafts] of [
+    [375, 553, [1, 2, 3, 4]],
+    [375, 553, [5, 6, 7, 8]],
+    [375, 553, [9, 10, 11, 12]],
+    [390, 420, [0, 1, 6]],
+    [800, 500, [0, 3, 12]],
+    [320, 568, [0, 2, 9]],
+    [640, 400, [0, 1, 5]],
+  ] as const) {
+    test(`Allow lives only while the command is on the glass, at ${width} x ${height} over ${drafts.join(", ")} lines of a draft`, async ({
+      page,
+    }) => {
+      const { open, tile } = await openShell(page, { asks: shell("rm -rf /") });
+      await open(ASKING);
+      await page.setViewportSize({ width, height });
+      const box = tile.getByRole("textbox", { name: "Message" });
+      for (const count of drafts) {
+        // The dock moves with its draft, so that the buttons begin their half second again.
+        await box.fill(lines(count));
+        await expect.poll(() => glass(tile), `${count} lines`).toEqual({ live: true, read: true });
+        for (const name of ["Deny", "Allow Once"]) {
+          await expect(tile.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+        }
+        const thread = await tile.getByRole("log").boundingBox();
+        expect(thread?.height, `${count} lines`).toBeGreaterThanOrEqual(100);
+      }
+    });
+  }
+
+  for (const [width, height, draft] of [
+    [375, 553, 3],
+    [390, 420, 0],
+    [800, 500, 3],
+    [320, 568, 0],
+    [640, 400, 0],
+  ] as const) {
+    test(`six lines are read and allowed by a few presses at one place, at ${width} x ${height} over ${draft} lines of a draft`, async ({
+      page,
+    }) => {
+      const { open, tile } = await openShell(page, {
+        asks: shell(Array.from({ length: 6 }, (_, line) => `echo ${line + 1}`).join("\n")),
+      });
+      await open(ASKING);
+      await page.setViewportSize({ width, height });
+      await tile.getByRole("textbox", { name: "Message" }).fill(lines(draft));
+      await command(tile).focus();
+      const deny = tile.getByRole("button", { name: "Deny" });
+      await expect(deny).not.toHaveAttribute("aria-disabled", "true");
+      const button = await allow(tile).boundingBox();
+      if (button === null) throw new Error("Allow Once is not on screen");
+      let presses = 0;
+      let last = { live: false, read: false };
+      while (presses < 6 && (await allow(tile).count()) > 0) {
+        // Longer than the pause and the half second of the last line, which run at once.
+        await page.waitForTimeout(700);
+        last = await glass(tile);
+        expect(last.live && !last.read, `before press ${presses + 1}`).toBe(false);
+        await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+        presses += 1;
+        await page.waitForTimeout(50);
+      }
+      expect(last).toEqual({ live: true, read: true });
+      expect(presses).toBeLessThanOrEqual(5);
+      expect(await ipcCalls(page, "agent_permission_respond")).toEqual([
+        expect.objectContaining({ decision: "allow" }),
+      ]);
+    });
+  }
+
+  test("a draft gives way to a question, and is all there when it was answered", async ({
+    page,
+  }) => {
+    const { open, tile } = await openShell(page);
+    await open(ASKING);
+    await page.setViewportSize({ width: 390, height: 700 });
+    const box = tile.getByRole("textbox", { name: "Message" });
+    await box.fill(lines(8));
+    const small = await box.boundingBox();
+    expect(small?.height).toBeLessThan(60);
+    const deny = tile.getByRole("button", { name: "Deny" });
+    await expect(deny).not.toHaveAttribute("aria-disabled", "true");
+    await deny.click();
+    await expect(deny).toHaveCount(0);
+    await expect(box).toHaveValue(lines(8));
+    await expect.poll(async () => (await box.boundingBox())?.height).toBeGreaterThan(8 * 24);
   });
 });
 

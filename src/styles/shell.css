@@ -360,6 +360,13 @@
   .tile-note {
     --axis: 76px;
     --col: min(100cqi - 96px, clamp(600px, 100cqi - 576px, 680px));
+    /* What the head, the message box and the least of a question take of a low window. */
+    --asks: calc(296px + var(--fault, 0px));
+  }
+
+  /* An answer that was not sent, or a question that was not read, and why. */
+  .tile:has(.ask-fault) {
+    --fault: 42px;
   }
 
   @container tile (width < 600px) {
@@ -500,8 +507,9 @@
     display: flex;
     flex: 1 1 0;
     flex-direction: column-reverse;
-    /* About four lines stay in sight, whatever the dock holds. */
-    min-height: 100px;
+    /* About four lines stay in sight, whatever the dock holds. In a window too low for them, a
+       question and both its answers, these lines go first. */
+    min-height: clamp(0px, 100dvh - var(--asks), 100px);
     overflow: hidden auto;
     /* A row that a key reached stands clear of the fade. */
     scroll-padding-block: 24px;
@@ -970,9 +978,9 @@
     }
   }
 
-  /* Under the transcript and never in it: what a person answers does not scroll away. In a window
-     too low for the whole of it the command gives way, which scrolls, and then the card scrolls
-     under its buttons. */
+  /* Under the transcript and never in it: what a person answers does not scroll away. Where it has
+     no room for the whole of a question and a draft, the draft gives way first, then the command.
+     It scrolls itself only in a window that is too low for one line of a draft and both answers. */
   .dock {
     display: flex;
     flex: 0 1 auto;
@@ -1047,6 +1055,34 @@
     }
   }
 
+  /* Over a draft a question has the room it asks for, and the draft what is left, one line at
+     least. All of it is back when the question is over. */
+  .dock:has(> .ask) > .composer {
+    display: flex;
+    flex: 0 9999 auto;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 80px;
+    /* Under reduced motion every length that changes arrives a frame late (animations.css), and
+       the question above would move twice. */
+    transition-property: none;
+
+    /* Whole lines here too: what is left of one stands over the controls. */
+    > textarea {
+      /* The controls below it. */
+      --under: 32px;
+      flex: 0 1 auto;
+      max-height: calc(
+        min(round(down, 40dvh, 24px), round(down, 100% - var(--under, 0px), 24px)) +
+        var(--around, 0px)
+      );
+    }
+
+    > .composer-acts {
+      flex: none;
+    }
+  }
+
   .send {
     display: grid;
     flex: none;
@@ -1113,14 +1149,15 @@
   }
 
   /* ── A question ────────────────────────────────── */
+  /* Two parts, one above the other: what is asked, which gives way and scrolls, and the answers,
+     which do neither. Nothing here lies over anything that scrolls. */
   .ask {
     display: flex;
     flex-direction: column;
     margin-bottom: 8px;
-    padding: 14px 16px 6px;
-    overflow: hidden auto;
     border-radius: 12px;
     background: var(--color-surface-2);
+    container-type: inline-size;
 
     /* It takes the focus of a press on nothing, which no ring needs to say. */
     &:focus {
@@ -1129,22 +1166,34 @@
 
     .dock > & {
       flex: 0 1 auto;
-      min-height: 0;
-    }
-
-    > :not(.exact) {
-      flex: none;
+      /* Both answers, and the least of what is asked. */
+      min-height: 168px;
     }
   }
 
-  /* Where the card scrolls, its buttons stay at its foot, and nothing shows below them. */
+  .ask-body {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    padding: 14px 16px 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+
+    /* As wide with a scrollbar as without: the bar stands in the padding. */
+    > * {
+      flex: none;
+      width: calc(100cqi - 32px);
+    }
+  }
+
+  .ask-foot {
+    flex: none;
+    padding: 12px 16px 6px;
+  }
+
   .ask-acts {
-    position: sticky;
-    inset-block-end: 0;
     justify-content: flex-end;
-    margin-top: 12px;
-    background: var(--color-surface-2);
-    box-shadow: 0 8px 0 var(--color-surface-2);
   }
 
   .ask-head {
@@ -1163,14 +1212,10 @@
   .ask-words {
     max-height: 70px;
     overflow: hidden auto;
+  }
 
-    &[data-scrolls] {
-      overscroll-behavior: contain;
-    }
-
-    &:focus {
-      outline-offset: -2px;
-    }
+  :is(.ask-words, .ask-failed):focus {
+    outline-offset: -2px;
   }
 
   .ask-says,
@@ -1181,17 +1226,39 @@
     overflow-wrap: anywhere;
   }
 
+  /* Beside the buttons it speaks of, and never so long that the command has no room. */
+  .ask-fault {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 12px;
+  }
+
   .ask-failed {
-    margin-top: 12px;
+    min-width: 0;
+    max-height: 70px;
+    overflow: hidden auto;
     color: var(--color-rose);
   }
 
-  /* All of what would run. Part of a line at its foot says that there is more. */
-  .exact {
-    /* It gives way down to its first line. */
-    min-height: 37px;
+  /* The room of the command: as much as it needs, up to 10 lines and part of the next, which says
+     that there is more. It alone gives way, down to two lines and part of the third, or to all of
+     a shorter command: with a basis of its own, the least height of a flex item is the smaller of
+     its content and its `height`. */
+  .ask-body > .exact-room {
+    display: flex;
+    flex: 0 1 content;
+    flex-direction: column;
+    height: 61px;
     max-height: min(226px, 27dvh);
     margin-top: 10px;
+  }
+
+  /* All of what would run. */
+  .exact {
+    flex: 0 1 auto;
+    min-height: 0;
     padding: 8px 12px 8px 8px;
     overflow: auto;
     border-radius: 8px;
@@ -1199,10 +1266,6 @@
     font-size: 12px;
     line-height: 21px;
     tab-size: 4;
-
-    &[data-scrolls] {
-      overscroll-behavior: contain;
-    }
 
     &:focus-visible {
       border-radius: 8px;
@@ -1250,16 +1313,19 @@
     white-space: pre;
   }
 
-  /* Over the last row of pixels, so that it adds nothing to scroll (useShownToEnd). */
+  /* Over the last line on screen, so that it adds nothing to scroll. Its two corners stand in the
+     last row of pixels (useShownToEnd). */
   .exact-end {
     display: flex;
+    align-items: flex-end;
     justify-content: space-between;
-    height: 1px;
-    margin-top: -1px;
+    height: 1lh;
+    margin-top: -1lh;
     pointer-events: none;
 
     > i {
       width: 1px;
+      height: 1px;
     }
   }
 
@@ -1290,15 +1356,12 @@
 
   /* It keeps its line while it is empty: the buttons over it must not move when it has nothing to say. */
   .ask-hold {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
     min-height: 23px;
     margin-top: 8px;
     color: var(--color-fg-muted);
     font-size: 12px;
-    line-height: 18px;
+    line-height: 23px;
+    text-align: end;
   }
 
   @container tile (width < 500px) {
@@ -1735,6 +1798,7 @@
       .tile-note {
         --axis: 28px;
         --col: calc(100cqi - 56px);
+        --asks: calc(320px + var(--fault, 0px));
       }
     }
 
@@ -1774,9 +1838,15 @@
       padding-bottom: max(12px, env(safe-area-inset-bottom));
     }
 
-    /* The thread keeps two lines above the card, so the command gives way. */
-    .exact {
+    /* The thread keeps some lines above the card, so the command gives way, and so do the words
+       about it when an answer was not sent. */
+    .ask-body > .exact-room {
       max-height: clamp(85px, 100dvh - 582px, 226px);
+    }
+
+    .ask-failed,
+    .ask:has(.ask-failed) .ask-words {
+      max-height: clamp(30px, 100dvh - 690px, 70px);
     }
 
     .ask-acts > .button {
@@ -1784,11 +1854,13 @@
       flex: 1;
     }
 
-    /* 16 px: under that a phone zooms in on what takes the focus. The line is 44 px to press. */
+    /* 16 px: under that a phone zooms in on what takes the focus. The line is 44 px to press: a
+       clear border and no padding, over which lines that are scrolled away would be drawn. */
     .composer > textarea {
+      --around: 20px;
       min-height: 44px;
       margin-block: -10px;
-      padding-block: 10px;
+      border-block: 10px solid transparent;
       font-size: 16px;
     }
 
@@ -1805,15 +1877,8 @@
       background-clip: padding-box;
     }
 
-    /* While a question is open its command has the room (Dock, ThreadTile.tsx). Only `display`
-       changes: under reduced motion (animations.css) a length changes one frame later, and the
-       question would move twice. */
-    .dock:not([data-held]):has(.ask) .composer:not([data-typed]) > .composer-acts {
-      display: none;
-    }
-
     .ask-hold {
-      justify-content: flex-start;
+      text-align: start;
     }
 
     .fold,
@@ -1828,33 +1893,77 @@
     }
   }
 
-  /* A low window with a question: all that stands around the command is close together, so that the
-     command keeps some lines. A phone that is held upright has its own rules. */
-  @media (height < 700px) and (width >= 560px) {
-    .dock:has(.ask) {
+  /* While a question is open its command has the room: the message box rests at one line until it
+     is used (Dock, ThreadTile.tsx). */
+  @media (width < 760px), (height < 700px) {
+    .dock:not([data-held]):has(> .ask) > .composer:not([data-typed]) {
+      min-height: 48px;
+
+      > .composer-acts {
+        display: none;
+      }
+    }
+  }
+
+  /* A low window with a question: what the thread cost can wait. */
+  @media (height < 700px) {
+    .dock:has(> .ask) {
       padding-top: 4px;
 
       > .under {
         display: none;
       }
     }
+  }
 
-    /* As in one column: at one line until it is used (Dock, ThreadTile.tsx). */
-    .dock:not([data-held]):has(.ask) .composer:not([data-typed]) > .composer-acts {
-      display: none;
+  /* All that stands around the command is close together, so that the command keeps some lines. A
+     phone that is held upright has its own rules until it is as low as this. */
+  @media (height < 700px) and (width >= 560px), (height < 550px) {
+    /* One line, with its controls beside it, so that it is as high while it is used as at rest. */
+    .dock:has(> .ask) > .composer {
+      flex-direction: row;
+      align-items: flex-end;
+      gap: 8px;
+      min-height: 48px;
+
+      > textarea {
+        --under: initial;
+        flex: 1 1 0;
+        min-width: 0;
+
+        &::placeholder {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+      }
+
+      > .composer-acts {
+        margin-block: -2px;
+      }
     }
 
-    .ask {
+    .dock > .ask {
+      min-height: 128px;
       margin-bottom: 4px;
-      padding: 8px 16px;
+    }
+
+    .ask-body {
+      padding-top: 8px;
     }
 
     .ask-words {
-      max-height: 30px;
+      max-height: 50px;
     }
 
-    .exact {
+    .ask-body > .exact-room {
       margin-top: 6px;
+    }
+
+    @media (height < 480px) {
+      .ask-words {
+        max-height: 30px;
+      }
     }
 
     /* Each name beside its value, and as many of them on a row as fit. A tool's name or a path that
@@ -1880,37 +1989,78 @@
       }
     }
 
-    /* A draft of more lines scrolls: it would push the answers out of the window. */
-    .dock:has(.ask) .composer > textarea {
-      max-height: 72px;
+    /* The reason for the hold beside the buttons, which stay where they are when it is longer. */
+    .ask-foot {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: end;
+      column-gap: 16px;
+      padding: 6px 16px 8px;
+    }
+
+    .ask-fault {
+      grid-column: 1 / -1;
+      margin-bottom: 6px;
+    }
+
+    .ask-failed {
+      max-height: 30px;
     }
 
     .ask-acts {
-      width: fit-content;
-      margin: 6px 0 0 auto;
+      grid-area: 2 / 2;
 
       > .button {
         flex: none;
       }
     }
 
-    /* In the row of the buttons, whose place it does not take. */
     .ask-hold {
-      justify-content: flex-start;
-      width: calc(100% - 220px);
-      min-height: 28px;
-      margin-top: -28px;
+      grid-area: 2 / 1;
+      align-self: center;
+      min-height: 0;
+      margin-top: 0;
+      line-height: 18px;
+      text-align: start;
     }
   }
 
-  @media (height < 700px) and (560px <= width < 760px) {
-    .dock {
-      padding-bottom: max(4px, env(safe-area-inset-bottom));
+  @media (height < 700px) and (560px <= width < 760px), (height < 550px) and (width < 760px) {
+    .dock:has(> .ask) {
+      padding-bottom: max(8px, env(safe-area-inset-bottom));
+
+      > .composer > .composer-acts {
+        margin-block: -10px;
+      }
+    }
+  }
+
+  /* Without the room for all that is asked around two lines of the command, one part scrolls and
+     not two: the whole of it, with every line of the command. */
+  @media (height < 500px), (height < 660px) and (width < 560px) {
+    .ask-failed {
+      max-height: 30px;
     }
 
-    .ask-hold {
-      min-height: 44px;
-      margin-top: -44px;
+    .ask-body > .exact-room {
+      flex: none;
+      height: auto;
+      max-height: none;
+    }
+
+    .exact {
+      overflow: visible;
+
+      &:focus-visible {
+        outline: 0;
+      }
+    }
+
+    /* The ring of the focus is on what scrolls. */
+    .ask-body:has(> .exact-room > .exact:focus-visible) {
+      border-radius: 12px 12px 4px 4px;
+      outline: 2px solid var(--color-plasma);
+      outline-offset: -2px;
     }
   }
 
@@ -1957,6 +2107,10 @@
 
     .quiet {
       border: 0;
+    }
+
+    .composer > textarea {
+      border-color: Canvas;
     }
 
     .ask,

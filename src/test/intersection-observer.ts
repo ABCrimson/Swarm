@@ -12,6 +12,12 @@
  * prompt band, the chat pane or the window itself cuts off. `setIntersecting`
  * then delivers a change, the way scrolling a target into or out of view
  * (its root's, or the viewport's when it has none) does.
+ *
+ * What is on screen by its geometry can lie under something else, which
+ * `document.elementFromPoint` tells and jsdom has not got. It is stubbed here
+ * too: every point hits a target that the last entry called intersecting, or
+ * the page itself while there is none, or while `cover(true)` lays something
+ * over everything.
  */
 
 import { vi } from "vitest";
@@ -26,6 +32,10 @@ const live = new Set<FakeIntersectionObserver>();
 
 /** What the first entry of each new observation reports. */
 let firstIntersecting = true;
+
+/** The target of the last entry, while that called it intersecting. */
+let onScreen: Element | null = null;
+let covered = false;
 
 function entry(target: Element, root: Element | Document | null, isIntersecting: boolean) {
   const empty = new DOMRectReadOnly();
@@ -77,6 +87,7 @@ class FakeIntersectionObserver implements IntersectionObserver {
   /** Calls back with one entry for `target`, if this observer still watches it. */
   deliver(target: Element, isIntersecting: boolean): void {
     if (!this.#targets.has(target)) return;
+    onScreen = isIntersecting ? target : null;
     this.#callback([entry(target, this.root, isIntersecting)], this);
   }
 
@@ -93,6 +104,12 @@ export function installIntersectionObserver({
 }): void {
   live.clear();
   firstIntersecting = intersecting;
+  onScreen = null;
+  covered = false;
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: () => (covered ? document.body : (onScreen ?? document.body)),
+  });
   vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
 }
 
@@ -103,6 +120,11 @@ export function setIntersecting(isIntersecting: boolean, only?: Element): void {
       if (only === undefined || target === only) observer.deliver(target, isIntersecting);
     }
   }
+}
+
+/** Lays something over all that is on screen, or takes it away. */
+export function cover(over: boolean): void {
+  covered = over;
 }
 
 /** Every target still observed, with the root it is observed against. */

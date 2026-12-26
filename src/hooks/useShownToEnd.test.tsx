@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useShownToEnd } from "#hooks/useShownToEnd";
 import {
+  cover,
   installIntersectionObserver,
   observations,
   setIntersecting,
@@ -12,18 +13,27 @@ interface Props {
   readonly revision?: number;
   readonly whole?: boolean;
   readonly dwell?: number;
+  readonly live?: boolean;
 }
 
-function Well({ revision = 1, whole = true, dwell = 500 }: Props): React.ReactElement {
+/** What a press asks, at the moment of the press. */
+let readable = (): boolean => false;
+
+function Well({ revision = 1, whole = true, dwell = 500, live = true }: Props): React.ReactElement {
   const well = useRef<HTMLDivElement>(null);
-  const { shown, known, atEnd, end, showMore } = useShownToEnd(well, { revision, whole, dwell });
+  const hold = useShownToEnd(well, { revision, whole, dwell, live });
+  const { shown, known, at, end } = hold;
   return (
-    <div ref={well} data-testid="well">
+    <div ref={well}>
       <output>{`${shown ? "shown" : "held"} ${known ? "known" : "unknown"}`}</output>
-      <i>{atEnd ? "at the end" : "before the end"}</i>
-      <button type="button" onClick={showMore}>
-        More
-      </button>
+      <i>{at}</i>
+      <button
+        type="button"
+        onClick={() => {
+          readable = hold.readable;
+        }}
+        onDoubleClick={hold.again}
+      />
       <div ref={end}>
         <span data-testid="left" />
         <span data-testid="right" />
@@ -34,6 +44,7 @@ function Well({ revision = 1, whole = true, dwell = 500 }: Props): React.ReactEl
 
 const said = () => screen.getByRole("status").textContent;
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const FRAME = 16;
 
 describe("useShownToEnd", () => {
   beforeEach(() => {
@@ -51,7 +62,6 @@ describe("useShownToEnd", () => {
     expect(said()).toBe("held known");
     await wait(1);
     expect(said()).toBe("shown known");
-    expect(observations()).toEqual([]);
   });
 
   it("counts again when the end leaves the screen, and one corner is not enough", async () => {
@@ -69,18 +79,124 @@ describe("useShownToEnd", () => {
     expect(said()).toBe("shown known");
   });
 
-  it("says that the end is on screen before the dwell is over", async () => {
+  it("is held again when the end is scrolled away after it was shown", async () => {
+    installIntersectionObserver({ intersecting: true });
+    render(<Well />);
+    await wait(500);
+    expect(said()).toBe("shown known");
+    act(() => setIntersecting(false, screen.getByTestId("left")));
+    expect(said()).toBe("held known");
+    act(() => setIntersecting(true));
+    await wait(499);
+    expect(said()).toBe("held known");
+    await wait(1);
+    expect(said()).toBe("shown known");
+  });
+
+  // On screen by its geometry, and under a toast.
+  it("counts no time in which something lies over the end", async () => {
+    installIntersectionObserver({ intersecting: true });
+    cover(true);
+    render(<Well />);
+    await wait(2000);
+    expect(said()).toBe("held known");
+    expect(screen.getByText("covered")).toBeVisible();
+    cover(false);
+    await wait(FRAME + 400);
+    expect(screen.getByText("glass")).toBeVisible();
+    cover(true);
+    await wait(FRAME);
+    expect(screen.getByText("covered")).toBeVisible();
+    cover(false);
+    await wait(499);
+    expect(said()).toBe("held known");
+    await wait(FRAME + 1);
+    expect(said()).toBe("shown known");
+    cover(true);
+    await wait(FRAME);
+    expect(said()).toBe("held known");
+  });
+
+  it("looks once more when the dwell is over, and at every question of a press", async () => {
+    // No frame runs: only the end of the dwell and the press can find what came over it.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    installIntersectionObserver({ intersecting: true });
+    render(<Well />);
+    await wait(400);
+    fireEvent.click(screen.getByRole("button"));
+    expect(readable()).toBe(true);
+    cover(true);
+    expect(readable()).toBe(false);
+    await wait(1000);
+    expect(said()).toBe("held known");
+  });
+
+  it("begins the dwell again when what came over the end at its last moment goes at once", async () => {
+    installIntersectionObserver({ intersecting: true });
+    render(<Well />);
+    await wait(499);
+    // Between two frames, just when the dwell ends.
+    cover(true);
+    await wait(1);
+    cover(false);
+    expect(said()).toBe("held known");
+    await wait(499);
+    expect(said()).toBe("held known");
+    await wait(FRAME + 1);
+    expect(said()).toBe("shown known");
+  });
+
+  it.each([
+    ["a keyboard over its foot", { height: 300 }],
+    ["a zoomed page that is moved aside", { offsetLeft: 40 }],
+  ])(
+    "holds while the end is out of the part of the window that is in sight: %s",
+    async (_, view) => {
+      const whole = { offsetLeft: 0, offsetTop: 0, width: 800, height: 600 };
+      vi.stubGlobal("visualViewport", { ...whole, ...view });
+      installIntersectionObserver({ intersecting: true });
+      render(<Well />);
+      const row = screen.getByTestId("left").parentElement;
+      if (row === null) throw new Error("No last line");
+      vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 400, 600, 21));
+      await wait(1000);
+      expect(said()).toBe("held known");
+      vi.stubGlobal("visualViewport", whole);
+      await wait(FRAME + 500);
+      expect(said()).toBe("shown known");
+    },
+  );
+
+  it("watches on for as long as it may be scrolled away, or without `live` until it was shown", async () => {
+    installIntersectionObserver({ intersecting: true });
+    const live = render(<Well />);
+    await wait(500);
+    expect(said()).toBe("shown known");
+    expect(observations()).toHaveLength(2);
+    live.unmount();
+    expect(observations()).toEqual([]);
+    render(<Well live={false} />);
+    await wait(500);
+    expect(said()).toBe("shown known");
+    expect(observations()).toEqual([]);
+    cover(true);
+    await wait(100);
+    expect(said()).toBe("shown known");
+  });
+
+  it("says where the end is before the dwell is over", async () => {
     const { rerender } = render(<Well />);
     await wait(0);
-    expect(screen.getByText("before the end")).toBeVisible();
+    expect(screen.getByText("away")).toBeVisible();
     act(() => setIntersecting(true));
     expect(said()).toBe("held known");
-    expect(screen.getByText("at the end")).toBeVisible();
+    expect(screen.getByText("glass")).toBeVisible();
     act(() => setIntersecting(false, screen.getByTestId("left")));
-    expect(screen.getByText("before the end")).toBeVisible();
+    expect(screen.getByText("away")).toBeVisible();
     act(() => setIntersecting(true));
     rerender(<Well revision={2} />);
-    expect(screen.getByText("before the end")).toBeVisible();
+    expect(screen.getByText("away")).toBeVisible();
   });
 
   it("waits for word of both corners", async () => {
@@ -105,13 +221,13 @@ describe("useShownToEnd", () => {
 
   it("watches nothing while content is missing, and keeps what was shown when a value is cut", async () => {
     installIntersectionObserver({ intersecting: true });
-    const { rerender } = render(<Well whole={false} dwell={0} />);
+    const { rerender } = render(<Well live={false} whole={false} dwell={0} />);
     await wait(5000);
     expect(said()).toBe("held known");
-    rerender(<Well dwell={0} />);
+    rerender(<Well live={false} dwell={0} />);
     await wait(0);
     expect(said()).toBe("shown known");
-    rerender(<Well whole={false} dwell={0} />);
+    rerender(<Well live={false} whole={false} dwell={0} />);
     expect(said()).toBe("shown known");
   });
 
@@ -122,25 +238,14 @@ describe("useShownToEnd", () => {
     expect(said()).toBe("held known");
   });
 
-  it("scrolls on by one well less two lines and starts the dwell again", async () => {
+  it("starts the dwell again when it is asked to", async () => {
     installIntersectionObserver({ intersecting: true });
     render(<Well />);
-    const well = screen.getByTestId("well");
-    vi.spyOn(well, "clientHeight", "get").mockReturnValue(226);
     await wait(400);
-    fireEvent.click(screen.getByRole("button"));
-    expect(well.scrollTop).toBe(184);
+    fireEvent.doubleClick(screen.getByRole("button"));
     await wait(400);
     expect(said()).toBe("held known");
     await wait(100);
     expect(said()).toBe("shown known");
-  });
-
-  it("scrolls on in a well of less than two lines, too", () => {
-    render(<Well />);
-    const well = screen.getByTestId("well");
-    vi.spyOn(well, "clientHeight", "get").mockReturnValue(30);
-    fireEvent.click(screen.getByRole("button"));
-    expect(well.scrollTop).toBe(1);
   });
 });

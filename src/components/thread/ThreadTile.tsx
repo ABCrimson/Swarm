@@ -297,10 +297,11 @@ function Transcript({
 
 /**
  * Under the transcript: the question, and the message box. In a window of one
- * column, or in a low one, it rests at one line while a question is open (shell.css), and
- * grows when it takes the focus. It rests again only when the focus leaves the
- * dock: a held Allow takes two or three presses at one place, and the first of
- * them, which takes the focus from the box, must not move it.
+ * column, or in a low one, the box rests at one line without its controls while
+ * a question is open, and shows them when it takes the focus (shell.css). It
+ * rests again only when the focus leaves the dock: a held Allow takes a few
+ * presses at one place, and the first of them, which takes the focus from the
+ * box, must not move it.
  */
 function Dock({ children }: { readonly children: React.ReactNode }): React.ReactElement {
   const [held, setHeld] = useState(false);
