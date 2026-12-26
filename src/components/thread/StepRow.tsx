@@ -163,7 +163,7 @@ const given = (input: unknown, tool: string): string =>
     true,
   ).lines.join("\n");
 
-/** Of a call in a turn that is over: nothing says how far it came. */
+/** Of a call in a turn or a thread that is over: nothing says how far it came. */
 const NO_RESULT = "No Result Recorded";
 
 /** What was run and what came back. The result is read from the log here, and not before. */

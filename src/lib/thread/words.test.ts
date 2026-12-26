@@ -52,7 +52,11 @@ describe("costLine", () => {
     expect(costLine(torn, null, null, true)).toBe("$0.20 In What Is Loaded");
   });
 
-  it("promises no price where the provider reports none", () => {
+  it("promises no price where the thread has ended, or the provider reports none", () => {
+    const open = turnsOf(recording, THREADS.writer.id, null);
+    expect(costLine(open, null, true)).toBe("Priced At The End");
+    expect(costLine(open, null, true, true)).toBe("No Price Reported");
+    expect(costLine([], null, null, true)).toBe("No Price Reported");
     expect(costLine([], null, false)).toBe("No Price Reported");
   });
 

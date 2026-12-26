@@ -185,6 +185,23 @@ describe("ThreadTile", () => {
     expect(ending?.getAttribute("data-tone")).toBe(tone);
   });
 
+  it("does not say that a command runs in a thread that has ended, nor that a price will come", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    // Its turn was open when the app was closed.
+    const row = rowOf("writer");
+    const { rerender } = render(view({ ...row, open: null }));
+    const [verb] = screen.getAllByText("Running", { selector: ".verb" });
+    const step = verb?.closest<HTMLElement>("button");
+    expect(step).toHaveTextContent("Running");
+    expect(screen.getByText("Priced At The End")).toBeVisible();
+    rerender(view({ ...row, open: false }));
+    expect(screen.queryByText("Running", { selector: ".verb" })).toBeNull();
+    expect(step).toHaveTextContent(/^Began.*No Result Recorded/);
+    if (step) await user.click(step);
+    expect(screen.queryByText("No Output Recorded Yet")).toBeNull();
+    expect(screen.getByText("No Price Reported")).toBeVisible();
+  });
+
   it("has no message box for a thread that has ended, and one while nobody has said so", () => {
     const row = rowOf("tides");
     const { rerender } = render(view({ ...row, open: false }));

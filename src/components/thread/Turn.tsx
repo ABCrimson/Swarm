@@ -37,6 +37,8 @@ export interface TurnProps {
   readonly partial: boolean;
   /** Whether a kill of its worker ended it: its process did not end by itself. */
   readonly killed?: boolean;
+  /** Whether its thread has ended: then nothing of it runs, also when no end of the turn was recorded. */
+  readonly ended?: boolean;
 }
 
 /** Nothing recorded for longer than this is worth a line. */
@@ -397,6 +399,7 @@ export function Turn({
   beside,
   partial,
   killed = false,
+  ended = false,
 }: TurnProps): React.ReactElement {
   const articleRef = useRef<HTMLElement>(null);
   /** Whether the reader opened or closed the fold; null while it is as it came. */
@@ -436,7 +439,7 @@ export function Turn({
           <StepRow
             item={item}
             root={root}
-            live={live}
+            live={live && !ended}
             wasOpen={opened.has(item.seq)}
             onOpen={(seq, isOpen) => {
               setOpened((was) => changed(was, seq, isOpen));

@@ -76,7 +76,8 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   turn settles, so `heard-turns.ts` keeps it, for as long as the window lives. A turn that ran before a message was
   typed never gets it: a wrong question above an answer is worse than none.
 - **Only a call with a result is said to be done.** In a turn that is over, one without it "Began" and has "No Result
-  Recorded": nothing says how far it came.
+  Recorded": nothing says how far it came. So too in a thread that has ended with its turn open, as when the app was
+  closed: its process is gone, and nothing runs there.
 - **What this window answered stands wherever the log names no answer** (`answerFor`). The log says what was answered
   only with the call's result, so a process that dies after an Allow leaves a request that looks unanswered. The call
   began all the same, may have written, and is counted.
@@ -97,8 +98,9 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   addresses out again and again, stay as they were written (`Markdown.tsx`). Quotes, lists and emphasis stop at 16
   levels.
 - **No price is said that no provider reported.** `costLine` adds only reported prices: "So Far" when the whole thread
-  is loaded, "In Total" once that thread has ended, and "In What Is Loaded" when it is not. A settled turn without a price is "No Price Reported", and before
-  the first turn ends it is "Priced At The End".
+  is loaded, "In Total" once that thread has ended, and "In What Is Loaded" when it is not. A settled turn or an ended
+  thread without a price has "No Price Reported". Before the first turn of a thread that goes on has ended, it is
+  "Priced At The End".
 - **A link in an answer leads nowhere in the desktop app; a press copies its address.** The window's capability opens
   compare pages and nothing else (`opener:allow-open-url` in `src-tauri/capabilities/default.json`), because a model
   wrote the link. It is drawn there without an `href`, so that a middle click or a drag cannot take the window to the

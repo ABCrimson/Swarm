@@ -49,7 +49,7 @@ const short = (tokens: number): string => THOUSANDS.format(tokens).replace("K", 
 /**
  * The line under the message box. A price is said only as far as the provider
  * reported one; `reports` is the lane's `priced`: false when it never does.
- * `ended`: no turn follows.
+ * `ended`: no turn follows, and none that is open will report a price.
  */
 export function costLine(
   turns: readonly ThreadTurn[],
@@ -64,7 +64,7 @@ export function costLine(
   const price =
     priced.length > 0
       ? `${dollars(priced.reduce((sum, one) => sum + one, 0))} ${!whole ? "In What Is Loaded" : ended ? "In Total" : "So Far"}`
-      : settled.length > 0 || reports === false
+      : settled.length > 0 || reports === false || ended
         ? "No Price Reported"
         : "Priced At The End";
   return [window, price].filter((part) => part !== null).join(", ");

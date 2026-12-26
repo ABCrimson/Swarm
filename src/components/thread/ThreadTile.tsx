@@ -214,6 +214,7 @@ function Page({
   spoken,
   status,
   killed,
+  ended,
   root,
 }: {
   readonly page: TurnPage;
@@ -222,6 +223,7 @@ function Page({
   readonly status: ThreadStatus | null;
   /** The turn that a kill ended. */
   readonly killed: string | null;
+  readonly ended: boolean;
   readonly root: string | null;
 }): React.ReactElement {
   return (
@@ -234,6 +236,7 @@ function Page({
           {...one}
           status={one.turn.id === spoken ? status : null}
           killed={one.turn.id === killed}
+          ended={ended}
           root={root}
         />
       ))}
@@ -250,7 +253,7 @@ interface Paged {
 
 /** What the thread did, turn by turn. */
 function Transcript({
-  thread: { id, kind, status },
+  thread: { id, kind, status, open },
   recording,
   log,
 }: {
@@ -283,6 +286,7 @@ function Transcript({
             spoken={here ? spoken : null}
             status={here ? status : null}
             killed={killed}
+            ended={open === false}
             root={root}
           />
         );
