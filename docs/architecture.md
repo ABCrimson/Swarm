@@ -767,19 +767,21 @@ runs by itself included, and answers its messages in the order the log recorded 
 have begun, whatever ran before it is over: a turn without an ending waits for no answer to its questions, and its
 message, like every one recorded before the message that the new turn answers, shows Outcome Unknown and waits no
 more. The ending of a message that never became a turn proves nothing of an earlier one, because it can be
-cancelled while that one runs. A session that ends leaves Outcome Unknown to every recorded message without an
-ending, and a row that still comes for one corrects it. After a crash that row can take a while: a message that
-waits in the scheduler's queue stays there until a slot is free, and only then ends as Not Sent. The Recorder
-follows the same rules. What nobody can know stays open: while a session lives and no
-later turn begins, a message whose ending the log lost still shows as working. Order decides only where
-the client or a daemon gives no ids: the oldest message that waits here and that no recorded one names takes the
-next unknown `turnId`, and a turn that finds none waiting is another client's. What the log says of a message
-stands above what became of its send: one marked Not Sent, or Outcome Unknown after a lost reply, runs again on
-screen as soon as the log has it, and a refusal that comes later changes nothing. When the list has no session for
-a worker, nothing there takes a message or an answer any more, so a recorded message without an ending shows
-Outcome Unknown until the log ends it. The list also leaves out a session that is closing, whose turn still writes
-rows and its settle until its process is dead. So only a list that names the session tells that a settle with no
-other row of its turn here ended a message that was never sent. A question is known by its request id, its turn and its seq, because a
+cancelled while that one runs. Nor does a question that names its Codex thread and no message, while the page
+does not know the session: a sub-agent may ask it. A session that ends leaves Outcome Unknown to every recorded
+message without an ending, and a row that still comes for one corrects it. After a crash that row can take a
+while: a message that waits in the scheduler's queue stays there until a slot is free, and only then ends as Not
+Sent. The Recorder follows the same rules. What nobody can know stays open: while a session lives and no later
+turn begins, a message whose ending the log lost still shows as working. Order decides only where the client or
+a daemon gives no ids: the oldest message that waits here and that no recorded one names takes the next unknown
+`turnId`, and a turn that finds none waiting is another client's. What the log says of a message stands above
+what became of its send: one marked Not Sent, or Outcome Unknown after a lost reply, runs again on screen as
+soon as the log has it, and a refusal that comes later changes nothing. When the list has no session for a
+worker, nothing there takes a message or an answer any more, so a recorded message without an ending shows
+Outcome Unknown until the log ends it. The list also leaves out a session that is closing, whose turn still
+writes rows and its settle until its process is dead. So where the message's own row is not here either, nor the
+reply to its send, only a list that names the session tells that a settle with no other row of its turn here
+ended a message that was never sent. A question is known by its request id, its turn and its seq, because a
 provider can ask again under the same id in the same turn.
 
 `useSettingsBridge` only starts and stops `src/lib/settings-sync.ts`, which subscribes to the jotai store with
