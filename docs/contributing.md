@@ -23,7 +23,7 @@ The house rules (exact pins, pnpm only, no manual memoization, `parking_lot`, an
 
 | Tool    | Version                                  | Purpose                                      |
 |---------|------------------------------------------|----------------------------------------------|
-| Node.js | 28.0.0-nightly202612231083142e48 (`devEngines.runtime`) | Frontend build and dev server (pnpm downloads it; do not install it separately) |
+| Node.js | 28.0.0-nightly20261226f73c63ed5d (`devEngines.runtime`) | Frontend build and dev server (pnpm downloads it; do not install it separately) |
 | pnpm    | 13.0.0-alpha.0 (`packageManager`)        | Package management; npm and yarn are not used |
 | Rust    | nightly-2026-12-26 (`rust-toolchain.toml`; rustc 1.103.0-nightly) | Backend compilation (`rust-version` 1.101)   |
 
