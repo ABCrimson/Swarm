@@ -22,6 +22,7 @@ use super::wire::ControlResponse;
 use crate::agent::adapter::{ExitSummary, PermissionId, TurnId, TurnOrigin};
 use crate::agent::delivery::Delivery;
 use crate::agent::snapshot::{End, OpenAsk, SessionFacts};
+use crate::agent::unfinished::Unfinished;
 use crate::clock;
 use crate::events::{AgentTurnDispatchedPayload, EventSink, SwarmEvent};
 use crate::worker::proc::StderrTail;
@@ -55,6 +56,9 @@ pub(super) struct TurnState {
     /// Block kind (`"text"`/`"thinking"`/`"tool_use"`) by index, for the
     /// `kind` of each `agent_turn_delta`.
     pub(super) block_kinds: HashMap<u32, String>,
+    /// What the open block has streamed, until the `assistant` message that
+    /// holds it whole.
+    pub(super) unfinished: Option<Unfinished>,
     /// Input of every tool call seen this turn (subagents' included), so
     /// a denial report can show what was refused.
     pub(super) tool_inputs: HashMap<String, Value>,
@@ -78,6 +82,7 @@ impl TurnState {
             cancelling: false,
             open_block: None,
             block_kinds: HashMap::new(),
+            unfinished: None,
             tool_inputs: HashMap::new(),
             tool_errors: HashMap::new(),
             surfaced: HashSet::new(),
@@ -116,6 +121,17 @@ impl TurnState {
             }),
             self.origin.provenance(),
         );
+    }
+
+    /// Writes the words of a block that streamed and that no `assistant`
+    /// message will hold. Whoever ends the turn calls it before the settle.
+    pub(super) fn write_unfinished(&mut self, shared: &Shared) {
+        let words = self.unfinished.take();
+        if let Some(block) =
+            words.and_then(|words| words.into_block(shared.worker_id, self.id.clone()))
+        {
+            shared.sink.emit_with(block, self.origin.provenance());
+        }
     }
 
     /// The log holds the turn's start.

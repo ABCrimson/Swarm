@@ -1826,6 +1826,80 @@ async fn cancel_without_a_receipt_falls_back_to_a_kill() {
     );
 }
 
+/// What the CLI had said when its turn ended in the middle of a block stays,
+/// once, before the settle, whoever ended the turn. Its thinking is no answer,
+/// and half of a tool's input is no words.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn words_the_end_of_a_turn_cut_off_are_kept_before_the_settle() {
+    const HALF: &str = "There are forty-tw";
+    #[derive(Clone, Copy)]
+    enum End {
+        ByItself,
+        Shutdown,
+        LogCloses,
+        Cancel,
+    }
+    let half = |kind: &str| json!([1, kind, HALF, true]);
+    for (prompt, end, kept) in [
+        ("crash", End::ByItself, vec![half("text")]),
+        ("thinking", End::ByItself, vec![half("thinking")]),
+        ("tool", End::ByItself, vec![]),
+        ("receipt", End::ByItself, vec![half("text")]),
+        (
+            "api_error",
+            End::ByItself,
+            vec![
+                half("text"),
+                json!([1, "text", "API Error: Connection closed mid-response", null]),
+            ],
+        ),
+        ("hang", End::Shutdown, vec![half("text")]),
+        ("hang", End::LogCloses, vec![half("text")]),
+        // Killed, because it answers the interrupt with nothing.
+        ("hang", End::Cancel, vec![half("text")]),
+        // The CLI kept them itself, and does not say that they were cut off.
+        (
+            "interrupt",
+            End::Cancel,
+            vec![json!([1, "text", HALF, null])],
+        ),
+        ("repeats", End::Cancel, vec![json!([1, "text", HALF, null])]),
+    ] {
+        let harness = Harness::new();
+        let session = harness.spawn("ends_mid_words.mjs").await;
+        let turn = send(session.as_ref(), prompt).await;
+        harness.recorder.wait_for("agent_turn_delta", 4).await;
+        match end {
+            End::ByItself => {}
+            End::Shutdown => drop(session.shutdown().await.expect("shutdown")),
+            End::LogCloses => session.end_in_log(),
+            End::Cancel => session.cancel(turn).await.expect("cancel"),
+        }
+        harness.recorder.wait_for("agent_turn_settled", 1).await;
+        session.shutdown().await.expect("shutdown");
+
+        let blocks: Vec<_> = harness
+            .recorder
+            .payloads("agent_block")
+            .iter()
+            .map(|block| {
+                let kind = block["kind"].as_str().expect("a kind");
+                json!([
+                    block["blockIndex"],
+                    kind,
+                    block["content"][kind],
+                    block["partial"]
+                ])
+            })
+            .collect();
+        let mut want = vec![json!([0, "text", "I will count.", null])];
+        want.extend(kept);
+        assert_eq!(blocks, want, "{prompt}");
+        let causes = harness.recorder.caused("agent_block");
+        assert!(causes.iter().all(|cause| *cause == Some(1)), "{causes:?}");
+    }
+}
+
 /// The app closes its log while a hung CLI still runs. Its turn and its question
 /// end there and then, once, and the shutdown that follows writes the exit only.
 #[tokio::test]

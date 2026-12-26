@@ -18,6 +18,7 @@ use crate::agent::child_leases::ChildLease;
 use crate::agent::delivery::Delivery;
 use crate::agent::drained_stderr_snippet;
 use crate::agent::snapshot::{End, OpenAsk, SessionFacts};
+use crate::agent::unfinished::{UNFINISHED_MAX_BYTES, Unfinished};
 use crate::clock;
 use crate::error::AppError;
 use crate::events::{AgentTurnDispatchedPayload, EventSink, SwarmEvent};
@@ -70,6 +71,19 @@ impl BlockIndex {
     pub(super) fn was_streamed(&self, item_id: &str, stream: BlockStream) -> bool {
         self.streamed.contains(&(item_id.to_string(), stream))
     }
+}
+
+/// How many items without a completion a session keeps the words of, and how
+/// many it remembers to have written. Codex streams one or two at a time.
+const UNFINISHED_MAX_ITEMS: usize = 64;
+
+/// The words of one stream of an item that Codex has not completed.
+#[derive(Debug)]
+struct StreamingItem {
+    turn_id: TurnId,
+    item_id: String,
+    stream: BlockStream,
+    words: Unfinished,
 }
 
 /// What a pending approval answers, which decides its answer's shape.
@@ -166,6 +180,12 @@ pub(super) struct Inner {
     /// [`super::CodexSession::cancel`].
     pub(super) cancelling: bool,
     pub(super) blocks: BlockIndex,
+    /// The items that stream, in the order they began. An item leaves when it
+    /// completes, or when its turn ends first ([`Self::write_unfinished`]).
+    streaming: Vec<StreamingItem>,
+    /// The turn and the item of the words written without a completion, oldest
+    /// first. A completion that still comes is not written beside them.
+    written_unfinished: VecDeque<(TurnId, String)>,
     /// Latest `thread/tokenUsage/updated` payload and its turn.
     pub(super) usage: Option<(TurnId, Value)>,
     /// A non-retrying `error` notification's message and its turn.
@@ -215,6 +235,8 @@ impl Inner {
             turn_started_at_ms: 0,
             cancelling: false,
             blocks: BlockIndex::default(),
+            streaming: Vec::new(),
+            written_unfinished: VecDeque::new(),
             usage: None,
             turn_error: None,
             approvals: HashMap::new(),
@@ -248,10 +270,14 @@ impl Inner {
     }
 
     /// Codex runs `turn_id` for no message: writes the start of it that names
-    /// none.
+    /// none. A turn of that sort that ran is over with it, so its words come
+    /// first.
     pub(super) fn begin_unasked(&mut self, shared: &Shared, turn_id: &TurnId) {
         if self.over {
             return;
+        }
+        if let Some(before) = self.unasked.take() {
+            self.write_unfinished(shared, Some(&before.id));
         }
         if self.turn == TurnSlot::Idle {
             self.blocks = BlockIndex::default();
@@ -290,6 +316,76 @@ impl Inner {
             self.origin
         } else {
             TurnOrigin::default()
+        }
+    }
+
+    /// Keeps `text`, which `stream` of an item of `turn_id` streamed as the
+    /// block `block_index`, until the item completes.
+    pub(super) fn keep_streamed(
+        &mut self,
+        (turn_id, item_id, stream): (&str, &str, BlockStream),
+        block_index: u32,
+        kind: &str,
+        text: &str,
+    ) {
+        let held: usize = self
+            .streaming
+            .iter()
+            .map(|item| item.words.text().len())
+            .sum();
+        let room = UNFINISHED_MAX_BYTES.saturating_sub(held);
+        let open = self.streaming.iter_mut().find(|item| {
+            item.turn_id == turn_id && item.item_id == item_id && item.stream == stream
+        });
+        if let Some(item) = open {
+            item.words.push(text, room);
+        } else if self.streaming.len() < UNFINISHED_MAX_ITEMS
+            && let Some(mut words) = Unfinished::new(block_index, kind)
+        {
+            words.push(text, room);
+            self.streaming.push(StreamingItem {
+                turn_id: turn_id.to_owned(),
+                item_id: item_id.to_owned(),
+                stream,
+                words,
+            });
+        }
+    }
+
+    /// Codex completed the item, so its words are in the completion.
+    pub(super) fn forget_streamed(&mut self, turn_id: &str, item_id: &str) {
+        self.streaming
+            .retain(|item| item.turn_id != turn_id || item.item_id != item_id);
+    }
+
+    /// The words of the item are in the log already, because its turn ended
+    /// before it completed.
+    pub(super) fn is_written_unfinished(&self, turn_id: &str, item_id: &str) -> bool {
+        self.written_unfinished
+            .iter()
+            .any(|(turn, item)| turn == turn_id && item == item_id)
+    }
+
+    /// Writes a block for each item of `ended`, or of every turn, that streamed
+    /// and never completed. Whoever ends a turn calls it before the settle.
+    pub(super) fn write_unfinished(&mut self, shared: &Shared, ended: Option<&str>) {
+        let left: Vec<_> = self
+            .streaming
+            .extract_if(.., |item| ended.is_none_or(|turn| item.turn_id == turn))
+            .collect();
+        for item in left {
+            let Some(block) = item
+                .words
+                .into_block(shared.worker_id, item.turn_id.clone())
+            else {
+                continue;
+            };
+            shared.emit_of(self, &item.turn_id, block);
+            if self.written_unfinished.len() == UNFINISHED_MAX_ITEMS {
+                self.written_unfinished.pop_front();
+            }
+            self.written_unfinished
+                .push_back((item.turn_id, item.item_id));
         }
     }
 

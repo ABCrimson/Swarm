@@ -63,6 +63,10 @@
 //!    `item/started` / deltas / `item/completed`; `turn/completed` carries
 //!    the terminal `status` (`completed` settles `ok`; `failed` and
 //!    `interrupted` settle `error` with the turn's error message).
+//!    A turn that is stopped, or whose server dies, leaves the item it was in
+//!    without its `item/completed`, the only line that holds the item's text
+//!    whole. The session therefore keeps what an open item streamed, up to a
+//!    bound, and writes it as a `partial` block before the settle.
 //!    A message begins, once, with the acknowledgement or with whichever
 //!    line about its turn overtakes it, and that writes its
 //!    `agent_turn_dispatched`. Three kinds of line that can come while a

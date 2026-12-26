@@ -250,13 +250,14 @@ pub(super) fn end_in_log(shared: &Shared) {
 }
 
 /// Ends what is open, in the critical section that `inner` is, and returns the
-/// turns it ended: the questions ([`End::Closed`]; each has a row, so each gets
-/// its ending), then, for an announced session, a synthesized settlement of the
+/// turns it ended: the words of the items that never completed, the questions
+/// ([`End::Closed`]; each has a row, so each gets its ending), then, for an announced session, a synthesized settlement of the
 /// message's turn and of the one Codex ran by itself (Condition B), with
 /// `error` as its reason. Then the requests nobody waits for an answer to any
 /// more are dropped, so a message Codex said nothing about fails as closed.
 /// Nothing the reader still handles is logged after this.
 fn end_open(shared: &Shared, inner: &mut Inner, error: &str) -> Vec<TurnId> {
+    inner.write_unfinished(shared, None);
     inner.over = true;
 
     // Nothing is written after this: an answer that is not written by now

@@ -823,6 +823,7 @@ mod tests {
                     block_index: 0,
                     kind: "text".to_string(),
                     content: serde_json::json!({ "text": turn.prompt }),
+                    partial: None,
                 }));
 
                 self.state.lock().in_flight_turn = None;

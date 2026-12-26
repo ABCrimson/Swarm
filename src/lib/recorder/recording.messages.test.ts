@@ -74,6 +74,37 @@ describe("an old log", () => {
   });
 });
 
+describe("words a turn's end cut off", () => {
+  it("are said once, and say that they were cut", () => {
+    const { turns } = foldLog(
+      log(
+        sent("a"),
+        began("t", "a", 1),
+        ["agent_block", { turnId: "t", blockIndex: 0, kind: "text", content: { text: "All." } }],
+        [
+          "agent_block",
+          {
+            turnId: "t",
+            blockIndex: 1,
+            kind: "thinking",
+            content: { thinking: "Hm" },
+            partial: true,
+          },
+        ],
+        [
+          "agent_block",
+          { turnId: "t", blockIndex: 2, kind: "text", content: { text: "Hal" }, partial: true },
+        ],
+        settled("t", "a", 1, { status: "error", cancelled: true }),
+      ),
+    );
+    expect(turns.get("t")?.said).toEqual([
+      { seq: 3, text: "All." },
+      { seq: 5, text: "Hal", partial: true },
+    ]);
+  });
+});
+
 describe("a message", () => {
   it("waits, starts its turn, and leaves no mark of its own", () => {
     const rows = log(

@@ -28,6 +28,8 @@
 //! - `snapshot` — what a session keeps to answer
 //!   [`adapter::AgentSession::snapshot`]: the facts it announced and its
 //!   open questions
+//! - `unfinished` — the words of a block that still streams, which the log
+//!   gets if its turn ends before the block is complete
 //!
 //! ## Wiring
 //!
@@ -58,6 +60,7 @@ mod honesty;
 pub mod registry;
 pub mod scheduler;
 mod snapshot;
+mod unfinished;
 
 pub use adapter::{
     AgentAdapter, AgentSession, AgentSessionSnapshot, AgentSpawnSpec, AgentTurnStatus, BoxFuture,

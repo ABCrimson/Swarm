@@ -264,6 +264,33 @@ describe("the card of a moment", () => {
     expect(within(inside).getAllByRole("listitem")).toHaveLength(turn.calls.length);
   });
 
+  it("says that the last words were cut off", () => {
+    const turnId = "t";
+    const cut = foldLog(
+      [
+        { type: "agent_turn_dispatched" },
+        {
+          type: "agent_block",
+          blockIndex: 0,
+          kind: "text",
+          content: { text: "Half a sen" },
+          partial: true,
+        },
+        { type: "agent_turn_settled", status: "error", durationMs: 0, cancelled: true },
+      ].map(({ type, ...payload }, i) => ({
+        seq: i + 1,
+        ts: i * 1000,
+        type,
+        payload: { workerId: "00000000-0000-4000-8000-00000000000a", turnId, ...payload },
+      })),
+    );
+    const moment = cut.moments.at(-1);
+    if (moment === undefined) throw new Error("the stop is a moment");
+    card(moment, { of: cut });
+    expect(screen.getByRole("heading", { name: "Last Thing It Said, Cut Off" })).toBeVisible();
+    expect(screen.getByText("Half a sen")).toBeVisible();
+  });
+
   it("tells only what was known of a turn that still ran at the playhead", () => {
     const turn = [...recording.turns.values()].find(
       ({ calls, end, start }) => end !== null && end - start > 120_000 && calls.length > 3,

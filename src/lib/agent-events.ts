@@ -166,13 +166,18 @@ export const AgentTurnDeltaPayloadSchema = z.object({
 });
 export type AgentTurnDeltaPayload = z.infer<typeof AgentTurnDeltaPayloadSchema>;
 
-/** `agent_block` — a finalized content block (the persisted counterpart of `agent_turn_delta`). */
+/**
+ * `agent_block` — a finalized content block (the persisted counterpart of
+ * `agent_turn_delta`). A `partial` one was never completed: its turn ended
+ * first, and `content` holds the words that had streamed by then.
+ */
 export const AgentBlockPayloadSchema = z.object({
   workerId: z.uuid(),
   turnId: z.string(),
   blockIndex: z.int().nonnegative(),
   kind: z.string(),
   content: z.unknown(),
+  partial: z.boolean().nullish(),
 });
 export type AgentBlockPayload = z.infer<typeof AgentBlockPayloadSchema>;
 

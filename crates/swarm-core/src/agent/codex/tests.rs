@@ -3986,6 +3986,14 @@ async fn what_codex_says_while_it_is_stopped_is_in_the_log() {
         "{:#?}",
         events.iter().filter(after_eof).collect::<Vec<_>>()
     );
+    // Its message streamed before the stop and completed during it.
+    assert_eq!(
+        told_words(&h.envelopes())[1..],
+        [
+            json!([turn, 0, "text", { "text": "after-eof" }, null]),
+            json!(["settled", turn]),
+        ]
+    );
     // Nobody can answer a question of a session that closes.
     assert_eq!(h.answer_to(&json!(99)), None);
     let settled = settlements(&events);
@@ -4254,6 +4262,299 @@ async fn a_message_on_its_way_when_the_log_closes_is_given_back() {
         .expect_err("no turn");
     assert_matches!(&error, AppError::Ipc(m) if m.contains("closed before acknowledging"));
     assert_eq!(rows.try_iter().count(), 0);
+}
+
+/// (turn, index, kind, content, partial) of each block, the turn of each settle
+/// and each start, in the order of `rows` as they are on the wire.
+fn told_words(rows: &[Value]) -> Vec<Value> {
+    rows.iter()
+        .filter_map(|row| {
+            let p = &row["payload"];
+            match row["type"].as_str()? {
+                "agent_block" => Some(json!([
+                    p["turnId"],
+                    p["blockIndex"],
+                    p["kind"],
+                    p["content"],
+                    p["partial"]
+                ])),
+                "agent_turn_settled" => Some(json!(["settled", p["turnId"]])),
+                "agent_turn_dispatched" => Some(json!(["started", p["turnId"]])),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The rows a session without an engine has written so far, as on the wire.
+fn wire_rows(rows: &std::sync::mpsc::Receiver<WriterMsg>) -> Vec<Value> {
+    rows.try_iter()
+        .map(|row| serde_json::to_value(row.event).expect("an event is JSON"))
+        .collect()
+}
+
+/// Codex streams `delta` of `item` in `turn`, with the notification `method`.
+fn stream(shared: &Shared, method: &str, turn: &str, item: &str, delta: &str) {
+    let params = json!({ "threadId": THREAD, "turnId": turn, "itemId": item, "delta": delta });
+    line(shared, json!({ "method": method, "params": params }));
+}
+
+const ANSWER: &str = method::AGENT_MESSAGE_DELTA;
+
+/// Codex reports the message `item` of `turn` complete.
+fn complete(shared: &Shared, turn: &str, item: &str, text: &str) {
+    let item = json!({ "type": "agentMessage", "id": item, "text": text });
+    let params = json!({ "threadId": THREAD, "turnId": turn, "item": item });
+    line(
+        shared,
+        json!({ "method": "item/completed", "params": params }),
+    );
+}
+
+/// What Codex said before a person stopped it stays: each item that only
+/// streamed is one block, before the settle, in order, and its reasoning is no
+/// answer. The item that completed is there once, and the next turn is whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn words_a_stop_cut_off_are_kept_before_the_settle() {
+    let h = Harness::new("stopped_mid_words.script");
+    let session = h.spawn().await;
+    let turn = session.send_turn(asked("count", 5)).await.expect("turn");
+    h.wait_until("the words", |events| {
+        events.iter().any(
+            |event| matches!(event, SwarmEvent::AgentTurnDelta(delta) if delta.text == "forty-tw"),
+        )
+    })
+    .await;
+    session.cancel(turn.clone()).await.expect("cancel");
+    let next = session.send_turn(asked("hello", 6)).await.expect("turn");
+    session
+        .await_turn_completion(next.clone())
+        .await
+        .expect("await");
+    session.shutdown().await.expect("shutdown");
+    h.flush().await;
+
+    assert_eq!(
+        told_words(&h.envelopes()),
+        [
+            json!(["started", turn]),
+            json!([turn, 0, "text", { "text": "I will count." }, null]),
+            json!([turn, 1, "thinking", { "thinking": "Words first.\n\nThen lin" }, true]),
+            json!([turn, 2, "text", { "text": "There are forty-tw" }, true]),
+            json!(["settled", turn]),
+            json!(["started", next]),
+            json!([next, 0, "text", { "text": "Hello." }, null]),
+            json!(["settled", next]),
+        ]
+    );
+    let caused: Vec<_> = h
+        .envelopes()
+        .iter()
+        .filter(|row| row["payload"]["partial"] == true)
+        .map(|row| row["causeSeq"].clone())
+        .collect();
+    assert_eq!(caused, [5, 5]);
+    assert_every_stream_is_closed(&h.events());
+}
+
+/// A server that dies, one that is killed and one that is shut down in the
+/// middle of a message leave the words it had said.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn words_the_end_of_the_server_cut_off_are_kept_before_the_settle() {
+    for (script, words, dies) in [
+        ("death_mid_turn.script", "partial", true),
+        ("stopped_mid_words.script", "There are forty-tw", false),
+    ] {
+        let h = Harness::new(script);
+        let session = h.spawn().await;
+        let turn = session.send_turn(asked("go", 5)).await.expect("turn");
+        h.wait_until("the words", |events| {
+            let said: String = events
+                .iter()
+                .filter_map(|event| match event {
+                    SwarmEvent::AgentTurnDelta(delta) if delta.kind == "text" => {
+                        Some(delta.text.as_str())
+                    }
+                    _ => None,
+                })
+                .collect();
+            said.ends_with(words)
+        })
+        .await;
+        if dies {
+            session
+                .await_turn_completion(turn.clone())
+                .await
+                .expect("await");
+        }
+        session.shutdown().await.expect("shutdown");
+        h.flush().await;
+        let told = told_words(&h.envelopes());
+        let [.., last, end] = told.as_slice() else {
+            panic!("{told:?}");
+        };
+        assert_eq!(
+            (&last[3], &last[4]),
+            (&json!({ "text": words }), &json!(true)),
+            "{script}"
+        );
+        assert_eq!(*end, json!(["settled", turn]));
+        assert_every_stream_is_closed(&h.events());
+    }
+}
+
+/// A turn can end, well or not, and leave an item without its completion. A
+/// completion that names no item, or cannot be read, is none.
+#[test]
+fn words_of_an_item_that_never_completed_are_kept_however_the_turn_ends() {
+    for status in ["completed", "failed", "interrupted"] {
+        let (shared, rows) = waiting_session();
+        stream(&shared, ANSWER, "t", "m", "Half a sen");
+        let item = json!({ "type": "agentMessage", "text": "Half a sentence." });
+        let params = json!({ "threadId": THREAD, "turnId": "t", "item": item });
+        line(
+            &shared,
+            json!({ "method": "item/completed", "params": params }),
+        );
+        line(
+            &shared,
+            turn_line("turn/completed", json!({ "id": "t", "status": status })),
+        );
+        assert_eq!(
+            told_words(&wire_rows(&rows)),
+            [
+                json!(["started", "t"]),
+                json!(["t", 0, "text", { "text": "Half a sen" }, true]),
+                json!(["settled", "t"]),
+            ],
+            "{status}"
+        );
+    }
+}
+
+/// Codex runs one turn at a time, so the start of its next one says that the one
+/// before is over, whatever became of its completion.
+#[test]
+fn a_new_turn_keeps_the_words_of_the_one_it_takes_the_place_of() {
+    let (shared, rows) = waiting_session();
+    shared.state.lock().turn = TurnSlot::Idle;
+    tell(&shared, "turn/started", "g");
+    stream(&shared, ANSWER, "g", "m", "Half");
+    tell(&shared, "turn/started", "h");
+    complete(&shared, "g", "m", "Half a sentence.");
+    tell(&shared, "turn/completed", "h");
+    assert_eq!(
+        told_words(&wire_rows(&rows)),
+        [
+            json!(["started", "g"]),
+            json!(["g", 0, "text", { "text": "Half" }, true]),
+            json!(["started", "h"]),
+            json!(["settled", "h"]),
+        ]
+    );
+}
+
+/// An item is in the log once. One that completes while the session is torn
+/// down is written as Codex completed it; one that completes after its words
+/// were written is not written again, and nothing streams into a turn that is
+/// over.
+#[tokio::test(start_paused = true)]
+async fn an_item_that_completes_late_is_written_once() {
+    let (session, told) = closing_session();
+    stream(&session.shared, ANSWER, "t", "late", "Half");
+    stream(&session.shared, ANSWER, "t", "never", "Some");
+    let end = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { session.shutdown().await }
+    });
+    closing(&session).await;
+    complete(&session.shared, "t", "late", "Half a sentence.");
+    end.await.expect("join").expect("shutdown");
+    complete(&session.shared, "t", "never", "Some words.");
+    drop(session);
+    let rows: Vec<_> = told
+        .join()
+        .expect("the log")
+        .into_iter()
+        .map(|event| serde_json::to_value(event).expect("an event is JSON"))
+        .collect();
+    assert_eq!(
+        told_words(&rows),
+        [
+            json!(["started", "t"]),
+            json!(["t", 0, "text", { "text": "Half a sentence." }, null]),
+            json!(["t", 1, "text", { "text": "Some" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+
+    let (shared, rows) = waiting_session();
+    stream(&shared, ANSWER, "t", "m", "Half");
+    tell(&shared, "turn/completed", "t");
+    stream(&shared, ANSWER, "t", "m", " a sentence.");
+    complete(&shared, "t", "m", "Half a sentence.");
+    let rows = wire_rows(&rows);
+    assert_eq!(rows.len(), 4, "start, delta, block, settle: {rows:?}");
+}
+
+/// The app closes its log while Codex speaks.
+#[tokio::test(start_paused = true)]
+async fn words_are_kept_when_the_log_closes() {
+    let (session, told) = closing_session();
+    stream(
+        &session.shared,
+        method::REASONING_SUMMARY_TEXT_DELTA,
+        "t",
+        "r",
+        "Think",
+    );
+    stream(&session.shared, ANSWER, "t", "m", "Half");
+    stream(&session.shared, ANSWER, "t", "blank", "\n");
+    session.end_in_log();
+    drop(session);
+    let rows: Vec<_> = told
+        .join()
+        .expect("the log")
+        .into_iter()
+        .map(|event| serde_json::to_value(event).expect("an event is JSON"))
+        .collect();
+    assert_eq!(
+        told_words(&rows),
+        [
+            json!(["started", "t"]),
+            json!(["t", 0, "thinking", { "thinking": "Think" }, true]),
+            json!(["t", 1, "text", { "text": "Half" }, true]),
+            json!(["settled", "t"]),
+        ]
+    );
+}
+
+/// A token that came in two deltas is one token, and what a session holds for
+/// items that never complete has a bound.
+#[test]
+fn words_that_are_kept_are_redacted_and_bounded() {
+    let (shared, rows) = waiting_session();
+    stream(&shared, ANSWER, "t", "m", "The key is ghp_aaaaaaaaaa");
+    stream(&shared, ANSWER, "t", "m", "bbbbbbbbbbbbbbbbbbbbbbbbbb, so");
+    tell(&shared, "turn/completed", "t");
+    let told = told_words(&wire_rows(&rows));
+    assert_eq!(told[1][3], json!({ "text": "The key is [REDACTED], so" }));
+
+    let (shared, rows) = waiting_session();
+    let long = "語 ".repeat(100_000);
+    for item in ["a", "b"] {
+        for _ in 0..4 {
+            stream(&shared, ANSWER, "t", item, &long);
+        }
+    }
+    tell(&shared, "turn/completed", "t");
+    let kept: Vec<_> = told_words(&wire_rows(&rows))
+        .iter()
+        .filter_map(|row| row[3]["text"].as_str().map(str::to_owned))
+        .collect();
+    assert!(long.repeat(4).starts_with(&kept[0]), "from the start");
+    let held: usize = kept.iter().map(String::len).sum();
+    assert!((1 << 20) - 4 < held && held <= 1 << 20, "{held}");
 }
 
 // ── Probe ────────────────────────────────────────────────────────────

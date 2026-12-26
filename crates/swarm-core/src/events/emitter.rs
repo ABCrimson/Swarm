@@ -747,7 +747,8 @@ pub struct AgentTurnDeltaPayload {
 
 /// Payload for the `agent_block` event.
 ///
-/// Persisted. Emitted once a content block within a turn is complete —
+/// Persisted. Emitted once a content block within a turn is complete, or
+/// once its turn ended before it was ([`Self::partial`]) —
 /// the durable counterpart to the (ephemeral)
 /// [`AgentTurnDeltaPayload`] stream that preceded it. `content` is
 /// arbitrary structured JSON because block shapes vary by `kind` and by
@@ -765,8 +766,15 @@ pub struct AgentBlockPayload {
     pub block_index: u32,
     /// Block kind — see [`AgentTurnDeltaPayload::kind`]'s doc.
     pub kind: String,
-    /// The complete block content.
+    /// The block content: whole, but for a [`Self::partial`] block.
     pub content: serde_json::Value,
+    /// `true` when the provider never completed the block: its turn ended
+    /// first, and `content` holds the words that had streamed by then, passed
+    /// through [`crate::redact::redact`] and bounded. Absent otherwise, and
+    /// also on what Claude Code itself writes of an answer it was stopped in:
+    /// its CLI does not say that it was cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial: Option<bool>,
 }
 
 /// Payload for the `agent_tool_call` event.
@@ -1971,9 +1979,11 @@ mod tests {
             block_index: 0,
             kind: "text".to_string(),
             content: serde_json::json!({"text": "Hello"}),
+            partial: None,
         });
         let json = serde_json::to_string(&event).expect("serialize");
         assert!(json.contains("\"type\":\"agent_block\""));
+        assert!(!json.contains("partial"), "a whole block does not say so");
         let deserialized: SwarmEvent = serde_json::from_str(&json).expect("deserialize");
         if let SwarmEvent::AgentBlock(p) = deserialized {
             assert_eq!(p.content, serde_json::json!({"text": "Hello"}));
@@ -2339,6 +2349,7 @@ mod tests {
                 block_index: 0,
                 kind: "text".to_string(),
                 content: serde_json::json!("b"),
+                partial: Some(true),
             }),
             SwarmEvent::AgentToolCall(AgentToolCallPayload {
                 worker_id: id,

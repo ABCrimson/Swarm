@@ -126,6 +126,52 @@ describe("a turn", () => {
     expect(red()).toBe(false);
   });
 
+  it("that a person stopped keeps what it had said, once, live and from the log", () => {
+    const { unmount } = render(<Harness />);
+    const partial = true;
+    const cut = () => {
+      fire("agent_block", {
+        turnId: "t1",
+        blockIndex: 0,
+        kind: "thinking",
+        content: { thinking: "Words first" },
+        partial,
+      });
+      fire("agent_block", {
+        turnId: "t1",
+        blockIndex: 1,
+        kind: "text",
+        content: { text: "There are forty-tw" },
+        partial,
+      });
+      settled();
+    };
+    const told = () => {
+      const log = screen.getByRole("log");
+      expect(log.querySelector("[aria-busy='true']")).toBeNull();
+      expect(log.textContent.match(/Words first/g)).toHaveLength(1);
+      expect(log.textContent.match(/There are forty-tw/g)).toHaveLength(1);
+      expect(line("Turn Stopped, 788ms")).toBeInTheDocument();
+    };
+    fire("agent_turn_delta", {
+      turnId: "t1",
+      blockIndex: 0,
+      kind: "thinking",
+      text: "Words first",
+    });
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 1, kind: "text", text: "There are " });
+    fire("agent_turn_delta", { turnId: "t1", blockIndex: 1, kind: "text", text: "forty-tw" });
+    cut();
+    told();
+
+    // A window that opens later has the saved rows and never saw a delta.
+    unmount();
+    useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true);
+    render(<Harness />);
+    cut();
+    told();
+  });
+
   it("that ended with a stopped session quotes no stderr and claims no length", () => {
     render(<Harness />);
     settled({ error: STDERR, durationMs: 0 });

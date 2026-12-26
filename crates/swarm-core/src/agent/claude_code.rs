@@ -122,7 +122,11 @@
 //! then gets a synthesized settlement (Condition B,
 //! [`AgentSession::shutdown`]). A turn that a person stopped, by cancel or
 //! shutdown, settles with `cancelled`; one whose CLI died does not, and
-//! neither does one that ended well before the stop took hold. An app close
+//! neither does one that ended well before the stop took hold.
+//! An interrupted CLI writes the text it was in the middle of as an `assistant`
+//! message, before its `result`. One that dies, is killed or gives up does not,
+//! so the session keeps what the open block streamed, up to a bound, and writes
+//! it as a `partial` block before the settle. An app close
 //! that cannot wait for the teardown ends what is open itself
 //! ([`AgentSession::end_in_log`]).
 

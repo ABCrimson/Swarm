@@ -905,6 +905,7 @@ mod tests {
                 block_index: 0,
                 kind: "text".to_string(),
                 content: serde_json::json!({}),
+                partial: None,
             }),
             SwarmEvent::AgentToolCall(AgentToolCallPayload {
                 worker_id,

@@ -137,8 +137,11 @@ export function Details({
       <Chain deck={deck} source={source} />
       {said !== null && (
         <div className="rec-said">
-          <h3>Last Thing It Said{cutShort && " That Is Loaded"}</h3>
-          <blockquote title={said}>{said}</blockquote>
+          <h3>
+            Last Thing It Said{said.partial && ", Cut Off"}
+            {cutShort && " That Is Loaded"}
+          </h3>
+          <blockquote title={said.text}>{said.text}</blockquote>
         </div>
       )}
       {inside && turn !== null && turn.calls.length > 0 && <InsideTurn deck={deck} turn={turn} />}
@@ -158,10 +161,15 @@ function ranAt(recording: Recording, turn: Turn, at: number): boolean {
   );
 }
 
-function lastSaid(turn: Turn | null, by: number): string | null {
+function lastSaid(
+  turn: Turn | null,
+  by: number,
+): { readonly text: string; readonly partial: boolean } | null {
   if (turn === null) return null;
   const said = turn.end === null || by >= turn.end ? turn.said.at(-1) : undefined;
-  return said === undefined ? null : escapeForDisplay(said.text);
+  return said === undefined
+    ? null
+    : { text: escapeForDisplay(said.text), partial: said.partial === true };
 }
 
 type Field = readonly [string, React.ReactNode];

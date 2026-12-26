@@ -25,6 +25,7 @@ use crate::agent::adapter::{
     AgentTurnStatus, OpenPermission, PermissionDecision, PermissionId, TurnOrigin,
 };
 use crate::agent::snapshot::{End, OpenAsk, bounded_input, bounded_message};
+use crate::agent::unfinished::{UNFINISHED_MAX_BYTES, Unfinished};
 use crate::clock;
 use crate::error::AppError;
 use crate::events::{
@@ -297,6 +298,8 @@ fn handle_stream_event(shared: &Arc<Shared>, line: StreamEventLine) {
         } => {
             turn.block_kinds.insert(index, content_block.kind);
             turn.open_block = Some(index);
+            // Words that are left are of a request the CLI makes again.
+            turn.unfinished = None;
         }
         StreamEvent::ContentBlockStop { index } => {
             if turn.open_block == Some(index) {
@@ -307,15 +310,29 @@ fn handle_stream_event(shared: &Arc<Shared>, line: StreamEventLine) {
             let Some(text) = delta.into_text() else {
                 return;
             };
+            let kind = turn
+                .block_kinds
+                .get(&index)
+                .cloned()
+                .unwrap_or_else(|| "text".to_owned());
+            if turn
+                .unfinished
+                .as_ref()
+                .is_none_or(|open| open.block_index != index)
+            {
+                turn.unfinished = Unfinished::new(index, &kind);
+            }
+            if let Some(open) = &mut turn.unfinished {
+                open.push(
+                    &text,
+                    UNFINISHED_MAX_BYTES.saturating_sub(open.text().len()),
+                );
+            }
             let delta = AgentTurnDeltaPayload {
                 worker_id: shared.worker_id,
                 turn_id: turn.id.clone(),
                 block_index: index,
-                kind: turn
-                    .block_kinds
-                    .get(&index)
-                    .cloned()
-                    .unwrap_or_else(|| "text".to_owned()),
+                kind,
                 text,
             };
             shared
@@ -324,6 +341,18 @@ fn handle_stream_event(shared: &Arc<Shared>, line: StreamEventLine) {
         }
         StreamEvent::Other => {}
     }
+}
+
+/// Whether `message` holds the block that `open` streamed. The model's next
+/// message of that kind does. One the CLI wrote itself does only if it repeats
+/// the words: it can also tell of the error that cut them off.
+fn completes(message: &MessageLine, open: &Unfinished) -> bool {
+    message.blocks().iter().any(|block| {
+        let text = |key: &str| block.get(key).and_then(Value::as_str);
+        text("type") == Some(open.kind())
+            && (!message.is_synthetic()
+                || text(open.kind()).is_some_and(|whole| whole.starts_with(open.text())))
+    })
 }
 
 fn handle_assistant(shared: &Arc<Shared>, message: &MessageLine) {
@@ -342,6 +371,14 @@ fn handle_assistant(shared: &Arc<Shared>, message: &MessageLine) {
     let Some(turn) = inner.turn_of(shared, |id| message.answers(id)) else {
         return;
     };
+    if turn
+        .unfinished
+        .take_if(|open| completes(message, open))
+        .is_none()
+        && message.is_synthetic()
+    {
+        turn.write_unfinished(shared);
+    }
     let block_index = turn.open_block.unwrap_or(0);
     for item in message.blocks() {
         let kind = item
@@ -355,6 +392,7 @@ fn handle_assistant(shared: &Arc<Shared>, message: &MessageLine) {
             block_index,
             kind,
             content: item.clone(),
+            partial: None,
         };
         shared
             .sink
@@ -647,8 +685,8 @@ fn expire_ask(shared: &Arc<Shared>, request_id: PermissionId, id: Uuid) {
     });
 }
 
-/// Ends the turn a `result` belongs to: its open asks, the denials nobody
-/// has reported yet, and its settle, all with the state locked. The slot is
+/// Ends the turn a `result` belongs to: the words of a block that never
+/// completed, its open asks, the denials nobody has reported yet, and its settle, all with the state locked. The slot is
 /// free only after the settle, so the next turn's start stands behind it.
 fn handle_result(shared: &Arc<Shared>, result: ResultLine) {
     let mut guard = shared.state.lock();
@@ -666,6 +704,7 @@ fn handle_result(shared: &Arc<Shared>, result: ResultLine) {
         return;
     };
     turn.begin(shared);
+    turn.write_unfinished(shared);
     // Told once, so the question's row and the settle cannot disagree: a turn
     // that ended well was not stopped, though somebody was about to.
     let error = settlement_error(&result, turn.cancelling);

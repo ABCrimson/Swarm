@@ -149,6 +149,14 @@ export interface ToolCall {
  */
 type TurnOutcome = "open" | "lost" | "finished" | "failed" | "interrupted" | "cut" | "unrecorded";
 
+/** Something an agent said. */
+interface Said {
+  readonly seq: number;
+  readonly text: string;
+  /** Its turn ended before it was all said. */
+  readonly partial?: true;
+}
+
 export interface Turn {
   readonly id: string;
   readonly worker: string;
@@ -175,7 +183,7 @@ export interface Turn {
   readonly dollars: number | null;
   readonly tokens: number | null;
   /** What the agent said, in order. */
-  readonly said: readonly { readonly seq: number; readonly text: string }[];
+  readonly said: readonly Said[];
   readonly calls: readonly ToolCall[];
   /** The seqs of its permission requests, into {@link Recording.requests}. */
   readonly requests: readonly number[];
@@ -577,7 +585,7 @@ class TurnDraft {
   readonly lane: LaneDraft;
   readonly data: Mutable<Omit<Turn, "calls" | "said" | "requests">>;
   readonly calls: ToolCall[] = [];
-  readonly said: { readonly seq: number; readonly text: string }[] = [];
+  readonly said: Said[] = [];
   readonly requests: number[] = [];
   #published: Turn | null = null;
 
@@ -1268,7 +1276,9 @@ class Folding {
     switch (event.type) {
       case "agent_block": {
         const words = p.kind === "text" ? wordsOf(p.content) : null;
-        if (words !== null) turn.said.push({ seq, text: words });
+        if (words !== null) {
+          turn.said.push({ seq, text: words, ...(p.partial === true && { partial: true }) });
+        }
         this.#subagentsOver(lane, text(p.kind), p.content, seq, at);
         return true;
       }

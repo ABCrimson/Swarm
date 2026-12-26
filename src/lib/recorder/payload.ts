@@ -51,6 +51,7 @@ interface Payload {
   readonly usage?: unknown;
   readonly durationMs?: unknown;
   readonly cancelled?: unknown;
+  readonly partial?: unknown;
   readonly total?: unknown;
   readonly totalTokens?: unknown;
   readonly input_tokens?: unknown;

@@ -401,7 +401,7 @@ fn on_item_started(shared: &Shared, notification: ItemNotification) {
 /// `item/completed`: text items become `agent_block` (closing their delta
 /// stream), tool-like items `agent_tool_result`, other kinds a verbatim
 /// `agent_block` named after the item type. The user's own message echo
-/// is dropped.
+/// is dropped, and so is an item whose words were written when its turn ended.
 fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     if !shared.is_own_thread(&notification.thread_id) {
         return;
@@ -414,6 +414,13 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
     if inner.over {
         return;
     }
+    if let Some(id) = raw.get("id").and_then(Value::as_str) {
+        if inner.is_written_unfinished(&turn_id, id) {
+            tracing::warn!(worker_id = %shared.worker_id, %turn_id, item_id = id, "codex adapter: an item completed after its turn ended, dropped: its words are in the log");
+            return;
+        }
+        inner.forget_streamed(&turn_id, id);
+    }
     heard_item(shared, &mut inner, &turn_id, &item);
     let block = |inner: &mut Inner, item_id: &str, stream, kind: &str, content: Value| {
         SwarmEvent::AgentBlock(AgentBlockPayload {
@@ -422,6 +429,7 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
             block_index: inner.blocks.index(item_id, stream),
             kind: kind.to_string(),
             content,
+            partial: None,
         })
     };
     match &item {
@@ -495,13 +503,18 @@ fn on_item_completed(shared: &Shared, notification: ItemNotification) {
 
 /// Streams one text chunk as `agent_turn_delta`. Only text items stream,
 /// so every stream is closed by the item's `agent_block` (same
-/// `block_index`) on completion.
+/// `block_index`): on completion, or with the words so far when the turn ends
+/// first ([`Inner::write_unfinished`]). Nothing would close one of a turn that
+/// is over.
 fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: BlockStream) {
     if !shared.is_own_thread(&delta.thread_id) {
         return;
     }
     let mut inner = shared.state.lock();
-    if inner.over {
+    if inner.over
+        || shared.was_settled(&delta.turn_id)
+        || inner.is_written_unfinished(&delta.turn_id, &delta.item_id)
+    {
         return;
     }
     heard_of(shared, &mut inner, &delta.turn_id, false);
@@ -516,6 +529,8 @@ fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: Block
         }
     }
     let block_index = inner.blocks.index(&delta.item_id, stream);
+    let source = (delta.turn_id.as_str(), delta.item_id.as_str(), stream);
+    inner.keep_streamed(source, block_index, kind, &text);
     inner.blocks.streamed.insert((delta.item_id, stream));
     let event = SwarmEvent::AgentTurnDelta(AgentTurnDeltaPayload {
         worker_id: shared.worker_id,
@@ -527,9 +542,10 @@ fn on_delta(shared: &Shared, delta: DeltaNotification, kind: &str, stream: Block
     shared.emit_of(&inner, &delta.turn_id, event);
 }
 
-/// `turn/completed`, on the session's own thread or on a sub-agent's: ends the
-/// turn's open questions and settles it, in one critical section, so that a
-/// teardown finds all of it or nothing.
+/// `turn/completed`, on the session's own thread or on a sub-agent's: writes the
+/// words of the turn's items that never completed, ends its open questions and
+/// settles it, in one critical section, so that a teardown finds all of it or
+/// nothing.
 ///
 /// A sub-agent's turn has questions and no settle: its question names the
 /// sub-agent's own turn, and Codex sets no deadline that would end it. Neither
@@ -558,6 +574,9 @@ fn on_turn_completed(shared: &Shared, own_thread: bool, turn: Turn) {
         inner.begin(shared, &turn.id);
     } else if the_messages {
         inner.turn = TurnSlot::Idle;
+    }
+    if own_thread {
+        inner.write_unfinished(shared, Some(&turn.id));
     }
 
     let cancelling = inner.stopped

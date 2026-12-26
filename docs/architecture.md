@@ -464,6 +464,12 @@ session reach its `Arc<dyn AgentSession>` through the
   "The App Closed Before This Turn Ended" if the app closes its log before the process is dead. `Err`
   means that the session has written neither a start nor a settle and never will, so the caller ends the
   message (`settle_unsent`). `send_turn` on a busy session is `AgentSessionBusy`.
+- **What an agent had said stays when its turn ends early.** A provider's completed item is the only line that
+  holds a block whole, and an interrupted Codex, a crash, a kill and an app close leave the open item without
+  one. Each session keeps what its open blocks streamed (`agent/unfinished.rs`, at most 1 MiB in all, redacted
+  as it is written) and whoever writes the settle first writes them as `agent_block` rows marked `partial`. A
+  completion that still comes in the teardown is written instead of the kept words, one that comes after them
+  is dropped. Claude Code, interrupted, sends the text itself as an ordinary message.
 - **A turn that Codex runs by itself is a turn.** For a thread goal Codex begins turns that no message asked
   for. Their start and settle carry no `requestId`, a person can stop them, and a message sent meanwhile is
   steered into the running one, which a second start says. `turn/start` carries the request id, and Codex gives

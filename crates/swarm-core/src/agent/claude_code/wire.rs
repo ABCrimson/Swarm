@@ -208,6 +208,12 @@ impl MessageLine {
         )
     }
 
+    /// The CLI wrote the message itself, as it does to tell of an API error:
+    /// the model streamed none of it.
+    pub fn is_synthetic(&self) -> bool {
+        self.message.model.as_deref() == Some("<synthetic>")
+    }
+
     /// The message's content blocks, verbatim.
     pub fn blocks(&self) -> &[Value] {
         match &self.message.content {
@@ -219,6 +225,8 @@ impl MessageLine {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct MessageBody {
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     pub content: Option<Content>,
 }
