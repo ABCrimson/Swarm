@@ -23,6 +23,7 @@ use crate::agent::{
 };
 use crate::bus::channel::MessageBus;
 use crate::bus::router::Router;
+use crate::commands::agent::end_waiting;
 use crate::error::AppError;
 use crate::events::{EventSink, SwarmEvent, SystemLogPayload};
 use crate::git::{self, GitCapability, RepoLocks};
@@ -247,19 +248,25 @@ impl Runtime {
     }
 
     /// Stops background work and makes every recorded event durable:
-    /// cancels the metrics loop, shuts down every live provider-agent
-    /// session (their final `agent_turn_settled`/`agent_session_exited`
-    /// events are recorded), then drains the event engine (see
+    /// cancels the metrics loop, ends every message that waits for an agent
+    /// session, shuts down every live provider-agent session (their final
+    /// `agent_turn_settled`/`agent_session_exited` events are recorded),
+    /// then drains the event engine (see
     /// [`OrchestrationEngine::shutdown`]) and returns its final head
     /// seq. PTY workers are not killed.
     ///
     /// Each worker's session is stopped in `kill_worker`'s order: the
-    /// worker is held closing while attaches in flight for it finish
-    /// (see [`AgentSessionRegistry::begin_close`]), then its session is
-    /// removed and shut down, so one an attach registers meanwhile is
-    /// stopped too, and any other shutdown of it in progress is awaited.
-    /// Agent sessions, attaches and stops included, get up to
-    /// `session_timeout` in total. The engine drain has no budget: it
+    /// worker is held closing while attaches and sends in flight for it
+    /// finish (see [`AgentSessionRegistry::begin_close`]), its waiting
+    /// messages are ended, then its session is removed and shut down, so one
+    /// an attach registers meanwhile is stopped too, and any other shutdown
+    /// of it in progress is awaited. Then the scheduler is given time to go
+    /// quiet, so an ending it writes itself, for a message it had just
+    /// dispatched, is recorded as well.
+    ///
+    /// Agent sessions, attaches, sends, stops and that wait included, get up
+    /// to `session_timeout` in total; a session that outlives it may leave
+    /// its running turn without an ending. The engine drain has no budget: it
     /// waits until the writer has committed the last event accepted before
     /// it, however slow the disk's flushes are, and gives up only at
     /// [`crate::orchestration::engine::DRAIN_CEILING`] (logged at error
@@ -280,8 +287,16 @@ impl Runtime {
         let mut sessions = JoinSet::new();
         for worker in self.registry.list_workers() {
             let registry = self.agent_session_registry.clone();
+            let (scheduler, sink) = (Arc::clone(&self.scheduler), self.sink.clone());
             sessions.spawn(async move {
                 let _closing = registry.begin_close(worker.id).await;
+                end_waiting(
+                    &scheduler,
+                    &sink,
+                    worker.id,
+                    "The App Closed Before This Message Was Sent",
+                )
+                .await;
                 if let Some(session) = registry.take_session(&worker.id)
                     && let Err(e) = session.shutdown().await
                 {
@@ -298,6 +313,7 @@ impl Runtime {
                     tracing::warn!(error = %e, "an agent session shutdown task failed");
                 }
             }
+            self.scheduler.wait_idle().await;
         };
         if tokio::time::timeout(session_timeout, drain).await.is_err() {
             tracing::warn!("agent sessions did not all shut down in time");
@@ -457,9 +473,19 @@ fn spawn_secret_migration(paths: &Paths) {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::path::Path;
+
+    use serde_json::{Value, json};
+    use uuid::Uuid;
 
     use super::*;
-    use crate::test_support::temp_dir;
+    use crate::commands::Ctx;
+    use crate::commands::agent::agent_send_turn;
+    use crate::commands::test_support::{GatedAgent, attach_gated};
+    use crate::commands::worker::spawn_worker;
+    use crate::events::Provenance;
+    use crate::test_support::{temp_dir, wait_for};
+    use crate::worker::lifecycle::do_kill_worker;
 
     fn config(dir: &std::path::Path, shell_name: &'static str) -> RuntimeConfig {
         RuntimeConfig {
@@ -818,5 +844,103 @@ mod tests {
             runtime.registry.config.read().max_workers,
             crate::worker::registry::SystemConfig::default().max_workers
         );
+    }
+
+    /// A worker with a shell in `dir` and a [`GatedAgent`] as its session.
+    async fn gated_worker(runtime: &Runtime, dir: &Path) -> (Ctx, Uuid, Arc<GatedAgent>) {
+        let ctx = Ctx::from_runtime(runtime);
+        let config = json!({ "config": { "name": "Closed", "cwd": dir } });
+        let worker = spawn_worker(ctx.clone(), config).await.unwrap();
+        let id = worker.as_str().unwrap().parse().unwrap();
+        let agent = attach_gated(&ctx, id);
+        (ctx, id, agent)
+    }
+
+    /// Sends `prompt` and resolves to the `requestId` it got.
+    async fn send(ctx: &Ctx, id: Uuid, prompt: &str) -> Value {
+        let args = json!({ "workerId": id, "prompt": prompt });
+        let mut receipt = agent_send_turn(ctx.clone(), args).await.unwrap();
+        receipt["requestId"].take()
+    }
+
+    /// `(error, cancelled)` of every settle that a closed runtime's log in
+    /// `dir` holds for `request`.
+    fn endings(dir: &Path, request: &Value) -> Vec<(Value, Value)> {
+        let log = EventLog::open(&dir.join(EVENT_LOG_FILE)).unwrap();
+        log.events_since(0, 1000)
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.event_type == "agent_turn_settled")
+            .filter(|row| row.payload["requestId"] == *request)
+            .map(|mut row| {
+                let mut take = |key: &str| row.payload[key].take();
+                (take("error"), take("cancelled"))
+            })
+            .collect()
+    }
+
+    /// Ends the shell that a close leaves running, so that nothing holds the
+    /// worker's directory.
+    fn end_shell(runtime: &Runtime, id: Uuid) {
+        let (sink, workers, locks) = (&runtime.sink, &runtime.registry, &runtime.repo_locks);
+        do_kill_worker(sink, workers, locks, id, Provenance::default()).unwrap();
+    }
+
+    /// One message runs and one waits when the app closes: both have an ending
+    /// in the log that the close leaves behind.
+    #[tokio::test]
+    async fn test_a_close_ends_the_waiting_requests_before_the_log_is_drained() {
+        let (dir, _cleanup) = temp_dir("runtime-close");
+        let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+        let (ctx, id, agent) = gated_worker(&runtime, &dir).await;
+        let running = send(&ctx, id, "a").await;
+        let waiting = send(&ctx, id, "b").await;
+        wait_for("the first message", || agent.sent().first().cloned()).await;
+
+        runtime.shutdown(Duration::from_secs(5)).await.unwrap();
+
+        assert_eq!(endings(&dir, &running), [(Value::Null, json!(true))]);
+        let closed = json!("The App Closed Before This Message Was Sent");
+        assert_eq!(endings(&dir, &waiting), [(closed, json!(true))]);
+        end_shell(&runtime, id);
+    }
+
+    /// A message that left the queue, but not yet for its session, is ended by
+    /// the scheduler; the log is still open for that ending.
+    #[tokio::test]
+    async fn test_a_close_waits_for_an_ending_the_scheduler_writes() {
+        let (dir, _cleanup) = temp_dir("runtime-close-late");
+        let runtime = Runtime::start(config(&dir, "swarmd"), |_| {}).unwrap();
+        let (ctx, id, agent) = gated_worker(&runtime, &dir).await;
+        // The scheduler takes this lock before it looks the session up.
+        let turn_lock = runtime.agent_session_registry.turn_lock(&id);
+        let held = turn_lock.lock().await;
+        let request = send(&ctx, id, "a").await;
+        wait_for("the dispatch", || {
+            (runtime.scheduler.slots().running == 1).then_some(())
+        })
+        .await;
+
+        let (closed, ()) = tokio::join!(runtime.shutdown(Duration::from_secs(5)), async {
+            wait_for("the end of the session", || {
+                runtime.agent_session_registry.get(&id).err()
+            })
+            .await;
+            // Time in which a close that does not wait would end the log.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            drop(held);
+        });
+        closed.unwrap();
+
+        assert_eq!(agent.sent().len(), 0);
+        let [(error, cancelled)] = &endings(&dir, &request)[..] else {
+            panic!("one ending");
+        };
+        assert!(
+            error.as_str().unwrap().starts_with("No Live Session"),
+            "{error}"
+        );
+        assert_eq!(*cancelled, json!(true));
+        end_shell(&runtime, id);
     }
 }
