@@ -4863,7 +4863,8 @@ fn two_items_of_a_turn_that_share_an_id_are_both_in_the_log() {
     );
 
     // Codex runs two calls of one response at once, and starts only one of them
-    // (measured, 0.181.0-alpha.18, 2026-12-26). `true` starts a call.
+    // (measured, 0.181.0-alpha.18, 2026-12-26): the other one's row is written
+    // with its end. `true` starts a call.
     let after_each_other = [(true, "one"), (false, "one"), (true, "two"), (false, "two")];
     let the_same = [(true, "one"), (false, "one"), (true, "one"), (false, "one")];
     let at_once = [(true, "two"), (false, "two"), (false, "one")];
@@ -4876,8 +4877,8 @@ fn two_items_of_a_turn_that_share_an_id_are_both_in_the_log() {
     for (wire, calls, results) in [
         (&after_each_other[..], 2, ["one", "two"]),
         (&the_same, 2, ["one", "one"]),
-        (&at_once, 1, ["two", "one"]),
-        (&and_repeated, 1, ["two", "one"]),
+        (&at_once, 2, ["two", "one"]),
+        (&and_repeated, 2, ["two", "one"]),
     ] {
         let (shared, rows) = waiting_session();
         for &(starts, output) in wire {
@@ -4901,6 +4902,269 @@ fn two_items_of_a_turn_that_share_an_id_are_both_in_the_log() {
             .collect();
         assert_eq!(told, results, "{wire:?}");
         assert_eq!(of("agent_tool_call"), calls, "{wire:?}");
+    }
+}
+
+/// What the rows say of calls, questions and how those ended, in their order.
+fn told_calls(rows: &[Value]) -> Vec<String> {
+    rows.iter()
+        .filter_map(|row| {
+            let p = &row["payload"];
+            let of = |value: &Value| value.as_str().unwrap_or("-").to_owned();
+            Some(match row["type"].as_str()? {
+                "agent_tool_call" if p["input"]["command"].is_null() => {
+                    format!("call {}", of(&p["input"]["changes"][0]["path"]))
+                }
+                "agent_tool_call" => format!("call {}", of(&p["input"]["command"])),
+                "agent_tool_result" => format!("result {}", of(&p["content"]["command"])),
+                "agent_permission_request" => format!("asks {}", of(&p["requestId"])),
+                "agent_permission_resolved" => {
+                    let note = if p["note"].is_null() { "" } else { " why" };
+                    format!("ends {} {}{note}", of(&p["requestId"]), of(&p["by"]))
+                }
+                _ => return None,
+            })
+        })
+        .collect()
+}
+
+/// An item of Codex's under the id `c`: a command, or a patch of the file.
+fn shared_item(patch: bool, what: &str, status: &str) -> Value {
+    if patch {
+        let changes = json!([{ "path": what, "kind": { "type": "add" }, "diff": "x" }]);
+        return json!({ "type": "fileChange", "id": "c", "changes": changes, "status": status });
+    }
+    json!({
+        "type": "commandExecution", "id": "c", "command": what, "cwd": "/w", "status": status,
+    })
+}
+
+/// Codex asks about the item `c` of turn `t`, with `more` of what it says.
+fn ask_shared(shared: &Shared, id: i64, patch: bool, more: &Value) {
+    let kind = if patch {
+        "fileChange"
+    } else {
+        "commandExecution"
+    };
+    let mut params = json!({ "threadId": THREAD, "turnId": "t", "itemId": "c" });
+    for (key, value) in more.as_object().expect("fields") {
+        params[key] = value.clone();
+    }
+    let method = format!("item/{kind}/requestApproval");
+    line(
+        shared,
+        json!({ "id": id, "method": method, "params": params }),
+    );
+}
+
+/// The answers that wait for the stdin thread: which question, and what.
+fn sent(lines: &mut tokio::sync::mpsc::UnboundedReceiver<WriteJob>) -> Vec<(i64, String)> {
+    std::iter::from_fn(|| lines.try_recv().ok())
+        .filter(|job| {
+            job.delivery
+                .as_ref()
+                .is_none_or(|delivery| delivery.begin())
+        })
+        .map(|job| {
+            let answer: Value = serde_json::from_str(&job.line).expect("JSON");
+            let decision = answer["result"]["decision"].as_str().expect("a decision");
+            (answer["id"].as_i64().expect("an id"), decision.to_owned())
+        })
+        .collect()
+}
+
+/// Codex keeps one waiting answer for each item id, and a model service can give
+/// one id to two calls of a response. An answer to either question could run the
+/// other one's call, so both are declined, and the rows say why.
+#[test]
+fn two_questions_that_wait_under_one_id_are_both_declined() {
+    for patch in [false, true] {
+        let (shared, rows, mut lines) = asking_session();
+        rows.try_iter().count();
+        let says = |what: &str| match patch {
+            true => json!({ "reason": null }),
+            false => json!({ "command": what, "cwd": "/w" }),
+        };
+        item_line(
+            &shared,
+            "item/started",
+            "t",
+            &shared_item(patch, "one", "inProgress"),
+        );
+        if patch {
+            item_line(
+                &shared,
+                "item/started",
+                "t",
+                &shared_item(patch, "two", "inProgress"),
+            );
+        }
+        ask_shared(&shared, 0, patch, &says("one"));
+        // An answer that has not left yet is taken back.
+        shared
+            .state
+            .lock()
+            .approvals
+            .get_mut("0")
+            .and_then(|approval| approval.open.answer(PermissionDecision::Allow, None))
+            .expect("an open question");
+        ask_shared(&shared, 1, patch, &says("two"));
+        assert_eq!(
+            sent(&mut lines),
+            [(0, "decline".to_owned()), (1, "decline".to_owned())]
+        );
+        let open = |shared: &Shared| {
+            let mut ids: Vec<_> = shared.state.lock().approvals.keys().cloned().collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(open(&shared), ["3"], "another item's question stays");
+        let told = told_calls(&wire_rows(&rows));
+        let questions = [
+            "asks 0",
+            "ends 0 provider why",
+            "asks 1",
+            "ends 1 provider why",
+        ];
+        if patch {
+            assert_eq!(told[..2], ["call one", "call two"]);
+            assert_eq!(told[2..], questions);
+        } else {
+            // Codex told of the first command alone.
+            let of_calls = ["call one", "asks 0", "call two", "ends 0 provider why"];
+            assert_eq!(told[..4], of_calls);
+            assert_eq!(told[4..], questions[2..]);
+        }
+
+        // Until both calls are over, a third question could still get an answer to them.
+        item_line(
+            &shared,
+            "item/completed",
+            "t",
+            &shared_item(patch, "one", "declined"),
+        );
+        ask_shared(&shared, 2, patch, &says("three"));
+        assert_eq!(sent(&mut lines), [(2, "decline".to_owned())]);
+        for what in ["two", "three"] {
+            item_line(
+                &shared,
+                "item/completed",
+                "t",
+                &shared_item(patch, what, "declined"),
+            );
+        }
+        item_line(
+            &shared,
+            "item/started",
+            "t",
+            &shared_item(patch, "four", "inProgress"),
+        );
+        ask_shared(&shared, 4, patch, &says("four"));
+        assert_eq!(sent(&mut lines), []);
+        assert_eq!(open(&shared), ["3", "4"]);
+        tell(&shared, "turn/completed", "t");
+        assert!(shared.state.lock().contested.is_empty());
+    }
+}
+
+/// Questions under one id that cannot take each other's answer are asked: one
+/// after the other, a part or a retry of a command, which has an id of its own,
+/// and a retry of a patch, whose first question is answered by then.
+#[test]
+fn questions_under_one_id_that_codex_can_tell_apart_are_asked() {
+    let (shared, rows, mut lines) = asking_session();
+    rows.try_iter().count();
+    item_line(
+        &shared,
+        "item/started",
+        "t",
+        &shared_item(false, "one", "inProgress"),
+    );
+    ask_shared(&shared, 0, false, &json!({ "command": "one" }));
+    ask_shared(
+        &shared,
+        1,
+        false,
+        &json!({ "command": "a part", "approvalId": "x" }),
+    );
+    // It asks about a host, not about what the command line is.
+    let host = json!({ "command": "curl", "approvalId": "y", "networkApprovalContext": {} });
+    ask_shared(&shared, 2, false, &host);
+    assert_eq!(sent(&mut lines), []);
+    assert_eq!(shared.state.lock().approvals.len(), 4);
+    assert_eq!(
+        told_calls(&wire_rows(&rows)),
+        ["call one", "asks 0", "asks 1", "asks 2"]
+    );
+
+    let (shared, rows, mut lines) = asking_session();
+    rows.try_iter().count();
+    item_line(
+        &shared,
+        "item/started",
+        "t",
+        &shared_item(true, "one", "inProgress"),
+    );
+    ask_shared(&shared, 0, true, &json!({}));
+    let delivery = shared
+        .state
+        .lock()
+        .approvals
+        .get_mut("0")
+        .and_then(|approval| approval.open.answer(PermissionDecision::Allow, None))
+        .expect("an open question");
+    // Written, and the row of the answer has not come yet.
+    assert!(delivery.begin());
+    ask_shared(
+        &shared,
+        1,
+        true,
+        &json!({ "reason": "Retry Without Sandbox?" }),
+    );
+    assert_eq!(sent(&mut lines), []);
+    assert_eq!(
+        told_calls(&wire_rows(&rows)),
+        ["call one", "asks 0", "asks 1"]
+    );
+}
+
+/// Of two commands that a response gives one id Codex starts one and completes
+/// both, so the log takes the other one from its question or its end. It holds
+/// each call once.
+#[test]
+fn a_command_that_codex_did_not_start_has_its_call_in_the_log() {
+    for asks in [false, true] {
+        let (shared, rows) = waiting_session();
+        item_line(
+            &shared,
+            "item/started",
+            "t",
+            &shared_item(false, "one", "inProgress"),
+        );
+        if asks {
+            ask_shared(&shared, 0, false, &json!({ "command": "two", "cwd": "/w" }));
+        }
+        for what in ["two", "one"] {
+            item_line(
+                &shared,
+                "item/completed",
+                "t",
+                &shared_item(false, what, "completed"),
+            );
+        }
+        let rows = wire_rows(&rows);
+        let told = told_calls(&rows);
+        let calls: Vec<_> = told.iter().filter(|row| !row.starts_with("asks")).collect();
+        assert_eq!(calls, ["call one", "call two", "result two", "result one"]);
+        let two = rows
+            .iter()
+            .find(|row| row["payload"]["input"]["command"] == "two");
+        let call = two.filter(|row| row["type"] == "agent_tool_call");
+        assert_eq!(
+            call.expect("its call")["payload"]["input"],
+            json!({ "command": "two", "cwd": "/w" })
+        );
+        assert!(shared.state.lock().running_calls.is_empty());
     }
 }
 
@@ -5116,7 +5380,12 @@ async fn an_item_that_completes_late_is_written_once() {
     let kinds: Vec<_> = rows.iter().map(|row| &row["type"]).collect();
     assert_eq!(
         kinds,
-        ["agent_turn_dispatched", "agent_block", "agent_tool_result"]
+        [
+            "agent_turn_dispatched",
+            "agent_block",
+            "agent_tool_call",
+            "agent_tool_result"
+        ]
     );
 
     // What still streams for an item that has completed is no second block.

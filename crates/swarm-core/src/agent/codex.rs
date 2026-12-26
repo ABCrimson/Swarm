@@ -192,6 +192,8 @@ const TURN_INTERRUPTED: &str = "Turn Interrupted";
 const TURN_REPLACED: &str = "Codex Began Another Turn Before This One Ended";
 /// Settlement error for a failed turn that carries no message.
 const TURN_FAILED: &str = "Codex Reported A Failed Turn";
+/// Why SWARM declined a question by itself.
+const ONE_ID_FOR_TWO: &str = "Two Calls Share One Id, So An Answer Could Reach The Wrong One";
 
 /// Model names that belong to Claude, not Codex. A Codex thread accepts
 /// any model string at `thread/start` and only fails at the first turn,

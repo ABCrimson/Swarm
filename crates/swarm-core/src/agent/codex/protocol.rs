@@ -778,6 +778,23 @@ pub struct ApprovalRequest {
     pub thread_id: Option<String>,
     /// The turn the gated item belongs to.
     pub turn_id: String,
+    /// The gated item. Its id is the model service's.
+    #[serde(default)]
+    pub item_id: Option<String>,
+    /// Names the question itself where the item does not: a sandbox retry of a
+    /// command, a part of what a shell runs, or what is typed into a running one.
+    #[serde(default)]
+    pub approval_id: Option<String>,
+    /// `item/commandExecution/requestApproval` only: the command line.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// `item/commandExecution/requestApproval` only: where it would run.
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// `item/commandExecution/requestApproval` only: the host that is asked
+    /// about instead of the command.
+    #[serde(default)]
+    pub network_approval_context: Option<Value>,
     /// `item/permissions/requestApproval` only: the requested profile.
     #[serde(default)]
     pub permissions: Option<Value>,

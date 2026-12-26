@@ -129,14 +129,46 @@ pub(super) enum ApprovalKind {
     Permissions { requested: Value },
 }
 
+/// The place in which Codex keeps the one answer that an approval waits for
+/// (measured, 0.181.0-alpha.18, 2026-12-26). The item's id is the model
+/// service's, which can give one to two calls of a response: the second question
+/// takes the place of the first, so an answer to the first reaches the second.
+/// One with an `approvalId` has a place of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct AnswerSlot {
+    pub(super) turn_id: TurnId,
+    pub(super) item_id: String,
+    /// A question for permissions waits in a place of another sort.
+    pub(super) permissions: bool,
+}
+
 /// A server approval request awaiting `respond_permission` on a
 /// [`super::CodexSession`].
 #[derive(Debug)]
 pub(super) struct PendingApproval {
     pub(super) id: RequestId,
     pub(super) kind: ApprovalKind,
+    /// `None` when nothing else can take its place.
+    pub(super) slot: Option<AnswerSlot>,
     /// The question, its answer on the way, and how it ends.
     pub(super) open: OpenAsk,
+}
+
+/// A tool call in the log that has no result there.
+#[derive(Debug)]
+pub(super) struct RunningCall {
+    pub(super) turn_id: TurnId,
+    pub(super) item_id: String,
+    /// The line of a command: what tells it from another one under its id.
+    pub(super) command: Option<String>,
+    /// The cause its row names.
+    pub(super) from: Provenance,
+}
+
+impl RunningCall {
+    fn is(&self, turn_id: &str, item_id: &str, command: Option<&str>) -> bool {
+        self.turn_id == turn_id && self.item_id == item_id && self.command.as_deref() == command
+    }
 }
 
 /// One of this session's requests awaiting its response.
@@ -224,9 +256,13 @@ pub(super) struct Inner {
     /// The items that stream, in the order they began. An item leaves when it
     /// completes, or when its turn ends first ([`Self::write_unfinished`]).
     streaming: Vec<StreamingItem>,
-    /// The tool calls in the log that have no result there, by turn and item,
-    /// each with the cause its row names. Codex can end one long after its turn.
-    pub(super) running_calls: HashMap<(TurnId, String), Provenance>,
+    /// The tool calls in the log that have no result there, in its order. Codex
+    /// can end one long after its turn.
+    pub(super) running_calls: Vec<RunningCall>,
+    /// The places that two questions stood in at once, each with how many of
+    /// their calls have not completed. Until all have, another question there may
+    /// still get an answer to one of those.
+    pub(super) contested: HashMap<AnswerSlot, usize>,
     /// Latest `thread/tokenUsage/updated` payload and its turn.
     pub(super) usage: Option<(TurnId, Value)>,
     /// A non-retrying `error` notification's message and its turn.
@@ -277,7 +313,8 @@ impl Inner {
             cancelling: false,
             blocks: BlockIndex::default(),
             streaming: Vec::new(),
-            running_calls: HashMap::new(),
+            running_calls: Vec::new(),
+            contested: HashMap::new(),
             usage: None,
             turn_error: None,
             approvals: HashMap::new(),
@@ -367,6 +404,28 @@ impl Inner {
                 request_id: None,
             }));
         shared.mark_settled(before.id);
+    }
+
+    /// Whether the log holds this call of `turn_id` without a result.
+    pub(super) fn runs_call(&self, turn_id: &str, item_id: &str, command: Option<&str>) -> bool {
+        self.running_calls
+            .iter()
+            .any(|call| call.is(turn_id, item_id, command))
+    }
+
+    /// Takes the newest such call out, because its result is here, and returns
+    /// the cause its row names.
+    pub(super) fn end_call(
+        &mut self,
+        turn_id: &str,
+        item_id: &str,
+        command: Option<&str>,
+    ) -> Option<Provenance> {
+        let at = self
+            .running_calls
+            .iter()
+            .rposition(|call| call.is(turn_id, item_id, command))?;
+        Some(self.running_calls.remove(at).from)
     }
 
     /// Marks the session closing because a person said so, unless it closes

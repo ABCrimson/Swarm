@@ -493,6 +493,11 @@ session reach its `Arc<dyn AgentSession>` through the
   answer in flight does not close its question: `Delivery` (`agent/delivery.rs`) says how far the line to the
   provider got, and both the row and the reply of `agent_permission_respond` follow it, so they agree when an
   answer races the end of its turn.
+- **Two Codex questions that wait under one item id are both declined.** Codex keeps one waiting answer for each id, so
+  the answer to one can run what the other asks about. `is_contested` (`agent/codex/reader.rs`) declines both, and
+  every further one under that id until their calls have completed; the rows say `by: "provider"` with the reason in
+  `note`. Codex also announces only one of two commands that share an id. The adapter writes the other one's
+  `agent_tool_call` from its question or its completion, so that each result has its call.
 - **Session state has three owners:** the provider CLI owns the conversation (SWARM keeps an opaque
   `SessionKey` and the cwd), the event log owns normalised history, the registry owns the live process.
 - **Piped substrate** (`worker/proc.rs`, [ADR-0014](adr/0014-piped-stdio-for-json-providers.md)):

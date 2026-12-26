@@ -927,7 +927,8 @@ pub struct AgentPermissionResolvedPayload {
     pub decision: Option<PermissionDecision>,
     /// What ended the question.
     pub by: ResolvedBy,
-    /// What the person wrote with a denial, redacted.
+    /// What the person wrote with a denial, redacted; with
+    /// [`ResolvedBy::Provider`], why SWARM declined the question by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
