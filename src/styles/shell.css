@@ -664,6 +664,13 @@
     }
   }
 
+  /* It moves to the next line whole, where a hyphen in it would break it: only one that is
+     longer than the line breaks. */
+  .path-name {
+    display: inline-block;
+    max-width: 100%;
+  }
+
   /* It keeps its line while it is empty: the buttons over it must not move when it has nothing to say. */
   .ask-hold {
     display: flex;
@@ -911,12 +918,15 @@
       --col: calc(100cqi - 96px);
     }
 
+    /* A phone: the card stands 12 px from both edges, and every text on the line of its words.
+       The title alone begins further in, beside the way back. */
     @container tile (width < 600px) {
       .tile-head,
       .scroller,
       .dock,
       .tile-note {
-        --col: calc(100cqi - 60px);
+        --axis: 28px;
+        --col: calc(100cqi - 56px);
       }
     }
 

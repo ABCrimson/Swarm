@@ -59,7 +59,7 @@ function ApprovalRow({
   readonly onHandOff: () => void;
 }): React.ReactElement {
   const review = useApprovalReview(request.tool, request.input);
-  const { armed, armedNow } = useArmed();
+  const { armed, armedNow, round } = useArmed();
   const scroller = useRef<HTMLDivElement>(null);
   const { shown, known, end } = useShownToEnd(scroller, {
     revision: review.expansions,
@@ -80,20 +80,26 @@ function ApprovalRow({
   useEffect(() => {
     if (takeFocus) (scroller.current ?? heading.current)?.focus();
   }, [takeFocus]);
-  // Whether the pointer press under way began while the call was unarmed.
-  // The engines dispatch pointerdown to a disabled button, but the click at
-  // pointerup goes to the button as it is then, so a slow press aimed at what
-  // was there before the call appeared would answer it once armed.
-  const pressedUnarmed = useRef(false);
+  // How the call stood when the press under way began; null for a click that
+  // no press began (assistive technology). The engines dispatch pointerdown to
+  // a disabled button, but the click goes to the button as it is when the
+  // press ends, so a slow press aimed at what was there before the call was
+  // armed, or before it was armed again, would answer it.
+  const began = useRef<{ readonly armed: boolean; readonly round: number } | null>(null);
+  const note = (): void => {
+    began.current = { armed: armedNow.current, round: round.current };
+  };
   // Answering removes this row, so focus inside it would drop to <body>; the prompt hands it on.
   // Where focus is decides, not the button: a mouse click focuses the button
   // in Chromium but leaves focus on <body> in WebKit. Focus outside the row
   // (the message box, another panel) stays where it is.
-  const answer = (choice: ApprovalChoice, event: React.MouseEvent): void => {
+  const answer = (choice: ApprovalChoice): void => {
+    const press = began.current;
+    // Each press is asked once.
+    began.current = null;
     // Nothing answers while unarmed, even before the render that disables the buttons.
     if (!armedNow.current) return;
-    // A pointer click (detail > 0) whose press began unarmed answers nothing; a key press is detail 0.
-    if (event.detail > 0 && pressedUnarmed.current) return;
+    if (press !== null && (!press.armed || press.round !== round.current)) return;
     const active = document.activeElement;
     const handOff =
       active === null || active === document.body || row.current?.contains(active) === true;
@@ -105,8 +111,16 @@ function ApprovalRow({
       ref={row}
       aria-label={`Approve ${request.tool}`}
       className={ROW}
-      onPointerDownCapture={() => {
-        pressedUnarmed.current = !armedNow.current;
+      onPointerDownCapture={note}
+      onKeyDownCapture={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        if (!event.repeat) note();
+        // A browser clicks a button on every repeat of a held Enter, and the click does not say so.
+        else if (event.key === "Enter") event.preventDefault();
+      }}
+      onKeyUpCapture={({ target }) => {
+        // A key that comes up beside the buttons (in the arguments) clicks nothing: its press is over.
+        if (!(target instanceof HTMLButtonElement)) began.current = null;
       }}
     >
       <div ref={heading} tabIndex={review.args.length > 0 ? undefined : -1} className={HEADING}>
@@ -143,7 +157,7 @@ function ApprovalRow({
           variant="primary"
           disabled={!armed || held}
           aria-describedby={explained ? review.reasonId : undefined}
-          onClick={(event) => answer("once", event)}
+          onClick={() => answer("once")}
         >
           Allow Once
         </Button>
@@ -153,17 +167,12 @@ function ApprovalRow({
             variant="secondary"
             disabled={!armed || held}
             aria-describedby={explained ? review.reasonId : undefined}
-            onClick={(event) => answer("session", event)}
+            onClick={() => answer("session")}
           >
             Allow For Session
           </Button>
         )}
-        <Button
-          size="sm"
-          variant="danger"
-          disabled={!armed}
-          onClick={(event) => answer("deny", event)}
-        >
+        <Button size="sm" variant="danger" disabled={!armed} onClick={() => answer("deny")}>
           Deny
         </Button>
       </div>
@@ -184,7 +193,8 @@ function ApprovalRow({
  * window comes back or a dialog or the command palette closes (see
  * `useArmed`): all three buttons are disabled, so a double click or a key
  * repeat cannot answer the next call as it takes the previous one's place,
- * and a pointer press that began then answers nothing when it ends. Once
+ * and a press, by pointer or by key, that began then or before a restart
+ * answers nothing when it ends. Once
  * armed, Allow Once and Allow For Session stay off until each cut value has
  * been expanded once and the arguments' end, with no value cut, has been on
  * screen (scrolled to, or fitting without scrolling), again after Show All

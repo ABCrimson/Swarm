@@ -124,6 +124,13 @@ function ExactPiece({ parts, kept }: Piece): React.ReactNode {
 
 /** So many lines are one block, which an engine lays out when it comes near the screen (shell.css). */
 const BLOCK_LINES = 100;
+/**
+ * The last blocks are laid out at once. The height of another is a guess until
+ * then, too low where lines wrap: at the end of a guessed text a person would
+ * stand short of its real end. Two, because the last may be a single line, and
+ * what grows over the ones on screen would push them down.
+ */
+const LAID_OUT_BLOCKS = 2;
 
 /** All of what is asked for, a numbered line for each of its own. */
 function ExactText({ lines }: { readonly lines: readonly string[] }): React.ReactElement {
@@ -140,7 +147,9 @@ function ExactText({ lines }: { readonly lines: readonly string[] }): React.Reac
             <span
               // biome-ignore lint/suspicious/noArrayIndexKey: a line has no other name, and the lines of one text do not move
               key={index}
-              className={blocks.length > 1 ? "exact-block exact-far" : "exact-block"}
+              className={
+                index < blocks.length - LAID_OUT_BLOCKS ? "exact-block exact-far" : "exact-block"
+              }
               style={{ counterReset: `line ${before}`, "--lines": block.length }}
             >
               {block.map((line, at) => (
@@ -161,12 +170,23 @@ function ExactText({ lines }: { readonly lines: readonly string[] }): React.Reac
   );
 }
 
+/**
+ * Home and End jump. WebKitGTK glides there, and stops on the way when the
+ * blocks that it passes are laid out and grow.
+ */
+function onExactKeyDown(event: React.KeyboardEvent<HTMLElement>): void {
+  const { key, currentTarget: well } = event;
+  if (event.altKey || event.shiftKey || event.metaKey || (key !== "Home" && key !== "End")) return;
+  event.preventDefault();
+  well.scrollTo({ top: key === "End" ? well.scrollHeight : 0, behavior: "instant" });
+}
+
 /** When the provider answers by itself. A component of its own: it alone renders every second. */
 function Expiry({ at }: { readonly at: number }): React.ReactElement {
   const now = useNow(1000);
   // The clock runs on while the machine sleeps, and the provider's timer does not.
   const left = at > now ? `In ${remaining(at - now)}` : "Soon";
-  return <span className="ask-expiry">Denied By Itself {left}</span>;
+  return <span className="ask-expiry">Auto-Denies {left}</span>;
 }
 
 /** A pause that a press begins, or begins again: for `ARMING_DELAY_MS` nothing it holds answers. */
@@ -313,19 +333,21 @@ function Fact({
 /** A separator in an escaped path: `/`, a spelled `\\`, or a `\` that begins no other escape. */
 const SEPARATORS = /\/|\\\\|\\(?!u[{0-9A-Fa-f]|[nrt])/g;
 
-/** A path, which breaks after a separator before it breaks within a name. */
+/** A path: each name, with the separator after it, is a box that breaks only when it is longer than the line (shell.css). */
 function PathText({ path }: { readonly path: string }): React.ReactNode {
   const drawn = escapePathForDisplay(path);
-  return directionRuns(drawn).map(({ start, end, rightToLeft }) => {
-    const run = drawn.slice(start, end);
-    if (rightToLeft) return <bdi key={start}>{run}</bdi>;
-    const ends = [...run.matchAll(SEPARATORS)].map(({ 0: { length }, index }) => index + length);
-    return [0, ...ends].map((from, index) => (
-      <Fragment key={start + from}>
-        {index > 0 && <wbr />}
-        {run.slice(from, ends[index])}
-      </Fragment>
-    ));
+  const ends = [...drawn.matchAll(SEPARATORS)].map(({ 0: { length }, index }) => index + length);
+  return [0, ...ends].map((from, index) => {
+    const name = drawn.slice(from, ends[index]);
+    if (name === "") return null;
+    return (
+      <span key={from} className="path-name">
+        {directionRuns(name).map(({ start, end, rightToLeft }) => {
+          const Direction = rightToLeft ? "bdi" : Fragment;
+          return <Direction key={start}>{name.slice(start, end)}</Direction>;
+        })}
+      </span>
+    );
   });
 }
 
@@ -457,6 +479,7 @@ export function RequestCard({
         aria-label={`The Exact ${what}, ${evidence === null ? "Not Read Yet" : count}`}
         className="exact"
         data-scrolls={scrolls ? "" : undefined}
+        onKeyDown={onExactKeyDown}
         style={{ "--digits": `${lines.length}`.length }}
       >
         <ExactText lines={lines} />

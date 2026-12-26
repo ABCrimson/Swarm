@@ -301,6 +301,125 @@ describe("RequestCard in a browser", () => {
     );
   });
 
+  it.for([
+    [1000, 640],
+    [150, 640],
+    [101, 640],
+    [2000, 358],
+  ] as const)(
+    "reaches the end of %s lines that wrap with one End, %s px wide",
+    async ([count, width]) => {
+      const command = Array.from(
+        { length: count },
+        (_, line) =>
+          `+  const value${line} = readTheNextRecordFrom(segment, { offset: ${line} }); // ${"and ".repeat(line % 40)}`,
+      ).join("\n");
+      mount(700, asking({ command }));
+      host.style.inlineSize = `${width}px`;
+      await expect.element(deny).toHaveAttribute("aria-disabled", live);
+      const box = page.getByRole("region", { name: `The Exact Command, ${count} Lines` }).element();
+      if (box instanceof HTMLElement) box.focus();
+      await userEvent.keyboard("{End}");
+      // It is not only the end that was guessed: what is laid out since has pushed nothing down.
+      await expect.element(allow).toHaveAttribute("aria-disabled", live);
+      expect(box.scrollHeight - box.scrollTop - box.clientHeight).toBeLessThan(1);
+      await userEvent.keyboard("{Home}");
+      await expect.poll(() => box.scrollTop).toBe(0);
+      // Far from both ends the text is laid out only when it is looked for.
+      const far = box.querySelectorAll(".exact-far").length;
+      expect(far).toBe(Math.max(0, Math.ceil(count / 100) - 2));
+    },
+  );
+
+  describe("draws a path", () => {
+    const widths = [640, 500, 420, 358];
+    /** The lines of the element that says where it would run, each as its text. */
+    const linesOf = (code: Element): string[] => {
+      const lines: { bottom: number; text: string }[] = [];
+      const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node instanceof Text; node = walker.nextNode()) {
+        for (const [index, letter] of node.data.split("").entries()) {
+          const range = document.createRange();
+          range.setStart(node, index);
+          range.setEnd(node, index + 1);
+          const { bottom } = range.getBoundingClientRect();
+          const line = lines.at(-1);
+          if (line === undefined || Math.abs(line.bottom - bottom) > 4) {
+            lines.push({ bottom, text: letter });
+          } else line.text += letter;
+        }
+      }
+      return lines.map(({ text }) => text);
+    };
+    const pathOf = (cwd: string, width: number): HTMLElement => {
+      mount(700, asking({ command: "ls", cwd }));
+      host.style.inlineSize = `${width}px`;
+      const code = host.querySelector<HTMLElement>(".ask-facts code");
+      if (code === null) throw new Error("No path");
+      return code;
+    };
+
+    it.for(widths)("that breaks after a separator and not at a hyphen, %s px wide", (width) => {
+      const cwd = "/home/dev/.swarm/worktrees/tern-71e3f6c3/w-e6ca609c/offline-tides-01/x";
+      const code = pathOf(cwd, width);
+      const lines = linesOf(code);
+      expect(lines.join("")).toBe(cwd);
+      expect(lines.length).toBeGreaterThan(1);
+      for (const line of lines.slice(0, -1)) expect(line).toMatch(/\/$/);
+      // And it is copied as it is.
+      getSelection()?.selectAllChildren(code);
+      expect(getSelection()?.toString()).toBe(cwd);
+    });
+
+    it("whose name is longer than the line, which breaks within it", () => {
+      const cwd = `/home/dev/${"offline-tides-".repeat(8)}harbor/${"x".repeat(90)}/w-1`;
+      const code = pathOf(cwd, 358);
+      const edge = code.closest("dd")?.getBoundingClientRect();
+      expect(linesOf(code).join("")).toBe(cwd);
+      for (const { right } of code.getClientRects())
+        expect(right).toBeLessThanOrEqual((edge?.right ?? 0) + 1);
+      for (const name of code.children) {
+        expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth + 1);
+      }
+    });
+  });
+
+  it.for([
+    ["dark", 390, 844],
+    ["light", 390, 667],
+    ["dark", 320, 568],
+  ] as const)(
+    "stands as far from both edges of a phone, %s, at %s x %s",
+    async ([theme, width, height]) => {
+      await page.viewport(width, height);
+      document.documentElement.dataset["theme"] = theme;
+      const row = { ...thread, status: { ...thread.status, request } } as ThreadRow;
+      const tile = (kind: ThreadRow["kind"]) => (
+        <div data-frame="threads" data-depth="thread" className="shell">
+          <ThreadTile thread={{ ...row, kind }} onBack={() => {}} onWorkers={() => {}} />
+        </div>
+      );
+      draw(tile("agent"));
+      const card = page.getByRole("region", { name: "Waiting For Your Answer" }).element();
+      const at = card.getBoundingClientRect();
+      expect([at.left, width - at.right]).toEqual([12, 12]);
+      // The column of a transcript is the one that the words of the card stand in.
+      const scroller = getComputedStyle(page.getByRole("log").element());
+      const [axis, column] = ["--axis", "--col"].map((name) => scroller.getPropertyValue(name));
+      expect([axis, column]).toEqual(["28px", "calc(100cqi - 56px)"]);
+      root.unmount();
+      host.remove();
+      draw(tile("terminal"));
+      const note = document.querySelector(".tile-note");
+      if (note === null) throw new Error("No note");
+      const { paddingLeft } = getComputedStyle(note);
+      const box = note.getBoundingClientRect();
+      const right = width - box.right + Number.parseFloat(getComputedStyle(note).paddingRight);
+      expect([box.left + Number.parseFloat(paddingLeft), right]).toEqual([28, 28]);
+      delete document.documentElement.dataset["theme"];
+    },
+  );
+
   it("keeps the focus when a press lands beside its buttons", async () => {
     mount();
     const card = page.getByRole("region", { name: "Waiting For Your Answer" }).element();

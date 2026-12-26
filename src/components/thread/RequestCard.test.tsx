@@ -78,12 +78,12 @@ describe("RequestCard", () => {
     const well = screen.getByRole("region", { name: "The Exact Command, 17 Lines" });
     expect(well).toHaveTextContent("--apply");
     expect(well).toHaveTextContent("started_on < '2026-12-01'");
-    expect(screen.getByText("Denied By Itself In 4 min 09 s")).toBeVisible();
+    expect(screen.getByText("Auto-Denies In 4 min 09 s")).toBeVisible();
   });
 
   it("says no time that has run out: the machine slept, and the provider's timer did not run on", () => {
     show({ ...long, expires: NOW });
-    expect(screen.getByText("Denied By Itself Soon")).toBeVisible();
+    expect(screen.getByText("Auto-Denies Soon")).toBeVisible();
   });
 
   it("isolates each word that runs from right to left, so that they keep their order", () => {
@@ -102,7 +102,7 @@ describe("RequestCard", () => {
   });
 
   it.each([
-    ["/home/dev/\u05D0\u05D1/\u05D2", ["/", "home/", "dev/", "\u05D0\u05D1", "/", "\u05D2"]],
+    ["/home/dev/\u05D0\u05D1/\u05D2-x", ["/", "home/", "dev/", "\u05D0\u05D1/", "\u05D2-x"]],
     ["C:\\dev\\sea\u202Eforth", ["C:\\", "dev\\", "sea\\u202Eforth"]],
   ])(
     "lets the path %j break after its separators, and draws each name in its own direction",
@@ -111,13 +111,10 @@ describe("RequestCard", () => {
       feed.recording = { ...recording, requests: new Map([[1, request]]) };
       show(request);
       const place = screen.getByText("Runs In").nextElementSibling?.querySelector("code");
-      const drawn: string[] = [""];
-      for (const node of place?.childNodes ?? []) {
-        if (node.nodeName === "WBR") drawn.push("");
-        else if (node.nodeName === "BDI") drawn.push(node.textContent ?? "", "");
-        else drawn.push(`${drawn.pop() ?? ""}${node.textContent ?? ""}`);
-      }
-      expect(drawn.filter((part) => part !== "")).toEqual(parts);
+      expect([...(place?.children ?? [])].map((name) => name.textContent)).toEqual(parts);
+      expect([...(place?.querySelectorAll("bdi") ?? [])].map((run) => run.textContent)).toEqual(
+        parts.flatMap((part) => part.match(/[\u05D0-\u05EA]+/g) ?? []),
+      );
     },
   );
 
@@ -412,11 +409,13 @@ describe("RequestCard", () => {
 
   it("says where it would run: the directory of the request, and the worktree only without one", async () => {
     const codex = show(requestAt(492_542));
-    expect(screen.getByText("/home/dev/.swarm/worktrees/harbor-5c1e90fa/w-963cca9c")).toBeVisible();
-    expect(screen.queryByText("/home/dev/.swarm/worktrees/tern/w-1")).toBeNull();
+    const place = () => screen.getByText("Runs In").nextElementSibling;
+    expect(place()).toHaveTextContent(
+      /^\/home\/dev\/.swarm\/worktrees\/harbor-5c1e90fa\/w-963cca9c$/,
+    );
     codex.unmount();
     show();
-    expect(screen.getByText("/home/dev/.swarm/worktrees/tern/w-1")).toBeVisible();
+    expect(place()).toHaveTextContent(/^\/home\/dev\/.swarm\/worktrees\/tern\/w-1$/);
   });
 
   it("names a tool that is no shell, though it takes a command, and says what the lines leave out", () => {
