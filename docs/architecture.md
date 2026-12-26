@@ -912,7 +912,8 @@ whose endpoint is gone without deleting them.
   worker is killed; renders the `agent_*` stream and answers permission requests (Allow/Deny only for
   requests with no `suggestedDecision`, gated on `interactive_permissions`). Those buttons arm as the
   webview prompt's do: nothing answers for a request's first 500 ms on screen, or for 500 ms after the
-  window comes back or a dialog or the command palette closes.
+  window comes back or a dialog or the command palette closes, and here also after the row moved. Allow
+  waits until the head of the request and the end of its arguments have been on screen.
 - **Needs Approval marks** (`useWaitingWorkers`): the graph node, the list row, the sidebar and the top bar
   show which workers wait for an answer in either chat. The top bar is in the startup chunk, so the webview
   chat's pending calls live in the import-free `src/lib/tool-approvals.ts`; reading them through `tools.ts`
