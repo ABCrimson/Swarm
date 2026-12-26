@@ -60,3 +60,11 @@ export function holdLine(line: HTMLElement, place?: number): void {
     scroller.addEventListener(type, () => hold.abort(), { signal, passive: true });
   }
 }
+
+/** Brings the end of the transcript of `from`'s tile into sight, whatever line was held. */
+export function toLatest(from: Element | null): void {
+  const scroller = from?.closest("[data-tile]")?.querySelector<HTMLElement>('[role="log"]');
+  if (!scroller) return;
+  holds.get(scroller)?.abort();
+  scroller.scrollTop = 0;
+}

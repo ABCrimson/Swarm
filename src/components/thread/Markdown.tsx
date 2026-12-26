@@ -140,6 +140,8 @@ const isMarked = (token: Token): token is MarkedToken => typeof token.type === "
 interface Page {
   /** How many invisible characters may still be marked: the pieces of one block share what it may. */
   readonly marks: { left: number };
+  /** How many words of code may still be kept whole. WebKit lays out a line of many boxes slowly. */
+  readonly whole: { left: number };
   /** Whether these words are a link already: a link holds no other. */
   readonly linked: boolean;
 }
@@ -151,6 +153,32 @@ function words(text: string, { marks }: Page): React.ReactNode {
   const maxMarked = Math.min(marks.left, spelled.runs.length);
   marks.left -= maxMarked;
   return <CodeText text={spelled} maxMarked={maxMarked} />;
+}
+
+/** The most words of one block that are kept whole. */
+const WHOLE_WORDS = 400;
+/** A word in which an engine may break a line, as after the dashes of `--station`. */
+const BREAKS = /\S*[^\s\w.,:]\S*/g;
+
+/** Code in a line, which breaks at its spaces only, but for a word that is longer than the line (shell.css). */
+function code(text: string, page: Page): React.ReactNode {
+  const spelled = spellInvisibleInCode(text);
+  if (spelled.runs.length > 0) return words(text, page);
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  for (const { 0: word, index } of spelled.text.matchAll(BREAKS)) {
+    if (page.whole.left === 0) break;
+    page.whole.left -= 1;
+    parts.push(
+      spelled.text.slice(at, index),
+      <span key={index} className="whole">
+        {word}
+      </span>,
+    );
+    at = index + word.length;
+  }
+  parts.push(spelled.text.slice(at));
+  return parts;
 }
 
 const LEADS_OUT: ReadonlySet<string> = new Set(["https:", "http:", "mailto:"]);
@@ -268,7 +296,7 @@ function piece(token: Token, page: Page): React.ReactNode {
     case "del":
       return <del>{inline(token.tokens, page)}</del>;
     case "codespan":
-      return <code dir="ltr">{words(token.text, page)}</code>;
+      return <code dir="ltr">{code(token.text, page)}</code>;
     case "br":
       return <br />;
     case "link":
@@ -420,7 +448,15 @@ function Block({
   readonly links: string;
   readonly marks: number;
 }): React.ReactElement {
-  return <>{blocks(tokensOf(raw, links), { marks: { left: marks }, linked: false })}</>;
+  return (
+    <>
+      {blocks(tokensOf(raw, links), {
+        marks: { left: marks },
+        whole: { left: WHOLE_WORDS },
+        linked: false,
+      })}
+    </>
+  );
 }
 
 /**

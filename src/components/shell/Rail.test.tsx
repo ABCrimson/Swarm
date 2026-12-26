@@ -120,7 +120,7 @@ describe("Rail", () => {
     expect(rail()).toHaveTextContent("Reading The Log");
     say(empty);
     expect(rail()).toHaveTextContent("No Threads Yet");
-    expect(rail()).toHaveTextContent("A Worker Started In The Classic View Appears Here");
+    expect(rail()).toHaveTextContent("A Thread Started In The Classic View Appears Here");
     say({ ...empty, status: "failed", error: "disk" });
     expect(screen.getByRole("alert")).toHaveTextContent(
       "The Log Could Not Be Read. Your Threads Are Not Affected.",

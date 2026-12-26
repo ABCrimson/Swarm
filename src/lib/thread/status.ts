@@ -104,6 +104,9 @@ const LIMIT_WORDS = new RegExp(
   "i",
 );
 
+/** Whether `error` says that an account's limit ended the turn. */
+export const isLimit = (error: string | null): boolean => LIMIT_WORDS.test(error ?? "");
+
 const past = (deadline: number | null, now: number): boolean =>
   deadline !== null && now >= deadline;
 
@@ -194,7 +197,7 @@ export function threadStatus(input: StatusInput): ThreadStatus {
       const since = turn.end ?? turn.last;
       const unseen = (endSeq ?? lastSeq) > seenSeq;
       // It stays until the next turn, which a thread that is over does not have.
-      if (LIMIT_WORDS.test(error ?? "") && (unseen || !over)) {
+      if (isLimit(error) && (unseen || !over)) {
         return { kind: "limited", since, turn, resetsAt: null };
       }
       if (unseen) return { kind: "failed", since, turn };

@@ -144,7 +144,7 @@ it("says the day beside the column from 1,120 px on, under the request before, a
   }
   for (const [width, beside] of [
     [1119, true],
-    [390, true],
+    [600, true],
     [1656, false],
   ] as const) {
     const { words, prompt, below } = at(width, "Dec 23", beside);
@@ -152,6 +152,101 @@ it("says the day beside the column from 1,120 px on, under the request before, a
     expect(words?.top).toBeGreaterThanOrEqual(prompt.bottom);
     expect(words?.bottom).toBeLessThanOrEqual(below);
   }
+  // On a phone the day stands before the time, over the request.
+  for (const width of [390, 599]) {
+    const { prompt, words, box } = at(width, "Dec 23");
+    const time = host.querySelector(".at");
+    expect(time?.textContent).toMatch(/^Dec 23, \d\d:\d\d$/);
+    expect(box(".at-day").width).toBeGreaterThan(20);
+    expect(time?.getBoundingClientRect().height).toBe(20);
+    expect(time?.getBoundingClientRect().bottom).toBeLessThanOrEqual(prompt.top);
+    expect(words?.height).toBe(0);
+  }
+  expect(at(1440, "Dec 23").box(".at-day").width).toBe(0);
+});
+
+it("begins every title on one axis, and the facts beside it on another, whoever runs the thread", () => {
+  const facts = (width: number, more: Partial<ThreadRow>) => {
+    host.style.inlineSize = `${width}px`;
+    flushSync(() => root.render(<ThreadHeader thread={{ ...row, ...more }} onBack={() => {}} />));
+    const title = host.querySelector("h1");
+    const [first] = host.querySelectorAll(".tile-line > span");
+    if (!title || !first) throw new Error("No header");
+    const words = document.createRange();
+    words.selectNodeContents(title);
+    const line = host.querySelector(".tile-line")?.getBoundingClientRect();
+    return {
+      title: words.getBoundingClientRect().left,
+      first: first.getBoundingClientRect(),
+      line,
+    };
+  };
+  const bare = { provider: null, model: null, branch: "swarm/tides" };
+  for (const width of [900, 1120, 1440]) {
+    const ours = facts(width, { branch: "swarm/tides" });
+    const terminal = facts(width, bare);
+    if (width < 1120) expect(terminal.first.right).toBe(terminal.line?.right);
+    else expect(terminal.first.left).toBe(ours.first.left);
+    expect(
+      facts(width, { title: "\u05DE\u05E4\u05EA \u05D2\u05D0\u05D5\u05EA" }).title,
+    ).toBeCloseTo(ours.title, 0);
+  }
+});
+
+it("keeps the spaces of inline code, and breaks it at spaces only", () => {
+  const command = "python tools/build.py  --station gull-point --out=dist/tides.json ?a|b";
+  const long = "x-".repeat(120);
+  const at = (width: number) => {
+    flushSync(() =>
+      root.render(
+        <div className="answer" style={{ inlineSize: width }}>
+          <Markdown text={`Run \`${command}\` and \`${long}\`.\n\n    a   b`} />
+        </div>,
+      ),
+    );
+    return [...host.querySelectorAll<HTMLElement>("code")];
+  };
+  for (let width = 200; width <= 640; width += 20) {
+    const [code, chain] = at(width);
+    if (!code || !chain) throw new Error("No code");
+    expect(code.textContent).toBe(command);
+    // What a copy of it holds.
+    getSelection()?.selectAllChildren(code);
+    expect(getSelection()?.toString()).toBe(command);
+    // Every word that is no longer than the line stands on one line.
+    const letters = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    const tops = new Map<number, Set<number>>();
+    let word = 0;
+    while (letters.nextNode()) {
+      const { currentNode: node } = letters;
+      const text = node.textContent ?? "";
+      for (let index = 0; index < text.length; index += 1) {
+        if (text[index] === " ") {
+          word += 1;
+          continue;
+        }
+        const letter = document.createRange();
+        letter.setStart(node, index);
+        letter.setEnd(node, index + 1);
+        const { top } = letter.getBoundingClientRect();
+        tops.set(word, (tops.get(word) ?? new Set()).add(Math.round(top)));
+      }
+    }
+    if (width >= 300) for (const lines of tops.values()) expect(lines.size).toBe(1);
+    expect(chain.getBoundingClientRect().right).toBeLessThanOrEqual(
+      (host.querySelector(".answer")?.getBoundingClientRect().right ?? 0) + 1,
+    );
+  }
+  expect(getComputedStyle(at(600)[2] ?? host).whiteSpaceCollapse).toBe("preserve");
+});
+
+it("does not hold the page for inline code of thousands of words", () => {
+  const code = "a-b ".repeat(20_000);
+  const began = performance.now();
+  flushSync(() => root.render(<Markdown text={`\`${code}\``} />));
+  expect(host.getBoundingClientRect().height).toBeGreaterThan(0);
+  expect(host.querySelector("code")?.textContent?.trim()).toBe(code.trim());
+  expect(performance.now() - began).toBeLessThan(1500);
 });
 
 it("scrolls a wide block of code and a wide table inside themselves", () => {

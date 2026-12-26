@@ -239,7 +239,7 @@ describe("the tile while its thread lives", () => {
     fireEvent.click(screen.getByRole("button", { name: /Step|Edited/, expanded: false }));
     expect(turns()[0]?.steps).toEqual(["Began /w/a.ts No Result Recorded"]);
     fireEvent.click(screen.getByRole("button", { name: /Began/ }));
-    expect(screen.getAllByText("No Result Recorded")).toHaveLength(2);
+    expect(screen.getAllByText("No Result Recorded")).toHaveLength(1);
     expect(screen.queryByText(/Yet$/)).toBeNull();
   });
 

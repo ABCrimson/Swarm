@@ -41,7 +41,7 @@ describe("costLine", () => {
 
   it("says what each provider reported, and no price that none did", () => {
     expect(line(THREADS.tides.id)).toBe("$0.20 So Far");
-    expect(line(THREADS.harmonics.id)).toBe("24k Of 400k, No Price Reported");
+    expect(line(THREADS.harmonics.id)).toBe("24k Of 400k Tokens, No Price Reported");
     expect(costLine([], null)).toBe("Priced At The End");
   });
 

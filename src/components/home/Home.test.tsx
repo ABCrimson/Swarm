@@ -70,7 +70,7 @@ describe("Home", () => {
         onClassic={onClassic}
       />,
     );
-    expect(screen.getByText("A Worker Started In The Classic View Appears Here")).toBeVisible();
+    expect(screen.getByText("A Thread Started In The Classic View Appears Here")).toBeVisible();
     await userEvent.setup().click(screen.getByRole("button", { name: "Classic View" }));
     expect(onClassic).toHaveBeenCalledOnce();
   });

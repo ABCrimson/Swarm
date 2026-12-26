@@ -166,7 +166,10 @@ const given = (input: unknown, tool: string): string =>
 /** Of a call in a turn or a thread that is over: nothing says how far it came. */
 const NO_RESULT = "No Result Recorded";
 
-/** What was run and what came back. The result is read from the log here, and not before. */
+/**
+ * What was run and what came back. The result is read from the log here, and not before. What the
+ * step's own line says is not said again: a narrow one leaves the time to this.
+ */
 function CallDetail({
   item,
   live,
@@ -174,24 +177,22 @@ function CallDetail({
   readonly item: Extract<TurnItem, { kind: "step" }>;
   readonly live: boolean;
 }) {
-  const { call, ran } = item;
+  const { call } = item;
   const result = item.result();
   const back = call.end === null ? null : resultText(result).replace(/\n$/, "");
   const exit = count(fields(result).exitCode);
-  const lasted = call.end === null || !ran ? null : took(call.end - call.at);
   return (
     <>
       <Output name="What Was Run" value={given(call.input, call.name)} />
-      {back === null || back === "" ? (
-        <p className="said">
-          {back !== null ? "No Output" : live ? "No Output Recorded Yet" : NO_RESULT}
-        </p>
-      ) : (
+      {back !== null && back !== "" ? (
         <Output name="What Came Back" value={back} />
+      ) : back !== null ? (
+        <p className="said">No Output</p>
+      ) : (
+        live && <p className="said">No Output Recorded Yet</p>
       )}
-      <p className="said">
-        {`${clockSeconds(call.at)}${lasted === null ? "" : `, ${call.failed ? "Failed" : "Ended"} After ${lasted}`}${exit === null || exit === 0 ? "" : `, Exit Code ${exit}`}`}
-      </p>
+      {exit !== null && exit !== 0 && <p className="said">{`Exit Code ${exit}`}</p>}
+      <p className="said when">{clockSeconds(call.at)}</p>
     </>
   );
 }

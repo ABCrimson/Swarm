@@ -159,18 +159,16 @@ describe("Turn", () => {
   });
 
   it.each([
-    ["limited", "wait"],
-    ["failed", "fail"],
-  ] as const)("marks a failure of a thread that is %s", (kind, tone) => {
-    const turn = { ...done, turn: { ...done.turn, outcome: "failed" as const, error: "No" } };
-    const since = done.turn.last;
-    const status: ThreadStatus =
-      kind === "limited"
-        ? { kind, since, turn: turn.turn, resetsAt: null }
-        : { kind, since, turn: turn.turn };
-    const { container } = show(turn, { status });
-    expect(container.querySelector(".ending")).toHaveAttribute("data-tone", tone);
-  });
+    ["You've hit your weekly limit", "wait", "A Provider's Limit Ended This Turn."],
+    ["No", "fail", "The Turn Ended With An Error."],
+  ] as const)(
+    "says what ended a turn that failed with %j, also when the thread went on",
+    (error, tone, words) => {
+      const { container } = show({ ...done, turn: { ...done.turn, outcome: "failed", error } });
+      expect(container.querySelector(".ending")).toHaveAttribute("data-tone", tone);
+      expect(screen.getByText(words)).toBeVisible();
+    },
+  );
 
   it("says when it was last heard, and makes no claim that it still works", () => {
     const turn = { ...done, turn: { ...done.turn, outcome: "open" as const, end: null } };

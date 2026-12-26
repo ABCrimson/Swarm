@@ -13,7 +13,7 @@ const NAMES: Partial<Record<Section, string>> = {
 };
 
 /** Where a thread comes from, for whoever has none. */
-export const FIRST_THREAD = "A Worker Started In The Classic View Appears Here";
+export const FIRST_THREAD = "A Thread Started In The Classic View Appears Here";
 
 /** An age under a minute is in seconds. */
 const TICK_MS = 1000;

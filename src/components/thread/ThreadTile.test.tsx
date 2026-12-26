@@ -171,7 +171,7 @@ describe("ThreadTile", () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(view({ ...rowOf("tides"), kind: "chat" }));
     expect(screen.queryByRole("textbox")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Open In Workers" }));
+    await user.click(screen.getByRole("button", { name: "Open In Classic View" }));
     expect(onWorkers).toHaveBeenCalledOnce();
   });
 

@@ -356,8 +356,10 @@
      on the tile: a container's own `cqi` is its parent's. */
   .tile-head,
   .scroller,
+  .latest-room,
   .dock,
-  .tile-note {
+  .tile-note,
+  .home {
     --axis: 76px;
     --col: min(100cqi - 96px, clamp(600px, 100cqi - 576px, 680px));
     /* What the head, the message box and the least of a question take of a low window. */
@@ -372,8 +374,10 @@
   @container tile (width < 600px) {
     .tile-head,
     .scroller,
+    .latest-room,
     .dock,
-    .tile-note {
+    .tile-note,
+    .home {
       --axis: 44px;
       --col: calc(100cqi - 80px);
     }
@@ -419,15 +423,18 @@
       font-size: 13px;
       font-weight: 600;
       text-overflow: ellipsis;
+      /* On the axis, also a title that runs from right to left: `dir` turns its letters only. */
+      text-align: left;
     }
 
     > span {
       flex: none;
     }
-  }
 
-  .tile-runs {
-    margin-inline-start: auto;
+    /* The first of the facts, whichever of them the log holds. */
+    > h1 + span {
+      margin-inline-start: auto;
+    }
   }
 
   /* What the title leaves, as far as the branch has letters. The same wrap: with room for less
@@ -484,7 +491,7 @@
       max-width: none;
     }
 
-    .tile-runs {
+    .tile-line > h1 + span {
       margin-inline-start: 40px;
     }
   }
@@ -517,6 +524,73 @@
     /* Inside: the window would cut a ring around it. */
     &:focus-visible {
       outline-offset: -2px;
+    }
+  }
+
+  /* The way back to the end takes no room of its own. In the row of the cost, at its end: `.under`
+     keeps that free. */
+  .latest {
+    --side: 28px;
+    position: absolute;
+    inset-block-end: 6px;
+    inset-inline-start: calc(min(var(--axis) + var(--col) + 16px, 100cqi - 12px) - var(--side));
+    display: grid;
+    place-items: center;
+    width: var(--side);
+    height: 28px;
+    border-radius: 8px;
+    color: var(--color-fg);
+    cursor: pointer;
+
+    &:hover {
+      background-color: var(--color-surface-2);
+      color: var(--color-fg-bright);
+    }
+
+    &:focus-visible {
+      border-radius: 8px;
+    }
+  }
+
+  /* Where no cost stands, over the foot of the transcript: whoever sees the way back is so far from
+     the end that the last line is not there. */
+  .latest-room {
+    flex: none;
+    height: 0;
+
+    &:not(:has(+ .dock)) {
+      position: relative;
+
+      > .latest {
+        inset-block-end: 4px;
+        background-color: var(--color-surface-2);
+      }
+    }
+  }
+
+  @media (height < 700px) {
+    .latest-room:has(+ .dock > .ask) {
+      position: relative;
+
+      > .latest {
+        inset-block-end: 4px;
+        background-color: var(--color-surface-2);
+      }
+    }
+  }
+
+  /* In the gutter beside the column, where that has the room. */
+  @media (width >= 760px) {
+    @container tile (width >= 722px) {
+      .latest-room {
+        position: relative;
+
+        > .latest {
+          inset-block-end: 4px;
+          inset-inline-start: calc(var(--axis) + var(--col) + 14px);
+          background-color: var(--color-surface-2);
+        }
+      }
     }
   }
 
@@ -632,6 +706,21 @@
       inset-inline-start: -44px;
       margin: 0;
       font-size: 11px;
+    }
+  }
+
+  .at-day {
+    display: none;
+  }
+
+  /* Without the gutter the day stands before the time, over the request. */
+  @container tile (width < 600px) {
+    .at-day {
+      display: inline;
+    }
+
+    .turn-margin {
+      display: none;
     }
   }
 
@@ -886,6 +975,12 @@
     line-height: 20px;
   }
 
+  @container tile (width >= 600px) {
+    .detail > .when {
+      display: none;
+    }
+  }
+
   .out {
     max-height: 280px;
     padding: 10px 14px;
@@ -1119,7 +1214,7 @@
 
   .under {
     min-height: 32px;
-    padding: 6px 16px;
+    padding: 6px 60px 6px 16px;
     color: var(--color-fg-muted);
     font-size: 12px;
     line-height: 20px;
@@ -1400,22 +1495,20 @@
     }
   }
 
-  /* Nothing is open: the same axis as an open thread's title, and the rows on it. It begins under
-     a toast of two lines (Toast.tsx), which would hide the title. */
+  /* Nothing is open: the axis and the column of an open thread, and the marks of the rows on that
+     axis. It begins under a toast of two lines (Toast.tsx), which would hide the title. */
   .home {
     flex: 1;
     min-height: 0;
-    padding: max(12dvh, 140px) 40px 48px;
+    padding: max(12dvh, 140px) 0 48px var(--axis);
     overflow: hidden auto;
 
     > * {
-      width: min(100%, 920px);
-      margin-inline: auto;
-      padding-inline-start: 236px;
+      width: var(--col);
     }
 
     > h1 {
-      color: var(--color-fg);
+      color: var(--color-fg-bright);
       font-size: 20px;
       line-height: 28px;
       font-weight: 600;
@@ -1426,30 +1519,15 @@
       color: var(--color-fg-muted);
     }
 
-    /* The marks stand on the axis, not the edge that a row shows under the pointer. */
+    /* On the axis stand the marks, not the edge that a row shows under the pointer. */
     > ul {
-      margin-top: 16px;
-      padding-inline: 228px 36px;
+      width: calc(var(--col) + 16px);
+      margin-block-start: 16px;
+      margin-inline-start: -8px;
     }
 
     .row-title {
       font-size: 14px;
-    }
-  }
-
-  @container tile (width < 880px) {
-    .home {
-      padding: 140px 24px 40px 48px;
-
-      > * {
-        padding-inline-start: 0;
-      }
-
-      > ul {
-        width: calc(100% + 8px);
-        margin-inline-start: -8px;
-        padding: 0;
-      }
     }
   }
 
@@ -1554,6 +1632,14 @@
       border-radius: 4px;
       background: color-mix(in oklab, var(--color-fg-bright) 8%, transparent);
       font-size: 13px;
+      white-space: pre-wrap;
+    }
+
+    /* A word of code moves to the next line whole, and breaks only when it is longer than that. */
+    .whole {
+      display: inline-block;
+      /* Beside what the code is padded with. */
+      max-width: calc(100% - 8px);
     }
 
     pre {
@@ -1579,6 +1665,7 @@
         padding: 0;
         background: none;
         font-size: inherit;
+        white-space: inherit;
       }
     }
 
@@ -1802,8 +1889,10 @@
 
     .tile-head,
     .scroller,
+    .latest-room,
     .dock,
-    .tile-note {
+    .tile-note,
+    .home {
       --col: calc(100cqi - 96px);
     }
 
@@ -1812,8 +1901,10 @@
     @container tile (width < 600px) {
       .tile-head,
       .scroller,
+      .latest-room,
       .dock,
-      .tile-note {
+      .tile-note,
+      .home {
         --axis: 28px;
         --col: calc(100cqi - 56px);
         --asks: calc(320px + var(--fault, 0px));
@@ -1843,6 +1934,17 @@
       &:hover {
         background-color: transparent;
       }
+    }
+
+    /* As much to press as the row of the cost has. */
+    .latest {
+      --side: 44px;
+      inset-block-end: max(12px, env(safe-area-inset-bottom));
+      height: 32px;
+      border: 0 solid transparent;
+      border-width: 2px 8px;
+      border-radius: 16px / 10px;
+      background-clip: padding-box;
     }
 
     .back-count {

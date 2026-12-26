@@ -4,6 +4,7 @@ import { PassingButton } from "#components/thread/PassingButton";
 import { askTitle, RequestCard } from "#components/thread/RequestCard";
 import { ThreadComposer } from "#components/thread/ThreadComposer";
 import { ThreadHeader } from "#components/thread/ThreadHeader";
+import { ToLatest } from "#components/thread/ToLatest";
 import { Quiet, Turn, type TurnProps } from "#components/thread/Turn";
 import { useBeyond } from "#hooks/useBeyond";
 import { focusTile } from "#hooks/useHandOff";
@@ -404,11 +405,12 @@ export function ThreadTile({
       <Scroller key={id} id={id} asks={request !== null} scrollerRef={scrollerRef}>
         <Transcript thread={thread} recording={recording} log={log} />
       </Scroller>
+      <ToLatest key={`latest-${id}`} scrollerRef={scrollerRef} />
       {elsewhere !== undefined ? (
         <div className="tile-note">
           <p>{elsewhere}</p>
           <button type="button" className="button" onClick={onWorkers}>
-            Open In Workers
+            Open In Classic View
           </button>
         </div>
       ) : (

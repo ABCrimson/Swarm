@@ -145,11 +145,13 @@ describe("StepRow", () => {
     ["fields", step("x", {}, "tool", { result: { ok: true } }), '{\n  "ok": true\n}'],
   ])("opens to what came back as %s", async ([, item, back]) => {
     await userEvent.setup().click(row(item));
+    // Its line says how long it took and whether it failed.
+    expect(document.querySelector(".detail")).not.toHaveTextContent(/After|Failed|4 s/);
     const shown = [...document.querySelectorAll("pre")].map((pre) => pre.textContent);
     expect(shown).toHaveLength(2);
     expect(shown[1]).toBe(back);
     if (item.call.failed) {
-      expect(screen.getByText(/Failed After 4 s, Exit Code 2$/)).toBeVisible();
+      expect(screen.getByText("Exit Code 2")).toBeVisible();
     }
   });
 

@@ -59,7 +59,7 @@ export function costLine(
 ): string {
   const settled = turns.filter(({ turn }) => turn.end !== null);
   const priced = settled.flatMap(({ receipt }) => receipt.dollars ?? []);
-  const window = context && `${short(context.used)} Of ${short(context.window)}`;
+  const window = context && `${short(context.used)} Of ${short(context.window)} Tokens`;
   const whole = turns.every(({ number }) => number !== null);
   const price =
     priced.length > 0

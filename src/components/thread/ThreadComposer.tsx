@@ -6,6 +6,7 @@ import { focusTile } from "#hooks/useHandOff";
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { agentCancel, agentSendTurn } from "#lib/tauri";
+import { toLatest } from "#lib/thread/hold";
 import type { ThreadStatus } from "#lib/thread/status";
 import type { ThreadRow } from "#lib/thread/threads";
 import {
@@ -69,6 +70,8 @@ function MessageBox({ thread }: { readonly thread: ThreadRow }): React.ReactElem
     const bubble = crypto.randomUUID();
     useAgentSessionStore.getState().addUserTurn(id, bubble, text);
     writeDraft(id, "");
+    // The turn begins at the end of the transcript, wherever its reader is.
+    toLatest(boxRef.current);
     if (document.activeElement !== boxRef.current) focusTile(boxRef.current);
     agentSendTurn(id, text).catch((error: unknown) => {
       useAgentSessionStore.getState().failUserTurn(id, bubble);

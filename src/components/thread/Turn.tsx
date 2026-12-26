@@ -14,7 +14,7 @@ import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
 import { neverRan } from "#lib/recorder/recording";
 import { dollars } from "#lib/recorder/words";
 import { holdLine } from "#lib/thread/hold";
-import type { ThreadStatus } from "#lib/thread/status";
+import { isLimit, type ThreadStatus } from "#lib/thread/status";
 import {
   receiptLine,
   receiptOf,
@@ -165,7 +165,11 @@ function filesLine({ files: { length }, items }: ThreadTurn, partial: boolean): 
 }
 
 /** How a turn ended that did not finish. */
-function endingOf(outcome: ThreadTurn["turn"]["outcome"], end: number | null): string | null {
+function endingOf(
+  outcome: ThreadTurn["turn"]["outcome"],
+  end: number | null,
+  limited: boolean,
+): string | null {
   switch (outcome) {
     case "interrupted":
       return end === null ? "Stopped." : `Stopped At ${clock(end)}.`;
@@ -174,7 +178,7 @@ function endingOf(outcome: ThreadTurn["turn"]["outcome"], end: number | null): s
     case "lost":
       return "No End Was Recorded.";
     case "failed":
-      return "The Turn Ended With An Error.";
+      return limited ? "A Provider's Limit Ended This Turn." : "The Turn Ended With An Error.";
     default:
       return null;
   }
@@ -468,15 +472,17 @@ export function Turn({
   const facts = live ? (did === "" ? [] : [early]) : never ? [] : costOf(turn.receipt);
   const words = did === "" ? (live ? early : "No Step Recorded") : did;
   // A person ends a turn by a cancel or by a kill, and neither is a fault.
+  const limited = isLimit(error);
   const stopped = killed && (never || outcome === "cut");
   const ending = never
     ? "This Message Was Not Sent."
-    : endingOf(stopped ? "interrupted" : outcome, turn.turn.end);
+    : endingOf(stopped ? "interrupted" : outcome, turn.turn.end, limited);
   const failed = outcome === "failed" || outcome === "cut";
 
   return (
     <article ref={articleRef} className="turn" data-turn={turn.id}>
       <time className="at" dateTime={new Date(start).toISOString()} title={clockSeconds(start)}>
+        {day !== null && <span className="at-day">{`${day}, `}</span>}
         {clock(start)}
       </time>
       <Prompt text={turn.prompt?.text ?? null} />
@@ -522,7 +528,7 @@ export function Turn({
       {ending !== null && (
         <Ending
           words={ending}
-          limited={failed && !stopped ? status?.kind === "limited" : null}
+          limited={failed && !stopped ? limited : null}
           error={failed ? error : null}
           files={never ? "" : filesLine(turn, partial)}
         />
