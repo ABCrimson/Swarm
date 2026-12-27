@@ -4,6 +4,8 @@
 // slider says lies on no word and on no question.
 
 import "#test/browser-styles";
+import "@fontsource-variable/hanken-grotesk/index.css";
+import "@fontsource/ibm-plex-mono/400.css";
 import "#styles/shell.css";
 import "#styles/spine.css";
 import { createStore, Provider } from "jotai";
@@ -112,6 +114,9 @@ async function open(thread: ThreadRow, mode: "visible" | "hidden" = "visible"): 
       </Provider>,
     ),
   );
+  // Its first frame asks for the faces it is set in.
+  await frames(2);
+  await document.fonts.ready;
   await frames(8);
 }
 const select = (event: Selected): void => flushSync(() => store.set(selectedEventAtom, event));
@@ -132,7 +137,6 @@ beforeEach(async () => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await document.fonts.ready;
 });
 afterEach(async () => {
   root.unmount();
@@ -451,6 +455,8 @@ describe("the record as a slider", () => {
       const ring = getComputedStyle(slider(), "::after");
       const inner = slider().getBoundingClientRect().left + Number.parseFloat(ring.width);
       expect(ring.outlineStyle).toBe("solid");
+      // Another face is wider, and the gutter is made for this one.
+      expect(document.fonts.check('11px "Hanken Grotesk Variable"', "0")).toBe(true);
       const { places } = placesIn(tile(), marks);
       const kinds = new Set<string>();
       for (const { row, y } of places) {
