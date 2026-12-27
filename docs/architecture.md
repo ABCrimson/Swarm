@@ -436,14 +436,19 @@ git directory.
 - **The repository itself is asked** only where it is, for `HEAD`, for its object format and for those
   settings. No such question loads its index, because loading one can fetch a missing object, by a program
   that the configuration names. `git/index_file.rs` reads what has to be known of the index: the shared part
-  of a split one, that no entry's name leads out of the worktree (an index with such a name is refused), and
-  which entries are submodules.
+  of a split one, which entries are submodules, and that no entry's name leads out of the worktree or is
+  written in another way than git's own (`d//f`), under which git would not find it. An index with such a name
+  is refused, and so is a base commit with one.
 - **No other repository in the worktree is looked into.** To compare a submodule git opens the `.git` in its
   folder, which can lead to another machine; on Windows that offers the user's login there, and no option of
   `git diff` stops it. So every submodule is marked "assume unchanged" in the private index, a file that is a
   folder now is taken out of it, and `GIT_COMMON_DIR` names the private directory. What the index says of a
   submodule is still compared. Whether its folder is at that commit is not known, so the answer names it under
-  `notCompared` unless the folder is empty.
+  `notCompared` unless the folder is empty. Git for Windows before 2.55 also goes where the `.git` file of an
+  untracked folder leads, and has no switch against it. It is not asked for untracked files, and with it
+  every list is `truncated`.
+- **The repository's commit-graph is not read.** Git believes what that file says of the tree of a commit
+  without looking at the commit, so it could give the base another tree.
 - **Git never opens the worktree's file for the text that is shown.** `git/inside.rs` opens it without
   following a link anywhere in its path, and git gets its bytes on standard input. On
   Windows a short name (`ENV~1`) does not find the file it belongs to. A client's path is only compared with
@@ -457,7 +462,13 @@ Not covered:
 
 - Git goes to wherever the repository's own files lead it, also to another machine: the worktree's `.git` file,
   the `commondir` of its git directory, `objects/info/alternates` and those of the alternates, the files that
-  its configuration includes and that these include, and a link in the place of any of them.
+  its configuration includes and that these include (`include.path`, `includeIf.<condition>.path`), the worktree
+  and the storage of references that it names (`core.worktree`, `extensions.refStorage`), and a link in the
+  place of any of them.
+- Git believes the repository's objects and its index. An overwritten object of a folder of the base, or a list
+  of trees in the index (`TREE`) that is not that of its entries, can hide a change.
+- A tracked file or a submodule that the index marks "skip worktree" and that is not on the disk counts as
+  unchanged, as in every sparse checkout. The mark is the agent's to set.
 - On Windows a symbolic link in the worktree can lead to a directory of another machine, if the user may make
   one. Git goes through it for the `.gitattributes` below a directory of the base or of the index that is such
   a link now, and for an untracked folder whose `.git` is one or names a path through one.

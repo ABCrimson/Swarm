@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use super::cli::{Bounded, GitOutput, READ_TIMEOUT, SCAN_TIMEOUT, subcommand};
+use super::index_file::wrong_name;
 use super::inside::{self, Blocked, Found, Known, is_by_short_name, link_above, read_at_most};
-use super::sealed::{Sealed, is_ignored, refused};
+use super::sealed::{Sealed, is_ignored, may_list_others, refused};
 use super::ship::{MAX_STAGED_FILE_BYTES, withheld};
 use crate::error::AppError;
 
@@ -42,6 +43,9 @@ const FILTERED: &str = "Kept By A Git Filter, Which Is Not Run Here";
 const MAX_FILES: usize = 2000;
 /// The most that git may write of one listing.
 const MAX_LISTING: usize = 4 * 1024 * 1024;
+/// The most that git may write of the names that the base has and the index has
+/// not.
+const MAX_NAMES: usize = 64 * 1024 * 1024;
 /// The most that is read to count the lines of the untracked files of one list.
 const MAX_COUNTED: u64 = 32 * 1024 * 1024;
 /// The most that git may write of the attributes of the listed files.
@@ -69,8 +73,9 @@ pub struct WorkerChanges {
     pub head_commit: Option<String>,
     /// By path. Empty means that git finds nothing that differs. Ignored files are
     /// not looked at, and a file whose size and times are those in the index
-    /// counts as unchanged, as for `git status`. `not_compared` names what git was
-    /// kept from looking at.
+    /// counts as unchanged, as for `git status`; so does one that is marked "skip
+    /// worktree" and is not on the disk, as in a sparse checkout. `not_compared`
+    /// names what git was kept from looking at.
     pub files: Vec<ChangedFile>,
     /// What may differ and was not looked at, by path. One that `files` lists
     /// too differs for another reason: its record in the index does.
@@ -105,7 +110,8 @@ pub struct ChangedFile {
     pub deletions: Option<u64>,
     /// Whether git, or a NUL near its beginning, says that it is no text.
     pub binary: bool,
-    /// Not in the index: git does not know the file yet.
+    /// Not in the index: git does not know the file yet, or it stands in the
+    /// place of a submodule.
     pub untracked: bool,
     /// Why its contents are not shown, in Title Case; `None` when they can be asked for.
     pub withheld: Option<String>,
@@ -299,7 +305,8 @@ struct Comparison {
     renames_skipped: bool,
 }
 
-/// The files that git does not know.
+/// The files that git does not know, and what is a file or a link where the index
+/// has a submodule.
 struct Untracked {
     paths: BTreeSet<String>,
     /// There are more, or may be.
@@ -380,12 +387,33 @@ impl ThreadRead {
                 failure("cat-file", &looked.output)
             });
         }
-        Ok(Self {
+        let read = Self {
             sealed,
             base: base.to_owned(),
             caps,
             known: Known::default(),
-        })
+        };
+        read.check_names()?;
+        Ok(read)
+    }
+
+    /// Refuses a base with a name that no entry of an index may have. Git looks
+    /// for the attributes of a file that is gone in the directories of its name,
+    /// wherever that leads. The names that the index has are checked already.
+    fn check_names(&self) -> Result<(), AppError> {
+        let mut args = vec!["diff", "--cached", "--name-only", "-z", "--no-renames"];
+        args.extend(["--diff-filter=D", "--no-ext-diff", "--no-textconv"]);
+        args.extend([&self.base, "--"]);
+        let output = self.whole(&args, None, MAX_NAMES)?;
+        for name in ended_by_nul(&output.stdout) {
+            if let Some(why) = wrong_name(name, 0, false) {
+                let name = String::from_utf8_lossy(name);
+                return Err(AppError::Git(format!(
+                    "the commit this thread began at cannot be compared: {why}: {name:?}"
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// The submodules with something in their folder. Which commit that is at,
@@ -469,14 +497,19 @@ impl ThreadRead {
 
     /// The files that git does not know, without the ignored ones. Git says
     /// them only when it has all of them, so a listing that runs out of its time
-    /// has none.
+    /// has none, and one that git may not make has no time.
     fn untracked(&mut self) -> Result<Untracked, AppError> {
+        let replaced = self.sealed.replaced().iter().cloned();
         let args = ["ls-files", "--others", "--exclude-standard", "-z"];
-        let limit = self.caps.untracked.min(self.sealed.time_left() / 2);
+        let limit = if may_list_others() {
+            self.caps.untracked.min(self.sealed.time_left() / 2)
+        } else {
+            Duration::ZERO
+        };
         let ran = match self.sealed.run_within(limit, &args, self.caps.listing) {
             Err(AppError::GitTimeout { .. }) if !self.sealed.time_left().is_zero() => {
                 return Ok(Untracked {
-                    paths: BTreeSet::new(),
+                    paths: replaced.collect(),
                     cut: true,
                 });
             }
@@ -491,6 +524,7 @@ impl ThreadRead {
                 let name = path.strip_suffix('/').unwrap_or(&path);
                 link_above(root, name, &mut self.known).unwrap_or(path)
             })
+            .chain(replaced)
             .collect();
         Ok(Untracked {
             paths,
@@ -588,7 +622,11 @@ impl ThreadRead {
             .map(|entry| (entry, moved.unsure))
             .ok_or_else(|| {
                 let not_compared = self.not_compared();
-                if let Some(it) = not_compared.iter().find(|it| it.path == path) {
+                let is_in = |it: &&NotCompared| {
+                    let rest = path.strip_prefix(&it.path);
+                    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                };
+                if let Some(it) = not_compared.iter().find(is_in) {
                     return not_shown(&it.why);
                 }
                 said(if comparison.cut || untracked.cut {
@@ -1063,6 +1101,8 @@ fn parse_record<'out>(
         b'R' => (Some(first), fields.next()?, ChangeStatus::Renamed),
         b'A' => (None, first, ChangeStatus::Added),
         b'D' => (None, first, ChangeStatus::Deleted),
+        // Unmerged, and the base has none.
+        b'U' if !exists(&old_mode) => (None, first, ChangeStatus::Added),
         _ => (None, first, ChangeStatus::Modified),
     };
     let text = |path| String::from_utf8_lossy(path).into_owned();
@@ -1937,7 +1977,7 @@ mod tests {
                 format!("Added new +? -? {WHY}"),
                 format!("Deleted removed +? -? {WHY}"),
                 format!("Modified unmerged +? -? {WHY}"),
-                format!("Modified unmerged-new +? -? {WHY}"),
+                format!("Added unmerged-new +? -? {WHY}"),
             ]
         );
         assert_eq!(
@@ -1950,10 +1990,103 @@ mod tests {
             assert_eq!(t.refusal(path), reason, "{path}");
         }
         assert_eq!(t.refusal("empty"), UNCHANGED);
+        assert_eq!(t.refusal("at-another/in.txt"), reason, "what is in it");
+        assert_eq!(t.refusal("at-another.txt"), UNCHANGED);
+    }
 
-        let caps = Caps { files: 3, ..CAPS };
-        let read = changes_within(&t.wt, &t.base, caps).unwrap();
-        assert!(read.truncated && read.not_compared.len() == 3);
+    /// The list of what was not compared has an end too, and says so by itself.
+    #[test]
+    fn test_more_submodules_than_are_named_are_no_whole_answer() {
+        let mut t = thread("many-modules", &[]);
+        add_submodules(&t, &t.base, &["a", "b", "c"]);
+        git_in(&t.wt, &["commit", "-m", "submodules"]);
+        t.base = git_in(&t.wt, &["rev-parse", "HEAD"]).stdout_trimmed();
+        for name in ["a", "b", "c"] {
+            t.write(&format!("{name}/in.txt"), "x\n");
+        }
+        for (files, is_cut) in [(3, false), (2, true)] {
+            let caps = Caps { files, ..CAPS };
+            let read = changes_within(&t.wt, &t.base, caps).unwrap();
+            assert_eq!(read.files, []);
+            assert_eq!(read.not_compared.len(), files);
+            assert_eq!(read.truncated, is_cut, "{files}");
+        }
+    }
+
+    /// An ignore file hides from git's list what stands where a submodule was,
+    /// and the submodule is not just gone.
+    #[test]
+    fn test_an_ignored_file_in_the_place_of_a_submodule_is_a_change() {
+        let mut t = thread("module-ignored", &[(".gitignore", "sub\n")]);
+        add_submodules(&t, &t.base, &["sub"]);
+        git_in(&t.wt, &["commit", "-m", "a submodule"]);
+        t.base = git_in(&t.wt, &["rev-parse", "HEAD"]).stdout_trimmed();
+        t.write("sub", "a file\n");
+        let status = git_in(&t.wt, &["status", "--porcelain"]);
+        assert_eq!(status.stdout_trimmed(), "T sub", "the control");
+        let modified = "Modified sub +? -? (A Submodule, With A History Of Its Own)";
+        assert_eq!(t.lines(), [modified]);
+        // Also when git has no time to list anything.
+        let untracked = Duration::ZERO;
+        let read = changes_within(&t.wt, &t.base, Caps { untracked, ..CAPS }).unwrap();
+        assert_eq!(read.files.iter().map(line).collect::<Vec<_>>(), [modified]);
+        assert!(read.truncated);
+    }
+
+    /// A sparse checkout has no folder for a submodule outside its cone, and
+    /// that is no deletion.
+    #[test]
+    fn test_a_submodule_that_a_sparse_checkout_leaves_out_is_no_change() {
+        for cone in ["--cone", "--no-cone"] {
+            let mut t = thread("module-sparse", &[("top/a.txt", "one\n")]);
+            add_submodules(&t, &t.base, &["vendor/lib"]);
+            git_in(&t.wt, &["commit", "-m", "a submodule"]);
+            t.base = git_in(&t.wt, &["rev-parse", "HEAD"]).stdout_trimmed();
+            let gone = "Deleted vendor/lib +? -? (A Submodule, With A History Of Its Own)";
+            assert_eq!(t.lines(), [gone], "the control: {cone}");
+
+            git_in(&t.wt, &["sparse-checkout", "set", cone, "top"]);
+            let said = git_in(&t.wt, &["ls-files", "-v", "vendor"]).stdout_trimmed();
+            assert_eq!(said, "S vendor/lib", "{cone}");
+            let nothing: [&str; 0] = [];
+            assert_eq!(t.lines(), nothing, "{cone}");
+            assert_eq!(not_compared(&t), nothing, "{cone}");
+
+            // What the index has for it is compared all the same.
+            let other = format!("160000,{},vendor/lib", t.base);
+            git_in(&t.wt, &["update-index", "--cacheinfo", &other]);
+            git_in(&t.wt, &["update-index", "--skip-worktree", "vendor/lib"]);
+            let moved = "Modified vendor/lib +? -? (A Submodule, With A History Of Its Own)";
+            assert_eq!(t.lines(), [moved], "{cone}");
+
+            // Something stands in its place or above it, whatever the marks say.
+            t.write("vendor/lib", "a file\n");
+            assert_eq!(t.lines(), [moved], "{cone}");
+            std::fs::remove_dir_all(t.wt.join("vendor")).unwrap();
+            link_dir(&t.repo.root().join("top"), &t.wt.join("vendor"));
+            let lines = t.lines();
+            let behind = "Deleted vendor/lib +? -? (Behind A Link, Which Is Not Followed)";
+            assert!(lines.contains(&behind.to_owned()), "{cone}: {lines:?}");
+        }
+    }
+
+    /// Git looks for the attributes of what the base has where the names lead.
+    #[test]
+    fn test_a_base_with_a_name_that_no_index_may_have_is_not_compared() {
+        for odd in ["..", "."] {
+            let mut t = thread("odd-base", &[("a.txt", "one\n")]);
+            let tree = git_in(&t.wt, &["rev-parse", "HEAD^{tree}"]).stdout_trimmed();
+            let make = args_in(&t.wt, &["mktree"]);
+            let list = format!("040000 tree {tree}\t{odd}\n");
+            let made = cli::run_with_stdin(&make, list.as_bytes(), READ_TIMEOUT).unwrap();
+            assert!(made.success(), "{}", made.stderr);
+            let commit = ["commit-tree", "-m", "odd", &made.stdout_trimmed()];
+            t.base = git_in(&t.wt, &commit).stdout_trimmed();
+            let why = changes(&t.wt, &t.base).unwrap_err().to_string();
+            assert!(why.contains("the commit this thread began at"), "{why}");
+            assert!(why.contains(&format!("{odd}/README.md")), "{why}");
+            assert!(file_diff(&t.wt, &t.base, Path::new("a.txt")).is_err());
+        }
     }
 
     /// A folder with a repository stands where a file was.

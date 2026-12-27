@@ -11,13 +11,16 @@
 //!
 //! Git refuses to add a name such as `../a` to an index, but takes it from an
 //! index that it loads, and then reads that file. A name such as `//host/a`
-//! makes it contact another machine on Windows. So one such name is an error.
+//! makes it contact another machine on Windows. So one such name is an error. A
+//! name that git writes another way (`d//a` is `d/a`) is one too: git does not
+//! find such an entry when it is told to take it out.
 //!
 //! The file may be an agent's work. Every length is checked against what is
 //! left of the file, no more of it than one path is kept in memory, and
 //! whatever does not parse is an error. The checksum at the end is not looked
 //! at, as git does not look at it when it loads an index.
 
+use std::collections::HashSet;
 use std::io::{self, BufRead, Read, Take};
 use std::path::is_separator;
 
@@ -33,6 +36,10 @@ pub(super) const ASSUME_VALID: u16 = 0x8000;
 
 /// The flag of an entry that says that 16 more flags follow.
 const EXTENDED: u16 = 0x4000;
+
+/// The one of the 16 further flags that says that the entry's file is not meant
+/// to be on the disk ("skip worktree").
+const SKIP_WORKTREE: u16 = 0x4000;
 
 /// The bits of an entry's flags that hold the length of its path, and the
 /// value that they hold when it is that long or longer.
@@ -51,13 +58,18 @@ const SPARSE_FOLDER: u32 = 0o040_000;
 /// version 4 a short entry can stand for a long path.
 const MAX_NAMED: usize = 16 * 1024 * 1024;
 
+/// The most that all paths of an index may take together, as much as the largest
+/// index that is copied has room for. In version 4 a file of a few megabytes can
+/// stand for more, and git keeps each path in full.
+const MAX_PATHS: usize = 512 * 1024 * 1024;
+
 /// The longest path that is taken. No system opens a longer one: the most is
 /// Windows' 32,767 UTF-16 units, each of up to three bytes here.
 const MAX_PATH: usize = 3 * 32_767;
 
 /// The name, in hexadecimal digits, of the shared part of the index `file`,
 /// which is `bytes` long; `None` when it is whole. It is an error when the file
-/// is no index, or when an entry's name leads out of the worktree.
+/// is no index, or when an entry's name is a [`wrong_name`].
 ///
 /// `oid_len` is the length of an object id in the repository: 20 bytes, or 32
 /// with SHA-256.
@@ -74,6 +86,8 @@ pub(super) fn shared_part(
 pub(super) struct Entry {
     mode: u32,
     pub(super) flags: u16,
+    /// Whether its file is not meant to be on the disk ("skip worktree").
+    pub(super) is_skipped: bool,
     /// Where in the file its flags are: two bytes, the higher one first.
     pub(super) flags_at: u64,
 }
@@ -83,6 +97,8 @@ pub(super) struct Entry {
 pub(super) struct Listed {
     /// Every entry that is a submodule, with its path.
     pub(super) submodules: Vec<(Vec<u8>, Entry)>,
+    /// The other entries that have [`ASSUME_VALID`].
+    pub(super) assumed: Vec<Entry>,
     /// The other paths that have a line feed, which a list of lines cannot name.
     pub(super) with_line_feed: Vec<Vec<u8>>,
 }
@@ -106,6 +122,9 @@ pub(super) fn submodules(file: impl BufRead, bytes: u64, oid_len: usize) -> io::
         if kind == SPARSE_FOLDER {
             return Err(malformed("it has one entry for a whole folder"));
         }
+        if kind != SUBMODULE && entry.flags & ASSUME_VALID != 0 {
+            listed.assumed.push(entry);
+        }
         if kind != SUBMODULE && !path.contains(&b'\n') {
             return Ok(());
         }
@@ -123,6 +142,22 @@ pub(super) fn submodules(file: impl BufRead, bytes: u64, oid_len: usize) -> io::
         None => Ok(listed),
         Some(_) => Err(malformed("it is a part of another one")),
     }
+}
+
+/// Whether the index `file` has an entry with one of `names`; all is as for
+/// [`shared_part`].
+pub(super) fn has_one_of(
+    file: impl BufRead,
+    bytes: u64,
+    oid_len: usize,
+    names: &HashSet<&[u8]>,
+) -> io::Result<bool> {
+    let mut has_one = false;
+    walk(file, bytes, oid_len, |path, _| {
+        has_one |= names.contains(path);
+        Ok(())
+    })?;
+    Ok(has_one)
 }
 
 /// Reads the index `file` and gives `each` its entries; what it returns is
@@ -146,17 +181,15 @@ fn walk(
         return Err(malformed("its version is not known"));
     }
     let mut path = Vec::new();
+    let mut room = MAX_PATHS;
+    let mut is_nameless = false;
     for _ in 0..number(index)? {
-        let (mode, flags, left) = pass_entry(index, version, oid_len, &mut path)?;
-        let flags_at = content - left;
-        each(
-            &path,
-            Entry {
-                mode,
-                flags,
-                flags_at,
-            },
-        )?;
+        let entry = pass_entry(index, content, version, oid_len, &mut path)?;
+        room = room
+            .checked_sub(path.len())
+            .ok_or_else(|| malformed("its paths are too long together"))?;
+        is_nameless |= path.is_empty();
+        each(&path, entry)?;
     }
 
     let mut shared = None;
@@ -181,30 +214,37 @@ fn walk(
         }
     }
     // An id of zeros names no file: the index is split and has all entries.
-    Ok(shared.filter(|name| name.bytes().any(|digit| digit != b'0')))
+    let shared = shared.filter(|name| name.bytes().any(|digit| digit != b'0'));
+    // One that replaces an entry of the shared part has its name there.
+    if is_nameless && shared.is_none() {
+        return Err(malformed("an entry has no name"));
+    }
+    Ok(shared)
 }
 
-/// Passes over one entry. `path` is that of the entry before it, with a part of
-/// which the path starts in version 4, and becomes that of this one. Returns its
-/// mode, its flags, and what was left of the index before them.
+/// Passes over one entry of an index whose checksum starts at `content`. `path`
+/// is that of the entry before it, with a part of which the path starts in
+/// version 4, and becomes that of this one.
 fn pass_entry(
     index: &mut Take<impl BufRead>,
+    content: u64,
     version: u32,
     oid_len: usize,
     path: &mut Vec<u8>,
-) -> io::Result<(u32, u16, u64)> {
+) -> io::Result<Entry> {
     let mut stat = [0; STAT + MAX_OID];
     index.read_exact(&mut stat[..STAT + oid_len])?;
     // The times are four numbers, then come the device, the inode and the mode.
     let mode = u32::from_be_bytes([stat[24], stat[25], stat[26], stat[27]]);
-    let left = index.limit();
+    let flags_at = content - index.limit();
     let flags = u16::from_be_bytes(array(index)?);
     let mut size = STAT + oid_len + 2;
+    let mut more = 0;
     if flags & EXTENDED != 0 {
         if version == 2 {
             return Err(malformed("an entry has flags of a later version"));
         }
-        array::<2>(index)?;
+        more = u16::from_be_bytes(array(index)?);
         size += 2;
     }
     let kept = if version == 4 {
@@ -225,8 +265,12 @@ fn pass_entry(
     if path.len().min(PATH_LEN.into()) != usize::from(flags & PATH_LEN) {
         return Err(malformed("a path is not as long as its entry says"));
     }
-    if leads_out(path, kept) {
-        return Err(malformed("an entry's name leads out of the worktree"));
+    // An entry without a name is judged in [`walk`].
+    let is_folder = mode & KIND == SPARSE_FOLDER;
+    if !path.is_empty()
+        && let Some(why) = wrong_name(path, kept, is_folder)
+    {
+        return Err(malformed(why));
     }
     if version < 4 {
         // One to eight NULs make the size a multiple of eight; the first one
@@ -234,29 +278,58 @@ fn pass_entry(
         size += path.len() + 1;
         skip(index, (size.next_multiple_of(8) - size) as u64)?;
     }
-    Ok((mode, flags, left))
+    Ok(Entry {
+        mode,
+        flags,
+        is_skipped: more & SKIP_WORKTREE != 0,
+        flags_at,
+    })
+}
+
+/// Why git must not be given an entry of the name `path`, or have a commit with
+/// one compared: [`leads_out`], or git writes the name another way, because it
+/// has an empty part or a part `.`. The name of a folder may end in one `/`.
+///
+/// Its first `kept` bytes are from a path that is not wrong.
+pub(super) fn wrong_name(path: &[u8], kept: usize, is_folder: bool) -> Option<&'static str> {
+    if leads_out(path, kept) {
+        return Some("an entry's name leads out of the worktree");
+    }
+    let mut parts = parts_after(path, kept).peekable();
+    while let Some(part) = parts.next() {
+        let ends_a_folder = is_folder && part.is_empty() && parts.peek().is_none();
+        if matches!(part, b"" | b".") && !ends_a_folder {
+            return Some("an entry's name has an empty part or a part `.`");
+        }
+    }
+    None
 }
 
 /// Whether `path` can be a file outside the worktree: it has a part `..`, or it
-/// is absolute, or on Windows starts with a drive.
-///
-/// Its first `kept` bytes are from a path that does not lead out. Only the part
-/// that they end in is looked at again, and of that no more than three bytes,
-/// which are enough to say that it is not `..`. So a long path that many
-/// entries share is not read once for each of them.
+/// is absolute, or on Windows starts with a drive or has a `\`, before which a
+/// link could stand.
 fn leads_out(path: &[u8], kept: usize) -> bool {
-    let separates = |byte: &u8| is_separator(char::from(*byte));
+    path.first().is_some_and(separates)
+        || (cfg!(windows) && (starts_with_drive(path) || path[kept..].contains(&b'\\')))
+        || parts_after(path, kept).any(|part| part == b"..")
+}
+
+/// The parts of `path` that are not wholly in its first `kept` bytes, with the
+/// one that these end in. Of that one no more than its last three bytes before
+/// `kept` are there, which are enough to say that it is neither `.` nor `..`. So
+/// a long path that many entries share is not read once for each of them.
+fn parts_after(path: &[u8], kept: usize) -> impl Iterator<Item = &[u8]> {
     let started = path[..kept]
         .iter()
         .rev()
         .take(3)
         .take_while(|byte| !separates(byte))
         .count();
-    path.first().is_some_and(separates)
-        || (cfg!(windows) && starts_with_drive(path))
-        || path[kept - started..]
-            .split(separates)
-            .any(|part| part == b"..")
+    path[kept - started..].split(separates)
+}
+
+fn separates(byte: &u8) -> bool {
+    is_separator(char::from(*byte))
 }
 
 /// Whether a colon follows the first character, which need not be a letter:
@@ -447,6 +520,9 @@ mod tests {
                 let listed = submodules(&index[..], index.len() as u64, oid_len).unwrap();
                 let names: Vec<_> = listed.submodules.iter().map(|(name, _)| name).collect();
                 assert_eq!(names, ["dir/sub", "dir/submodule", "z"].map(str::as_bytes));
+                let skipped = listed.submodules.iter().map(|(_, entry)| entry.is_skipped);
+                assert!(skipped.eq([version != "2", false, false]), "{version}");
+                assert_eq!(listed.assumed, []);
                 for (name, entry) in listed.submodules {
                     let at = usize::try_from(entry.flags_at).unwrap();
                     assert_eq!(index[at..at + 2], entry.flags.to_be_bytes(), "{name:?}");
@@ -462,6 +538,19 @@ mod tests {
                     .collect();
                 assert_eq!(marked, ["dir/sub", "dir/submodule", "z"], "{said}");
             }
+
+            git_in(&base, &["update-index", "--assume-unchanged", "a.txt"]);
+            let path = base.join(".git/index");
+            let mut index = fs::read(&path).unwrap();
+            let listed = submodules(&index[..], index.len() as u64, oid_len).unwrap();
+            assert_eq!(listed.submodules.len(), 3);
+            for entry in listed.assumed {
+                let at = usize::try_from(entry.flags_at).unwrap();
+                index[at..at + 2].copy_from_slice(&(entry.flags & !ASSUME_VALID).to_be_bytes());
+            }
+            fs::write(&path, index).unwrap();
+            let said = git_in(&base, &["ls-files", "-v", "a.txt"]).stdout_trimmed();
+            assert_eq!(said, "H a.txt", "the mark of the only other one is gone");
         }
     }
 
@@ -508,11 +597,14 @@ mod tests {
         // Each takes all of the long path but its last byte from the one before.
         let long = "x".repeat(MAX_PATH - 1);
         let many = |count: u8| {
-            let entries: Vec<Vec<u8>> = (0..count)
-                .map(|at| {
+            let entries: Vec<Vec<u8>> = (1..=u8::MAX)
+                .filter(|last| !matches!(last, b'/' | b'\\'))
+                .take(count.into())
+                .enumerate()
+                .map(|(at, last)| {
                     let (path, takes) = if at == 0 { (&long[..], 0) } else { ("", 1) };
                     let mut entry = entry(SHA1, path, None, Some(&[takes]));
-                    entry.insert(entry.len() - 1, at + 1);
+                    entry.insert(entry.len() - 1, last);
                     entry[24..28].copy_from_slice(&SUBMODULE.to_be_bytes());
                     entry[STAT + SHA1..STAT + SHA1 + 2].copy_from_slice(&PATH_LEN.to_be_bytes());
                     entry
@@ -524,6 +616,37 @@ mod tests {
         let most = u8::try_from(MAX_NAMED / MAX_PATH).unwrap();
         assert_eq!(many(most).unwrap().submodules.len(), usize::from(most));
         assert!(many(most + 1).is_err(), "a small file with long names");
+    }
+
+    /// Git keeps the path of each entry in full, so a small index of version 4
+    /// could take all memory.
+    #[test]
+    fn test_the_paths_of_an_index_are_bounded_together() {
+        let long = "x".repeat(MAX_PATH);
+        let many = |count: usize| {
+            let mut entries = vec![entry(SHA1, "", None, Some(&[0]))];
+            entries[0].splice(STAT + SHA1 + 3..STAT + SHA1 + 3, long.bytes());
+            entries.resize(count, entry(SHA1, "", None, Some(&[0])));
+            for entry in &mut entries {
+                entry[STAT + SHA1..STAT + SHA1 + 2].copy_from_slice(&PATH_LEN.to_be_bytes());
+            }
+            read(&index(4, count as u32, SHA1, &entries), SHA1)
+        };
+        let most = MAX_PATHS / MAX_PATH;
+        assert_eq!(many(most).unwrap(), None);
+        assert!(many(most + 1).is_err());
+    }
+
+    /// Only the own part of a split index has entries without a name, which
+    /// replace one of the shared part.
+    #[test]
+    fn test_only_a_split_index_has_an_entry_without_a_name() {
+        let nameless = |rest: Vec<u8>| index(2, 1, SHA1, &[entry(SHA1, "", None, None), rest]);
+        let split = nameless(extension(b"link", &[0xAB; SHA1]));
+        assert_eq!(read(&split, SHA1).unwrap(), Some("ab".repeat(SHA1)));
+        refuses(&nameless(Vec::new()), SHA1, "in a whole index");
+        let whole = nameless(extension(b"link", &[0; SHA1]));
+        refuses(&whole, SHA1, "without a shared part");
     }
 
     /// Whatever is cut off, and whatever length or count is a lie, it is refused.
@@ -634,10 +757,10 @@ mod tests {
         }
     }
 
-    /// Git refuses to add such a name, and does not look for one in an index
-    /// that it loads.
+    /// Git refuses to add such a name, or adds it written another way, and does
+    /// not look for one in an index that it loads.
     #[test]
-    fn test_a_name_that_leads_out_of_the_worktree_is_refused() {
+    fn test_a_name_that_leads_out_or_that_git_writes_another_way_is_refused() {
         let whole = |name: &str| read(&index(2, 1, SHA1, &[entry(SHA1, name, None, None)]), SHA1);
         // In version 4, with the first `kept` bytes from the entry before.
         let packed = |name: &str, kept: usize| {
@@ -655,12 +778,19 @@ mod tests {
             "./../a",
             "/a",
             "//host/share/a",
+            "d//f",
+            "d/./f",
+            "./f0",
+            "f0/",
+            "f0/.",
+            ".",
         ];
         let on_windows = [
             r"..\a",
             r"d\..\a",
             r"d/..\a",
             r"\a",
+            r"d\a",
             r"\\host\share\a",
             r"\\?\C:\a",
             "C:/a",
@@ -669,6 +799,7 @@ mod tests {
         ];
         let inside = [
             "...", "..a", "a..", "d/a../b", "d/.../b", "d/..a", "d./.a", "d/a:b", "ab:c", "d/a",
+            "a.", "d/a.",
         ];
         for name in everywhere {
             assert!(whole(name).is_err(), "{name}");
@@ -678,6 +809,10 @@ mod tests {
         }
         for name in inside {
             assert_eq!(whole(name).unwrap(), None, "{name}");
+        }
+        for (name, is_right) in [("d/", true), ("d//", false), ("./", false), ("/", false)] {
+            let folder = index(2, 1, SHA1, &[staged(name, SPARSE_FOLDER, 0)]);
+            assert_eq!(read(&folder, SHA1).is_ok(), is_right, "the folder {name}");
         }
         // Wherever the part that is taken from the path before ends, unless
         // that path is refused for itself.

@@ -77,7 +77,8 @@ pub(super) fn find(root: &Path, rel: &str) -> Result<Found, Blocked> {
 /// What was seen of the directories of one worktree, by their path in it.
 #[derive(Default)]
 pub(super) struct Known {
-    links: HashMap<String, bool>,
+    /// Whether one is a link; `None` when nothing is there.
+    links: HashMap<String, Option<bool>>,
     /// [`folded`] names; `None` for a directory that could not be listed.
     names: HashMap<String, Option<HashSet<String>>>,
 }
@@ -102,16 +103,24 @@ impl Known {
             if self.is_short_name(root, path) {
                 return Way::ShortName;
             }
-            if end < rel.len() && self.is_link(root, path) {
-                return Way::BehindLink(path);
+            if end == rel.len() {
+                break;
+            }
+            match self.is_link(root, path) {
+                Some(false) => {}
+                Some(true) => return Way::BehindLink(path),
+                // Nor is anything below it. A name can have thousands of parts,
+                // and each that is looked at is kept with all before it.
+                None => break,
             }
         }
         Way::Open
     }
 
-    fn is_link(&mut self, root: &Path, path: &str) -> bool {
+    fn is_link(&mut self, root: &Path, path: &str) -> Option<bool> {
         self.links.get(path).copied().unwrap_or_else(|| {
-            let is_link = is_link(&root.join(path));
+            let meta = fs::symlink_metadata(root.join(path)).ok();
+            let is_link = meta.map(|meta| meta.is_symlink());
             self.links.insert(path.to_owned(), is_link);
             is_link
         })
@@ -188,10 +197,6 @@ pub(super) fn open_regular(path: &Path) -> io::Result<(File, u64)> {
             format!("{} is not a regular file", path.display()),
         ))
     }
-}
-
-fn is_link(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink())
 }
 
 /// Whether `part` can be one part of a file's path in a worktree.
@@ -337,9 +342,7 @@ mod system {
     use std::os::windows::fs::OpenOptionsExt;
     use std::path::PathBuf;
 
-    use super::{
-        Blocked, File, Found, Path, at, folded, fs, io, is_link, may_be_short_name, names_in,
-    };
+    use super::{Blocked, File, Found, Path, at, folded, fs, io, may_be_short_name, names_in};
 
     /// Windows `FILE_FLAG_OPEN_REPARSE_POINT`: a link is opened as itself.
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
@@ -400,10 +403,15 @@ mod system {
     fn leads_to(root: &Path, above: &[&str], last: &str) -> Result<bool, Blocked> {
         for (depth, part) in above.iter().copied().chain([last]).enumerate() {
             let dir = below(root, &above[..depth]);
-            if is_link(&dir) {
-                return Err(Blocked::BehindLink {
-                    at: at(&above[..depth]),
-                });
+            match fs::symlink_metadata(&dir) {
+                Ok(meta) if meta.is_symlink() => {
+                    return Err(Blocked::BehindLink {
+                        at: at(&above[..depth]),
+                    });
+                }
+                Ok(_) => {}
+                // Nothing is below it, however many parts follow.
+                Err(error) => return gone(error).map(|_| false),
             }
             if may_be_short_name(part) {
                 match names_in(&dir) {
@@ -611,6 +619,25 @@ mod tests {
     }
 
     /// The file is looked at, then its directory becomes a link to outside.
+    /// Each part that is looked at is kept with all before it, so a small index
+    /// with one such name could take all memory.
+    #[test]
+    fn test_a_name_with_many_parts_costs_no_more_than_what_is_there() {
+        let (root, _guard) = tree("inside-deep");
+        let name = format!("dir/{}f", "a/".repeat(49_000));
+        let mut known = Known::default();
+        assert_eq!(link_above(&root, &name, &mut known), None);
+        assert_eq!(
+            known.links.len(),
+            2,
+            "`dir`, and the first that is not there"
+        );
+        assert_eq!(text(find(&root, &name)), "gone");
+        let below_a_file = format!("dir/a.txt/{name}");
+        assert_eq!(link_above(&root, &below_a_file, &mut known), None);
+        assert_eq!(known.links.len(), 4);
+    }
+
     #[test]
     fn test_a_directory_swapped_for_a_link_shows_nothing_from_outside() {
         let (root, _guard) = tree("inside-swap");
