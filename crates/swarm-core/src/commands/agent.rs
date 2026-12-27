@@ -13,7 +13,7 @@
 //! `list_agent_sessions` asks every session of that registry where it
 //! stands and acts on none.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ use crate::agent::scheduler::{settle_unsent, unsent_ending};
 use crate::agent::{
     AgentAdapter, AgentScheduler, AgentSession, AgentSessionSnapshot, AgentSpawnSpec,
     AgentTurnRequest, MAX_AGENT_CONCURRENCY, MIN_AGENT_CONCURRENCY, PermissionDecision, ProviderId,
-    TurnInput, TurnPriority, TurnSlots,
+    TrustTier, TurnInput, TurnPriority, TurnSlots, WorkFolder,
 };
 use crate::error::AppError;
 use crate::events::{
@@ -185,13 +185,16 @@ async fn agent_spawn_with(
     }
     let provenance = parse_provenance(origin_worker, cause_seq)
         .map_err(|message| agent_spawn_error(None, message))?;
-    let (config, in_home) = in_a_folder(config, home)
+    let (config, folder) = in_a_folder(config, home)
         .await
         .map_err(|message| agent_spawn_error(None, message))?;
-    let folder = SessionFolder {
-        cwd: config.cwd.clone(),
-        in_home,
-    };
+    // The adapter asks the same again; here nothing has begun yet. A token that
+    // names no tier is the adapter's to refuse.
+    if let (Some(folder), Some(tier)) = (&folder, TrustTier::from_token(trust_tier.as_deref())) {
+        folder
+            .admits(tier)
+            .map_err(|refusal| agent_spawn_error(None, refusal.to_string()))?;
+    }
 
     let registry = ctx.registry.clone();
     let sink = ctx.sink.clone();
@@ -206,17 +209,10 @@ async fn agent_spawn_with(
     attach_session(&ctx, worker_id, folder, provider, model, trust_tier).await
 }
 
-/// Where a session without a worktree runs.
-struct SessionFolder {
-    cwd: String,
-    /// It is the user's home folder.
-    in_home: bool,
-}
-
-/// `config` with a folder for its shell and its session, and whether that is
-/// the home folder. A folder that nobody named is the home folder: an agent
-/// never works in whatever folder the server was started in. A worker that
-/// gets a worktree has its folder from there.
+/// `config` with a folder for its shell, and that folder for its session,
+/// compared with the home folder. A folder that nobody named is the home
+/// folder: an agent never works in whatever folder the server was started in.
+/// A worker that gets a worktree has its folder from there, so it has none here.
 ///
 /// # Errors
 ///
@@ -225,14 +221,14 @@ struct SessionFolder {
 async fn in_a_folder(
     mut config: WorkerConfig,
     home: impl FnOnce() -> Result<PathBuf, AppError> + Send,
-) -> Result<(WorkerConfig, bool), String> {
+) -> Result<(WorkerConfig, Option<WorkFolder>), String> {
     if config.isolated_repo().is_some() {
-        return Ok((config, false));
+        return Ok((config, None));
     }
     let home = home();
     if !config.cwd.trim().is_empty() {
-        let in_home = home.is_ok_and(|home| home == Path::new(&config.cwd));
-        return Ok((config, in_home));
+        let folder = WorkFolder::compared(config.cwd.clone(), home).await;
+        return Ok((config, Some(folder)));
     }
     let home = home.map_err(|e| {
         format!("No Folder Was Named, And The Home Folder Could Not Be Resolved: {e}")
@@ -241,10 +237,10 @@ async fn in_a_folder(
         && tokio::fs::metadata(&home)
             .await
             .is_ok_and(|entry| entry.is_dir());
-    match home.into_os_string().into_string() {
+    match home.clone().into_os_string().into_string() {
         Ok(cwd) if stands => {
-            config.cwd = cwd;
-            Ok((config, true))
+            config.cwd.clone_from(&cwd);
+            Ok((config, Some(WorkFolder::compared(cwd, Ok(home)).await)))
         }
         Ok(cwd) => Err(format!(
             "No Folder Was Named, And The Home Folder Is Not An Absolute, Existing One: {cwd:?}"
@@ -257,7 +253,8 @@ async fn in_a_folder(
 
 /// Attaches a `provider` agent session to the PTY worker `worker_id`
 /// and resolves to the worker id. The session runs in the worker's
-/// worktree when it has one, else in `folder`.
+/// worktree when it has one, else in `folder`, which is `None` only for a
+/// worker that was to get a worktree.
 ///
 /// The whole attach holds an [`AttachPermit`], so a `kill_worker` racing
 /// it waits until this attach has ended, and the handshake runs under
@@ -271,7 +268,7 @@ async fn in_a_folder(
 async fn attach_session(
     ctx: &Ctx,
     worker_id: Uuid,
-    folder: SessionFolder,
+    folder: Option<WorkFolder>,
     provider: ProviderId,
     model: Option<String>,
     trust_tier: Option<String>,
@@ -286,14 +283,15 @@ async fn attach_session(
         .registry
         .get_worker(&worker_id)
         .map_err(|e| agent_spawn_error(None, e.to_string()))?;
-    let SessionFolder { cwd, in_home } = info.worktree_path.map_or(folder, |cwd| SessionFolder {
-        cwd,
-        in_home: false,
-    });
+    let Some(folder) = info.worktree_path.map(WorkFolder::worktree).or(folder) else {
+        return Err(agent_spawn_error(
+            Some(worker_id.to_string()),
+            "The Worker Has No Worktree For Its Session".to_owned(),
+        ));
+    };
     let spec = AgentSpawnSpec {
         worker_id,
-        cwd,
-        in_home,
+        folder,
         model,
         resume: None,
         permission_mode: trust_tier,
@@ -819,6 +817,7 @@ mod tests {
     use std::assert_matches;
     use std::collections::HashSet;
     use std::mem::DropGuard;
+    use std::path::Path;
 
     use serde_json::json;
     use tokio::sync::oneshot::error::TryRecvError;
@@ -836,6 +835,7 @@ mod tests {
     };
     use crate::commands::worker::{kill_worker, spawn_worker};
     use crate::events::AgentSessionExitedPayload;
+    use crate::git::test_support::link_dir;
     use crate::orchestration::{DomainEvent, EventLog, OrchestrationEngine};
     use crate::test_support::wait_for;
 
@@ -1350,7 +1350,11 @@ mod tests {
             let home = home.clone();
             async move {
                 let config = serde_json::from_value(config).unwrap();
-                let (config, in_home) = in_a_folder(config, || Ok(home)).await.unwrap();
+                let (config, folder) = in_a_folder(config, || Ok(home)).await.unwrap();
+                let in_home = folder.is_some_and(|folder| {
+                    assert_eq!(folder.path(), config.cwd);
+                    folder.is_home()
+                });
                 (config.cwd, in_home)
             }
         };
@@ -1364,6 +1368,127 @@ mod tests {
         assert_eq!(named(shared).await, at_home);
         let other = json!({"name": "w", "cwd": "/src/tides"});
         assert_eq!(named(other).await, ("/src/tides".to_owned(), false));
+    }
+
+    /// Folders in which an agent would have the home folder under it, each with the
+    /// words that name it. `dir` is a scratch directory; the home is `dir/home/ada`.
+    fn around_home(dir: &Path) -> (PathBuf, Vec<Value>) {
+        let home = dir.join("home").join("ada");
+        std::fs::create_dir_all(&home).unwrap();
+        let link = dir.join("link");
+        link_dir(&home, &link);
+        let above = dir.join("above");
+        link_dir(&dir.join("home"), &above);
+        let slashed = format!("{}{}", home.display(), std::path::MAIN_SEPARATOR);
+        let mut folders = vec![
+            json!({"name": "w"}),
+            json!({"name": "w", "cwd": home}),
+            json!({"name": "w", "cwd": slashed}),
+            json!({"name": "w", "cwd": home.join("..").join("ada")}),
+            json!({"name": "w", "cwd": link}),
+            json!({"name": "w", "cwd": above}),
+            json!({"name": "w", "cwd": dir.join("home")}),
+            json!({"name": "w", "cwd": home.ancestors().last()}),
+            // A repository whose root is the home folder, without a worktree.
+            json!({"name": "w", "cwd": home, "repoRoot": home, "isolation": "none"}),
+            // One that nobody can compare.
+            json!({"name": "w", "cwd": dir.join("gone")}),
+        ];
+        if cfg!(windows) {
+            let home = home.display().to_string();
+            folders.extend([
+                json!({"name": "w", "cwd": home.to_uppercase()}),
+                json!({"name": "w", "cwd": home.replace('\\', "/")}),
+                json!({"name": "w", "cwd": format!(r"\\?\{home}")}),
+            ]);
+        }
+        (home, folders)
+    }
+
+    /// In the home folder, or around it, a tier that writes without asking is
+    /// refused for either provider before there is a terminal.
+    #[tokio::test]
+    async fn test_agent_spawn_refuses_write_enabled_around_home_before_anything_starts() {
+        let (ctx, dir, _events) = test_ctx();
+        let (home, folders) = around_home(&dir);
+        for provider in ["claude_code", "codex"] {
+            for config in &folders {
+                let args =
+                    json!({"config": config, "provider": provider, "trustTier": "write_enabled"});
+                let err = agent_spawn_with(ctx.clone(), args, || Ok(home.clone()))
+                    .await
+                    .expect_err(&format!("{provider}: {config}"));
+                assert_eq!(err["workerId"], Value::Null, "{err}");
+                let message = err["message"].as_str().unwrap();
+                assert!(message.contains("Write-Enabled"), "{message}");
+                assert!(message.contains("Home Folder"), "{message}");
+                assert!(
+                    message.ends_with("Choose Another Folder, Or The Standard Or Restricted Tier."),
+                    "{message}"
+                );
+                assert!(ctx.registry.list_workers().is_empty(), "{config}");
+            }
+        }
+    }
+
+    /// The last `thread/start` that the Codex fake recorded.
+    fn thread_start(record: &Path) -> Value {
+        std::fs::read_to_string(record)
+            .unwrap()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .rfind(|entry| entry["method"] == "thread/start")
+            .map(|mut entry| entry["params"].take())
+            .unwrap()
+    }
+
+    /// Codex's Standard has no writable folder where that would be the home
+    /// folder. A folder below it, and one whose name only begins like it, keep
+    /// both tiers.
+    #[tokio::test]
+    async fn test_a_codex_session_around_home_has_no_writable_folder() {
+        let (scratch, _scratch_cleanup) = crate::test_support::temp_dir("codex-record");
+        let record = scratch.join("wire.jsonl");
+        let (ctx, dir, _events) = test_ctx_with_codex(fake_codex_args(&record, "handshake.script"));
+        let (home, folders) = around_home(&dir);
+        let policy = async |config: &Value, tier: &str| {
+            let args = json!({"config": config, "provider": "codex", "trustTier": tier});
+            let id = agent_spawn_with(ctx.clone(), args, || Ok(home.clone()))
+                .await
+                .unwrap_or_else(|err| panic!("{config}: {err}"));
+            let listed = list_agent_sessions(ctx.clone(), Value::Null).await.unwrap();
+            assert_eq!(
+                listed["sessions"][0]["trustTier"], tier,
+                "the tier is not renamed"
+            );
+            kill_worker(ctx.clone(), json!({"id": id})).await.unwrap();
+            let params = thread_start(&record);
+            (params["approvalPolicy"].clone(), params["sandbox"].clone())
+        };
+        let asks = (json!("untrusted"), json!("read-only"));
+        for config in folders
+            .iter()
+            .filter(|config| !config.to_string().contains("gone"))
+        {
+            assert_eq!(policy(config, "standard").await, asks, "{config}");
+        }
+
+        let below = home.join("dev");
+        let beside = dir.join("home").join("ada2");
+        for folder in [below, beside] {
+            std::fs::create_dir_all(&folder).unwrap();
+            let config = json!({"name": "w", "cwd": folder});
+            assert_eq!(
+                policy(&config, "standard").await,
+                (json!("untrusted"), json!("workspace-write")),
+                "{config}"
+            );
+            assert_eq!(
+                policy(&config, "write_enabled").await,
+                (json!("on-request"), json!("workspace-write")),
+                "{config}"
+            );
+        }
     }
 
     /// Without a home that an agent can stand in nothing is spawned; a folder
@@ -1397,8 +1522,11 @@ mod tests {
             assert!(message.contains(words), "{err}");
         }
         assert!(ctx.registry.list_workers().is_empty());
-        let named = serde_json::from_value(json!({"name": "w", "cwd": "/src"})).unwrap();
-        assert!(!in_a_folder(named, homeless).await.unwrap().1);
+        // What a named folder holds is not known then, so it counts as around home.
+        let named = serde_json::from_value(json!({"name": "w", "cwd": *dir})).unwrap();
+        let folder = in_a_folder(named, homeless).await.unwrap().1.unwrap();
+        assert!(!folder.is_home());
+        assert!(folder.asks_first());
     }
 
     /// A malformed `originWorker` is refused in `agent_spawn`'s own shape,
@@ -1717,10 +1845,7 @@ mod tests {
         let attach = attach_session(
             &ctx,
             id,
-            SessionFolder {
-                cwd: cwd.display().to_string(),
-                in_home: false,
-            },
+            Some(WorkFolder::worktree(cwd.display().to_string())),
             ProviderId::ClaudeCode,
             None,
             None,
@@ -1772,10 +1897,7 @@ mod tests {
         let attached = attach_session(
             &ctx,
             id,
-            SessionFolder {
-                cwd: cwd.display().to_string(),
-                in_home: false,
-            },
+            Some(WorkFolder::worktree(cwd.display().to_string())),
             ProviderId::ClaudeCode,
             None,
             None,
@@ -2000,10 +2122,7 @@ mod tests {
         let err = attach_session(
             &ctx,
             id,
-            SessionFolder {
-                cwd: cwd.display().to_string(),
-                in_home: false,
-            },
+            Some(WorkFolder::worktree(cwd.display().to_string())),
             ProviderId::ClaudeCode,
             None,
             None,

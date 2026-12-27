@@ -563,17 +563,18 @@ impl AgentAdapter for CodexAdapter {
         // An empty working directory would make the child inherit
         // SWARM's own, and the sandbox's workspace would then be
         // wherever SWARM happens to run.
-        let cwd_ok = std::path::Path::new(&spec.cwd).is_absolute()
-            && tokio::fs::metadata(&spec.cwd)
+        let cwd = spec.folder.path();
+        let cwd_ok = Path::new(cwd).is_absolute()
+            && tokio::fs::metadata(cwd)
                 .await
                 .is_ok_and(|meta| meta.is_dir());
         if !cwd_ok {
             return Err(AppError::Ai(format!(
-                "Agent Session Needs An Absolute, Existing Working Directory (Got {:?})",
-                spec.cwd
+                "Agent Session Needs An Absolute, Existing Working Directory (Got {cwd:?})",
             )));
         }
         let tier = parse_trust_tier(spec.permission_mode.as_deref())?;
+        spec.folder.admits(tier)?;
         let model = requested_model(spec.model.as_deref()).map(str::to_owned);
         let program = resolve_program(binary.clone()).await.ok_or_else(|| {
             AppError::Ai(format!(
@@ -590,7 +591,7 @@ impl AgentAdapter for CodexAdapter {
         let mut argv = prefix;
         argv.push("app-server".to_string());
 
-        let started = start_child(homes, spec.worker_id, program, argv, spec.cwd.clone()).await?;
+        let started = start_child(homes, spec.worker_id, program, argv, cwd.to_owned()).await?;
         let (
             PipedHandle {
                 stdin,
@@ -676,8 +677,8 @@ impl AgentAdapter for CodexAdapter {
                     session_key: thread_id.clone(),
                     model: opened.model,
                     trust_tier: tier,
-                    cwd: spec.cwd,
-                    in_home: spec.in_home,
+                    cwd: spec.folder.path().to_owned(),
+                    in_home: spec.folder.is_home(),
                     capabilities: codex_capabilities(),
                     started_at_ms: clock::unix_millis(),
                     resumed: spec.resume.is_some(),

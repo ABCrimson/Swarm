@@ -511,14 +511,14 @@ pub(super) async fn open_thread(
     }
     shared.notify(method::INITIALIZED);
 
-    let (approval_policy, sandbox) = policy(tier);
+    let (approval_policy, sandbox) = policy(tier, &spec.folder);
     let opened = match spec.resume.as_deref() {
         Some(thread_id) => match shared
             .request(
                 method::THREAD_RESUME,
                 ThreadResumeParams {
                     thread_id,
-                    cwd: &spec.cwd,
+                    cwd: spec.folder.path(),
                     model,
                     approval_policy,
                     approvals_reviewer: ApprovalsReviewer::User,
@@ -537,7 +537,7 @@ pub(super) async fn open_thread(
             .request(
                 method::THREAD_START,
                 ThreadStartParams {
-                    cwd: &spec.cwd,
+                    cwd: spec.folder.path(),
                     model,
                     approval_policy,
                     approvals_reviewer: ApprovalsReviewer::User,

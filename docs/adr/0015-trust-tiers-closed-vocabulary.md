@@ -1,7 +1,7 @@
 # ADR-0015: Trust tiers are a closed vocabulary
 
 - **Status:** Accepted; the `--setting-sources project` part is superseded by [ADR-0038](0038-agent-provider-trust-model.md)
-- **Date:** 2026-08-14 (Claude Code), 2026-08-15 (Codex); the Codex mapping was corrected 2026-09-23
+- **Date:** 2026-08-14 (Claude Code), 2026-08-15 (Codex); the Codex mapping was corrected 2026-09-23; the home folder was added 2026-12-27
 
 ## Context
 
@@ -21,6 +21,10 @@ names. Absent means `standard`. Each adapter maps the tiers onto its provider:
 | `restricted` | `--restricted`, `--permission-mode dontAsk`, deny list for `Bash`, `Write`, `Edit`, `NotebookEdit` | `untrusted` approvals, `read-only` sandbox |
 | `standard` | `--permission-mode manual`, deny list of destructive Bash patterns | `untrusted` approvals, `workspace-write` sandbox |
 | `write_enabled` | `--permission-mode acceptEdits`, the same Bash deny list | `on-request` approvals, `workspace-write` sandbox |
+
+In the home folder, in a folder that contains it and in one that cannot be compared with it, a tier may not write
+without a question: `write_enabled` is refused for both providers, and Codex's `standard` runs under the `read-only`
+sandbox. A worktree that Swarm made and any folder below the home folder keep the table above.
 
 The dangerous values are **unconstructible**, not checked: no tier variant maps to
 `bypassPermissions`, and Codex's `AskForApproval` and `SandboxMode` types have no variants for `never`

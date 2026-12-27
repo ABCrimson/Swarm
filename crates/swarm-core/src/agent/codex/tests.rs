@@ -26,11 +26,10 @@ use super::reader::{handle_line, permission_id};
 use super::state::ApprovalKind;
 use super::tier::{NO_CWD_EXE_LOOKUP_ENV, child_env, policy, verify_effective_policy};
 use super::*;
-use crate::agent::AgentSessionRegistry;
-use crate::agent::PROCESS_EXITED_WITHOUT_RECEIPT;
 use crate::agent::adapter::{AgentTurnStatus, CancelGranularity, TrustTier};
 use crate::agent::honesty::{question_faults, turn_faults};
 use crate::agent::scheduler::{AgentTurnRequest, TurnPriority, execute_turn};
+use crate::agent::{AgentSessionRegistry, PROCESS_EXITED_WITHOUT_RECEIPT, WorkFolder};
 use crate::events::{
     AgentBlockPayload, AgentPermissionRequestPayload, AgentSessionExitedPayload,
     AgentTurnDeltaPayload, AgentTurnSettledPayload, Provenance, WriterMsg,
@@ -202,8 +201,7 @@ impl Harness {
     ) -> AgentSpawnSpec {
         AgentSpawnSpec {
             worker_id: self.worker_id,
-            cwd: self.scratch.path().display().to_string(),
-            in_home: false,
+            folder: WorkFolder::worktree(self.scratch.path().display().to_string()),
             model: model.map(str::to_owned),
             resume: resume.map(str::to_owned),
             permission_mode: tier.map(str::to_owned),
@@ -413,7 +411,8 @@ fn trust_tiers_map_to_approval_policy_and_sandbox() {
     ];
     for (token, approval, sandbox) in cases {
         let tier = parse_trust_tier(token).expect("a SWARM tier token");
-        assert_eq!(policy(tier), (approval, sandbox), "{token:?}");
+        let folder = WorkFolder::worktree("/work".to_owned());
+        assert_eq!(policy(tier, &folder), (approval, sandbox), "{token:?}");
     }
 }
 
@@ -914,6 +913,35 @@ async fn resume_opens_the_thread_with_thread_resume() {
         &h.events()[0],
         SwarmEvent::AgentSessionStarted(started) if started.resumed == Some(true)
     );
+}
+
+/// In the home folder Standard has no writable folder, in a new session and in
+/// one that goes on, and Write-Enabled is refused before Codex is started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_in_the_home_folder_writes_nothing_unasked() {
+    let old_thread = "019a7c00-0000-7000-8000-000000000777";
+    for (script, resume) in [
+        ("handshake.script", None),
+        ("resume.script", Some(old_thread)),
+    ] {
+        let h = Harness::new(script);
+        let in_home = async |tier| {
+            let spec = h.spec(tier, None, resume);
+            let home = Ok(h.scratch.path().to_path_buf());
+            let folder = WorkFolder::compared(spec.folder.path().to_owned(), home).await;
+            h.adapter.spawn(AgentSpawnSpec { folder, ..spec }).await
+        };
+        let refusal = in_home(Some("write_enabled")).await.err().expect("refused");
+        assert_matches!(refusal, AppError::PermissionDenied(_));
+        assert_eq!(h.record(), [] as [Value; 0], "Codex was never started");
+
+        let session = in_home(None).await.expect("Standard is admitted");
+        session.shutdown().await.expect("shutdown");
+        let params = &h.wire()[2]["params"];
+        assert_eq!(params["sandbox"], "read-only", "{resume:?}");
+        assert_eq!(params["approvalPolicy"], "untrusted", "{resume:?}");
+        assert_eq!(params["approvalsReviewer"], "user", "{resume:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -6121,8 +6149,7 @@ async fn spawn_refuses_an_empty_or_relative_cwd() {
         missing.display().to_string(),
     ] {
         let spec = AgentSpawnSpec {
-            cwd: cwd.clone(),
-            in_home: false,
+            folder: WorkFolder::worktree(cwd.clone()),
             ..h.spec(None, None, None)
         };
         let error = h.adapter.spawn(spec).await.err().expect("refused");

@@ -572,6 +572,15 @@ session reach its `Arc<dyn AgentSession>` through the
   working directory's `AGENTS.md` and `CLAUDE.md` as a counted system-prompt append,
   [ADR-0038](adr/0038-agent-provider-trust-model.md)), never as a
   file in the worktree; the Codex adapter refuses a session whose applied policy is looser than requested.
+- **In the home folder no agent writes without a question** (`agent/work_folder.rs`), nor in a folder that contains
+  it (a drive root, `/`, `/home`) or that cannot be compared with it. There Write-Enabled is refused for both providers
+  before anything is spawned, and never lowered in silence. Claude Code's Standard asks for every write anyway. Codex's
+  Standard gets the `read-only` sandbox, because `untrusted` with `workspace-write` would trust the home folder as a
+  project and load the `rules/` of your own `~/.codex`, and what the model types into an approved shell is not asked
+  about (`codex/tier.rs` names the sources). A command that has to write is then asked about twice: before it runs, and
+  before it runs outside the sandbox. The folders are compared as they are on disk, whatever they are called. An adapter
+  takes its folder only as a `WorkFolder`, so every session, a resumed one too, passes the same check. A worktree that
+  Swarm made is not touched by it, nor is a folder below the home folder.
 - **Exactly one `agent_turn_settled` for each message**, with its `requestId`. `send_turn` decides who writes
   it. `Ok` means that the session has written it or will, synthesised ("Process Exited Without A Receipt
   (<cause>)", the cause being the known teardown reason or the stderr tail) if the process ends first, or

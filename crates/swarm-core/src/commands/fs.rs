@@ -872,31 +872,13 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    #[expect(
-        unsafe_code,
-        reason = "calls the Win32 GetShortPathNameW, which has no safe std wrapper"
-    )]
     fn test_windows_short_name_of_a_secret_is_denied() {
-        use std::os::windows::ffi::{OsStrExt, OsStringExt};
-
-        unsafe extern "system" {
-            fn GetShortPathNameW(long: *const u16, short: *mut u16, len: u32) -> u32;
-        }
-
         let tree = Tree::new();
         let secret = tree.scopes.app_data.join("swarm-config.json");
         std::fs::write(&secret, "sk-ant-SECRET").unwrap();
-        let wide: Vec<u16> = secret.as_os_str().encode_wide().chain([0]).collect();
-        let mut buf = vec![0u16; 1024];
-        // SAFETY: `wide` is NUL-terminated and `buf` is writable for its length.
-        let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
-        if n == 0 || n as usize >= buf.len() {
+        let Some(short) = crate::test_support::short_name(&secret) else {
             return;
-        }
-        let short = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n as usize]));
-        if short.file_name() == secret.file_name() {
-            return; // 8.3 names are off on this volume
-        }
+        };
         assert_eq!(tree.scopes.check_write(&short), denied());
         assert_eq!(tree.scopes.check_read(&short), denied());
     }
