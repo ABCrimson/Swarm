@@ -74,7 +74,7 @@ function lackAt(words: Words, place: Place, log: Reading): LackProps {
   }
   const { earlier, loadingEarlier: busy, earlierError } = log;
   const failed = earlierError !== null;
-  const press = { label: "Load Earlier Turns", busy, onPress: () => log.loadEarlier() };
+  const press = { label: "Load Earlier Turns", busy, onPress: log.loadEarlier };
   return { words: failed ? words.failed : words.before, failed, press: earlier ? press : null };
 }
 

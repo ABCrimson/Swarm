@@ -20,7 +20,7 @@ export function Lack({ words, failed = false, press = null }: LackProps): React.
         {words}
       </p>
       {press !== null && (
-        <PassingButton className="button" aria-busy={press.busy} onClick={press.onPress}>
+        <PassingButton className="button" aria-busy={press.busy} onClick={() => press.onPress()}>
           {press.label}
         </PassingButton>
       )}
