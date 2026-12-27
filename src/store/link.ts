@@ -15,7 +15,13 @@ export type Link =
   /** `heardAt` is 0 where the server was never heard; `refused`: it did not take this page's token. */
   | { readonly kind: "away"; readonly heardAt: number; readonly refused: boolean };
 
-export const useLink = create<{ readonly link: Link }>()(() => ({ link: { kind: "here" } }));
+interface LinkStore {
+  readonly link: Link;
+  /** Whether there is a connection now. A loss that `link` does not say yet is one here. */
+  readonly up: boolean;
+}
+
+export const useLink = create<LinkStore>()(() => ({ link: { kind: "here" }, up: true }));
 
 /** When the server was heard last, 0 when it never was, and null while it is there. */
 export const useLostAt = (): number | null =>
@@ -28,10 +34,15 @@ export function watchLink(): void {
     clearTimeout(timer);
     const say = (link: Link): void => useLink.setState({ link });
     const { kind } = useLink.getState().link;
+    useLink.setState({ up });
     if (!up) {
       const away: Link = { kind: "away", heardAt, refused };
       if (refused || kind === "away") say(away);
-      else timer = setTimeout(say, GRACE_MS, away);
+      else {
+        // It is not back any more either.
+        say({ kind: "here" });
+        timer = setTimeout(say, GRACE_MS, away);
+      }
     } else if (kind !== "here") {
       say({ kind: "back" });
       timer = setTimeout(say, BACK_MS, { kind: "here" });

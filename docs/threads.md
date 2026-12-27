@@ -69,14 +69,17 @@ waiting, queued, finished, silent, stopped, new, idle, ended. A new state needs 
 Only a page that `swarmd` serves has a connection to lose. The transport reports it on `swarm://link` (`LINK_CHANNEL`),
 which Tauri never serves, so the desktop app draws none of this. `src/store/link.ts` holds what the frame says of it.
 
-- **One line says it, over the list and the tile** (`ServerLine`). It has a row of its own in the frame, so it is there
-  in every place and at every width and lies on nothing. Its box is a `role="status"` that stands before its words, so
-  they are read out once, and they name the time of the last frame and never a count that runs.
+- **One line says it, in the head of the list,** and of the thread where one column hides the list (`ServerLine`). It
+  stands under the name there, in 14 px that the head always has, and takes no press. Nothing may move when it comes or
+  goes: a line that took a row's height would put the next row under a pointer that is about to press
+  (`ThreadShell.browser.test.tsx`). So its words have to fit at 320 px, and what has no room is gone and not cut. Its box
+  is a `role="status"` that stands before its words, so they are read out once, and they name the time of the last frame
+  and never a count that runs.
 - **A loss shorter than 2 s is not said** (`GRACE_MS`): the first attempts come after about half a second and a second.
   A dead link that nobody closed is noticed 5 to 10 s after its last frame (`IDLE_SILENCE_MS`), and until then the page
   still says what it said. A refused token is said at once, because no attempt mends it.
 - **"The Server Is Back" comes with the end of the replay,** not with the socket: by then this window has what it
-  missed. It stands for 5 s.
+  missed. It stands for 5 s, or until the connection is lost again: then nothing is said until that loss is worth a word.
 - **What only the server can know is said as it was last heard** (`lastHeard` and `heardKind` in `status.ts`). A turn
   that ran is "Last Heard ..., In The Middle Of This Turn", its row has the mark of a silent thread and a time in place
   of a length, its section is "Was Working", an automatic denial says for when it is set, and a queue "Waits. The Server

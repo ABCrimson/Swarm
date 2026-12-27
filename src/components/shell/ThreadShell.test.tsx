@@ -96,7 +96,7 @@ describe("ThreadShell", () => {
   it.each([
     [NOW - 86_400_000, false, /^The Server Is Away\. Last Heard Dec 23, \d\d:\d\d\. Trying Again$/],
     [0, false, /^The Server Does Not Answer\. Trying Again$/],
-    [0, true, /^The Server Did Not Let This Page In\. Open The Link That swarmd Printed$/],
+    [0, true, /^Not Let In\. Open The Link That swarmd Printed$/],
   ])("says what is known of a server that is away: %j, %j", (heardAt, refused, words) => {
     const { container } = show();
     loseServer(heardAt, refused);

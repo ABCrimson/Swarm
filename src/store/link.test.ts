@@ -28,9 +28,12 @@ describe("the link to the server", () => {
 
   it("says nothing of a loss that is over before anybody could read it", () => {
     say(lost);
+    // What sends by itself has to know it at once.
+    expect(useLink.getState().up).toBe(false);
     vi.advanceTimersByTime(GRACE_MS - 1);
     expect(state().kind).toBe("here");
     say(up);
+    expect(useLink.getState().up).toBe(true);
     vi.advanceTimersByTime(60_000);
     expect(state().kind).toBe("here");
   });
@@ -48,6 +51,17 @@ describe("the link to the server", () => {
   it("says at once that the server refused the page, which no attempt mends", () => {
     say({ ...lost, refused: true });
     expect(state()).toEqual({ ...away, refused: true });
+  });
+
+  it("says no longer that the server is back as soon as it is lost again", () => {
+    say(lost);
+    vi.advanceTimersByTime(GRACE_MS);
+    say(up);
+    vi.advanceTimersByTime(BACK_MS - 1);
+    say({ ...lost, heardAt: 20_000 });
+    expect(state().kind).toBe("here");
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(state()).toEqual({ ...away, heardAt: 20_000 });
   });
 
   it.each([

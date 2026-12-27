@@ -158,13 +158,19 @@ it.each([1280, 390, 320])(
   },
 );
 
-it.each([390, 1440])(
-  "keeps a place of its own for what is said of the server, at %i px",
+it.each([320, 390, 760, 1440])(
+  "moves nothing when it says that the server is away or back, and lies on no word, at %i px",
   async (width) => {
     onTestFinished(() => useLink.setState(useLink.getInitialState()));
-    // The most that it ever says.
+    // A day before this one makes the longest words.
     const heardAt = new Date(2025, 8, 30, 23, 59).getTime();
-    flushSync(() => useLink.setState({ link: { kind: "away", heardAt, refused: true } }));
+    const links = [
+      [{ kind: "away", heardAt, refused: false }, /Last Heard Sep 30, 23:59\./],
+      [{ kind: "away", heardAt: 0, refused: false }, /Trying Again/],
+      [{ kind: "away", heardAt, refused: true }, /Open The Link That swarmd Printed/],
+      [{ kind: "back" }, /The Server Is Back/],
+      [{ kind: "here" }, null],
+    ] as const;
     for (const place of [
       { kind: "home" },
       { kind: "thread", id: backfill.id },
@@ -172,19 +178,45 @@ it.each([390, 1440])(
     ] as const) {
       store.set(tilesAtom, { open: [place], focus: 0, sizes: [1] });
       await show(width, null);
-      const line = host.querySelector(".server");
-      const { top, bottom, left, right } = line?.getBoundingClientRect() ?? new DOMRect();
-      expect([top, left, right]).toEqual([0, 0, width]);
-      expect(line?.scrollWidth).toBe(width);
-      expect(bottom).toBeGreaterThanOrEqual(32);
-      const below = [...host.querySelectorAll(".rail, .tile")]
-        .map((part) => part.getBoundingClientRect())
-        .filter((part) => part.width > 0);
-      expect(below.length).toBe(width === 390 ? 1 : 2);
-      for (const part of below) expect([part.top, part.bottom]).toEqual([bottom, 844]);
-      expect(below.at(-1)?.right).toBe(width);
-      const over = document.elementFromPoint(24, (top + bottom) / 2);
-      expect(line).toContainElement(over as HTMLElement);
+      const drawn = [...host.querySelectorAll(".shell :is(button, a, input, h1, h2, textarea)")];
+      const places = () => drawn.map((part) => JSON.stringify(part.getBoundingClientRect()));
+      const before = places();
+      const shown = [
+        ...host.querySelectorAll(
+          ".rail-head *, .tile-line > *, .back *, .new-head h1, .rail-list h2",
+        ),
+      ]
+        .filter((part) => {
+          // A fact that has no room in the header stands in a second line, which is cut.
+          const { bottom } = part.closest(".tile-line")?.getBoundingClientRect() ?? { bottom: 844 };
+          const { top } = part.getBoundingClientRect();
+          return part.children.length === 0 && part.checkVisibility() && top < bottom;
+        })
+        .map((part) => {
+          const words = document.createRange();
+          words.selectNodeContents(part);
+          return words.getBoundingClientRect();
+        });
+      for (const [link, words] of links) {
+        flushSync(() => useLink.setState({ link }));
+        expect(places()).toEqual(before);
+        if (words === null) continue;
+        const line = host.querySelector(".server")?.getBoundingClientRect() ?? new DOMRect();
+        const read = [...host.querySelectorAll(".server :is(strong, span)")]
+          .filter((part) => {
+            const { top, right, bottom } = part.getBoundingClientRect();
+            return top >= line.top && bottom <= line.bottom && right <= line.right;
+          })
+          .map((part) => part.textContent);
+        expect(read.join(" ")).toMatch(words);
+        expect(line.right).toBeLessThanOrEqual(width);
+        for (const { left, right, top, bottom } of shown) {
+          const apart =
+            right <= line.left || left >= line.right || bottom <= line.top || top >= line.bottom;
+          // A line of words is higher than its letters.
+          if (!apart) expect(line.top - top).toBeGreaterThanOrEqual(12);
+        }
+      }
     }
   },
 );
