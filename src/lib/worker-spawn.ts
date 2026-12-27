@@ -47,7 +47,9 @@ import { useWorkerStore } from "#store/workers";
  * - When `spec` doesn't specify its own `repoRoot`, falls back to the
  *   persisted `default_repo_root` (the Project Root picker in the Spawn
  *   Worker dialog), so template and tool-driven spawns get worktree
- *   isolation too, not only spawns started from that dialog.
+ *   isolation too, not only spawns started from that dialog. While that
+ *   root cannot be read the spawn is refused: a worker without it would
+ *   run outside any worktree, and nothing would say so.
  *
  * @throws {Error} With `DESKTOP_ONLY_REASON` when the transport lacks `localAiChat` (the swarmd
  * `--serve-ui` page): a worker spawned here is a webview worker, which that build cannot chat with,

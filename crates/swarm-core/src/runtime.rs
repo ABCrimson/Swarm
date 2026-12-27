@@ -199,7 +199,10 @@ impl Runtime {
         // Kept only, never emitted: no client is listening yet.
         startup_notices.lock().extend(sessions_notice(&sessions));
         if let Err(e) = crate::config::check(&paths) {
-            let notice = crate::config::unread_notice(&e, "The Defaults Are In Use");
+            // The refusal is the page's: `spawnWorkerFromSpec` in src/lib/worker-spawn.ts.
+            let instead = "The Defaults Are In Use And A Spawn That Needs The Saved Project Root \
+                           Is Refused";
+            let notice = crate::config::unread_notice(&e, instead);
             startup_notices.lock().push(notice);
         }
         if let Some(max) = read_u64(&paths, "max_workers")
@@ -827,8 +830,9 @@ mod tests {
                 [(
                     "error".to_owned(),
                     format!(
-                        "Saved Settings Could Not Be Read, So The Defaults Are In Use: Config \
-                         Error: Failed To Read {}: {why}",
+                        "Saved Settings Could Not Be Read, So The Defaults Are In Use And A Spawn \
+                         That Needs The Saved Project Root Is Refused: Config Error: Failed To \
+                         Read {}: {why}",
                         file.display()
                     )
                 )]
