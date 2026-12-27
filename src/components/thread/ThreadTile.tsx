@@ -1,5 +1,13 @@
 import { useAtom, useAtomValue } from "jotai";
-import { Fragment, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import { PanelPart } from "#components/panel/PanelPart";
 import type { ThreadAct } from "#components/shell/ThreadMenu";
@@ -22,6 +30,7 @@ import { escapeForDisplay } from "#lib/display-escape";
 import { day } from "#lib/recorder/clock";
 import { appLog } from "#lib/recorder/feed";
 import { neverRan, type Recording } from "#lib/recorder/recording";
+import { spoken, tell } from "#lib/recorder/words";
 import type { LeftOver } from "#lib/thread/actions";
 import { bringTo, holdLine, inSight } from "#lib/thread/hold";
 import { rowKey } from "#lib/thread/keys";
@@ -29,7 +38,7 @@ import { pagesOf, type TurnPage } from "#lib/thread/pages";
 import { rowIn } from "#lib/thread/places";
 import { type Boundary, marksOf, newIn, rowAt } from "#lib/thread/spine";
 import type { ThreadStatus } from "#lib/thread/status";
-import { overIn } from "#lib/thread/step-words";
+import { eventWords, overIn } from "#lib/thread/step-words";
 import type { ThreadRow } from "#lib/thread/threads";
 import { askedAt, contextOf, killedTurn, type ThreadTurn } from "#lib/thread/turns";
 import { costLine } from "#lib/thread/words";
@@ -471,6 +480,38 @@ function withoutQueued(log: ThreadTurns, queue: ThreadQueue | undefined): Thread
 
 const hasNew = (since: Boundary | null): boolean => since !== null && since.upTo > since.seen;
 
+/**
+ * Says what Why tells of when it opens or turns to another event: a key does both and leaves the focus
+ * where it is. Whoever has the focus in the panel hears its entry, and nothing twice.
+ */
+function WhySaid({
+  seq,
+  wordsOf,
+  tileRef,
+}: {
+  /** The event that Why shows; null while it shows none. */
+  readonly seq: number | null;
+  readonly wordsOf: (seq: number) => string;
+  readonly tileRef: RefObject<HTMLElement | null>;
+}): React.ReactElement {
+  const [said, setSaid] = useState("");
+  const say = useEffectEvent(() => {
+    const inside = tileRef.current?.querySelector(".panel")?.contains(document.activeElement);
+    setSaid(seq === null || inside === true ? "" : `Why: ${wordsOf(seq)}`);
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs again whenever Why shows another event
+  useEffect(() => {
+    // The press that opened it moves the focus first, where it does.
+    const timer = setTimeout(() => say());
+    return () => clearTimeout(timer);
+  }, [seq]);
+  return (
+    <p role="status" className="sr-only">
+      {said}
+    </p>
+  );
+}
+
 /** The selections that a tile has shown. A thread that is opened again goes back to none of them. */
 const shownBefore = new WeakSet<Selected>();
 
@@ -623,6 +664,19 @@ export function ThreadTile({
 
   const isAway = useLostAt() !== null;
   const overOf = overIn(recording, id, thread.open === false, isAway);
+  const root = recording?.lanes.get(id)?.root ?? null;
+  /** An event of this thread in one line, also one that has no row. */
+  const wordsOf = (seq: number): string => {
+    const row = rowAt(log.turns, seq);
+    const turn = log.turns.find(({ id }) => id === row?.turn);
+    if (turn !== undefined && row !== null) {
+      const over = overOf(turn);
+      const words = eventWords(turn, seq, root, over) ?? eventWords(turn, row.seq, root, over);
+      if (words !== null) return words;
+    }
+    const moment = recording?.moments.find((one) => one.seq === seq);
+    return recording && moment ? spoken(tell(recording, moment)) : "An Event Of This Thread";
+  };
 
   return (
     // A press on its words takes the focus to the tile, never to `<body>`.
@@ -641,6 +695,7 @@ export function ThreadTile({
           <span key={`answer-${answered.seq}`}>{DECIDED[answered.decision]}</span>
         )}
       </p>
+      <WhySaid seq={isWhy ? (own?.seq ?? null) : null} wordsOf={wordsOf} tileRef={tileRef} />
       {/* The key: another thread's transcript is not scrolled to where this one was. */}
       <Scroller key={id} id={id} asks={asks} scrollerRef={scrollerRef} onWhy={askWhy}>
         <Transcript
@@ -675,7 +730,7 @@ export function ThreadTile({
         key={`spine-${id}`}
         thread={thread}
         turns={log.turns}
-        root={recording?.lanes.get(id)?.root ?? null}
+        root={root}
         selected={at?.seq ?? null}
         tileRef={tileRef}
         onSelect={select}

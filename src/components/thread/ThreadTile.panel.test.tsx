@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, Provider } from "jotai";
 import { useRef } from "react";
@@ -196,9 +196,80 @@ describe("the panel of a thread", () => {
   });
 
   it("has no selection that is another thread's", () => {
-    store.set(selectedEventAtom, { thread: THREADS.tides.id, seq: 1 });
+    // An event that stands on a row of this one: only the thread's name tells that it is not meant.
+    const seq = turnsOf(recording, thread.id, null).at(-1)?.prompt?.seq ?? -1;
+    store.set(frameAtom, (was) => ({ ...was, panel: { open: true, tab: "why" } }));
+    store.set(selectedEventAtom, { thread: thread.id, seq });
+    const { unmount } = show();
+    expect(document.querySelectorAll("[data-picked]")).toHaveLength(1);
+    unmount();
+    store.set(selectedEventAtom, { thread: THREADS.tides.id, seq });
     show();
     expect(document.querySelector("[data-picked]")).toBeNull();
+    expect(within(panel()).getByText("Nothing Selected.")).toBeVisible();
+  });
+
+  const said = () =>
+    screen.getAllByRole("status").flatMap(({ textContent }) => textContent.match(/^Why: .*/) ?? []);
+
+  it("says what Why tells of when a key opens it or turns it, and not to one who is in the panel", async () => {
+    const user = userEvent.setup();
+    show();
+    slider().focus();
+    await user.keyboard("{Home}w");
+    expect(slider()).toHaveFocus();
+    await waitFor(() => expect(said()).toEqual([expect.stringMatching(/^Why: \S/)]));
+    const [first] = said();
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(said()).not.toEqual([first]));
+    expect(said()).toHaveLength(1);
+    // Whoever goes on in the panel hears its entry, which has the focus.
+    const [request] = within(panel()).getAllByRole("button", { name: /^Request/ });
+    if (request === undefined) throw new Error("No request led to it");
+    await user.click(request);
+    expect(within(panel()).getByRole("button", { current: true })).toHaveFocus();
+    await waitFor(() => expect(said()).toEqual([]));
+  });
+
+  it("says of an event without a row what it was", async () => {
+    const spawn = recording.lanes.get(thread.id)?.spawn;
+    if (spawn == null) throw new Error("Nobody started it");
+    store.set(frameAtom, (was) => ({ ...was, panel: { open: true, tab: "why" } }));
+    store.set(selectedEventAtom, { thread: thread.id, seq: spawn });
+    show();
+    await waitFor(() => expect(said()).toEqual([expect.stringMatching(/^Why: Started/)]));
+  });
+
+  it("keeps the focus on its button while the log is read again, and in the panel when that is here", async () => {
+    const user = userEvent.setup();
+    const { state: ready } = feed;
+    if (ready === null) throw new Error("No state");
+    const read = (more: Partial<FeedState>) => {
+      feed.state = { ...ready, ...more };
+      again();
+    };
+    feed.state = { ...ready, status: "failed", error: "Boom" };
+    store.set(frameAtom, (was) => ({ ...was, panel: { open: true, tab: "family" } }));
+    const { rerender } = show();
+    const again = () =>
+      rerender(
+        <Provider store={store}>
+          <Open />
+        </Provider>,
+      );
+    const button = () => within(panel()).queryByRole("button", { name: /Read It Again|Load/ });
+    button()?.focus();
+    await user.keyboard("{Enter}");
+    expect(feed.retry).toHaveBeenCalled();
+    read({ status: "loading" });
+    expect(button()).toHaveFocus();
+    expect(button()).toHaveAttribute("aria-busy", "true");
+    read({ status: "failed", error: "Boom" });
+    expect(button()).toHaveFocus();
+    expect(button()).not.toHaveAttribute("aria-busy", "true");
+    read({});
+    expect(button()).toBeNull();
+    expect(within(panel()).getByRole("tab", { name: "Family", selected: true })).toHaveFocus();
   });
 
   it("says since when the thread is new, and nothing in one that nobody left", () => {
