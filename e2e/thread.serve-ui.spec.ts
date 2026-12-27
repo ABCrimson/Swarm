@@ -157,6 +157,8 @@ test("over plain http from another machine the app begins, and a window sends it
   await page.goto(`${host}/#t=${TOKEN}`);
   await app.waitUntilReady();
   expect(await page.evaluate(() => isSecureContext || "locks" in navigator)).toBe(false);
+  // What the page calls unguarded was filled in before it began.
+  expect(await page.evaluate(() => crypto.randomUUID())).toMatch(/^[\da-f-]{36}$/);
   daemon.publish(
     [...events.agentWorker(), events.text(AGENT_WORKER, "turn-1", 0, "On it.")].map((event) => ({
       ...event,

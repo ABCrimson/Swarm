@@ -53,7 +53,6 @@ import {
 } from "#lib/anthropic";
 import { estimateTokens, fitTranscript, stripThinking } from "#lib/context-manager";
 import { CLAUDE_MODELS, getModelById, type ModelInfo } from "#lib/models";
-import { newId } from "#lib/page-lock";
 import { agentTurnStarted } from "#lib/tauri";
 import {
   denyPendingToolApprovals,
@@ -319,7 +318,7 @@ function applyDelta(workerId: string, delta: StreamDelta, buffer: LiveBuffer): v
 
 async function runTurn(workerId: string, userText: string): Promise<void> {
   const model = resolveChatModel(workerId);
-  const itemId = newId();
+  const itemId = crypto.randomUUID();
   const controller = new AbortController();
   const { signal } = controller;
   turns.set(workerId, { controller, itemId });
@@ -335,7 +334,7 @@ async function runTurn(workerId: string, userText: string): Promise<void> {
   const reserve = Math.min(CHAT_MAX_TOKENS, model.maxOutputTokens) + estimateTokens(prefixKey);
 
   const userMessage: ChatMessage = {
-    id: newId(),
+    id: crypto.randomUUID(),
     role: "user",
     content: userText,
     timestamp: nowIso(),
@@ -605,7 +604,7 @@ function finishTurn(
     const reply: ChatMessage | null =
       text || toolCalls || notice || live?.thinking
         ? {
-            id: newId(),
+            id: crypto.randomUUID(),
             role: "assistant",
             content: text,
             timestamp: nowIso(),

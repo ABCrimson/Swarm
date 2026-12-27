@@ -5,7 +5,7 @@ import { QueuedMessages } from "#components/thread/QueuedMessages";
 import { focusTile } from "#hooks/useHandOff";
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
-import { newId } from "#lib/page-lock";
+import { newId } from "#lib/new-id";
 import { agentCancel } from "#lib/tauri";
 import { toLatest } from "#lib/thread/hold";
 import type { ThreadStatus } from "#lib/thread/status";

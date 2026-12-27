@@ -739,7 +739,9 @@ boot.
 
 `index.html` loads `src/boot.ts`, which awaits `ensureTemporal()` and only then imports `main.tsx`
 ([ADR-0031](adr/0031-temporal-polyfill-boot-entry.md)): where the webview has no `Temporal`,
-`temporal-polyfill` is installed (as its own chunk) before any module that uses it evaluates.
+`temporal-polyfill` is installed (as its own chunk) before any module that uses it evaluates. In a browser that has
+the page over plain http from another machine, `ensureRandomUUID()` fills in `crypto.randomUUID`, which only a secure
+context has.
 `main.tsx` preloads `swarm-settings.json` in the desktop shell and suspends on it with `use()`, so the
 first render already shows persisted settings, then renders `App`. `App` connects the event bus and mounts
 the app-wide subscriptions once (`useWorkerEvents`, `useAgentSessionEvents`,

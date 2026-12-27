@@ -1,5 +1,4 @@
 import { snapshotsStore } from "#lib/lazy-store";
-import { newId } from "#lib/page-lock";
 import { useSessionStore } from "#store/sessions";
 import { type Session, type Snapshot, SnapshotSchema } from "#store/types";
 import { useWorkerStore } from "#store/workers";
@@ -42,7 +41,7 @@ function serialized<T>(op: () => Promise<T>): Promise<T> {
 export function createSnapshot(session: Session): Promise<Snapshot> {
   const workers = useWorkerStore.getState().workers;
   const snapshot: Snapshot = {
-    id: newId(),
+    id: crypto.randomUUID(),
     sessionId: session.id,
     timestamp: new Date().toISOString(),
     data: {

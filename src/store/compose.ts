@@ -8,7 +8,8 @@
 import * as z from "zod";
 import { create } from "zustand";
 import { errorMessage, isError } from "#lib/is-error";
-import { newId, PAGE_ID, pageLives, tellsWindows, withPageLock } from "#lib/page-lock";
+import { newId } from "#lib/new-id";
+import { PAGE_ID, pageLives, tellsWindows, withPageLock } from "#lib/page-lock";
 import { pageKeys, pageRead, pageStoreTakes, pageWrite } from "#lib/page-store";
 import type { Recording } from "#lib/recorder/recording";
 import { agentCancel, agentSendTurn } from "#lib/tauri";

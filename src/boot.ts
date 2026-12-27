@@ -15,12 +15,13 @@
 import * as z from "zod";
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
-import { ensureTemporal } from "#lib/polyfills";
+import { ensureRandomUUID, ensureTemporal } from "#lib/polyfills";
 
 z.config({ jitless: true });
 
 try {
   await ensureTemporal();
+  ensureRandomUUID();
   await import("./main.tsx");
 } catch (err) {
   showBootFailure(err);

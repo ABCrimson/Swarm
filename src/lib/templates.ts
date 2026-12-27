@@ -15,7 +15,6 @@
 import { escapeForDisplay } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
 import { type NativeStore, templatesStore } from "#lib/lazy-store";
-import { newId } from "#lib/page-lock";
 import { createSession as createSessionIpc, DESKTOP_ONLY_REASON, hasCapability } from "#lib/tauri";
 import { spawnWorkerFromSpec } from "#lib/worker-spawn";
 import { useSessionStore } from "#store/sessions";
@@ -289,7 +288,7 @@ export function createTemplateFromSession(
   details: { readonly name: string; readonly description: string },
 ): SessionTemplate {
   return {
-    id: newId(),
+    id: crypto.randomUUID(),
     name: details.name,
     description: details.description,
     workerConfigs: workerSpecsForSession(session),

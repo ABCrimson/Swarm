@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { announcePage, newId, PAGE_ID, pageLives, withPageLock } from "#lib/page-lock";
+import { newId } from "#lib/new-id";
+import { announcePage, PAGE_ID, pageLives, withPageLock } from "#lib/page-lock";
 import { installPageLocks } from "#test/page-locks";
 
 describe("withPageLock", () => {

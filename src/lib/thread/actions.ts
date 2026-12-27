@@ -5,7 +5,7 @@
 import type { TrustTier } from "#lib/agent-events";
 import { nameInSentence } from "#lib/display-escape";
 import { errorMessage } from "#lib/is-error";
-import { newId } from "#lib/page-lock";
+import { newId } from "#lib/new-id";
 import { agentSpawn } from "#lib/tauri";
 import type { AgentProvider } from "#lib/thread/providers";
 import { asksUnder, isAsleep, isPutAway, newestOf } from "#lib/thread/rail";
