@@ -193,8 +193,8 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Bound on the probe's handshake, the CLI's cold start included (about
-/// 1s warm on the 2.1.281 reference machine). Stopping the CLI comes on
-/// top: up to [`SHUTDOWN_GRACE`] for a clean exit, then the kill.
+/// 1s warm on the 2.1.281 reference machine). Stopping a CLI that answered
+/// comes on top: up to [`SHUTDOWN_GRACE`] for a clean exit, then the kill.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How long [`AgentSession::cancel`] waits for the CLI to acknowledge an
@@ -615,7 +615,8 @@ impl ClaudeCodeAdapter {
             }
         };
         let answer = tokio::time::timeout(PROBE_TIMEOUT, handshake(&mut process, true, None)).await;
-        let stderr = process.finish(true).await;
+        // One that did not answer in time is not asked to exit.
+        let stderr = process.finish(answer.is_ok()).await;
         let (init, version) = match answer {
             Ok(Ok(answer)) => answer,
             Ok(Err(HandshakeError::Rejected(error))) => {
@@ -1106,13 +1107,12 @@ impl Drop for ClaudeCodeSession {
         // it), not just the child. Inside a runtime this is the ordinary
         // teardown with `Stop::Kill`: it claims the child under the state
         // lock, stops its tree on the blocking pool without the lock, and
-        // records the exit, so no Tokio worker waits on `taskkill`
-        // (Windows). A runtime that is shutting down may drop that task.
+        // records the exit, so no Tokio worker waits for it. A runtime that is shutting down may drop that task.
         // Without a runtime (this thread is no Tokio worker then) the tree
-        // is killed inline, with the state lock held across the signal
-        // (a syscall, or `taskkill` on Windows) so the child cannot be reaped, and its
-        // pid reused, while its tree is signalled; the reader task's
-        // teardown then reaps the child and records its exit.
+        // is killed inline, with the state lock held across the kill (a
+        // system call) so the child cannot be reaped, and its pid reused,
+        // while its tree is signalled; the reader task's teardown then
+        // reaps the child and records its exit.
         match tokio::runtime::Handle::try_current() {
             Ok(_) => teardown::begin_teardown(&self.shared, Stop::Kill),
             Err(_) => {

@@ -157,6 +157,57 @@ pub(crate) async fn wait_for<T>(what: &str, mut probe: impl FnMut() -> Option<T>
     }
 }
 
+/// Arguments for a git whose alias starts a program in a shell of a shell, which
+/// writes its pid to `pidfile` and sleeps until it is ended
+/// (`tests/fixtures/proc/shell.mjs`, which says what is special in it). `tail`
+/// ends the outer shell's line: `; :` keeps that waiting, ` & :` lets it, and git,
+/// go.
+pub(crate) fn git_args_of_a_sleeper(pidfile: &std::path::Path, tail: &str) -> Vec<String> {
+    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/proc/shell.mjs");
+    let inner = "sh -c '\"$@\"; :' sh \"$@\"";
+    // Not in the directory of the test, whose repository git may not know (WSL).
+    let dir = pidfile.parent().expect("a file in a directory");
+    vec![
+        "-C".to_owned(),
+        dir.display().to_string(),
+        "-c".to_owned(),
+        format!("alias.run=!f() {{ {inner}{tail}; }}; f"),
+        "run".to_owned(),
+        "node".to_owned(),
+        fixture.replace('\\', "/"),
+        "sleep".to_owned(),
+        pidfile.display().to_string(),
+    ]
+}
+
+/// The pid of a sleeper that `run` starts and that the end of its budget ends.
+/// A budget in which it did not come to run on a busy machine shows nothing, so
+/// `run` is called with a longer one then.
+pub(crate) fn pid_of_a_timed_out(
+    pidfile: &std::path::Path,
+    mut run: impl FnMut(std::time::Duration),
+) -> u32 {
+    for budget in [1, 4, 16, 64] {
+        run(std::time::Duration::from_secs(budget));
+        if let Ok(pid) = std::fs::read_to_string(pidfile) {
+            return pid.parse().expect("a pid");
+        }
+    }
+    panic!("nothing ever ran");
+}
+
+/// The pid that a sleeper wrote to `pidfile`, once it has.
+pub(crate) fn pid_in(pidfile: &std::path::Path) -> u32 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(2);
+    loop {
+        if let Ok(pid) = std::fs::read_to_string(pidfile) {
+            return pid.parse().expect("a pid");
+        }
+        assert!(std::time::Instant::now() < deadline, "nothing ever ran");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Polls until `pid` is gone, or panics after 30 s.
 pub(crate) async fn assert_gone(pid: u32, what: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -167,6 +218,15 @@ pub(crate) async fn assert_gone(pid: u32, what: &str) {
         );
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+}
+
+/// [`assert_gone`] without a runtime.
+pub(crate) fn assert_gone_blocking(pid: u32, what: &str) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(assert_gone(pid, what));
 }
 
 #[cfg(test)]

@@ -1,30 +1,24 @@
 #!/usr/bin/env node
 /**
- * A hung provider that has started a sleeping grandchild, the way a Bash
- * tool call leaves a process running under the CLI
+ * A hung provider that has started a sleeping grandchild in a shell, the way a
+ * Bash tool call leaves a process running under the CLI
  * (crates/swarm-core/tests/proc_tree_stop.rs).
  *
  * Usage: node grandchild.mjs <pidfile>
  *
- * Writes `{"pid":<own pid>,"grandchild":<grandchild pid>}` to <pidfile>
- * once the grandchild runs. Neither process ends on its own: this one
- * ignores stdin EOF, and the grandchild only sleeps. SIGTERM keeps Node's
- * default action (the process ends).
+ * The grandchild writes `{"pid":<this pid>,"grandchild":<own pid>}` to
+ * <pidfile> once it runs. Neither process ends on its own: this one ignores
+ * stdin EOF, and the grandchild only sleeps. SIGTERM keeps Node's default
+ * action (the process ends).
  */
 
 import { spawn } from "node:child_process";
-import { renameSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const pidfile = process.argv[2];
+const SHELL = fileURLToPath(new URL("./shell.mjs", import.meta.url));
 
-const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 60_000)"], {
-  stdio: "ignore",
-});
-grandchild.once("spawn", () => {
-  // Written whole, then renamed, so a reader never sees half a file.
-  writeFileSync(`${pidfile}.tmp`, JSON.stringify({ pid: process.pid, grandchild: grandchild.pid }));
-  renameSync(`${pidfile}.tmp`, pidfile);
-});
+const command = [SHELL, "sleep", process.argv[2], String(process.pid)];
+spawn(process.execPath, [SHELL, "run", ...command], { stdio: "ignore", windowsHide: true });
 
 // A pending timer keeps the event loop alive once stdin is gone.
 setInterval(() => {}, 60_000);

@@ -70,6 +70,8 @@
  *                                 this server's stdout and outlives it, as the
  *                                 `git clone` of Codex's plugin catalog does;
  *                                 its pid is in `$CODEX_HOME/clone.pid`
+ *   LEAVE_A_COMMAND               the same, run in a shell as a command of the
+ *                                 agent's
  *   STALL <ms>                    do nothing for <ms>, not even read stdin
  *   HANG                          never continue
  *   EXIT <code>                   exit now
@@ -81,6 +83,7 @@
 import { spawn } from "node:child_process";
 import { appendFileSync, readdirSync, readFileSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const VERSION = "0.156.1";
@@ -88,7 +91,7 @@ const VERSION = "0.156.1";
 /** What `@LONG` stands for: 40,000 characters of three bytes each. */
 const LONG_TEXT = "語".repeat(40_000);
 
-/** The program `LEAVE_A_CLONE` runs. */
+/** The program `LEAVE_A_CLONE` and `LEAVE_A_COMMAND` run. */
 const CLONE = `
   const { mkdirSync, writeFileSync } = require("node:fs");
   const { join } = require("node:path");
@@ -391,6 +394,13 @@ const directives = {
     // git does not.
     spawn(process.execPath, ["-e", CLONE], {
       detached: process.platform === "win32",
+      stdio: ["ignore", "inherit", "ignore"],
+      windowsHide: true,
+    }).unref();
+  },
+  LEAVE_A_COMMAND() {
+    const shell = fileURLToPath(new URL("../proc/shell.mjs", import.meta.url));
+    spawn(process.execPath, [shell, "run", "-e", CLONE], {
       stdio: ["ignore", "inherit", "ignore"],
       windowsHide: true,
     }).unref();

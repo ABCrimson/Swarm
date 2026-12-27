@@ -118,8 +118,8 @@ cannot express, and because the count is already the single source of truth that
 
 Both providers' `spawn` futures are drop-safe at every point. The child is started on the blocking
 pool and guarded on the blocking thread before it is sent, so a dropped caller's child is stopped there.
-Claude Code's guard kills the CLI process itself (no tool call has run before the handshake ends); from
-the handshake on, a dropped Codex spawn arms a teardown with no grace that kills the process tree at
+Claude Code's guard kills the CLI's process tree (no tool call has run before the handshake ends, but a
+hook of its own can); from the handshake on, a dropped Codex spawn arms a teardown with no grace that kills the process tree at
 once rather than after the 3 s stdin-EOF grace a shutdown grants. Nothing is emitted. Either way the
 child is reaped in the background.
 
@@ -140,11 +140,9 @@ while the Claude Code teardown may be reaping.
 Accepted limits at runtime shutdown, which drops a queued blocking task unrun:
 
 - A Codex child abandoned while it is still being started (`stop_unclaimed`) is still killed: its stop
-  is armed with a fallback that sends `SIGKILL` to the child's process group on Unix (a non-blocking
-  syscall) and kills only the child itself on Windows, whose tree kill waits on `taskkill`. A Codex
-  app-server behind npm's `codex.cmd` shim on Windows can therefore outlive its killed shim. Claude
-  Code's guard kills the CLI before it queues the reap. Either child stays a zombie until the process
-  exits.
+  is armed with a fallback that kills the child's process tree by a system call that waits for nothing, so
+  the app-server behind npm's `codex.cmd` shim goes with it. Claude Code's guard kills the CLI's tree
+  before it queues the reap. Either child stays a zombie until the process exits.
 - A Codex child abandoned after its handshake started is torn down by a task `abandon_on_drop` spawns on
   the runtime, and that teardown stops the child's tree, reaps the child and only then releases its
   lease, all in one `spawn_blocking` task. Shutdown waits for that task once it runs; when it drops the

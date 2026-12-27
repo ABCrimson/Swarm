@@ -26,7 +26,7 @@ use crate::events::{
     AgentTurnDispatchedPayload, AgentTurnSettledPayload, EventSink, Provenance, ResolvedBy,
     SwarmEvent,
 };
-use crate::worker::proc::StderrTail;
+use crate::worker::proc::{StderrTail, TreeChild};
 
 /// Where the session's single turn slot stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -308,7 +308,7 @@ pub(super) struct Inner {
     /// The stdin writer thread's queue; `None` once closed.
     pub(super) writer: Option<mpsc::UnboundedSender<WriteJob>>,
     /// The child; taken by [`super::teardown::teardown`].
-    pub(super) child: Option<std::process::Child>,
+    pub(super) child: Option<TreeChild>,
     /// The child's claim on its private home; taken with the child and
     /// dropped once teardown has reaped it.
     pub(super) home_lease: Option<ChildLease>,
@@ -331,7 +331,7 @@ pub(super) struct Inner {
 
 impl Inner {
     /// An idle session that holds `child` and is not announced yet.
-    pub(super) fn new(child: Option<std::process::Child>, home_lease: Option<ChildLease>) -> Self {
+    pub(super) fn new(child: Option<TreeChild>, home_lease: Option<ChildLease>) -> Self {
         Self {
             turn: TurnSlot::Idle,
             origin: TurnOrigin::default(),

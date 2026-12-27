@@ -110,7 +110,7 @@ at the repository root; run cargo from there. The frontend uses Node subpath imp
 | `runtime` | `Runtime::start` / `shutdown`: the one constructor both shells call. |
 | `commands` | The command `Registry`, `RemotePolicy`, and one handler module per area. |
 | `events`, `orchestration` | The `SwarmEvent` enum and `EventSink`; the single-writer `OrchestrationEngine` and its SQLite `EventLog`. |
-| `worker` | `handle` (config, state), `lifecycle` (spawn, pause, resume, resize, input, kill), `pty`, `proc` (piped children and the NDJSON framer), `tree_kill` (process-tree termination), `registry`. |
+| `worker` | `handle` (config, state), `lifecycle` (spawn, pause, resume, resize, input, kill), `pty`, `proc` (piped children and the NDJSON framer), `tree_kill` (starts a child with a process tree of its own, and ends that), `registry`. |
 | `agent` | `adapter` (trait pair, capabilities), `claude_code`, `codex`, `snapshot` (a session as a list shows it, an open question and how it ends), `delivery` (how far a line to a provider got), `child_leases` (unreaped provider children a kill waits on), `scheduler`, `registry`. |
 | `git` | `cli` (runner, probe), `repo`, `worktree`, `remote`, `ship/*`, `causal`, and `changes` with `sealed`, `index_file` and `inside` (a worktree compared without obeying its repository). |
 | `session` | `manager` (in memory), `persist` (`sessions.json`). |
@@ -302,8 +302,8 @@ against a checkout being removed:
    dispatched (its session or the scheduler ends it) or was refused.
 3. It removes the worker's session, one a drained attach registered included, and shuts it down, so the provider
    and its process tree are stopped and reaped (stdin closed; then, if the provider still runs after its grace,
-   a forced tree kill: `SIGKILL` to its process group on Unix, `taskkill /T /F` on Windows, which also ends the
-   `node` beneath npm's `codex.cmd`; a Claude CLI mid-turn gets no grace, so its tree is killed first and its
+   a forced tree kill: `SIGKILL` to its process group on Unix, the end of its job object on Windows, which also
+   ends the `node` beneath npm's `codex.cmd` and what a command in Git Bash started; a Claude CLI mid-turn gets no grace, so its tree is killed first and its
    stdin closed after, and it cannot exit 0 on that EOF instead). A failed shutdown is logged and never fails
    the kill. It then waits for any other shutdown of that session still running (an overlapping kill's, or
    `agent_shutdown`'s): a session leaves the registry only through `take_session`, which removes it and counts a
@@ -403,7 +403,9 @@ inherited `GIT_*` variable with its own. Budgets:
 | `REMOVE_TIMEOUT` | 600 s | `worktree remove` |
 
 On expiry the process tree is terminated (Unix: `SIGTERM` to the group, `SIGKILL` after 3 s; Windows:
-`taskkill /T /F`, which can leave a stale `index.lock`) and the error is a typed `GitTimeout`.
+the end of git's job object, which can leave a stale `index.lock`) and the error is a typed `GitTimeout`.
+A git that ends by itself takes nothing along: its fsmonitor daemon, its credential cache and what a hook
+put behind run on.
 
 The frontend half is `useShip` (`src/hooks/useShip.ts`), a thin view over a pure `shipReducer`
 (`idle`, `preflighting`, `previewing`, `running`, `settled`, `failed`). A module-level in-flight set,

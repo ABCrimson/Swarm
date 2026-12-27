@@ -752,7 +752,7 @@ mod tests {
     }
 
     /// The state a killed add leaves where git gets no chance to clean up
-    /// (Windows `taskkill /F`): the entry still locked `initializing`, its
+    /// (the end of its job on Windows): the entry still locked `initializing`, its
     /// directory gone or half written, the branch made. `prune` alone
     /// keeps a locked entry and `branch -d` refuses a branch a worktree
     /// uses, so the cleanup unlocks first.

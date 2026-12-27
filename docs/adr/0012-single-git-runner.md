@@ -40,8 +40,8 @@ spawned:
   checkout with smudge filters), `MUTATE_TIMEOUT` 600 s (add, restore, commit with its hooks),
   `PUSH_TIMEOUT` 600 s, `REMOVE_TIMEOUT` 600 s (deleting ignored build output).
 - **Expiry kills the process tree.** On Unix git runs in its own process group: `SIGTERM` first (git
-  deletes its own locks), `SIGKILL` after 3 s. On Windows it is `taskkill /T /F`, which cannot let git
-  clean up, so a killed mutation there can leave a stale `index.lock`. A timeout is a typed
+  deletes its own locks), `SIGKILL` after 3 s. On Windows git runs in a job object, whose end
+  cannot let git clean up, so a killed mutation there can leave a stale `index.lock`. A timeout is a typed
   `AppError::GitTimeout` naming only the subcommand.
 - The post-exit pipe drain is bounded to 500 ms, so a grandchild that inherited the pipes (an `ssh`
   control master) cannot hang the caller.

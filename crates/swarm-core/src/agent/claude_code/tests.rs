@@ -2101,10 +2101,10 @@ async fn shutdown_mid_turn_synthesizes_exactly_one_settlement() {
 }
 
 /// The `(cli, grandchild)` pids `grandchild_mid_turn.mjs` writes to
-/// `pids.json` in the session's working directory before its first delta.
-fn grandchild_pids(harness: &Harness) -> (u32, u32) {
-    let text = std::fs::read_to_string(harness.cwd.join("pids.json"))
-        .expect("the scenario wrote its pids");
+/// `pids.json` in its working directory before its first delta, and
+/// `hook_at_start.mjs` once its hook runs.
+fn grandchild_pids(cwd: &std::path::Path) -> (u32, u32) {
+    let text = std::fs::read_to_string(cwd.join("pids.json")).expect("the scenario wrote its pids");
     let pids: Value = serde_json::from_str(&text).expect("pids.json is JSON");
     let pid = |key: &str| {
         u32::try_from(pids[key].as_u64().expect("a recorded pid")).expect("a pid fits u32")
@@ -2114,11 +2114,8 @@ fn grandchild_pids(harness: &Harness) -> (u32, u32) {
 
 /// A busy session's teardown kills the CLI's process tree: the sleeping
 /// process a Bash tool call leaves (the scenario's grandchild) does not
-/// outlive the CLI, which here ignores stdin EOF like a hung one. On Unix a
-/// plain kill of the child would leave the grandchild running; on Windows
-/// node's libuv job object already ends a non-detached child with its
-/// parent, so there the npm-shim test in `agent/codex/tests.rs` is the red
-/// test.
+/// outlive the CLI, which here ignores stdin EOF like a hung one. A plain
+/// kill of the child would leave the grandchild running.
 ///
 /// The stop killed the tree, so the reap after it kills only the child.
 #[tokio::test]
@@ -2127,7 +2124,7 @@ async fn shutdown_mid_turn_ends_the_clis_grandchild() {
     let session = harness.spawn("grandchild_mid_turn.mjs").await;
     send(session.as_ref(), "run a long command").await;
     harness.recorder.wait_for("agent_turn_delta", 1).await;
-    let (cli, grandchild) = grandchild_pids(&harness);
+    let (cli, grandchild) = grandchild_pids(&harness.cwd);
     assert!(crate::test_support::is_running(grandchild));
     let since = process::TREE_KILLS.lock().len();
 
@@ -2161,7 +2158,7 @@ async fn dropping_a_busy_session_ends_the_clis_grandchild() {
     let session = harness.spawn("grandchild_mid_turn.mjs").await;
     send(session.as_ref(), "run a long command").await;
     harness.recorder.wait_for("agent_turn_delta", 1).await;
-    let (cli, grandchild) = grandchild_pids(&harness);
+    let (cli, grandchild) = grandchild_pids(&harness.cwd);
     assert!(crate::test_support::is_running(grandchild));
 
     drop(session);
@@ -2290,7 +2287,7 @@ async fn a_teardown_whose_stop_panics_ends_the_clis_grandchild() {
     let session = adapter.spawn(spec).await.expect("spawn");
     send(session.as_ref(), "run a long command").await;
     harness.recorder.wait_for("agent_turn_delta", 1).await;
-    let (cli, grandchild) = grandchild_pids(&harness);
+    let (cli, grandchild) = grandchild_pids(&harness.cwd);
     assert!(crate::test_support::is_running(grandchild));
     *super::teardown::PANIC_STOP_FOR.lock() = Some(worker_id);
     let since = process::TREE_KILLS.lock().len();
@@ -2311,8 +2308,7 @@ async fn a_teardown_whose_stop_panics_ends_the_clis_grandchild() {
 
 /// The reap after a stop that ran to its end kills only the child: the
 /// stop already killed the tree when it had to, so the reap never
-/// signals the child's group (or runs `taskkill /T`) a second time. A
-/// child that still runs is ended, and a grandchild in its group is left
+/// signals the child's group a second time. A child that still runs is ended, and a grandchild in its group is left
 /// alone.
 #[cfg(unix)]
 #[tokio::test]
@@ -3905,6 +3901,67 @@ async fn a_dropped_spawn_future_kills_and_reaps_the_child() {
     std::fs::remove_file(&pid_file).ok();
     wait_until_reaped(&pid).await;
     assert_eq!(harness.recorder.count("agent_session_started"), 0);
+}
+
+/// Dropping `spawn` while the CLI runs a hook ends the command of that hook.
+#[tokio::test]
+async fn a_dropped_spawn_future_ends_what_a_hook_of_the_cli_runs() {
+    let harness = Harness::new();
+    let adapter = harness.adapter("hook_at_start.mjs");
+    let hook_runs = async {
+        while !harness.cwd.join("pids.json").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        spawned = adapter.spawn(harness.spec()) => {
+            panic!("the silent handshake settled: {}", spawned.is_ok());
+        }
+        up = tokio::time::timeout(WAIT, hook_runs) => up.expect("the hook ran"),
+    }
+    let (cli, command) = grandchild_pids(&harness.cwd);
+    crate::test_support::assert_gone(cli, "the CLI").await;
+    crate::test_support::assert_gone(command, "the hook's command").await;
+}
+
+/// A probe past its time kills the CLI, which would exit at the end of its
+/// stdin and leave what its hook runs.
+#[tokio::test]
+async fn a_probe_past_its_time_ends_what_a_hook_of_the_cli_runs() {
+    let harness = Harness::new();
+    let root = harness.cwd.join("probes");
+    std::fs::create_dir_all(&root).expect("create the probe root");
+    let adapter = harness
+        .adapter("hook_at_start.mjs")
+        .with_probe_root(root.clone());
+    // On a busy machine the hook may not come to run in one probe's time.
+    for _ in 0..5 {
+        let mut hook = None;
+        let mut probe = Box::pin(adapter.probe());
+        let report = loop {
+            tokio::select! {
+                report = &mut probe => break report.expect("a report"),
+                () = tokio::time::sleep(Duration::from_millis(10)) => {}
+            }
+            if hook.is_none() {
+                let dirs = std::fs::read_dir(&root).into_iter().flatten().flatten();
+                let ran = dirs
+                    .map(|dir| dir.path())
+                    .find(|dir| dir.join("pids.json").exists());
+                hook = ran.map(|dir| grandchild_pids(&dir));
+            }
+        };
+        assert_eq!(
+            report.detail.as_deref(),
+            Some("Claude Code CLI Probe Timed Out")
+        );
+        if let Some((cli, command)) = hook {
+            crate::test_support::assert_gone(cli, "the CLI").await;
+            crate::test_support::assert_gone(command, "the hook's command").await;
+            return;
+        }
+    }
+    panic!("the hook never ran");
 }
 
 /// Dropping `probe` mid-handshake removes its private directory.

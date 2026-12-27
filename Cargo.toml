@@ -141,6 +141,10 @@ tokio-util                = { version = "=0.7.20", features = ["rt"] }
 # open directory, so that no link on the way is followed), all without `unsafe`.
 # `std` turns its `OwnedFd` into a `File`.
 rustix                    = { version = "=1.1.7", default-features = false, features = ["fs", "process", "std"] }
+# Windows only: the job object that every child with pipes is in before it runs,
+# which is how swarm-core ends a process tree there without `unsafe` of its own.
+# Its other wrappers stay off.
+process-wrap              = { version = "=11.1.0", default-features = false, features = ["creation-flags", "job-object", "std"] }
 # The OS keychain behind swarm-core's `secrets` store: one native store per
 # desktop OS, each a feature that is inert elsewhere (`keychain` = macOS
 # Keychain, `windows` = Windows Credential Manager, `zsecret` = the Secret

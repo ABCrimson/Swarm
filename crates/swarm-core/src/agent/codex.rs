@@ -241,8 +241,7 @@ impl Timeouts {
         request: Duration::from_secs(10),
         interrupt_settle: Duration::from_secs(10),
         // 0.181.0-alpha.18 is gone 0.06 to 0.62 s after its stdin closes
-        // (2026-12-25), and `taskkill` takes 0.7 to 1.3 s on a busy Windows
-        // host (2026-12-26).
+        // (2026-12-25).
         graceful_exit: Duration::from_secs(1),
         probe: Duration::from_secs(5),
     };

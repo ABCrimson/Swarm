@@ -30,15 +30,15 @@
 //!   and `commit --file=-` — from a caller-supplied payload written on
 //!   its own thread, so a large payload can never deadlock against a
 //!   full stdout pipe.
-//! - On Windows, sets `CREATE_NO_WINDOW` so the GUI never flashes a
-//!   console window. On Unix, starts `git` in its own process group
-//!   (`tree_kill::lead_own_group`) so a timeout can signal `git` *and*
-//!   every hook or helper it started.
+//! - Starts `git` with a tree of its own (`tree_kill::spawn`: a process
+//!   group on Unix, a job object on Windows), so a timeout can end `git`
+//!   *and* every hook or helper it started. On Windows the GUI flashes no
+//!   console window.
 //! - Enforces a wall-clock budget. On expiry it terminates the whole
 //!   process tree through `crate::worker::tree_kill`: on Unix a
 //!   `SIGTERM` to the group first — `git`'s signal handlers delete the
 //!   `index.lock`/ref locks it holds — then `SIGKILL` after
-//!   `TERM_GRACE`; on Windows `taskkill /T /F`, which cannot let `git`
+//!   `TERM_GRACE`; on Windows the end of its job, which cannot let `git`
 //!   clean up, so a killed mutation there can leave a stale `index.lock`
 //!   behind. The budgets below are sized so that only a genuinely hung
 //!   call ever reaches that path.
@@ -70,7 +70,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
@@ -79,7 +79,7 @@ use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use crate::error::AppError;
 use crate::redact;
-use crate::worker::tree_kill;
+use crate::worker::tree_kill::{self, TreeChild};
 
 /// Minimum supported `git` version. Each floor below is a feature SWARM
 /// actually uses:
@@ -159,13 +159,6 @@ const MAX_GIT_MEMORY: u64 = 4 * 1024 * 1024 * 1024;
 /// takes some 300 MB in this time when it takes all that it can get.
 #[cfg(not(target_os = "linux"))]
 const WATCH_INTERVAL: Duration = Duration::from_millis(250);
-
-/// Windows `CREATE_NO_WINDOW` process-creation flag: a console
-/// subprocess spawned by the GUI must not flash a console window.
-/// (`CommandExt::show_window` only sets `wShowWindow`, which does not
-/// stop a console being allocated, so it is not a substitute.)
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Repository-location variables `git rev-parse --local-env-vars`
 /// lists. Each one would override the `-C <dir>` scoping of every call
@@ -463,12 +456,6 @@ fn command(args: &[impl AsRef<OsStr>]) -> Command {
         command.env_remove(var);
     }
 
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    tree_kill::lead_own_group(&mut command);
     command
 }
 
@@ -587,8 +574,7 @@ fn execute(
     } else {
         Stdio::null()
     });
-    let mut child = command
-        .spawn()
+    let mut child = tree_kill::spawn(command)
         .map_err(|e| AppError::Git(format!("failed to spawn `git {name}`: {e}")))?;
     #[cfg(target_os = "linux")]
     if let Some(most) = collected.max_memory {
@@ -708,7 +694,7 @@ fn execute(
 /// repository. `RLIMIT_DATA` counts what git allocates, and not the packs that it
 /// maps, which may be many times larger.
 #[cfg(target_os = "linux")]
-fn limit_memory(git: &Child, most: u64) {
+fn limit_memory(git: &TreeChild, most: u64) {
     use rustix::process::{Pid, Resource, Rlimit, getrlimit, prlimit};
     // Git has ours, and a lower one stays.
     let ours = getrlimit(Resource::Data);
@@ -717,15 +703,21 @@ fn limit_memory(git: &Child, most: u64) {
         current: lower(ours.current),
         maximum: lower(ours.maximum),
     };
-    let set = prlimit(Some(Pid::from_child(git)), Resource::Data, limit);
+    let set = prlimit(
+        i32::try_from(git.id()).ok().and_then(Pid::from_raw),
+        Resource::Data,
+        limit,
+    );
     if let Err(error) = set {
         tracing::debug!(%error, "the memory of a git was not limited");
     }
 }
 
 /// Bounds the memory that a git can take where the system does not do it for
-/// another process: see `limit_memory` on Linux. Windows would by a job object,
-/// which needs `unsafe`.
+/// another process: see `limit_memory` on Linux. The job object of a git on
+/// Windows could: the crate that makes it sets no limits, and git would end with
+/// words of its own for an allocation that failed, where a person reads here that
+/// it needed too much.
 ///
 /// It looks at git and at whatever that started, because the `git` on Windows'
 /// `PATH` can be a small program that starts the real one.
@@ -740,7 +732,7 @@ struct Watch {
 
 #[cfg(not(target_os = "linux"))]
 impl Watch {
-    fn of(git: &Child, most: u64) -> Self {
+    fn of(git: &TreeChild, most: u64) -> Self {
         Self {
             git: Pid::from_u32(git.id()),
             most,
@@ -830,12 +822,12 @@ fn allocated(process: &Process) -> u64 {
 /// in `collected`. A thread that cannot start is an error; a pipe whose
 /// thread never started is dropped (closed) with it.
 fn start_pipe_threads(
-    child: &mut Child,
+    child: &mut TreeChild,
     stdin: Option<Vec<u8>>,
     tx: SyncSender<Chunk>,
     collected: &mut Collected,
 ) -> std::io::Result<()> {
-    if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
+    if let (Some(bytes), Some(mut pipe)) = (stdin, child.take_stdin()) {
         // A write error means git exited without reading everything
         // (e.g. it rejected an option first); its exit status and
         // stderr carry the real failure, so the error is dropped.
@@ -845,11 +837,11 @@ fn start_pipe_threads(
                 let _ = pipe.write_all(&bytes);
             })?;
     }
-    if let Some(pipe) = child.stdout.take() {
+    if let Some(pipe) = child.take_stdout() {
         spawn_reader(pipe, Stream::Stdout, tx.clone())?;
         collected.open_pipes += 1;
     }
-    if let Some(pipe) = child.stderr.take() {
+    if let Some(pipe) = child.take_stderr() {
         spawn_reader(pipe, Stream::Stderr, tx)?;
         collected.open_pipes += 1;
     }
@@ -898,7 +890,7 @@ fn spawn_reader<R: Read + Send + 'static>(
 /// reports `git` running (an unreaped child keeps its pid and group id
 /// reserved). On Unix the `SIGTERM` gets [`TERM_GRACE`] to work before the
 /// `SIGKILL`; on Windows there is no graceful step. Reaps `git`.
-fn terminate(child: &mut Child) {
+fn terminate(child: &mut TreeChild) {
     tree_kill::terminate(child);
     #[cfg(unix)]
     {
@@ -1609,37 +1601,18 @@ mod tests {
         );
     }
 
-    /// A timeout signals git's whole process group, so a process an
-    /// alias backgrounded dies with git.
-    #[cfg(unix)]
+    /// What a shell of an alias, or of a hook, started ends with a git that is past
+    /// its time.
     #[test]
-    fn test_timeout_terminates_backgrounded_descendants() {
-        let repo = TempRepo::new("cli-timeout-descendant");
-        let pid_file = repo.root().join("sleep.pid");
-        let alias = format!(
-            "alias.hang=!sleep 60 & echo $! > '{}'; wait",
-            pid_file.display()
-        );
-        let result = run(
-            &args_in(repo.root(), &["-c", &alias, "hang"]),
-            Duration::from_secs(2),
-        );
-        assert_matches!(result, Err(AppError::GitTimeout { .. }), "{result:?}");
-        let pid = std::fs::read_to_string(&pid_file)
-            .unwrap()
-            .trim()
-            .to_owned();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Command::new("kill")
-            .args(["-0", &pid])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success()
-        {
-            assert!(Instant::now() < deadline, "sleep {pid} outlived git");
-            std::thread::sleep(Duration::from_millis(50));
-        }
+    fn test_timeout_ends_what_a_shell_under_git_started() {
+        let (dir, _guard) = crate::test_support::temp_dir("cli-timeout-tree");
+        let pidfile = dir.join("pid");
+        let args = crate::test_support::git_args_of_a_sleeper(&pidfile, " & wait");
+        let command = crate::test_support::pid_of_a_timed_out(&pidfile, |budget| {
+            let result = run(&args, budget);
+            assert_matches!(result, Err(AppError::GitTimeout { .. }), "{result:?}");
+        });
+        crate::test_support::assert_gone_blocking(command, "the command");
     }
 
     /// A descendant that inherits git's pipes and outlives it (an ssh

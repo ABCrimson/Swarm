@@ -1,0 +1,8 @@
+# A command that the agent ran in a shell goes on when Codex, whose stdin closed,
+# has exited.
+#DIRECTIVE LEAVE_A_COMMAND
+#DIRECTIVE EXPECT_REQUEST initialize
+#DIRECTIVE RESPOND_INITIALIZE
+#DIRECTIVE EXPECT_NOTIFICATION initialized
+#DIRECTIVE EXPECT_REQUEST thread/start
+#DIRECTIVE RESPOND_THREAD_START 019a7c00-0000-7000-8000-000000000001

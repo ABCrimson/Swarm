@@ -1353,8 +1353,7 @@ async fn a_teardown_whose_stop_panics_ends_the_app_server_beneath_its_npm_shim()
 
 /// The reap after a stop that ran to its end kills only the child: the
 /// stop already killed the tree when it had to, so the reap never
-/// signals the child's group (or runs `taskkill /T`) a second time. A
-/// child that still runs is ended, and a grandchild in its group is left
+/// signals the child's group a second time. A child that still runs is ended, and a grandchild in its group is left
 /// alone.
 #[cfg(unix)]
 #[test]
@@ -1367,10 +1366,9 @@ fn the_reap_after_a_completed_stop_kills_only_the_child() {
         .args(["-c", "sleep 600 & echo $!; wait"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped());
-    crate::worker::tree_kill::lead_own_group(&mut command);
-    let mut child = command.spawn().expect("sh spawns");
+    let mut child = crate::worker::tree_kill::spawn(command).expect("sh spawns");
     let mut line = String::new();
-    std::io::BufReader::new(child.stdout.take().expect("piped stdout"))
+    std::io::BufReader::new(child.take_stdout().expect("piped stdout"))
         .read_line(&mut line)
         .expect("sh prints the grandchild's pid");
     let grandchild: u32 = line.trim().parse().expect("a pid");
@@ -1733,13 +1731,16 @@ async fn the_adapter_removes_an_ended_workers_home() {
         .expect("an adapter without a data directory has no home to remove");
 }
 
-/// Codex leaves the clone of its plugin catalog running when it exits. The
-/// stop ends that too, so the home, and every message in it, is deleted.
+/// Codex leaves the clone of its plugin catalog running when it exits, or a
+/// command of its agent's. The stop ends that too, so the home, and every
+/// message in it, is deleted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_codex_leaves_running_ends_with_it_and_frees_the_home() {
     for h in [
         Harness::new("leaves_a_clone.script"),
         Harness::through_npm_shim("../codex/leaves_a_clone.script", test_timeouts()),
+        Harness::new("leaves_a_command.script"),
+        Harness::through_npm_shim("../codex/leaves_a_command.script", test_timeouts()),
     ] {
         let session = h.spawn().await;
         let home = h
@@ -1754,11 +1755,12 @@ async fn what_codex_leaves_running_ends_with_it_and_frees_the_home() {
         .await;
         let exit = session.shutdown().await.expect("shutdown");
         assert_eq!(exit.exit_code, Some(0), "Codex exits by itself");
+        // Before the home goes, whose loss would end it too.
+        crate::test_support::assert_gone(clone, "the clone").await;
 
         let removed = h.adapter.remove_worker_home(h.worker_id).await;
         assert!(removed.is_ok(), "{removed:?}");
         assert!(!home.exists());
-        crate::test_support::assert_gone(clone, "the clone").await;
     }
 }
 
