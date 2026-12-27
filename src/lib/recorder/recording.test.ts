@@ -575,6 +575,26 @@ describe("permission requests", () => {
     expect(written.map(({ path }) => path)).toEqual(["/w/a"]);
   });
 
+  it("gives the result of a file change to the call with the same whole changes first", () => {
+    const patch = (diff: string, type = "update", path = "/w/a") => ({
+      changes: [{ path, kind: { type }, diff }],
+    });
+    const run = (changes: object) => call("c", "fileChange", changes);
+    const came = (changes: object) => result("c", { ...changes, status: "completed" });
+    const ends = (...rows: Parameters<typeof log>) =>
+      [...foldLog(log(...rows)).turns.values()].flatMap(({ calls }) =>
+        calls.map(({ endSeq }) => endSeq),
+      );
+    const [one, two, gone] = [patch("+1"), patch("+2"), patch("+1", "delete")];
+    expect(ends(run(one), run(two), came(one), came(two))).toEqual([3, 4]);
+    expect(ends(run(one), run(two), came(two), came(one))).toEqual([4, 3]);
+    expect(ends(run(one), run(gone), came(one), came(gone))).toEqual([3, 4]);
+    expect(ends(run(one), run(two), run(one), came(one), came(one), came(two))).toEqual([5, 6, 4]);
+    // None is the same to the letter: the newest that changes the same files.
+    expect(ends(run(one), run(two), came(patch("+3")))).toEqual([null, 3]);
+    expect(ends(run(one), came(patch("+1", "update", "/w/b")))).toEqual([null]);
+  });
+
   it("does not close a request by the result of another call that has its call's id", () => {
     const asked = ask({ itemId: "c" }, { tool: "commandExecution" });
     const first = foldLog(log(call("c", "Bash"), asked, call("c", "Bash"), result("c")));

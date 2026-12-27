@@ -12,6 +12,7 @@ import { escapeForDisplay, settledStreamText, spellInvisibleInCode } from "#lib/
 import { pluralize } from "#lib/format";
 import { clock, clockSeconds, elapsed } from "#lib/recorder/clock";
 import { askedOf } from "#lib/recorder/evidence";
+import { isRetry } from "#lib/recorder/payload";
 import { isBeforeWriting, isUnacknowledged, mayHaveRun, neverRan } from "#lib/recorder/recording";
 import { cutWords, dollars } from "#lib/recorder/words";
 import { holdLine } from "#lib/thread/hold";
@@ -172,14 +173,20 @@ function mayHaveChanged(item: TurnItem, items: readonly TurnItem[]): boolean {
   if (item.kind !== "ask" || !standsAlone(item, items)) return false;
   const { request, answer } = item;
   const { tool, input } = request;
+  // What it is about had begun, whatever was answered.
+  if (isRetry(tool, input)) return true;
   return askedOf(request, answer) !== "denied" && !CHANGES_NOTHING.has(stepKind(tool, input));
 }
 
-/** Whether `item` is a question about an edit. Codex asks about one without naming its files. */
+/** Whether `item` is a question about an edit. One of a sub-agent of Codex's names no files. */
 const asksToEdit = (item: TurnItem): boolean =>
   item.kind === "ask" &&
   (item.request.tool === "fileChange" ||
     stepKind(item.request.tool, item.request.input) === "edit");
+
+/** Whether `item` is a question to try a patch again that has failed in its sandbox: a part of it may be written. */
+const isHalfPatched = (item: TurnItem): boolean =>
+  item.kind === "ask" && asksToEdit(item) && isRetry(item.request.tool, item.request.input);
 
 /** What is left of what a turn wrote. Where some of it is not known, nothing is said of the whole. */
 function filesLine(
@@ -190,7 +197,7 @@ function filesLine(
   // Of a call that was only requested nobody knows that it did not run.
   const ran = items.flatMap((item) => (item.kind === "step" && item.ran !== false ? [item] : []));
   const may = items.filter((item) => mayHaveChanged(item, items));
-  const unknown = partial || mayHaveRun(turn) || ran.some(isHalfWritten);
+  const unknown = partial || mayHaveRun(turn) || ran.some(isHalfWritten) || may.some(isHalfPatched);
   if (length > 0) {
     const atLeast = unknown || may.some(asksToEdit) ? "At Least " : "";
     return `${atLeast}${pluralize("Changed File", length)} Kept In The Worktree.`;

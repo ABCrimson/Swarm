@@ -3,8 +3,7 @@
 // field is read as what it is found to be, never assumed: a missing or
 // mistyped one is null, and the event becomes a plain mark.
 
-import { mayBeResultOf } from "#lib/agent-events";
-import type { DomainEvent } from "#lib/event-bus";
+import { mayBeResultOf, newestOf } from "#lib/agent-events";
 
 /** Every payload field the fold looks at, across all event types. */
 interface Payload {
@@ -139,6 +138,7 @@ export const askedCall = (ask: {
 /** A call that a question may name, wherever it is read from. */
 interface Nameable {
   readonly id: string;
+  readonly name: string;
   readonly seq: number;
   /** The seq of its result; null while it has none. */
   readonly endSeq: number | null;
@@ -147,17 +147,19 @@ interface Nameable {
 
 /**
  * The index of the one of `calls`, those of one turn in their order, that the result `content` of the call
- * `id` belongs to; -1 where it is of a call that is not here. Several can share an id: it is the newest one's
- * that has no result yet and names no other command and no other files.
+ * `id` belongs to; -1 where it is of a call that is not here. Several can share an id: it is one that has no
+ * result yet, and of those {@link newestOf} them.
  */
-export const openCall = (calls: readonly Nameable[], id: string, content: unknown): number =>
-  calls.findLastIndex(
-    (call) => call.id === id && call.endSeq === null && mayBeResultOf(call.input, content),
-  );
+export function openCall(calls: readonly Nameable[], id: string, content: unknown): number {
+  const open = calls.filter((call) => call.id === id && call.endSeq === null);
+  const call = newestOf(open, ({ input }) => input, content);
+  return call === undefined ? -1 : calls.indexOf(call);
+}
 
 /** A question that names a call by its id. */
 interface Naming {
   readonly seq: number;
+  readonly tool: string;
   readonly input: unknown;
 }
 
@@ -167,94 +169,63 @@ function isAgain(input: unknown): boolean {
   return text(approvalId) !== null || (text(command) === null && text(reason) !== null);
 }
 
-/** Those of `calls` that have the id and had begun when the question came, and those of them that still waited. */
-function calledBefore<T extends Nameable>(calls: readonly T[], id: string, asked: number) {
-  const before = calls.filter((call) => call.id === id && call.seq < asked);
-  const open = before.filter(({ endSeq }) => endSeq === null || endSeq > asked);
-  return { before, open };
+/**
+ * Whether `input` is that of a question of Codex's to run a call of `tool` outside its sandbox, in which it has failed:
+ * for a command an id says so, for a patch that it gives a reason at all. It proves that the call had begun, and it can
+ * be the first question about it: under `on-request` Codex starts what its sandbox holds in without asking.
+ */
+export function isRetry(tool: string, input: unknown): boolean {
+  const { approvalId, reason } = fields(input);
+  if (tool === "fileChange") return text(reason) !== null;
+  return tool === "commandExecution" && text(approvalId)?.startsWith("sandbox-retry:") === true;
 }
 
+/** The two kinds of call that Codex asks about by an item id. */
+const KINDS: ReadonlySet<string> = new Set(["commandExecution", "fileChange"]);
+/** Whether a question about `tool` can be about `call`: one about a patch is never about a command, nor the other way round. */
+const isOfKind = ({ name }: Nameable, tool: string): boolean =>
+  name === tool || !KINDS.has(tool) || !KINDS.has(name);
+
 /**
- * The one of `calls` that the question `ask` is about, which names it by `id`; undefined where that is
- * not here. `calls` are those of the turn that asks, in their order. A model service can give one id to
- * several of them. A provider asks about one that waits, so it is one that had no result when it was
- * asked, if there is any, names no other command than the question, and is not among those that an earlier
- * question was about (`taken`, by seq), unless this one asks again; of several the newest. One that began later
- * is never it. Where several are left this is a guess: what stands beside Allow comes from {@link patchCall}.
+ * Those of `calls`, by seq, that the question `ask` about a patch, which names it by `id`, may be about: the patches with
+ * that id that were listed before it and had no result. None for a question about anything else, which says what it is
+ * about.
+ */
+export const patchesMeant = (
+  calls: readonly Nameable[],
+  id: string,
+  { seq, tool }: Naming,
+): number[] =>
+  calls
+    .filter((call) => tool === "fileChange" && call.name === tool && call.id === id)
+    .filter((call) => call.seq < seq && (call.endSeq === null || call.endSeq > seq))
+    .map((call) => call.seq);
+
+/**
+ * The one of `calls` that the question `ask` is about, which names it by `id`; undefined where that is not here.
+ * `calls` are those of the turn that asks, in their order. A model service can give one id to several of them. A
+ * provider asks about one that waits, so it is one that had no result when it was asked, if there is any, is of the
+ * kind that is asked about, names no other command than the question, and is not among those that an earlier question
+ * was about (`taken`, by seq), unless this one asks again; of several the newest. One that began later is never it,
+ * nor is one that was `denied` where another is left that may be meant: it never began. One that names the same command
+ * stands before one that was not denied, though: of two that do the same the second can ask before it is listed. Where
+ * several are left this is a guess, so it only says what became of a call: what Allow would allow is in the question.
  */
 export function namedCall<T extends Nameable>(
   calls: readonly T[],
   id: string,
-  { seq, input }: Naming,
-  taken: ReadonlySet<number>,
+  { seq, tool, input }: Naming,
+  taken: Pick<ReadonlySet<number>, "has">,
+  denied: Pick<ReadonlySet<number>, "has">,
 ): T | undefined {
-  const { before, open } = calledBefore(calls, id, seq);
-  const among = open.length > 0 ? open : before;
-  const alike = among.filter((call) => mayBeResultOf(call.input, input));
-  const fits = alike.length > 0 ? alike : among;
+  const before = calls.filter((call) => call.id === id && call.seq < seq && isOfKind(call, tool));
+  const open = before.filter(({ endSeq }) => endSeq === null || endSeq > seq);
+  const left = open.filter((call) => !denied.has(call.seq));
+  const alike = (some: readonly T[]) => some.filter((call) => mayBeResultOf(call.input, input));
+  const by = [alike(left), alike(open), left, open, alike(before), before];
+  const fits = by.find((some) => some.length > 0) ?? [];
   const again = isAgain(input);
   return fits.findLast((call) => taken.has(call.seq) === again) ?? fits.at(-1);
-}
-
-/**
- * The one of `calls` whose patch the last of `asks` is about, which are the questions of a turn that name `id`,
- * in their order. Such a question says nothing of the patch, so this is no guess: `several` where more than one
- * waited when it was asked, but for those that an earlier question was alone with, and undefined where none did.
- */
-export function patchCall<T extends Nameable>(
-  calls: readonly T[],
-  id: string,
-  asks: readonly Naming[],
-): T | "several" | undefined {
-  const known = new Set<T>();
-  let about: T | "several" | undefined;
-  for (const { seq, input } of asks) {
-    const { open } = calledBefore(calls, id, seq);
-    const fresh = isAgain(input) ? [] : open.filter((call) => !known.has(call));
-    const left = fresh.length > 0 ? fresh : open;
-    about = left.length > 1 ? "several" : left[0];
-    if (about !== undefined && about !== "several") known.add(about);
-  }
-  return about;
-}
-
-/** What is said of a patch where {@link patchCall} finds `several`. */
-export const SEVERAL_PATCHES = "Several File Changes Share One Id, So Nobody Can Say Which This Is";
-
-/** Where a question stands in the log, and the call that it names. */
-interface AskedAt {
-  readonly seq: number;
-  readonly worker: string;
-  readonly turn: unknown;
-  readonly call: string | null;
-  readonly input: unknown;
-}
-
-/** The event of the call whose patch the question `ask` is about, among the `events` of the log, by {@link patchCall}. */
-export function patchIn(
-  events: readonly DomainEvent[],
-  ask: AskedAt,
-): DomainEvent | "several" | undefined {
-  const calls: (Nameable & { readonly event: DomainEvent })[] = [];
-  const asks: Naming[] = [];
-  const { call: id } = ask;
-  if (id === null) return undefined;
-  for (const event of events) {
-    const { type, seq } = event;
-    const p = fields(event.payload);
-    if (seq >= ask.seq || p.workerId !== ask.worker || p.turnId !== ask.turn) continue;
-    if (type === "agent_permission_request" && askedCall(p) === id) {
-      asks.push({ seq, input: p.input });
-    }
-    if (p.toolUseId !== id) continue;
-    if (type === "agent_tool_call") calls.push({ event, id, seq, endSeq: null, input: p.input });
-    if (type !== "agent_tool_result") continue;
-    const index = openCall(calls, id, p.content);
-    const call = calls[index];
-    if (call !== undefined) calls[index] = { ...call, endSeq: seq };
-  }
-  const about = patchCall(calls, id, [...asks, ask]);
-  return about === "several" ? about : about?.event;
 }
 
 const WINDOWS_PATH = /^(?:[a-z]:|\\\\)/i;

@@ -53,11 +53,11 @@ have no backend side effect and are not gated. Answers are Allow Once, Allow For
   (`src/hooks/useShownToEnd.ts`), because the pane can be lower than the row and a later request pushes
   this one up. Lines the user scrolled past do not hold it: the row says how many there were
   (`src/hooks/useShownRows.ts`). It stays off while the request is not all there
-  (`src/hooks/useWholeRequest.ts`: no seq yet, an input the session list cut, a file change without
-  its patch), because the provider runs the whole input,
-  not what the page shows, and while a Codex command request names neither a command nor a host. It
-  arms again whenever the arguments on screen change, the last part's arrival included; Deny waits for
-  none of it.
+  (`src/hooks/useWholeRequest.ts`: no seq yet, an input the session list cut), because the provider runs the
+  whole input, not what the page shows. It stays off for good where a Codex command request names neither a
+  command nor a host, or a Codex file change does not hold its patch (the adapter adds it, see
+  [ADR-0017](0017-codex-app-server-protocol.md)). It arms again whenever the arguments on screen change,
+  the last part's arrival included; Deny waits for none of it.
 - Once the call is armed, Deny is live, and Allow Once and Allow For Session stay off until each cut
   value has been expanded with Show All and the end of the arguments, with no value cut, has been on
   screen. The arguments scroll in a box above the buttons that shrinks with the pane, so without

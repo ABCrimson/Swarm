@@ -98,9 +98,9 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   command its directory and its description, which is a remark of the agent's, and beside a request of Codex's the
   reason. To every other tool a description is input to act on, so all of its fields are lines, those that are null
   too. Codex alone writes null for what it leaves out.
-- **What a request does not say cannot be allowed** (`isUnsaid`, for the card and the classic chat). Codex may leave the
-  command out, or blank, which is right only where it names a host to reach instead. Such a card asks "For Permission",
-  Allow is held for good, and Deny works.
+- **What a request does not say cannot be allowed** (`unsaidOf`, for the card and the classic chat). Codex may leave the
+  command out, or blank, which is right only where it names a host to reach instead, and a question about a patch may
+  have no changes (below). Such a card asks "For Permission", Allow is held for good, and Deny works.
 - **The card names the thread's worktree, and claims no more of the place.** Claude Code's requests name none, and its
   shell stays where the command before it went: after `cd sub` the next one runs in `sub`. A place that a request names
   and that is another is a line, so where there is none the command runs in that worktree or the request does not say.
@@ -176,20 +176,37 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
     the worker is killed or the process dies.
 - **A question and its call are one thing.** They are tied by the call's id (`toolUseId`, or Codex's `itemId`), and from
   there on by its seq (`callSeq`): a model service can give one id to several calls of a turn, and a question of Codex's
-  is never about one that began after it (`namedCall` in `payload.ts`). A question about a patch does not say which.
-  Where more than one call could be meant, no patch is shown and Allow is held, with the reason (`patchCall`). A log
-  without the id ties them by the tool and the same input (`sameInput` in `payload.ts`), where a path is compared whole:
-  Claude Code asks with the full path of a file that its call names as it was typed, from the worker's folder or with
+  is never about one that began after it (`namedCall` in `payload.ts`). That tie only says what became of the call.
+  **What Allow would allow is in the question alone:** the adapter puts the patch into it as `changes`, and no screen
+  looks for it in a call. A question about a patch that has none (a sub-agent's, or one of an older build) says so, and
+  Allow is held.
+  A log without the id ties them by the tool and the same input (`sameInput` in `payload.ts`), where a path is compared
+  whole: Claude Code asks with the full path of a file that its call names as it was typed, from the worker's folder or with
   `~/`. No log names the home folder, so any whole path that ends as such a one does is the same file. There, a call
   that had its result before the question came is not the one that is asked about. While the question is open it alone
   stands there, and also where neither an answer nor a result was recorded.
 - **A call that is asked about again has begun, and no answer takes that back** (`askedAgain` in `evidence.ts`). Codex
   runs an allowed command in its sandbox and, when that fails, asks for the same call without one. Whatever became of
-  the second question, "Not Run" and "Nothing Was Changed." would be lies. Each question keeps its own row. Only a
-  result that says `declined` is "Not Run": Codex gives it to a call that never began, and a command that failed in its
-  sandbox ends as `failed`.
-- **Swarm declines a question by itself where Codex could give its answer to another one.** Its row reads "Declined"
-  with the reason, "Declined By Swarm" once it is open, and never "Withdrawn", which is what a provider does.
+  the second question, "Not Run" and "Nothing Was Changed." would be lies. Each question keeps its own row.
+- **A question to try outside the sandbox proves by itself that its call had begun** (`isRetry` in `payload.ts`), and it
+  can be the first one: under `on-request` Codex applies a patch in its sandbox unasked and asks once a file of it
+  fails, with the files before it on the disk. For a command the `approvalId` begins with `sandbox-retry:`, and for a
+  patch the question gives a reason. A patch that is denied then comes back as `declined`, the word that Codex also has
+  for a call that never began: it ran and failed. After any other question `declined` is "Not Run". Where the turn is
+  stopped or the worker killed at the question, no result comes: the call is "Began", and the turn says "What It Changed
+  Is Not Wholly Known.". A command that is denied then comes back as `failed`, so a `declined` there is the result of
+  another call with its id, and the command is "Requested".
+- **A question that may be about several patches says nothing for sure of any** (`noteAsk` in `evidence.ts`). It is one
+  without `changes`, whose id several open patches have. Codex may apply one of them unasked while Swarm declines the
+  question about another, so without a result each that was not denied before is "Requested" and never "Not Run", and
+  the turn says "What It Changed Is Not Wholly Known." (`maybeAsked`). What comes back decides: `declined` is "Not Run"
+  there, but after a question to try outside the sandbox it is "Requested" (`maybeRetried`). A question about a patch
+  says nothing of a command with its id.
+- **A `declined` that may belong to either of two equal calls under one id proves nothing of the one it is given to**
+  (`declined` in `evidence.ts`): that one is "Requested", unless it was denied itself.
+- **Swarm declines a question by itself where Codex could give its answer to another one,** or where it could be about
+  either of two patches that differ. Its row reads "Declined" with the reason, "Declined By Swarm" once it is open, and
+  never "Withdrawn", which is what a provider does.
 - **A question that no turn holds stands under the turn before it,** as "Asked After This Turn" (`later` of a
   `ThreadTurn`). A sub-agent of Codex outlives the turn that began it and asks on. While such a question waits, it
   belongs to the last turn, where the card is.
@@ -211,7 +228,8 @@ down. So `RequestCard` counts a press only when all that applies to it holds:
   Recorded." by a call that can write and began, or may have, by a question that was allowed, or may have been, and has
   no call in the log, as those of a Codex sub-agent have none, and by anything a provider did itself that is not known
   only to read (`BLOCKS_THAT_READ`). An edit without a result, or with a failure that is not known to have come before
-  it wrote (`isBeforeWriting`), makes it "What It Changed Is Not Wholly Known.". Where other files are known to be
+  it wrote (`isBeforeWriting`), makes it "What It Changed Is Not Wholly Known.", and so does a sub-agent's question to
+  try a patch outside the sandbox, whatever was answered. Where other files are known to be
   written, such an edit, or a question about one that may have been allowed, makes their number "At Least".
 - **A turn that a person stopped was "Stopped By You", in ink.** `cancelled` says it for a Stop, a kill and a closing
   app. Its process can have ended with it, which the line then says. In a log without `cancelled` the turn that a kill

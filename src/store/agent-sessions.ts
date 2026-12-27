@@ -54,7 +54,7 @@ import type {
   TrustTier,
   TurnSlots,
 } from "#lib/agent-events";
-import { mayBeResultOf, mayBeUnsent } from "#lib/agent-events";
+import { mayBeUnsent, newestOf } from "#lib/agent-events";
 
 // Required for immer producers that mutate native Map instances (below).
 enableMapSet();
@@ -378,8 +378,6 @@ interface AgentSessionStoreActions {
   readonly endSession: (workerId: string, seq: number) => void;
   /** Puts the event of a listed question, read back from the log, into its row. */
   readonly completeRequest: (seq: number, payload: AgentPermissionRequestPayload) => void;
-  /** Adds the tool call that holds a file change's patch, read back from the log. */
-  readonly addPatchCall: (seq: number, payload: AgentToolCallPayload) => void;
   /**
    * Drops all that is kept of a worker: its session, its transcript and its
    * end. With the `seq` of its kill, no list read before that restores them.
@@ -714,24 +712,24 @@ function endWaiting(
 
 /**
  * The call that a result read at `seq` belongs to. A model service can give one
- * id to several calls, also in one turn: it is the newest of the result's own
- * turn that has none yet and names no other command and no other files.
+ * id to several calls, also in one turn: it is one of the result's own turn that
+ * came before it and has none yet, and of those {@link newestOf} them.
  */
 function callOfResult(
   t: TranscriptDraft,
   { toolUseId, turnId, content }: AgentToolResultPayload,
   seq: number,
 ) {
-  const fits = (item: Draft<AgentTranscriptItem>) =>
-    item.kind === "tool_call" &&
-    item.payload.toolUseId === toolUseId &&
-    item.payload.turnId === turnId &&
-    item.result === null &&
-    mayBeResultOf(item.payload.input, content) &&
-    // A call read back for its patch (`addPatchCall`) can be here before older rows are.
-    Number(item.id) < seq;
-  const call = t.items.findLast(fits);
-  return call?.kind === "tool_call" ? call : undefined;
+  const open = t.items
+    .filter((item) => item.kind === "tool_call")
+    .filter(
+      ({ id, payload, result }) =>
+        payload.toolUseId === toolUseId &&
+        payload.turnId === turnId &&
+        result === null &&
+        Number(id) < seq,
+    );
+  return newestOf(open, ({ payload }) => payload.input, content);
 }
 
 /** Adds a row. One that came late takes its place by seq, among the rows a seq orders. */
@@ -883,8 +881,6 @@ function reduce(
     }
     case "agent_tool_call":
       runs(event.payload.turnId);
-      // The call of a listed file change may have been read back already (`addPatchCall`).
-      if (t.items.some((item) => item.id === id)) return;
       place(t, { id, kind: "tool_call", payload: event.payload, result: null }, late);
       return;
     case "agent_tool_result": {
@@ -1207,14 +1203,6 @@ export const useAgentSessionStore = create<AgentSessionStoreState & AgentSession
         if (!t || !row) return;
         complete(t, row, seq, payload);
         follow(s.sessions.get(workerId), t, Date.now());
-      });
-    },
-
-    addPatchCall(seq, payload) {
-      set((s) => {
-        const t = s.transcripts.get(payload.workerId);
-        if (!t || t.items.some((item) => item.id === `${seq}`)) return;
-        place(t, { id: `${seq}`, kind: "tool_call", payload, result: null }, true);
       });
     },
 

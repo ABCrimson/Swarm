@@ -19,6 +19,7 @@ import { type AgentTranscriptEvent, useAgentSessionStore } from "#store/agent-se
 import { useAnswers } from "#store/answers";
 import { useWorkerStore } from "#store/workers";
 import { DENIED_PATH, MOVED_AWAY, SHELL_LOST } from "#test/claude-refusals";
+import { DECLINED, PATCH, retryOf } from "#test/codex-retry";
 import { installIntersectionObserver } from "#test/intersection-observer";
 
 const feed = vi.hoisted(() => ({ state: null as FeedState | null, retry: vi.fn() }));
@@ -1079,6 +1080,167 @@ describe("the tile while its thread lives", () => {
       });
     });
 
+    describe("a patch that Codex asks to apply again, outside its sandbox", () => {
+      const row = (seq: number, type: string, payload: object) =>
+        inA(seq, type, { requestId: "0", toolUseId: "call_0", ...payload });
+      const begun = [codex, inA(3, "agent_turn_dispatched", { requestId: "m" })];
+      const called = row(4, "agent_tool_call", { name: "fileChange", input: PATCH });
+      const asked = row(5, "agent_permission_request", {
+        tool: "fileChange",
+        input: retryOf("own", "A"),
+      });
+      const ends = (by: string, more: object = {}) =>
+        row(6, "agent_permission_resolved", { by, ...more });
+      const denied = ends("user", { decision: "deny" });
+      const declined = row(7, "agent_tool_result", { isError: true, content: DECLINED });
+      const FAILED = "Edited a.txt, d/old.txt";
+      const BEGAN = "Began a.txt, d/old.txt No Result Recorded";
+      type Way = "live" | "in a log that cannot be read on" | "after a reload";
+      const WAYS: readonly Way[] = ["live", "in a log that cannot be read on", "after a reload"];
+      const CANCELLED = { status: "error", error: "Turn Interrupted", cancelled: true };
+      /** Of a turn that finished nothing is said of its files. */
+      const BROKEN = { status: "error", error: "Boom" };
+
+      /** What stands there of `events` and of the end of their turn: from both, from the chat alone, or from the log alone. */
+      const seen = (way: Way, events: readonly DomainEvent[], end: object = BROKEN) => {
+        hear([spawned, ...begun]);
+        const alone = way === "in a log that cannot be read on";
+        hear([...events, settles(10, "A", end)], !alone);
+        if (alone) feed.state = { ...(feed.state as FeedState), status: "failed", error: "No" };
+        if (way === "after a reload") {
+          act(() => useAgentSessionStore.setState(useAgentSessionStore.getInitialState(), true));
+        }
+        render(<Thread />);
+        for (const fold of screen.queryAllByRole("button", { expanded: false })) {
+          if (fold.matches(".fold")) fireEvent.click(fold);
+        }
+        return {
+          step: turns()[0]?.steps[0],
+          failed: screen.queryAllByText("Failed").length,
+          files: document
+            .querySelector(".ending p")
+            ?.textContent?.replace(
+              /^(?:Stopped By You|The Turn Ended|The Agent)[^.]*\. (?:The Agent.s Process Was Ended\. )?/,
+              "",
+            ),
+        };
+      };
+
+      it.each(
+        WAYS.flatMap((way) => [
+          ["denied", way, [called, asked, denied, declined], BROKEN, FAILED] as const,
+          ["denied by the clock", way, [called, asked, ends("timeout"), declined], BROKEN, FAILED],
+          ["given up", way, [called, asked, ends("provider"), declined], BROKEN, FAILED],
+          // Codex can take the answer to one question for that to another one of its id.
+          [
+            "allowed, and Codex says that it was not",
+            way,
+            [called, asked, ends("user", { decision: "allow" }), declined],
+            BROKEN,
+            FAILED,
+          ],
+          ["stopped", way, [called, asked, ends("turn_cancelled")], CANCELLED, BEGAN],
+          ["withdrawn", way, [called, asked, ends("provider")], CANCELLED, BEGAN],
+          [
+            "killed",
+            way,
+            [called, asked, ends("session_closed")],
+            { ...CUT, cancelled: true },
+            BEGAN,
+          ],
+        ]),
+      )("had begun, whatever became of the question: %s, %s", (_, way, events, end, step) => {
+        const failed = step === FAILED ? 1 : 0;
+        expect(seen(way, events, end)).toEqual({ step, failed, files: UNKNOWN });
+        expect(document.body).not.toHaveTextContent(NOTHING);
+        expect(document.body).not.toHaveTextContent("Not Run");
+      });
+
+      it("has failed as soon as its result is here, though nothing says how the question ended", () => {
+        hear([spawned, ...begun]);
+        hear([called, asked], false);
+        render(<Thread />);
+        expect(turns()[0]?.steps).toEqual([]);
+        hear([declined], false);
+        expect(turns()[0]?.steps).toEqual([FAILED]);
+        expect(screen.getByText("Failed")).toBeVisible();
+        hear([ends("turn_cancelled")], false);
+        expect(turns()[0]?.steps).toEqual([FAILED]);
+        expect(screen.getByText("Failed")).toBeVisible();
+      });
+
+      it("never began where the question was the first one, which gives no reason", () => {
+        const plain = { ...retryOf("own", "A"), reason: null };
+        const first = row(5, "agent_permission_request", { tool: "fileChange", input: plain });
+        expect(seen("after a reload", [called, first, denied, declined])).toEqual({
+          step: "Not Run a.txt, d/old.txt",
+          failed: 0,
+          files: NOTHING,
+        });
+      });
+
+      it.each([
+        ["of a sub-agent", "SUB"],
+        ["whose call is not loaded", "A"],
+      ])("may have written a part where only its question is here: %s", (_, turnId) => {
+        const input = retryOf(turnId === "A" ? "own" : "sub", turnId);
+        const question = row(5, "agent_permission_request", { turnId, tool: "fileChange", input });
+        const no = row(6, "agent_permission_resolved", { turnId, by: "user", decision: "deny" });
+        expect(seen("after a reload", [question, no]).files).toBe(UNKNOWN);
+      });
+
+      it.each(WAYS)("is one of two under one id, and nobody knows which: %s", (way) => {
+        const other = { changes: [{ path: "/w/b.txt", kind: { type: "add" }, diff: "B\n" }] };
+        const { changes: _, ...bare } = retryOf("own", "A");
+        const { files } = seen(way, [
+          called,
+          row(5, "agent_tool_call", { name: "fileChange", input: other }),
+          // The patches differ, so Swarm declines at once.
+          row(6, "agent_permission_request", { tool: "fileChange", input: bare }),
+          row(7, "agent_permission_resolved", { by: "provider", note: "Two Patches Differ" }),
+          row(8, "agent_tool_result", { isError: true, content: DECLINED }),
+          row(9, "agent_tool_result", { isError: true, content: { ...DECLINED, ...other } }),
+        ]);
+        expect(turns()[0]?.steps.slice(0, 2)).toEqual([
+          expect.stringMatching(/^Requested a\.txt, d\/old\.txt/),
+          expect.stringMatching(/^Requested b\.txt/),
+        ]);
+        expect(files).toBe(UNKNOWN);
+      });
+
+      // As the real Codex did (0.181.0-alpha.18 on Linux, 2026-12-26): the second one was on the disk.
+      it.each(
+        WAYS.flatMap((way) => [
+          ["stopped", way, CANCELLED] as const,
+          ["killed", way, { ...CUT, cancelled: true }] as const,
+          ["crashed", way, CUT] as const,
+        ]),
+      )(
+        "was applied unasked while another one under its id was declined: %s, %s",
+        (_, way, end) => {
+          const other = { changes: [{ path: "/w/b.txt", kind: { type: "add" }, diff: "B\n" }] };
+          const { changes: _changes, ...bare } = { ...retryOf("own", "A"), reason: null };
+          const { files } = seen(
+            way,
+            [
+              called,
+              row(5, "agent_tool_call", { name: "fileChange", input: other }),
+              row(6, "agent_permission_request", { tool: "fileChange", input: bare }),
+              row(7, "agent_permission_resolved", { by: "provider", note: "Two Patches Differ" }),
+              row(8, "agent_tool_result", { isError: true, content: DECLINED }),
+            ],
+            end,
+          );
+          expect(turns()[0]?.steps.slice(0, 2)).toEqual([
+            "Not Run a.txt, d/old.txt",
+            expect.stringMatching(/^Requested b\.txt/),
+          ]);
+          expect(files).toBe(UNKNOWN);
+          expect(document.body).not.toHaveTextContent(NOTHING);
+        },
+      );
+    });
+
     describe("two calls of a turn that a model service gave one id", () => {
       const RUN = "commandExecution";
       const called = (seq: number, command: string) =>
@@ -1258,33 +1420,49 @@ describe("the tile while its thread lives", () => {
         }
       });
 
-      it("show the patch of the one that is asked about, whatever comes under its id later", () => {
-        const patch = (seq: number, path: string) =>
-          inA(seq, "agent_tool_call", {
-            toolUseId: "c",
-            name: "fileChange",
-            input: { changes: [{ path, kind: { type: "add" }, diff: "+x" }] },
-          });
-        const asksToWrite = (seq: number, requestId: string) =>
+      describe("and that change files", () => {
+        const files = (path: string, diff = "+x") => ({
+          changes: [{ path, kind: { type: "add" }, diff }],
+        });
+        const patch = (seq: number, input: object) =>
+          inA(seq, "agent_tool_call", { toolUseId: "c", name: "fileChange", input });
+        const asksToWrite = (seq: number, requestId: string, input: object = {}) =>
           inA(seq, "agent_permission_request", {
             requestId,
             tool: "fileChange",
-            input: { itemId: "c", threadId: "own", turnId: "A" },
+            input: { itemId: "c", threadId: "own", turnId: "A", ...input },
           });
-        hear([spawned, ...begun, patch(4, "/w/first"), asksToWrite(5, "0"), patch(6, "/w/second")]);
-        const { unmount } = render(<Thread />);
-        expect(card()).toHaveTextContent("/w/first");
-        expect(card()).not.toHaveTextContent("/w/second");
-        unmount();
-        const answered = inA(7, "agent_permission_resolved", {
-          requestId: "0",
-          by: "user",
-          decision: "allow",
+
+        it("show the patch that the question holds, whatever has its id", () => {
+          const first = [patch(4, files("/w/first")), patch(5, files("/w/else"))];
+          hear([spawned, ...begun, ...first, asksToWrite(6, "0", files("/w/first"))]);
+          const { unmount } = render(<Thread />);
+          expect(card()).toHaveTextContent("/w/first");
+          expect(card()).not.toHaveTextContent("/w/else");
+          unmount();
+          const ended = inA(7, "agent_permission_resolved", { requestId: "0", by: "provider" });
+          hear([ended, asksToWrite(8, "1")]);
+          render(<Thread />);
+          expect(card()).not.toHaveTextContent("/w/");
+          expect(card()).toHaveTextContent("It Does Not Say What It Would Change");
         });
-        hear([answered, asksToWrite(8, "1")]);
-        render(<Thread />);
-        expect(card()).toHaveTextContent("/w/second");
-        expect(card()).not.toHaveTextContent("/w/first");
+
+        it.each(WAYS)("have each the result that names the same whole changes: %s", (way) => {
+          const [one, two] = [files("/w/a", "+one"), files("/w/a", "+two")];
+          const back = (seq: number, changes: object, status: string) =>
+            inA(seq, "agent_tool_result", {
+              toolUseId: "c",
+              isError: status !== "completed",
+              content: { type: "fileChange", id: "c", status, ...changes },
+            });
+          showOn(way, [
+            patch(4, one),
+            patch(5, two),
+            back(6, one, "declined"),
+            back(7, two, "completed"),
+          ]);
+          expect(steps()?.map((step) => step.split(" ")[0])).toEqual(["Not", "Edited"]);
+        });
       });
     });
 

@@ -3,7 +3,7 @@
 // turn's true start, how far a chat turn reached), and says which worker is
 // gone only as far as the caller knows.
 
-import { askedAgain, askedOf, callStates, type QuestionState } from "#lib/recorder/evidence";
+import { askedOf, asksOf, callStates, type QuestionState } from "#lib/recorder/evidence";
 import {
   CLAUDE_ASK_EXPIRES_MS,
   countTo,
@@ -125,14 +125,7 @@ function callAt(
   turn: Turn,
   seq: number,
 ): ToolCall | null {
-  const { requests } = recording;
-  const held = new Map<number, QuestionState | null>();
-  for (const one of turn.requests) {
-    const request = requests.get(one);
-    if (request == null || request.callSeq === null || request.seq > seq) continue;
-    const { callSeq: call, tool } = request;
-    held.set(call, askedAgain(held.get(call), askedAt(request), tool));
-  }
+  const held = asksOf(recording, turn, askedAt, seq);
   const open = turn.calls.filter((c) => c.seq <= seq && (c.endSeq === null || c.endSeq > seq));
   const states = callStates(
     open.map((call) => ({

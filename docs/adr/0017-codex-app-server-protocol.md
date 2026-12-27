@@ -43,7 +43,11 @@ against a live 0.156.1 server (no model turns):
   the server later withdraws (`serverRequest/resolved`) is dropped. One that names a turn of the session's
   own thread that has ended is answered `-32602` and leaves no row. Two that wait under one item id are both
   declined, each with a row that says why: a model service can give one id to two calls of a response, and
-  the server then takes the answer to one question for the other. Every other server request is
+  the server then takes the answer to one question for the other. A question about a file change names only
+  the item, so the adapter adds the `changes` of the call that runs under that id, from its `item/started`,
+  and a client needs nothing but the question. When calls that differ run there, or may
+  run, nobody can say which is meant, and the question is declined in the same way; when none runs (a
+  sub-agent's question), it goes out without them. Every other server request is
   answered `-32601`; none is left unanswered, because the server blocks the turn.
 - Cancel is `turn/interrupt` (graceful; the thread survives); `resume` is `thread/resume`.
   Capabilities say so. `native_cost` is `false`: usage is token counts, never a dollar figure.
