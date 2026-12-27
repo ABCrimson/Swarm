@@ -38,6 +38,7 @@
 pub mod causal;
 pub mod changes;
 pub mod cli;
+mod index_file;
 mod inside;
 pub mod remote;
 pub mod repo;
