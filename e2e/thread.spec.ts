@@ -418,6 +418,8 @@ test.describe("The message box", () => {
     const { open, tile } = await openShell(page);
     await open(ASKING);
     await page.setViewportSize({ width: 390, height: 844 });
+    // A slow page draws a frame of the new width with the tile still as high as before.
+    await expect.poll(() => tile.boundingBox()).toMatchObject({ width: 390, height: 844 });
     // The box has grown: the first press takes the focus from it, and it must not shrink for that.
     await tile.getByRole("textbox", { name: "Message" }).focus();
     const button = allow(tile);
