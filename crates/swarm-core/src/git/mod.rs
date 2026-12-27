@@ -29,6 +29,8 @@
 
 pub mod causal;
 pub mod cli;
+#[expect(dead_code, reason = "Tasks 5 to 7 use it")]
+mod inside;
 pub mod remote;
 pub mod repo;
 pub mod ship;

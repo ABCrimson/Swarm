@@ -173,6 +173,32 @@ pub(crate) fn install_hook(repo: &TempRepo, name: &str, script: &str) -> PathBuf
     hook
 }
 
+/// Makes `link` a link to the directory `target`: a symbolic link, or on
+/// Windows a junction, which needs no privilege.
+#[track_caller]
+pub(crate) fn link_dir(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).expect("make the link");
+    #[cfg(windows)]
+    {
+        // `mklink` takes no verbatim path, which is what `canonicalize` gives.
+        let plain = |path: &Path| {
+            let path = path.display().to_string();
+            path.strip_prefix(r"\\?\")
+                .map_or(path.clone(), str::to_owned)
+        };
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", &plain(link), &plain(target)])
+            .output()
+            .expect("run mklink");
+        assert!(
+            made.status.success(),
+            "mklink failed: {}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+    }
+}
+
 /// Writes `contents` to `dir/rel`, creating parent directories.
 #[track_caller]
 pub(crate) fn write_file(dir: &Path, rel: &str, contents: &str) {

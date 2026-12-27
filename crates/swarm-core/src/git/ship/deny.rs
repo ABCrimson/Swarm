@@ -11,9 +11,13 @@ use crate::error::AppError;
 use crate::git::cli::{self, SCAN_TIMEOUT, args_in};
 
 /// Files larger than this (5 MiB) are never committed.
-pub(super) const MAX_STAGED_FILE_BYTES: u64 = 5 * 1024 * 1024;
+pub(in crate::git) const MAX_STAGED_FILE_BYTES: u64 = 5 * 1024 * 1024;
 
-/// The reason a path over [`MAX_STAGED_FILE_BYTES`] is skipped with.
+/// The cause for a path over [`MAX_STAGED_FILE_BYTES`].
+const OVERSIZED: &str = "Larger Than 5 MB";
+
+/// The reason a path over [`MAX_STAGED_FILE_BYTES`] is skipped with:
+/// [`OVERSIZED`] as Ship says it.
 const OVERSIZED_REASON: &str = "Skipped — Larger Than 5 MB";
 
 /// Which bytes the size limit measures — always the ones the commit
@@ -46,7 +50,7 @@ pub struct SkippedFile {
 /// `true` when `rel_path`'s basename is `settings.json` and some
 /// component of its path is literally `.claude` — the worktree root's
 /// `.claude/settings.json` and any nested one. A pure path-shape check;
-/// see [`name_deny_reason`] for why the shape alone never denies a path.
+/// see [`name_cause`] for why the shape alone never denies a path.
 fn is_claude_settings_json(rel_path: &str) -> bool {
     let path = Path::new(rel_path);
     path.file_name().and_then(|n| n.to_str()) == Some("settings.json")
@@ -90,12 +94,12 @@ fn is_claude_settings_json(rel_path: &str) -> bool {
 /// the agent's own `git add`) counts as tracked and is never denied on
 /// this basis. The rule therefore reflects the status snapshot a ship
 /// takes, not a standing guarantee about the file.
-fn name_deny_reason(rel_path: &str, is_untracked: bool) -> Option<String> {
+fn name_cause(rel_path: &str, is_untracked: bool) -> Option<&'static str> {
     if is_untracked && rel_path.ends_with('/') {
-        return Some("Skipped — Nested Git Repository".to_owned());
+        return Some("Nested Git Repository");
     }
     if is_untracked && is_claude_settings_json(rel_path) {
-        return Some("Skipped — SWARM Configuration File".to_owned());
+        return Some("SWARM Configuration File");
     }
 
     let path = rel_path.to_ascii_lowercase();
@@ -113,7 +117,27 @@ fn name_deny_reason(rel_path: &str, is_untracked: bool) -> Option<String> {
         || basename.contains(".tfstate")
         || (parent == Some(".cargo") && matches!(basename, "credentials" | "credentials.toml"))
         || path.contains("secret");
-    looks_like_credential.then(|| "Skipped — Looks Like A Credential".to_owned())
+    looks_like_credential.then_some("Looks Like A Credential")
+}
+
+/// [`name_cause`] as the reason a ship skips the path with.
+fn name_deny_reason(rel_path: &str, is_untracked: bool) -> Option<String> {
+    name_cause(rel_path, is_untracked).map(|cause| format!("Skipped — {cause}"))
+}
+
+/// Why a reader of the worktree is not shown `rel_path`, `bytes` long when
+/// that is known: what a ship would skip it for, without the word "Skipped".
+#[cfg_attr(not(test), expect(dead_code, reason = "Task 6 asks it"))]
+pub(in crate::git) fn withheld(
+    rel_path: &str,
+    is_untracked: bool,
+    bytes: Option<u64>,
+) -> Option<&'static str> {
+    name_cause(rel_path, is_untracked).or_else(|| {
+        bytes
+            .is_some_and(|bytes| bytes > MAX_STAGED_FILE_BYTES)
+            .then_some(OVERSIZED)
+    })
 }
 
 /// Basename prefixes of SSH private (and public) key files.
@@ -240,7 +264,7 @@ fn index_blob_sizes(
 /// it is in `untracked`. A candidate in `deletions` always survives: a
 /// deletion adds no bytes, and denying it would keep a tracked secret in
 /// the tree instead of out of it. The other names are screened first (see
-/// [`name_deny_reason`]); a surviving path is denied when the bytes the
+/// [`name_cause`]); a surviving path is denied when the bytes the
 /// commit would contain, per `basis`, exceed [`MAX_STAGED_FILE_BYTES`].
 /// A path with nothing to measure has no size to deny.
 ///
@@ -307,6 +331,43 @@ pub(super) fn partition(
 mod tests {
     use super::*;
     use crate::git::test_support::TempRepo;
+
+    /// A reader gets the cause alone, and Ship's own sentence is made of it.
+    #[test]
+    fn test_withheld_is_ships_reason_without_ships_verb() {
+        for (path, untracked, bytes, cause) in [
+            (".env.local", false, None, Some("Looks Like A Credential")),
+            (
+                "config/SECRETS/a.yaml",
+                false,
+                Some(1),
+                Some("Looks Like A Credential"),
+            ),
+            (
+                ".claude/settings.json",
+                true,
+                None,
+                Some("SWARM Configuration File"),
+            ),
+            (".claude/settings.json", false, None, None),
+            ("sub/", true, None, Some("Nested Git Repository")),
+            (
+                "a.bin",
+                false,
+                Some(MAX_STAGED_FILE_BYTES + 1),
+                Some("Larger Than 5 MB"),
+            ),
+            ("a.bin", false, Some(MAX_STAGED_FILE_BYTES), None),
+            ("a.bin", false, None, None),
+        ] {
+            assert_eq!(withheld(path, untracked, bytes), cause, "{path}");
+            if bytes.is_none() {
+                let skipped = cause.map(|cause| format!("Skipped — {cause}"));
+                assert_eq!(name_deny_reason(path, untracked), skipped, "{path}");
+            }
+        }
+        assert_eq!(OVERSIZED_REASON, format!("Skipped — {OVERSIZED}"));
+    }
 
     #[test]
     fn test_name_deny_reason_matches_credential_shaped_names() {
