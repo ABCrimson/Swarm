@@ -17,12 +17,27 @@
 //! three questions and every run in the private directory are told to fetch
 //! nothing ([`NO_FETCH`]).
 //!
-//! Three doors stay shut that a configuration alone does not shut:
+//! Four doors stay shut that a configuration alone does not shut:
 //!
+//! - To compare a submodule git opens the `.git` in its folder and goes where
+//!   that leads, on Windows also to another machine, which is offered the user's
+//!   login. No option of `git diff` stops it. So every submodule of the copied
+//!   index is marked "assume unchanged" ([`Sealed::settle`]), and git is told not
+//!   to look at one when it refreshes that index, before the marks are there.
+//!   "Skip worktree" would not do: git takes it away from what is on the disk,
+//!   because the private configuration says `core.sparseCheckout`. Which folders
+//!   were not compared, [`Sealed::submodules`] says. Every other entry
+//!   loses "assume unchanged", which would hide that its file is gone.
+//! - Git looks for a repository in other folders too: in one that stands where
+//!   the index has a file, which is why such an entry is taken out of the copy,
+//!   and in one that it does not know. There it does not look for the shared
+//!   directory that the repository names, because `GIT_COMMON_DIR` names ours.
+//!   On Windows a git before 2.55 goes where the folder's `.git` file leads, so it
+//!   is not asked for what it does not know ([`may_list_others`]).
 //! - For a submodule that is checked out, `git diff` starts `git status` in it,
 //!   which obeys the submodule's own configuration. `.gitmodules` can ask for
 //!   it against `diff.ignoreSubmodules`, so [`Sealed::run`] gives every `diff`
-//!   `--ignore-submodules=dirty`.
+//!   `--ignore-submodules=dirty`, also for one that was not marked.
 //! - Git writes no object that one of its object directories has, and sets that
 //!   object's time to now instead, in the repository too. `hash-object -w`
 //!   stores only what is not there, and `write-tree` does not see the
@@ -33,33 +48,52 @@
 //!
 //! Git does not check the names in an index that it loads, and compares the
 //! files that they lead to, on Windows also those of another machine. So an
-//! index with a name that leads out of the worktree is refused before git sees
-//! it ([`index_file`]). And git follows a link that stands where a directory
-//! was: it looks for the directory's files behind it, and for its attributes. So
-//! a name that such a link leads away from the worktree is taken out of the copy
-//! before git compares it ([`Sealed::open`]), and what the commit has there is
-//! kept out of every `diff` ([`Sealed::keep_away`]).
+//! index with a name that leads out of the worktree, or that git itself would
+//! write another way, is refused before git sees it ([`index_file`]). And git
+//! follows a link that stands where a directory was: it looks for the directory's
+//! files behind it, and for its attributes. So a name that such a link leads away
+//! from the worktree is taken out of the copy before git compares it
+//! ([`Sealed::leave_out`]), and what the commit has there is kept out of every
+//! `diff` ([`Sealed::keep_away`]).
 //!
 //! The copy goes without the index's list of trees. Git takes a directory that
 //! it lists for unchanged, whatever its entries say.
 //!
 //! What this does not cover:
 //!
-//! - Git follows the worktree's `.git` file and the `objects/info/alternates` of
-//!   the repository to wherever they lead, and reads the files that its
-//!   configuration includes, as every git command there does. To learn which
-//!   commit a checked-out submodule is at, it follows that one's `.git` in the
-//!   same way. On Windows each of them can lead to another machine.
-//! - A directory that is swapped for a link while git runs is followed.
-//! - A tracked file that is marked "skip worktree" and is not on the disk is no
-//!   change, as in every sparse checkout.
+//! - Git goes to wherever the repository's own files lead it, also to another
+//!   machine, as every git command there does: the worktree's `.git` file, the
+//!   `commondir` of its git directory, `objects/info/alternates` and those of the
+//!   alternates, the files that its configuration includes and that these include
+//!   (`include.path`, `includeIf.<condition>.path`), the worktree and the storage
+//!   of references that it names (`core.worktree`, `extensions.refStorage`), and a
+//!   link in the place of any of them.
+//! - Git believes the repository's objects, and so does a read. Git checks that a
+//!   commit and its first tree are what their names say, and not the trees below.
+//!   An object that was overwritten can hide a change.
+//! - A file or a submodule that the index marks "skip worktree" and that is not
+//!   on the disk is no change, as in every sparse checkout.
+//! - A symbolic link in the worktree can lead to a directory of another machine.
+//!   Windows lets not everybody make one. Git goes through it for the repository
+//!   of a folder that it does not know, when the `.git` there is one or names a
+//!   path through one.
+//! - A directory whose name is not UTF-8 is looked for by what is left of the name
+//!   once it is decoded. So a link that took its place is not seen, and git
+//!   follows it.
+//! - Something that runs at the same time can swap a directory for a link while
+//!   git runs, or put a folder with a `.git` in the place of a file between the
+//!   refresh and a later run, which then goes there.
 //! - On Windows git goes through a junction as through a directory. A patch of
 //!   git's own can then show a file that is outside the worktree, so a reader
 //!   shows none of a path that [`super::inside`] does not let it look at.
+//! - An index that is damaged where [`index_file`] does not look, as in its
+//!   untracked cache, can make git crash. That is an error of the read; the
+//!   crash is the git process's and not this one's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder, File};
+use std::fmt::Display;
+use std::fs::{self, DirBuilder, File, FileType};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -67,9 +101,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 use uuid::Uuid;
 
-use super::cli::{self, Bounded, Bounds, Env, GitOutput, READ_TIMEOUT, SCAN_TIMEOUT, args_in};
-use super::index_file;
-use super::inside::{Known, Way, open_regular, read_at_most};
+use super::cli::{
+    self, Bounded, Bounds, Env, GitCapability, GitOutput, READ_TIMEOUT, SCAN_TIMEOUT, args_in,
+};
+use super::index_file::{self, ASSUME_VALID};
+use super::inside::{self, Blocked, Found, Known, Way, open_regular, read_at_most};
 use super::repo::{self, Location};
 use crate::error::AppError;
 
@@ -92,8 +128,24 @@ const MAX_INFO: u64 = 1024 * 1024;
 /// The most that the repository may say to one question of [`ask`].
 const MAX_ANSWER: usize = 1024 * 1024;
 
-/// The most that the refresh of the index may say: it names every unmerged file.
-const MAX_REFRESH: usize = 16 * 1024 * 1024;
+/// The most that the refresh of the index may say: it names every file that
+/// differs from the index.
+const MAX_REFRESH: usize = 64 * 1024 * 1024;
+
+/// What the refresh says after the path of a file that differs, or that is
+/// unmerged.
+const REFRESH_SAYS: [&[u8]; 2] = [b": needs update", b": needs merge"];
+
+/// The first git that lists what it does not know without going where the `.git`
+/// file of an unknown folder leads, on Windows also to another machine.
+const LISTS_IN_PLACE: (u32, u32, u32) = (2, 55, 0);
+
+/// For a run that loads the index and is to look for no file of it. With the
+/// setting git would look for every skipped one.
+const UNSEEN: [&str; 2] = ["-c", "core.sparseCheckout=false"];
+
+/// The most that `git update-index` may write where it has nothing to say.
+const MAX_SILENCE: usize = 1024;
 
 /// The most that git may say of one object: its name.
 const MAX_OBJECT_NAME: usize = 1024;
@@ -169,6 +221,9 @@ pub(super) struct Sealed {
     /// The worktree's canonical root.
     root: PathBuf,
     head: Option<String>,
+    sha256: bool,
+    submodules: Vec<Submodule>,
+    replaced: Vec<String>,
     /// The environment of every run, but for the repository's objects.
     env: Vec<(&'static str, OsString)>,
     /// The repository's objects, as `GIT_ALTERNATE_OBJECT_DIRECTORIES` takes them.
@@ -179,26 +234,53 @@ pub(super) struct Sealed {
 }
 
 /// The names of an index that git must not follow.
-struct Astray<'root> {
-    root: &'root Path,
+struct Astray {
+    /// The worktree's canonical root.
+    root: PathBuf,
     known: Known,
     /// Each with a NUL after it.
     names: Vec<u8>,
     /// Whether a directory is on the disk that the index has as one entry. Git
     /// then puts all names below it in the entry's place.
     is_hiding_more: bool,
+    until: Instant,
 }
 
-impl Astray<'_> {
-    fn look_at(&mut self, name: &[u8]) {
+impl Astray {
+    fn of(root: PathBuf, until: Instant) -> Self {
+        Self {
+            root,
+            known: Known::default(),
+            names: Vec::new(),
+            is_hiding_more: false,
+            until,
+        }
+    }
+
+    /// Fails only when the time of the read is over: `TimedOut`.
+    fn look_at(&mut self, name: &[u8]) -> io::Result<()> {
+        if Instant::now() >= self.until {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         let text = String::from_utf8_lossy(name);
-        if !matches!(self.known.way(self.root, &text), Way::Open) {
+        if !matches!(self.known.way(&self.root, &text), Way::Open) {
             self.names.extend_from_slice(name);
             self.names.push(0);
         } else if text.ends_with('/') && fs::symlink_metadata(self.root.join(&*text)).is_ok() {
             self.is_hiding_more = true;
         }
+        Ok(())
     }
+}
+
+/// A submodule of the index that is a folder now, or may be one.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Submodule {
+    /// Its path in the worktree; lossy UTF-8.
+    pub(super) path: String,
+    /// Its folder is empty, as `git worktree add` leaves it. Otherwise it may be
+    /// at another commit than the index says.
+    pub(super) is_empty: bool,
 }
 
 impl Sealed {
@@ -213,54 +295,186 @@ impl Sealed {
     /// * [`AppError::Git`]: git could not read the repository, or the private
     ///   directory could not be made.
     pub(super) fn open(worktree: &Path, until: Instant) -> Result<Self, AppError> {
-        let location = locate(worktree)?;
-        let root = location.toplevel.canonicalize()?;
-        let mut astray = Astray {
-            root: &root,
-            known: Known::default(),
-            names: Vec::new(),
-            is_hiding_more: false,
-        };
-        let sealed = Self::assemble(&location, &root, &mut astray, until)?;
-        // With it git would look for every skipped file as it loads the index.
-        let unseen = ["-c", "core.sparseCheckout=false"];
+        let (mut sealed, astray) = Self::assemble(worktree, until)?;
+        sealed.leave_out(astray)?;
+        sealed.settle(MAX_REFRESH)?;
+        Ok(sealed)
+    }
+
+    /// Takes the names of `astray` out of the copied index, before git looks for
+    /// any file of it.
+    fn leave_out(&self, mut astray: Astray) -> Result<(), AppError> {
         if astray.is_hiding_more {
-            let list = [&unseen[..], &["ls-files", "-z"]].concat();
-            let listed = sealed.run(&list, None, MAX_NAMES)?;
+            let listed = self.run(
+                &[&UNSEEN[..], &["ls-files", "-z"]].concat(),
+                None,
+                MAX_NAMES,
+            )?;
             if listed.cut || !listed.output.success() {
                 return Err(refused("ls-files", &listed.output));
             }
             astray.names.clear();
             for name in listed.output.stdout.split(|&byte| byte == 0) {
-                astray.look_at(name);
+                astray
+                    .look_at(name)
+                    .map_err(|_| late("ls-files".to_owned()))?;
             }
         }
-        if !astray.names.is_empty() {
-            let forget = ["update-index", "-z", "--force-remove", "--stdin"];
-            let forget = [&unseen[..], &forget].concat();
-            let forgotten = sealed.run(&forget, Some(&astray.names), MAX_OBJECT_NAME)?;
-            if !forgotten.output.success() || is_ignored(&forgotten.output) {
-                return Err(refused("update-index", &forgotten.output));
+        if astray.names.is_empty() {
+            return Ok(());
+        }
+        self.take_out(&astray.names)
+    }
+
+    /// Refreshes the copied index, and makes it one with which git looks for no
+    /// repository in the worktree: see the module's doc. It is an error when the
+    /// refresh says more than `max_refresh` bytes.
+    fn settle(&mut self, max_refresh: usize) -> Result<(), AppError> {
+        // Looks also at a file that is marked "assume unchanged", and writes one
+        // index that has every entry. Exit status 1 is an entry that differs or
+        // is unmerged. Anything else would leave changes hidden.
+        let refresh = [
+            "update-index",
+            "--ignore-submodules",
+            "--no-split-index",
+            "--force-write-index",
+            "--really-refresh",
+        ];
+        let refreshed = self.run(&refresh, None, max_refresh)?;
+        if refreshed.cut || !matches!(refreshed.output.status.code(), Some(0 | 1)) {
+            return Err(refused("update-index", &refreshed.output));
+        }
+        let listed = self.set_marks()?;
+
+        let mut gone = Vec::new();
+        // An unmerged one has an entry for each side.
+        let of_one = |(one, _): &(Vec<u8>, _), (next, _): &(Vec<u8>, _)| one == next;
+        for sides in listed.submodules.chunk_by(of_one) {
+            let [(path, _), ..] = sides else {
+                continue;
+            };
+            self.in_time()?;
+            let is_empty = match str::from_utf8(path).map(|path| inside::find(&self.root, path)) {
+                Ok(Ok(Found::Directory { is_empty })) => is_empty,
+                // Nobody knows what is there.
+                Err(_) | Ok(Err(Blocked::Name | Blocked::Io(_))) => false,
+                // A sparse checkout leaves it out.
+                Ok(Ok(Found::Gone)) if sides.iter().all(|(_, side)| side.is_skipped) => continue,
+                Ok(
+                    found @ (Ok(Found::File { .. } | Found::Link { .. } | Found::Gone)
+                    | Err(Blocked::BehindLink { .. } | Blocked::NotAFile)),
+                ) => {
+                    if matches!(found, Ok(Found::File { .. } | Found::Link { .. })) {
+                        self.replaced
+                            .push(String::from_utf8_lossy(path).into_owned());
+                    }
+                    gone.push(path.as_slice());
+                    continue;
+                }
+            };
+            let path = String::from_utf8_lossy(path).into_owned();
+            self.submodules.push(Submodule { path, is_empty });
+        }
+        let differing = refreshed.output.stdout.split(|&byte| byte == b'\n');
+        let differing = differing
+            .filter_map(|line| {
+                REFRESH_SAYS
+                    .iter()
+                    .find_map(|says| line.strip_suffix(*says))
+            })
+            .chain(listed.with_line_feed.iter().map(Vec::as_slice));
+        let mut folders = Folders::of(&self.toplevel);
+        for path in differing {
+            self.in_time()?;
+            if folders.has_one_or_a_link_above(path) {
+                gone.push(path);
             }
         }
-        // Takes "assume unchanged" away where the file differs. Exit status 1
-        // is an unmerged entry. Anything else would leave changes hidden.
-        let refresh = ["update-index", "-q", "--really-refresh"];
-        let refreshed = sealed.run(&refresh, None, MAX_REFRESH)?;
-        match refreshed.output.status.code() {
-            Some(0 | 1) if !refreshed.cut => Ok(sealed),
-            _ => Err(refused("update-index", &refreshed.output)),
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let paths: Vec<u8> = gone
+            .iter()
+            .flat_map(|path| path.iter().copied().chain([0]))
+            .collect();
+        self.take_out(&paths)
+    }
+
+    /// An error once the time of the read is over.
+    fn in_time(&self) -> Result<(), AppError> {
+        if self.time_left().is_zero() {
+            return Err(late("update-index".to_owned()));
+        }
+        Ok(())
+    }
+
+    /// Marks every submodule of the copied index "assume unchanged", and no other
+    /// entry, in the file itself: `git update-index` does not mark one that is
+    /// unmerged, and its refresh leaves the mark on a file that is gone.
+    fn set_marks(&self) -> Result<index_file::Listed, AppError> {
+        let mut index = File::options()
+            .read(true)
+            .write(true)
+            .open(self.private.0.join("index"))?;
+        let meta = index.metadata()?;
+        let oid_len = oid_len(self.sha256);
+        let listed = index_file::submodules(BufReader::new(&index), meta.len(), oid_len)
+            .map_err(|why| incomparable(&why))?;
+        let submodules = listed.submodules.iter().map(|(_, entry)| entry);
+        for entry in submodules.filter(|entry| entry.flags & ASSUME_VALID == 0) {
+            index.seek(SeekFrom::Start(entry.flags_at))?;
+            index.write_all(&(entry.flags | ASSUME_VALID).to_be_bytes())?;
+        }
+        for entry in &listed.assumed {
+            index.seek(SeekFrom::Start(entry.flags_at))?;
+            index.write_all(&(entry.flags & !ASSUME_VALID).to_be_bytes())?;
+        }
+        // As in [`copy_aged`]: a later time would hide a change.
+        index.set_modified(meta.modified()?)?;
+        Ok(listed)
+    }
+
+    /// Takes `paths`, each with a NUL behind it, out of the copied index. Then
+    /// git says that these files are gone. It says nothing of a path that it did
+    /// not find, so that all of them are gone from the index is looked at here.
+    pub(super) fn take_out(&self, paths: &[u8]) -> Result<(), AppError> {
+        // As one file, in which every entry is found.
+        let take_out = ["update-index", "--no-split-index", "-z"];
+        let take_out = [&UNSEEN[..], &take_out, &["--force-remove", "--stdin"]].concat();
+        let ran = self.run(&take_out, Some(paths), MAX_SILENCE)?;
+        if ran.cut || !ran.output.success() || is_ignored(&ran.output) {
+            return Err(refused("update-index", &ran.output));
+        }
+        let index = File::open(self.private.0.join("index"))?;
+        let bytes = index.metadata()?.len();
+        let names: HashSet<&[u8]> = paths.split(|&byte| byte == 0).collect();
+        let index = BufReader::new(index);
+        match index_file::has_one_of(index, bytes, oid_len(self.sha256), &names) {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(incomparable(&"git did not take a name out of it")),
+            Err(why) => Err(incomparable(&why)),
         }
     }
 
-    /// Everything of [`Self::open`] but what git does to the copied index, whose
-    /// names `astray` sees.
-    fn assemble(
-        location: &Location,
-        root: &Path,
-        astray: &mut Astray<'_>,
-        until: Instant,
-    ) -> Result<Self, AppError> {
+    /// The submodules that git is kept from comparing with their folders, in the
+    /// order of the index.
+    pub(super) fn submodules(&self) -> &[Submodule] {
+        &self.submodules
+    }
+
+    /// The paths of the submodules in whose place a file or a link is now, in the
+    /// order of the index and lossy UTF-8. Git lists them with the files that it
+    /// does not know, unless an ignore file names them.
+    pub(super) fn replaced(&self) -> &[String] {
+        &self.replaced
+    }
+
+    /// Everything of [`Self::open`] but what git does to the copied index, and
+    /// the names in that index which git must not follow.
+    fn assemble(worktree: &Path, until: Instant) -> Result<(Self, Astray), AppError> {
+        let location = locate(worktree)?;
+        let root = location.toplevel.canonicalize()?;
+        let mut astray = Astray::of(root.clone(), until);
         let head = head(&location.toplevel, until)?;
         let sha256 = is_sha256(&location.toplevel, until)?;
         let settings = settings(&location.toplevel, until)?;
@@ -279,11 +493,11 @@ impl Sealed {
         for name in ["exclude", "attributes"] {
             copy_info(&location.common_dir, dir, name)?;
         }
-        let each = &mut |name: &[u8]| astray.look_at(name);
-        copy_index(&location.git_dir, dir, sha256, each, until)?;
+        copy_index(&location.git_dir, dir, sha256, &mut astray)?;
 
         let mut env = vec![
             ("GIT_DIR", dir.into()),
+            ("GIT_COMMON_DIR", dir.into()),
             ("GIT_WORK_TREE", location.toplevel.clone().into()),
             ("GIT_CONFIG_NOSYSTEM", "1".into()),
             ("GIT_CONFIG_GLOBAL", dir.join("empty").into()),
@@ -293,16 +507,20 @@ impl Sealed {
             ("GIT_PAGER", "cat".into()),
         ];
         env.extend(no_fetch());
-        Ok(Self {
+        let sealed = Self {
             objects: quoted(&location.common_dir.join("objects").to_string_lossy()).into(),
             private,
-            toplevel: location.toplevel.clone(),
-            root: root.to_path_buf(),
+            toplevel: location.toplevel,
+            root,
             head,
+            sha256,
+            submodules: Vec::new(),
+            replaced: Vec::new(),
             env,
             kept_away: Vec::new(),
             until,
-        })
+        };
+        Ok((sealed, astray))
     }
 
     /// Runs git in the private directory, and stops it at `max_stdout` or when
@@ -508,9 +726,107 @@ pub(super) fn refused(command: &str, output: &GitOutput) -> AppError {
     AppError::Git(format!("`git {command}` failed: {}", output.stderr.trim()))
 }
 
+/// Why no worktree can be compared by the copied index.
+fn incomparable(why: &dyn Display) -> AppError {
+    AppError::Git(format!("the index cannot be compared: {why}"))
+}
+
+/// Whether git can list the files that it does not know and look into no other
+/// repository for it: see [`LISTS_IN_PLACE`]. One whose version is not known
+/// may not.
+pub(super) fn may_list_others() -> bool {
+    !cfg!(windows) || lists_in_place(&cli::probe_capability())
+}
+
+fn lists_in_place(git: &GitCapability) -> bool {
+    matches!(git, GitCapability::Available { version } if *version >= LISTS_IN_PLACE)
+}
+
 /// Whether `git update-index` left out a path that it was given.
 pub(super) fn is_ignored(output: &GitOutput) -> bool {
     output.raw_stderr().contains("Ignoring path")
+}
+
+/// What stands in the directories of a worktree, looked at as git spells their
+/// paths: on Windows `a.` is `a` then, and a junction is a folder.
+struct Folders<'a> {
+    toplevel: &'a Path,
+    /// Whether a directory is a link; `None` when nothing is there.
+    links: HashMap<PathBuf, Option<bool>>,
+    /// Whether a directory has a folder in it, or may have one.
+    with_folders: HashMap<PathBuf, bool>,
+}
+
+impl<'a> Folders<'a> {
+    fn of(toplevel: &'a Path) -> Self {
+        Self {
+            toplevel,
+            links: HashMap::new(),
+            with_folders: HashMap::new(),
+        }
+    }
+
+    /// Whether at `path`, that of an entry of the index that is no submodule,
+    /// git would look for a repository, because a folder is there, or would go
+    /// through a link.
+    fn has_one_or_a_link_above(&mut self, path: &[u8]) -> bool {
+        #[cfg(unix)]
+        let path: &Path =
+            <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path).as_ref();
+        // What git makes of other bytes there is not known here.
+        #[cfg(windows)]
+        let Ok(path) = str::from_utf8(path).map(Path::new) else {
+            return true;
+        };
+        let mut above: Vec<&Path> = path.ancestors().skip(1).collect();
+        // The last one is the worktree itself.
+        above.pop();
+        while let Some(dir) = above.pop() {
+            match self.is_link(dir) {
+                Some(false) => {}
+                Some(true) => return true,
+                None => return false,
+            }
+        }
+        // Thousands of files may be gone, and one look at their directory is
+        // enough for them.
+        path.parent().is_none_or(|dir| self.has_folders(dir))
+            && fs::symlink_metadata(self.toplevel.join(path))
+                .is_ok_and(|meta| is_folder(meta.file_type()))
+    }
+
+    fn is_link(&mut self, dir: &Path) -> Option<bool> {
+        self.links.get(dir).copied().unwrap_or_else(|| {
+            let meta = fs::symlink_metadata(self.toplevel.join(dir)).ok();
+            let is_link = meta.map(|meta| meta.is_symlink());
+            self.links.insert(dir.to_owned(), is_link);
+            is_link
+        })
+    }
+
+    fn has_folders(&mut self, dir: &Path) -> bool {
+        self.with_folders.get(dir).copied().unwrap_or_else(|| {
+            let has_folders = fs::read_dir(self.toplevel.join(dir)).map_or(true, |mut entries| {
+                entries.any(|entry| {
+                    entry
+                        .and_then(|entry| entry.file_type())
+                        .map_or(true, is_folder)
+                })
+            });
+            self.with_folders.insert(dir.to_owned(), has_folders);
+            has_folders
+        })
+    }
+}
+
+/// Whether git takes a file of this type for a directory. On Windows a junction
+/// is one for git, and no other link to a directory can be told from it here.
+fn is_folder(kind: FileType) -> bool {
+    #[cfg(windows)]
+    if std::os::windows::fs::FileTypeExt::is_symlink_dir(&kind) {
+        return true;
+    }
+    kind.is_dir()
 }
 
 fn absent_is_fine<T>(result: io::Result<T>) -> io::Result<Option<T>> {
@@ -637,6 +953,9 @@ fn configuration(
         "safecrlf = false".to_owned(),
         "quotePath = false".to_owned(),
         "bigFileThreshold = 5242880".to_owned(),
+        // The repository's file of that name says which tree a commit has, and
+        // git takes its word for it without looking at the commit.
+        "commitGraph = false".to_owned(),
         // Files marked "skip worktree" that are on disk are compared all the same.
         "sparseCheckout = true".to_owned(),
     ];
@@ -708,32 +1027,31 @@ fn copy_info(common_dir: &Path, dir: &Path, name: &str) -> Result<(), AppError> 
 }
 
 /// Copies the index in `git_dir`, if there is one, and the shared part of a split
-/// one, without their lists of trees, and gives `each` every name in them.
+/// one, without their lists of trees, and shows `astray` every name in them.
 fn copy_index(
     git_dir: &Path,
     dir: &Path,
     sha256: bool,
-    each: &mut dyn FnMut(&[u8]),
-    until: Instant,
+    astray: &mut Astray,
 ) -> Result<(), AppError> {
     let index = git_dir.join("index");
     let copy = dir.join("index");
-    if !copy_aged(&index, &copy, until)? {
+    if !copy_aged(&index, &copy, astray.until)? {
         return Ok(());
     }
-    let Some(shared) = settle(&copy, &index, sha256, each)? else {
+    let Some(shared) = read_copy(&copy, &index, sha256, astray)? else {
         return Ok(());
     };
     let name = format!("sharedindex.{shared}");
     let from = git_dir.join(&name);
     let copy = dir.join(name);
-    if !copy_aged(&from, &copy, until)? {
+    if !copy_aged(&from, &copy, astray.until)? {
         return Err(AppError::Git(format!(
             "{} is missing, which the index is a part of",
             from.display()
         )));
     }
-    match settle(&copy, &from, sha256, each)? {
+    match read_copy(&copy, &from, sha256, astray)? {
         None => Ok(()),
         Some(_) => Err(AppError::Git(format!(
             "{} is no shared part: it is split itself",
@@ -742,23 +1060,34 @@ fn copy_index(
     }
 }
 
+/// The length of an object id in bytes.
+fn oid_len(sha256: bool) -> usize {
+    if sha256 { 32 } else { 20 }
+}
+
 /// Reads `copy`, a copy of the index file `original`, and takes the list of
 /// trees out of it. Returns the name of its shared part, if it has one.
-fn settle(
+fn read_copy(
     copy: &Path,
     original: &Path,
     sha256: bool,
-    each: &mut dyn FnMut(&[u8]),
+    astray: &mut Astray,
 ) -> Result<Option<String>, AppError> {
     let mut file = File::options().read(true).write(true).open(copy)?;
     let bytes = file.metadata()?.len();
-    let oid_len = if sha256 { 32 } else { 20 };
-    let read = index_file::read_through(BufReader::new(&file), bytes, oid_len, each);
-    let read = read.map_err(|why| {
-        AppError::Git(format!(
+    let look_at = |name: &[u8], _| match name {
+        // It has its name in the shared part.
+        [] => Ok(()),
+        name => astray.look_at(name),
+    };
+    let read = index_file::read_through(BufReader::new(&file), bytes, oid_len(sha256), look_at);
+    let read = read.map_err(|why| match why.kind() {
+        // The run that this copy is for.
+        io::ErrorKind::TimedOut => late("update-index".to_owned()),
+        _ => AppError::Git(format!(
             "{} is not a git index that can be read: {why}",
             original.display()
-        ))
+        )),
     })?;
     if let Some(trees) = read.trees {
         let written_at = file.metadata()?.modified()?;
@@ -828,14 +1157,7 @@ mod tests {
 
     /// The time of the copied index, before anything of git's rewrote it.
     fn private_index_time(worktree: &Path) -> SystemTime {
-        let location = locate(worktree).unwrap();
-        let mut astray = Astray {
-            root: worktree,
-            known: Known::default(),
-            names: Vec::new(),
-            is_hiding_more: false,
-        };
-        let sealed = Sealed::assemble(&location, worktree, &mut astray, soon()).unwrap();
+        let (sealed, _) = Sealed::assemble(worktree, soon()).unwrap();
         let copy = fs::metadata(sealed.dir().join("index")).unwrap();
         copy.modified().unwrap()
     }
@@ -1188,6 +1510,429 @@ mod tests {
         }
     }
 
+    /// A folder `path` in `worktree` with a file in it, and with a `.git` that
+    /// leads to a repository beside `repo` whose `HEAD` is no commit of `repo`.
+    /// What git says of the folder then shows whether git looked there.
+    fn put_repository(repo: &TempRepo, worktree: &Path, path: &str) {
+        let elsewhere = repo.base().join("elsewhere");
+        if !elsewhere.exists() {
+            fs::create_dir(&elsewhere).unwrap();
+            git_in(&elsewhere, &["init", "-b", "main"]);
+            let who = ["-c", "user.name=a", "-c", "user.email=a@example.com"];
+            let commit = ["commit", "--allow-empty", "-m", "elsewhere"];
+            git_in(&elsewhere, &[&who[..], &commit].concat());
+        }
+        let git_dir = elsewhere.join(".git").display().to_string();
+        let leads = format!("gitdir: {}\n", git_dir.replace('\\', "/"));
+        write_file(worktree, &format!("{path}/.git"), &leads);
+        write_file(worktree, &format!("{path}/in.txt"), "in\n");
+    }
+
+    /// What plain git says with the setting that the private configuration has.
+    fn plain_diff(worktree: &Path) -> String {
+        let args = ["-c", "core.sparseCheckout=true", "diff", "--raw", "HEAD"];
+        String::from_utf8(git_in(worktree, &args).stdout).unwrap()
+    }
+
+    /// Git does not open the `.git` of a submodule, however its index holds it.
+    #[test]
+    fn test_no_submodule_is_looked_into() {
+        for shape in [
+            "version 2",
+            "version 4",
+            "split",
+            "skipped",
+            "folded",
+            "unmerged",
+        ] {
+            let repo = TempRepo::new("module");
+            let commit = repo.git(&["rev-parse", "HEAD"]).stdout_trimmed();
+            let link = format!("160000,{commit},out/sub");
+            repo.git(&["update-index", "--add", "--cacheinfo", &link]);
+            repo.git(&["commit", "-m", "a submodule"]);
+            match shape {
+                "version 4" => drop(repo.git(&["update-index", "--index-version", "4"])),
+                "split" => drop(repo.git(&["update-index", "--split-index"])),
+                "skipped" => drop(repo.git(&["update-index", "--skip-worktree", "out/sub"])),
+                "folded" => {
+                    // One entry of a sparse index for the folder that has it.
+                    let oid = |what| repo.git(&["rev-parse", what]).stdout_trimmed();
+                    let mut index = b"DIRC\0\0\0\x03\0\0\0\x02".to_vec();
+                    index.extend(index_entry("README.md", &oid("HEAD:README.md")));
+                    let mut folder = index_entry("out/", &oid("HEAD:out"));
+                    folder[24..28].copy_from_slice(&0o040_000_u32.to_be_bytes());
+                    // "More flags" and, of these, "skip worktree".
+                    folder[60] |= 0x40;
+                    folder.truncate(66);
+                    folder.splice(62..62, [0x40, 0]);
+                    folder.resize(72, 0);
+                    index.extend(folder);
+                    index.extend(b"sdir\0\0\0\0");
+                    index.extend([0; 20]);
+                    fs::write(repo.root().join(".git/index"), index).unwrap();
+                }
+                "unmerged" => {
+                    let sides = [1, 2, 3].map(|side| format!("160000 {commit} {side}\tout/sub\n"));
+                    let nothing = format!("0 {} 0\tout/sub\n", "0".repeat(40));
+                    let list = [nothing, sides.concat()].concat();
+                    let add = args_in(repo.root(), &["update-index", "--index-info"]);
+                    let added = cli::run_with_stdin(&add, list.as_bytes(), READ_TIMEOUT).unwrap();
+                    assert!(added.success(), "{}", added.stderr);
+                }
+                _ => {}
+            }
+            put_repository(&repo, repo.root(), "out/sub");
+            let control = plain_diff(repo.root());
+            assert!(
+                control.contains(" 160000 ") && control.contains(" M\tout/sub"),
+                "the control, {shape}: {control}"
+            );
+
+            let sealed = Sealed::open(repo.root(), soon()).unwrap();
+            let said = says(&sealed, &["diff", "--raw", "HEAD"]);
+            assert!(!said.contains(" M\t"), "{shape}: {said}");
+            assert_eq!(said.contains(" U\t"), shape == "unmerged", "{shape}");
+            let others = ["ls-files", "--others", "--exclude-standard"];
+            assert_eq!(says(&sealed, &others), "", "{shape}");
+        }
+    }
+
+    /// The refresh does not look there either, which comes before the marks: it
+    /// would fail over the references of this submodule.
+    #[test]
+    fn test_the_refresh_does_not_look_into_a_submodule() {
+        let repo = TempRepo::new("module-refresh");
+        put_repository(&repo, repo.root(), "sub");
+        let git_dir = repo.base().join("elsewhere/.git");
+        fs::remove_file(git_dir.join("refs/heads/main")).unwrap();
+        fs::write(git_dir.join("packed-refs"), "no reference\n").unwrap();
+        let commit = repo.git(&["rev-parse", "HEAD"]).stdout_trimmed();
+        let link = format!("160000,{commit},sub");
+        repo.git(&["update-index", "--add", "--cacheinfo", &link]);
+
+        let refresh = args_in(repo.root(), &["update-index", "-q", "--really-refresh"]);
+        let control = cli::run(&refresh, READ_TIMEOUT).unwrap();
+        assert!(control.stderr.contains("packed-refs"), "{}", control.stderr);
+        assert!(Sealed::open(repo.root(), soon()).is_ok());
+    }
+
+    /// Nor does taking a name out of the index, which comes before both: this
+    /// submodule would make it fail in the same way.
+    #[test]
+    fn test_a_name_leaves_the_index_without_a_look_into_a_submodule() {
+        for split in ["--no-split-index", "--split-index"] {
+            let repo = TempRepo::new("module-led-away");
+            repo.write("d/a.txt", "one\n");
+            repo.git(&["add", "."]);
+            put_repository(&repo, repo.root(), "sub");
+            let git_dir = repo.base().join("elsewhere/.git");
+            fs::remove_file(git_dir.join("refs/heads/main")).unwrap();
+            fs::write(git_dir.join("packed-refs"), "no reference\n").unwrap();
+            let commit = repo.git(&["rev-parse", "HEAD"]).stdout_trimmed();
+            let link = format!("160000,{commit},sub");
+            repo.git(&["update-index", split, "--add", "--cacheinfo", &link]);
+            let away = repo.base().join("away");
+            fs::rename(repo.root().join("d"), &away).unwrap();
+            link_dir(&away, &repo.root().join("d"));
+
+            let sealed = Sealed::open(repo.root(), soon()).unwrap();
+            assert_eq!(says(&sealed, &["ls-files"]), "README.md\nsub", "{split}");
+            let is_empty = false;
+            let path = "sub".to_owned();
+            assert_eq!(sealed.submodules(), [Submodule { path, is_empty }]);
+        }
+    }
+
+    /// Where the index has a file and a folder stands now, git looks whether that
+    /// is a repository, unless the entry is gone.
+    #[test]
+    fn test_a_folder_in_the_place_of_a_file_is_not_looked_into() {
+        let repo = TempRepo::new("folder");
+        let blob = repo.git(&["rev-parse", "HEAD:README.md"]).stdout_trimmed();
+        let mut names = vec!["dir/x", "y"];
+        if cfg!(unix) {
+            names.push("z: needs update\nz");
+        }
+        let list: Vec<String> = names
+            .iter()
+            .map(|name| format!("100644 {blob}\t{name}\0"))
+            .collect();
+        let add = args_in(repo.root(), &["update-index", "-z", "--index-info"]);
+        let added = cli::run_with_stdin(&add, list.concat().as_bytes(), READ_TIMEOUT).unwrap();
+        assert!(added.success(), "{}", added.stderr);
+        repo.git(&["commit", "-m", "files"]);
+        for name in &names {
+            put_repository(&repo, repo.root(), name);
+        }
+        let folders = |said: &str| said.matches(":100644 160000 ").count();
+        let control = plain_diff(repo.root());
+        assert_eq!(folders(&control), names.len(), "the control: {control}");
+
+        let sealed = Sealed::open(repo.root(), soon()).unwrap();
+        let said = says(&sealed, &["diff", "--raw", "HEAD"]);
+        assert_eq!(folders(&said), 0, "{said}");
+        assert_eq!(said.matches(" D\t").count(), names.len(), "{said}");
+    }
+
+    /// Not even if the index says that the file is unchanged, for which a plain
+    /// refresh does not look at it.
+    #[test]
+    fn test_a_folder_in_the_place_of_an_assumed_file_is_not_looked_into() {
+        let repo = TempRepo::new("folder-assumed");
+        repo.git(&["update-index", "--assume-unchanged", "README.md"]);
+        fs::remove_file(repo.root().join("README.md")).unwrap();
+        put_repository(&repo, repo.root(), "README.md");
+        let sealed = Sealed::open(repo.root(), soon()).unwrap();
+        let said = says(&sealed, &["diff", "--raw", "HEAD"]);
+        assert!(said.ends_with(" D\tREADME.md"), "{said}");
+
+        repo.git(&["update-index", "--no-assume-unchanged", "README.md"]);
+        let control = plain_diff(repo.root());
+        assert!(control.contains(" 160000 "), "the control: {control}");
+    }
+
+    /// Each directory that is looked at is kept with its whole path, so one name
+    /// with thousands of parts must not have them all looked at.
+    #[test]
+    fn test_no_more_directories_are_kept_than_are_there() {
+        let repo = TempRepo::new("folders-deep");
+        repo.write("d/a.txt", "one\n");
+        let mut folders = Folders::of(repo.root());
+        let name = format!("d/{}f", "a/".repeat(2000));
+        assert!(!folders.has_one_or_a_link_above(name.as_bytes()));
+        assert_eq!(
+            folders.links.len(),
+            2,
+            "`d`, and the first that is not there"
+        );
+
+        // The end of a name that is behind a link is not looked for.
+        link_dir(&repo.root().join("d"), &repo.root().join("link"));
+        assert!(folders.has_one_or_a_link_above(b"link/a.txt"));
+        assert!(!folders.has_one_or_a_link_above(b"d/a.txt"));
+    }
+
+    /// Nor is one that git finds by a name that it writes another way: it cannot
+    /// take such an entry out, and says nothing.
+    #[test]
+    fn test_a_name_that_git_writes_another_way_is_no_answer() {
+        let repo = TempRepo::new("another-way");
+        let blob = repo.git(&["rev-parse", "HEAD:README.md"]).stdout_trimmed();
+        put_repository(&repo, repo.root(), "d/f");
+        put_repository(&repo, repo.root(), "f0");
+        let mut names = vec!["d//f", "d/./f", "./f0"];
+        if cfg!(windows) {
+            names.push(r"d\f");
+        }
+        for name in names {
+            fs::write(repo.root().join(".git/index"), index_of(name, &blob)).unwrap();
+            let control = plain_diff(repo.root());
+            assert!(control.contains(" 160000 "), "the control: {control}");
+            let forget = ["update-index", "--force-remove", name];
+            assert_eq!(repo.git(&forget).stderr, "", "{name}");
+            let left = repo.git(&["ls-files"]).stdout_trimmed();
+            assert!(!left.is_empty(), "git did not find {name}");
+            assert_matches!(
+                Sealed::open(repo.root(), soon()),
+                Err(AppError::Git(reason)) if reason.contains("an entry's name"),
+                "{name}"
+            );
+        }
+    }
+
+    /// Git says nothing of an entry that it does not find. Here it does not
+    /// because the entries are not in order.
+    #[test]
+    fn test_that_a_name_is_out_of_the_index_is_looked_at() {
+        let repo = TempRepo::new("still-there");
+        let blob = repo.git(&["rev-parse", "HEAD:README.md"]).stdout_trimmed();
+        let (sealed, _) = Sealed::assemble(repo.root(), soon()).unwrap();
+        let put = |names: [&str; 3]| {
+            let mut index = b"DIRC\0\0\0\x02\0\0\0\x03".to_vec();
+            index.extend(names.iter().flat_map(|name| index_entry(name, &blob)));
+            index.extend([0; 20]);
+            fs::write(sealed.dir().join("index"), index).unwrap();
+        };
+        put(["a", "b", "c"]);
+        sealed.take_out(b"a\0c\0").unwrap();
+        assert_eq!(says(&sealed, &["ls-files"]), "b");
+        put(["b", "c", "a"]);
+        assert_matches!(
+            sealed.take_out(b"a\0"),
+            Err(AppError::Git(reason)) if reason.contains("did not take a name out")
+        );
+
+        // The same entries in the shared part, whose name is its checksum.
+        let of_two = |count: u8, rest: &[u8]| {
+            let head = b"DIRC\0\0\0\x02\0\0\0";
+            [&head[..], &[count], rest, &[7; 20]].concat()
+        };
+        let entries = ["b", "c", "a"].map(|name| index_entry(name, &blob));
+        // Two bitmaps of no bits, in one word each: none is gone, none is new.
+        let bitmap = [[0; 4], [0, 0, 0, 1], [0; 4], [0; 4], [0; 4]].concat();
+        let link = [&b"link\0\0\0\x3C"[..], &[7; 20], &bitmap, &bitmap].concat();
+        let shared = format!("sharedindex.{}", "07".repeat(20));
+        fs::write(sealed.dir().join(shared), of_two(3, &entries.concat())).unwrap();
+        fs::write(sealed.dir().join("index"), of_two(0, &link)).unwrap();
+        assert_eq!(says(&sealed, &["ls-files"]), "b\nc\na", "the control");
+        assert_matches!(
+            sealed.take_out(b"a\0"),
+            Err(AppError::Git(reason)) if reason.contains("did not take a name out")
+        );
+    }
+
+    /// The names of a large index are looked for only as long as the read lasts.
+    #[test]
+    fn test_the_names_of_an_index_are_not_looked_for_after_the_end() {
+        let repo = TempRepo::new("names-late");
+        let index = repo.root().join(".git/index");
+        let copy = repo.base().join("copy");
+        fs::copy(&index, &copy).unwrap();
+        let read = |until| {
+            let mut astray = Astray::of(repo.root().to_owned(), until);
+            read_copy(&copy, &index, false, &mut astray)
+        };
+        assert_matches!(read(soon()), Ok(None));
+        assert_matches!(read(Instant::now()), Err(AppError::GitTimeout { .. }));
+
+        let (mut sealed, _) = Sealed::assemble(repo.root(), soon()).unwrap();
+        assert!(sealed.in_time().is_ok());
+        sealed.until = Instant::now();
+        assert_matches!(sealed.in_time(), Err(AppError::GitTimeout { .. }));
+    }
+
+    /// The side of a merge that git finds a folder for is no other than a file.
+    #[test]
+    fn test_a_folder_in_the_place_of_an_unmerged_file_is_not_looked_into() {
+        let repo = TempRepo::new("folder-unmerged");
+        let blob = repo.git(&["rev-parse", "HEAD:README.md"]).stdout_trimmed();
+        let sides = [1, 2, 3].map(|side| format!("100644 {blob} {side}\tf\n"));
+        let add = args_in(repo.root(), &["update-index", "--index-info"]);
+        let added = cli::run_with_stdin(&add, sides.concat().as_bytes(), READ_TIMEOUT).unwrap();
+        assert!(added.success(), "{}", added.stderr);
+        put_repository(&repo, repo.root(), "f");
+        let control = plain_diff(repo.root());
+        assert!(control.contains(" 160000 "), "the control: {control}");
+        let sealed = Sealed::open(repo.root(), soon()).unwrap();
+        assert_eq!(says(&sealed, &["diff", "--raw", "HEAD"]), "");
+    }
+
+    /// Without the whole refresh nobody knows what is a folder now.
+    #[test]
+    fn test_a_refresh_that_failed_or_was_cut_is_no_answer() {
+        let repo = TempRepo::new("refresh");
+        repo.write("README.md", "changed\n");
+        let sealed = || Sealed::assemble(repo.root(), soon()).unwrap().0;
+        assert!(sealed().settle(MAX_REFRESH).is_ok());
+        assert_matches!(sealed().settle(5), Err(AppError::Git(_)));
+        let mut locked = sealed();
+        fs::write(locked.dir().join("index.lock"), "").unwrap();
+        assert_matches!(
+            locked.settle(MAX_REFRESH),
+            Err(AppError::Git(reason)) if reason.contains("index.lock")
+        );
+    }
+
+    /// The repository's commit-graph says which tree a commit has. Git believes
+    /// it, and compares a tree that the agent chose.
+    #[test]
+    fn test_a_forged_commit_graph_is_not_believed() {
+        let repo = TempRepo::new("graph");
+        let base = repo.git(&["rev-parse", "HEAD"]).stdout_trimmed();
+        let bytes_of = |what: &str| {
+            let oid = repo.git(&["rev-parse", what]).stdout_trimmed();
+            let digits = (0..oid.len()).step_by(2);
+            digits
+                .map(|at| u8::from_str_radix(&oid[at..at + 2], 16).unwrap())
+                .collect::<Vec<u8>>()
+        };
+        repo.git(&["commit-graph", "write", "--reachable"]);
+        repo.write("README.md", "changed\n");
+        repo.git(&["commit", "-am", "work"]);
+        let path = repo.root().join(".git/objects/info/commit-graph");
+        let mut graph = fs::read(&path).unwrap();
+        let honest = bytes_of(&format!("{base}^{{tree}}"));
+        let mut places = graph.windows(20).enumerate();
+        let (at, _) = places.find(|(_, oid)| *oid == honest).unwrap();
+        graph[at..at + 20].copy_from_slice(&bytes_of("HEAD^{tree}"));
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, graph).unwrap();
+
+        let changed = ["diff", "--name-only", &base];
+        let plain = repo.git(&changed).stdout_trimmed();
+        assert_eq!(plain, "", "the control: git believes it");
+        let sealed = Sealed::open(repo.root(), soon()).unwrap();
+        assert_eq!(says(&sealed, &changed), "README.md");
+    }
+
+    #[test]
+    fn test_an_old_git_is_not_asked_for_what_it_does_not_know_on_windows() {
+        let may = |version| lists_in_place(&GitCapability::Available { version });
+        assert!(!may((2, 32, 0)) && !may((2, 54, 9)));
+        assert!(may((2, 55, 0)) && may((3, 0, 0)));
+        let reason = String::new();
+        assert!(!lists_in_place(&GitCapability::Unavailable { reason }));
+        assert!(may_list_others(), "the git of this test is a newer one");
+    }
+
+    /// The same where only Windows finds a folder by the name, or finds it
+    /// behind a junction.
+    #[cfg(windows)]
+    #[test]
+    fn test_a_folder_that_only_windows_finds_is_not_looked_into() {
+        let repo = TempRepo::new("folder-windows");
+        let blob = repo.git(&["rev-parse", "HEAD:README.md"]).stdout_trimmed();
+        put_repository(&repo, repo.base(), "out/f");
+        let list = [&b"d/f"[..], b"j", b"k\xe9"].map(|name| {
+            let entry = format!("100644 {blob}\t").into_bytes();
+            [&entry, name, b"\0"].concat()
+        });
+        let add = args_in(repo.root(), &["update-index", "-z", "--index-info"]);
+        let added = cli::run_with_stdin(&add, &list.concat(), READ_TIMEOUT).unwrap();
+        assert!(added.success(), "{}", added.stderr);
+        repo.git(&["commit", "-m", "files"]);
+        link_dir(&repo.base().join("out"), &repo.root().join("d"));
+        link_dir(&repo.base().join("out/f"), &repo.root().join("j"));
+        // Git takes this byte, which is no UTF-8, for the character of its number.
+        put_repository(&repo, repo.root(), "k\u{e9}");
+        let control = plain_diff(repo.root());
+        assert_eq!(control.matches(" 160000 ").count(), 3, "{control}");
+        let sealed = Sealed::open(repo.root(), soon()).unwrap();
+        let said = says(&sealed, &["diff", "--raw", "HEAD"]);
+        assert_eq!(said.matches(" D\t").count(), 3, "{said}");
+
+        // Git does not take such a name out, so there is no answer.
+        put_repository(&repo, repo.root(), "x");
+        fs::write(repo.root().join(".git/index"), index_of("x.", &blob)).unwrap();
+        let control = cli::run(&args_in(repo.root(), &["diff"]), READ_TIMEOUT).unwrap();
+        assert!(control.stderr.contains("x./.git"), "{}", control.stderr);
+        assert_matches!(
+            Sealed::open(repo.root(), soon()),
+            Err(AppError::Git(reason)) if reason.contains("Ignoring path")
+        );
+    }
+
+    /// A repository that git does not know names a directory that it shares with
+    /// others, and git looks there before it calls the folder a repository.
+    #[test]
+    fn test_the_shared_directory_of_another_repository_is_not_looked_for() {
+        let repo = TempRepo::new("common");
+        for below in ["objects", "refs"] {
+            fs::create_dir_all(repo.root().join("new/.git").join(below)).unwrap();
+        }
+        repo.write("new/.git/HEAD", "ref: refs/heads/main\n");
+        repo.write("new/.git/commondir", "../../nowhere\n");
+        repo.write("new/in.txt", "in\n");
+        let others = ["ls-files", "--others", "--exclude-standard"];
+        assert_eq!(
+            repo.git(&others).stdout_trimmed(),
+            "new/in.txt",
+            "the control: nothing is there, so this is no repository"
+        );
+        let sealed = Sealed::open(repo.root(), soon()).unwrap();
+        assert_eq!(says(&sealed, &others), "new/");
+    }
+
     /// An index that cannot be read hides what it says, so nothing is compared.
     #[test]
     fn test_a_broken_index_or_one_without_its_shared_part_is_no_answer() {
@@ -1382,10 +2127,17 @@ mod tests {
             "git itself is told nothing"
         );
         let sealed = Sealed::open(&wt, soon()).unwrap();
-        let names = sealed
-            .run(&["diff", "--name-only", "HEAD"], None, 1000)
-            .unwrap();
-        assert_eq!(names.output.stdout_trimmed(), "assumed.txt\nskipped.txt");
+        let names = ["diff", "--name-only", "HEAD"];
+        assert_eq!(says(&sealed, &names), "assumed.txt\nskipped.txt");
+
+        for name in ["assumed.txt", "skipped.txt"] {
+            fs::remove_file(wt.join(name)).unwrap();
+        }
+        let plain = git_in(&wt, &["diff", "--name-only", "HEAD"]);
+        assert_eq!(plain.stdout_trimmed(), "", "nor of files that are gone");
+        let sealed = Sealed::open(&wt, soon()).unwrap();
+        // As a sparse checkout has it, which cannot be told from this one.
+        assert_eq!(says(&sealed, &names), "assumed.txt");
     }
 
     /// The index can say that a directory is as a tree of the repository has it
@@ -1440,9 +2192,12 @@ mod tests {
         };
         replace("d/e");
         let names = || {
+            let (before, astray) = Sealed::assemble(repo.root(), soon()).unwrap();
+            before.leave_out(astray).unwrap();
+            let before = says(&before, &["ls-files"]);
             let sealed = Sealed::open(repo.root(), soon()).unwrap();
-            let names = says(&sealed, &["ls-files"]);
-            names.lines().map(str::to_owned).collect::<Vec<_>>()
+            assert_eq!(says(&sealed, &["ls-files"]), before);
+            before.lines().map(str::to_owned).collect::<Vec<_>>()
         };
         let left = ["README.md", "d/f/a.txt", "out/a.txt", "z.txt"];
         assert_eq!(names(), left);
@@ -1486,6 +2241,23 @@ mod tests {
             .unwrap();
         let taken = private_index_time(&wt);
         assert_eq!(taken, fs::metadata(&index).unwrap().modified().unwrap());
+    }
+
+    /// Nor do the marks make it younger, once git has written it.
+    #[test]
+    fn test_the_marks_leave_the_index_as_old_as_it_is() {
+        let repo = TempRepo::new("racy-marks");
+        let commit = repo.git(&["rev-parse", "HEAD"]).stdout_trimmed();
+        let link = format!("160000,{commit},sub");
+        repo.git(&["update-index", "--add", "--cacheinfo", &link]);
+        let (sealed, _) = Sealed::assemble(repo.root(), soon()).unwrap();
+        let index = sealed.dir().join("index");
+        let then = SystemTime::now() - Duration::from_hours(1);
+        let file = File::options().write(true).open(&index).unwrap();
+        file.set_modified(then).unwrap();
+        let written = fs::metadata(&index).unwrap().modified().unwrap();
+        assert_eq!(sealed.set_marks().unwrap().submodules.len(), 1);
+        assert_eq!(fs::metadata(&index).unwrap().modified().unwrap(), written);
     }
 
     /// A repository with SHA-256 names, and an index in two files.

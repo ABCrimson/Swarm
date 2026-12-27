@@ -21,12 +21,21 @@ export interface ChangedFile {
   readonly withheld: string | null;
 }
 
+/** A path of the worktree that was not compared with anything (Rust's `NotCompared`). */
+export interface NotCompared {
+  readonly path: string;
+  /** Why, for a person to read. */
+  readonly why: string;
+}
+
 /** What a worktree holds now, beside the commit it began at (Rust's `WorkerChanges`). */
 export interface WorkerChanges {
   readonly baseCommit: string;
   /** Null on a branch that has no commit. */
   readonly headCommit: string | null;
   readonly files: readonly ChangedFile[];
+  /** What may differ and was not looked at: an empty `files` does not say that these are as they were. */
+  readonly notCompared: readonly NotCompared[];
   /** More files differ, or may differ, than are listed here. */
   readonly truncated: boolean;
 }
@@ -48,6 +57,7 @@ const WorkerChangesSchema = z.object({
   baseCommit: z.string(),
   headCommit: z.string().nullable(),
   files: z.array(ChangedFileSchema),
+  notCompared: z.array(z.object({ path: z.string(), why: z.string() })),
   truncated: z.boolean(),
 });
 

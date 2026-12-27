@@ -853,7 +853,8 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `baseCommit` | `string`         | The commit the worktree began at |
 | `headCommit` | `string \| null` | The commit it is at now; `null` on a branch that has none |
 | `files`      | `ChangedFile[]`  | By path, at most 2000 |
-| `truncated`  | `boolean`        | `true` when more files differ, or may differ, than are listed: there were more than 2000, git's listing went over 4 MiB, or the untracked files could not be listed in 15 s (or in half of the time that was left, when that is less), or a directory could not be read |
+| `notCompared` | `NotCompared[]` | What may differ and was not looked at, by path, at most 2000: `{ path, why }`. It names each submodule whose folder is not empty, with `why` `A Submodule, With A History Of Its Own` |
+| `truncated`  | `boolean`        | `true` when more files differ, or may differ, than are listed: there were more than 2000 of either list, git's listing went over 4 MiB, the untracked files could not be listed in 15 s (or in half of the time that was left, when that is less), or a directory could not be read, or git is Git for Windows before 2.55, which is not asked for untracked files |
 
 **`ChangedFile` object:**
 
@@ -864,7 +865,7 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `status`       | `string`         | `"added"`, `"modified"`, `"deleted"` or `"renamed"` |
 | `insertions`, `deletions` | `number \| null` | Lines. `null` means **not counted**, never none: as for a binary or withheld file, for one that the base has and the index does not, and for the untracked files past the 32 MiB that are read for one list |
 | `binary`       | `boolean`        | Whether the file is no text |
-| `untracked`    | `boolean`        | Not in the index: git does not know the file yet |
+| `untracked`    | `boolean`        | Not in the index: git does not know the file yet, or it stands in the place of a submodule |
 | `withheld`     | `string \| null` | Why its content is not shown; `null` when [`worker_file_diff`](#worker_file_diff) can be asked for it |
 
 **`withheld`** is one of:
@@ -875,7 +876,7 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `Larger Than 5 MB` | is over 5 MiB, now or at the base |
 | `SWARM Configuration File` | is an untracked `.claude/settings.json` |
 | `Nested Git Repository` | is an untracked directory with a repository of its own (its `path` ends in `/`) |
-| `A Submodule, With A History Of Its Own` | is a submodule, listed when it was added, removed or is at another commit; what was edited inside it is not looked at |
+| `A Submodule, With A History Of Its Own` | is a submodule, listed when the index has another commit for it than the base, when one of the two does not have it, when it is unmerged, or when its folder is gone (but for one that a sparse checkout leaves out). Its folder is not looked into: see `notCompared` |
 | `Kept By A Git Filter, Which Is Not Run Here` | has a `filter` attribute, as with Git LFS |
 | `Behind A Link, Which Is Not Followed` | is below a directory that is a symbolic link or a junction. A file that was moved away from there is listed as deleted and as new, not as renamed |
 | `It Could Not Be Read` | is there and could not be looked at or opened, by itself or because of its directory. Git takes a file it cannot look at for deleted, so its `status` can say that |
@@ -883,7 +884,7 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `Too Many Files Changed To Rule Out A Renamed Credential` | is new, and could be a renamed credential: one was deleted and git did not compare it with every new file, or git's listing was cut |
 | `Could Be A Credential From Behind A Link` | is new, and a credential of the base is behind a link now, where git does not look: this could be it |
 
-**What an empty `files` does not say.** Ignored files are not looked at. A tracked file that is marked "skip worktree" and is not on the disk counts as unchanged, as in every sparse checkout. A file that was rewritten with the same length and given its old modification time counts as unchanged, as it does for `git status`. A read that could not be finished is never an empty list: it is an error, or `truncated` is `true`.
+**What an empty `files` does not say.** Whether the folder of a submodule is at the commit that the index has for it is not known, because only the submodule's own repository could say it, and that can be on another machine: `notCompared` names these. Ignored files are not looked at. A tracked file or a submodule that is marked "skip worktree" and is not on the disk counts as unchanged, as in every sparse checkout. A file that was rewritten with the same length and given its old modification time counts as unchanged, as it does for `git status`. A read that could not be finished is never an empty list: it is an error, or `truncated` is `true`.
 
 **Errors:** plain strings.
 
@@ -897,7 +898,7 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `Some Of This Thread's First Files Are Not On This Machine, So Its Files Cannot Be Compared.` | An object of the base is missing, as in a partial clone; nothing is fetched |
 | `Too Many Reads Are Running. Try Again.` | Two comparisons were running and neither ended within 15 s |
 | ``Git Error: `git <command>` Timed Out After <n>s`` | The comparison did not end within 60 s, or git did not say within 15 s where the repository is |
-| `Git Error: ...`, `IO Error: ...` | Git or the disk failed otherwise, or the index is one that is not read: it is damaged, a link, over 512 MiB, or names a file outside the worktree. A base commit with such a name is not compared either |
+| `Git Error: ...`, `IO Error: ...` | Git or the disk failed otherwise, or the index is one that is not read: it is damaged, a link, over 512 MiB, or has paths of over 512 MiB together, or names a file outside the worktree or in a way that git does not write (`d//f`). A base commit with such a name is not compared either |
 
 **Example:**
 
@@ -935,7 +936,7 @@ Read-only: the patch of one file that [`worker_changes`](#worker_changes) lists,
 | Error | When |
 |-------|------|
 | `This File Does Not Differ From Where The Thread Began.` | The list has no such path |
-| `Not Shown: <reason>.` | The file is withheld, with a reason of the table above |
+| `Not Shown: <reason>.` | The file is withheld, with a reason of the table above, or `notCompared` names the path or a folder above it |
 | `Not Shown: Not Every File Could Be Listed, And This One Was Not Found.` | The path was not found, and the listing is `truncated` |
 | `Not Shown: It Is No Longer A File Of This Worktree.` | What stands at the path now is no file that can be opened |
 
