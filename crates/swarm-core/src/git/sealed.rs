@@ -34,13 +34,25 @@
 //! Git does not check the names in an index that it loads, and compares the
 //! files that they lead to, on Windows also those of another machine. So an
 //! index with a name that leads out of the worktree is refused before git sees
-//! it ([`index_file`]).
+//! it ([`index_file`]). And git follows a link that stands where a directory
+//! was: it looks for the directory's files behind it, and for its attributes. So
+//! a name that such a link leads away from the worktree is taken out of the copy
+//! before git compares it ([`Sealed::open`]), and what the commit has there is
+//! kept out of every `diff` ([`Sealed::keep_away`]).
+//!
+//! The copy goes without the index's list of trees. Git takes a directory that
+//! it lists for unchanged, whatever its entries say.
 //!
 //! What this does not cover:
 //!
 //! - Git follows the worktree's `.git` file and the `objects/info/alternates` of
 //!   the repository to wherever they lead, and reads the files that its
-//!   configuration includes, as every git command there does.
+//!   configuration includes, as every git command there does. To learn which
+//!   commit a checked-out submodule is at, it follows that one's `.git` in the
+//!   same way. On Windows each of them can lead to another machine.
+//! - A directory that is swapped for a link while git runs is followed.
+//! - A tracked file that is marked "skip worktree" and is not on the disk is no
+//!   change, as in every sparse checkout.
 //! - On Windows git goes through a junction as through a directory. A patch of
 //!   git's own can then show a file that is outside the worktree, so a reader
 //!   shows none of a path that [`super::inside`] does not let it look at.
@@ -48,7 +60,8 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File};
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -56,7 +69,7 @@ use uuid::Uuid;
 
 use super::cli::{self, Bounded, Bounds, Env, GitOutput, READ_TIMEOUT, SCAN_TIMEOUT, args_in};
 use super::index_file;
-use super::inside::{open_regular, read_at_most};
+use super::inside::{Known, Way, open_regular, read_at_most};
 use super::repo::{self, Location};
 use crate::error::AppError;
 
@@ -66,6 +79,9 @@ pub(super) const NOT_A_WORKTREE: &str =
 
 /// The largest index that is copied, and the largest shared part of one.
 const MAX_INDEX: u64 = 512 * 1024 * 1024;
+
+/// The most that the names of an index may take: no more than it does itself.
+const MAX_NAMES: usize = 512 * 1024 * 1024;
 
 /// How much of an index is copied between two looks at the clock.
 const COPY_PIECE: u64 = 1024 * 1024;
@@ -157,7 +173,32 @@ pub(super) struct Sealed {
     env: Vec<(&'static str, OsString)>,
     /// The repository's objects, as `GIT_ALTERNATE_OBJECT_DIRECTORIES` takes them.
     objects: OsString,
+    /// Pathspecs for what no `diff` is to look at.
+    kept_away: Vec<String>,
     until: Instant,
+}
+
+/// The names of an index that git must not follow.
+struct Astray<'root> {
+    root: &'root Path,
+    known: Known,
+    /// Each with a NUL after it.
+    names: Vec<u8>,
+    /// Whether a directory is on the disk that the index has as one entry. Git
+    /// then puts all names below it in the entry's place.
+    is_hiding_more: bool,
+}
+
+impl Astray<'_> {
+    fn look_at(&mut self, name: &[u8]) {
+        let text = String::from_utf8_lossy(name);
+        if !matches!(self.known.way(self.root, &text), Way::Open) {
+            self.names.extend_from_slice(name);
+            self.names.push(0);
+        } else if text.ends_with('/') && fs::symlink_metadata(self.root.join(&*text)).is_ok() {
+            self.is_hiding_more = true;
+        }
+    }
 }
 
 impl Sealed {
@@ -172,7 +213,36 @@ impl Sealed {
     /// * [`AppError::Git`]: git could not read the repository, or the private
     ///   directory could not be made.
     pub(super) fn open(worktree: &Path, until: Instant) -> Result<Self, AppError> {
-        let sealed = Self::assemble(worktree, until)?;
+        let location = locate(worktree)?;
+        let root = location.toplevel.canonicalize()?;
+        let mut astray = Astray {
+            root: &root,
+            known: Known::default(),
+            names: Vec::new(),
+            is_hiding_more: false,
+        };
+        let sealed = Self::assemble(&location, &root, &mut astray, until)?;
+        // With it git would look for every skipped file as it loads the index.
+        let unseen = ["-c", "core.sparseCheckout=false"];
+        if astray.is_hiding_more {
+            let list = [&unseen[..], &["ls-files", "-z"]].concat();
+            let listed = sealed.run(&list, None, MAX_NAMES)?;
+            if listed.cut || !listed.output.success() {
+                return Err(refused("ls-files", &listed.output));
+            }
+            astray.names.clear();
+            for name in listed.output.stdout.split(|&byte| byte == 0) {
+                astray.look_at(name);
+            }
+        }
+        if !astray.names.is_empty() {
+            let forget = ["update-index", "-z", "--force-remove", "--stdin"];
+            let forget = [&unseen[..], &forget].concat();
+            let forgotten = sealed.run(&forget, Some(&astray.names), MAX_OBJECT_NAME)?;
+            if !forgotten.output.success() || is_ignored(&forgotten.output) {
+                return Err(refused("update-index", &forgotten.output));
+            }
+        }
         // Takes "assume unchanged" away where the file differs. Exit status 1
         // is an unmerged entry. Anything else would leave changes hidden.
         let refresh = ["update-index", "-q", "--really-refresh"];
@@ -183,10 +253,14 @@ impl Sealed {
         }
     }
 
-    /// Everything of [`Self::open`] but the refresh of the copied index.
-    fn assemble(worktree: &Path, until: Instant) -> Result<Self, AppError> {
-        let location = locate(worktree)?;
-        let root = location.toplevel.canonicalize()?;
+    /// Everything of [`Self::open`] but what git does to the copied index, whose
+    /// names `astray` sees.
+    fn assemble(
+        location: &Location,
+        root: &Path,
+        astray: &mut Astray<'_>,
+        until: Instant,
+    ) -> Result<Self, AppError> {
         let head = head(&location.toplevel, until)?;
         let sha256 = is_sha256(&location.toplevel, until)?;
         let settings = settings(&location.toplevel, until)?;
@@ -205,7 +279,8 @@ impl Sealed {
         for name in ["exclude", "attributes"] {
             copy_info(&location.common_dir, dir, name)?;
         }
-        copy_index(&location.git_dir, dir, sha256, until)?;
+        let each = &mut |name: &[u8]| astray.look_at(name);
+        copy_index(&location.git_dir, dir, sha256, each, until)?;
 
         let mut env = vec![
             ("GIT_DIR", dir.into()),
@@ -221,10 +296,11 @@ impl Sealed {
         Ok(Self {
             objects: quoted(&location.common_dir.join("objects").to_string_lossy()).into(),
             private,
-            toplevel: location.toplevel,
-            root,
+            toplevel: location.toplevel.clone(),
+            root: root.to_path_buf(),
             head,
             env,
+            kept_away: Vec::new(),
             until,
         })
     }
@@ -283,6 +359,10 @@ impl Sealed {
         let mut env = self.env.clone();
         if command == "diff" {
             args.insert(1, "--ignore-submodules=dirty");
+            if !self.kept_away.is_empty() {
+                args.extend(self.kept_away.iter().map(String::as_str));
+                env.push(("GIT_LITERAL_PATHSPECS", "0".into()));
+            }
         }
         if command != "write-tree" {
             env.push(("GIT_ALTERNATE_OBJECT_DIRECTORIES", self.objects.clone()));
@@ -296,6 +376,13 @@ impl Sealed {
                 timeout: limit.min(self.time_left()),
             },
         )
+    }
+
+    /// From here on no `diff`, whose arguments must end with `--`, looks at what
+    /// is below `directories`, neither for a file nor for an attribute.
+    pub(super) fn keep_away<'dir>(&mut self, directories: impl IntoIterator<Item = &'dir String>) {
+        let but = |directory| format!(":(top,exclude,literal){directory}/");
+        self.kept_away = directories.into_iter().map(but).collect();
     }
 
     /// What is left until the end of the read; zero once it is over.
@@ -419,6 +506,11 @@ fn late(command: String) -> AppError {
 
 pub(super) fn refused(command: &str, output: &GitOutput) -> AppError {
     AppError::Git(format!("`git {command}` failed: {}", output.stderr.trim()))
+}
+
+/// Whether `git update-index` left out a path that it was given.
+pub(super) fn is_ignored(output: &GitOutput) -> bool {
+    output.raw_stderr().contains("Ignoring path")
 }
 
 fn absent_is_fine<T>(result: io::Result<T>) -> io::Result<Option<T>> {
@@ -615,14 +707,21 @@ fn copy_info(common_dir: &Path, dir: &Path, name: &str) -> Result<(), AppError> 
     Ok(())
 }
 
-/// Copies the index in `git_dir`, if there is one, and the shared part of a split one.
-fn copy_index(git_dir: &Path, dir: &Path, sha256: bool, until: Instant) -> Result<(), AppError> {
+/// Copies the index in `git_dir`, if there is one, and the shared part of a split
+/// one, without their lists of trees, and gives `each` every name in them.
+fn copy_index(
+    git_dir: &Path,
+    dir: &Path,
+    sha256: bool,
+    each: &mut dyn FnMut(&[u8]),
+    until: Instant,
+) -> Result<(), AppError> {
     let index = git_dir.join("index");
     let copy = dir.join("index");
     if !copy_aged(&index, &copy, until)? {
         return Ok(());
     }
-    let Some(shared) = shared_part(&copy, &index, sha256)? else {
+    let Some(shared) = settle(&copy, &index, sha256, each)? else {
         return Ok(());
     };
     let name = format!("sharedindex.{shared}");
@@ -634,8 +733,7 @@ fn copy_index(git_dir: &Path, dir: &Path, sha256: bool, until: Instant) -> Resul
             from.display()
         )));
     }
-    // Its entries have names too.
-    match shared_part(&copy, &from, sha256)? {
+    match settle(&copy, &from, sha256, each)? {
         None => Ok(()),
         Some(_) => Err(AppError::Git(format!(
             "{} is no shared part: it is split itself",
@@ -644,17 +742,40 @@ fn copy_index(git_dir: &Path, dir: &Path, sha256: bool, until: Instant) -> Resul
     }
 }
 
-/// [`index_file::shared_part`] of `copy`, a copy of the index file `original`.
-fn shared_part(copy: &Path, original: &Path, sha256: bool) -> Result<Option<String>, AppError> {
-    let copy = File::open(copy)?;
-    let bytes = copy.metadata()?.len();
+/// Reads `copy`, a copy of the index file `original`, and takes the list of
+/// trees out of it. Returns the name of its shared part, if it has one.
+fn settle(
+    copy: &Path,
+    original: &Path,
+    sha256: bool,
+    each: &mut dyn FnMut(&[u8]),
+) -> Result<Option<String>, AppError> {
+    let mut file = File::options().read(true).write(true).open(copy)?;
+    let bytes = file.metadata()?.len();
     let oid_len = if sha256 { 32 } else { 20 };
-    index_file::shared_part(BufReader::new(copy), bytes, oid_len).map_err(|why| {
+    let read = index_file::read_through(BufReader::new(&file), bytes, oid_len, each);
+    let read = read.map_err(|why| {
         AppError::Git(format!(
             "{} is not a git index that can be read: {why}",
             original.display()
         ))
-    })
+    })?;
+    if let Some(trees) = read.trees {
+        let written_at = file.metadata()?.modified()?;
+        cut_out(&mut file, trees)?;
+        file.set_modified(written_at)?;
+    }
+    Ok(read.shared)
+}
+
+/// Takes the bytes `cut` out of `file`.
+fn cut_out(file: &mut File, cut: Range<u64>) -> io::Result<()> {
+    let mut rest = Vec::new();
+    file.seek(SeekFrom::Start(cut.end))?;
+    file.read_to_end(&mut rest)?;
+    file.seek(SeekFrom::Start(cut.start))?;
+    file.write_all(&rest)?;
+    file.set_len(cut.start + rest.len() as u64)
 }
 
 /// Copies the index file `from` to `to` and gives the copy the age of the
@@ -707,7 +828,14 @@ mod tests {
 
     /// The time of the copied index, before anything of git's rewrote it.
     fn private_index_time(worktree: &Path) -> SystemTime {
-        let sealed = Sealed::assemble(worktree, soon()).unwrap();
+        let location = locate(worktree).unwrap();
+        let mut astray = Astray {
+            root: worktree,
+            known: Known::default(),
+            names: Vec::new(),
+            is_hiding_more: false,
+        };
+        let sealed = Sealed::assemble(&location, worktree, &mut astray, soon()).unwrap();
         let copy = fs::metadata(sealed.dir().join("index")).unwrap();
         copy.modified().unwrap()
     }
@@ -1258,6 +1386,83 @@ mod tests {
             .run(&["diff", "--name-only", "HEAD"], None, 1000)
             .unwrap();
         assert_eq!(names.output.stdout_trimmed(), "assumed.txt\nskipped.txt");
+    }
+
+    /// The index can say that a directory is as a tree of the repository has it
+    /// (`TREE`), and git then does not look at its entries.
+    #[test]
+    fn test_a_forged_list_of_trees_hides_no_entry() {
+        let repo = TempRepo::new("trees");
+        repo.write("d/f.txt", "one\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-m", "a folder"]);
+        let path = repo.root().join(".git/index");
+        let list = |index: &[u8]| {
+            let at = index.windows(4).rposition(|four| four == b"TREE").unwrap();
+            let size = u32::from_be_bytes(index[at + 4..at + 8].try_into().unwrap());
+            at..at + 8 + size as usize
+        };
+        let old = fs::read(&path).unwrap();
+        repo.write("d/f.txt", "changed\n");
+        repo.git(&["add", "."]);
+        repo.git(&["write-tree"]);
+        let mut index = fs::read(&path).unwrap();
+        let (new_list, old_list) = (list(&index), list(&old));
+        index.splice(new_list, old[old_list].iter().copied());
+        fs::write(&path, &index).unwrap();
+
+        let changed = ["diff", "--cached", "--name-only", "HEAD"];
+        assert_eq!(
+            repo.git(&changed).stdout_trimmed(),
+            "",
+            "the control: git believes it"
+        );
+        let sealed = Sealed::open(repo.root(), soon()).unwrap();
+        assert_eq!(says(&sealed, &changed), "d/f.txt");
+        assert_eq!(says(&sealed, &["diff", "--name-only", "HEAD"]), "d/f.txt");
+    }
+
+    /// Git looks for the files of the index behind a link that took the place of
+    /// their directory, on Windows also on another machine.
+    #[test]
+    fn test_the_copied_index_has_no_name_that_a_link_leads_away() {
+        let repo = TempRepo::new("led-away");
+        for name in ["d/e/a.txt", "d/f/a.txt", "out/a.txt", "z.txt"] {
+            repo.write(name, "one\n");
+        }
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-m", "folders"]);
+        let away = repo.base().join("away");
+        write_file(&away, "a.txt", "one\n");
+        let replace = |name: &str| {
+            fs::remove_dir_all(repo.root().join(name)).unwrap();
+            link_dir(&away, &repo.root().join(name));
+        };
+        replace("d/e");
+        let names = || {
+            let sealed = Sealed::open(repo.root(), soon()).unwrap();
+            let names = says(&sealed, &["ls-files"]);
+            names.lines().map(str::to_owned).collect::<Vec<_>>()
+        };
+        let left = ["README.md", "d/f/a.txt", "out/a.txt", "z.txt"];
+        assert_eq!(names(), left);
+        repo.git(&["update-index", "--split-index"]);
+        assert_eq!(names(), left, "in the shared part");
+
+        // In a sparse index `d` is one entry, though something is there again.
+        repo.git(&["update-index", "--no-split-index"]);
+        fs::remove_dir_all(repo.root().join("d")).unwrap();
+        repo.git(&["sparse-checkout", "init", "--cone", "--sparse-index"]);
+        repo.git(&["sparse-checkout", "set", "out"]);
+        let sparse = repo.git(&["ls-files", "--sparse"]).stdout_trimmed();
+        assert!(sparse.contains("d/\n"), "{sparse}");
+        assert_eq!(
+            names(),
+            ["README.md", "d/e/a.txt", "d/f/a.txt", "out/a.txt", "z.txt"]
+        );
+        write_file(repo.root(), "d/f/a.txt", "one\n");
+        link_dir(&away, &repo.root().join("d/e"));
+        assert_eq!(names(), left, "what one entry stands for");
     }
 
     /// The copy keeps the index's own time: a file changed in the same second is looked into.

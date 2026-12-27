@@ -437,6 +437,11 @@ git directory.
   settings. No such question loads its index, because loading one can fetch a missing object, by a program
   that the configuration names. `git/index_file.rs` reads what has to be known of the index: the shared part
   of a split one, and that no entry's name leads out of the worktree. An index with such a name is refused.
+- **Git is not led behind a link.** It looks for the files of a directory, and for its attributes, behind a link
+  that stands in the directory's place, on Windows also on another machine. So names behind a link are taken
+  out of the copied index, and those of the base are kept out of every `diff`; they are listed as withheld.
+- **The copied index goes without its list of trees.** Git takes a directory listed there for unchanged,
+  whatever its entries say, and the list is the agent's to write.
 - **Git never opens the worktree's file for the text that is shown.** `git/inside.rs` opens it without
   following a link anywhere in its path, and git gets its bytes on standard input. On
   Windows a short name (`ENV~1`) does not find the file it belongs to. A client's path is only compared with
@@ -444,14 +449,20 @@ git directory.
 - **What Ship would refuse is named and not shown** (the deny list above, for both names of a renamed file). If
   a credential is gone from its path, the untracked files are compared with it, and when git could not
   compare them all, no added file is shown.
-- **A read that did not finish says so**: an error, or a list marked `truncated`, never an empty list.
+- **A read that did not finish says so**: an error, or a list marked `truncated`, never an empty list. Git
+  leaves out what it cannot read and succeeds, so its warnings are read, and a file that it calls deleted is
+  looked for.
 
 Not covered:
 
 - Git follows the worktree's `.git` file, the repository's `objects/info/alternates` and the files its
-  configuration includes to wherever they lead.
+  configuration includes to wherever they lead, and a checked-out submodule's `.git` file too. On Windows
+  each of them can lead to another machine. A directory that is swapped for a link while git runs is followed.
+- A tracked file that the index marks "skip worktree" and that is not on the disk counts as unchanged, as in
+  every sparse checkout. The mark is the agent's to set.
 - A secret under a plain name is shown when it is a copy of or a hard link to a denied file, when it was
-  renamed and more than half rewritten, or when the denied file was not in the commit the thread began at.
+  renamed and more than half rewritten, when it was moved over a file that was there, or when the denied file
+  was not in the commit the thread began at.
 - Ignored files are not listed. A file rewritten with the same length and its old modification time counts
   as unchanged, as for `git status`.
 - On Windows a directory that is swapped for a link and back again within one open is not noticed.

@@ -1,6 +1,6 @@
 //! What must be known of a worktree's index before git loads it, read from the
-//! index file: which other file it is a part of, and that it names no file
-//! outside the worktree.
+//! index file: which other file it is a part of, the names in it, that none of
+//! them is a file outside the worktree, and where its list of trees is.
 //!
 //! Git can be asked (`git rev-parse --shared-index-path`), but it loads the
 //! index to answer, and loading one can start a program that the repository
@@ -11,7 +11,14 @@
 //!
 //! Git refuses to add a name such as `../a` to an index, but takes it from an
 //! index that it loads, and then reads that file. A name such as `//host/a`
-//! makes it contact another machine on Windows. So one such name is an error.
+//! makes it contact another machine on Windows. So one such name is an error, and
+//! on Windows so is one with a `\`, which separates directories there without
+//! git's knowing it.
+//!
+//! The list of trees (`TREE`) says which directories are as a tree of the
+//! repository has them. Git believes it and does not look at their entries, so
+//! an agent that writes one could hide a change: the copy that git reads goes
+//! without it.
 //!
 //! The file may be an agent's work. Every length is checked against what is
 //! left of the file, no more of it than one path is kept in memory, and
@@ -19,6 +26,7 @@
 //! at, as git does not look at it when it loads an index.
 
 use std::io::{self, BufRead, Read, Take};
+use std::ops::Range;
 use std::path::is_separator;
 
 /// The part of an entry before the object id: ten numbers of 32 bits.
@@ -38,17 +46,27 @@ const PATH_LEN: u16 = 0x0FFF;
 /// Windows' 32,767 UTF-16 units, each of up to three bytes here.
 const MAX_PATH: usize = 3 * 32_767;
 
-/// The name, in hexadecimal digits, of the shared part of the index `file`,
-/// which is `bytes` long; `None` when it is whole. It is an error when the file
-/// is no index, or when an entry's name leads out of the worktree.
+/// What an index file says beside the names of its entries.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Extensions {
+    /// The name, in hexadecimal digits, of its shared part; `None` when it is whole.
+    pub(super) shared: Option<String>,
+    /// Where its list of trees is, from the first byte of its signature.
+    pub(super) trees: Option<Range<u64>>,
+}
+
+/// Reads the index `file`, which is `bytes` long, and gives every name in it to
+/// `each`. It is an error when the file is no index, or when an entry's name
+/// leads out of the worktree.
 ///
 /// `oid_len` is the length of an object id in the repository: 20 bytes, or 32
 /// with SHA-256.
-pub(super) fn shared_part(
+pub(super) fn read_through(
     file: impl BufRead,
     bytes: u64,
     oid_len: usize,
-) -> io::Result<Option<String>> {
+    each: &mut dyn FnMut(&[u8]),
+) -> io::Result<Extensions> {
     // The checksum is as long as an object id.
     let content = bytes
         .checked_sub(oid_len as u64)
@@ -64,10 +82,16 @@ pub(super) fn shared_part(
     let mut path = Vec::new();
     for _ in 0..number(index)? {
         pass_entry(index, version, oid_len, &mut path)?;
+        // In a split index an entry that replaces one of the shared part has no
+        // name of its own.
+        if !path.is_empty() {
+            each(&path);
+        }
     }
 
-    let mut shared = None;
+    let (mut shared, mut trees) = (None, None);
     while index.limit() > 0 {
+        let start = content - index.limit();
         let signature: [u8; 4] = array(index)?;
         let size = u64::from(number(index)?);
         match &signature {
@@ -81,6 +105,11 @@ pub(super) fn shared_part(
                 skip(index, rest)?;
                 shared = Some(hexadecimal(oid));
             }
+            b"TREE" if trees.is_none() => {
+                skip(index, size)?;
+                trees = Some(start..content - index.limit());
+            }
+            b"TREE" => return Err(malformed("it has two lists of trees")),
             // A capital letter says that it may be passed over. `sdir` only says
             // that the index is sparse.
             b"sdir" | [b'A'..=b'Z', ..] => skip(index, size)?,
@@ -88,7 +117,8 @@ pub(super) fn shared_part(
         }
     }
     // An id of zeros names no file: the index is split and has all entries.
-    Ok(shared.filter(|name| name.bytes().any(|digit| digit != b'0')))
+    let shared = shared.filter(|name| name.bytes().any(|digit| digit != b'0'));
+    Ok(Extensions { shared, trees })
 }
 
 /// Passes over one entry. `path` is that of the entry before it, with a part of
@@ -140,7 +170,8 @@ fn pass_entry(
 }
 
 /// Whether `path` can be a file outside the worktree: it has a part `..`, or it
-/// is absolute, or on Windows starts with a drive.
+/// is absolute, or on Windows starts with a drive or has a `\`, before which a
+/// link could stand.
 ///
 /// Its first `kept` bytes are from a path that does not lead out. Only the part
 /// that they end in is looked at again, and of that no more than three bytes,
@@ -155,7 +186,7 @@ fn leads_out(path: &[u8], kept: usize) -> bool {
         .take_while(|byte| !separates(byte))
         .count();
     path.first().is_some_and(separates)
-        || (cfg!(windows) && starts_with_drive(path))
+        || (cfg!(windows) && (starts_with_drive(path) || path[kept..].contains(&b'\\')))
         || path[kept - started..]
             .split(separates)
             .any(|part| part == b"..")
@@ -231,7 +262,7 @@ mod tests {
     }
 
     fn read(index: &[u8], oid_len: usize) -> io::Result<Option<String>> {
-        shared_part(index, index.len() as u64, oid_len)
+        read_through(index, index.len() as u64, oid_len, &mut |_| {}).map(|read| read.shared)
     }
 
     #[track_caller]
@@ -343,10 +374,23 @@ mod tests {
                 let tree = extension(b"TREE", &[9; 30]);
                 let parts = [&entries[..], &[tree, link.clone()]].concat();
                 let good = index(version, 3, oid_len, &parts);
-                let whole = read(&good, oid_len).unwrap();
-                assert_eq!(whole, Some("ab".repeat(oid_len)), "version {version}");
-
                 let without_link = good.len() - link.len();
+                let mut names = Vec::new();
+                let mut name = |path: &[u8]| names.push(String::from_utf8(path.to_vec()).unwrap());
+                let whole = read_through(&good[..], good.len() as u64, oid_len, &mut name);
+                let before_checksum = (without_link - oid_len) as u64;
+                assert_eq!(
+                    whole.unwrap(),
+                    Extensions {
+                        shared: Some("ab".repeat(oid_len)),
+                        trees: Some(before_checksum - 38..before_checksum),
+                    },
+                    "version {version}"
+                );
+                let second = ["dir/file.txt", "dir/fine"][usize::from(version == 4)];
+                let first = ["a", "dir/file.txt"][usize::from(version == 4)];
+                assert_eq!(names, [first, second, &long], "version {version}");
+
                 for len in 0..good.len() {
                     // Cut exactly before an extension it is an index again.
                     let ends = [without_link, without_link - 38];
@@ -359,7 +403,7 @@ mod tests {
                     refuses(&lie, oid_len, &format!("{version} with {count} entries"));
                 }
                 // The file is shorter than it was when it was measured.
-                let long = shared_part(&good[..], good.len() as u64 + 1, oid_len);
+                let long = read_through(&good[..], good.len() as u64 + 1, oid_len, &mut |_| {});
                 assert!(long.is_err(), "{long:?}");
             }
         }
@@ -422,6 +466,7 @@ mod tests {
             ("a link without a name", extension(b"link", b"")),
             ("a link that goes past the end", too_long),
             ("two links", [&link[..], &link].concat()),
+            ("two lists of trees", extension(b"TREE", b"x").repeat(2)),
             ("an extension git must know", extension(b"lost", b"")),
             ("half an extension", b"TREE\0\0".to_vec()),
         ] {
@@ -456,6 +501,7 @@ mod tests {
             r"d\..\a",
             r"d/..\a",
             r"\a",
+            r"d\a",
             r"\\host\share\a",
             r"\\?\C:\a",
             "C:/a",

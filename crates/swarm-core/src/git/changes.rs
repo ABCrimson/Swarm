@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use super::cli::{Bounded, GitOutput, READ_TIMEOUT, SCAN_TIMEOUT, subcommand};
-use super::inside::{self, Blocked, Found, Known, is_by_short_name, link_above, read_at_most};
-use super::sealed::{Sealed, refused};
+use super::inside::{self, Blocked, Found, Known, Way, link_above, read_at_most};
+use super::sealed::{Sealed, is_ignored, refused};
 use super::ship::{MAX_STAGED_FILE_BYTES, withheld};
 use crate::error::AppError;
 
@@ -28,13 +28,15 @@ const NO_BASE: &str = "The Commit This Thread Began At Is No Longer In The Repos
 
 /// Why there is no patch, where nothing is withheld.
 const UNCHANGED: &str = "This File Does Not Differ From Where The Thread Began.";
-const NOT_FOUND: &str = "Not Shown: Too Many Files Changed To Find It.";
+const NOT_FOUND: &str = "Not Shown: Not Every File Could Be Listed, And This One Was Not Found.";
 const NO_FILE: &str = "Not Shown: It Is No Longer A File Of This Worktree.";
 
 /// Why a file is named and not shown, beside Ship's own reasons.
 const INEXACT_NAME: &str = "Its Name Cannot Be Shown Exactly";
 const BEHIND_LINK: &str = "Behind A Link, Which Is Not Followed";
 const UNSURE: &str = "Too Many Files Changed To Rule Out A Renamed Credential";
+const UNSURE_BEHIND_LINK: &str = "Could Be A Credential From Behind A Link";
+const UNREADABLE: &str = "It Could Not Be Read";
 const SUBMODULE: &str = "A Submodule, With A History Of Its Own";
 const FILTERED: &str = "Kept By A Git Filter, Which Is Not Run Here";
 
@@ -46,6 +48,9 @@ const MAX_LISTING: usize = 4 * 1024 * 1024;
 const MAX_COUNTED: u64 = 32 * 1024 * 1024;
 /// The most that git may write of the attributes of the listed files.
 const MAX_ATTRIBUTES: usize = 4 * MAX_LISTING;
+/// The most that git may write of the files that only the base or only the index
+/// has.
+const MAX_INDEX_CHANGES: usize = 512 * 1024 * 1024;
 /// The most that git may write where it has nothing to say.
 const MAX_SILENCE: usize = 1024;
 /// The most of a patch that is shown.
@@ -68,8 +73,9 @@ pub struct WorkerChanges {
     /// `None` on a branch that has no commit.
     pub head_commit: Option<String>,
     /// By path. Empty means that git finds nothing that differs. Ignored files are
-    /// not looked at, and a file whose size and times are those in the index
-    /// counts as unchanged, as for `git status`.
+    /// not looked at. As for `git status`, a file whose size and times are those in
+    /// the index counts as unchanged, and so does one that the index marks "skip
+    /// worktree" and that is not on the disk.
     pub files: Vec<ChangedFile>,
     /// Whether more files differ, or may differ, than are listed here.
     pub truncated: bool,
@@ -83,7 +89,8 @@ pub struct ChangedFile {
     pub path: String,
     /// Its path at the base, for a renamed file.
     pub previous_path: Option<String>,
-    /// What became of it.
+    /// What became of it, as far as git could see: a file that could not be
+    /// looked at is a deleted one for git, and is withheld for that reason.
     pub status: ChangeStatus,
     /// Lines; `None` when they were not counted (a binary, withheld or very large file).
     pub insertions: Option<u64>,
@@ -293,8 +300,8 @@ struct Untracked {
 struct Moved {
     /// The new, untracked path of each that was found, with its old one.
     pairs: HashMap<String, String>,
-    /// Whether an added file could be one of them that was not found.
-    unsure: bool,
+    /// Why an added file could be one of them that was not found, if it could.
+    unsure: Option<&'static str>,
 }
 
 /// What has to be known of an entry to judge it, beside its name.
@@ -317,8 +324,10 @@ enum Now {
         target: String,
     },
     Nothing,
-    /// Something that is not shown, or nobody knows what.
+    /// Something that is not shown.
     Unknown,
+    /// It could not be opened, or a directory above it could not.
+    Unreadable,
     /// It was not looked at.
     Unseen,
 }
@@ -335,6 +344,11 @@ struct ThreadRead {
     base: String,
     caps: Caps,
     known: Known,
+    /// What the base has behind links of the worktree. Git is asked nothing more
+    /// about it: it would follow them.
+    behind_links: Vec<Entry>,
+    /// What the index has and the base has not.
+    added: Vec<Entry>,
 }
 
 impl ThreadRead {
@@ -363,12 +377,55 @@ impl ThreadRead {
                 failure("cat-file", &looked.output)
             });
         }
-        Ok(Self {
+        let mut read = Self {
             sealed,
             base: base.to_owned(),
             caps,
             known: Known::default(),
-        })
+            behind_links: Vec::new(),
+            added: Vec::new(),
+        };
+        read.compare_index()?;
+        Ok(read)
+    }
+
+    /// Compares the index with the base, for what git must not be asked about
+    /// the worktree and what it does not say of it.
+    ///
+    /// Git must be kept from the files of the base whose directory is a link now.
+    /// Of those of the index [`Sealed`] took care, so all of them are gone from
+    /// there.
+    fn compare_index(&mut self) -> Result<(), AppError> {
+        let base = self.base.clone();
+        let mut args = vec!["diff", "--cached", "--raw", "-z", "--no-abbrev"];
+        args.extend(["--no-renames", "--diff-filter=AD"]);
+        args.extend(["--no-ext-diff", "--no-textconv", "--no-color", &base, "--"]);
+        let output = self.whole(&args, None, MAX_INDEX_CHANGES)?;
+        let mut links = BTreeSet::new();
+        for entry in parse_listing(&output.stdout, false)? {
+            if entry.status == ChangeStatus::Added {
+                self.added.push(entry);
+                continue;
+            }
+            let link = match self.known.way(self.sealed.root(), &entry.path) {
+                Way::Open | Way::ShortName { link: None } => continue,
+                // Git could not be told which one it is.
+                Way::NoName => None,
+                Way::BehindLink(at) | Way::ShortName { link: Some(at) } => {
+                    (!at.contains(char::REPLACEMENT_CHARACTER)).then(|| at.to_owned())
+                }
+            };
+            let link = link.ok_or_else(|| {
+                AppError::Git(format!(
+                    "the first commit has {:?}, whose folder cannot be looked at here",
+                    entry.path
+                ))
+            })?;
+            links.insert(link);
+            self.behind_links.push(entry);
+        }
+        self.sealed.keep_away(&links);
+        Ok(())
     }
 
     /// Runs git in the private directory. Its failure is an error here, and
@@ -400,50 +457,42 @@ impl ThreadRead {
     }
 
     /// The worktree beside the base, as far as git knows its files.
-    ///
-    /// Where git took another file for one of them, because Windows opens it by
-    /// its short name, git is asked again without that name: then it says that
-    /// the file is gone, which is so.
-    fn compare(&mut self, with_counts: bool) -> Result<Comparison, AppError> {
+    fn compare(&self, with_counts: bool) -> Result<Comparison, AppError> {
         let limit = format!("-l{}", self.caps.renames);
-        let base = self.base.clone();
         let mut args = vec!["diff", "--raw"];
         if with_counts {
             args.push("--numstat");
         }
         args.extend(["-z", "--no-abbrev", "--find-renames", &limit]);
-        args.extend(["--no-ext-diff", "--no-textconv", "--no-color", &base, "--"]);
-        loop {
-            let ran = self.git(&args, None, self.caps.listing)?;
-            let entries = parse_listing(&ran.output.stdout, ran.cut)?;
-            let root = self.sealed.root();
-            let mistaken: Vec<&str> = entries
+        args.extend(["--no-ext-diff", "--no-textconv", "--no-color"]);
+        args.extend([&self.base, "--"]);
+        let ran = self.git(&args, None, self.caps.listing)?;
+        let mut entries = parse_listing(&ran.output.stdout, ran.cut)?;
+        entries.extend_from_slice(&self.behind_links);
+        if !ran.cut {
+            // Of a file that it cannot look at git says nothing when the base has
+            // none of that name.
+            let known: HashSet<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+            let unread: Vec<Entry> = self
+                .added
                 .iter()
-                .filter(|entry| entry.status != ChangeStatus::Deleted)
-                .map(|entry| entry.path.as_str())
-                .filter(|path| is_by_short_name(root, path, &mut self.known))
+                .filter(|entry| !known.contains(entry.path.as_str()))
+                .filter(|entry| matches!(self.look_at(&entry.path), Now::Unreadable))
+                .cloned()
                 .collect();
-            if mistaken.is_empty() {
-                return Ok(Comparison {
-                    entries,
-                    cut: ran.cut,
-                    renames_skipped: ran
-                        .output
-                        .raw_stderr()
-                        .contains("rename detection was skipped"),
-                });
-            }
-            let forget = ["update-index", "-z", "--force-remove", "--stdin"];
-            let forgotten = self.whole(&forget, Some(&nul_ended(&mistaken)), MAX_SILENCE)?;
-            if is_ignored(&forgotten) {
-                return Err(refused("update-index", &forgotten));
-            }
+            entries.extend(unread);
         }
+        let said = ran.output.raw_stderr();
+        Ok(Comparison {
+            entries,
+            cut: ran.cut,
+            renames_skipped: said.contains("rename detection was skipped"),
+        })
     }
 
     /// The files that git does not know, without the ignored ones. Git says
     /// them only when it has all of them, so a listing that runs out of its time
-    /// has none.
+    /// has none. Of a directory that it cannot read it says so and goes on.
     fn untracked(&mut self) -> Result<Untracked, AppError> {
         let args = ["ls-files", "--others", "--exclude-standard", "-z"];
         let limit = self.caps.untracked.min(self.sealed.time_left() / 2);
@@ -464,7 +513,7 @@ impl ThreadRead {
             .collect();
         Ok(Untracked {
             paths,
-            cut: ran.cut,
+            cut: ran.cut || ran.output.raw_stderr().lines().any(names_unread_directory),
         })
     }
 
@@ -472,13 +521,13 @@ impl ThreadRead {
     /// deleted. Git pairs a rename only with a path of the index, which does not
     /// have what `mv` made: so the untracked paths are added to the private one.
     fn moved(
-        &mut self,
+        &self,
         comparison: &Comparison,
         untracked: &BTreeSet<String>,
     ) -> Result<Moved, AppError> {
         let mut moved = Moved {
             pairs: HashMap::new(),
-            unsure: comparison.cut,
+            unsure: comparison.cut.then_some(UNSURE),
         };
         let lost: HashSet<&str> = comparison
             .entries
@@ -489,7 +538,10 @@ impl ThreadRead {
         if lost.is_empty() {
             return Ok(moved);
         }
-        moved.unsure |= comparison.renames_skipped;
+        let is_lost = |entry: &Entry| lost.contains(entry.path.as_str());
+        let mut unsure_if = |so: bool, why| moved.unsure = moved.unsure.or(so.then_some(why));
+        unsure_if(comparison.renames_skipped, UNSURE);
+        unsure_if(self.behind_links.iter().any(is_lost), UNSURE_BEHIND_LINK);
 
         let empty = empty_blob(&self.base);
         let mut records = Vec::new();
@@ -501,13 +553,13 @@ impl ThreadRead {
         }
         let add = ["update-index", "-z", "--index-info"];
         let added = self.sealed.run(&add, Some(&records), MAX_SILENCE)?;
-        moved.unsure |= is_ignored(&added.output);
-        if !added.output.success() {
-            moved.unsure = true;
+        let is_added = added.output.success();
+        unsure_if(!is_added || is_ignored(&added.output), UNSURE);
+        if !is_added {
             return Ok(moved);
         }
         let second = self.compare(false)?;
-        moved.unsure |= second.cut || second.renames_skipped;
+        unsure_if(second.cut || second.renames_skipped, UNSURE);
         for entry in second.entries {
             if entry.status == ChangeStatus::Renamed
                 && let Some(old) = entry.previous_path
@@ -529,10 +581,10 @@ impl ThreadRead {
                 .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_STAGED_FILE_BYTES)
     }
 
-    /// The entry that the list has, or would have, for `path`, and whether an
-    /// added file could be a renamed credential. `path` is a client's: it is
-    /// compared with what git found, and git is never asked for it.
-    fn entry(&mut self, path: &str) -> Result<(Entry, bool), AppError> {
+    /// The entry that the list has, or would have, for `path`, and why an added
+    /// file could be a renamed credential, if it could. `path` is a client's: it
+    /// is compared with what git found, and git is never asked for it.
+    fn entry(&mut self, path: &str) -> Result<(Entry, Option<&'static str>), AppError> {
         let mut comparison = self.compare(false)?;
         let lacks_credential = comparison
             .entries
@@ -548,7 +600,8 @@ impl ThreadRead {
                 }
         });
         if let Some(index) = found {
-            return Ok((comparison.entries.swap_remove(index), comparison.cut));
+            let unsure = comparison.cut.then_some(UNSURE);
+            return Ok((comparison.entries.swap_remove(index), unsure));
         }
         let untracked = self.untracked()?;
         let moved = self.moved(&comparison, &untracked.paths)?;
@@ -656,7 +709,7 @@ impl ThreadRead {
     }
 
     /// What git knows of each of `entries`, in their order.
-    fn facts(&self, entries: &[Entry]) -> Result<Vec<Facts>, AppError> {
+    fn facts(&mut self, entries: &[Entry]) -> Result<Vec<Facts>, AppError> {
         let sizes = self.original_sizes(entries)?;
         let attributes = self.attributes(entries)?;
         Ok(entries
@@ -674,13 +727,29 @@ impl ThreadRead {
     }
 
     /// The attributes `filter` and `diff` of each of `entries`, in their order.
-    fn attributes(&self, entries: &[Entry]) -> Result<Vec<(String, String)>, AppError> {
-        let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+    /// Git reads them from the directories above a file, also through a link, so
+    /// nothing behind one is asked about, and is as if it had none.
+    fn attributes(&mut self, entries: &[Entry]) -> Result<Vec<(String, String)>, AppError> {
+        let root = self.sealed.root();
+        let paths: Vec<Option<&str>> = entries
+            .iter()
+            .map(|entry| entry.path.as_str())
+            .map(|path| (!is_behind_link(root, path, &mut self.known)).then_some(path))
+            .collect();
+        let asked: Vec<&str> = paths.iter().flatten().copied().collect();
+        let mut answers = self.asked_attributes(&asked)?.into_iter();
+        let none = || ("unspecified".to_owned(), "unspecified".to_owned());
+        let answer = |path: Option<&str>| path.map_or_else(|| Some(none()), |_| answers.next());
+        let all: Option<Vec<_>> = paths.into_iter().map(answer).collect();
+        all.ok_or_else(unanswered)
+    }
+
+    fn asked_attributes(&self, paths: &[&str]) -> Result<Vec<(String, String)>, AppError> {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
         let args = ["check-attr", "-z", "--stdin", "filter", "diff"];
-        let output = self.whole(&args, Some(&nul_ended(&paths)), MAX_ATTRIBUTES)?;
+        let output = self.whole(&args, Some(&nul_ended(paths)), MAX_ATTRIBUTES)?;
         // `<path> NUL <attribute> NUL <value> NUL`, twice for each path.
         let fields: Vec<&[u8]> = ended_by_nul(&output.stdout).collect();
         let (answers, rest) = fields.as_chunks::<6>();
@@ -726,32 +795,39 @@ impl ThreadRead {
     }
 
     /// Why `entry` is not shown, and what stands at its path now. The file of a
-    /// name that is not shown is not opened.
+    /// name that is not shown is not opened. `unsure` says why an added file
+    /// could be a renamed credential, if it could.
     fn describe(
         &mut self,
         entry: &Entry,
         facts: &Facts,
-        unsure: bool,
+        unsure: Option<&'static str>,
     ) -> (Option<&'static str>, Now) {
         if let Some(why) = self.refused_name(entry) {
             return (Some(why), Now::Unseen);
         }
-        let (now, bytes) = match entry.status {
-            ChangeStatus::Deleted => (Now::Nothing, None),
-            _ if self.sealed.time_left().is_zero() => (Now::Unseen, None),
-            _ => match self.look_at(&entry.path) {
-                Now::File { file, bytes } => (Now::File { file, bytes }, Some(bytes)),
-                now => (now, None),
+        let now = match entry.status {
+            // For git a file that it cannot look at is gone too.
+            ChangeStatus::Deleted => match self.look_at(&entry.path) {
+                Now::Unreadable => Now::Unreadable,
+                _ => Now::Nothing,
             },
+            _ if self.sealed.time_left().is_zero() => Now::Unseen,
+            _ => self.look_at(&entry.path),
+        };
+        let bytes = match now {
+            Now::File { bytes, .. } => Some(bytes),
+            _ => None,
         };
         let why = withheld(
             &entry.path,
             entry.untracked,
             bytes.max(facts.original_bytes),
         )
-        .or_else(|| (unsure && entry.status == ChangeStatus::Added).then_some(UNSURE))
+        .or_else(|| unsure.filter(|_| entry.status == ChangeStatus::Added))
         .or_else(|| entry.is_submodule().then_some(SUBMODULE))
-        .or_else(|| facts.is_filtered.then_some(FILTERED));
+        .or_else(|| facts.is_filtered.then_some(FILTERED))
+        .or_else(|| matches!(now, Now::Unreadable).then_some(UNREADABLE));
         (why, now)
     }
 
@@ -765,7 +841,7 @@ impl ThreadRead {
         {
             return Some(INEXACT_NAME);
         }
-        if link_above(self.sealed.root(), &entry.path, &mut self.known).is_some() {
+        if is_behind_link(self.sealed.root(), &entry.path, &mut self.known) {
             return Some(BEHIND_LINK);
         }
         withheld(&entry.path, entry.untracked, None).or_else(|| withheld(previous?, false, None))
@@ -787,6 +863,7 @@ impl ThreadRead {
                     Blocked::NotAFile => tracing::debug!("a path of a worktree is no file"),
                     Blocked::Io(error) => {
                         tracing::debug!(%error, "a file of a worktree could not be opened");
+                        return Now::Unreadable;
                     }
                 }
                 Now::Unknown
@@ -796,12 +873,18 @@ impl ThreadRead {
 
     /// `entry` as a person sees it. `room` is what may still be read to count
     /// lines, and is used up here.
-    fn listed(&mut self, entry: Entry, facts: &Facts, unsure: bool, room: &mut u64) -> ChangedFile {
+    fn listed(
+        &mut self,
+        entry: Entry,
+        facts: &Facts,
+        unsure: Option<&'static str>,
+        room: &mut u64,
+    ) -> ChangedFile {
         let (why, now) = self.describe(&entry, facts, unsure);
         let is_untracked_file = entry.untracked && entry.original.is_none();
         let counts = match (&why, now) {
             (Some(_), _) => entry.counts.filter(|counts| *counts == Counts::Binary),
-            (None, Now::Unknown) => None,
+            (None, Now::Unknown | Now::Unreadable) => None,
             // It went while it was looked at, and git counted what was there.
             (None, Now::Nothing) if entry.status != ChangeStatus::Deleted => None,
             (None, now) if is_untracked_file => counted(now, room),
@@ -896,6 +979,7 @@ fn after(entry: &Entry, now: Now) -> Result<Option<After>, AppError> {
         })),
         Now::Nothing => Ok(None),
         Now::Unknown => Err(said(NO_FILE)),
+        Now::Unreadable => Err(not_shown(UNREADABLE)),
         Now::Unseen => Err(AppError::GitTimeout {
             command: "diff".to_owned(),
             timeout: SCAN_TIMEOUT,
@@ -934,7 +1018,7 @@ fn counted(now: Now, room: &mut u64) -> Option<Counts> {
             read_at_most(&mut file, bytes).ok()??
         }
         Now::Link { target } => target.into_bytes(),
-        Now::Nothing | Now::Unknown | Now::Unseen => return None,
+        Now::Nothing | Now::Unknown | Now::Unreadable | Now::Unseen => return None,
     };
     if has_nul(&text) {
         return Some(Counts::Binary);
@@ -1098,9 +1182,17 @@ fn names_unread_object(line: &str) -> bool {
         })
 }
 
-/// Whether `git update-index` left out a path that it was given.
-fn is_ignored(output: &GitOutput) -> bool {
-    output.raw_stderr().contains("Ignoring path")
+/// Whether git says that it could not list a directory. It succeeds all the same.
+fn names_unread_directory(line: &str) -> bool {
+    line.starts_with("warning: could not open directory '")
+}
+
+/// Whether a directory above `rel` is a link, also when a short name leads to it.
+fn is_behind_link(root: &Path, rel: &str, known: &mut Known) -> bool {
+    matches!(
+        known.way(root, rel),
+        Way::BehindLink(_) | Way::ShortName { link: Some(_) }
+    )
 }
 
 fn is_object_id(text: &str) -> bool {
@@ -1488,6 +1580,161 @@ mod tests {
             tracked.is_some_and(|line| line.ends_with("(Behind A Link, Which Is Not Followed)")),
             "{lines:?}"
         );
+    }
+
+    /// Git looks behind a link for the attributes of what was in the directory
+    /// that it replaced, to count its lines and to find a rename. Behind this one
+    /// is a pipe, at which it would wait for ever; on Windows it could be another
+    /// machine.
+    #[cfg(unix)]
+    #[test]
+    fn test_git_is_not_led_behind_a_link() {
+        for state in ["uncommitted", "committed"] {
+            let t = thread("behind", &[("d/f.txt", TEN), ("d/e/g.txt", "g\n")]);
+            let out = t.repo.base().join("out");
+            write_file(&out, "f.txt", TEN);
+            std::fs::remove_dir_all(t.wt.join("d")).unwrap();
+            link_dir(&out, &t.wt.join("d"));
+            t.write("new.txt", &format!("{TEN}11\n"));
+            if state == "committed" {
+                t.commit();
+            }
+            let made = std::process::Command::new("mkfifo")
+                .arg(out.join(".gitattributes"))
+                .status();
+            assert!(made.unwrap().success());
+            let bounds = cli::Bounds {
+                env: cli::Env::Also(&[]),
+                stdin: None,
+                max_stdout: 1000,
+                timeout: Duration::from_secs(2),
+            };
+            let plain = args_in(&t.wt, &["diff", "--numstat", &t.base]);
+            assert!(
+                matches!(
+                    cli::run_bounded(&plain, &bounds),
+                    Err(AppError::GitTimeout { .. })
+                ),
+                "the control: git waits, {state}"
+            );
+
+            let why = "Behind A Link, Which Is Not Followed";
+            let lines = [
+                "Added d +1 -0".to_owned(),
+                format!("Deleted d/e/g.txt +? -? ({why})"),
+                format!("Deleted d/f.txt +? -? ({why})"),
+                "Added new.txt +11 -0".to_owned(),
+            ];
+            assert_eq!(t.lines(), lines, "{state}");
+            assert_eq!(t.refusal("d/f.txt"), format!("Not Shown: {why}."));
+            assert_eq!(body(&t.patch("new.txt")).len(), 11, "{state}");
+        }
+    }
+
+    /// What is behind the link is not compared, so nobody can say that a new file
+    /// is not the credential that was there.
+    #[test]
+    fn test_a_credential_that_a_link_took_the_place_of_may_be_any_new_file() {
+        let t = thread("lost-behind", &[("d/id_rsa", TEN), ("a.txt", "one\n")]);
+        std::fs::rename(t.wt.join("d"), t.repo.base().join("out")).unwrap();
+        link_dir(&t.repo.base().join("out"), &t.wt.join("d"));
+        t.write("notes.txt", TEN);
+        t.write("a.txt", "two\n");
+        let why = "Could Be A Credential From Behind A Link";
+        let lines = t.lines();
+        assert!(
+            lines.contains(&format!("Added notes.txt +? -? ({why})")),
+            "{lines:?}"
+        );
+        assert!(lines.contains(&"Modified a.txt +1 -1".to_owned()));
+        assert_eq!(t.refusal("notes.txt"), format!("Not Shown: {why}."));
+    }
+
+    /// Whether this user may read everything, which a test of what cannot be read
+    /// needs to be otherwise.
+    #[cfg(unix)]
+    fn may_read_everything(dir: &Path) -> bool {
+        write_file(dir, "locked", "x\n");
+        let locked = dir.join("locked");
+        allow(&locked, 0o000);
+        let may = File::open(&locked).is_ok();
+        std::fs::remove_file(locked).unwrap();
+        if may {
+            println!("skipped: root reads what nobody may read");
+        }
+        may
+    }
+
+    #[cfg(unix)]
+    fn allow(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// Git only warns of a directory that it may not read, and calls its tracked
+    /// files deleted.
+    #[cfg(unix)]
+    #[test]
+    fn test_a_directory_that_cannot_be_read_is_no_empty_list_and_no_deletion() {
+        let t = thread("unreadable", &[("d/f.txt", "one\n"), ("a.txt", "one\n")]);
+        if may_read_everything(t.repo.base()) {
+            return;
+        }
+        let why = "It Could Not Be Read";
+        t.write("pgdata/x", "new\n");
+        assert_eq!(t.lines(), ["Added pgdata/x +1 -0"]);
+        // Neither, not even its list, and the list but no file.
+        for mode in [0o000, 0o311, 0o444] {
+            allow(&t.wt.join("pgdata"), mode);
+            let read = t.read();
+            let lines: Vec<String> = read.files.iter().map(line).collect();
+            allow(&t.wt.join("pgdata"), 0o755);
+            // With its list, every name in it is known.
+            assert_eq!(read.truncated, mode != 0o444, "{mode:o}");
+            let listed = format!("Added pgdata/x +? -? ({why})");
+            assert_eq!(lines, [listed][usize::from(mode != 0o444)..], "{mode:o}");
+        }
+        allow(&t.wt.join("pgdata"), 0o000);
+        assert_eq!(t.refusal("pgdata/x"), NOT_FOUND);
+        allow(&t.wt.join("pgdata"), 0o755);
+
+        allow(&t.wt, 0o311);
+        let read = t.read();
+        allow(&t.wt, 0o755);
+        assert!(read.files.is_empty() && read.truncated, "{read:?}");
+        std::fs::remove_dir_all(t.wt.join("pgdata")).unwrap();
+
+        // Git says nothing of `new.txt`, which is not at the base.
+        t.write("d/new.txt", "new\n");
+        git_in(&t.wt, &["add", "."]);
+        for mode in [0o000, 0o444] {
+            allow(&t.wt.join("d"), mode);
+            let read = t.read();
+            let refusal = t.refusal("d/f.txt");
+            allow(&t.wt.join("d"), 0o755);
+            assert_eq!(read.truncated, mode == 0o000, "{mode:o}");
+            assert_eq!(
+                read.files.iter().map(line).collect::<Vec<_>>(),
+                [
+                    format!("Deleted d/f.txt +? -? ({why})"),
+                    format!("Added d/new.txt +? -? ({why})")
+                ],
+                "{mode:o}"
+            );
+            assert_eq!(refusal, format!("Not Shown: {why}."), "{mode:o}");
+        }
+
+        t.write("locked.txt", "x\n");
+        allow(&t.wt.join("locked.txt"), 0o000);
+        assert_eq!(
+            t.lines(),
+            [
+                "Added d/new.txt +1 -0".to_owned(),
+                format!("Added locked.txt +? -? ({why})")
+            ]
+        );
+        assert_eq!(t.refusal("locked.txt"), format!("Not Shown: {why}."));
+        assert!(!t.read().truncated, "a file that is listed is not missing");
     }
 
     #[test]

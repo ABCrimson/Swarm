@@ -82,31 +82,52 @@ pub(super) struct Known {
     names: HashMap<String, Option<HashSet<String>>>,
 }
 
-/// How a name leads through the worktree.
-enum Way<'rel> {
+/// How a name leads through the worktree: where git, or any other program that
+/// follows links, comes to by it.
+pub(super) enum Way<'rel> {
+    /// To what has that name.
     Open,
+    /// Through this directory, which is a link.
     BehindLink(&'rel str),
-    ShortName,
+    /// To a file of another name, whose short name a part of it is, and perhaps
+    /// through this link.
+    ShortName { link: Option<&'rel str> },
+    /// Nobody knows where: a directory on the way has no name of this system.
+    NoName,
 }
 
 impl Known {
-    fn way<'rel>(&mut self, root: &Path, rel: &'rel str) -> Way<'rel> {
-        // `root.join` of a name that is a path of its own (`\\host\share`) would
-        // leave the worktree, and on Windows reach the network.
-        if !rel.split('/').all(is_name) {
-            return Way::Open;
-        }
+    /// The way to `rel`, found without following a link.
+    pub(super) fn way<'rel>(&mut self, root: &Path, rel: &'rel str) -> Way<'rel> {
+        let mut is_short = false;
+        let mut start = 0;
         let ends = rel.match_indices('/').map(|(end, _)| end);
         for end in ends.chain([rel.len()]) {
-            let path = &rel[..end];
-            if self.is_short_name(root, path) {
-                return Way::ShortName;
+            let (path, part) = (&rel[..end], &rel[start..end]);
+            let is_directory = end < rel.len();
+            start = end + 1;
+            // `root.join` of a name that is a path of its own (`\\host\share`)
+            // would leave the worktree, and on Windows reach the network.
+            if matches!(part, "" | "." | "..") || (cfg!(windows) && !is_windows_name(part)) {
+                if is_directory {
+                    return Way::NoName;
+                }
+                break;
             }
-            if end < rel.len() && self.is_link(root, path) {
-                return Way::BehindLink(path);
+            is_short |= self.is_short_name(root, path);
+            if is_directory && self.is_link(root, path) {
+                return if is_short {
+                    Way::ShortName { link: Some(path) }
+                } else {
+                    Way::BehindLink(path)
+                };
             }
         }
-        Way::Open
+        if is_short {
+            Way::ShortName { link: None }
+        } else {
+            Way::Open
+        }
     }
 
     fn is_link(&mut self, root: &Path, path: &str) -> bool {
@@ -136,15 +157,8 @@ impl Known {
 pub(super) fn link_above(root: &Path, rel: &str, known: &mut Known) -> Option<String> {
     match known.way(root, rel) {
         Way::BehindLink(at) => Some(at.to_owned()),
-        Way::Open | Way::ShortName => None,
+        Way::Open | Way::ShortName { .. } | Way::NoName => None,
     }
-}
-
-/// Whether a part of `rel` is on no list of its directory's names. What Windows
-/// opens there, and git with it, is a file of another name; [`find`] says
-/// [`Found::Gone`].
-pub(super) fn is_by_short_name(root: &Path, rel: &str, known: &mut Known) -> bool {
-    matches!(known.way(root, rel), Way::ShortName)
 }
 
 /// Whether `name` could be the short name of a file with another one.
@@ -531,6 +545,16 @@ mod tests {
             None,
             "the link itself is not behind one"
         );
+        assert_eq!(
+            link_above(&root, "away/nested/", &mut known).as_deref(),
+            Some("away"),
+            "a directory, as git names a repository in the worktree"
+        );
+        assert!(matches!(known.way(&root, "../out/a"), Way::NoName));
+        #[cfg(windows)]
+        for name in [r"\\host\share/x", "c:/x", "dir./x", r"away\x/y"] {
+            assert!(matches!(known.way(&root, name), Way::NoName), "{name}");
+        }
         #[cfg(windows)]
         assert_eq!(
             link_above(
@@ -581,19 +605,22 @@ mod tests {
         let mut known = Known::default();
         for name in ["a~1.txt", "A~1.TXT", "dir/B~1/c.txt"] {
             assert!(text(find(&root, name)).contains("tilde\n"), "{name}");
-            assert!(!is_by_short_name(&root, name, &mut known), "{name}");
+            assert!(matches!(known.way(&root, name), Way::Open), "{name}");
         }
-        for (long, name) in [
-            (".env", "ENV~1"),
-            (".env", "env~1"),
-            ("my-secrets-dir", "MY-SEC~1/api.yaml"),
-            ("linked-directory", "LINKED~1/a.txt"),
+        for (long, name, behind) in [
+            (".env", "ENV~1", None),
+            (".env", "env~1", None),
+            ("my-secrets-dir", "MY-SEC~1/api.yaml", None),
+            ("linked-directory", "LINKED~1/a.txt", Some("LINKED~1")),
         ] {
             if has_short_name(&root, long, name).is_none() {
                 continue;
             }
             assert_eq!(text(find(&root, name)), "gone", "{name}");
-            assert!(is_by_short_name(&root, name, &mut known), "{name}");
+            assert!(
+                matches!(known.way(&root, name), Way::ShortName { link } if link == behind),
+                "{name}"
+            );
             assert_eq!(link_above(&root, name, &mut known), None, "{name}");
         }
     }

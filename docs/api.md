@@ -853,7 +853,7 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `baseCommit` | `string`         | The commit the worktree began at |
 | `headCommit` | `string \| null` | The commit it is at now; `null` on a branch that has none |
 | `files`      | `ChangedFile[]`  | By path, at most 2000 |
-| `truncated`  | `boolean`        | `true` when more files differ, or may differ, than are listed: there were more than 2000, git's listing went over 4 MiB, or the untracked files could not be listed in 15 s (or in half of the time that was left, when that is less) |
+| `truncated`  | `boolean`        | `true` when more files differ, or may differ, than are listed: there were more than 2000, git's listing went over 4 MiB, or the untracked files could not be listed in 15 s (or in half of the time that was left, when that is less), or a directory could not be read |
 
 **`ChangedFile` object:**
 
@@ -877,11 +877,13 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `Nested Git Repository` | is an untracked directory with a repository of its own (its `path` ends in `/`) |
 | `A Submodule, With A History Of Its Own` | is a submodule, listed when it was added, removed or is at another commit; what was edited inside it is not looked at |
 | `Kept By A Git Filter, Which Is Not Run Here` | has a `filter` attribute, as with Git LFS |
-| `Behind A Link, Which Is Not Followed` | is below a directory that is a symbolic link or a junction |
+| `Behind A Link, Which Is Not Followed` | is below a directory that is a symbolic link or a junction. A file that was moved away from there is listed as deleted and as new, not as renamed |
+| `It Could Not Be Read` | is there and could not be looked at or opened, by itself or because of its directory. Git takes a file it cannot look at for deleted, so its `status` can say that |
 | `Its Name Cannot Be Shown Exactly` | has a name that is not UTF-8 |
 | `Too Many Files Changed To Rule Out A Renamed Credential` | is new, and could be a renamed credential: one was deleted and git did not compare it with every new file, or git's listing was cut |
+| `Could Be A Credential From Behind A Link` | is new, and a credential of the base is behind a link now, where git does not look: this could be it |
 
-**What an empty `files` does not say.** Ignored files are not looked at. A file that was rewritten with the same length and given its old modification time counts as unchanged, as it does for `git status`. A read that could not be finished is never an empty list: it is an error, or `truncated` is `true`.
+**What an empty `files` does not say.** Ignored files are not looked at. A tracked file that is marked "skip worktree" and is not on the disk counts as unchanged, as in every sparse checkout. A file that was rewritten with the same length and given its old modification time counts as unchanged, as it does for `git status`. A read that could not be finished is never an empty list: it is an error, or `truncated` is `true`.
 
 **Errors:** plain strings.
 
@@ -895,7 +897,7 @@ Nothing in the repository is obeyed or written: see [Reading A Worktree](archite
 | `Some Of This Thread's First Files Are Not On This Machine, So Its Files Cannot Be Compared.` | An object of the base is missing, as in a partial clone; nothing is fetched |
 | `Too Many Reads Are Running. Try Again.` | Two comparisons were running and neither ended within 15 s |
 | ``Git Error: `git <command>` Timed Out After <n>s`` | The comparison did not end within 60 s, or git did not say within 15 s where the repository is |
-| `Git Error: ...`, `IO Error: ...` | Git or the disk failed otherwise, or the index is one that is not read: it is damaged, a link, over 512 MiB, or names a file outside the worktree |
+| `Git Error: ...`, `IO Error: ...` | Git or the disk failed otherwise, or the index is one that is not read: it is damaged, a link, over 512 MiB, or names a file outside the worktree. A base commit with such a name is not compared either |
 
 **Example:**
 
@@ -934,7 +936,7 @@ Read-only: the patch of one file that [`worker_changes`](#worker_changes) lists,
 |-------|------|
 | `This File Does Not Differ From Where The Thread Began.` | The list has no such path |
 | `Not Shown: <reason>.` | The file is withheld, with a reason of the table above |
-| `Not Shown: Too Many Files Changed To Find It.` | The path was not found, and the listing was cut |
+| `Not Shown: Not Every File Could Be Listed, And This One Was Not Found.` | The path was not found, and the listing is `truncated` |
 | `Not Shown: It Is No Longer A File Of This Worktree.` | What stands at the path now is no file that can be opened |
 
 ---
